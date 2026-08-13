@@ -1,0 +1,685 @@
+using OpenTK.Mathematics;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+using Virtual3D.UI;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.World;
+using Font = Virtual3D.Draw.Font;
+
+namespace VirtualEditor.UI
+{
+    public class ContentItem
+    {
+        public string Name { get; set; } = "";
+        public string Path { get; set; } = "";
+        public bool IsFolder { get; set; }
+        public Tex2D? Thumbnail { get; set; }
+        public Vector4 IconColor { get; set; } = Vector4.One;
+        /// <summary>Up to 3 type icons for folder preview (most common file types first).</summary>
+        public List<Tex2D?> FolderTypeIcons { get; set; } = new List<Tex2D?>();
+        /// <summary>Human-readable breakdown for folder hover tooltip, e.g. "12 images".</summary>
+        public List<string> FolderTypeSummary { get; set; } = new List<string>();
+    }
+
+    /// <summary>Maps file extensions to content-browser icon categories.</summary>
+    internal static class ContentBrowserIcons
+    {
+        public static string? CategoryForExtension(string ext)
+        {
+            return ext switch
+            {
+                ".cs" => "script",
+                ".png" or ".jpg" or ".jpeg" or ".tga" => "image",
+                ".fbx" or ".obj" or ".v3d" => "model",
+                ".mp3" or ".wav" => "audio",
+                ".pfx" or ".particlefx.json" => "pfx",
+                ".event" => "event",
+                ".conv" => "conversation",
+                ".ui" => "ui",
+                ".cine" => "cinematic",
+                ".scene" => "scene",
+                ".node" => "node",
+                ".hdr" => "hdr",
+                ".pk3" => "map",
+                ".ttf" or ".otf" => "font",
+                _ => null
+            };
+        }
+
+        public static string? CategoryForPath(string path)
+        {
+            if (ParticleFXNode.IsParticleFxPath(path))
+                return "pfx";
+            return CategoryForExtension(Path.GetExtension(path).ToLowerInvariant());
+        }
+
+        public static Tex2D? GetIconForCategory(string category) => category switch
+        {
+            "script" => ProceduralIcons.Script32,
+            "image" => ProceduralIcons.Image32,
+            "model" => ProceduralIcons.Model32,
+            "audio" => ProceduralIcons.Audio32,
+            "pfx" => ProceduralIcons.PFX32,
+            "event" => ProceduralIcons.Event32,
+            "conversation" => ProceduralIcons.Conversation32,
+            "ui" => ProceduralIcons.Window32,
+            "cinematic" => ProceduralIcons.Cinematic32,
+            "scene" => ProceduralIcons.Scene128,
+            "node" => ProceduralIcons.Node32,
+            "hdr" => ProceduralIcons.Hdr32,
+            "map" => ProceduralIcons.File32,
+            "font" => ProceduralIcons.File32,
+            _ => ProceduralIcons.File32
+        };
+
+        public static Tex2D? GetIconForExtension(string ext) =>
+            GetIconForCategory(CategoryForExtension(ext) ?? "");
+
+        public static string LabelForCategory(string category) => category switch
+        {
+            "script" => "scripts",
+            "image" => "images",
+            "model" => "models",
+            "audio" => "audio",
+            "pfx" => "effects",
+            "event" => "events",
+            "conversation" => "conversations",
+            "ui" => "ui",
+            "cinematic" => "cinematics",
+            "scene" => "scenes",
+            "node" => "nodes",
+            "hdr" => "HDR skyboxes",
+            "map" => "maps",
+            "font" => "fonts",
+            _ => "files"
+        };
+    }
+
+    public class IContentBrowserGrid : UIControl
+    {
+        public List<ContentItem> Items { get; } = new List<ContentItem>();
+        public Action<ContentItem>? OnItemSelected { get; set; }
+        public Action<ContentItem>? OnItemDoubleClicked { get; set; }
+        public Action? OnFolderModified { get; set; }
+        public string CurrentPath { get; set; } = "";
+
+        public Vector2 ItemSize { get; set; } = new Vector2(140, 100);
+        public float Padding { get; set; } = 5f;
+        public float Spacing { get; set; } = 10f;
+
+        private int _hoveredIndex = -1;
+        private int _selectedIndex = -1;
+        private bool _isDragging = false;
+        private Vector2 _dragStart;
+        private Vector2 _dragStartGlobal;
+
+
+
+        public IContentBrowserGrid()
+        {
+            // Parent scroll container handles clipping
+        }
+
+        public override float GetContentHeight()
+        {
+            if (Items.Count == 0) return 0;
+            
+            float availableWidth = Size.X - (Padding * 2);
+            int columns = Math.Max(1, (int)(availableWidth / (ItemSize.X + Spacing)));
+            int rows = (int)Math.Ceiling((double)Items.Count / columns);
+            
+            return Padding * 2 + (rows * ItemSize.Y) + ((rows - 1) * Spacing);
+        }
+
+        private void GetVisibleYRange(out float visTop, out float visBottom)
+        {
+            visTop = 0f;
+            visBottom = Size.Y;
+            UIControl? p = Parent as UIControl;
+            while (p != null)
+            {
+                if (p is IScrollContainer sc && sc.Content != null)
+                {
+                    float scrolled = -sc.Content.Position.Y;
+                    visTop = scrolled;
+                    visBottom = scrolled + sc.Size.Y;
+                    return;
+                }
+                p = p.Parent as UIControl;
+            }
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            base.OnRender(renderer, font);
+            
+            float availableWidth = Size.X - (Padding * 2);
+            int columns = Math.Max(1, (int)(availableWidth / (ItemSize.X + Spacing)));
+            GetVisibleYRange(out float visTop, out float visBottom);
+
+            // Draw in texture-coherent passes so Draw2D does not flush on every tile
+            // (each texture switch is a separate GPU batch on the swapchain).
+            var visible = new List<(ContentItem item, Vector2 pos, int index)>(Items.Count);
+            for (int i = 0; i < Items.Count; i++)
+            {
+                int row = i / columns;
+                int col = i % columns;
+                Vector2 itemPos = new Vector2(
+                    Padding + col * (ItemSize.X + Spacing),
+                    Padding + row * (ItemSize.Y + Spacing)
+                );
+                if (itemPos.Y + ItemSize.Y < visTop || itemPos.Y > visBottom)
+                    continue;
+                visible.Add((Items[i], itemPos, i));
+            }
+
+            for (int v = 0; v < visible.Count; v++)
+            {
+                var (item, pos, index) = visible[v];
+                bool isSelected = index == _selectedIndex;
+                bool isHovered = index == _hoveredIndex;
+                if (!isSelected && !isHovered)
+                    continue;
+                Vector4 topColor = isSelected ? GameUI.CurrentTheme.ContentItemSelectedBgTop : GameUI.CurrentTheme.ContentItemHoverBgTop;
+                Vector4 bottomColor = isSelected ? GameUI.CurrentTheme.ContentItemSelectedBgBottom : GameUI.CurrentTheme.ContentItemHoverBgBottom;
+                Vector4 outlineColor = isSelected ? GameUI.CurrentTheme.ContentItemSelectedOutline : GameUI.CurrentTheme.ContentItemHoverOutline;
+                renderer.DrawRoundedRectGradientVertical(pos, ItemSize, topColor, bottomColor, 5.0f, BlendMode.Alpha);
+                renderer.DrawRoundedRectOutline(pos, ItemSize, outlineColor, 5.0f, 1.0f, BlendMode.Alpha);
+            }
+
+            for (int v = 0; v < visible.Count; v++)
+            {
+                var (item, pos, _) = visible[v];
+                if (!item.IsFolder || item.Thumbnail != null)
+                    continue;
+                Vector2 iconSize = new Vector2(58, 58);
+                Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
+                renderer.DrawRect(iconPos, iconSize, Vector4.One, ProceduralIcons.FolderContentBack32);
+            }
+
+            for (int v = 0; v < visible.Count; v++)
+            {
+                var (item, pos, _) = visible[v];
+                Vector2 iconSize = new Vector2(58, 58);
+                Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
+                if (item.Thumbnail != null)
+                {
+                    renderer.DrawRect(iconPos, iconSize, Vector4.One, item.Thumbnail);
+                    continue;
+                }
+                if (item.IsFolder)
+                {
+                    DrawFolderPeekIcons(renderer, iconPos, iconSize, item);
+                    continue;
+                }
+                var tex = ContentBrowserIcons.GetIconForExtension(Path.GetExtension(item.Path).ToLowerInvariant());
+                if (tex != null)
+                    renderer.DrawRect(iconPos, iconSize, Vector4.One, tex);
+            }
+
+            for (int v = 0; v < visible.Count; v++)
+            {
+                var (item, pos, _) = visible[v];
+                Vector2 iconSize = new Vector2(58, 58);
+                Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
+                if (item.Thumbnail != null)
+                {
+                    Vector2 overlaySize = new Vector2(32, 32);
+                    Vector2 overlayPos = iconPos + iconSize - new Vector2(32, 32);
+                    renderer.DrawRect(overlayPos, overlaySize, Vector4.One, ProceduralIcons.ImageIconOverlay32);
+                }
+                else if (item.IsFolder)
+                {
+                    renderer.DrawRect(iconPos, iconSize, Vector4.One, ProceduralIcons.FolderContentFront32);
+                }
+            }
+
+            for (int v = 0; v < visible.Count; v++)
+                RenderItemLabel(renderer, font, visible[v].item, visible[v].pos);
+
+            // Hovered item tooltips
+            if (_hoveredIndex >= 0 && _hoveredIndex < Items.Count && font != null)
+            {
+                int row = _hoveredIndex / columns;
+                int col = _hoveredIndex % columns;
+                
+                Vector2 itemPos = new Vector2(
+                    Padding + col * (ItemSize.X + Spacing),
+                    Padding + row * (ItemSize.Y + Spacing)
+                );
+
+                var hovered = Items[_hoveredIndex];
+
+                // Folder content breakdown (recursive type counts).
+                if (hovered.IsFolder && hovered.FolderTypeSummary.Count > 0)
+                {
+                    string breakdown = string.Join(", ", hovered.FolderTypeSummary);
+                    Vector2 bdSize = font.MeasureString(breakdown, 0.62f);
+                    Vector2 bdPos = itemPos + new Vector2((ItemSize.X - bdSize.X) / 2, -bdSize.Y - 6f + font.Ascent * 0.62f);
+                    Vector2 bdBg = bdPos + new Vector2(-6, -font.Ascent * 0.62f);
+                    Vector2 bdBgSize = bdSize + new Vector2(12, font.Height * 0.62f);
+                    renderer.DrawRect(bdBg, bdBgSize, new Vector4(0.10f, 0.11f, 0.14f, 0.96f), null);
+                    renderer.DrawRectOutline(bdBg, bdBgSize, new Vector4(0.35f, 0.55f, 0.85f, 0.7f), 1f);
+                    font.DrawString(renderer, breakdown, bdPos, 0.62f, new Vector4(0.85f, 0.90f, 1f, 1f));
+                }
+
+                string fullText = hovered.Name;
+                Vector2 textSize = font.MeasureString(fullText, 0.7f);
+
+                if (textSize.X > ItemSize.X - 4)
+                {
+                    // Full name tooltip when truncated
+                    Vector2 textPos = itemPos + new Vector2((ItemSize.X - textSize.X) / 2, ItemSize.Y - textSize.Y - 20 + font.Ascent * 0.7f);
+                    
+                    Vector2 bgPos = textPos + new Vector2(-4, -font.Ascent * 0.7f);
+                    Vector2 bgSize = textSize + new Vector2(8, font.Height * 0.7f);
+                    
+                    renderer.DrawRect(bgPos, bgSize, new Vector4(0.12f, 0.12f, 0.15f, 1.0f), null);
+                    renderer.DrawRectOutline(bgPos, bgSize, new Vector4(0.5f, 0.5f, 0.5f, 1.0f), 1f);
+                    
+                    font.DrawString(renderer, fullText, textPos, 0.7f, GameUI.CurrentTheme.TextColor);
+                }
+            }
+        }
+
+        private void RenderItemLabel(Draw2D renderer, Font? font, ContentItem item, Vector2 pos)
+        {
+            if (font == null)
+                return;
+            string displayName = item.Name;
+            Vector2 textSize = font.MeasureString(displayName, 0.7f);
+            Vector2 itemSize = ItemSize;
+            if (textSize.X > itemSize.X - 4)
+            {
+                displayName = displayName.Substring(0, Math.Min(displayName.Length, 8)) + "...";
+                textSize = font.MeasureString(displayName, 0.7f);
+            }
+            Vector2 textPos = pos + new Vector2((itemSize.X - textSize.X) / 2, itemSize.Y - textSize.Y - 25 + font.Ascent * 0.7f);
+            font.DrawString(renderer, displayName, textPos, 0.7f, GameUI.CurrentTheme.TextColor);
+        }
+
+        private void RenderItem(Draw2D renderer, Font? font, ContentItem item, Vector2 pos, int index)
+        {
+            bool isSelected = (index == _selectedIndex);
+            bool isHovered = (index == _hoveredIndex);
+            DrawItemPreview(renderer, font, item, pos, ItemSize, isSelected, isHovered);
+        }
+
+        /// <summary>Draws a content tile for drag-preview OS windows and in-grid rendering.</summary>
+        public static void DrawItemPreview(
+            Draw2D renderer,
+            Font? font,
+            ContentItem item,
+            Vector2 pos,
+            Vector2 itemSize,
+            bool isSelected = true,
+            bool isHovered = false,
+            Vector4? textColorOverride = null,
+            Vector4? iconPlateColor = null)
+        {
+            if (isSelected || isHovered)
+            {
+                Vector4 topColor = isSelected ? GameUI.CurrentTheme.ContentItemSelectedBgTop : GameUI.CurrentTheme.ContentItemHoverBgTop;
+                Vector4 bottomColor = isSelected ? GameUI.CurrentTheme.ContentItemSelectedBgBottom : GameUI.CurrentTheme.ContentItemHoverBgBottom;
+                Vector4 outlineColor = isSelected ? GameUI.CurrentTheme.ContentItemSelectedOutline : GameUI.CurrentTheme.ContentItemHoverOutline;
+
+                renderer.DrawRoundedRectGradientVertical(pos, itemSize, topColor, bottomColor, 5.0f, BlendMode.Alpha);
+                renderer.DrawRoundedRectOutline(pos, itemSize, outlineColor, 5.0f, 1.0f, BlendMode.Alpha);
+            }
+
+            Vector2 iconSize = new Vector2(58, 58);
+            Vector2 iconPos = pos + new Vector2((itemSize.X - iconSize.X) / 2, 5);
+
+            // Optional contrasting plate behind the icon so it stays distinct from the
+            // drag-preview background (icons often share the panel's hue otherwise).
+            if (iconPlateColor.HasValue)
+            {
+                Vector2 platePad = new Vector2(5, 5);
+                renderer.DrawRoundedRect(iconPos - platePad, iconSize + platePad * 2, iconPlateColor.Value, 8f, BlendMode.Alpha);
+            }
+
+            if (item.Thumbnail != null)
+            {
+                renderer.DrawRect(iconPos, iconSize, Vector4.One, item.Thumbnail);
+                Vector2 overlaySize = new Vector2(32, 32);
+                Vector2 overlayPos = iconPos + iconSize - new Vector2(32, 32);
+                renderer.DrawRect(overlayPos, overlaySize, Vector4.One, ProceduralIcons.ImageIconOverlay32);
+            }
+            else if (item.IsFolder)
+            {
+                RenderFolderIcon(renderer, iconPos, iconSize, item);
+            }
+            else
+            {
+                var tex = ContentBrowserIcons.GetIconForExtension(Path.GetExtension(item.Path).ToLowerInvariant());
+                if (tex != null)
+                    renderer.DrawRect(iconPos, iconSize, Vector4.One, tex);
+            }
+
+            if (font != null)
+            {
+                string displayName = item.Name;
+                Vector2 textSize = font.MeasureString(displayName, 0.7f);
+                if (textSize.X > itemSize.X - 4)
+                {
+                    displayName = displayName.Substring(0, Math.Min(displayName.Length, 8)) + "...";
+                    textSize = font.MeasureString(displayName, 0.7f);
+                }
+
+                Vector2 textPos = pos + new Vector2((itemSize.X - textSize.X) / 2, itemSize.Y - textSize.Y - 25 + font.Ascent * 0.7f);
+                Vector4 textColor = textColorOverride ?? GameUI.CurrentTheme.TextColor;
+                font.DrawString(renderer, displayName, textPos, 0.7f, textColor);
+            }
+        }
+
+        /// <summary>
+        /// Layered folder: back plate, peeking type icons (most common first), then front flap.
+        /// </summary>
+        private static void RenderFolderIcon(Draw2D renderer, Vector2 iconPos, Vector2 iconSize, ContentItem item)
+        {
+            renderer.DrawRect(iconPos, iconSize, Vector4.One, ProceduralIcons.FolderContentBack32);
+            DrawFolderPeekIcons(renderer, iconPos, iconSize, item);
+            renderer.DrawRect(iconPos, iconSize, Vector4.One, ProceduralIcons.FolderContentFront32);
+        }
+
+        private static void DrawFolderPeekIcons(Draw2D renderer, Vector2 iconPos, Vector2 iconSize, ContentItem item)
+        {
+            var peekIcons = item.FolderTypeIcons;
+            if (peekIcons != null && peekIcons.Count > 0)
+            {
+                const float peekSize = 30f;
+                Vector2 origin = new Vector2(0.5f, 0.5f);
+                Vector2 peekSizeVec = new Vector2(peekSize, peekSize);
+
+                // Map 128px icon-space coords to the displayed folder size.
+                float s = iconSize.X / 128f;
+                // Front flap top in source art is y=54 — tuck icon bottoms just below this line.
+                float frontFlapY = iconPos.Y + 54f * s;
+                float clusterCenterX = iconPos.X + 82f * s;
+                float clusterCenterY = frontFlapY - peekSize * 0.46f;
+
+                // Fan slots: spread icons apart so distinct types never stack on top of each other.
+                ReadOnlySpan<Vector2> fanOffsets = stackalloc Vector2[]
+                {
+                    new Vector2(10f,  3f),   // rank 0 — most common, front-right
+                    new Vector2(-14f, -2f),  // rank 1 — back-left
+                    new Vector2(0f,   11f),  // rank 2 — lower center
+                };
+                ReadOnlySpan<float> fanRotations = stackalloc float[] { 0.30f, 0.18f, 0.24f };
+
+                // Draw least-common first so the most common icon sits on top of the peek stack.
+                for (int i = peekIcons.Count - 1; i >= 0; i--)
+                {
+                    var tex = peekIcons[i];
+                    if (tex == null) continue;
+
+                    int rank = peekIcons.Count - 1 - i; // 0 = most common
+                    int slot = Math.Min(rank, fanOffsets.Length - 1);
+                    Vector2 center = new Vector2(clusterCenterX + fanOffsets[slot].X,
+                                                 clusterCenterY + fanOffsets[slot].Y);
+                    float rot = fanRotations[slot];
+                    bool isTop = rank == 0;
+                    Vector4 tint = isTop ? Vector4.One : new Vector4(0.92f, 0.94f, 0.98f, 0.92f);
+
+                    // Soft drop shadow for depth inside the pocket.
+                    renderer.DrawRectRotated(
+                        center + new Vector2(1.5f, 2f), peekSizeVec,
+                        new Vector4(0f, 0f, 0f, 0.38f), rot, origin, tex);
+                    renderer.DrawRectRotated(center, peekSizeVec, tint, rot, origin, tex);
+                }
+            }
+        }
+
+        private Vector2 GetItemPositionAt(int index)
+        {
+            float availableWidth = Size.X - (Padding * 2);
+            int columns = Math.Max(1, (int)(availableWidth / (ItemSize.X + Spacing)));
+            int row = index / columns;
+            int col = index % columns;
+            return new Vector2(
+                Padding + col * (ItemSize.X + Spacing),
+                Padding + row * (ItemSize.Y + Spacing));
+        }
+
+        private int GetItemIndexAt(Vector2 localMousePos)
+        {
+            float availableWidth = Size.X - (Padding * 2);
+            int columns = Math.Max(1, (int)(availableWidth / (ItemSize.X + Spacing)));
+            
+            for (int i = 0; i < Items.Count; i++)
+            {
+                int row = i / columns;
+                int col = i % columns;
+                
+                // Use local coordinates for hit testing
+                Vector2 itemPos = new Vector2(
+                    Padding + col * (ItemSize.X + Spacing),
+                    Padding + row * (ItemSize.Y + Spacing)
+                );
+
+                if (localMousePos.X >= itemPos.X && localMousePos.X <= itemPos.X + ItemSize.X &&
+                    localMousePos.Y >= itemPos.Y && localMousePos.Y <= itemPos.Y + ItemSize.Y)
+                {
+                    return i;
+                }
+            }
+            
+            return -1;
+        }
+
+        public override void OnMouseMove(Vector2 position)
+        {
+            base.OnMouseMove(position);
+            
+            // Use projection-aware LocalMouseHit for hovered item detection
+            _hoveredIndex = GetItemIndexAt(LocalMouseHit);
+
+            TryBeginItemDrag();
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            // Keep drag-start alive after the cursor leaves this grid (OnMouseMove stops).
+            TryBeginItemDrag();
+        }
+
+        private void TryBeginItemDrag()
+        {
+            if (!_isDragging || _selectedIndex < 0 || _selectedIndex >= Items.Count)
+                return;
+            if (!GameInput.IsButtonDown((int)MouseButton.Left) || GameUI.DragData != null)
+            {
+                if (!GameInput.IsButtonDown((int)MouseButton.Left))
+                    _isDragging = false;
+                return;
+            }
+
+            // Global mouse distance so leaving the grid still counts toward the threshold.
+            if (Vector2.Distance(GameInput.MousePosition, _dragStartGlobal) <= 5.0f)
+                return;
+
+            ContentItem selectedItem = Items[_selectedIndex];
+            if (selectedItem.IsFolder)
+                return;
+
+            Virtual3D.UI.DragContent dragData = new Virtual3D.UI.DragContent
+            {
+                FilePath = selectedItem.Path,
+                Text = selectedItem.Name,
+                Extension = ParticleFXNode.IsParticleFxPath(selectedItem.Path)
+                    ? ".particlefx.json"
+                    : System.IO.Path.GetExtension(selectedItem.Path).ToLower(),
+                IsFolder = false
+            };
+
+            Vector2 itemPos = GetItemPositionAt(_selectedIndex);
+            Vector2 panelPad = new Vector2(4, 4);
+            Vector2 previewSize = ItemSize + panelPad * 2;
+            Vector2 cursorAnchor = panelPad + (_dragStart - itemPos);
+            cursorAnchor = new Vector2(
+                Math.Clamp(cursorAnchor.X, 8f, previewSize.X - 8f),
+                Math.Clamp(cursorAnchor.Y, 8f, previewSize.Y - 8f));
+
+            bool isImage = IsImageExtension(dragData.Extension);
+            if (isImage)
+            {
+                // Compact, always-visible image ghost for the OS drag preview window.
+                Vector2 imgPreview = new Vector2(112, 112);
+                Tex2D? thumb = selectedItem.Thumbnail;
+                GameUI.StartDrag(dragData, this, (r, origin) =>
+                {
+                    var t = GameUI.CurrentTheme;
+                    Vector4 plate = t?.DragPreviewIconPlateColor ?? new Vector4(0.1f, 0.1f, 0.12f, 0.9f);
+                    Vector4 border = t?.DragPreviewBorderColor ?? new Vector4(0.45f, 0.55f, 0.85f, 0.95f);
+                    r.DrawRect(origin, imgPreview, plate, null);
+                    r.DrawRectOutline(origin, imgPreview, border, 1.5f);
+                    Vector2 inset = new Vector2(6, 6);
+                    if (thumb != null)
+                        r.DrawRect(origin + inset, imgPreview - inset * 2, Vector4.One, thumb);
+                    else
+                    {
+                        var icon = ContentBrowserIcons.GetIconForExtension(dragData.Extension);
+                        if (icon != null)
+                            r.DrawRect(origin + new Vector2(27, 27), new Vector2(58, 58), Vector4.One, icon);
+                    }
+                }, imgPreview, new Vector2(16, 16));
+            }
+            else
+            {
+                GameUI.StartDrag(dragData, this, (r, origin) =>
+                {
+                    var t = GameUI.CurrentTheme;
+                    DrawItemPreview(r, GameUI.CurrentFont, selectedItem, origin, ItemSize,
+                        isSelected: true, isHovered: false,
+                        textColorOverride: t?.DragPreviewTextColor,
+                        iconPlateColor: t?.DragPreviewIconPlateColor);
+                }, previewSize, cursorAnchor);
+            }
+        }
+
+        private static bool IsImageExtension(string? ext)
+        {
+            if (string.IsNullOrEmpty(ext)) return false;
+            string e = ext.StartsWith('.') ? ext.ToLowerInvariant() : "." + ext.ToLowerInvariant();
+            return e is ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".webp";
+        }
+
+        public override void OnMouseLeave()
+        {
+            base.OnMouseLeave();
+            _hoveredIndex = -1;
+        }
+
+        public override void OnMouseDown(MouseButton button)
+        {
+            base.OnMouseDown(button);
+            if (button == MouseButton.Left)
+            {
+                if (_hoveredIndex != -1)
+                {
+                    _selectedIndex = _hoveredIndex;
+                    _isDragging = true;
+                    _dragStart = LocalMouseHit; // Use local coordinates for distance check
+                    _dragStartGlobal = GameInput.MousePosition;
+                    OnItemSelected?.Invoke(Items[_selectedIndex]);
+                }
+                else
+                {
+                    _isDragging = false;
+                }
+            }
+        }
+
+        public override void OnMouseUp(MouseButton button)
+        {
+            base.OnMouseUp(button);
+            if (button == MouseButton.Left)
+                _isDragging = false;
+        }
+
+        public override void OnDoubleClick(MouseButton button)
+        {
+            base.OnDoubleClick(button);
+            if (button == MouseButton.Left && _hoveredIndex != -1)
+            {
+                OnItemDoubleClicked?.Invoke(Items[_hoveredIndex]);
+            }
+        }
+
+        public override void OnDragEnter(object data)
+        {
+            base.OnDragEnter(data);
+            if (data is GameObject || data is GraphNode)
+            {
+                // Accept 2D map objects (.obj) and 3D scene nodes (.node)
+            }
+        }
+
+        public override void OnDrop(object data)
+        {
+            base.OnDrop(data);
+            if (string.IsNullOrEmpty(CurrentPath))
+                return;
+
+            // GraphNode : GameObject — must handle 3D scene nodes before the 2D prefab path.
+            if (data is GraphNode node)
+            {
+                if (node.IsEditorTransient
+                    || string.Equals(node.Name, "Editor Camera", StringComparison.Ordinal)
+                    || string.Equals(node.Name, "Translation Gizmo", StringComparison.Ordinal)
+                    || string.Equals(node.Name, "Rotation Gizmo", StringComparison.Ordinal)
+                    || string.Equals(node.Name, "NavMesh_Debug", StringComparison.Ordinal))
+                {
+                    Console.WriteLine($"[ContentBrowser] Refusing to save editor/transient node '{node.Name}'.");
+                    return;
+                }
+
+                string fullPath = MakeUniquePath(CurrentPath, SanitizeFileName(node.Name), ".node");
+                try
+                {
+                    Virtual3D.Core.SceneSerializer.SaveNodeToFile(node, fullPath);
+                    OnFolderModified?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ContentBrowser] Failed to save .node: {ex.Message}");
+                }
+                return;
+            }
+
+            if (data is GameObject obj)
+            {
+                string fullPath = MakeUniquePath(CurrentPath, SanitizeFileName(obj.Name), ".obj");
+                Virtual3D.Core.PrefabManager.SavePrefab(obj, fullPath);
+                OnFolderModified?.Invoke();
+            }
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return "Node";
+            foreach (char c in Path.GetInvalidFileNameChars())
+                name = name.Replace(c, '_');
+            name = name.Trim();
+            return string.IsNullOrEmpty(name) ? "Node" : name;
+        }
+
+        private static string MakeUniquePath(string folder, string baseName, string extension)
+        {
+            string fullPath = Path.Combine(folder, baseName + extension);
+            if (!File.Exists(fullPath))
+                return fullPath;
+
+            int i = 1;
+            while (File.Exists(Path.Combine(folder, $"{baseName}_{i}{extension}")))
+                i++;
+            return Path.Combine(folder, $"{baseName}_{i}{extension}");
+        }
+    }
+}

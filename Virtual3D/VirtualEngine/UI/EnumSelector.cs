@@ -1,0 +1,168 @@
+using OpenTK.Mathematics;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace Virtual3D.UI
+{
+    public class EnumSelector : UIControl
+    {
+        public Type EnumType { get; set; }
+        public object SelectedValue { get; set; }
+        public Action<object> OnValueChanged { get; set; }
+        public bool ShowTypePrefix { get; set; } = true;
+        /// <summary>When true, dropdown entries are ordered A–Z by their display label.</summary>
+        public bool SortAlphabetically { get; set; }
+        private Dropdown? _activeDropdown;
+
+        public EnumSelector(Type enumType)
+        {
+            BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
+            if (!enumType.IsEnum) throw new ArgumentException("Type must be an enum");
+            EnumType = enumType;
+            // Set default
+            var values = Enum.GetValues(enumType);
+            if (values.Length > 0)
+            {
+                SelectedValue = values.GetValue(0)!;
+            }
+
+            TextScale = 0.72f;
+            Size = GetPreferredSize();
+        }
+
+        private static string FormatEnumLabel(object value) =>
+            Regex.Replace(value.ToString() ?? "", "([a-z])([A-Z])", "$1 $2");
+
+        private List<(object Value, string Label)> GetEntries()
+        {
+            var entries = Enum.GetValues(EnumType)
+                .Cast<object>()
+                .Select(v => (Value: v, Label: FormatEnumLabel(v)))
+                .ToList();
+
+            if (SortAlphabetically)
+                entries = entries.OrderBy(e => e.Label, StringComparer.OrdinalIgnoreCase).ToList();
+
+            return entries;
+        }
+
+        public override Vector2 GetPreferredSize()
+        {
+            var font = GameUI.CurrentFont;
+            if (font == null) return new Vector2(100, 30);
+
+            float prefixW = ShowTypePrefix ? font.MeasureString(EnumType.Name + ": ", TextScale).X : 0;
+            float maxValW = 0;
+            foreach (var entry in GetEntries())
+            {
+                float w = font.MeasureString(entry.Label, TextScale).X;
+                if (w > maxValW) maxValW = w;
+            }
+
+            return new Vector2(prefixW + maxValW + 40, 30); // 40 for padding + arrow
+        }
+
+        public override void OnMouseDown(MouseButton button)
+        {
+            base.OnMouseDown(button);
+            if (button == MouseButton.Left)
+            {
+                // Toggle off if already open
+                if (_activeDropdown != null && _activeDropdown.Parent == this)
+                {
+                    _activeDropdown.Close();
+                    _activeDropdown = null;
+                    return;
+                }
+
+                var entries = GetEntries();
+                var dropdownItems = entries.Select(e => e.Label).ToList();
+                float initialHeight = Math.Min(240, dropdownItems.Count * 30 + 2); // 30 is itemHeight, 2 for padding
+
+                _activeDropdown = new Dropdown
+                {
+                    Position = new Vector2(0, Size.Y),
+                    Size = new Vector2(Size.X, initialHeight),
+                    Items = dropdownItems,
+                    TextScale = this.TextScale,
+                    SuppressOutsideClickOnce = true
+                };
+
+                _activeDropdown.OnItemSelected = (index) =>
+                {
+                    if (index >= 0 && index < entries.Count)
+                    {
+                        SelectedValue = entries[index].Value;
+                        OnValueChanged?.Invoke(SelectedValue);
+                    }
+                    _activeDropdown = null;
+                };
+
+                // Add to Overlays for rendering/clipping purposes, 
+                // but set Parent manually to inherit 3D transformation context.
+                if (OwnerUI != null)
+                {
+                    OwnerUI.AddOverlay(_activeDropdown);
+                    _activeDropdown.Parent = this;
+                }
+                else
+                {
+                    // Fallback to hierarchy if OwnerUI is not yet set
+                    AddChild(_activeDropdown);
+                }
+            }
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            // Draw Background Gradient
+            Vector4 topColor = GameUI.CurrentTheme.EnumBgColorTop;
+            Vector4 bottomColor = GameUI.CurrentTheme.EnumBgColorBottom;
+            if (IsHovered)
+            {
+                topColor = Vector4.Clamp(topColor * 1.15f, Vector4.Zero, Vector4.One);
+                bottomColor = Vector4.Clamp(bottomColor * 1.15f, Vector4.Zero, Vector4.One);
+            }
+            renderer.DrawRectVerticalGradient(Vector2.Zero, Size, topColor, bottomColor, null);
+            
+            // Draw Subtle Glass Edge (Top)
+            renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, 1), new Vector4(1, 1, 1, 0.05f), null);
+
+            // Draw Border
+            Vector4 borderColor = IsHovered ? GameUI.CurrentTheme.EnumBorderHoverColor : GameUI.CurrentTheme.EnumBorderColor;
+            renderer.DrawRectOutline(Vector2.One, Size - Vector2.One * 2, borderColor, 1.0f);
+
+            if (font != null && SelectedValue != null)
+            {
+                float textY = (Size.Y - font.Height * TextScale) * 0.5f + font.Ascent * TextScale;
+                float currentX = 8;
+
+                if (ShowTypePrefix)
+                {
+                    string typeName = EnumType.Name;
+                    string prefix = typeName + ": ";
+                    font.DrawString(renderer, prefix, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor * new Vector4(1, 1, 1, 0.55f));
+                    currentX += font.MeasureString(prefix, TextScale).X;
+                }
+                
+                // Draw Value
+                string valueName = FormatEnumLabel(SelectedValue);
+                font.DrawString(renderer, valueName, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor);
+
+                // Draw Dropdown Arrow
+                float arrowSize = 10 * TextScale;
+                float arrowX = Size.X - 16;
+                float arrowY = Size.Y * 0.5f;
+                
+                // Simple triangle arrow
+                renderer.DrawLine(new Vector2(arrowX - 4, arrowY - 2), new Vector2(arrowX, arrowY + 2), GameUI.CurrentTheme.TextColor * 0.7f, 1.5f);
+                renderer.DrawLine(new Vector2(arrowX, arrowY + 2), new Vector2(arrowX + 4, arrowY - 2), GameUI.CurrentTheme.TextColor * 0.7f, 1.5f);
+            }
+        }
+    }
+}

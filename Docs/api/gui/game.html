@@ -1,0 +1,108 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>In-game UI - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>GUI</h3>
+  <a href="index.html" data-search="gui ui overview">GUI overview</a>
+  <a href="core.html" data-search="uicontrol gameui">UIControl and GameUI</a>
+  <a href="widgets.html" data-search="button label input slider">Widgets</a>
+  <a href="layout.html" data-search="vbox hbox splitter dock">Layout and docking</a>
+  <a href="theming.html" data-search="theme font icon draw2d">Theming and drawing</a>
+  <a href="game.html" data-search="hud menu game ui" class="active">In-game UI</a>
+  <a href="editor.html" data-search="ieditorwindow tool window">Editor windows</a>
+</nav>
+<nav class="nav-section">
+  <h3>Gameplay API</h3>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../ref/index.html" data-search="member reference">Member reference</a>
+  <a href="../gamenode.html" data-search="gamenode ref">GameNode ref</a>
+  <a href="../ref/graphnode.html" data-search="graphnode ref">GraphNode ref</a>
+  <a href="../ref/ieditorwindow.html" data-search="ieditorwindow">IEditorWindow ref</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/gui-designer.html" data-search="gui designer">GUI Designer</a>
+  <a href="../../editor/index.html" data-search="editor tools">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">GUI</a><span class="sep">/</span><span>In-game</span></div>
+      </div>
+      <h1>In-game UI</h1>
+<p class="lead">Build HUDs and menus from a <code class="inline">GameState</code> (or any <code class="inline">State</code>). The state already updates and renders <code class="inline">UI</code> after the 3D scene.</p>
+
+<h2>Setup</h2>
+<ol>
+  <li>Subclass <code class="inline">GameState</code>.</li>
+  <li>In <code class="inline">InitState</code>, construct controls and call <code class="inline">UI.AddControl(...)</code>.</li>
+  <li>Toggle visibility for menus; update labels from gameplay code.</li>
+</ol>
+
+<pre><code><span class="kw">public class</span> <span class="ty">MyGameState</span> : <span class="ty">GameState</span>
+{
+    <span class="ty">TextLabel</span>? _score;
+
+    <span class="kw">public override void</span> <span class="fn">InitState</span>()
+    {
+        <span class="kw">base</span>.<span class="fn">InitState</span>();
+
+        _score = <span class="kw">new</span> <span class="ty">TextLabel</span>
+        {
+            Text = <span class="st">"Score: 0"</span>,
+            Position = <span class="kw">new</span> <span class="ty">Vector2</span>(20, 20),
+            Size = <span class="kw">new</span> <span class="ty">Vector2</span>(220, 32)
+        };
+        UI.<span class="fn">AddControl</span>(_score);
+
+        <span class="kw">var</span> pause = <span class="kw">new</span> <span class="ty">IWindow</span>
+        {
+            Title = <span class="st">"Paused"</span>,
+            Size = <span class="kw">new</span> <span class="ty">Vector2</span>(400, 280),
+            IsVisible = <span class="kw">false</span>
+        };
+        <span class="kw">var</span> resume = <span class="kw">new</span> <span class="ty">IButton</span> { Text = <span class="st">"Resume"</span>, Size = <span class="kw">new</span> <span class="ty">Vector2</span>(120, 32) };
+        resume.OnClick += () => pause.IsVisible = <span class="kw">false</span>;
+        pause.<span class="fn">AddChild</span>(resume);
+        UI.<span class="fn">AddControl</span>(pause);
+    }
+}</code></pre>
+
+<h2>Serialized UI</h2>
+<p>Author layouts in the <a href="../../editor/gui-designer.html">GUI Designer</a>, save with <code class="inline">UISerializer</code>, load and <code class="inline">UI.AddCollection(...)</code>.</p>
+
+<h2>Designer mode</h2>
+<p><code class="inline">UI.IsEditorMode = true</code> enables click-to-select via <code class="inline">OnControlSelected</code> (used by the GUI Designer).</p>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

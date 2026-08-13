@@ -1,0 +1,45 @@
+        private void UpdateResolveDescriptorSet(int frameIdx)
+        {
+            var bufferInfos = stackalloc DescriptorBufferInfo[7];
+            bufferInfos[0] = new DescriptorBufferInfo { Buffer = _globalVertexBuffer!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[1] = new DescriptorBufferInfo { Buffer = _globalIndexBuffer!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[2] = new DescriptorBufferInfo { Buffer = _meshDataBuffer!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[3] = new DescriptorBufferInfo { Buffer = _instanceDataBuffers[frameIdx]!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[4] = new DescriptorBufferInfo { Buffer = _materialDataBuffers[frameIdx]!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[5] = new DescriptorBufferInfo { Buffer = _rt.GlobalBuffer!.Buffer, Offset = 0, Range = Vk.WholeSize };
+            bufferInfos[6] = new DescriptorBufferInfo { Buffer = _resolveDataBuffers[frameIdx]!.Buffer, Offset = 0, Range = (ulong)sizeof(ResolveData) };
+
+            var writes = stackalloc WriteDescriptorSet[2];
+            
+            // Buffers (Bindings 0-6)
+            var bufferWrites = stackalloc WriteDescriptorSet[7];
+            for (int i = 0; i < 6; i++)
+            {
+                bufferWrites[i] = new WriteDescriptorSet
+                {
+                    SType = StructureType.WriteDescriptorSet,
+                    DstSet = _resolveDescriptorSets[frameIdx],
+                    DstBinding = (uint)i,
+                    DescriptorCount = 1,
+                    DescriptorType = DescriptorType.StorageBuffer,
+                    PBufferInfo = &bufferInfos[i]
+                };
+            }
+            // ResolveData (Binding 6)
+            bufferWrites[6] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _resolveDescriptorSets[frameIdx],
+                DstBinding = 6,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.UniformBuffer,
+                PBufferInfo = &bufferInfos[6]
+            };
+
+            _vk.UpdateDescriptorSets(_device, 7, bufferWrites, 0, null);
+
+            // Set 2: Visibility Buffer Image
+            var visInfo = new DescriptorImageInfo { ImageView = _rt.MainVisView, ImageLayout = ImageLayout.General };
+            var visWrite = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _visBufferDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &visInfo };
+            _vk.UpdateDescriptorSets(_device, 1, &visWrite, 0, null);
+        }

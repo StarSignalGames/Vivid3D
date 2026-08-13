@@ -1,0 +1,5464 @@
+using System; // Refresh
+using System.Collections.Generic;
+using Silk.NET.Vulkan;
+using Silk.NET.Vulkan.Extensions.KHR;
+using Silk.NET.Shaderc;
+using Silk.NET.Core.Native;
+using Virtual3D.World;
+using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
+using OpenTK.Graphics.OpenGL4;
+using System.Linq;
+using Semaphore = Silk.NET.Vulkan.Semaphore;
+using System.IO;
+using Virtual3D.Core;
+using OpenTK.Mathematics;
+using Virtual3D.ECS;
+using Virtual3D.Vulkan;
+using GraphicsHal = Virtual3D.Graphics.Graphics;
+
+namespace Virtual3D.Draw
+{
+    [StructLayout(LayoutKind.Explicit, Size = 208)]
+    public struct RTLight
+    {
+        [FieldOffset(0)] public Matrix4 ShadowView;
+        [FieldOffset(64)] public Matrix4 ShadowProj;
+        [FieldOffset(128)] public Vector3 Position;
+        [FieldOffset(140)] public float Intensity;
+        [FieldOffset(144)] public Vector3 Color;
+        [FieldOffset(156)] public float Range;
+        [FieldOffset(160)] public Vector3 Direction;
+        [FieldOffset(172)] public int Type;
+        [FieldOffset(176)] public float InnerAngle;
+        [FieldOffset(180)] public float OuterAngle;
+        [FieldOffset(184)] public int ShadowMapIdx;
+        [FieldOffset(188)] public int IsVolumetric;
+        [FieldOffset(192)] public int HasSpecular;
+        [FieldOffset(196)] public float ShadowTexelSizeX;  // 1.0 / shadow_map_width
+        [FieldOffset(200)] public float ShadowTexelSizeY;  // 1.0 / shadow_map_height
+        [FieldOffset(204)] public int Pad2;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 256, Pack = 8)]
+    public struct RTConstants
+    {
+        public Matrix4 InvView;
+        public Matrix4 InvProj;
+        public Vector4 CamPos;
+        public int LightCount;
+        public int _pad; // Explicit padding for 8-byte alignment of ulongs
+        public ulong LightBufferAddress;
+        public ulong MaterialBufferAddress;
+        public ulong GeometryBufferAddress;
+        public ulong BoneBufferAddress;
+    }
+
+
+    public struct SkinningPushConstants
+    {
+        public uint VertexCount;
+        public uint BoneOffset;
+    }
+
+    public unsafe partial class VulkanRTManager : IDisposable
+    {
+        /// <summary>HAL facade when the engine has already attached Graphics.</summary>
+        public Virtual3D.Graphics.GraphicsAPI? Graphics { get; private set; }
+        private VulkanRTContext _ctx;
+        private readonly bool _ownsContext;
+        /// <summary>
+        /// Embedded tool viewport (Blend Space, etc.). Must not steal <see cref="Current"/>,
+        /// must not overwrite shared <see cref="Tex2D.VulkanTexture"/> (SceneView owns those),
+        /// and must not DeviceWaitIdle the shared device on dispose.
+        /// </summary>
+        private readonly bool _toolPreview;
+        private VulkanASManager _asManager;
+        
+        private PipelineLayout _pipelineLayout;
+        private Pipeline _rtPipeline;
+        private DescriptorSetLayout _rtDescriptorLayout;
+        private DescriptorSet[] _rtDescriptorSets = new DescriptorSet[2];
+        public DescriptorSetLayout TextureDescriptorSetLayout => _textureDescriptorLayout;
+        public DescriptorSet TextureDescriptorSet => _textureDescriptorSet;
+        private DescriptorSetLayout _textureDescriptorLayout; // Shared texture array (Set 1)
+        private DescriptorSet _textureDescriptorSet;
+
+        private DescriptorSetLayout _composeDescriptorLayout;
+        private PipelineLayout _composePipelineLayout;
+        private Pipeline _composePipeline;
+        private DescriptorSet[] _composeDescriptorSets = new DescriptorSet[2];
+        /// <summary>
+        /// When true, compose uses VK_KHR_push_descriptor and skips both pool allocation
+        /// and the Rust FFI compose step (Rust returns false → C# fallback runs compose).
+        /// </summary>
+        private bool _composeUsePushDescriptors;
+
+        private Image _rayResultImage;
+        private DeviceMemory _rayResultMemory;
+        private ulong _rayResultSize;
+        private ImageView _rayResultView;
+
+        private Pipeline _denoisePipeline;
+        private PipelineLayout _denoisePipelineLayout;
+        private DescriptorSetLayout _denoiseDescriptorLayout;
+        private DescriptorSet[] _denoiseDescriptorSets = new DescriptorSet[2];
+
+        private Pipeline _temporalPipeline;
+        private PipelineLayout _temporalPipelineLayout;
+        private DescriptorSetLayout _temporalDescriptorLayout;
+        private DescriptorSet[] _temporalDescriptorSets = new DescriptorSet[2];
+
+        private DescriptorPool _descriptorPool;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DenoiseConstants
+        {
+            public int StepSize;
+            public int DebugMode;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct TemporalConstants
+        {
+            public Matrix4 PrevViewProj;
+            public Matrix4 InvView;
+            public Matrix4 InvProj;
+            public Vector3 PrevCamPos;
+            public float Padding;
+            public Vector3 PrevCamForward;
+            public int FrameCount;
+        }
+
+        private Pipeline _skinningPipeline;
+        private PipelineLayout _skinningPipelineLayout;
+        private DescriptorSetLayout _skinningDescriptorLayout;
+
+
+        // Denoise (Ping-pong) Image
+        private Image _denoiseImage;
+        private DeviceMemory _denoiseMemory;
+        private ImageView _denoiseImageView;
+
+        // History Image (Temporal)
+        private Image _historyImage;
+        private DeviceMemory _historyMemory;
+        private ImageView _historyImageView;
+
+        private Image _historyNormalImage;
+        private DeviceMemory _historyNormalMemory;
+        private ImageView _historyNormalView;
+        
+        private Image _historyVarianceImage;
+        private DeviceMemory _historyVarianceMemory;
+        private ImageView _historyVarianceView;
+
+        private Image _renderVarianceImage;
+        private DeviceMemory _renderVarianceMemory;
+        private ImageView _renderVarianceView;
+        public Matrix4 PrevViewProj = Matrix4.Identity;
+        public Matrix4 PrevView = Matrix4.Identity;
+        public Vector3 PrevCamPos = Vector3.Zero;
+        private Vector3 _prevCamForward = Vector3.UnitZ;
+        private int _frameCount = 0;
+
+
+        // Upscale Output Image (for FSR3)
+        private Image _mainUpscaleOutputImage;
+        private DeviceMemory _mainUpscaleOutputMemory;
+        private ulong _mainUpscaleOutputSize;
+        private ImageView _mainUpscaleOutputView;
+
+        // Linear Depth Image (for FSR3 & Hi-Z Culling)
+        private Image _renderLinearDepthImage;
+        private DeviceMemory _renderLinearDepthMemory;
+        private ulong _renderLinearDepthSize;
+        private ImageView _renderLinearDepthView;
+        private ImageView _renderLinearDepthFullView;
+        private uint _renderLinearDepthMipLevels = 1;
+        private Sampler _hiZSampler;
+        private ImageView[] _renderLinearDepthMipViews = new ImageView[16];
+
+        // G-Buffer Render Targets (Managed via ResizeRenderTargets)
+        private Image _renderColorImage;
+        private DeviceMemory _renderColorMemory;
+        private ulong _renderColorSize;
+        private ImageView _renderColorView;
+
+        public const int BloomMipCount = 5;
+        private readonly Image[] _bloomMipImages = new Image[BloomMipCount];
+        private readonly DeviceMemory[] _bloomMipMemories = new DeviceMemory[BloomMipCount];
+        private readonly ImageView[] _bloomMipViews = new ImageView[BloomMipCount];
+        private readonly int[] _bloomMipWidths = new int[BloomMipCount];
+        private readonly int[] _bloomMipHeights = new int[BloomMipCount];
+
+        public ImageView GetBloomMipView(int level) => _bloomMipViews[level];
+        public Image GetBloomMipImage(int level) => _bloomMipImages[level];
+        public (int Width, int Height) GetBloomMipSize(int level) => (_bloomMipWidths[level], _bloomMipHeights[level]);
+
+        private Image _bloomTempImage;
+        private DeviceMemory _bloomTempMemory;
+        private ImageView _bloomTempView;
+        public ImageView BloomTempView => _bloomTempView;
+        public Image BloomTempImage => _bloomTempImage;
+
+        private Image _hybridHdrImage;
+        private DeviceMemory _hybridHdrMemory;
+        private ImageView _hybridHdrView;
+
+        private Image[] _postProcessImages = new Image[2];
+        private CameraDepthOfFieldPass? _cameraDepthOfFieldPass;
+        private DeviceMemory[] _postProcessMemories = new DeviceMemory[2];
+        private ImageView[] _postProcessViews = new ImageView[2];
+        private int _postProcessW, _postProcessH;
+
+        // Visibility Image
+        private Image _renderVisImage;
+        private DeviceMemory _renderVisMemory;
+        private ulong _renderVisSize;
+        private ImageView _renderVisView;
+
+        // VRS Image
+        private Image _vrsImage;
+        private DeviceMemory _vrsMemory;
+        private ImageView _vrsView;
+
+        private Image _renderVelocityImage;
+        private DeviceMemory _renderVelocityMemory;
+        private ulong _renderVelocitySize;
+        private ImageView _renderVelocityView;
+
+        private Image _renderDepthImage;
+        private DeviceMemory _renderDepthMemory;
+        private ulong _renderDepthSize;
+        private ImageView _renderDepthView;
+
+        private Image _renderNormalImage;
+        private DeviceMemory _renderNormalMemory;
+        private ulong _renderNormalSize;
+        private ImageView _renderNormalView;
+
+        // Half-resolution GTAO result, bilinearly sampled by deferred lighting.
+        private Image _gtaoImage;
+        private DeviceMemory _gtaoMemory;
+        private ImageView _gtaoView;
+
+        private Image _renderAlbedoImage;
+        private DeviceMemory _renderAlbedoMemory;
+        private ulong _renderAlbedoSize;
+        private ImageView _renderAlbedoView;
+
+        // Half-res resolve / deferred targets (Phase 4)
+        private Image _halfAlbedoImage;
+        private DeviceMemory _halfAlbedoMemory;
+        private ImageView _halfAlbedoView;
+        private Image _halfNormalImage;
+        private DeviceMemory _halfNormalMemory;
+        private ImageView _halfNormalView;
+        private Image _halfVelocityImage;
+        private DeviceMemory _halfVelocityMemory;
+        private ImageView _halfVelocityView;
+        private Image _halfLinearDepthImage;
+        private DeviceMemory _halfLinearDepthMemory;
+        private ImageView _halfLinearDepthView;
+        private Image _halfResolveColorImage;
+        private DeviceMemory _halfResolveColorMemory;
+        private ImageView _halfResolveColorView;
+        private Image _halfLitImage;
+        private DeviceMemory _halfLitMemory;
+        private ImageView _halfLitView;
+
+        // SDR Color Image (for FSR3 / UI blit)
+        private Image _mainSdrColorImage;
+        private DeviceMemory _mainSdrColorMemory;
+        private ulong _mainSdrColorSize;
+        private ImageView _mainSdrColorView;
+        // Stable copy for editor Game Preview: tonemap DontCares MainSdr every frame, but the
+        // editor Draw2D submit that samples it may still be in flight — blit from this instead.
+        private Image _uiStableSdrImage;
+        private DeviceMemory _uiStableSdrMemory;
+        private ImageView _uiStableSdrView;
+        private Tex2D? _uiStableSdrTex;
+        private Tex2D? _colorOutputTex;
+        private Tex2D? _normalOutputTex;
+        private Tex2D? _albedoOutputTex;
+        private Tex2D? _velocityOutputTex;
+        private Tex2D? _sdrOutputTex;
+        private Tex2D? _upscaleOutputTex;
+        private Tex2D? _rayResultTex;
+
+        private int _width;
+        private int _height;
+        private int _renderWidth;
+        private int _renderHeight;
+        public uint RenderTargetEpoch { get; private set; }
+        
+        public int Width => _width;
+        public int Height => _height;
+        public int RenderWidth => _renderWidth;
+        public int RenderHeight => _renderHeight;
+        public int HalfRenderWidth => Math.Max(1, _renderWidth / 2);
+        public int HalfRenderHeight => Math.Max(1, _renderHeight / 2);
+        
+        private VulkanBuffer? _sbtBuffer;
+        private StridedDeviceAddressRegionKHR _raygenRegion;
+        private StridedDeviceAddressRegionKHR _missRegion;
+        private StridedDeviceAddressRegionKHR _hitRegion;
+        private StridedDeviceAddressRegionKHR _callableRegion;
+
+        private CommandPool _renderCommandPool;
+        private CommandBuffer[] _commandBuffers = new CommandBuffer[2];
+        public CommandBuffer RenderCommandBuffer => _commandBuffers[GameRenderer.FrameIndex];
+        private Fence[] _renderFences = new Fence[2];
+        private readonly bool[] _rtFenceSubmitted = new bool[2];
+        private bool _rtSubmitEver;
+        private int _lastSubmittedRtFrameIdx;
+        private int _lastRasterSkinningFrameIdx = -1;
+
+        /// <summary>
+        /// When false (default), skeletal picking uses CPU bone matrices on click — avoids per-frame
+        /// ~3 MB GPU readback and 50k-vertex CPU cache refresh. Set true to match viewport via GPU readback.
+        /// </summary>
+        public static bool EnableSkeletalPickGpuReadback { get; set; }
+        public Fence RenderFence => _renderFences[GameRenderer.FrameIndex];
+
+        private CommandPool _postProcessCommandPool;
+        private CommandBuffer[] _postProcessCommandBuffers = new CommandBuffer[2];
+        private Fence[] _postProcessFences = new Fence[2];
+        public Fence[] PostProcessFences => _postProcessFences;
+        private Fence _oneTimeCommandFence;
+        [ThreadStatic] private static CommandBuffer? t_recordingOneTimeCmd;
+
+        /// <summary>Frame timeline semaphore — UI and upscalers wait on monotonic values, not binary re-signals.</summary>
+        public Semaphore TimelineSemaphore => _ctx.FrameSync.TimelineSemaphore;
+
+        public Semaphore GetPPReadySemaphore(int frameIdx) => TimelineSemaphore;
+
+        public ulong RenderFinishedTimelineValue(int frameIdx)
+        {
+            ulong presentation = _ctx.FrameSync.PresentationReady(frameIdx);
+            return presentation != 0 ? presentation : _ctx.FrameSync.PpComplete(frameIdx);
+        }
+
+        // PBR Resources
+        private readonly object _textureLock = new object();
+        private readonly object _meshLock = new object();
+        private int _mainThreadId;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<Tex2D, int> _pendingImports = new System.Collections.Concurrent.ConcurrentDictionary<Tex2D, int>();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Mesh> _pendingMeshInvalidations = new System.Collections.Concurrent.ConcurrentQueue<Mesh>();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _pendingMainThreadActions = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        private VulkanMeshResource? _emptyMeshResource;
+        public void EnqueueMainThreadAction(Action action)
+        {
+            _pendingMainThreadActions.Enqueue(action);
+        }
+        private Dictionary<(Mesh, bool), VulkanMeshResource> _meshCache = new Dictionary<(Mesh, bool), VulkanMeshResource>();
+        private Dictionary<Tex2D, int> _textureCache = new Dictionary<Tex2D, int>();
+        private List<VulkanTextureResource> _vulkanTextures = new List<VulkanTextureResource>();
+        public List<VulkanTextureResource> VulkanTextures => _vulkanTextures;
+        private Sampler _sampler;
+        private Sampler _bloomSampler;
+        private Sampler _nearestSampler;
+        public Sampler Sampler => _sampler;
+        public Sampler BloomSampler => _bloomSampler;
+        public Sampler NearestSampler => _nearestSampler;
+        
+        private VulkanBuffer? _materialBuffer;
+        private VulkanBuffer? _geometryBuffer;
+        private VulkanBuffer? _boneBuffer;
+        private Matrix4[] _boneMatrices = new Matrix4[MAX_BONES];
+        private VulkanBuffer? _lightBuffer;
+        private RTLight[] _lightArray = new RTLight[16];
+        private int _fallbackTextureIdx = -1;
+        private ImageView _dummyView;
+        public ImageView DummyView => _dummyView;
+        private ImageView _dummyCubeView;
+        public ImageView DummyCubeView => _dummyCubeView;
+        private Image _dummyImage;
+        public Image DummyImage => _dummyImage;
+        private DeviceMemory _dummyMemory;
+        // A plain 1x1 RGBA sampler2D-safe dummy (NOT cube-compatible). Used as fallback
+        // for custom material sampler2D descriptors while textures are loading.
+        private Image _dummy2DImage;
+        private DeviceMemory _dummy2DMemory;
+        private ImageView _dummy2DView;
+        public ImageView Dummy2DView => _dummy2DView;
+        private readonly object _descriptorLock = new object();
+        private bool[] _descriptorsDirty = new bool[2] { true, true };
+        public bool DescriptorDirty => _descriptorsDirty[0] || _descriptorsDirty[1];
+        private ulong[] _lastTlasHandles = new ulong[2];
+        private Dictionary<SkeletalMeshComponent, VulkanSkeletalInstance> _skeletalInstanceCache = new Dictionary<SkeletalMeshComponent, VulkanSkeletalInstance>();
+        private readonly Dictionary<SkeletalMeshComponent, Vector3[]> _skeletalPickPositions = new();
+        private readonly object _skeletalPickCacheLock = new();
+
+        private const int MAX_TEXTURES = 1024;
+        private const int MAX_BONES = 4096;
+        private const int MaxBoneSlotsPerRenderable = 100;
+
+        private Matrix4[] _prevBoneMatrices = new Matrix4[MAX_BONES];
+
+        public static VulkanRTManager? Current { get; set; }
+        public VulkanRTContext Context => _ctx;
+        
+        private ImageView _envMapView;
+        public ImageView EnvMapView
+        {
+            get => _envMapView;
+            set
+            {
+                if (_envMapView.Handle != value.Handle)
+                {
+                    _envMapView = value;
+                    _descriptorsDirty[0] = true;
+                    _descriptorsDirty[1] = true;
+                }
+            }
+        }
+
+        public const int FroxelMinWidth = 320;
+        public const int FroxelMinHeight = 180;
+        public const int FroxelMaxWidth = 640;
+        public const int FroxelMaxHeight = 360;
+        public const int FroxelDepth = 128;
+        public const float VolNear = 0.5f;
+        public const float VolFar = 145.0f;
+
+        private int _froxelWidth = FroxelMinWidth;
+        private int _froxelHeight = FroxelMinHeight;
+
+        public int FroxelWidth => _froxelWidth;
+        public int FroxelHeight => _froxelHeight;
+
+        public static void ComputeFroxelDimensions(int renderWidth, int renderHeight, out int width, out int height)
+        {
+            width = Math.Clamp(renderWidth / 4, FroxelMinWidth, FroxelMaxWidth);
+            height = Math.Clamp(renderHeight / 4, FroxelMinHeight, FroxelMaxHeight);
+        }
+
+        private Image _froxelImage;
+        private DeviceMemory _froxelMemory;
+        private ImageView _froxelView;
+
+        private Image _froxelBlurredImage;
+        private DeviceMemory _froxelBlurredMemory;
+        private ImageView _froxelBlurredView;
+
+        public Image FroxelImage => _froxelImage;
+        public ImageView FroxelView => _froxelView;
+
+        public Image FroxelBlurredImage => _froxelBlurredImage;
+        public ImageView FroxelBlurredView => _froxelBlurredView;
+
+        // The final HDR target after composition
+        public Image MainColorImage => _renderColorImage; 
+        public Image MainOutputImage => (_hybridHdrImage.Handle != 0 && LastOutputIsHybrid) ? _hybridHdrImage : _renderColorImage;
+        public ImageView MainColorView => (_hybridHdrView.Handle != 0 && LastOutputIsHybrid) ? _hybridHdrView : _renderColorView;
+        public Image MainDepthImage => _renderDepthImage;
+        public ImageView MainDepthView => _renderDepthView;
+        public Image MainNormalImage => _renderNormalImage;
+        public ImageView MainNormalView => _renderNormalView;
+        public Image GtaoImage => _gtaoImage;
+        public ImageView GtaoView => _gtaoView;
+        public Image MainAlbedoImage => _renderAlbedoImage;
+        public ImageView MainAlbedoView => _renderAlbedoView;
+        public Image MainSdrColorImage => _mainSdrColorImage;
+        public ImageView MainSdrColorView => _mainSdrColorView;
+        public Image MainVelocityImage => _renderVelocityImage;
+        public Image MainLinearDepthImage => _renderLinearDepthImage;
+        public ImageView MainLinearDepthView => _renderLinearDepthView;
+        public ImageView MainLinearDepthFullView => _renderLinearDepthFullView;
+        public uint MainLinearDepthMipLevels => _renderLinearDepthMipLevels;
+        public Sampler HiZSampler => _hiZSampler;
+        public ImageView[] MainLinearDepthMipViews => _renderLinearDepthMipViews;
+        public Image MainUpscaleOutputImage => _mainUpscaleOutputImage;
+        public ImageView MainUpscaleOutputView => _mainUpscaleOutputView;
+        public Image MainVisImage => _renderVisImage;
+        public ImageView MainVisView => _renderVisView;
+        public ImageView MainVelocityView => _renderVelocityView;
+        public Image HalfAlbedoImage => _halfAlbedoImage;
+        public ImageView HalfAlbedoView => _halfAlbedoView;
+        public Image HalfNormalImage => _halfNormalImage;
+        public ImageView HalfNormalView => _halfNormalView;
+        public Image HalfVelocityImage => _halfVelocityImage;
+        public ImageView HalfVelocityView => _halfVelocityView;
+        public Image HalfLinearDepthImage => _halfLinearDepthImage;
+        public ImageView HalfLinearDepthView => _halfLinearDepthView;
+        public Image HalfResolveColorImage => _halfResolveColorImage;
+        public ImageView HalfResolveColorView => _halfResolveColorView;
+        public Image HalfLitImage => _halfLitImage;
+        public ImageView HalfLitView => _halfLitView;
+        public Image VRSImage => _vrsImage;
+        public ImageView VRSView => _vrsView;
+
+        public DescriptorSetLayout RTDescriptorSetLayout => _rtDescriptorLayout;
+        public DescriptorSet RTDescriptorSet => _rtDescriptorSets[GameRenderer.FrameIndex];
+        public VulkanBuffer? LightBuffer => _lightBuffer;
+        public VulkanBuffer? BoneBuffer => _boneBuffer;
+        public Vector3 CurrentCamPos { get; set; }
+
+        public DescriptorPool DescriptorPool => _descriptorPool;
+        public Image HybridHdrImage => _hybridHdrImage;
+        public ImageView HybridHdrView => _hybridHdrView;
+        public ImageView RenderLinearDepthView => _renderLinearDepthView;
+        public (Image image, DeviceMemory memory, ulong size) CreatePublicInternalImage(uint width, uint height, Format format, ImageUsageFlags usage) => CreateInternalImage(width, height, format, usage);
+        public ImageView CreatePublicView(Image image, Format format) => CreateView(image, format);
+        public void TransitionPublicImageLayout(CommandBuffer cmd, Image image, Format format, ImageLayout oldLayout, ImageLayout newLayout) => TransitionImageLayout(cmd, image, format, oldLayout, newLayout);
+        public void TransitionPublicMipImageLayout(CommandBuffer cmd, Image image, Format format, ImageLayout oldLayout, ImageLayout newLayout, uint mipLevels) => TransitionImageLayout(cmd, image, format, oldLayout, newLayout, ImageAspectFlags.ColorBit, mipLevels, 1);
+        public DescriptorSet AllocatePublicSet(DescriptorSetLayout layout) => AllocateSet(layout);
+        public ShaderModule CreatePublicShaderModule(byte[] code) => CreateShaderModule(code);
+        public string ResolvePublicShaderPath(string filename) => ResolveShaderPath(filename);
+        public void DestroyPublicImage(Image image, DeviceMemory memory, ImageView view)
+        {
+            if (view.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, view, null);
+            if (image.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, image, null);
+            if (memory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, memory, null);
+        }
+
+        public Image RenderColorImage => _renderColorImage;
+        public ImageView RenderColorView => _renderColorView;
+        public Image RenderVelocityImage => _renderVelocityImage;
+        public ImageView RenderVelocityView => _renderVelocityView;
+        public Image RenderDepthImage => _renderDepthImage;
+        public ImageView RenderDepthView => _renderDepthView;
+        private GameRenderer.UpScalingType _lastUpscaleMethod = GameRenderer.UpScalingType.None;
+        private bool _lastUsesHybridOutput = false;
+        /// <summary>Set each frame by <see cref="GameRenderer"/> to indicate whether the UI should sample hybrid HDR or raster color.</summary>
+        public bool LastOutputIsHybrid { get; set; }
+        public Tex2D ColorOutputTex
+        {
+            get
+            {
+                var curMethod = GameRenderer.Current != null ? GameRenderer.Current.Upscaling : GameRenderer.UpScalingType.None;
+                bool useHybrid = LastOutputIsHybrid && _hybridHdrImage.Handle != 0;
+                if (_colorOutputTex == null || _colorOutputTex.Width != _width || _colorOutputTex.Height != _height || _lastUpscaleMethod != curMethod || _lastUsesHybridOutput != useHybrid)
+                {
+                    _colorOutputTex?.Dispose();
+                    _lastUpscaleMethod = curMethod;
+                    _lastUsesHybridOutput = useHybrid;
+                    // Prefer the hybrid composition result when RT or skeletal content was composed into HDR.
+                    // Otherwise, bypass the compositor and use the rasterizer output directly.
+                    var img = (_hybridHdrImage.Handle != 0 && useHybrid) ? _hybridHdrImage : _renderColorImage;
+                    var view = (_hybridHdrView.Handle != 0 && useHybrid) ? _hybridHdrView : _renderColorView;
+                    var format = Format.R16G16B16A16Sfloat;
+                    
+                    // If FSR3 or TSR is enabled, GameRenderer will typically use UpscaleOutputTex directly,
+                    // but we keep this as a robust fallback for the UI.
+                    if (_mainUpscaleOutputImage.Handle != 0 && (curMethod == GameRenderer.UpScalingType.FSR3 || curMethod == GameRenderer.UpScalingType.TSR3))
+                    {
+                        img = _mainUpscaleOutputImage;
+                        view = _mainUpscaleOutputView;
+                        format = Format.R8G8B8A8Unorm;
+                    }
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, img, view, _sampler, format);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _colorOutputTex = new Tex2D(vkTex);
+                }
+                return _colorOutputTex;
+            }
+        }
+
+        public Tex2D RasterColorOutputTex
+        {
+            get
+            {
+                if (_rasterColorOutputTex == null || _rasterColorOutputTex.Width != _width || _rasterColorOutputTex.Height != _height)
+                {
+                    _rasterColorOutputTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _renderColorImage, _renderColorView, _sampler, Format.R16G16B16A16Sfloat);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _rasterColorOutputTex = new Tex2D(vkTex);
+                }
+                return _rasterColorOutputTex;
+            }
+        }
+        private Tex2D? _rasterColorOutputTex;
+
+        public Tex2D RayResultTex
+        {
+            get
+            {
+                if (_rayResultTex == null || _rayResultTex.Width != _renderWidth || _rayResultTex.Height != _renderHeight)
+                {
+                    _rayResultTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_renderWidth, (uint)_renderHeight, _rayResultImage, _rayResultView, _sampler, Format.R16G16B16A16Sfloat);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _rayResultTex = new Tex2D(vkTex);
+                }
+                return _rayResultTex;
+            }
+        }
+        public Image RenderNormalImage => _renderNormalImage;
+        public ImageView RenderNormalView => _renderNormalView;
+        public Tex2D? NormalOutputTex
+        {
+            get
+            {
+                if (_normalOutputTex == null || _normalOutputTex.Width != _renderWidth || _normalOutputTex.Height != _renderHeight)
+                {
+                    _normalOutputTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_renderWidth, (uint)_renderHeight, _renderNormalImage, _renderNormalView, _sampler, Format.R16G16B16A16Sfloat);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _normalOutputTex = new Tex2D(vkTex);
+                }
+                return _normalOutputTex;
+            }
+        }
+        public Image RenderAlbedoImage => _renderAlbedoImage;
+        public ImageView RenderAlbedoView => _renderAlbedoView;
+        public Tex2D? AlbedoOutputTex
+        {
+            get
+            {
+                if (_albedoOutputTex == null || _albedoOutputTex.Width != _renderWidth || _albedoOutputTex.Height != _renderHeight)
+                {
+                    _albedoOutputTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_renderWidth, (uint)_renderHeight, _renderAlbedoImage, _renderAlbedoView, _sampler, Format.R16G16B16A16Sfloat);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _albedoOutputTex = new Tex2D(vkTex);
+                }
+                return _albedoOutputTex;
+            }
+        }
+        public Tex2D? VelocityOutputTex
+        {
+            get
+            {
+                if (_velocityOutputTex == null || _velocityOutputTex.Width != _renderWidth || _velocityOutputTex.Height != _renderHeight)
+                {
+                    _velocityOutputTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_renderWidth, (uint)_renderHeight, _renderVelocityImage, _renderVelocityView, _sampler, Format.R16G16B16A16Sfloat);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _velocityOutputTex = new Tex2D(vkTex);
+                }
+                return _velocityOutputTex;
+            }
+        }
+        public Tex2D? UpscaleOutputTex
+        {
+            get
+            {
+                if (_upscaleOutputTex == null || _upscaleOutputTex.Width != _width || _upscaleOutputTex.Height != _height)
+                {
+                    _upscaleOutputTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _mainUpscaleOutputImage, _mainUpscaleOutputView, _sampler, Format.R8G8B8A8Unorm);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _upscaleOutputTex = new Tex2D(vkTex);
+                }
+                return _upscaleOutputTex;
+            }
+        }
+        public Tex2D? SdrOutputTex
+        {
+            get
+            {
+                if (_sdrOutputTex == null || _sdrOutputTex.Width != _width || _sdrOutputTex.Height != _height)
+                {
+                    _sdrOutputTex?.Dispose();
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _mainSdrColorImage, _mainSdrColorView, _sampler, Format.R8G8B8A8Unorm);
+                    vkTex.PreferredLayout = ImageLayout.General;
+                    _sdrOutputTex = new Tex2D(vkTex);
+                }
+                return _sdrOutputTex;
+            }
+        }
+
+        /// <summary>
+        /// Last <see cref="CopySdrToUiStable"/> result — safe for async editor UI sampling.
+        /// </summary>
+        public Tex2D? UiStableSdrTex => _uiStableSdrTex;
+
+        /// <summary>
+        /// Copies tonemapped SDR into a buffer that tonemap will not DontCare on the next frame.
+        /// Call after <see cref="GameRenderer.WaitForPresentationComplete"/> for Game Preview blits.
+        /// </summary>
+        public unsafe void CopySdrToUiStable()
+        {
+            if (_mainSdrColorImage.Handle == 0 || _width <= 0 || _height <= 0)
+                return;
+
+            EnsureUiStableSdrImage();
+
+            ExecuteOneTimeCommands(cmd =>
+            {
+                var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+                var barriers = stackalloc ImageMemoryBarrier[2];
+                barriers[0] = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.General,
+                    NewLayout = ImageLayout.TransferSrcOptimal,
+                    Image = _mainSdrColorImage,
+                    SubresourceRange = range,
+                    SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.TransferReadBit
+                };
+                barriers[1] = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.Undefined,
+                    NewLayout = ImageLayout.TransferDstOptimal,
+                    Image = _uiStableSdrImage,
+                    SubresourceRange = range,
+                    SrcAccessMask = AccessFlags.None,
+                    DstAccessMask = AccessFlags.TransferWriteBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+                var region = new ImageCopy
+                {
+                    SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    Extent = new Extent3D((uint)_width, (uint)_height, 1)
+                };
+                _ctx.Vk.CmdCopyImage(cmd, _mainSdrColorImage, ImageLayout.TransferSrcOptimal,
+                    _uiStableSdrImage, ImageLayout.TransferDstOptimal, 1, &region);
+
+                barriers[0] = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.TransferSrcOptimal,
+                    NewLayout = ImageLayout.General,
+                    Image = _mainSdrColorImage,
+                    SubresourceRange = range,
+                    SrcAccessMask = AccessFlags.TransferReadBit,
+                    DstAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit
+                };
+                barriers[1] = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.TransferDstOptimal,
+                    NewLayout = ImageLayout.General,
+                    Image = _uiStableSdrImage,
+                    SubresourceRange = range,
+                    SrcAccessMask = AccessFlags.TransferWriteBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+            });
+        }
+
+        private void EnsureUiStableSdrImage()
+        {
+            if (_uiStableSdrImage.Handle != 0
+                && _uiStableSdrTex != null
+                && _uiStableSdrTex.Width == _width
+                && _uiStableSdrTex.Height == _height)
+                return;
+
+            DestroyUiStableSdr();
+            (_uiStableSdrImage, _uiStableSdrMemory, _) = CreateInternalImage(
+                (uint)_width, (uint)_height, Format.R8G8B8A8Unorm,
+                ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = _uiStableSdrImage,
+                ViewType = ImageViewType.Type2D,
+                Format = Format.R8G8B8A8Unorm,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _uiStableSdrView);
+            var vkTex = new Virtual3D.Vulkan.VulkanTexture(
+                _ctx, (uint)_width, (uint)_height, _uiStableSdrImage, _uiStableSdrView, _sampler, Format.R8G8B8A8Unorm);
+            vkTex.PreferredLayout = ImageLayout.General;
+            _uiStableSdrTex = new Tex2D(vkTex);
+        }
+
+        private void DestroyUiStableSdr()
+        {
+            _uiStableSdrTex?.Dispose();
+            _uiStableSdrTex = null;
+            if (_uiStableSdrView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _uiStableSdrView, null);
+            if (_uiStableSdrImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _uiStableSdrImage, null);
+            if (_uiStableSdrMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _uiStableSdrMemory, null);
+            _uiStableSdrView = default;
+            _uiStableSdrImage = default;
+            _uiStableSdrMemory = default;
+        }
+
+        public int DenoiserDebugMode { get; set; } = 0;
+
+        public VulkanRTManager(int width, int height) : this(new VulkanRTContext(), width, height, ownsContext: true) { }
+
+        public VulkanRTManager(VulkanRTContext ctx, int width, int height, bool ownsContext = false, bool toolPreview = false)
+        {
+            Graphics = GraphicsHal.IsInitialized ? GraphicsHal.API : null;
+            _ctx = ctx;
+            _ownsContext = ownsContext;
+            _toolPreview = toolPreview;
+            _mainThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            _width = width;
+            _height = height;
+            _renderWidth = width;
+            _renderHeight = height;
+            _asManager = new VulkanASManager(_ctx);
+            // Tool previews must never become the ambient Current — that steals SceneView's RT.
+            if (!_toolPreview)
+                Current = this;
+            CreateEmptyMeshResource();
+
+            // Initialize Light Buffer with default size
+            _lightBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, (ulong)(16 * sizeof(RTLight)), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+
+            CreateMainImage();
+            CreateFroxelImage();
+            CreateMainDepthImage();
+            CreateMainLinearDepthImage();
+            CreateMainSdrColorImage();
+            CreateMainNormalImage();
+            CreateMainAlbedoImage();
+            CreateMainVelocityImage();
+            CreateGtaoImage();
+            CreateMainUpscaleOutputImage();
+            CreateMainVisImage();
+            CreateHalfResImages();
+            CreateVRSImage();
+            CreateDenoiseImage();
+            CreateHistoryImage();
+            CreateHistoryNormalImage();
+            CreateHistoryVarianceImage();
+            CreateRenderVarianceImage();
+            CreateRayResultImage();
+            CreateHybridHdrImage();
+            CreateBloomImages();
+
+            Console.WriteLine($"[VulkanRTManager] Main Color: {_renderColorImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Normal: {_renderNormalImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Albedo: {_renderAlbedoImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Ray Result: {_rayResultImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Hybrid HDR: {_hybridHdrImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main SDR Color: {_mainSdrColorImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Velocity: {_renderVelocityImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Linear Depth: {_renderLinearDepthImage.Handle:X}");
+            Console.WriteLine($"[VulkanRTManager] Main Output: {_mainUpscaleOutputImage.Handle:X}");
+            
+            InitSampler();
+            
+            
+            InitSkinningPipeline();
+            InitPipeline();
+            
+            CreateDummySampledImage();
+
+            // Render Command Buffer
+            var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = _ctx.QueueFamilyIndex, Flags = CommandPoolCreateFlags.ResetCommandBufferBit };
+            _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out _renderCommandPool);
+            _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out _postProcessCommandPool);
+
+            var allocInfo = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = _renderCommandPool, Level = CommandBufferLevel.Primary, CommandBufferCount = 2 };
+            fixed (CommandBuffer* pCB = _commandBuffers) _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, pCB);
+
+            var allocInfoPP = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = _postProcessCommandPool, Level = CommandBufferLevel.Primary, CommandBufferCount = 2 };
+            fixed (CommandBuffer* pCB = _postProcessCommandBuffers) _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfoPP, pCB);
+
+            var fenceInfo = new FenceCreateInfo { SType = StructureType.FenceCreateInfo, Flags = FenceCreateFlags.SignaledBit };
+            _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _renderFences[0]);
+            _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _renderFences[1]);
+            _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _postProcessFences[0]);
+            _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _postProcessFences[1]);
+        }
+
+        public void WaitIdle() => _ctx.SafeDeviceWaitIdle();
+
+        public void Resize(int width, int height, int renderW = 0, int renderH = 0)
+        {
+            if (renderW == 0) renderW = width;
+            if (renderH == 0) renderH = height;
+
+            // --- DIAGNOSTIC: log exactly which condition bypassed the early-return guard ---
+            bool sameW  = width    == _width;
+            bool sameH  = height   == _height;
+            bool sameRW = renderW  == _renderWidth;
+            bool sameRH = renderH  == _renderHeight;
+            if (sameW && sameH && sameRW && sameRH && _renderColorImage.Handle != 0) return;
+            if (EngineDiagnostics.EnableVerboseConsole)
+            {
+                Console.WriteLine($"[VulkanRTManager.Resize] REBUILD — sameW:{sameW}({_width}->{width}) sameH:{sameH}({_height}->{height}) sameRW:{sameRW}({_renderWidth}->{renderW}) sameRH:{sameRH}({_renderHeight}->{renderH}) colorOk:{_renderColorImage.Handle != 0} toolPreview:{_toolPreview}");
+                Console.WriteLine($"  CALLER: {new System.Diagnostics.StackTrace(true).GetFrame(1)}");
+                Console.WriteLine($"  CALLER2: {new System.Diagnostics.StackTrace(true).GetFrame(2)}");
+                Console.WriteLine($"  CALLER3: {new System.Diagnostics.StackTrace(true).GetFrame(3)}");
+            }
+
+            // Always wait THIS RT's raster fences before destroying images — tool previews used
+            // to skip this and could free SDR/HDR targets while a SubmitECS was still in flight,
+            // which freezes the blit ("over-rendering lock") while the UI FPS stays high.
+            // Never DeviceWaitIdle for tool previews / editor SceneView (shared swapchain stall).
+            try
+            {
+                var rm = VulkanRasterManager.FindForRt(this);
+                rm?.WaitForFrameGpuComplete(0);
+                rm?.WaitForFrameGpuComplete(1);
+                if (!_toolPreview)
+                {
+                    WaitForPostProcessGpuComplete(0);
+                    WaitForPostProcessGpuComplete(1);
+                }
+            }
+            catch { /* fences may not exist yet on first resize */ }
+            if (!_toolPreview && ProjectInfo.Mode != EngineMode.Editor)
+                _ctx.SafeDeviceWaitIdle();
+            _width = width; _height = height;
+            _renderWidth = renderW; _renderHeight = renderH;
+
+            DisposeMainResources();
+            CreateMainImage();
+            CreateFroxelImage();
+            CreateMainDepthImage();
+            CreateMainNormalImage();
+            CreateMainAlbedoImage();
+            CreateMainLinearDepthImage();
+            CreateMainSdrColorImage();
+            CreateMainVelocityImage();
+            CreateGtaoImage();
+            CreateMainUpscaleOutputImage();
+            CreateMainVisImage();
+            CreateHalfResImages();
+            CreateVRSImage();
+            CreateDenoiseImage();
+            CreateHistoryImage();
+            CreateHistoryNormalImage();
+            CreateHistoryVarianceImage();
+            CreateRenderVarianceImage();
+            CreateRayResultImage();
+            CreateHybridHdrImage();
+            CreateBloomImages();
+            _descriptorsDirty[0] = true;
+            _descriptorsDirty[1] = true;
+            RenderTargetEpoch++;
+            Console.WriteLine($"[VulkanRTManager] Render targets recreated (epoch {RenderTargetEpoch}).");
+            EnsureDeferredGBufferSynced();
+            VulkanRasterManager.NotifyRenderTargetsRecreated(this);
+        }
+
+        private void DisposeMainResources()
+        {
+            if (_mainSdrColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainSdrColorView, null);
+            if (_mainSdrColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainSdrColorImage, null);
+            if (_mainSdrColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainSdrColorMemory, null);
+            _mainSdrColorView = default; _mainSdrColorImage = default; _mainSdrColorMemory = default;
+
+            if (_renderDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderDepthView, null);
+            if (_renderDepthImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderDepthImage, null);
+            if (_renderDepthMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderDepthMemory, null);
+            _renderDepthView = default; _renderDepthImage = default; _renderDepthMemory = default;
+
+            if (_renderNormalView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderNormalView, null);
+            if (_renderNormalImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderNormalImage, null);
+            if (_renderNormalMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderNormalMemory, null);
+            _renderNormalView = default; _renderNormalImage = default; _renderNormalMemory = default;
+
+            if (_gtaoView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _gtaoView, null);
+            if (_gtaoImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _gtaoImage, null);
+            if (_gtaoMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _gtaoMemory, null);
+            _gtaoView = default; _gtaoImage = default; _gtaoMemory = default;
+
+            if (_froxelView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelView, null);
+            if (_froxelImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelImage, null);
+            if (_froxelMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelMemory, null);
+            _froxelView = default; _froxelImage = default; _froxelMemory = default;
+
+            if (_froxelBlurredView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelBlurredView, null);
+            if (_froxelBlurredImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelBlurredImage, null);
+            if (_froxelBlurredMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelBlurredMemory, null);
+            _froxelBlurredView = default; _froxelBlurredImage = default; _froxelBlurredMemory = default;
+
+            if (_renderAlbedoView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderAlbedoView, null);
+            if (_renderAlbedoImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderAlbedoImage, null);
+            if (_renderAlbedoMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderAlbedoMemory, null);
+            _renderAlbedoView = default; _renderAlbedoImage = default; _renderAlbedoMemory = default;
+
+            DestroyHalfResImages();
+
+            if (_renderVelocityView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null);
+            if (_renderVelocityImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null);
+            if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
+            _renderVelocityView = default; _renderVelocityImage = default; _renderVelocityMemory = default;
+
+            if (_mainUpscaleOutputView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainUpscaleOutputView, null);
+            if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
+            if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
+            _mainUpscaleOutputView = default; _mainUpscaleOutputImage = default; _mainUpscaleOutputMemory = default;
+
+            if (_renderLinearDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthView, null);
+            if (_renderLinearDepthFullView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthFullView, null);
+            if (_renderLinearDepthImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderLinearDepthImage, null);
+            if (_renderLinearDepthMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderLinearDepthMemory, null);
+            _renderLinearDepthView = default; _renderLinearDepthFullView = default; _renderLinearDepthImage = default; _renderLinearDepthMemory = default;
+
+            if (_renderColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderColorView, null);
+            if (_renderColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderColorImage, null);
+            if (_renderColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderColorMemory, null);
+            _renderColorView = default; _renderColorImage = default; _renderColorMemory = default;
+
+            DisposeBloomImages();
+
+            if (_renderVisView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVisView, null);
+            if (_renderVisImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVisImage, null);
+            if (_renderVisMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVisMemory, null);
+            _renderVisView = default; _renderVisImage = default; _renderVisMemory = default;
+
+            if (_denoiseImageView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _denoiseImageView, null);
+            if (_denoiseImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _denoiseImage, null);
+            if (_denoiseMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _denoiseMemory, null);
+            _denoiseImageView = default; _denoiseImage = default; _denoiseMemory = default;
+
+            if (_historyImageView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _historyImageView, null);
+            if (_historyImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _historyImage, null);
+            if (_historyMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _historyMemory, null);
+            _historyImageView = default; _historyImage = default; _historyMemory = default;
+
+            if (_historyNormalView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _historyNormalView, null);
+            if (_historyNormalImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _historyNormalImage, null);
+            if (_historyNormalMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _historyNormalMemory, null);
+            _historyNormalView = default; _historyNormalImage = default; _historyNormalMemory = default;
+
+            if (_historyVarianceView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _historyVarianceView, null);
+            if (_historyVarianceImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _historyVarianceImage, null);
+            if (_historyVarianceMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _historyVarianceMemory, null);
+            _historyVarianceView = default; _historyVarianceImage = default; _historyVarianceMemory = default;
+
+            if (_renderVarianceView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVarianceView, null);
+            if (_renderVarianceImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVarianceImage, null);
+            if (_renderVarianceMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVarianceMemory, null);
+            _renderVarianceView = default; _renderVarianceImage = default; _renderVarianceMemory = default;
+
+            if (_hybridHdrView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _hybridHdrView, null);
+            if (_hybridHdrImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _hybridHdrImage, null);
+            if (_hybridHdrMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _hybridHdrMemory, null);
+            _hybridHdrView = default; _hybridHdrImage = default; _hybridHdrMemory = default;
+
+            if (_rayResultView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _rayResultView, null);
+            if (_rayResultImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _rayResultImage, null);
+            if (_rayResultMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _rayResultMemory, null);
+            _rayResultView = default; _rayResultImage = default; _rayResultMemory = default;
+
+            for (int i = 0; i < 2; i++)
+            {
+                if (_postProcessViews[i].Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _postProcessViews[i], null);
+                if (_postProcessImages[i].Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _postProcessImages[i], null);
+                if (_postProcessMemories[i].Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _postProcessMemories[i], null);
+                _postProcessViews[i] = default; _postProcessImages[i] = default; _postProcessMemories[i] = default;
+            }
+
+            _colorOutputTex?.Dispose(); _colorOutputTex = null;
+            _rasterColorOutputTex?.Dispose(); _rasterColorOutputTex = null;
+            _rayResultTex?.Dispose(); _rayResultTex = null;
+            _normalOutputTex?.Dispose(); _normalOutputTex = null;
+            _albedoOutputTex?.Dispose(); _albedoOutputTex = null;
+            _velocityOutputTex?.Dispose(); _velocityOutputTex = null;
+            _upscaleOutputTex?.Dispose(); _upscaleOutputTex = null;
+            _sdrOutputTex?.Dispose(); _sdrOutputTex = null;
+            DestroyUiStableSdr();
+
+            if (_vrsView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _vrsView, null);
+            if (_vrsImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _vrsImage, null);
+            if (_vrsMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _vrsMemory, null);
+            _vrsView = default; _vrsImage = default; _vrsMemory = default;
+        }
+
+        private void InitSampler()
+        {
+            var samplerInfo = new SamplerCreateInfo
+            {
+                SType = StructureType.SamplerCreateInfo,
+                MagFilter = Filter.Linear,
+                MinFilter = Filter.Linear,
+                MipmapMode = SamplerMipmapMode.Linear,
+                AddressModeU = SamplerAddressMode.Repeat,
+                AddressModeV = SamplerAddressMode.Repeat,
+                AddressModeW = SamplerAddressMode.Repeat,
+                AnisotropyEnable = true,
+                MaxAnisotropy = 16.0f,
+                BorderColor = BorderColor.IntOpaqueBlack,
+                UnnormalizedCoordinates = false,
+                MinLod = 0.0f,
+                MaxLod = 16.0f
+            };
+            _ctx.Vk.CreateSampler(_ctx.Device, &samplerInfo, null, out _sampler);
+
+            var bloomInfo = samplerInfo;
+            bloomInfo.AddressModeU = SamplerAddressMode.ClampToEdge;
+            bloomInfo.AddressModeV = SamplerAddressMode.ClampToEdge;
+            bloomInfo.AddressModeW = SamplerAddressMode.ClampToEdge;
+            bloomInfo.AnisotropyEnable = false;
+            _ctx.Vk.CreateSampler(_ctx.Device, &bloomInfo, null, out _bloomSampler);
+
+            var nearestInfo = samplerInfo;
+            nearestInfo.MagFilter = Filter.Nearest;
+            nearestInfo.MinFilter = Filter.Nearest;
+            nearestInfo.MipmapMode = SamplerMipmapMode.Nearest;
+            nearestInfo.AnisotropyEnable = false;
+            _ctx.Vk.CreateSampler(_ctx.Device, &nearestInfo, null, out _nearestSampler);
+
+            var hiZInfo = nearestInfo;
+            hiZInfo.AddressModeU = SamplerAddressMode.ClampToEdge;
+            hiZInfo.AddressModeV = SamplerAddressMode.ClampToEdge;
+            hiZInfo.AddressModeW = SamplerAddressMode.ClampToEdge;
+            hiZInfo.MipmapMode = SamplerMipmapMode.Nearest;
+            hiZInfo.MinLod = 0.0f;
+            hiZInfo.MaxLod = 16.0f;
+            _ctx.Vk.CreateSampler(_ctx.Device, &hiZInfo, null, out _hiZSampler);
+        }
+
+        private string ResolveShaderPath(string filename) => VulkanShaderCompiler.GetShaderPath(filename);
+
+        private DescriptorSet[] _skinningDescriptorSets = Array.Empty<DescriptorSet>();
+        private DescriptorPool _skinningDescriptorPool;
+        private int _skinningSetIndex = 0;
+        private const int SkinningSetsPerFrame = 64;
+
+        private void InitSkinningPipeline()
+        {
+            var bindings = new DescriptorSetLayoutBinding[]
+            {
+                new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit }
+            };
+
+            fixed (DescriptorSetLayoutBinding* pBindings = bindings)
+            {
+                var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = (uint)bindings.Length, PBindings = pBindings };
+                _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &layoutInfo, null, out _skinningDescriptorLayout);
+            }
+
+            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.ComputeBit, Offset = 0, Size = (uint)sizeof(SkinningPushConstants) };
+            var layout = _skinningDescriptorLayout;
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &layout, PushConstantRangeCount = 1, PPushConstantRanges = &pushRange };
+            _ctx.Vk.CreatePipelineLayout(_ctx.Device, &pipelineLayoutInfo, null, out _skinningPipelineLayout);
+
+            // Pool & Sets — 64 unique skinning dispatches per frame slot (128 total for double-buffering).
+            const int skinningSetsPerFrame = 64;
+            const int totalSkinningSets = skinningSetsPerFrame * 2;
+            var poolSize = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = (uint)(totalSkinningSets * 3) };
+            var poolInfo = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = (uint)totalSkinningSets, PoolSizeCount = 1, PPoolSizes = &poolSize };
+            _ctx.Vk.CreateDescriptorPool(_ctx.Device, &poolInfo, null, out _skinningDescriptorPool);
+
+            _skinningDescriptorSets = new DescriptorSet[totalSkinningSets];
+            var layouts = stackalloc DescriptorSetLayout[totalSkinningSets];
+            for (int i = 0; i < totalSkinningSets; i++) layouts[i] = _skinningDescriptorLayout;
+            var allocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _skinningDescriptorPool, DescriptorSetCount = (uint)totalSkinningSets, PSetLayouts = layouts };
+            fixed (DescriptorSet* pSets = _skinningDescriptorSets) _ctx.Vk.AllocateDescriptorSets(_ctx.Device, &allocInfo, pSets);
+
+            var code = VulkanShaderCompiler.LoadShaderBytes("skinning.comp.spv");
+            var module = CreateShaderModule(code);
+            var stageInfo = new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ComputeBit, Module = module, PName = (byte*)SilkMarshal.StringToPtr("main") };
+            var pipelineInfo = new ComputePipelineCreateInfo { SType = StructureType.ComputePipelineCreateInfo, Stage = stageInfo, Layout = _skinningPipelineLayout };
+            _ctx.Vk.CreateComputePipelines(_ctx.Device, default, 1, &pipelineInfo, null, out _skinningPipeline);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, module, null);
+        }
+
+        private void InitPipeline()
+        {
+            var bindings = new DescriptorSetLayoutBinding[]
+            {
+                new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.AccelerationStructureKhr, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr },
+                new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                // Binding 4 (textures) moved to Set 1
+                new DescriptorSetLayoutBinding { Binding = 5, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 6, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 7, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 8, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 9, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 10, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit | ShaderStageFlags.FragmentBit },
+                new DescriptorSetLayoutBinding { Binding = 11, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 12, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.MissBitKhr }
+            };
+
+            fixed (DescriptorSetLayoutBinding* pBindings = bindings)
+            {
+                var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, PNext = null, BindingCount = (uint)bindings.Length, PBindings = pBindings };
+                _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &layoutInfo, null, out _rtDescriptorLayout);
+            }
+
+            // Shared Texture Array Layout (Set 1)
+            var texBindings = new DescriptorSetLayoutBinding[]
+            {
+                new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = MAX_TEXTURES, StageFlags = ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.FragmentBit }
+            };
+
+            fixed (DescriptorSetLayoutBinding* pTexBindings = texBindings)
+            {
+                var flags = DescriptorBindingFlags.UpdateAfterBindBit | DescriptorBindingFlags.PartiallyBoundBit;
+                var bindingFlagsInfo = new DescriptorSetLayoutBindingFlagsCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutBindingFlagsCreateInfo,
+                    BindingCount = 1,
+                    PBindingFlags = &flags
+                };
+
+                var texLayoutInfo = new DescriptorSetLayoutCreateInfo 
+                { 
+                    SType = StructureType.DescriptorSetLayoutCreateInfo, 
+                    PNext = &bindingFlagsInfo,
+                    Flags = DescriptorSetLayoutCreateFlags.UpdateAfterBindPoolBit,
+                    BindingCount = (uint)texBindings.Length, 
+                    PBindings = pTexBindings 
+                };
+                _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &texLayoutInfo, null, out _textureDescriptorLayout);
+            }
+
+            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr, Offset = 0, Size = 256 };
+            var layouts = stackalloc DescriptorSetLayout[2] { _rtDescriptorLayout, _textureDescriptorLayout };
+
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo
+            {
+                SType = StructureType.PipelineLayoutCreateInfo,
+                SetLayoutCount = 2,
+                PSetLayouts = layouts,
+                PushConstantRangeCount = 1,
+                PPushConstantRanges = &pushRange
+            };
+            _ctx.Vk.CreatePipelineLayout(_ctx.Device, &pipelineLayoutInfo, null, out _pipelineLayout);
+
+            var rGenCode = VulkanShaderCompiler.LoadShaderBytes("rt_gen.rgen.spv");
+            var rMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_miss.rmiss.spv");
+            var shadowMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_shadow.rmiss.spv");
+            var rChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_chit.rchit.spv");
+            var rSkelChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_skel.rchit.spv");
+            
+            var rGenModule = CreateShaderModule(rGenCode);
+            var rMissModule = CreateShaderModule(rMissCode);
+            var shadowMissModule = CreateShaderModule(shadowMissCode);
+            var rChitModule = CreateShaderModule(rChitCode);
+            var rSkelChitModule = CreateShaderModule(rSkelChitCode);
+
+            var stages = new PipelineShaderStageCreateInfo[]
+            {
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.RaygenBitKhr, Module = rGenModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = rMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = shadowMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rSkelChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") }
+            };
+
+            var groups = new RayTracingShaderGroupCreateInfoKHR[]
+            {
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 0, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 1, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 2, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 3, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 4, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr }
+            };
+
+            fixed (PipelineShaderStageCreateInfo* pStages = stages)
+            fixed (RayTracingShaderGroupCreateInfoKHR* pGroups = groups)
+            {
+                var rtPipelineInfo = new RayTracingPipelineCreateInfoKHR { SType = StructureType.RayTracingPipelineCreateInfoKhr, StageCount = (uint)stages.Length, PStages = pStages, GroupCount = (uint)groups.Length, PGroups = pGroups, MaxPipelineRayRecursionDepth = 2, Layout = _pipelineLayout };
+                var res = _ctx.RTPipeline.CreateRayTracingPipelines(_ctx.Device, default, default, 1, &rtPipelineInfo, null, out _rtPipeline);
+                if (res != Result.Success) throw new Exception($"Failed to create RT pipeline: {res}");
+                if (_rtPipeline.Handle == 0) throw new Exception("CreateRayTracingPipelines returned a null pipeline handle.");
+            }
+
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rGenModule, null); 
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rMissModule, null); 
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, shadowMissModule, null); 
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rChitModule, null); 
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rSkelChitModule, null);
+            
+            foreach (var s in stages) SilkMarshal.Free((IntPtr)s.PName);
+            _rtShaderGroupCount = (uint)groups.Length;
+            BuildSBT();
+
+            var poolSizes = new DescriptorPoolSize[] { 
+                new DescriptorPoolSize { Type = DescriptorType.AccelerationStructureKhr, DescriptorCount = 1 }, 
+                new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 128 }, 
+                new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = MAX_TEXTURES + 128 } 
+            };
+            fixed (DescriptorPoolSize* pSizes = poolSizes) 
+            { 
+                var poolInfo = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, Flags = DescriptorPoolCreateFlags.UpdateAfterBindBit, MaxSets = 256, PoolSizeCount = (uint)poolSizes.Length, PPoolSizes = pSizes }; 
+                _ctx.Vk.CreateDescriptorPool(_ctx.Device, &poolInfo, null, out _descriptorPool); 
+            }
+            
+            InitDenoisePipeline();
+            InitTemporalPipeline();
+            InitComposePipeline();
+
+            // Allocate Sets
+            for (int i = 0; i < 2; i++)
+            {
+                _rtDescriptorSets[i] = AllocateSet(_rtDescriptorLayout);
+                _denoiseDescriptorSets[i] = AllocateSet(_denoiseDescriptorLayout);
+                _temporalDescriptorSets[i] = AllocateSet(_temporalDescriptorLayout);
+            }
+        }
+
+        private DescriptorSet AllocateSet(DescriptorSetLayout layout)
+        {
+            var allocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 1, PSetLayouts = &layout };
+            DescriptorSet set;
+            var res = _ctx.Vk.AllocateDescriptorSets(_ctx.Device, &allocInfo, out set);
+            if (res != Result.Success) throw new Exception($"Failed to allocate descriptor set: {res}");
+            return set;
+        }
+
+        private ShaderModule CreateShaderModule(byte[] code) { fixed (byte* pCode = code) { var createInfo = new ShaderModuleCreateInfo { SType = StructureType.ShaderModuleCreateInfo, CodeSize = (nuint)code.Length, PCode = (uint*)pCode }; _ctx.Vk.CreateShaderModule(_ctx.Device, &createInfo, null, out var module); return module; } }
+
+        private void InitDenoisePipeline()
+        {
+            var code = VulkanShaderCompiler.LoadShaderBytes("denoise.comp.spv");
+            var module = CreateShaderModule(code);
+            var stageInfo = new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ComputeBit, Module = module, PName = (byte*)SilkMarshal.StringToPtr("main") };
+            
+            var bindings = new DescriptorSetLayoutBinding[]
+            {
+                new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 5, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 6, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 7, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 10, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit }
+            };
+
+            fixed (DescriptorSetLayoutBinding* pBindings = bindings)
+            {
+                var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = (uint)bindings.Length, PBindings = pBindings };
+                _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &layoutInfo, null, out _denoiseDescriptorLayout);
+            }
+
+            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.ComputeBit, Offset = 0, Size = (uint)sizeof(DenoiseConstants) };
+            var layout = _denoiseDescriptorLayout;
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &layout, PushConstantRangeCount = 1, PPushConstantRanges = &pushRange };
+            _ctx.Vk.CreatePipelineLayout(_ctx.Device, &pipelineLayoutInfo, null, out _denoisePipelineLayout);
+
+            var pipelineInfo = new ComputePipelineCreateInfo { SType = StructureType.ComputePipelineCreateInfo, Stage = stageInfo, Layout = _denoisePipelineLayout };
+            _ctx.Vk.CreateComputePipelines(_ctx.Device, default, 1, &pipelineInfo, null, out _denoisePipeline);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, module, null);
+        }
+
+        private void InitTemporalPipeline()
+        {
+            var code = VulkanShaderCompiler.LoadShaderBytes("temporal_accumulate.comp.spv");
+            var module = CreateShaderModule(code);
+            var stageInfo = new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ComputeBit, Module = module, PName = (byte*)SilkMarshal.StringToPtr("main") };
+
+            var bindings = new DescriptorSetLayoutBinding[]
+            {
+                new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 7, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 8, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 9, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 10, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 11, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit }
+            };
+
+            fixed (DescriptorSetLayoutBinding* pBindings = bindings)
+            {
+                var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = (uint)bindings.Length, PBindings = pBindings };
+                _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &layoutInfo, null, out _temporalDescriptorLayout);
+            }
+
+            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.ComputeBit, Offset = 0, Size = (uint)sizeof(TemporalConstants) };
+            var dsLayout = _temporalDescriptorLayout;
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &dsLayout, PushConstantRangeCount = 1, PPushConstantRanges = &pushRange };
+            _ctx.Vk.CreatePipelineLayout(_ctx.Device, &pipelineLayoutInfo, null, out _temporalPipelineLayout);
+            var pipelineInfo = new ComputePipelineCreateInfo { SType = StructureType.ComputePipelineCreateInfo, Stage = stageInfo, Layout = _temporalPipelineLayout };
+            _ctx.Vk.CreateComputePipelines(_ctx.Device, default, 1, &pipelineInfo, null, out _temporalPipeline);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, module, null);
+        }
+
+        private void InitComposePipeline()
+        {
+            _composeUsePushDescriptors = _ctx.PushDescriptor != null;
+
+            var code = VulkanShaderCompiler.LoadShaderBytes("hybrid_compose.comp.spv");
+            var module = CreateShaderModule(code);
+            var stageInfo = new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ComputeBit, Module = module, PName = (byte*)SilkMarshal.StringToPtr("main") };
+
+            var bindings = new DescriptorSetLayoutBinding[]
+            {
+                new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit },
+                new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit }
+            };
+
+            fixed (DescriptorSetLayoutBinding* pBindings = bindings)
+            {
+                var layoutInfo = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    // VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR = 0x00000001
+                    Flags = _composeUsePushDescriptors ? (DescriptorSetLayoutCreateFlags)0x00000001 : 0,
+                    BindingCount = (uint)bindings.Length,
+                    PBindings = pBindings
+                };
+                _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &layoutInfo, null, out _composeDescriptorLayout);
+            }
+
+            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.ComputeBit, Offset = 0, Size = 64 }; // mat4 invProj
+            var dsLayout = _composeDescriptorLayout;
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &dsLayout, PushConstantRangeCount = 1, PPushConstantRanges = &pushRange };
+            _ctx.Vk.CreatePipelineLayout(_ctx.Device, &pipelineLayoutInfo, null, out _composePipelineLayout);
+            var pipelineInfo = new ComputePipelineCreateInfo { SType = StructureType.ComputePipelineCreateInfo, Stage = stageInfo, Layout = _composePipelineLayout };
+            _ctx.Vk.CreateComputePipelines(_ctx.Device, default, 1, &pipelineInfo, null, out _composePipeline);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, module, null);
+
+            if (_composeUsePushDescriptors)
+            {
+                Console.WriteLine("[Vulkan] Compose pass: using VK_KHR_push_descriptor.");
+            }
+            else
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    var dsLayoutAlloc = _composeDescriptorLayout;
+                    var allocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 1, PSetLayouts = &dsLayoutAlloc };
+                    _ctx.Vk.AllocateDescriptorSets(_ctx.Device, &allocInfo, out _composeDescriptorSets[i]);
+                }
+            }
+        }
+
+        private int WriteComposeDescriptorUpdates(int fIdx, Span<WriteDescriptorSet> writes, Span<DescriptorImageInfo> imageInfos)
+        {
+            if (_renderColorView.Handle == 0 || _hybridHdrView.Handle == 0)
+                return 0;
+
+            // binding 0: rasterColor, binding 1: rasterLinearDepth, binding 2: rayColor, binding 3: finalOutput
+            imageInfos[0] = new DescriptorImageInfo { Sampler = _sampler, ImageView = _renderColorView,       ImageLayout = ImageLayout.General };
+            imageInfos[1] = new DescriptorImageInfo { Sampler = _sampler, ImageView = _renderLinearDepthView, ImageLayout = ImageLayout.General };
+            imageInfos[2] = new DescriptorImageInfo { Sampler = _sampler, ImageView = _rayResultView,         ImageLayout = ImageLayout.General };
+            imageInfos[3] = new DescriptorImageInfo {                     ImageView = _hybridHdrView,         ImageLayout = ImageLayout.General };
+
+            writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler };
+            writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler };
+            writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler };
+            writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage };
+            return 4;
+        }
+
+        public void UpdateComposeDescriptors(int fIdx)
+        {
+            // Push descriptors are recorded at dispatch time; no pool-side update needed.
+            if (_composeUsePushDescriptors) return;
+
+            var ds = _composeDescriptorSets[fIdx];
+            if (ds.Handle == 0) return;
+
+            Span<DescriptorImageInfo> imageInfos = stackalloc DescriptorImageInfo[4];
+            Span<WriteDescriptorSet> writes = stackalloc WriteDescriptorSet[4];
+            int count = WriteComposeDescriptorUpdates(fIdx, writes, imageInfos);
+            if (count == 0) return;
+
+            fixed (DescriptorImageInfo* pImageInfos = imageInfos)
+            fixed (WriteDescriptorSet* pWrites = writes)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    pWrites[i].DstSet = ds;
+                    pWrites[i].PImageInfo = pImageInfos + i;
+                }
+
+                _ctx.Vk.UpdateDescriptorSets(_ctx.Device, (uint)count, pWrites, 0, null);
+            }
+        }
+
+        /// <summary>
+        /// Pushes the four compose bindings inline into the command buffer (no pool alloc).
+        /// Requires <c>VK_KHR_push_descriptor</c> and a layout created with the push flag.
+        /// </summary>
+        private void PushComposeDescriptors(CommandBuffer cmd)
+        {
+            var push = _ctx.PushDescriptor;
+            if (push == null) return;
+
+            Span<DescriptorImageInfo> imageInfos = stackalloc DescriptorImageInfo[4];
+            Span<WriteDescriptorSet> writes = stackalloc WriteDescriptorSet[4];
+            int count = WriteComposeDescriptorUpdates(0, writes, imageInfos);
+            if (count == 0) return;
+
+            fixed (DescriptorImageInfo* pImageInfos = imageInfos)
+            fixed (WriteDescriptorSet* pWrites = writes)
+            {
+                for (int i = 0; i < count; i++)
+                    pWrites[i].PImageInfo = pImageInfos + i;
+
+                push.CmdPushDescriptorSet(
+                    cmd,
+                    PipelineBindPoint.Compute,
+                    _composePipelineLayout,
+                    0,
+                    (uint)count,
+                    pWrites);
+            }
+        }
+
+        private List<string> _customChitShaders = new List<string>();
+        private readonly Dictionary<string, uint> _customChitSbtOffsets = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        private uint _rtShaderGroupCount;
+        private readonly object _rtPipelineLock = new();
+
+        private uint ResolveCustomChitSbtOffset(string? spvPath)
+        {
+            if (string.IsNullOrEmpty(spvPath))
+                return 0;
+            return _customChitSbtOffsets.TryGetValue(spvPath, out var offset) ? offset : 0;
+        }
+
+        /// Ensures the RT pipeline + SBT exist before recording TraceRays (first Raytraced entity, or after recreate).
+        private void EnsureRtPipelineReady()
+        {
+            if (_rtPipeline.Handle != 0)
+                return;
+            lock (_rtPipelineLock)
+            {
+                if (_rtPipeline.Handle != 0)
+                    return;
+                RecreateRTPipelineCore();
+            }
+        }
+
+        private void RecreateRTPipeline()
+        {
+            lock (_rtPipelineLock)
+            {
+                RecreateRTPipelineCore();
+            }
+        }
+
+        private void RecreateRTPipelineCore()
+        {
+            _ctx.SafeDeviceWaitIdle();
+
+            if (_rtPipeline.Handle != 0) _ctx.Vk.DestroyPipeline(_ctx.Device, _rtPipeline, null);
+
+            var rGenCode = VulkanShaderCompiler.LoadShaderBytes("rt_gen.rgen.spv");
+            var rMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_miss.rmiss.spv");
+            var shadowMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_shadow.rmiss.spv");
+            var rChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_chit.rchit.spv");
+            var rSkelChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_skel.rchit.spv");
+
+            var rGenModule = CreateShaderModule(rGenCode);
+            var rMissModule = CreateShaderModule(rMissCode);
+            var shadowMissModule = CreateShaderModule(shadowMissCode);
+            var rChitModule = CreateShaderModule(rChitCode);
+            var rSkelChitModule = CreateShaderModule(rSkelChitCode);
+
+            var stagesList = new List<PipelineShaderStageCreateInfo>
+            {
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.RaygenBitKhr, Module = rGenModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = rMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = shadowMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rSkelChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") }
+            };
+
+            var groupsList = new List<RayTracingShaderGroupCreateInfoKHR>
+            {
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 0, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 1, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 2, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 3, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 4, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr }
+            };
+
+            _customChitSbtOffsets.Clear();
+            var customModules = new List<ShaderModule>();
+            for (int i = 0; i < _customChitShaders.Count; i++)
+            {
+                string path = _customChitShaders[i];
+                if (!File.Exists(path))
+                    continue;
+
+                var code = File.ReadAllBytes(path);
+                var mod = CreateShaderModule(code);
+                customModules.Add(mod);
+
+                uint stageIndex = (uint)stagesList.Count;
+                stagesList.Add(new PipelineShaderStageCreateInfo
+                {
+                    SType = StructureType.PipelineShaderStageCreateInfo,
+                    Stage = ShaderStageFlags.ClosestHitBitKhr,
+                    Module = mod,
+                    PName = (byte*)SilkMarshal.StringToPtr("main")
+                });
+
+                // Hit-group region offsets: 0=default chit, 1=skeletal chit, 2+=custom chits.
+                _customChitSbtOffsets[path] = (uint)(2 + _customChitSbtOffsets.Count);
+
+                groupsList.Add(new RayTracingShaderGroupCreateInfoKHR
+                {
+                    SType = StructureType.RayTracingShaderGroupCreateInfoKhr,
+                    Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr,
+                    GeneralShader = Vk.ShaderUnusedKhr,
+                    ClosestHitShader = stageIndex,
+                    AnyHitShader = Vk.ShaderUnusedKhr,
+                    IntersectionShader = Vk.ShaderUnusedKhr
+                });
+            }
+
+            var stages = stagesList.ToArray();
+            var groups = groupsList.ToArray();
+            _rtShaderGroupCount = (uint)groups.Length;
+
+            fixed (PipelineShaderStageCreateInfo* pStages = stages)
+            fixed (RayTracingShaderGroupCreateInfoKHR* pGroups = groups)
+            {
+                var rtPipelineInfo = new RayTracingPipelineCreateInfoKHR { SType = StructureType.RayTracingPipelineCreateInfoKhr, StageCount = (uint)stages.Length, PStages = pStages, GroupCount = (uint)groups.Length, PGroups = pGroups, MaxPipelineRayRecursionDepth = 2, Layout = _pipelineLayout };
+                var res = _ctx.RTPipeline.CreateRayTracingPipelines(_ctx.Device, default, default, 1, &rtPipelineInfo, null, out _rtPipeline);
+                if (res != Result.Success) throw new Exception($"Failed to create RT pipeline: {res}");
+                if (_rtPipeline.Handle == 0) throw new Exception("CreateRayTracingPipelines returned a null pipeline handle.");
+            }
+
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rGenModule, null);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rMissModule, null);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, shadowMissModule, null);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rChitModule, null);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rSkelChitModule, null);
+            foreach (var mod in customModules)
+            {
+                _ctx.Vk.DestroyShaderModule(_ctx.Device, mod, null);
+            }
+
+            foreach (var s in stages) SilkMarshal.Free((IntPtr)s.PName);
+            BuildSBT();
+        }
+
+        private void CollectCustomChitPathsRecursive(GameObject node, List<string> customPaths)
+        {
+            if (node is GraphNode gn)
+            {
+                if (!gn.IsActive) return;
+                if (gn.RenderKind == RenderKind.Raytraced)
+                {
+                    foreach (var comp in gn.Components)
+                    {
+                        if (!comp.IsEnabled) continue;
+                        // For Raytraced nodes, prefer RaytracedMaterial; fall back to Material
+                        // so materials assigned via SetMaterial() are also registered in the RT pipeline.
+                        Material? mat = comp is StaticMeshComponent smc
+                            ? (smc.RaytracedMaterial ?? smc.Material)
+                            : comp is SkeletalMeshComponent skmc
+                                ? (skmc.RaytracedMaterial ?? skmc.Material)
+                                : null;
+                        if (mat is UserMaterial userMat && !string.IsNullOrEmpty(userMat.VulkanChitSpvPath))
+                        {
+                            if (!customPaths.Contains(userMat.VulkanChitSpvPath))
+                                customPaths.Add(userMat.VulkanChitSpvPath);
+                        }
+                    }
+                }
+                foreach (var child in gn.Children)
+                {
+                    CollectCustomChitPathsRecursive(child, customPaths);
+                }
+            }
+        }
+
+        private void BuildSBT()
+        {
+            var props = new PhysicalDeviceRayTracingPipelinePropertiesKHR { SType = StructureType.PhysicalDeviceRayTracingPipelinePropertiesKhr };
+            var devProps = new PhysicalDeviceProperties2 { SType = StructureType.PhysicalDeviceProperties2, PNext = &props };
+            _ctx.Vk.GetPhysicalDeviceProperties2(_ctx.PhysicalDevice, &devProps);
+            uint handleSize = props.ShaderGroupHandleSize; uint handleAlignment = props.ShaderGroupBaseAlignment; 
+            uint groupCount = _rtShaderGroupCount > 0 ? _rtShaderGroupCount : 5u;
+            uint alignedSize = (handleSize + handleAlignment - 1) & ~(handleAlignment - 1); ulong sbtSize = (ulong)alignedSize * groupCount;
+            _sbtBuffer?.Dispose(); _sbtBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sbtSize, BufferUsageFlags.ShaderBindingTableBitKhr | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            byte[] handles = new byte[handleSize * groupCount]; fixed (byte* pHandles = handles) { _ctx.RTPipeline.GetRayTracingShaderGroupHandles(_ctx.Device, _rtPipeline, 0, groupCount, (nuint)handles.Length, pHandles); }
+            byte[] alignedHandles = new byte[sbtSize]; for (int i = 0; i < (int)groupCount; i++) { Array.Copy(handles, i * (int)handleSize, alignedHandles, i * (int)alignedSize, (int)handleSize); }
+            fixed (void* pAH = alignedHandles) _sbtBuffer.CopyFrom(pAH, sbtSize);
+            ulong baseAddr = _sbtBuffer.GetDeviceAddress();
+            _raygenRegion = new StridedDeviceAddressRegionKHR { DeviceAddress = baseAddr, Stride = alignedSize, Size = alignedSize };
+            _missRegion = new StridedDeviceAddressRegionKHR { DeviceAddress = baseAddr + alignedSize, Stride = alignedSize, Size = alignedSize * 2 };
+            _hitRegion = new StridedDeviceAddressRegionKHR { DeviceAddress = baseAddr + alignedSize * 3, Stride = alignedSize, Size = alignedSize * (groupCount - 3) };
+        }
+
+        public void UpdateDescriptors()
+        {
+            int fIdx = GameRenderer.FrameIndex;
+            lock (_descriptorLock)
+            {
+                if (!_descriptorsDirty[fIdx] && _textureDescriptorSet.Handle != 0 && _asManager.TLAS.Handle == _lastTlasHandles[fIdx]) return;
+                
+                UpdateRTDescriptors(fIdx);
+                UpdateTextureDescriptors();
+                UpdateDenoiseDescriptors(fIdx);
+                UpdateTemporalDescriptors(fIdx);
+                UpdateComposeDescriptors(fIdx);
+                _lastTlasHandles[fIdx] = _asManager.TLAS.Handle;
+                _descriptorsDirty[fIdx] = false;
+            }
+        }
+
+        public void UpdateRTDescriptors(int fIdx)
+        {
+            var ds = _rtDescriptorSets[fIdx];
+            if (ds.Handle == 0) return;
+            if (_rayResultView.Handle == 0) return; // Safety check
+            var tlas = _asManager.TLAS;
+
+            var storageImageInfo = new DescriptorImageInfo { ImageView = _rayResultView, ImageLayout = ImageLayout.General };
+            var depthInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = _renderDepthView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var normalStorageInfo = new DescriptorImageInfo { ImageView = _renderNormalView, ImageLayout = ImageLayout.General };
+            var denoiseInfo = new DescriptorImageInfo { ImageView = _denoiseImageView, ImageLayout = ImageLayout.General };
+            var albedoInfo = new DescriptorImageInfo { ImageView = _renderAlbedoView, ImageLayout = ImageLayout.General };
+            var historyInfo = new DescriptorImageInfo { ImageView = _historyImageView, ImageLayout = ImageLayout.General };
+            var historyNormalInfo = new DescriptorImageInfo { ImageView = _historyNormalView, ImageLayout = ImageLayout.General };
+            var historyVarInfo = new DescriptorImageInfo { ImageLayout = ImageLayout.General, ImageView = _historyVarianceView };
+
+            var writes = new List<WriteDescriptorSet>();
+            
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &storageImageInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &depthInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &normalStorageInfo });
+            
+            // Texture array Binding 4 removed (moved to UpdateTextureDescriptors)
+                
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &denoiseInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 6, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &normalStorageInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 7, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 8, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 9, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyNormalInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 10, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyVarInfo });
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 11, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoInfo });
+            
+            var envInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = EnvMapView.Handle != 0 ? EnvMapView : _dummyCubeView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 12, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &envInfo });
+
+            if (tlas.Handle != 0)
+            {
+                var asHandles = stackalloc AccelerationStructureKHR[1] { tlas };
+                var asWriteInfo = new WriteDescriptorSetAccelerationStructureKHR { SType = StructureType.WriteDescriptorSetAccelerationStructureKhr, AccelerationStructureCount = 1, PAccelerationStructures = asHandles };
+                var asWrite = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.AccelerationStructureKhr, PNext = &asWriteInfo };
+                writes.Add(asWrite);
+            }
+
+            var writeArray = writes.ToArray();
+            fixed (WriteDescriptorSet* pWrites = writeArray) { _ctx.Vk.UpdateDescriptorSets(_ctx.Device, (uint)writeArray.Length, pWrites, 0, null); }
+        }
+
+        public void UpdateTextureDescriptors()
+        {
+            if (_textureDescriptorSet.Handle == 0)
+            {
+                var layout = _textureDescriptorLayout;
+                var allocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 1, PSetLayouts = &layout };
+                _ctx.Vk.AllocateDescriptorSets(_ctx.Device, &allocInfo, out _textureDescriptorSet);
+            }
+
+            var textureInfos = new DescriptorImageInfo[MAX_TEXTURES];
+            lock (_textureLock)
+            {
+                for (int i = 0; i < MAX_TEXTURES; i++)
+                {
+                    ImageView view = _dummy2DView;
+                    ImageLayout layout = ImageLayout.ShaderReadOnlyOptimal;
+                    if (i < _vulkanTextures.Count)
+                    {
+                        var res = _vulkanTextures[i];
+                        if (res.ImageView.Handle != 0)
+                        {
+                            view = res.ImageView;
+                            layout = res.PreferredLayout;
+                        }
+                    }
+                    textureInfos[i] = new DescriptorImageInfo { Sampler = _sampler, ImageView = view, ImageLayout = layout };
+                }
+            }
+
+            fixed (DescriptorImageInfo* pTextures = textureInfos)
+            {
+                var write = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _textureDescriptorSet, DstBinding = 0, DescriptorCount = MAX_TEXTURES, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = pTextures };
+                _ctx.Vk.UpdateDescriptorSets(_ctx.Device, 1, &write, 0, null);
+            }
+        }
+
+        public void UpdateDenoiseDescriptors(int fIdx)
+        {
+            var ds = _denoiseDescriptorSets[fIdx];
+            if (ds.Handle == 0) return;
+            if (_rayResultView.Handle == 0 || _denoiseImageView.Handle == 0) return;
+
+            var storageImageInfo = new DescriptorImageInfo { ImageView = _rayResultView, ImageLayout = ImageLayout.General };
+            var depthInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = _renderDepthView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var normalStorageInfo = new DescriptorImageInfo { ImageView = _renderNormalView, ImageLayout = ImageLayout.General };
+            var denoiseOutputInfo = new DescriptorImageInfo { ImageView = _denoiseImageView, ImageLayout = ImageLayout.General };
+            var albedoInfo = new DescriptorImageInfo { ImageView = _renderAlbedoView, ImageLayout = ImageLayout.General };
+            var historyVarInfo = new DescriptorImageInfo { ImageLayout = ImageLayout.General, ImageView = _renderVarianceView };
+
+            var writes = stackalloc WriteDescriptorSet[7];
+            writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &storageImageInfo };
+            writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &depthInfo };
+            writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &normalStorageInfo };
+            writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &denoiseOutputInfo };
+            writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 6, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &normalStorageInfo };
+            writes[5] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 7, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoInfo };
+            writes[6] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 10, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyVarInfo };
+
+            _ctx.Vk.UpdateDescriptorSets(_ctx.Device, 7, writes, 0, null);
+        }
+
+        public void UpdateTemporalDescriptors(int fIdx)
+        {
+            var ds = _temporalDescriptorSets[fIdx];
+            if (ds.Handle == 0) return;
+            if (_rayResultView.Handle == 0 || _historyImageView.Handle == 0) return;
+
+            var storageImageInfo = new DescriptorImageInfo { ImageView = _rayResultView, ImageLayout = ImageLayout.General };
+            var depthInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = _renderDepthView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var normalStorageInfo = new DescriptorImageInfo { ImageView = _renderNormalView, ImageLayout = ImageLayout.General };
+            var albedoInfo = new DescriptorImageInfo { ImageView = _renderAlbedoView, ImageLayout = ImageLayout.General };
+            var historyInfo = new DescriptorImageInfo { ImageView = _historyImageView, ImageLayout = ImageLayout.General };
+            var historyNormalInfo = new DescriptorImageInfo { ImageView = _historyNormalView, ImageLayout = ImageLayout.General };
+            var historyVarInfo = new DescriptorImageInfo { ImageLayout = ImageLayout.General, ImageView = _historyVarianceView };
+            var renderVarInfo = new DescriptorImageInfo { ImageLayout = ImageLayout.General, ImageView = _renderVarianceView };
+
+            var writes = stackalloc WriteDescriptorSet[8];
+            writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &storageImageInfo };
+            writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &depthInfo };
+            writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &normalStorageInfo };
+            writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 7, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoInfo };
+            writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 8, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyInfo };
+            writes[5] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 9, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyNormalInfo };
+            writes[6] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 10, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyVarInfo };
+            writes[7] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 11, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &renderVarInfo };
+
+            _ctx.Vk.UpdateDescriptorSets(_ctx.Device, 8, writes, 0, null);
+        }
+    
+
+
+
+        private void CreateDenoiseImage()
+        {
+            var info = new ImageCreateInfo { SType = StructureType.ImageCreateInfo, ImageType = ImageType.Type2D, Format = Format.R16G16B16A16Sfloat, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1), MipLevels = 1, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal, Usage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit, SharingMode = SharingMode.Exclusive, InitialLayout = ImageLayout.Undefined };
+            _ctx.Vk.CreateImage(_ctx.Device, &info, null, out _denoiseImage);
+            MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _denoiseImage, out reqs);
+            var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _denoiseMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _denoiseImage, _denoiseMemory, 0);
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _denoiseImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _denoiseImageView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _denoiseImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateHistoryImage()
+        {
+            var info = new ImageCreateInfo { SType = StructureType.ImageCreateInfo, ImageType = ImageType.Type2D, Format = Format.R16G16B16A16Sfloat, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1), MipLevels = 1, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal, Usage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit, SharingMode = SharingMode.Exclusive, InitialLayout = ImageLayout.Undefined };
+            _ctx.Vk.CreateImage(_ctx.Device, &info, null, out _historyImage);
+            MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _historyImage, out reqs);
+            var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _historyMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _historyImage, _historyMemory, 0);
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyImageView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateHistoryNormalImage()
+        {
+            var info = new ImageCreateInfo { SType = StructureType.ImageCreateInfo, ImageType = ImageType.Type2D, Format = Format.R16G16B16A16Sfloat, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1), MipLevels = 1, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal, Usage = ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit, SharingMode = SharingMode.Exclusive, InitialLayout = ImageLayout.Undefined };
+            _ctx.Vk.CreateImage(_ctx.Device, &info, null, out _historyNormalImage);
+            MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _historyNormalImage, out reqs);
+            var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _historyNormalMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _historyNormalImage, _historyNormalMemory, 0);
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyNormalImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyNormalView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateHistoryVarianceImage()
+        {
+            var info = new ImageCreateInfo { SType = StructureType.ImageCreateInfo, ImageType = ImageType.Type2D, Format = Format.R16G16Sfloat, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1), MipLevels = 1, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal, Usage = ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit, SharingMode = SharingMode.Exclusive, InitialLayout = ImageLayout.Undefined };
+            _ctx.Vk.CreateImage(_ctx.Device, &info, null, out _historyVarianceImage);
+            MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _historyVarianceImage, out reqs);
+            var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _historyVarianceMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _historyVarianceImage, _historyVarianceMemory, 0);
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyVarianceImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyVarianceView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateRenderVarianceImage()
+        {
+            var info = new ImageCreateInfo { SType = StructureType.ImageCreateInfo, ImageType = ImageType.Type2D, Format = Format.R16G16Sfloat, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1), MipLevels = 1, ArrayLayers = 1, Samples = SampleCountFlags.Count1Bit, Tiling = ImageTiling.Optimal, Usage = ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit, SharingMode = SharingMode.Exclusive, InitialLayout = ImageLayout.Undefined };
+            _ctx.Vk.CreateImage(_ctx.Device, &info, null, out _renderVarianceImage);
+            MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _renderVarianceImage, out reqs);
+            var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _renderVarianceMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _renderVarianceImage, _renderVarianceMemory, 0);
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVarianceImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderVarianceView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private (Image image, DeviceMemory memory, ulong size) CreateInternalImage(uint width, uint height, Format format, ImageUsageFlags usage)
+        {
+            bool isConcurrent = _ctx.QueueFamilyIndex != _ctx.ComputeQueueFamilyIndex;
+            uint* queueFamilyIndices = stackalloc uint[2];
+            if (isConcurrent)
+            {
+                queueFamilyIndices[0] = _ctx.QueueFamilyIndex;
+                queueFamilyIndices[1] = _ctx.ComputeQueueFamilyIndex;
+            }
+
+            var imageInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Format = format,
+                Extent = new Extent3D(width, height, 1),
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = usage,
+                SharingMode = isConcurrent ? SharingMode.Concurrent : SharingMode.Exclusive,
+                QueueFamilyIndexCount = isConcurrent ? 2u : 0u,
+                PQueueFamilyIndices = isConcurrent ? queueFamilyIndices : null,
+                InitialLayout = ImageLayout.Undefined
+            };
+
+            if (_ctx.Vk.CreateImage(_ctx.Device, &imageInfo, null, out var image) != Result.Success)
+                throw new Exception("Failed to create Vulkan image.");
+
+            MemoryRequirements memReqs;
+            _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, image, out memReqs);
+
+            var allocInfo = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = memReqs.Size,
+                MemoryTypeIndex = FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+
+            if (_ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out var memory) != Result.Success)
+                throw new Exception("Failed to allocate Vulkan memory.");
+
+            _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
+
+            return (image, memory, memReqs.Size);
+        }
+
+        private (Image image, DeviceMemory memory, ulong size) CreateInternalMipImage(uint width, uint height, uint mipLevels, Format format, ImageUsageFlags usage)
+        {
+            bool isConcurrent = _ctx.QueueFamilyIndex != _ctx.ComputeQueueFamilyIndex;
+            uint* queueFamilyIndices = stackalloc uint[2];
+            if (isConcurrent)
+            {
+                queueFamilyIndices[0] = _ctx.QueueFamilyIndex;
+                queueFamilyIndices[1] = _ctx.ComputeQueueFamilyIndex;
+            }
+
+            var imageInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Format = format,
+                Extent = new Extent3D(width, height, 1),
+                MipLevels = mipLevels,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = usage,
+                SharingMode = isConcurrent ? SharingMode.Concurrent : SharingMode.Exclusive,
+                QueueFamilyIndexCount = isConcurrent ? 2u : 0u,
+                PQueueFamilyIndices = isConcurrent ? queueFamilyIndices : null,
+                InitialLayout = ImageLayout.Undefined
+            };
+
+            if (_ctx.Vk.CreateImage(_ctx.Device, &imageInfo, null, out var image) != Result.Success)
+                throw new Exception("Failed to create Vulkan mip image.");
+
+            MemoryRequirements memReqs;
+            _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, image, out memReqs);
+
+            var allocInfo = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = memReqs.Size,
+                MemoryTypeIndex = FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+
+            if (_ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out var memory) != Result.Success)
+                throw new Exception("Failed to allocate Vulkan memory.");
+
+            _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
+
+            return (image, memory, memReqs.Size);
+        }
+
+        private (Image image, DeviceMemory memory, ulong size) CreateInternalImage3D(uint width, uint height, uint depth, Format format, ImageUsageFlags usage)
+        {
+            bool isConcurrent = _ctx.QueueFamilyIndex != _ctx.ComputeQueueFamilyIndex;
+            uint* queueFamilyIndices = stackalloc uint[2];
+            if (isConcurrent)
+            {
+                queueFamilyIndices[0] = _ctx.QueueFamilyIndex;
+                queueFamilyIndices[1] = _ctx.ComputeQueueFamilyIndex;
+            }
+
+            var imageInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type3D,
+                Format = format,
+                Extent = new Extent3D(width, height, depth),
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = usage,
+                SharingMode = isConcurrent ? SharingMode.Concurrent : SharingMode.Exclusive,
+                QueueFamilyIndexCount = isConcurrent ? 2u : 0u,
+                PQueueFamilyIndices = isConcurrent ? queueFamilyIndices : null,
+                InitialLayout = ImageLayout.Undefined
+            };
+
+            if (_ctx.Vk.CreateImage(_ctx.Device, &imageInfo, null, out var image) != Result.Success)
+                throw new Exception("Failed to create Vulkan 3D image.");
+
+            MemoryRequirements memReqs;
+            _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, image, out memReqs);
+
+            var allocInfo = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = memReqs.Size,
+                MemoryTypeIndex = FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+
+            if (_ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out var memory) != Result.Success)
+                throw new Exception("Failed to allocate Vulkan memory for 3D image.");
+
+            _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
+
+            return (image, memory, memReqs.Size);
+        }
+
+        private ImageView CreateView3D(Image image, Format format)
+        {
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = image,
+                ViewType = ImageViewType.Type3D,
+                Format = format,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+
+            if (_ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out var view) != Result.Success)
+                throw new Exception("Failed to create Vulkan 3D image view.");
+
+            return view;
+        }
+
+        private void CreateFroxelImage()
+        {
+            ComputeFroxelDimensions(_renderWidth, _renderHeight, out _froxelWidth, out _froxelHeight);
+            var froxelUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit;
+
+            (_froxelImage, _froxelMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
+            _froxelView = CreateView3D(_froxelImage, Format.R16G16B16A16Sfloat);
+            ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General); });
+            Console.WriteLine($"[VulkanRTManager] FroxelImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelImage.Handle:x}");
+
+            (_froxelBlurredImage, _froxelBlurredMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
+            _froxelBlurredView = CreateView3D(_froxelBlurredImage, Format.R16G16B16A16Sfloat);
+            ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelBlurredImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
+            Console.WriteLine($"[VulkanRTManager] FroxelBlurredImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelBlurredImage.Handle:x}");
+        }
+
+        private void CreateMainImage()
+        {
+            (_renderColorImage, _renderColorMemory, _renderColorSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainColorImage handle: 0x{_renderColorImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderColorImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderColorView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateMainNormalImage()
+        {
+            (_renderNormalImage, _renderNormalMemory, _renderNormalSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit);
+            Console.WriteLine($"[VulkanRTManager] MainNormalImage handle: 0x{_renderNormalImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderNormalImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderNormalView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateMainAlbedoImage()
+        {
+            (_renderAlbedoImage, _renderAlbedoMemory, _renderAlbedoSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainAlbedoImage handle: 0x{_renderAlbedoImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderAlbedoImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderAlbedoView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderAlbedoImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateGtaoImage()
+        {
+            uint width = (uint)Math.Max(1, _renderWidth / 2);
+            uint height = (uint)Math.Max(1, _renderHeight / 2);
+            (_gtaoImage, _gtaoMemory, _) = CreateInternalImage(
+                width, height, Format.R16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit);
+            _gtaoView = CreateView(_gtaoImage, Format.R16Sfloat);
+            ExecuteOneTimeCommands(cmd =>
+                TransitionImageLayout(cmd, _gtaoImage, Format.R16Sfloat, ImageLayout.Undefined, ImageLayout.General));
+        }
+
+        private void DestroyHalfResImages()
+        {
+            if (_halfLitView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfLitView, null); _halfLitView = default; }
+            if (_halfLitImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfLitImage, null); _halfLitImage = default; }
+            if (_halfLitMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfLitMemory, null); _halfLitMemory = default; }
+
+            if (_halfResolveColorView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfResolveColorView, null); _halfResolveColorView = default; }
+            if (_halfResolveColorImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfResolveColorImage, null); _halfResolveColorImage = default; }
+            if (_halfResolveColorMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfResolveColorMemory, null); _halfResolveColorMemory = default; }
+
+            if (_halfLinearDepthView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfLinearDepthView, null); _halfLinearDepthView = default; }
+            if (_halfLinearDepthImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfLinearDepthImage, null); _halfLinearDepthImage = default; }
+            if (_halfLinearDepthMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfLinearDepthMemory, null); _halfLinearDepthMemory = default; }
+
+            if (_halfVelocityView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfVelocityView, null); _halfVelocityView = default; }
+            if (_halfVelocityImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfVelocityImage, null); _halfVelocityImage = default; }
+            if (_halfVelocityMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfVelocityMemory, null); _halfVelocityMemory = default; }
+
+            if (_halfNormalView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfNormalView, null); _halfNormalView = default; }
+            if (_halfNormalImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfNormalImage, null); _halfNormalImage = default; }
+            if (_halfNormalMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfNormalMemory, null); _halfNormalMemory = default; }
+
+            if (_halfAlbedoView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _halfAlbedoView, null); _halfAlbedoView = default; }
+            if (_halfAlbedoImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _halfAlbedoImage, null); _halfAlbedoImage = default; }
+            if (_halfAlbedoMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _halfAlbedoMemory, null); _halfAlbedoMemory = default; }
+        }
+
+        private void CreateHalfResImages()
+        {
+            DestroyHalfResImages();
+            uint hw = (uint)HalfRenderWidth;
+            uint hh = (uint)HalfRenderHeight;
+            var colorUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit;
+            var gbufUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit;
+
+            (_halfAlbedoImage, _halfAlbedoMemory, _) = CreateInternalImage(hw, hh, Format.R16G16B16A16Sfloat, gbufUsage);
+            _halfAlbedoView = CreateView(_halfAlbedoImage, Format.R16G16B16A16Sfloat);
+            (_halfNormalImage, _halfNormalMemory, _) = CreateInternalImage(hw, hh, Format.R16G16B16A16Sfloat, gbufUsage);
+            _halfNormalView = CreateView(_halfNormalImage, Format.R16G16B16A16Sfloat);
+            (_halfVelocityImage, _halfVelocityMemory, _) = CreateInternalImage(hw, hh, Format.R16G16B16A16Sfloat, gbufUsage);
+            _halfVelocityView = CreateView(_halfVelocityImage, Format.R16G16B16A16Sfloat);
+            (_halfLinearDepthImage, _halfLinearDepthMemory, _) = CreateInternalImage(hw, hh, Format.R32Sfloat, gbufUsage);
+            _halfLinearDepthView = CreateView(_halfLinearDepthImage, Format.R32Sfloat);
+            (_halfResolveColorImage, _halfResolveColorMemory, _) = CreateInternalImage(hw, hh, Format.R16G16B16A16Sfloat, colorUsage);
+            _halfResolveColorView = CreateView(_halfResolveColorImage, Format.R16G16B16A16Sfloat);
+            (_halfLitImage, _halfLitMemory, _) = CreateInternalImage(hw, hh, Format.R16G16B16A16Sfloat, colorUsage);
+            _halfLitView = CreateView(_halfLitImage, Format.R16G16B16A16Sfloat);
+
+            ExecuteOneTimeCommands(cmd =>
+            {
+                var images = stackalloc Image[6];
+                images[0] = _halfAlbedoImage; images[1] = _halfNormalImage; images[2] = _halfVelocityImage;
+                images[3] = _halfLinearDepthImage; images[4] = _halfResolveColorImage; images[5] = _halfLitImage;
+                for (int i = 0; i < 6; i++)
+                {
+                    var barrier = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.Undefined,
+                        NewLayout = ImageLayout.General,
+                        Image = images[i],
+                        SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                        DstAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+                }
+            });
+        }
+        private void CreateMainVisImage()
+        {
+            (_renderVisImage, _renderVisMemory, _renderVisSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R32G32Uint, ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.StorageBit);
+            Console.WriteLine($"[VulkanRTManager] MainVisImage handle: 0x{_renderVisImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVisImage, ViewType = ImageViewType.Type2D, Format = Format.R32G32Uint, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderVisView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVisImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateHybridHdrImage()
+        {
+            if (_hybridHdrView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _hybridHdrView, null); _hybridHdrView = default; }
+            if (_hybridHdrImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _hybridHdrImage, null); _hybridHdrImage = default; }
+            if (_hybridHdrMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _hybridHdrMemory, null); _hybridHdrMemory = default; }
+
+            (_hybridHdrImage, _hybridHdrMemory, _) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _hybridHdrView = CreateView(_hybridHdrImage, Format.R16G16B16A16Sfloat);
+            ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _hybridHdrImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General); });
+        }
+
+        private void CreateMainDepthImage()
+        {
+            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
+            Console.WriteLine($"[VulkanRTManager] MainDepthImage handle: 0x{_renderDepthImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderDepthImage, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderDepthView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _renderDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateRayResultImage()
+        {
+            if (_rayResultView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _rayResultView, null); _rayResultView = default; }
+            if (_rayResultImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _rayResultImage, null); _rayResultImage = default; }
+            if (_rayResultMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _rayResultMemory, null); _rayResultMemory = default; }
+
+            (_rayResultImage, _rayResultMemory, _rayResultSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit);
+            _rayResultView = CreateView(_rayResultImage, Format.R16G16B16A16Sfloat);
+            ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _rayResultImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General); });
+        }
+
+        private void CreateMainLinearDepthImage()
+        {
+            if (_renderLinearDepthView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthView, null); _renderLinearDepthView = default; }
+            if (_renderLinearDepthFullView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthFullView, null); _renderLinearDepthFullView = default; }
+            if (_renderLinearDepthMipViews != null)
+            {
+                for (int i = 0; i < _renderLinearDepthMipViews.Length; i++)
+                {
+                    if (_renderLinearDepthMipViews[i].Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthMipViews[i], null); _renderLinearDepthMipViews[i] = default; }
+                }
+            }
+            if (_renderLinearDepthImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _renderLinearDepthImage, null); _renderLinearDepthImage = default; }
+            if (_renderLinearDepthMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _renderLinearDepthMemory, null); _renderLinearDepthMemory = default; }
+
+            _renderLinearDepthMipLevels = (uint)Math.Floor(Math.Log2(Math.Max(_renderWidth, _renderHeight))) + 1;
+            (_renderLinearDepthImage, _renderLinearDepthMemory, _renderLinearDepthSize) = CreateInternalMipImage((uint)_renderWidth, (uint)_renderHeight, _renderLinearDepthMipLevels, Format.R32Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainLinearDepthImage handle: 0x{_renderLinearDepthImage.Handle:x} (Mips: {_renderLinearDepthMipLevels})");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderLinearDepthImage, ViewType = ImageViewType.Type2D, Format = Format.R32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderLinearDepthView);
+
+            var fullViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderLinearDepthImage, ViewType = ImageViewType.Type2D, Format = Format.R32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, _renderLinearDepthMipLevels, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &fullViewInfo, null, out _renderLinearDepthFullView);
+
+            _renderLinearDepthMipViews = new ImageView[_renderLinearDepthMipLevels];
+            for (uint i = 0; i < _renderLinearDepthMipLevels; i++)
+            {
+                var mipViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderLinearDepthImage, ViewType = ImageViewType.Type2D, Format = Format.R32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, i, 1, 0, 1) };
+                _ctx.Vk.CreateImageView(_ctx.Device, &mipViewInfo, null, out _renderLinearDepthMipViews[i]);
+            }
+
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderLinearDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, _renderLinearDepthMipLevels, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateMainVelocityImage()
+        {
+            (_renderVelocityImage, _renderVelocityMemory, _renderVelocitySize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainVelocityImage handle: 0x{_renderVelocityImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVelocityImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderVelocityView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVelocityImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateVRSImage()
+        {
+            if (!_ctx.VRSSupported) return;
+
+            uint texelSize = _ctx.VRSTexelSize.Width;
+            uint vrsWidth = ((uint)_renderWidth + texelSize - 1) / texelSize;
+            uint vrsHeight = ((uint)_renderHeight + texelSize - 1) / texelSize;
+
+            (_vrsImage, _vrsMemory, _) = CreateInternalImage(vrsWidth, vrsHeight, Format.R8Uint, ImageUsageFlags.StorageBit | ImageUsageFlags.FragmentShadingRateAttachmentBitKhr);
+            Console.WriteLine($"[VulkanRTManager] VRSImage handle: 0x{_vrsImage.Handle:x} ({vrsWidth}x{vrsHeight})");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _vrsImage, ViewType = ImageViewType.Type2D, Format = Format.R8Uint, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _vrsView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _vrsImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateMainUpscaleOutputImage()
+        {
+            (_mainUpscaleOutputImage, _mainUpscaleOutputMemory, _mainUpscaleOutputSize) = CreateInternalImage((uint)_width, (uint)_height, Format.R8G8B8A8Unorm, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainUpscaleOutputImage handle: 0x{_mainUpscaleOutputImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainUpscaleOutputImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _mainUpscaleOutputView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _mainUpscaleOutputImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void CreateMainSdrColorImage()
+        {
+            (_mainSdrColorImage, _mainSdrColorMemory, _mainSdrColorSize) = CreateInternalImage((uint)_width, (uint)_height, Format.R8G8B8A8Unorm, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainSdrColorImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _mainSdrColorView);
+            ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _mainSdrColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        public void ComposeHybrid(CommandBuffer cmd, Matrix4 proj, float near, float far)
+        {
+            if (_renderColorView.Handle == 0 || _hybridHdrView.Handle == 0) 
+            {
+                Console.WriteLine($"[VulkanRT] ComposeHybrid SKIPPED: ColorView={_renderColorView.Handle:X}, HdrView={_hybridHdrView.Handle:X}");
+                return;
+            }
+           //Console.WriteLine($"[VulkanRT] Composing Hybrid: {near} to {far}");
+
+            // Consolidated Input Barrier: Ensure all inputs are in GENERAL and synchronized
+            var barriers = stackalloc ImageMemoryBarrier[4];
+            // 1. Raster Color: Wait for Rasterizer (ColorAttachment)
+            barriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            // 2. Ray Result: Wait for Raytracer / Denoise (Compute/RT)
+            barriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            // 3. Raster Linear Depth: Wait for Resolve Pass
+            barriers[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderLinearDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            // 4. Hybrid Output: Clear/Prepare for writing
+            barriers[3] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _hybridHdrImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit };
+            
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 4, barriers);
+
+            _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _composePipeline);
+            if (_composeUsePushDescriptors)
+            {
+                PushComposeDescriptors(cmd);
+            }
+            else
+            {
+                var ds = _composeDescriptorSets[GameRenderer.FrameIndex];
+                _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _composePipelineLayout, 0, 1, &ds, 0, null);
+            }
+
+            // Send the inverse projection matrix to reconstruct view-space Z in the composition pass
+            var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
+            var vProj = proj * zRemap;
+            var invProj = Matrix4.Invert(vProj);
+            _ctx.Vk.CmdPushConstants(cmd, _composePipelineLayout, ShaderStageFlags.ComputeBit, 0, 64, &invProj);
+
+            _ctx.Vk.CmdDispatch(cmd, ((uint)_renderWidth + 15) / 16, ((uint)_renderHeight + 15) / 16, 1);
+        }
+
+        private int _renderTargetW, _renderTargetH;
+
+        public void ResizeRenderTargets(int w, int h)
+        {
+            // Guard: only recreate if dimensions actually changed
+            if (w == _renderTargetW && h == _renderTargetH && _renderColorImage.Handle != 0) return;
+            _renderTargetW = w;
+            _renderTargetH = h;
+
+            _colorOutputTex = null;
+            _rasterColorOutputTex = null;
+            _normalOutputTex = null;
+            _albedoOutputTex = null;
+            _velocityOutputTex = null;
+            _sdrOutputTex = null;
+            _upscaleOutputTex = null;
+            DestroyUiStableSdr();
+
+            if (_renderColorImage.Handle != 0)
+            {
+                _ctx.SafeDeviceWaitIdle(); // Ensure GPU is idle before destroying resources
+
+                // G-Buffer Targets
+                if (_renderColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderColorView, null);
+                if (_renderColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderColorImage, null);
+                if (_renderColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderColorMemory, null);
+
+                if (_renderVelocityView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null);
+                if (_renderVelocityImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null);
+                if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
+
+                if (_renderDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderDepthView, null);
+                if (_renderDepthImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderDepthImage, null);
+                if (_renderDepthMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderDepthMemory, null);
+
+                if (_renderNormalView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderNormalView, null);
+                if (_renderNormalImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderNormalImage, null);
+                if (_renderNormalMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderNormalMemory, null);
+
+                if (_renderAlbedoView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderAlbedoView, null);
+                if (_renderAlbedoImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderAlbedoImage, null);
+                if (_renderAlbedoMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderAlbedoMemory, null);
+                
+                if (_hybridHdrView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _hybridHdrView, null);
+                if (_hybridHdrImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _hybridHdrImage, null);
+                if (_hybridHdrMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _hybridHdrMemory, null);
+
+                for (int i = 0; i < 2; i++)
+                {
+                    if (_postProcessViews[i].Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _postProcessViews[i], null);
+                    if (_postProcessImages[i].Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _postProcessImages[i], null);
+                    if (_postProcessMemories[i].Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _postProcessMemories[i], null);
+                    _postProcessViews[i] = default; _postProcessImages[i] = default; _postProcessMemories[i] = default;
+                }
+
+                if (_rayResultView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _rayResultView, null);
+                if (_rayResultImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _rayResultImage, null);
+                if (_rayResultMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _rayResultMemory, null);
+
+                // Output Targets
+                if (_mainSdrColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainSdrColorView, null);
+                if (_mainSdrColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainSdrColorImage, null);
+                if (_mainSdrColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainSdrColorMemory, null);
+
+                if (_renderVelocityView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null);
+                if (_renderVelocityImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null);
+                if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
+
+                if (_mainUpscaleOutputView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainUpscaleOutputView, null);
+                if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
+                if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
+            }
+
+            // Create Color
+            (_renderColorImage, _renderColorMemory, _renderColorSize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _renderColorView = CreateView(_renderColorImage, Format.R16G16B16A16Sfloat);
+
+            // Create Albedo
+            (_renderAlbedoImage, _renderAlbedoMemory, _renderAlbedoSize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _renderAlbedoView = CreateView(_renderAlbedoImage, Format.R16G16B16A16Sfloat);
+
+            // Create Ray Result (New)
+            (_rayResultImage, _rayResultMemory, _rayResultSize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _rayResultView = CreateView(_rayResultImage, Format.R16G16B16A16Sfloat);
+
+            // Create Normal
+            (_renderNormalImage, _renderNormalMemory, _renderNormalSize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _renderNormalView = CreateView(_renderNormalImage, Format.R16G16B16A16Sfloat);
+
+            // Create Velocity
+            (_renderVelocityImage, _renderVelocityMemory, _renderVelocitySize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _renderVelocityView = CreateView(_renderVelocityImage, Format.R16G16B16A16Sfloat);
+            
+            // Create Hybrid HDR (New)
+            (_hybridHdrImage, _hybridHdrMemory, _) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            _hybridHdrView = CreateView(_hybridHdrImage, Format.R16G16B16A16Sfloat);
+
+            ExecuteOneTimeCommands(cmd => {
+                TransitionImageLayout(cmd, _renderColorImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                TransitionImageLayout(cmd, _renderAlbedoImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                TransitionImageLayout(cmd, _renderNormalImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                TransitionImageLayout(cmd, _renderVelocityImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                TransitionImageLayout(cmd, _rayResultImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                TransitionImageLayout(cmd, _hybridHdrImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+            });
+
+            // Create Depth
+            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)w, (uint)h, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
+            var depthViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderDepthImage, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &depthViewInfo, null, out _renderDepthView);
+
+            // Create Additional Targets
+            CreateMainLinearDepthImage();
+            CreateMainVisImage();
+            CreateDenoiseImage();
+            CreateHistoryImage();
+            CreateHistoryNormalImage();
+            CreateHistoryVarianceImage();
+            CreateRenderVarianceImage();
+            CreateMainSdrColorImage();
+            CreateMainVelocityImage();
+            CreateMainUpscaleOutputImage();
+
+            for (int i = 0; i < 2; i++)
+            {
+                UpdateRTDescriptors(i);
+                UpdateComposeDescriptors(i);
+            }
+        }
+
+        private void DisposeBloomImages()
+        {
+            if (_bloomTempView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _bloomTempView, null);
+            if (_bloomTempImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _bloomTempImage, null);
+            if (_bloomTempMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _bloomTempMemory, null);
+            _bloomTempView = default;
+            _bloomTempImage = default;
+            _bloomTempMemory = default;
+
+            for (int i = 0; i < BloomMipCount; i++)
+            {
+                if (_bloomMipViews[i].Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _bloomMipViews[i], null);
+                if (_bloomMipImages[i].Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _bloomMipImages[i], null);
+                if (_bloomMipMemories[i].Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _bloomMipMemories[i], null);
+                _bloomMipViews[i] = default;
+                _bloomMipImages[i] = default;
+                _bloomMipMemories[i] = default;
+                _bloomMipWidths[i] = 0;
+                _bloomMipHeights[i] = 0;
+            }
+        }
+
+        private void CreateBloomImages()
+        {
+            DisposeBloomImages();
+            // Full-res mip 0: screen-space blur radius stays consistent at any camera distance.
+            int w = Math.Max(1, _renderWidth);
+            int h = Math.Max(1, _renderHeight);
+            var usage = ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.StorageBit;
+
+            (_bloomTempImage, _bloomTempMemory, _) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, usage);
+            _bloomTempView = CreateView(_bloomTempImage, Format.R16G16B16A16Sfloat);
+            ExecuteOneTimeCommands(cmd =>
+            {
+                var barrier = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.Undefined,
+                    NewLayout = ImageLayout.General,
+                    Image = _bloomTempImage,
+                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+            });
+
+            for (int i = 0; i < BloomMipCount; i++)
+            {
+                _bloomMipWidths[i] = w;
+                _bloomMipHeights[i] = h;
+                (_bloomMipImages[i], _bloomMipMemories[i], _) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, usage);
+                _bloomMipViews[i] = CreateView(_bloomMipImages[i], Format.R16G16B16A16Sfloat);
+                ExecuteOneTimeCommands(cmd =>
+                {
+                    var barrier = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.Undefined,
+                        NewLayout = ImageLayout.General,
+                        Image = _bloomMipImages[i],
+                        SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                        DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+                });
+                w = Math.Max(1, w / 2);
+                h = Math.Max(1, h / 2);
+            }
+        }
+
+        private ImageView CreateView(Image image, Format format)
+        {
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = image, ViewType = ImageViewType.Type2D, Format = format, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out var view);
+            return view;
+        }
+
+        private void CreateDummySampledImage()
+        {
+            // --- Cube-compatible dummy (for cubemap / global texture array slots) ---
+            var imgInfo = new ImageCreateInfo 
+            { 
+                SType = StructureType.ImageCreateInfo, 
+                ImageType = ImageType.Type2D, 
+                Format = Format.R8G8B8A8Unorm, 
+                Extent = new Extent3D(1, 1, 1), 
+                MipLevels = 1, 
+                ArrayLayers = 6, 
+                Samples = SampleCountFlags.Count1Bit, 
+                Tiling = ImageTiling.Optimal, 
+                Usage = ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit,
+                Flags = ImageCreateFlags.CreateCubeCompatibleBit
+            };
+            _ctx.Vk.CreateImage(_ctx.Device, &imgInfo, null, out _dummyImage);
+            Console.WriteLine($"[VulkanRTManager] DummyImage handle: 0x{_dummyImage.Handle:x}");
+            MemoryRequirements reqs; _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _dummyImage, out reqs);
+            var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _dummyMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _dummyImage, _dummyMemory, 0);
+            
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _dummyImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _dummyView);
+
+            var cubeViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _dummyImage, ViewType = ImageViewType.TypeCube, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 6) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &cubeViewInfo, null, out _dummyCubeView);
+            
+            using (var staging = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, 4, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit))
+            {
+                byte[] normalBlue = { 0, 0, 0, 255 };
+                fixed (byte* pW = normalBlue) staging.CopyFrom(pW, 4);
+                ExecuteOneTimeCommands(cmd => 
+                { 
+                    var b1 = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal, Image = _dummyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 6), DstAccessMask = AccessFlags.TransferWriteBit }; 
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &b1); 
+                    
+                    for (uint i = 0; i < 6; i++)
+                    {
+                        var region = new BufferImageCopy { BufferOffset = 0, ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, i, 1), ImageExtent = new Extent3D(1, 1, 1) };
+                        _ctx.Vk.CmdCopyBufferToImage(cmd, staging.Buffer, _dummyImage, ImageLayout.TransferDstOptimal, 1, &region);
+                    }
+
+                    var b2 = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferDstOptimal, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _dummyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 6), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit }; 
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &b2); 
+                });
+            }
+
+            // --- Plain 2D dummy (1x1, no cube flags) — SAFE to bind as sampler2D ---
+            // Used as fallback for custom material descriptor set textures while
+            // the real texture is still loading. The cube-compatible dummyImage CANNOT
+            // be used as sampler2D on AMD (causes TDR / VK_ERROR_DEVICE_LOST).
+            var img2DInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Format = Format.R8G8B8A8Unorm,
+                Extent = new Extent3D(1, 1, 1),
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit
+            };
+            _ctx.Vk.CreateImage(_ctx.Device, &img2DInfo, null, out _dummy2DImage);
+            MemoryRequirements reqs2D;
+            _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, _dummy2DImage, out reqs2D);
+            var alloc2D = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs2D.Size, MemoryTypeIndex = FindMemoryType(reqs2D.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _ctx.Vk.AllocateMemory(_ctx.Device, &alloc2D, null, out _dummy2DMemory);
+            _ctx.Vk.BindImageMemory(_ctx.Device, _dummy2DImage, _dummy2DMemory, 0);
+
+            var view2DInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _dummy2DImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            _ctx.Vk.CreateImageView(_ctx.Device, &view2DInfo, null, out _dummy2DView);
+            Console.WriteLine($"[VulkanRTManager] Dummy2DView handle: 0x{_dummy2DView.Handle:x}");
+
+            using (var staging2D = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, 4, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit))
+            {
+                byte[] white = { 255, 255, 255, 255 };
+                fixed (byte* pW = white) staging2D.CopyFrom(pW, 4);
+                ExecuteOneTimeCommands(cmd =>
+                {
+                    var b1 = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal, Image = _dummy2DImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.TransferWriteBit };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &b1);
+                    var region = new BufferImageCopy { BufferOffset = 0, ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1), ImageExtent = new Extent3D(1, 1, 1) };
+                    _ctx.Vk.CmdCopyBufferToImage(cmd, staging2D.Buffer, _dummy2DImage, ImageLayout.TransferDstOptimal, 1, &region);
+                    var b2 = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferDstOptimal, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _dummy2DImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &b2);
+                });
+            }
+
+            if (GameManager.BlankWhite != null) GetOrImportTexture(GameManager.BlankWhite);
+            if (GameManager.BlankNormal != null) GetOrImportTexture(GameManager.BlankNormal);
+            if (GameManager.BlankDepth != null) GetOrImportTexture(GameManager.BlankDepth);
+            if (GameManager.BlankFloorDepth != null) GetOrImportTexture(GameManager.BlankFloorDepth);
+            if (GameManager.BlankBlack != null) GetOrImportTexture(GameManager.BlankBlack);
+            if (GameManager.BlankFlatTileDepth != null) GetOrImportTexture(GameManager.BlankFlatTileDepth);
+            if (GameManager.DefaultMetallic != null) GetOrImportTexture(GameManager.DefaultMetallic);
+            if (GameManager.DefaultRoughness != null) GetOrImportTexture(GameManager.DefaultRoughness);
+        }
+
+        private void CreateEmptyMeshResource()
+        {
+            RTVertex[] verts = { new RTVertex() };
+            uint[] indices = { 0 };
+            ulong vSize = (ulong)sizeof(RTVertex);
+            ulong iSize = (ulong)sizeof(uint);
+            var vBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, vSize,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit |
+                BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.TransferSrcBit,
+                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            var iBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, iSize,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit |
+                BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferSrcBit,
+                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            fixed (RTVertex* pV = verts) vBuf.CopyFrom(pV, vSize);
+            fixed (uint* pI = indices) iBuf.CopyFrom(pI, iSize);
+            _emptyMeshResource = new VulkanMeshResource { VertexBuffer = vBuf, IndexBuffer = iBuf, IndexCount = 0 };
+        }
+
+        public bool TryGetCachedMesh(Mesh mesh, out VulkanMeshResource res)
+        {
+            lock (_meshLock)
+            {
+                return _meshCache.TryGetValue((mesh, false), out res!);
+            }
+        }
+
+        public VulkanMeshResource GetOrImportMesh(Mesh mesh)
+        {
+            lock (_meshLock)
+            {
+                if (_meshCache.TryGetValue((mesh, false), out var res)) return res;
+
+                if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+                {
+                    var captured = mesh;
+                    EnqueueMainThreadAction(() =>
+                    {
+                        lock (_meshLock)
+                        {
+                            if (!_meshCache.ContainsKey((captured, false)))
+                                GetOrImportMesh(captured);
+                        }
+                    });
+                    Console.WriteLine($"[VulkanRTManager] Deferred mesh import to main thread: id={mesh.MeshId}");
+                    return _emptyMeshResource!;
+                }
+
+                var rtVerts = new RTVertex[mesh.Vertices.Length];
+                for (int i = 0; i < mesh.Vertices.Length; i++) { var v = mesh.Vertices[i]; rtVerts[i] = new RTVertex { Pos = v.Position, Normal = v.PackedNormal, UV = v.UV, Tangent = v.PackedTangent, Color = v.PackedColor, BoneIndices = v.BoneIndices, BoneWeights = v.BoneWeights }; }
+                ulong vSize = (ulong)(rtVerts.Length * sizeof(RTVertex)); ulong iSize = (ulong)(mesh.Indices.Length * sizeof(uint));
+                var vBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, vSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                var iBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, iSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                fixed (RTVertex* pV = rtVerts) vBuf.CopyFrom(pV, vSize); fixed (uint* pI = mesh.Indices) iBuf.CopyFrom(pI, iSize);
+                res = new VulkanMeshResource { VertexBuffer = vBuf, IndexBuffer = iBuf, IndexCount = (uint)mesh.Indices.Length };
+                res.BLAS = _asManager.CreateBLAS(vBuf.GetDeviceAddress(), iBuf.GetDeviceAddress(), (uint)rtVerts.Length, (uint)mesh.Indices.Length);
+                _meshCache[(mesh, false)] = res;
+                return res;
+            }
+        }
+
+        /// <summary>
+        /// Creates GPU skinning buffers/BLAS on the main thread during Bake.
+        /// Returns null on the render thread when the instance was not prewarmed (avoids
+        /// CreateBLAS/SafeWaitIdle racing in-flight frame submits).
+        /// </summary>
+        public VulkanSkeletalInstance? GetOrCreateSkeletalInstance(SkeletalMeshComponent sk)
+        {
+            if (_skeletalInstanceCache.TryGetValue(sk, out var inst)) return inst;
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+            {
+                Console.WriteLine($"[VulkanRT] Skeletal mesh (id={sk.Mesh?.MeshId}) was not prewarmed on the main thread — skipping render-thread GPU allocation.");
+                return null;
+            }
+            var mesh = sk.Mesh!; var res = GetOrImportMesh(mesh);
+            ulong vSize = (ulong)mesh.Vertices.Length * 64; // Force 64-byte stride
+            
+            var instLocal = new VulkanSkeletalInstance();
+            for (int i = 0; i < 2; i++) {
+                instLocal.SkinnedVertexBuffers[i] = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, 
+                    vSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | 
+                    BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.VertexBufferBit |
+                    BufferUsageFlags.TransferDstBit | BufferUsageFlags.TransferSrcBit, 
+                    MemoryPropertyFlags.DeviceLocalBit);
+            }
+            
+            var scratchSize = _asManager.GetBLASBuildScratchSize((uint)mesh.Vertices.Length, (uint)mesh.Indices.Length);
+            instLocal.ScratchBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, 
+                scratchSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, 
+                MemoryPropertyFlags.DeviceLocalBit);
+
+            SeedSkinnedBuffersFromBindPose(res.VertexBuffer, instLocal, copySize: vSize);
+
+            instLocal.BLAS = _asManager.CreateBLAS(instLocal.CurrentBuffer.GetDeviceAddress(), 
+                res.IndexBuffer.GetDeviceAddress(), (uint)mesh.Vertices.Length, (uint)mesh.Indices.Length, true);
+
+            instLocal.PickReadbackBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice,
+                vSize, BufferUsageFlags.TransferDstBit | BufferUsageFlags.StorageBufferBit,
+                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            
+            _skeletalInstanceCache[sk] = instLocal; return instLocal;
+        }
+
+        /// <summary>
+        /// Returns GPU-skinned vertex positions in model-root space from the last completed skinning pass.
+        /// </summary>
+        public bool TryGetSkeletalPickPositions(SkeletalMeshComponent sk, out Vector3[]? modelRootPositions)
+        {
+            modelRootPositions = null;
+            lock (_skeletalPickCacheLock)
+            {
+                if (_skeletalPickPositions.TryGetValue(sk, out var cached))
+                {
+                    modelRootPositions = cached;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void WaitForRtFenceIfSubmitted(int frameIdx)
+        {
+            if ((uint)frameIdx >= (uint)_rtFenceSubmitted.Length || !_rtFenceSubmitted[frameIdx])
+                return;
+
+            var fence = _renderFences[frameIdx];
+            _ctx.Vk.WaitForFences(_ctx.Device, 1, &fence, true, ulong.MaxValue);
+        }
+
+        private void WaitAndResetRtFence(int frameIdx)
+        {
+            if ((uint)frameIdx >= (uint)_renderFences.Length)
+                return;
+
+            WaitForRtFenceIfSubmitted(frameIdx);
+
+            // Fences are created in the signaled state; always reset before recording/submitting.
+            var fence = _renderFences[frameIdx];
+            _ctx.Vk.ResetFences(_ctx.Device, 1, &fence);
+        }
+
+        /// <summary>
+        /// Wait for the latest completed GPU skinning pass, then refresh the CPU pick cache.
+        /// Only waits on frame fences that have actually been submitted.
+        /// </summary>
+        public void RefreshSkeletalPickCacheForPick()
+        {
+            if (!EnableSkeletalPickGpuReadback)
+                return;
+
+            if (_lastRasterSkinningFrameIdx >= 0)
+            {
+                // Prefer the raster manager that owns THIS RT — never wait on a tool preview's fences.
+                var rm = VulkanRasterManager.FindForRt(this) ?? VulkanRasterManager.Instance;
+                rm?.WaitForComputeGpuComplete(_lastRasterSkinningFrameIdx);
+            }
+            else if (_rtSubmitEver)
+            {
+                int frameIdx = Math.Clamp(_lastSubmittedRtFrameIdx, 0, _renderFences.Length - 1);
+                WaitForRtFenceIfSubmitted(frameIdx);
+            }
+
+            ReadSkeletalPickCacheFromMappedBuffers();
+        }
+
+        private void ReadSkeletalPickCacheFromMappedBuffers()
+        {
+            lock (_skeletalPickCacheLock)
+            {
+                foreach (var (sk, inst) in _skeletalInstanceCache)
+                {
+                    if (sk.Mesh?.Vertices == null || inst.PickReadbackBuffer?.MappedData == null)
+                        continue;
+
+                    int count = sk.Mesh.Vertices.Length;
+                    var positions = _skeletalPickPositions.TryGetValue(sk, out var existing) && existing.Length == count
+                        ? existing
+                        : new Vector3[count];
+
+                    unsafe
+                    {
+                        var src = (RTVertex*)inst.PickReadbackBuffer.MappedData;
+                        for (int i = 0; i < count; i++)
+                            positions[i] = src[i].Pos;
+                    }
+
+                    _skeletalPickPositions[sk] = positions;
+                }
+            }
+        }
+
+        private static bool _loggedSkinnedSeedBuild;
+
+        private void SeedSkinnedBuffersFromBindPose(VulkanBuffer sourceVertices, VulkanSkeletalInstance inst, ulong copySize)
+        {
+            if (!_loggedSkinnedSeedBuild)
+            {
+                Console.WriteLine("[VulkanRT] Skeletal seed build 2026-06-27-transfer-dst");
+                _loggedSkinnedSeedBuild = true;
+            }
+            ExecuteOneTimeCommands(cmd =>
+            {
+                for (int i = 0; i < inst.SkinnedVertexBuffers.Length; i++)
+                {
+                    var region = new BufferCopy { SrcOffset = 0, DstOffset = 0, Size = copySize };
+                    _ctx.Vk.CmdCopyBuffer(cmd, sourceVertices.Buffer, inst.SkinnedVertexBuffers[i].Buffer, 1, &region);
+                }
+
+                var barrier = new MemoryBarrier
+                {
+                    SType = StructureType.MemoryBarrier,
+                    SrcAccessMask = AccessFlags.TransferWriteBit,
+                    DstAccessMask = AccessFlags.VertexAttributeReadBit | AccessFlags.ShaderReadBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &barrier, 0, null, 0, null);
+            });
+        }
+
+        public bool TryGetCachedSkeletalInstance(SkeletalMeshComponent sk, out VulkanSkeletalInstance? inst) =>
+            _skeletalInstanceCache.TryGetValue(sk, out inst);
+
+        public void PrewarmSkeletalInstancesForRegistry(ECSRegistry registry)
+        {
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+                var sk = registry.Renderables[i].SkeletalComp;
+                if (sk != null && registry.Renderables[i].IsSkeletal)
+                    GetOrCreateSkeletalInstance(sk);
+            }
+            PruneSkeletalInstanceCache(registry);
+        }
+
+        private void PruneSkeletalInstanceCache(ECSRegistry registry)
+        {
+            var active = new HashSet<SkeletalMeshComponent>();
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                var sk = registry.Renderables[i].SkeletalComp;
+                if (sk != null && registry.Renderables[i].IsSkeletal)
+                    active.Add(sk);
+            }
+
+            var stale = new List<SkeletalMeshComponent>();
+            foreach (var key in _skeletalInstanceCache.Keys)
+            {
+                if (!active.Contains(key))
+                    stale.Add(key);
+            }
+
+            foreach (var key in stale)
+            {
+                _skeletalInstanceCache[key].Dispose();
+                _skeletalInstanceCache.Remove(key);
+                lock (_skeletalPickCacheLock)
+                    _skeletalPickPositions.Remove(key);
+            }
+        }
+
+        public void WaitForTextures(GameGraph graph)
+        {
+            var components = new List<NodeComponent>();
+            CollectRenderablesRecursive(graph.Roots.Cast<GameObject>(), components);
+            
+            var textures = new HashSet<Tex2D>();
+            foreach (var comp in components)
+            {
+                Mesh? mesh = (comp is StaticMeshComponent smc) ? smc.Mesh : (comp is SkeletalMeshComponent skmc) ? skmc.Mesh : null;
+                Material? mat = (comp is StaticMeshComponent smc2) ? smc2.Material : (comp is SkeletalMeshComponent skmc2) ? skmc2.Material : null;
+                if (mat is MaterialPBR pbr)
+                {
+                    if (pbr.AlbedoMap != null) textures.Add(pbr.AlbedoMap);
+                    if (pbr.NormalMap != null) textures.Add(pbr.NormalMap);
+                    if (pbr.MetallicMap != null) textures.Add(pbr.MetallicMap);
+                    
+                    // Glossiness Heuristic for collection
+                    if (pbr.RoughnessMap == null && pbr.AlbedoMap != null && pbr.AlbedoMap.Path != null)
+                    {
+                        string path = pbr.AlbedoMap.Path;
+                        string dir = Path.GetDirectoryName(path) ?? "";
+                        string fn = Path.GetFileNameWithoutExtension(path);
+                        string ext = Path.GetExtension(path);
+                        
+                        string glossPath = "";
+                        if (fn.EndsWith("_Diffuse", StringComparison.OrdinalIgnoreCase)) glossPath = Path.Combine(dir, fn.Substring(0, fn.Length - 8) + "_Glossiness" + ext);
+                        else if (fn.EndsWith("_Albedo", StringComparison.OrdinalIgnoreCase)) glossPath = Path.Combine(dir, fn.Substring(0, fn.Length - 7) + "_Glossiness" + ext);
+                        else glossPath = Path.Combine(dir, fn + "_Glossiness" + ext);
+
+                        if (ResourceManager.VFileExists(glossPath))
+                        {
+                            var glossTex = ResourceManager.LoadTexture(glossPath);
+                            if (glossTex != null) textures.Add(glossTex);
+                        }
+                        else {
+                             // Try __ variant just in case
+                             string glossPath2 = glossPath.Replace("_Glossiness", "__Glossiness");
+                             if (ResourceManager.VFileExists(glossPath2)) {
+                                 var glossTex = ResourceManager.LoadTexture(glossPath2);
+                                 if (glossTex != null) textures.Add(glossTex);
+                             }
+                        }
+                    }
+
+                    if (pbr.AOMap != null) textures.Add(pbr.AOMap);
+                    if (pbr.EmissiveMap != null) textures.Add(pbr.EmissiveMap);
+                }
+                else if (mat is MaterialSimple simple)
+                {
+                    if (simple.DiffuseTexture != null) textures.Add(simple.DiffuseTexture);
+                    if (simple.NormalMap != null) textures.Add(simple.NormalMap);
+                }
+                else if (mat is UserMaterial userMat)
+                {
+                    if (userMat.Textures != null)
+                    {
+                        foreach (var kvp in userMat.Textures)
+                        {
+                            if (kvp.Value != null) textures.Add(kvp.Value);
+                        }
+                    }
+                }
+            }
+
+            var resolvedTextures = new HashSet<Tex2D>();
+            foreach (var tex in textures)
+            {
+                var resolved = GetNonGuiTexture(tex);
+                if (resolved != null)
+                {
+                    resolvedTextures.Add(resolved);
+                }
+            }
+
+            foreach (var tex in resolvedTextures)
+            {
+                if (tex.IsLoading)
+                    continue;
+                GetOrImportTexture(tex);
+            }
+        }
+
+        public void WaitForTexturesECS(ECSWorld world)
+        {
+            var registry = world.Registry;
+            var textures = new HashSet<Tex2D>();
+
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (registry.EntityActive[i] && (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) != 0)
+                {
+                    var mat = registry.Renderables[i].Material;
+                    if (mat is MaterialPBR pbr)
+                    {
+                        if (pbr.AlbedoMap != null) textures.Add(pbr.AlbedoMap);
+                        if (pbr.NormalMap != null) textures.Add(pbr.NormalMap);
+                        if (pbr.MetallicMap != null) textures.Add(pbr.MetallicMap);
+                        if (pbr.RoughnessMap != null) textures.Add(pbr.RoughnessMap);
+                        if (pbr.HeightMap != null) textures.Add(pbr.HeightMap);
+                        if (pbr.AOMap != null) textures.Add(pbr.AOMap);
+                        if (pbr.EmissiveMap != null) textures.Add(pbr.EmissiveMap);
+                    }
+                    else if (mat is UserMaterial userMat)
+                    {
+                        if (userMat.Textures != null)
+                        {
+                            foreach (var kvp in userMat.Textures)
+                            {
+                                if (kvp.Value != null) textures.Add(kvp.Value);
+                            }
+                        }
+                    }
+                }
+            }
+
+            var resolvedTextures = new HashSet<Tex2D>();
+            foreach (var tex in textures)
+            {
+                var resolved = GetNonGuiTexture(tex);
+                if (resolved != null)
+                {
+                    resolvedTextures.Add(resolved);
+                }
+            }
+
+            foreach (var tex in resolvedTextures)
+            {
+                if (tex.IsLoading)
+                    continue;
+                GetOrImportTexture(tex);
+            }
+        }
+
+        public List<int> CollectSceneData(GameGraph graph, List<(NodeComponent component, AccelerationStructureKHR blas, uint sbtOffset, uint mask, SkeletalMeshComponent? skeletal)> renderables)
+        {
+            var allComponents = new List<NodeComponent>(); CollectRenderablesRecursive(graph.Roots.Cast<GameObject>(), allComponents);
+            var geometryInfos = new List<RTGeometryInfo>(); var geoIndices = new List<int>(); var materials = new List<RTMaterialData>();
+            int currentBoneOffset = 0;
+            foreach (var comp in allComponents) {
+                Mesh? mesh = (comp is StaticMeshComponent smc) ? smc.Mesh : (comp is SkeletalMeshComponent skmc) ? skmc.Mesh : null;
+                Material? mat = (comp is StaticMeshComponent smc2) ? smc2.Material : (comp is SkeletalMeshComponent skmc2) ? skmc2.Material : null;
+                if (comp.Owner?.RenderKind == RenderKind.Raytraced)
+                {
+                    var rtMat = (comp is StaticMeshComponent smc3) ? smc3.RaytracedMaterial : (comp is SkeletalMeshComponent skmc4) ? skmc4.RaytracedMaterial : null;
+                    if (rtMat != null)
+                    {
+                        mat = rtMat;
+                    }
+                }
+                if (mesh == null) continue;
+                AccelerationStructureKHR blas; ulong vertexAddress; int boneOffset = -1;
+                uint sbtOffset = 0;
+                if (comp is SkeletalMeshComponent skmc3_init && skmc3_init.Skeleton != null)
+                {
+                    sbtOffset = 1;
+                }
+                if (comp.Owner?.RenderKind == RenderKind.Raytraced && mat is UserMaterial userMat && !string.IsNullOrEmpty(userMat.VulkanChitSpvPath))
+                {
+                    uint customOffset = ResolveCustomChitSbtOffset(userMat.VulkanChitSpvPath);
+                    if (customOffset != 0)
+                        sbtOffset = customOffset;
+                }
+                if (comp is SkeletalMeshComponent skmc3 && skmc3.Skeleton != null) { 
+                    var skInst = GetOrCreateSkeletalInstance(skmc3);
+                    if (skInst == null)
+                    {
+                        var vMesh = GetOrImportMesh(mesh);
+                        blas = vMesh.BLAS;
+                        vertexAddress = vMesh.VertexBuffer.GetDeviceAddress();
+                        renderables.Add((comp, blas, sbtOffset, (comp.Owner?.RenderKind == RenderKind.Raytraced) ? 0x01u : 0x02u, null));
+                    }
+                    else
+                    {
+                        blas = skInst.BLAS; 
+                        vertexAddress = skInst.CurrentBuffer.GetDeviceAddress(); 
+                        boneOffset = currentBoneOffset;
+                        skmc3.BoneOffset = boneOffset;
+                        if (skmc3.BoneMatrices != null && boneOffset >= 0 && boneOffset + BoneSlotsFor(skmc3) <= MAX_BONES)
+                        {
+                            int copyCount = Math.Min(skmc3.BoneMatrices.Length, BoneSlotsFor(skmc3));
+                            Array.Copy(skmc3.BoneMatrices, 0, _boneMatrices, boneOffset, copyCount);
+                            currentBoneOffset += BoneSlotsFor(skmc3);
+                        }
+                        renderables.Add((comp, blas, sbtOffset, (comp.Owner?.RenderKind == RenderKind.Raytraced) ? 0x01u : 0x02u, skmc3)); 
+                    }
+                }
+                else 
+                { 
+                    var vMesh = GetOrImportMesh(mesh); 
+                    blas = vMesh.BLAS; 
+                    vertexAddress = vMesh.VertexBuffer.GetDeviceAddress(); 
+                    renderables.Add((comp, blas, sbtOffset, (comp.Owner?.RenderKind == RenderKind.Raytraced) ? 0x01u : 0x02u, null)); 
+                }
+                int flags = 0; // BIT 0: Invert Roughness (Glossiness)
+                int matIdx = materials.Count;
+                if (mat is MaterialPBR pbr)
+                {
+                    int albedoIdx = GetOrImportTexture(pbr.AlbedoMap);
+                    int rMapIdx = GetOrImportTexture(pbr.RoughnessMap);
+
+                    if (rMapIdx < 0 && pbr.AlbedoMap != null && pbr.AlbedoMap.Path != null)
+                    {
+                        string path = pbr.AlbedoMap.Path;
+                        string dir = Path.GetDirectoryName(path) ?? "";
+                        string fn = Path.GetFileNameWithoutExtension(path);
+                        string ext = Path.GetExtension(path);
+                        
+                        string glossPath = "";
+                        if (fn.EndsWith("_Diffuse", StringComparison.OrdinalIgnoreCase)) glossPath = Path.Combine(dir, fn.Substring(0, fn.Length - 8) + "_Glossiness" + ext);
+                        else if (fn.EndsWith("_Albedo", StringComparison.OrdinalIgnoreCase)) glossPath = Path.Combine(dir, fn.Substring(0, fn.Length - 7) + "_Glossiness" + ext);
+                        else glossPath = Path.Combine(dir, fn + "_Glossiness" + ext);
+
+                        if (ResourceManager.VFileExists(glossPath))
+                        {
+                            var glossTex = ResourceManager.LoadTexture(glossPath);
+                            if (glossTex != null)
+                            {
+                                rMapIdx = GetOrImportTexture(glossTex);
+                                flags |= 1; // Invert Roughness
+                            }
+                        }
+                        else {
+                             string glossPath2 = glossPath.Replace("_Glossiness", "__Glossiness");
+                             if (ResourceManager.VFileExists(glossPath2)) {
+                                 var glossTex = ResourceManager.LoadTexture(glossPath2);
+                                 if (glossTex != null) {
+                                     rMapIdx = GetOrImportTexture(glossTex);
+                                     flags |= 1;
+                                 }
+                             }
+                        }
+                    }
+
+                    if (pbr.LightmapMap != null)
+                    {
+                        flags |= MaterialFlags.HasLightmap;
+                    }
+
+                    MaterialPBR.EnsureEmissiveDefaults(pbr);
+                    materials.Add(new RTMaterialData { 
+                        AlbedoColor = pbr.AlbedoColor, 
+                        EmissiveColor = pbr.EmissiveColor,
+                        Metallic = pbr.Metallic, 
+                        Roughness = pbr.Roughness, 
+                        AO = pbr.AO, 
+                        AlbedoMapIdx = albedoIdx, 
+                        NormalMapIdx = GetOrImportTexture(pbr.NormalMap), 
+                        MetallicMapIdx = GetOrImportTexture(pbr.MetallicMap), 
+                        RoughnessMapIdx = rMapIdx >= 0 ? rMapIdx : GetOrImportTexture(pbr.RoughnessMap), 
+                        AOMapIdx = GetOrImportTexture(pbr.AOMap), 
+                        Flags = flags,
+                        EmissiveMapIdx = GetOrImportTexture(pbr.EmissiveMap),
+                        LightmapMapIdx = GetOrImportTexture(pbr.LightmapMap)
+                    });
+                }
+                else if (mat is MaterialSimple simple)
+                {
+                    materials.Add(new RTMaterialData { AlbedoColor = simple.Color, Metallic = 0.0f, Roughness = 0.5f, AO = 1, AlbedoMapIdx = GetOrImportTexture(simple.DiffuseTexture), NormalMapIdx = GetOrImportTexture(simple.NormalMap), MetallicMapIdx = -1, RoughnessMapIdx = -1, AOMapIdx = -1, EmissiveMapIdx = -1 });
+                }
+                else if (mat is UserMaterial rtUserMat)
+                {
+                    int albedoMapIdx = -1;
+                    if (rtUserMat.Textures.TryGetValue("AlbedoMap", out var texVal) && texVal != null)
+                    {
+                        albedoMapIdx = GetOrImportTexture(texVal);
+                    }
+                    else if (rtUserMat.Textures.TryGetValue("uAlbedoMap", out texVal) && texVal != null)
+                    {
+                        albedoMapIdx = GetOrImportTexture(texVal);
+                    }
+                    else
+                    {
+                        foreach (var kvp in rtUserMat.Textures)
+                        {
+                            if (kvp.Value != null && (kvp.Key.Contains("Albedo") || kvp.Key.Contains("Diffuse") || kvp.Key.Contains("tex") || kvp.Key.Contains("Tex")))
+                            {
+                                albedoMapIdx = GetOrImportTexture(kvp.Value);
+                                break;
+                            }
+                        }
+                        if (albedoMapIdx == -1 && rtUserMat.Textures.Count > 0)
+                        {
+                            foreach (var kvp in rtUserMat.Textures)
+                            {
+                                if (kvp.Value != null)
+                                {
+                                    albedoMapIdx = GetOrImportTexture(kvp.Value);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    materials.Add(new RTMaterialData
+                    {
+                        AlbedoColor = Vector4.One,
+                        EmissiveColor = Vector3.Zero,
+                        Metallic = 0.0f,
+                        Roughness = 0.5f,
+                        AO = 1.0f,
+                        AlbedoMapIdx = albedoMapIdx,
+                        NormalMapIdx = -1,
+                        MetallicMapIdx = -1,
+                        RoughnessMapIdx = -1,
+                        AOMapIdx = -1,
+                        EmissiveMapIdx = -1,
+                        Flags = MaterialFlags.CustomGraph
+                    });
+                }
+                else materials.Add(new RTMaterialData { AlbedoColor = Vector4.One, Metallic = 0.0f, Roughness = 0.5f, AO = 1, AlbedoMapIdx = -1, NormalMapIdx = -1, MetallicMapIdx = -1, RoughnessMapIdx = -1, AOMapIdx = -1, EmissiveMapIdx = -1 });
+                int geoIdx = geometryInfos.Count;
+                geometryInfos.Add(new RTGeometryInfo { VertexAddress = vertexAddress, IndexAddress = GetOrImportMesh(mesh).IndexBuffer.GetDeviceAddress(), MaterialIdx = matIdx, BoneOffset = boneOffset, IndexCount = (int)mesh.Indices.Length });
+                geoIndices.Add(geoIdx);
+            }
+            if (materials.Count > 0) { ulong size = (ulong)(materials.Count * sizeof(RTMaterialData)); if (_materialBuffer == null || _materialBuffer.Size < size) { _materialBuffer?.Dispose(); _materialBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit); } fixed (void* pM = materials.ToArray()) _materialBuffer.CopyFrom(pM, size); }
+            if (geometryInfos.Count > 0) { ulong size = (ulong)(geometryInfos.Count * sizeof(RTGeometryInfo)); if (_geometryBuffer == null || _geometryBuffer.Size < size) { _geometryBuffer?.Dispose(); _geometryBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit); } fixed (void* pG = geometryInfos.ToArray()) _geometryBuffer.CopyFrom(pG, size); }
+            return geoIndices;
+        }
+
+        private void CollectRenderablesRecursive(IEnumerable<GameObject> nodes, List<NodeComponent> list) { foreach (var node in nodes) { if (node is GraphNode gn) { if (!gn.IsActive || !gn.IsVisible) continue; foreach (var comp in gn.Components) { if (comp.IsEnabled && (gn.RenderKind == RenderKind.Raytraced || gn.RenderKind == RenderKind.RasterizerRT) && (comp is StaticMeshComponent || comp is SkeletalMeshComponent)) list.Add(comp); } CollectRenderablesRecursive(gn.Children, list); } } }
+
+        public void CollectLights(GameGraph graph, System.Collections.Generic.List<GameLight3D> result) { foreach (var root in graph.Roots) CollectLightsRecursive(root, result); }
+        private void CollectLightsRecursive(GameObject node, List<GameLight3D> result)
+        {
+            if (node is GraphNode gn)
+            {
+                if (!gn.IsActive || !gn.IsVisible) return;
+                foreach (var component in gn.Components)
+                    if (component is GameLight3D light && light.IsEnabled && light.IsActive) result.Add(light);
+                foreach (var child in gn.Children) CollectLightsRecursive(child, result);
+            }
+        }
+
+        private uint FindMemoryType(uint typeFilter, MemoryPropertyFlags properties) { _ctx.Vk.GetPhysicalDeviceMemoryProperties(_ctx.PhysicalDevice, out var memProperties); for (uint i = 0; i < memProperties.MemoryTypeCount; i++) if ((typeFilter & (1 << (int)i)) != 0 && (memProperties.MemoryTypes[(int)i].PropertyFlags & properties) == properties) return i; throw new Exception("Suitable memory type not found."); }
+
+        public void BeginFrame()
+        {
+            int frameIdx = GameRenderer.FrameIndex;
+            WaitAndResetRtFence(frameIdx);
+            var _renderCommandBuffer = _commandBuffers[frameIdx];
+            _ctx.Vk.ResetCommandBuffer(_renderCommandBuffer, CommandBufferResetFlags.None);
+            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+            _ctx.Vk.BeginCommandBuffer(_renderCommandBuffer, &beginInfo);
+        }
+
+        public void UpdateLightBuffer(System.Collections.Generic.IEnumerable<GameLight3D> lights)
+        {
+            var lightList = lights.ToList();
+            int lightCount = Math.Min(lightList.Count, 16);
+            for (int i = 0; i < lightCount; i++)
+            {
+                var l = lightList[i];
+                _lightArray[i] = BuildRTLight(
+                    l.Owner?.WorldPosition ?? Vector3.Zero,
+                    l.Color,
+                    l.Intensity,
+                    l.Range,
+                    l.Direction,
+                    l.Type,
+                    l.InnerAngle,
+                    l.OuterAngle,
+                    l.CastShadows ? i : -1,
+                    Matrix4.Identity,
+                    Matrix4.Identity,
+                    l.EnableVolumetric,
+                    l.HasSpecular,
+                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0);
+            }
+            ClearUnusedLights(lightCount);
+            UploadLightBuffer();
+        }
+
+        public void UpdateLightBuffer(ECSRegistry registry)
+        {
+            const float celestialSentinel = -7777f;
+            int count = 0;
+
+            // PBR sky Sun/Moon must always fit in the 16-light budget — collect them first.
+            for (int pass = 0; pass < 2 && count < 16; pass++)
+            {
+                for (int i = 0; i < registry.EntityCount && count < 16; i++)
+                {
+                    if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskLight) == 0)
+                        continue;
+                    var l = registry.Lights[i];
+                    if (l.Intensity <= 1e-5f)
+                        continue;
+                    bool isCelestial = l.SourceRadius == celestialSentinel;
+                    if (pass == 0 && !isCelestial) continue;
+                    if (pass == 1 && isCelestial) continue;
+
+                    var t = registry.Transforms[i];
+                    _lightArray[count] = BuildRTLight(
+                        t.WorldMatrix.ExtractTranslation(),
+                        l.Color,
+                        l.Intensity,
+                        l.Range,
+                        l.Direction,
+                        l.Type,
+                        l.InnerAngle,
+                        l.OuterAngle,
+                        l.ShadowMapIdx,
+                        l.ShadowView,
+                        l.ShadowProj,
+                        l.EnableVolumetric,
+                        l.HasSpecular,
+                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0);
+                    count++;
+                }
+            }
+            ClearUnusedLights(count);
+            UploadLightBuffer();
+        }
+
+        private static int ComputeShadowPad2(Light3DType type, int shadowMapIdx)
+        {
+            if (shadowMapIdx < 0)
+                return 0;
+
+            if (GameRenderer.EnableVirtualShadowMaps)
+            {
+                if (GameRenderer.VsmPointLightsOnly)
+                {
+                    if (type == Light3DType.Point)
+                        return 1;
+                    if (type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
+                        return 2;
+                    return 0;
+                }
+                // Full VSM: keep directional on CSM when enabled (celestial sun needs it).
+                if (type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
+                    return 2;
+                return 1;
+            }
+
+            if (type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
+                return 2;
+            return 0;
+        }
+
+        private static RTLight BuildRTLight(
+            Vector3 position,
+            Vector3 color,
+            float intensity,
+            float range,
+            Vector3 direction,
+            Light3DType type,
+            float innerAngle,
+            float outerAngle,
+            int shadowMapIdx,
+            Matrix4 shadowView,
+            Matrix4 shadowProj,
+            bool enableVolumetric,
+            bool hasSpecular,
+            int shadowResolution = 0)
+        {
+            float invRes = shadowResolution > 0 ? 1.0f / shadowResolution : 0.0f;
+            int pad2 = ComputeShadowPad2(type, shadowMapIdx);
+            if (pad2 == 2)
+            {
+                int atlas = Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 8192);
+                invRes = 1.0f / Math.Max(shadowResolution, atlas);
+            }
+            return new RTLight
+            {
+                ShadowView = shadowView,
+                ShadowProj = shadowProj,
+                Position = position,
+                Intensity = intensity,
+                Color = color,
+                Range = range,
+                Direction = direction,
+                Type = (int)type,
+                InnerAngle = innerAngle,
+                OuterAngle = outerAngle,
+                ShadowMapIdx = shadowMapIdx,
+                IsVolumetric = enableVolumetric ? 1 : 0,
+                HasSpecular = hasSpecular ? 1 : 0,
+                ShadowTexelSizeX = invRes,
+                ShadowTexelSizeY = invRes,
+                Pad2 = pad2,
+            };
+        }
+
+        private void ClearUnusedLights(int activeCount)
+        {
+            for (int i = activeCount; i < 16; i++)
+                _lightArray[i] = new RTLight { ShadowMapIdx = -1, ShadowView = Matrix4.Identity, ShadowProj = Matrix4.Identity };
+        }
+
+        private void UploadLightBuffer()
+        {
+            const int maxLights = 16;
+            if (_lightBuffer == null || _lightBuffer.Size < (ulong)(maxLights * sizeof(RTLight)))
+            {
+                _lightBuffer?.Dispose();
+                _lightBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, (ulong)(maxLights * sizeof(RTLight)), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                UpdateDescriptors();
+            }
+            fixed (RTLight* pL = _lightArray) _lightBuffer.CopyFrom(pL, (ulong)(maxLights * sizeof(RTLight)));
+        }
+
+        public void EndFrame()
+        {
+            var _renderCommandBuffer = _commandBuffers[GameRenderer.FrameIndex];
+            var _renderFence = _renderFences[GameRenderer.FrameIndex];
+            _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
+            _ctx.SafeSubmit(_renderCommandBuffer, _renderFence);
+        }
+
+        public void Render(GameGraph graph, Matrix4 view, Matrix4 proj, Vector3 camPos, float near = 0.1f, float far = 1000.0f)
+        {
+            var _renderCommandBuffer = _commandBuffers[GameRenderer.FrameIndex];
+            var _renderFence = _renderFences[GameRenderer.FrameIndex];
+            int frameIdx = GameRenderer.FrameIndex;
+            WaitForTextures(graph);
+
+            bool pipelineNeedsRecreate = false;
+            var customPaths = new List<string>();
+            foreach (var root in graph.Roots)
+            {
+                CollectCustomChitPathsRecursive(root, customPaths);
+            }
+            foreach (var path in customPaths)
+            {
+                if (!_customChitShaders.Contains(path))
+                {
+                    _customChitShaders.Add(path);
+                    pipelineNeedsRecreate = true;
+                }
+            }
+            if (pipelineNeedsRecreate)
+            {
+                RecreateRTPipeline();
+            }
+
+            var renderables = new List<(NodeComponent component, AccelerationStructureKHR blas, uint sbtOffset, uint mask, SkeletalMeshComponent? skeletal)>(); 
+            var geoIndices = CollectSceneData(graph, renderables);
+            ulong boneSize = (ulong)(MAX_BONES * sizeof(Matrix4)); if (_boneBuffer == null) _boneBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, boneSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            fixed (Matrix4* pB = _boneMatrices) _boneBuffer.CopyFrom(pB, boneSize);
+
+            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+            _ctx.Vk.BeginCommandBuffer(_renderCommandBuffer, &beginInfo);
+
+            // 1. Process Skeletal Animation (Skinning & BLAS Updates) — ray-traced skeletal only;
+            // raster-only skinning runs on the async compute queue (see RecordRasterSkeletalSkinning).
+            var activeSkeletal = renderables.Where(r => r.skeletal != null && r.mask != 0).ToList();
+            if (activeSkeletal.Count > 0)
+            {
+                // A. Compute Skinning
+                _skinningSetIndex = 0;
+                var processed = new HashSet<SkeletalMeshComponent>();
+                foreach (var r in activeSkeletal)
+                {
+                    var sk = r.skeletal!;
+                    if (!processed.Add(sk)) continue;
+                    if (sk.BoneOffset < 0) continue;
+                    if (!_skeletalInstanceCache.TryGetValue(sk, out var inst)) continue;
+                    
+                    // Toggle Buffer (Only once per component)
+                    inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
+                    var mesh = sk.Mesh!;
+                    var vIn = GetOrImportMesh(mesh).VertexBuffer;
+                    var vOut = inst.CurrentBuffer;
+
+                    if (_skinningSetIndex >= SkinningSetsPerFrame)
+                    {
+                        Console.WriteLine("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
+                        continue;
+                    }
+
+                    var ds = _skinningDescriptorSets[frameIdx * SkinningSetsPerFrame + _skinningSetIndex];
+                    _skinningSetIndex++;
+                    
+                    var bInfoIn = new DescriptorBufferInfo { Buffer = vIn.Buffer, Offset = 0, Range = vIn.Size };
+                    var bInfoOut = new DescriptorBufferInfo { Buffer = vOut.Buffer, Offset = 0, Range = vOut.Size };
+                    var bInfoBone = new DescriptorBufferInfo { Buffer = _boneBuffer.Buffer, Offset = 0, Range = _boneBuffer.Size };
+
+                    var writes = stackalloc WriteDescriptorSet[3];
+                    writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoIn };
+                    writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoOut };
+                    writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoBone };
+                    _ctx.Vk.UpdateDescriptorSets(_ctx.Device, 3, writes, 0, null);
+
+                    _ctx.Vk.CmdBindPipeline(_renderCommandBuffer, PipelineBindPoint.Compute, _skinningPipeline);
+                    _ctx.Vk.CmdBindDescriptorSets(_renderCommandBuffer, PipelineBindPoint.Compute, _skinningPipelineLayout, 0, 1, &ds, 0, null);
+
+                    var push = new SkinningPushConstants { VertexCount = (uint)mesh.Vertices.Length, BoneOffset = (uint)sk.BoneOffset };
+                    _ctx.Vk.CmdPushConstants(_renderCommandBuffer, _skinningPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(SkinningPushConstants), &push);
+                    _ctx.Vk.CmdDispatch(_renderCommandBuffer, (push.VertexCount + 255) / 256, 1, 1);
+                }
+
+                var pickCopyBarrier = new MemoryBarrier
+                {
+                    SType = StructureType.MemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.TransferReadBit
+                };
+                if (EnableSkeletalPickGpuReadback)
+                {
+                    VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 1, &pickCopyBarrier, 0, null, 0, null);
+
+                    processed.Clear();
+                    foreach (var r in activeSkeletal)
+                    {
+                        var sk = r.skeletal!;
+                        if (!processed.Add(sk)) continue;
+                        if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
+                            continue;
+
+                        var mesh = sk.Mesh!;
+                        ulong copySize = (ulong)mesh.Vertices.Length * 64;
+                        var region = new BufferCopy { SrcOffset = 0, DstOffset = 0, Size = copySize };
+                        _ctx.Vk.CmdCopyBuffer(_renderCommandBuffer, inst.CurrentBuffer.Buffer, inst.PickReadbackBuffer.Buffer, 1, &region);
+                    }
+                }
+                
+                // Barrier for AS build read
+                var asBarrierComp = new MemoryBarrier { SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.ShaderWriteBit | (EnableSkeletalPickGpuReadback ? AccessFlags.TransferWriteBit : 0), DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr | AccessFlags.VertexAttributeReadBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 1, &asBarrierComp, 0, null, 0, null);
+
+
+                // B. BLAS Build (ANIMATED)
+                processed.Clear();
+                foreach (var r in activeSkeletal)
+                {
+                    var sk = r.skeletal!;
+                    if (!processed.Add(sk)) continue;
+                    
+                    var inst = _skeletalInstanceCache[sk];
+
+                    var mesh = sk.Mesh!;
+                    _asManager.CmdBuildSkeletalBLAS(_renderCommandBuffer, inst.BLAS, inst.CurrentBuffer.GetDeviceAddress(), (uint)mesh.Vertices.Length, (uint)mesh.Indices.Length, GetOrImportMesh(mesh).IndexBuffer.GetDeviceAddress(), inst.ScratchBuffer);
+                }
+
+                // Barrier: BLAS Write -> TLAS Read
+                var asBarrier = new MemoryBarrier { SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.AccelerationStructureWriteBitKhr, DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 1, &asBarrier, 0, null, 0, null);
+            }
+
+            // C. TLAS Build
+            _asManager.CmdBuildTLAS(_renderCommandBuffer, renderables, geoIndices);
+
+            // Always call UpdateDescriptors; it handles its own internal optimization (dirty flag + TLAS handle check)
+            UpdateDescriptors();
+            
+            // D. Main Image Barriers
+            var barriers = stackalloc ImageMemoryBarrier[3];
+            // Use General -> General to preserve raster data
+            barriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+            barriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.DepthStencilAttachmentOptimal, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _renderDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+            barriers[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.None, DstAccessMask = AccessFlags.ShaderWriteBit };
+            VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 3, barriers);
+
+            // E. Light Buffer Update
+            var activeLightsForGraph = new List<GameLight3D>();
+            CollectLights(graph, activeLightsForGraph);
+            int lightCount = Math.Min(activeLightsForGraph.Count, 16);
+            for (int i = 0; i < lightCount; i++)
+            {
+                var l = activeLightsForGraph[i];
+                _lightArray[i] = BuildRTLight(
+                    l.Owner?.WorldPosition ?? Vector3.Zero,
+                    l.Color,
+                    l.Intensity,
+                    l.Range,
+                    l.Direction,
+                    l.Type,
+                    l.InnerAngle,
+                    l.OuterAngle,
+                    l.CastShadows ? i : -1,
+                    Matrix4.Identity,
+                    Matrix4.Identity,
+                    l.EnableVolumetric,
+                    l.HasSpecular,
+                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0);
+            }
+            ClearUnusedLights(lightCount);
+            UploadLightBuffer();
+
+            // F. Ray Tracing Pass
+            if (geoIndices.Count > 0 && _rayResultView.Handle != 0) 
+            {
+                _ctx.Vk.CmdBindPipeline(_renderCommandBuffer, PipelineBindPoint.RayTracingKhr, _rtPipeline);
+                var dsArr = stackalloc DescriptorSet[2] { _rtDescriptorSets[GameRenderer.FrameIndex], _textureDescriptorSet };
+                _ctx.Vk.CmdBindDescriptorSets(_renderCommandBuffer, PipelineBindPoint.RayTracingKhr, _pipelineLayout, 0, 2, dsArr, 0, null);
+
+                var invView = Matrix4.Invert(view);
+                var camForward = -invView.Column2.Xyz;
+                var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
+                var vProj = proj * zRemap;
+
+                var constants = new RTConstants { 
+                    InvView = invView, 
+                    InvProj = Matrix4.Invert(vProj), 
+                    CamPos = new Vector4(camPos, 1.0f), 
+                    LightCount = lightCount,
+                    LightBufferAddress = _lightBuffer.GetDeviceAddress(),
+                    MaterialBufferAddress = _materialBuffer?.GetDeviceAddress() ?? 0, 
+                    GeometryBufferAddress = _geometryBuffer?.GetDeviceAddress() ?? 0, 
+                    BoneBufferAddress = _boneBuffer?.GetDeviceAddress() ?? 0 
+                };
+                _ctx.Vk.CmdPushConstants(_renderCommandBuffer, _pipelineLayout, ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr, 0, (uint)sizeof(RTConstants), &constants);
+                fixed (StridedDeviceAddressRegionKHR* pRaygen = &_raygenRegion) fixed (StridedDeviceAddressRegionKHR* pMiss = &_missRegion) fixed (StridedDeviceAddressRegionKHR* pHit = &_hitRegion) fixed (StridedDeviceAddressRegionKHR* pCallable = &_callableRegion) { _ctx.RTPipeline.CmdTraceRays(_renderCommandBuffer, pRaygen, pMiss, pHit, pCallable, (uint)_renderWidth, (uint)_renderHeight, 1); }
+                
+                TemporalAccumulate(_renderCommandBuffer, view, vProj, camPos, camForward);
+                CopyResultToHistory(_renderCommandBuffer);
+                Denoise(_renderCommandBuffer);
+                
+                ComposeHybrid(_renderCommandBuffer, proj, near, far);
+            }
+            else
+            {
+                // If no RT geometry, still need to copy raster to SDR
+                ComposeHybrid(_renderCommandBuffer, proj, near, far);
+            }
+
+            barriers[0].SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit; barriers[0].DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit;
+            barriers[1].OldLayout = ImageLayout.ShaderReadOnlyOptimal; barriers[1].NewLayout = ImageLayout.DepthStencilAttachmentOptimal; barriers[1].SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit; barriers[1].DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit;
+            VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 2, barriers);
+        }
+
+        private static int BoneSlotsFor(SkeletalMeshComponent sk)
+        {
+            int count = sk.BoneMatrices?.Length ?? 0;
+            if (count <= 0) return MaxBoneSlotsPerRenderable;
+            return Math.Min(MaxBoneSlotsPerRenderable, count);
+        }
+
+        public unsafe void UpdateBoneMatrices(ECSRegistry registry)
+        {
+            // Update Bone Matrices for the entire frame
+            // Store previous bone matrices before updating
+            Array.Copy(_boneMatrices, _prevBoneMatrices, MAX_BONES);
+
+            int nextBoneOffset = 0;
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0) continue;
+                var renderable = registry.Renderables[i];
+                if (renderable.IsSkeletal && renderable.SkeletalComp != null && renderable.SkeletalComp.BoneMatrices != null)
+                {
+                    int slots = BoneSlotsFor(renderable.SkeletalComp);
+                    int offset = nextBoneOffset;
+                    if (offset + slots <= MAX_BONES)
+                    {
+                        int copyCount = Math.Min(renderable.SkeletalComp.BoneMatrices.Length, slots);
+                        Array.Copy(renderable.SkeletalComp.BoneMatrices, 0, _boneMatrices, offset, copyCount);
+                        renderable.SkeletalComp.BoneOffset = offset;
+                        
+                        // CRITICAL: Sync back to the registry struct field so RT collection picks it up
+                        registry.Renderables[i].BoneOffset = offset;
+                        
+                        nextBoneOffset += slots;
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[VulkanRT] Bone buffer full ({MAX_BONES} matrices) — skeletal entity {i} will not skin correctly.");
+                        renderable.SkeletalComp.BoneOffset = -1;
+                        registry.Renderables[i].BoneOffset = -1;
+                    }
+                }
+            }
+
+            ulong boneBufferSize = (ulong)(MAX_BONES * sizeof(Matrix4)); 
+            if (_boneBuffer == null || _boneBuffer.Size < boneBufferSize)
+            {
+                _boneBuffer?.Dispose();
+                _boneBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, boneBufferSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            }
+            fixed (Matrix4* pB = _boneMatrices) _boneBuffer.CopyFrom(pB, boneBufferSize);
+        }
+
+        /// <summary>
+        /// GPU skinning for raster-only skeletal meshes. Recorded on the async compute queue so the
+        /// graphics queue never needs a separate RT submit (which deadlocked editor drag-drop).
+        /// </summary>
+        public void RecordRasterSkeletalSkinning(CommandBuffer cmd, ECSRegistry registry, int frameIdx, bool copyPickReadback)
+        {
+            if (_skinningPipeline.Handle == 0) { Console.WriteLine("[VulkanRT] _skinningPipeline.Handle == 0"); return; }
+            if (_boneBuffer == null) { Console.WriteLine("[VulkanRT] _boneBuffer == null"); return; }
+
+            _skinningSetIndex = 0;
+            var processed = new HashSet<SkeletalMeshComponent>();
+            bool anySkinned = false;
+
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                var renderable = registry.Renderables[i];
+                if (!renderable.IsSkeletal) continue;
+                if (renderable.SkeletalComp == null)
+                    continue;
+                if (renderable.RenderKind != RenderKind.Rasterizer)
+                    continue;
+
+                var sk = renderable.SkeletalComp;
+                if (!processed.Add(sk))
+                {
+                    Console.WriteLine("[VulkanRT] Already processed sk");
+                    continue;
+                }
+                if (sk.BoneOffset < 0)
+                {
+                    Console.WriteLine($"[VulkanRT] BoneOffset < 0: {sk.BoneOffset}");
+                    continue;
+                }
+                if (!_skeletalInstanceCache.TryGetValue(sk, out var inst))
+                {
+                    Console.WriteLine("[VulkanRT] sk not in _skeletalInstanceCache!");
+                    continue;
+                }
+
+                inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
+                var mesh = sk.Mesh!;
+                var vIn = GetOrImportMesh(mesh).VertexBuffer;
+                var vOut = inst.CurrentBuffer;
+
+                if (_skinningSetIndex >= SkinningSetsPerFrame)
+                {
+                    Console.WriteLine("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
+                    continue;
+                }
+
+                var ds = _skinningDescriptorSets[frameIdx * SkinningSetsPerFrame + _skinningSetIndex];
+                _skinningSetIndex++;
+
+                var bInfoIn = new DescriptorBufferInfo { Buffer = vIn.Buffer, Offset = 0, Range = vIn.Size };
+                var bInfoOut = new DescriptorBufferInfo { Buffer = vOut.Buffer, Offset = 0, Range = vOut.Size };
+                var bInfoBone = new DescriptorBufferInfo { Buffer = _boneBuffer.Buffer, Offset = 0, Range = _boneBuffer.Size };
+
+                var writes = stackalloc WriteDescriptorSet[3];
+                writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoIn };
+                writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoOut };
+                writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoBone };
+                _ctx.Vk.UpdateDescriptorSets(_ctx.Device, 3, writes, 0, null);
+
+                _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _skinningPipeline);
+                _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _skinningPipelineLayout, 0, 1, &ds, 0, null);
+
+                var push = new SkinningPushConstants { VertexCount = (uint)mesh.Vertices.Length, BoneOffset = (uint)sk.BoneOffset };
+                _ctx.Vk.CmdPushConstants(cmd, _skinningPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(SkinningPushConstants), &push);
+                _ctx.Vk.CmdDispatch(cmd, (push.VertexCount + 255) / 256, 1, 1);
+                anySkinned = true;
+            }
+
+            if (!anySkinned)
+                return;
+
+            _lastRasterSkinningFrameIdx = frameIdx;
+
+            // Release skinned vertex SSBO writes to the graphics queue (visibility + shadow).
+            var skinnedReleaseBarrier = new MemoryBarrier
+            {
+                SType = StructureType.MemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &skinnedReleaseBarrier, 0, null, 0, null);
+
+            if (copyPickReadback && EnableSkeletalPickGpuReadback)
+            {
+                var pickCopyBarrier = new MemoryBarrier
+                {
+                    SType = StructureType.MemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.TransferReadBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &pickCopyBarrier, 0, null, 0, null);
+
+                processed.Clear();
+                for (int i = 0; i < registry.EntityCount; i++)
+                {
+                    if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                        continue;
+
+                    var renderable = registry.Renderables[i];
+                    if (!renderable.IsSkeletal || renderable.SkeletalComp == null)
+                        continue;
+                    if (renderable.RenderKind != RenderKind.Rasterizer)
+                        continue;
+
+                    var sk = renderable.SkeletalComp;
+                    if (!processed.Add(sk))
+                        continue;
+                    if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
+                        continue;
+
+                    var mesh = sk.Mesh!;
+                    ulong copySize = (ulong)mesh.Vertices.Length * 64;
+                    var region = new BufferCopy { SrcOffset = 0, DstOffset = 0, Size = copySize };
+                    _ctx.Vk.CmdCopyBuffer(cmd, inst.CurrentBuffer.Buffer, inst.PickReadbackBuffer.Buffer, 1, &region);
+                }
+            }
+
+             var vtxBarrier = new MemoryBarrier
+            {
+                SType = StructureType.MemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 1, &vtxBarrier, 0, null, 0, null);
+        }
+
+        public void RenderECS(ECSWorld world, Matrix4 view, Matrix4 proj, Vector3 camPos, float near, float far, List<PostProcess>? postProcesses = null, CameraComponent? camera = null, bool submit = true, bool record = true, int frameIdx = -1)
+        {
+            if (frameIdx < 0)
+                frameIdx = GameRenderer.FrameIndex;
+
+            CurrentCamPos = camPos;
+
+            var _renderCommandBuffer = _commandBuffers[frameIdx];
+            { 
+                Profiler.BeginSample("VK: Wait For RT GPU");
+                WaitAndResetRtFence(frameIdx);
+                Profiler.EndSample("VK: Wait For RT GPU");
+            }
+
+            if (EnableSkeletalPickGpuReadback)
+                ReadSkeletalPickCacheFromMappedBuffers();
+
+            if (!record)
+            {
+                if (submit)
+                {
+                    SubmitRenderECS(frameIdx);
+                }
+                return;
+            }
+
+            var registry = world.Registry;
+            
+            bool pipelineNeedsRecreate = false;
+            var customPaths = new List<string>();
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (registry.EntityActive[i] && (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) != 0)
+                {
+                    var renderable = registry.Renderables[i];
+                    if (renderable.RenderKind == RenderKind.Raytraced)
+                    {
+                        // Prefer RaytracedMaterial; fall back to Material (set via SetMaterial or the scene editor).
+                        var chitMat = renderable.RaytracedMaterial ?? renderable.Material;
+                        if (chitMat is UserMaterial userMat && !string.IsNullOrEmpty(userMat.VulkanChitSpvPath))
+                        {
+                            if (!customPaths.Contains(userMat.VulkanChitSpvPath))
+                                customPaths.Add(userMat.VulkanChitSpvPath);
+                        }
+                    }
+                }
+            }
+            foreach (var path in customPaths)
+            {
+                if (!_customChitShaders.Contains(path))
+                {
+                    _customChitShaders.Add(path);
+                    pipelineNeedsRecreate = true;
+                }
+            }
+            if (pipelineNeedsRecreate)
+            {
+                RecreateRTPipeline();
+            }
+
+            var renderables = new List<(int entity, AccelerationStructureKHR blas, uint sbtOffset, uint mask, SkeletalMeshComponent? skeletal)>();
+            // but we call it here too as a fallback/primary update point.
+            UpdateBoneMatrices(registry);
+
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0) continue;
+                var renderable = registry.Renderables[i];
+                if (renderable.Mesh == null) continue;
+
+                // Include Rasterizer-only for skinning updates, but mask them out of the TLAS (mask 0)
+                uint mask = 0;
+                if (renderable.RenderKind == RenderKind.Raytraced) mask = 0x01u;
+                else if (renderable.RenderKind == RenderKind.RasterizerRT) mask = 0x02u;
+                else if (renderable.RenderKind != RenderKind.Rasterizer) continue; // Skip anything else
+
+                uint sbtOffset = 0;
+                if (renderable.IsSkeletal && renderable.SkeletalComp != null)
+                {
+                    sbtOffset = 1;
+                }
+                var matToUse = renderable.Material;
+                if (renderable.RenderKind == RenderKind.Raytraced && renderable.RaytracedMaterial != null)
+                {
+                    matToUse = renderable.RaytracedMaterial;
+                }
+                if (renderable.RenderKind == RenderKind.Raytraced && matToUse is UserMaterial userMat && !string.IsNullOrEmpty(userMat.VulkanChitSpvPath))
+                {
+                    uint customOffset = ResolveCustomChitSbtOffset(userMat.VulkanChitSpvPath);
+                    if (customOffset != 0)
+                        sbtOffset = customOffset;
+                }
+
+                if (renderable.IsSkeletal && renderable.SkeletalComp != null)
+                {
+                    var inst = GetOrCreateSkeletalInstance(renderable.SkeletalComp);
+                    if (inst != null)
+                        renderables.Add((i, inst.BLAS, sbtOffset, mask, renderable.SkeletalComp));
+                    else if (renderable.Mesh != null)
+                    {
+                        var vMesh = GetOrImportMesh(renderable.Mesh);
+                        renderables.Add((i, vMesh.BLAS, sbtOffset, mask, null));
+                    }
+                }
+                else
+                {
+                    var vMesh = GetOrImportMesh(renderable.Mesh);
+                    renderables.Add((i, vMesh.BLAS, sbtOffset, mask, null));
+                }
+            }
+
+            // Already waited for and reset the fence at the top
+            
+            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = 0 };
+            _ctx.Vk.BeginCommandBuffer(_renderCommandBuffer, &beginInfo);
+
+            if (renderables.Count == 0) 
+            {
+               // Console.WriteLine("[VulkanRT] No renderables found, skipping RT pass.");
+                ComposeHybrid(_renderCommandBuffer, proj, near, far);
+                _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
+                if (submit)
+                {
+                    SubmitRenderECS(frameIdx);
+                }
+                return;
+            }
+
+            // 1. Process Skeletal Animation (Skinning & BLAS Updates) — ray-traced skeletal only;
+            // raster-only skinning runs on the async compute queue (see RecordRasterSkeletalSkinning).
+            var activeSkeletal = renderables.Where(r => r.skeletal != null && r.mask != 0).ToList();
+            if (activeSkeletal.Count > 0)
+            {
+                _skinningSetIndex = 0;
+                var processed = new HashSet<SkeletalMeshComponent>();
+                foreach (var r in activeSkeletal)
+                {
+                    var sk = r.skeletal!;
+                    if (!processed.Add(sk)) continue;
+                    if (sk.BoneOffset < 0) continue;
+                    if (!_skeletalInstanceCache.TryGetValue(sk, out var inst)) continue;
+                    
+                    // Toggle Buffer (Only once per component)
+                    inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
+
+                    var mesh = sk.Mesh!;
+                    var vIn = GetOrImportMesh(mesh).VertexBuffer;
+                    var vOut = inst.CurrentBuffer;
+
+                    if (_skinningSetIndex >= SkinningSetsPerFrame)
+                    {
+                        Console.WriteLine("[VulkanRT] Too many skeletal instances for skinning descriptors this frame — skipping one.");
+                        continue;
+                    }
+
+                    var ds = _skinningDescriptorSets[frameIdx * SkinningSetsPerFrame + _skinningSetIndex];
+                    _skinningSetIndex++;
+                    
+                    var bInfoIn = new DescriptorBufferInfo { Buffer = vIn.Buffer, Offset = 0, Range = vIn.Size };
+                    var bInfoOut = new DescriptorBufferInfo { Buffer = vOut.Buffer, Offset = 0, Range = vOut.Size };
+                    var bInfoBone = new DescriptorBufferInfo { Buffer = _boneBuffer.Buffer, Offset = 0, Range = _boneBuffer.Size };
+
+                    var writes = stackalloc WriteDescriptorSet[3];
+                    writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoIn };
+                    writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoOut };
+                    writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &bInfoBone };
+                    _ctx.Vk.UpdateDescriptorSets(_ctx.Device, 3, writes, 0, null);
+
+                    _ctx.Vk.CmdBindPipeline(_renderCommandBuffer, PipelineBindPoint.Compute, _skinningPipeline);
+                    _ctx.Vk.CmdBindDescriptorSets(_renderCommandBuffer, PipelineBindPoint.Compute, _skinningPipelineLayout, 0, 1, &ds, 0, null);
+
+                    var push = new SkinningPushConstants { VertexCount = (uint)mesh.Vertices.Length, BoneOffset = (uint)sk.BoneOffset };
+                    _ctx.Vk.CmdPushConstants(_renderCommandBuffer, _skinningPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(SkinningPushConstants), &push);
+                    _ctx.Vk.CmdDispatch(_renderCommandBuffer, (push.VertexCount + 255) / 256, 1, 1);
+                }
+
+                var pickCopyBarrier = new MemoryBarrier
+                {
+                    SType = StructureType.MemoryBarrier,
+                    SrcAccessMask = AccessFlags.ShaderWriteBit,
+                    DstAccessMask = AccessFlags.TransferReadBit
+                };
+                if (EnableSkeletalPickGpuReadback)
+                {
+                    VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 1, &pickCopyBarrier, 0, null, 0, null);
+
+                    processed.Clear();
+                    foreach (var r in activeSkeletal)
+                    {
+                        var sk = r.skeletal!;
+                        if (!processed.Add(sk)) continue;
+                        if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
+                            continue;
+
+                        var mesh = sk.Mesh!;
+                        ulong copySize = (ulong)mesh.Vertices.Length * 64;
+                        var region = new BufferCopy { SrcOffset = 0, DstOffset = 0, Size = copySize };
+                        _ctx.Vk.CmdCopyBuffer(_renderCommandBuffer, inst.CurrentBuffer.Buffer, inst.PickReadbackBuffer.Buffer, 1, &region);
+                    }
+                }
+
+                // Barrier for AS build read
+                var asBarrierComp = new MemoryBarrier { SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.ShaderWriteBit | (EnableSkeletalPickGpuReadback ? AccessFlags.TransferWriteBit : 0), DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr | AccessFlags.VertexAttributeReadBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 1, &asBarrierComp, 0, null, 0, null);
+
+                // BLAS Build (ANIMATED) — only needed for ray-traced skeletal meshes
+                processed.Clear();
+                foreach (var r in activeSkeletal)
+                {
+                    var sk = r.skeletal!;
+                    if (!processed.Add(sk)) continue;
+
+                    var inst = _skeletalInstanceCache[sk];
+                    var mesh = sk.Mesh!;
+                    _asManager.CmdBuildSkeletalBLAS(_renderCommandBuffer, inst.BLAS, inst.CurrentBuffer.GetDeviceAddress(), (uint)mesh.Vertices.Length, (uint)mesh.Indices.Length, GetOrImportMesh(mesh).IndexBuffer.GetDeviceAddress(), inst.ScratchBuffer);
+                }
+
+                // Barrier: BLAS Write -> TLAS Read
+                var asBarrier = new MemoryBarrier { SType = StructureType.MemoryBarrier, SrcAccessMask = AccessFlags.AccelerationStructureWriteBitKhr, DstAccessMask = AccessFlags.AccelerationStructureReadBitKhr };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 1, &asBarrier, 0, null, 0, null);
+            }
+
+            // 2. Collect Scene Data for RT descriptors
+            var geometryInfos = new List<RTGeometryInfo>(); 
+            var geoIndices = new List<int>(); 
+            var materials = new List<RTMaterialData>();
+
+            foreach (var r in renderables)
+            {
+                var renderable = registry.Renderables[r.entity];
+                var mesh = renderable.Mesh!;
+                
+                int matIdx = materials.Count;
+                var mat = renderable.Material;
+                if (renderable.RenderKind == RenderKind.Raytraced && renderable.RaytracedMaterial != null)
+                {
+                    mat = renderable.RaytracedMaterial;
+                }
+
+                if (mat is MaterialPBR pbr)
+                {
+                    int flags = 0;
+                    if (pbr.LightmapMap != null) flags |= MaterialFlags.HasLightmap;
+
+                    MaterialPBR.EnsureEmissiveDefaults(pbr);
+                    materials.Add(new RTMaterialData {
+                        AlbedoColor = pbr.AlbedoColor,
+                        EmissiveColor = pbr.EmissiveColor,
+                        Metallic = pbr.Metallic,
+                        Roughness = pbr.Roughness,
+                        AO = pbr.AO,
+                        HeightScale = pbr.HeightScale,
+                        AlbedoMapIdx = GetOrImportTexture(pbr.AlbedoMap),
+                        NormalMapIdx = GetOrImportTexture(pbr.NormalMap),
+                        RoughnessMapIdx = GetOrImportTexture(pbr.RoughnessMap),
+                        MetallicMapIdx = GetOrImportTexture(pbr.MetallicMap),
+                        AOMapIdx = GetOrImportTexture(pbr.AOMap),
+                        EmissiveMapIdx = GetOrImportTexture(pbr.EmissiveMap),
+                        HeightMapIdx = GetOrImportTexture(pbr.HeightMap),
+                        LightmapMapIdx = GetOrImportTexture(pbr.LightmapMap),
+                        Flags = flags
+                    });
+                }
+                else if (mat is UserMaterial userMat)
+                {
+                    int albedoMapIdx = -1;
+                    if (userMat.Textures.TryGetValue("AlbedoMap", out var texVal) && texVal != null)
+                    {
+                        albedoMapIdx = GetOrImportTexture(texVal);
+                    }
+                    else if (userMat.Textures.TryGetValue("uAlbedoMap", out texVal) && texVal != null)
+                    {
+                        albedoMapIdx = GetOrImportTexture(texVal);
+                    }
+                    else
+                    {
+                        foreach (var kvp in userMat.Textures)
+                        {
+                            if (kvp.Value != null && (kvp.Key.Contains("Albedo") || kvp.Key.Contains("Diffuse") || kvp.Key.Contains("tex") || kvp.Key.Contains("Tex")))
+                            {
+                                albedoMapIdx = GetOrImportTexture(kvp.Value);
+                                break;
+                            }
+                        }
+                        if (albedoMapIdx == -1 && userMat.Textures.Count > 0)
+                        {
+                            foreach (var kvp in userMat.Textures)
+                            {
+                                if (kvp.Value != null)
+                                {
+                                    albedoMapIdx = GetOrImportTexture(kvp.Value);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    materials.Add(new RTMaterialData
+                    {
+                        AlbedoColor = Vector4.One,
+                        EmissiveColor = Vector3.Zero,
+                        Metallic = 0.0f,
+                        Roughness = 0.5f,
+                        AO = 1.0f,
+                        AlbedoMapIdx = albedoMapIdx,
+                        NormalMapIdx = -1,
+                        MetallicMapIdx = -1,
+                        RoughnessMapIdx = -1,
+                        AOMapIdx = -1,
+                        EmissiveMapIdx = -1,
+                        Flags = MaterialFlags.CustomGraph
+                    });
+                }
+                else
+                {
+                    materials.Add(new RTMaterialData { AlbedoColor = Vector4.One, Metallic = 0.0f, Roughness = 0.5f, AO = 1, AlbedoMapIdx = -1, NormalMapIdx = -1, MetallicMapIdx = -1, RoughnessMapIdx = -1, AOMapIdx = -1, EmissiveMapIdx = -1 });
+                }
+                
+                geoIndices.Add(geometryInfos.Count);
+                
+                ulong vertexAddr;
+                if (renderable.IsSkeletal && renderable.SkeletalComp != null
+                    && _skeletalInstanceCache.TryGetValue(renderable.SkeletalComp, out var skInstForGeo))
+                {
+                    vertexAddr = skInstForGeo.CurrentBuffer.GetDeviceAddress();
+                }
+                else
+                {
+                    vertexAddr = GetOrImportMesh(mesh).VertexBuffer.GetDeviceAddress();
+                }
+
+                geometryInfos.Add(new RTGeometryInfo {
+                    VertexAddress = vertexAddr,
+                    IndexAddress = GetOrImportMesh(mesh).IndexBuffer.GetDeviceAddress(),
+                    MaterialIdx = matIdx,
+                    BoneOffset = renderable.IsSkeletal ? renderable.BoneOffset : -1,
+                    IndexCount = (int)mesh.Indices.Length
+                });
+            }
+
+            // 3. Upload Buffers
+            if (materials.Count > 0)
+            {
+                ulong matSize = (ulong)(materials.Count * sizeof(RTMaterialData));
+                if (_materialBuffer == null || _materialBuffer.Size < matSize)
+                {
+                    _materialBuffer?.Dispose();
+                    _materialBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, matSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                }
+                fixed (RTMaterialData* pM = materials.ToArray()) _materialBuffer.CopyFrom(pM, matSize);
+            }
+
+            if (geometryInfos.Count > 0)
+            {
+                ulong geoSize = (ulong)(geometryInfos.Count * sizeof(RTGeometryInfo));
+                if (_geometryBuffer == null || _geometryBuffer.Size < geoSize)
+                {
+                    _geometryBuffer?.Dispose();
+                    _geometryBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, geoSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                }
+                fixed (RTGeometryInfo* pG = geometryInfos.ToArray()) _geometryBuffer.CopyFrom(pG, geoSize);
+            }
+
+            // 4. TLAS Build
+            var instList = new List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)>();
+            foreach (var r in renderables) instList.Add((registry.Transforms[r.entity].WorldMatrix, r.blas, r.sbtOffset, r.mask));
+            
+            //.WriteLine($"[VulkanRT] Building TLAS with {instList.Count} instances.");
+            _asManager.CmdBuildTLAS(_renderCommandBuffer, instList, geoIndices);
+            
+            // Rebuilding the TLAS in-place does not require updating descriptor sets unless the handle changes.
+            UpdateDescriptors();
+
+            // Light buffer — stays in C#
+            var activeLights = new List<RTLight>();
+            for (int i = 0; i < world.Registry.EntityCount; i++)
+            {
+                if (world.Registry.EntityActive[i] && (world.Registry.ComponentMask[i] & ECSRegistry.MaskLight) != 0)
+                {
+                    var l = world.Registry.Lights[i];
+                    var t = world.Registry.Transforms[i];
+                    activeLights.Add(BuildRTLight(
+                        t.WorldMatrix.ExtractTranslation(),
+                        l.Color,
+                        l.Intensity,
+                        l.Range,
+                        l.Direction,
+                        l.Type,
+                        l.InnerAngle,
+                        l.OuterAngle,
+                        l.ShadowMapIdx,
+                        l.ShadowView,
+                        l.ShadowProj,
+                        l.EnableVolumetric,
+                        l.HasSpecular,
+                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0));
+                }
+            }
+
+            int lightCount = Math.Min(activeLights.Count, 16);
+            for (int i = 0; i < lightCount; i++) _lightArray[i] = activeLights[i];
+            ClearUnusedLights(lightCount);
+
+            if (_lightBuffer == null || _lightBuffer.Size < (ulong)(16 * sizeof(RTLight)))
+            {
+                _lightBuffer?.Dispose();
+                _lightBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, (ulong)(16 * sizeof(RTLight)), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            }
+            fixed (RTLight* pL = _lightArray) _lightBuffer.CopyFrom(pL, (ulong)(16 * sizeof(RTLight)));
+
+            // Build per-frame view/proj derivations
+            var finalInvView = Matrix4.Invert(view);
+            var camForward   = -finalInvView.Column2.Xyz;
+            var zRemap       = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
+            var vProj        = proj * zRemap;
+            var finalInvProj = Matrix4.Invert(vProj);
+
+            // ── Rust: initial barriers → TraceRays → TAA → CopyHistory → Denoise×4 → Compose ──
+            EnsureRtPipelineReady();
+            ulong rtPipelineHandle;
+            ulong rtPipelineLayoutHandle;
+            lock (_rtPipelineLock)
+            {
+                rtPipelineHandle       = (ulong)_rtPipeline.Handle;
+                rtPipelineLayoutHandle = (ulong)_pipelineLayout.Handle;
+            }
+
+            bool hasRtGeometry = geoIndices.Count > 0
+                && _rayResultView.Handle != 0
+                && rtPipelineHandle != 0
+                && _raygenRegion.DeviceAddress != 0;
+
+            var rtParams = new VirtualRustIO.RtPassParamsRust
+            {
+                Cmd = (ulong)_renderCommandBuffer.Handle,
+
+                RayResultImage          = (ulong)_rayResultImage.Handle,
+                RenderColorImage        = (ulong)_renderColorImage.Handle,
+                RenderNormalImage       = (ulong)_renderNormalImage.Handle,
+                RenderAlbedoImage       = (ulong)_renderAlbedoImage.Handle,
+                RenderVelocityImage     = (ulong)_renderVelocityImage.Handle,
+                RenderLinearDepthImage  = (ulong)_renderLinearDepthImage.Handle,
+                RenderDepthImage        = (ulong)_renderDepthImage.Handle,
+                HistoryImage            = (ulong)_historyImage.Handle,
+                HistoryNormalImage      = (ulong)_historyNormalImage.Handle,
+                HistoryVarianceImage    = (ulong)_historyVarianceImage.Handle,
+                RenderVarianceImage     = (ulong)_renderVarianceImage.Handle,
+                DenoiseImage            = (ulong)_denoiseImage.Handle,
+                HybridHdrImage          = (ulong)_hybridHdrImage.Handle,
+
+                RtPipeline              = rtPipelineHandle,
+                RtPipelineLayout        = rtPipelineLayoutHandle,
+                RtDescriptorSet         = (ulong)_rtDescriptorSets[frameIdx].Handle,
+                RtTextureDescriptorSet  = (ulong)_textureDescriptorSet.Handle,
+
+                RaygenRegion   = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _raygenRegion.DeviceAddress, Stride = _raygenRegion.Stride, Size = _raygenRegion.Size },
+                MissRegion     = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _missRegion.DeviceAddress,   Stride = _missRegion.Stride,   Size = _missRegion.Size },
+                HitRegion      = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _hitRegion.DeviceAddress,    Stride = _hitRegion.Stride,    Size = _hitRegion.Size },
+                CallableRegion = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _callableRegion.DeviceAddress, Stride = _callableRegion.Stride, Size = _callableRegion.Size },
+
+                RtConstants = new VirtualRustIO.RtPushConstantsRust
+                {
+                    InvView                  = finalInvView,
+                    InvProj                  = finalInvProj,
+                    CamPos                   = new Vector4(camPos, 1.0f),
+                    LightCount               = lightCount,
+                    _pad                     = 0,
+                    LightBufferAddress       = _lightBuffer.GetDeviceAddress(),
+                    MaterialBufferAddress    = _materialBuffer?.GetDeviceAddress() ?? 0,
+                    GeometryBufferAddress    = _geometryBuffer?.GetDeviceAddress() ?? 0,
+                    BoneBufferAddress        = _boneBuffer?.GetDeviceAddress() ?? 0,
+                },
+
+                TemporalPipeline        = (ulong)_temporalPipeline.Handle,
+                TemporalPipelineLayout  = (ulong)_temporalPipelineLayout.Handle,
+                TemporalDescriptorSet   = (ulong)_temporalDescriptorSets[frameIdx].Handle,
+
+                TemporalConstants = new VirtualRustIO.TemporalPushConstantsRust
+                {
+                    PrevViewProj   = PrevViewProj,
+                    InvView        = finalInvView,
+                    InvProj        = finalInvProj,
+                    PrevCamPos     = PrevCamPos,
+                    Padding        = 0,
+                    PrevCamForward = _prevCamForward,
+                    FrameCount     = _frameCount,
+                },
+
+                DenoisePipeline        = (ulong)_denoisePipeline.Handle,
+                DenoisePipelineLayout  = (ulong)_denoisePipelineLayout.Handle,
+                DenoiseDescriptorSet   = (ulong)_denoiseDescriptorSets[frameIdx].Handle,
+
+                // When push descriptors are used, force Rust to skip its compose step
+                // (Rust returns false at compose_pipeline==0 → the C# fallback path below records
+                // ComposeHybrid, which uses vkCmdPushDescriptorSetKHR).
+                ComposePipeline        = _composeUsePushDescriptors ? 0UL : (ulong)_composePipeline.Handle,
+                ComposePipelineLayout  = _composeUsePushDescriptors ? 0UL : (ulong)_composePipelineLayout.Handle,
+                ComposeDescriptorSet   = _composeUsePushDescriptors ? 0UL : (ulong)_composeDescriptorSets[frameIdx].Handle,
+                ComposeInvProj         = Matrix4.Invert(proj * zRemap),
+
+                RenderWidth         = (uint)_renderWidth,
+                RenderHeight        = (uint)_renderHeight,
+                HasRtGeometry       = hasRtGeometry ? 1u : 0u,
+                DenoiserDebugMode   = DenoiserDebugMode,
+            };
+            if (!RecordRTPassManaged(_renderCommandBuffer, &rtParams, out bool composeViaHybrid))
+            {
+                Console.WriteLine("[VulkanRT] RecordRTPassManaged failed — falling back to C# ComposeHybrid");
+                composeViaHybrid = true;
+            }
+
+            if (composeViaHybrid)
+            {
+                ComposeHybrid(_renderCommandBuffer, proj, near, far);
+                var postBarriers = stackalloc ImageMemoryBarrier[5];
+                postBarriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+                postBarriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.ShaderReadOnlyOptimal, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _renderDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+                postBarriers[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _hybridHdrImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+                postBarriers[3] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderAlbedoImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+                postBarriers[4] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderVelocityImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 5, postBarriers);
+            }
+
+            _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
+            if (submit)
+            {
+                SubmitRenderECS(frameIdx);
+            }
+        }
+
+        public void SubmitRenderECS(int frameIdx = -1)
+        {
+            if (frameIdx < 0)
+                frameIdx = GameRenderer.FrameIndex;
+
+            var sync = _ctx.FrameSync;
+            var timeline = sync.TimelineSemaphore;
+            Span<SemaphoreSubmitInfo> waitInfos = stackalloc SemaphoreSubmitInfo[1];
+            int waitCount = 0;
+            ulong rasterValue = sync.RasterComplete(frameIdx);
+            if (rasterValue != 0)
+            {
+                waitInfos[waitCount++] = VulkanFrameSync.TimelineWait(
+                    timeline,
+                    rasterValue,
+                    PipelineStageFlags2.ColorAttachmentOutputBit | PipelineStageFlags2.ComputeShaderBit);
+            }
+
+            ulong rtSignal = sync.AllocateSignalValue();
+            sync.SetRtComplete(frameIdx, rtSignal);
+            ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
+            {
+                VulkanFrameSync.TimelineSignal(timeline, rtSignal),
+            };
+
+            var fence = _renderFences[frameIdx];
+            _ctx.SafeSubmit(_commandBuffers[frameIdx], fence, waitInfos.Slice(0, waitCount), signalInfos);
+            _rtFenceSubmitted[frameIdx] = true;
+            _rtSubmitEver = true;
+            _lastSubmittedRtFrameIdx = frameIdx;
+        }
+
+        public void DispatchPostProcessing(List<PostProcess>? postProcesses, CameraComponent? camera, bool hasRTNodes, Matrix4 viewMatrix, Matrix4 projMatrix, Vector3 camPos, Vector3 camForward, bool submit = true, bool record = true, int frameIdx = -1)
+        {
+            if (frameIdx < 0)
+                frameIdx = GameRenderer.FrameIndex;
+
+            var _renderCommandBuffer = _postProcessCommandBuffers[frameIdx];
+            var _renderFence = _postProcessFences[frameIdx];
+
+            Fence* pFence = &_renderFence; 
+            { 
+                Profiler.BeginSample("VK: Wait For PP GPU");
+                _ctx.Vk.WaitForFences(_ctx.Device, 1, pFence, true, ulong.MaxValue); 
+                _ctx.Vk.ResetFences(_ctx.Device, 1, pFence); 
+                Profiler.EndSample("VK: Wait For PP GPU");
+            }
+
+            if (!record)
+            {
+                if (camera != null)
+                {
+                    var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
+                    var vProj = projMatrix * zRemap;
+
+                    PrevViewProj = viewMatrix * vProj;
+                    PrevView = viewMatrix;
+                    PrevCamPos = camPos;
+                    _prevCamForward = camForward;
+                    _frameCount++;
+                }
+
+                if (submit)
+                {
+                    SubmitPostProcessing(hasRTNodes, frameIdx);
+                }
+                return;
+            }
+
+            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = 0 };
+            _ctx.Vk.BeginCommandBuffer(_renderCommandBuffer, &beginInfo);
+
+            ApplyPostProcessingChain(postProcesses, camera, hasRTNodes, _renderCommandBuffer, frameIdx);
+
+            _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
+
+            if (camera != null)
+            {
+                var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
+                var vProj = projMatrix * zRemap;
+
+                PrevViewProj = viewMatrix * vProj;
+                PrevView = viewMatrix;
+                PrevCamPos = camPos;
+                _prevCamForward = camForward;
+                _frameCount++;
+            }
+
+            if (submit)
+            {
+                SubmitPostProcessing(hasRTNodes, frameIdx);
+            }
+        }
+
+        public void SubmitPostProcessing(bool hasRTNodes, int frameIdx = -1)
+        {
+            if (frameIdx < 0)
+                frameIdx = GameRenderer.FrameIndex;
+
+            var _renderCommandBuffer = _postProcessCommandBuffers[frameIdx];
+            var _renderFence = _postProcessFences[frameIdx];
+            // Prefer HAL FrameTimeline when attached (wraps the same Context.FrameSync).
+            var halSync = Graphics?.FrameSync;
+            var sync = _ctx.FrameSync;
+            var timeline = sync.TimelineSemaphore;
+
+            ulong producerValue = hasRTNodes
+                ? (halSync?.RtComplete(frameIdx) ?? sync.RtComplete(frameIdx))
+                : (halSync?.RasterComplete(frameIdx) ?? sync.RasterComplete(frameIdx));
+            ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = stackalloc SemaphoreSubmitInfo[]
+            {
+                VulkanFrameSync.TimelineWait(
+                    timeline,
+                    producerValue,
+                    PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit),
+            };
+
+            ulong ppSignal = halSync?.AllocateSignalValue() ?? sync.AllocateSignalValue();
+            if (halSync != null)
+                halSync.SetPpComplete(frameIdx, ppSignal);
+            else
+                sync.SetPpComplete(frameIdx, ppSignal);
+
+            bool deferPresentationSignal = GameRenderer.DeferPresentationSemaphoreSignal();
+            if (!deferPresentationSignal)
+            {
+                if (halSync != null)
+                    halSync.SetPresentationReady(frameIdx, ppSignal);
+                else
+                    sync.SetPresentationReady(frameIdx, ppSignal);
+            }
+
+            ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
+            {
+                VulkanFrameSync.TimelineSignal(timeline, ppSignal),
+            };
+            _ctx.SafeSubmit(_renderCommandBuffer, _renderFence, waitInfos, signalInfos);
+        }
+
+        public void WaitForPostProcessGpuComplete(int frameIdx)
+        {
+            var fence = _postProcessFences[frameIdx];
+            if (fence.Handle != 0)
+                _ctx.Vk.WaitForFences(_ctx.Device, 1, ref fence, true, ulong.MaxValue);
+        }
+
+        private unsafe void ApplyPostProcessingChain(List<PostProcess>? postProcesses, CameraComponent? camera, bool hasRTNodes, CommandBuffer _renderCommandBuffer, int frameIdx)
+        {
+            int fIdx = frameIdx;
+            var targetImg = (hasRTNodes && _hybridHdrImage.Handle != 0) ? _hybridHdrImage : _renderColorImage;
+            var targetView = (hasRTNodes && _hybridHdrView.Handle != 0) ? _hybridHdrView : _renderColorView;
+            if (targetImg.Handle == 0)
+                return;
+
+            bool wantsDoF = camera != null && camera.EnableDepthOfField && camera.DoFIntensity > 0.001f;
+            bool wantsPostChain = postProcesses != null && postProcesses.Count > 0;
+            if (!wantsDoF && !wantsPostChain)
+                return;
+
+            if (_postProcessImages[fIdx].Handle == 0 || _postProcessW != _renderWidth || _postProcessH != _renderHeight)
+            {
+                if (_postProcessImages[fIdx].Handle != 0) DestroyPublicImage(_postProcessImages[fIdx], _postProcessMemories[fIdx], _postProcessViews[fIdx]);
+                _postProcessW = _renderWidth; _postProcessH = _renderHeight;
+                (_postProcessImages[fIdx], _postProcessMemories[fIdx], _) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+                _postProcessViews[fIdx] = CreateView(_postProcessImages[fIdx], Format.R16G16B16A16Sfloat);
+                TransitionImageLayout(_renderCommandBuffer, _postProcessImages[fIdx], Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+            }
+
+            Image currentSrc = targetImg;
+            ImageView currentSrcView = targetView;
+            Image currentDst = _postProcessImages[fIdx];
+            ImageView currentDstView = _postProcessViews[fIdx];
+
+            bool anyApplied = false;
+
+            if (wantsDoF && camera != null)
+            {
+                _cameraDepthOfFieldPass ??= new CameraDepthOfFieldPass();
+                _cameraDepthOfFieldPass.Apply(this, _renderCommandBuffer, currentSrc, currentSrcView, currentDst, currentDstView, camera, fIdx);
+                anyApplied = true;
+                (currentSrc, currentDst) = (currentDst, currentSrc);
+                (currentSrcView, currentDstView) = (currentDstView, currentSrcView);
+            }
+
+            if (wantsPostChain && postProcesses != null)
+            {
+                foreach (var pp in postProcesses)
+                {
+                    if (pp.Enabled)
+                    {
+                        pp.ApplyVulkan(this, _renderCommandBuffer, currentSrc, currentSrcView, currentDst, currentDstView, camera!);
+                        anyApplied = true;
+
+                        var tmpImg = currentSrc; currentSrc = currentDst; currentDst = tmpImg;
+                        var tmpView = currentSrcView; currentSrcView = currentDstView; currentDstView = tmpView;
+                    }
+                }
+            }
+
+            if (anyApplied && currentSrc.Handle == _postProcessImages[fIdx].Handle)
+            {
+                var copyBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _postProcessImages[fIdx], SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
+                var dstBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = targetImg, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferWriteBit };
+                var barriersCopy = stackalloc ImageMemoryBarrier[2] { copyBarrier, dstBarrier };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 2, barriersCopy);
+
+                var subresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1);
+                var region = new ImageCopy { SrcSubresource = subresource, DstSubresource = subresource, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1) };
+                _ctx.Vk.CmdCopyImage(_renderCommandBuffer, _postProcessImages[fIdx], ImageLayout.General, targetImg, ImageLayout.General, 1, &region);
+
+                var restoreBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = targetImg, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 1, &restoreBarrier);
+            }
+
+            // Raster tone mapping ran before this independent post-process command
+            // buffer. Rebuild the SDR presentation image after an HDR effect such as
+            // CinematicSSR has been copied back into the scene color target.
+            if (anyApplied && GameRenderer.Current?.RasterManager is VulkanRasterManager raster)
+                raster.RenderToneMapAfterPostProcessing(_renderCommandBuffer);
+        }
+
+        public Tex2D GetNonGuiTexture(Tex2D tex)
+        {
+            if (tex == null) return null;
+            if (!tex.IsGuiPreview || tex.Path == null) return tex;
+
+            lock (_textureLock)
+            {
+                foreach (var kv in _textureCache)
+                {
+                    if (!kv.Key.IsGuiPreview && kv.Key.Path == tex.Path)
+                    {
+                        return kv.Key;
+                    }
+                }
+
+                var matTex = CreateMaterialTexFromPath(tex.Path);
+                if (matTex == null) return tex;
+                ImportTexture(matTex);
+                return matTex;
+            }
+        }
+
+        /// <summary>
+        /// Clone a logical/project-relative texture path into a material-safe Tex2D.
+        /// Resolves via <see cref="ResourceManager.GetPath"/> — never pass relative paths to
+        /// <see cref="Tex2D(string)"/> directly (that uses <c>File.Exists</c> against CWD).
+        /// </summary>
+        private static Tex2D? CreateMaterialTexFromPath(string logicalPath)
+        {
+            if (string.IsNullOrWhiteSpace(logicalPath))
+                return null;
+
+            string diskPath = ResourceManager.GetPath(logicalPath);
+            if (!File.Exists(diskPath))
+            {
+                Console.WriteLine($"[VulkanRTManager] Material texture missing for '{logicalPath}' (resolved: '{diskPath}')");
+                return null;
+            }
+
+            var matTex = new Tex2D(diskPath);
+            matTex.Path = logicalPath; // keep project-relative identity for cache matching
+            return matTex;
+        }
+
+        public int GetOrImportTexture(Tex2D? tex) 
+        { 
+            if (tex == null) return -1; 
+            lock (_textureLock)
+            {
+                // UI preview textures are loaded solely for 2-D GUI display.
+                // Reusing the same Tex2D/VkImageView for a 3-D material descriptor set
+                // causes layout/ownership conflicts that crash the AMD driver.
+                // Instead, look up or import by *path* so each usage gets its own slot.
+                if (tex.IsGuiPreview && tex.Path != null)
+                {
+                    // Check if we already have a non-UI slot for this path
+                    string path = tex.Path;
+                    foreach (var kv in _textureCache)
+                    {
+                        if (!kv.Key.IsGuiPreview && kv.Key.Path == path)
+                        {
+                            var cachedRes = _vulkanTextures[kv.Value];
+                            if (cachedRes.Width <= 1 && cachedRes.Height <= 1)
+                            {
+                                _pendingImports[kv.Key] = kv.Value;
+                            }
+                            return kv.Value; // reuse existing material-safe slot
+                        }
+                    }
+                    // Create a fresh Tex2D for the material path (not IsGuiPreview)
+                    var matTex = CreateMaterialTexFromPath(path);
+                    if (matTex == null) return -1;
+                    return ImportTexture(matTex);
+                }
+
+                if (_textureCache.TryGetValue(tex, out var idx)) 
+                {
+                    // If it was previously imported as a dummy/loading texture, but is now ready, queue a re-import
+                    var cachedRes = _vulkanTextures[idx];
+                    if (cachedRes.Width <= 1 && cachedRes.Height <= 1 && !tex.IsLoading && tex.Width > 1)
+                    {
+                         Console.WriteLine($"[VulkanRTManager] Texture {tex.Path ?? "unknown"} is now ready ({tex.Width}x{tex.Height}), queueing re-import to index {idx}...");
+                         // Always defer — never call ImportTextureInternal here, it does a SafeSubmit
+                         // which can race with the background render task.
+                         _pendingImports[tex] = idx;
+                         return idx;
+                    }
+                    
+                    if (tex.VulkanTexture == null && !_toolPreview && cachedRes.Image.Handle != 0 && cachedRes.ImageView.Handle != 0 && cachedRes.Width > 0 && cachedRes.Height > 0)
+                    {
+                        tex.VulkanTexture = new Virtual3D.Vulkan.VulkanTexture(_ctx, cachedRes.Width, cachedRes.Height, cachedRes.Image, cachedRes.ImageView, _sampler, Format.R8G8B8A8Unorm);
+                    }
+                    return idx; 
+                }
+                return ImportTexture(tex); 
+            }
+        }
+
+        private int ImportTexture(Tex2D tex)
+        {
+            lock (_textureLock)
+            {
+                int idx = _vulkanTextures.Count;
+                _vulkanTextures.Add(new VulkanTextureResource { ImageView = _dummy2DView }); // Placeholder until ProcessPendingTextureImports runs
+                _textureCache[tex] = idx;
+                
+                // ALWAYS defer to _pendingImports. Never call ImportTextureInternal here because:
+                // - From the main thread: CompileGraph() may call this while _activeRenderTask is in-flight,
+                //   causing concurrent queue submissions -> VK_ERROR_DEVICE_LOST.
+                // - From background threads: obvious concurrency hazard.
+                // ProcessPendingTextureImports() is called after _activeRenderTask.Wait() in GameRenderer.Render,
+                // which is the only guaranteed safe window.
+                Console.WriteLine($"[VulkanRTManager] Queuing import for texture {tex.Path ?? "unknown"} to slot {idx}.");
+                _pendingImports[tex] = idx;
+                _descriptorsDirty[0] = true;
+                _descriptorsDirty[1] = true;
+                return idx;
+            }
+        }
+
+        /// <summary>
+        /// Queue GPU imports for every material texture in the registry on the main thread,
+        /// so the first geometry frame never samples placeholder dummy views.
+        /// </summary>
+        public void PrewarmMaterialTexturesForRegistry(ECSRegistry registry)
+        {
+            if (registry == null) return;
+
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                PrewarmMaterialTextures(registry.Renderables[i].Material);
+            }
+        }
+
+        private void PrewarmMaterialTextures(Material? mat)
+        {
+            if (mat == null) return;
+
+            if (mat is MaterialPBR pbr)
+            {
+                GetOrImportTexture(pbr.AlbedoMap);
+                GetOrImportTexture(pbr.NormalMap);
+                GetOrImportTexture(pbr.MetallicMap);
+                GetOrImportTexture(pbr.RoughnessMap);
+                GetOrImportTexture(pbr.AOMap);
+                GetOrImportTexture(pbr.EmissiveMap);
+                GetOrImportTexture(pbr.HeightMap);
+                GetOrImportTexture(pbr.LightmapMap);
+            }
+            else if (mat is MaterialSimple simple)
+            {
+                GetOrImportTexture(simple.DiffuseTexture);
+                GetOrImportTexture(simple.NormalMap);
+            }
+            else if (mat is UserMaterial userMat)
+            {
+                foreach (var kvp in userMat.Textures)
+                {
+                    if (kvp.Value != null)
+                        GetOrImportTexture(kvp.Value);
+                }
+            }
+            else if (mat is MaterialTerrain terrainMat)
+            {
+                var terrain = terrainMat.Terrain;
+                if (terrain == null) return;
+                for (int i = 0; i < TerrainData.MaxLayers; i++)
+                {
+                    GetOrImportTexture(terrain.Layers[i].AlbedoMap);
+                    GetOrImportTexture(terrain.Layers[i].NormalMap);
+                    GetOrImportTexture(terrain.Layers[i].SpecularMap);
+                    GetOrImportTexture(terrain.Layers[i].LayerMapTexture);
+                }
+            }
+        }
+
+        public void ProcessPendingTextureImports()
+        {
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+            {
+                throw new InvalidOperationException("ProcessPendingTextureImports must be called from the main thread.");
+            }
+            
+            if (_pendingImports.IsEmpty) return;
+            
+            lock (_textureLock)
+            {
+                var keys = _pendingImports.Keys.ToList();
+                foreach (var tex in keys)
+                {
+                    if (_pendingImports.TryRemove(tex, out var idx))
+                    {
+                        if (tex.IsLoading || tex.Width <= 0 || tex.Height <= 0)
+                        {
+                            _pendingImports[tex] = idx;
+                            continue;
+                        }
+
+                        Console.WriteLine($"[VulkanRTManager] Main thread importing deferred texture {tex.Path ?? "unknown"} to slot {idx}...");
+                        try
+                        {
+                            ImportTextureInternal(tex, idx);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[VulkanRTManager] Failed importing {tex.Path ?? "unknown"} to slot {idx}: {ex.Message}");
+                            if (idx < _vulkanTextures.Count)
+                                _vulkanTextures[idx] = new VulkanTextureResource { ImageView = _dummy2DView };
+                            _descriptorsDirty[0] = true;
+                            _descriptorsDirty[1] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Cap material GPU uploads so scenes with many 4K maps (e.g. HWScene Room1)
+        /// do not exhaust device-local memory. Full-res source pixels stay on CPU.
+        /// </summary>
+        private const uint MaxMaterialTextureDimension = 2048;
+
+        private static byte[] DownscaleRgba8(byte[] src, int srcW, int srcH, int dstW, int dstH)
+        {
+            if (srcW == dstW && srcH == dstH && src.Length >= srcW * srcH * 4)
+                return src;
+
+            byte[] dst = new byte[dstW * dstH * 4];
+            for (int y = 0; y < dstH; y++)
+            {
+                int sy = y * srcH / dstH;
+                for (int x = 0; x < dstW; x++)
+                {
+                    int sx = x * srcW / dstW;
+                    int si = (sy * srcW + sx) * 4;
+                    int di = (y * dstW + x) * 4;
+                    if ((uint)(si + 3) < (uint)src.Length)
+                    {
+                        dst[di] = src[si];
+                        dst[di + 1] = src[si + 1];
+                        dst[di + 2] = src[si + 2];
+                        dst[di + 3] = src[si + 3];
+                    }
+                    else
+                    {
+                        dst[di] = dst[di + 1] = dst[di + 2] = dst[di + 3] = 255;
+                    }
+                }
+            }
+            return dst;
+        }
+
+        private bool TryCreateTextureImage(uint w, uint h, uint mipLevels, Format format, out Image image, out DeviceMemory memory)
+        {
+            image = default;
+            memory = default;
+
+            var imgInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Format = format,
+                Extent = new Extent3D(w, h, 1),
+                MipLevels = mipLevels,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit,
+                SharingMode = SharingMode.Exclusive,
+                InitialLayout = ImageLayout.Undefined
+            };
+
+            Result createResult = _ctx.Vk.CreateImage(_ctx.Device, &imgInfo, null, out image);
+            if (createResult != Result.Success || image.Handle == 0)
+            {
+                Console.WriteLine($"[VulkanRTManager] CreateImage failed ({w}x{h}, mips={mipLevels}): {createResult}");
+                image = default;
+                return false;
+            }
+
+            MemoryRequirements reqs;
+            _ctx.Vk.GetImageMemoryRequirements(_ctx.Device, image, out reqs);
+            if (reqs.Size == 0)
+            {
+                Console.WriteLine($"[VulkanRTManager] GetImageMemoryRequirements returned size 0 ({w}x{h}).");
+                _ctx.Vk.DestroyImage(_ctx.Device, image, null);
+                image = default;
+                return false;
+            }
+
+            var allocInfo = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = reqs.Size,
+                MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+
+            Result allocResult = _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out memory);
+            if (allocResult != Result.Success || memory.Handle == 0)
+            {
+                Console.WriteLine($"[VulkanRTManager] AllocateMemory failed ({w}x{h}, {reqs.Size / (1024 * 1024)} MB): {allocResult}");
+                _ctx.Vk.DestroyImage(_ctx.Device, image, null);
+                image = default;
+                memory = default;
+                return false;
+            }
+
+            if (_ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0) != Result.Success)
+            {
+                Console.WriteLine($"[VulkanRTManager] BindImageMemory failed ({w}x{h}).");
+                _ctx.Vk.DestroyImage(_ctx.Device, image, null);
+                _ctx.Vk.FreeMemory(_ctx.Device, memory, null);
+                image = default;
+                memory = default;
+                return false;
+            }
+
+            return true;
+        }
+
+        private void ImportTextureInternal(Tex2D tex, int idx)
+        {
+            // Always upload a dedicated GPU image for the material texture array.
+            // Reusing tex.VulkanTexture (which may be bound by the UI/content browser at the
+            // same time) caused AMD driver timeouts when the first 3D draw sampled it.
+            byte[] srcPixels = tex.GetPixelData();
+            int srcW = tex.Width;
+            int srcH = tex.Height;
+            if (srcPixels.Length == 0 || srcW <= 0 || srcH <= 0)
+            {
+                srcPixels = new byte[] { 255, 255, 255, 255 };
+                srcW = 1;
+                srcH = 1;
+            }
+
+            uint w = (uint)srcW;
+            uint h = (uint)srcH;
+            if (w > MaxMaterialTextureDimension || h > MaxMaterialTextureDimension)
+            {
+                float scale = Math.Min(MaxMaterialTextureDimension / (float)w, MaxMaterialTextureDimension / (float)h);
+                w = Math.Max(1u, (uint)(w * scale));
+                h = Math.Max(1u, (uint)(h * scale));
+                Console.WriteLine($"[VulkanRTManager] Capping texture {tex.Path ?? "unknown"} from {srcW}x{srcH} to {w}x{h} for GPU import.");
+            }
+
+            byte[] pixels = DownscaleRgba8(srcPixels, srcW, srcH, (int)w, (int)h);
+            const Format format = Format.R8G8B8A8Unorm;
+
+            // Dispose any previous GPU image at this slot (re-import after async load completes)
+            if (idx < _vulkanTextures.Count)
+            {
+                var prev = _vulkanTextures[idx];
+                if (prev.Image.Handle != 0)
+                {
+                    _ctx.Vk.DestroyImageView(_ctx.Device, prev.ImageView, null);
+                    _ctx.Vk.DestroyImage(_ctx.Device, prev.Image, null);
+                    if (prev.Memory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, prev.Memory, null);
+                }
+            }
+
+            // Drop any prior owned GPU copy on the Tex2D so we do not keep two full-res images.
+            if (tex.VulkanTexture != null && !tex.VulkanTexture.IsWrapper)
+            {
+                tex.VulkanTexture.Dispose();
+                tex.VulkanTexture = null;
+            }
+
+            Image image = default;
+            DeviceMemory memory = default;
+            uint mipLevels = 1;
+            bool generateMipmaps = false;
+
+            // Create + allocate; on OOM keep halving until 1x1 so bake does not crash.
+            while (true)
+            {
+                generateMipmaps = tex.GenerateMipmaps && w > 1 && h > 1;
+                mipLevels = generateMipmaps ? (uint)(Math.Floor(Math.Log2(Math.Max(w, h))) + 1) : 1u;
+
+                if (TryCreateTextureImage(w, h, mipLevels, format, out image, out memory))
+                    break;
+
+                if (w <= 1 && h <= 1)
+                {
+                    Console.WriteLine($"[VulkanRTManager] Unable to allocate even 1x1 for {tex.Path ?? "unknown"}; leaving dummy slot {idx}.");
+                    _vulkanTextures[idx] = new VulkanTextureResource { ImageView = _dummy2DView };
+                    _descriptorsDirty[0] = true;
+                    _descriptorsDirty[1] = true;
+                    return;
+                }
+
+                uint nextW = Math.Max(1u, w / 2);
+                uint nextH = Math.Max(1u, h / 2);
+                Console.WriteLine($"[VulkanRTManager] Retrying texture import at {nextW}x{nextH} after allocation failure.");
+                pixels = DownscaleRgba8(pixels, (int)w, (int)h, (int)nextW, (int)nextH);
+                w = nextW;
+                h = nextH;
+            }
+
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = image,
+                ViewType = ImageViewType.Type2D,
+                Format = format,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, mipLevels, 0, 1)
+            };
+            if (_ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out var view) != Result.Success || view.Handle == 0)
+            {
+                Console.WriteLine($"[VulkanRTManager] CreateImageView failed for {tex.Path ?? "unknown"}; freeing image.");
+                _ctx.Vk.DestroyImage(_ctx.Device, image, null);
+                _ctx.Vk.FreeMemory(_ctx.Device, memory, null);
+                _vulkanTextures[idx] = new VulkanTextureResource { ImageView = _dummy2DView };
+                _descriptorsDirty[0] = true;
+                _descriptorsDirty[1] = true;
+                return;
+            }
+
+            using (var staging = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, (ulong)pixels.Length, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit))
+            {
+                fixed (byte* pPixels = pixels) staging.CopyFrom(pPixels, (ulong)pixels.Length);
+                ExecuteOneTimeCommands(cmd =>
+                {
+                    var b1 = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.Undefined,
+                        NewLayout = ImageLayout.TransferDstOptimal,
+                        Image = image,
+                        SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                        DstAccessMask = AccessFlags.TransferWriteBit
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &b1);
+
+                    var region = new BufferImageCopy
+                    {
+                        BufferOffset = 0,
+                        ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                        ImageExtent = new Extent3D(w, h, 1)
+                    };
+                    _ctx.Vk.CmdCopyBufferToImage(cmd, staging.Buffer, image, ImageLayout.TransferDstOptimal, 1, &region);
+
+                    if (generateMipmaps)
+                        GenerateMipmapsForImage(cmd, image, format, w, h, mipLevels);
+                    else
+                    {
+                        var b2 = new ImageMemoryBarrier
+                        {
+                            SType = StructureType.ImageMemoryBarrier,
+                            OldLayout = ImageLayout.TransferDstOptimal,
+                            NewLayout = ImageLayout.ShaderReadOnlyOptimal,
+                            Image = image,
+                            SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                            SrcAccessMask = AccessFlags.TransferWriteBit,
+                            DstAccessMask = AccessFlags.ShaderReadBit
+                        };
+                        VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &b2);
+                    }
+                });
+            }
+
+            _vulkanTextures[idx] = new VulkanTextureResource { Image = image, Memory = memory, ImageView = view, Width = w, Height = h, MipLevels = mipLevels };
+            Console.WriteLine($"[VulkanRTManager] Imported texture to slot {idx}: {tex.Path ?? "unknown"} ({w}x{h}, mips={mipLevels}) Handle: 0x{image.Handle:x}");
+            // Tool-preview RTs keep private VkImages for their descriptor sets, but must NOT
+            // overwrite Tex2D.VulkanTexture — that pointer is shared engine-wide. Stealing it
+            // then DestroyImage on dispose leaves SceneView sampling freed memory (~4 FPS).
+            if (!_toolPreview)
+                tex.VulkanTexture = new Virtual3D.Vulkan.VulkanTexture(_ctx, w, h, image, view, _sampler, format);
+            _descriptorsDirty[0] = true;
+            _descriptorsDirty[1] = true;
+        }
+
+        private unsafe void GenerateMipmapsForImage(CommandBuffer cmd, Image image, Format format, uint width, uint height, uint mipLevels)
+        {
+            FormatProperties formatProperties;
+            _ctx.Vk.GetPhysicalDeviceFormatProperties(_ctx.PhysicalDevice, format, out formatProperties);
+            if (!formatProperties.OptimalTilingFeatures.HasFlag(FormatFeatureFlags.SampledImageFilterLinearBit))
+            {
+                var fallback = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.TransferDstOptimal,
+                    NewLayout = ImageLayout.ShaderReadOnlyOptimal,
+                    Image = image,
+                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, mipLevels, 0, 1),
+                    SrcAccessMask = AccessFlags.TransferWriteBit,
+                    DstAccessMask = AccessFlags.ShaderReadBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &fallback);
+                return;
+            }
+
+            var barrier = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                Image = image,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+
+            int mipWidth = (int)width;
+            int mipHeight = (int)height;
+
+            // Mip levels 1..N-1 start as UNDEFINED — blit destinations must be TRANSFER_DST_OPTIMAL
+            if (mipLevels > 1)
+            {
+                var initHigherMips = new ImageMemoryBarrier
+                {
+                    SType = StructureType.ImageMemoryBarrier,
+                    OldLayout = ImageLayout.Undefined,
+                    NewLayout = ImageLayout.TransferDstOptimal,
+                    Image = image,
+                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 1, mipLevels - 1, 0, 1),
+                    DstAccessMask = AccessFlags.TransferWriteBit
+                };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &initHigherMips);
+            }
+
+            for (uint i = 1; i < mipLevels; i++)
+            {
+                barrier.SubresourceRange.BaseMipLevel = i - 1;
+                barrier.OldLayout = ImageLayout.TransferDstOptimal;
+                barrier.NewLayout = ImageLayout.TransferSrcOptimal;
+                barrier.SrcAccessMask = AccessFlags.TransferWriteBit;
+                barrier.DstAccessMask = AccessFlags.TransferReadBit;
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+
+                var blit = new ImageBlit
+                {
+                    SrcOffsets = new ImageBlit.SrcOffsetsBuffer
+                    {
+                        Element0 = new Offset3D(0, 0, 0),
+                        Element1 = new Offset3D(mipWidth, mipHeight, 1)
+                    },
+                    SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, i - 1, 0, 1),
+                    DstOffsets = new ImageBlit.DstOffsetsBuffer
+                    {
+                        Element0 = new Offset3D(0, 0, 0),
+                        Element1 = new Offset3D(mipWidth > 1 ? mipWidth / 2 : 1, mipHeight > 1 ? mipHeight / 2 : 1, 1)
+                    },
+                    DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, i, 0, 1)
+                };
+                _ctx.Vk.CmdBlitImage(cmd, image, ImageLayout.TransferSrcOptimal, image, ImageLayout.TransferDstOptimal, 1, &blit, Filter.Linear);
+
+                barrier.OldLayout = ImageLayout.TransferSrcOptimal;
+                barrier.NewLayout = ImageLayout.ShaderReadOnlyOptimal;
+                barrier.SrcAccessMask = AccessFlags.TransferReadBit;
+                barrier.DstAccessMask = AccessFlags.ShaderReadBit;
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+
+                if (mipWidth > 1) mipWidth /= 2;
+                if (mipHeight > 1) mipHeight /= 2;
+            }
+
+            barrier.SubresourceRange.BaseMipLevel = mipLevels - 1;
+            barrier.OldLayout = ImageLayout.TransferDstOptimal;
+            barrier.NewLayout = ImageLayout.ShaderReadOnlyOptimal;
+            barrier.SrcAccessMask = AccessFlags.TransferWriteBit;
+            barrier.DstAccessMask = AccessFlags.ShaderReadBit;
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+        }
+
+        public void ExecuteOneTimeCommands(Action<CommandBuffer> action)
+            => ExecuteOneTimeCommands(action, null);
+
+        /// <param name="waitForFenceBeforeSubmit">
+        /// Optional fence to wait on before recording (e.g. post-process fence so outline reads finalized color).
+        /// Uses a dedicated one-time fence instead of draining the whole device.
+        /// </param>
+        public void ExecuteOneTimeCommands(Action<CommandBuffer> action, Fence? waitForFenceBeforeSubmit)
+        {
+            // Nested calls (e.g. GetOrRegisterMeshGlobal during EditorSelectionOutline) must append
+            // to the outer command buffer instead of resetting the shared one-time fence.
+            if (t_recordingOneTimeCmd is CommandBuffer activeCmd)
+            {
+                action(activeCmd);
+                return;
+            }
+
+            EnsureOneTimeCommandFence();
+            // Wait OUTSIDE QueueLock — holding the lock across vkWaitForFences blocks every other
+            // submit (swapchain UI, tool-preview raster) for the duration of the wait.
+            if (waitForFenceBeforeSubmit is Fence waitFence && waitFence.Handle != 0)
+                _ctx.Vk.WaitForFences(_ctx.Device, 1, ref waitFence, true, ulong.MaxValue);
+
+            _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, ulong.MaxValue);
+            lock (_ctx.QueueLock)
+            {
+                _ctx.Vk.ResetFences(_ctx.Device, 1, ref _oneTimeCommandFence);
+            }
+
+            var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = _ctx.QueueFamilyIndex, Flags = CommandPoolCreateFlags.TransientBit };
+            _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out var pool);
+            var allocInfo = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, Level = CommandBufferLevel.Primary, CommandBufferCount = 1 };
+            _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out var cmd);
+            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+            _ctx.Vk.BeginCommandBuffer(cmd, &beginInfo);
+            t_recordingOneTimeCmd = cmd;
+            try
+            {
+                action(cmd);
+                _ctx.Vk.EndCommandBuffer(cmd);
+                _ctx.SafeSubmit(cmd, _oneTimeCommandFence);
+            }
+            finally
+            {
+                t_recordingOneTimeCmd = null;
+            }
+
+            _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, ulong.MaxValue);
+            _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
+            _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+        }
+
+        private void EnsureOneTimeCommandFence()
+        {
+            if (_oneTimeCommandFence.Handle != 0)
+                return;
+
+            var fenceInfo = new FenceCreateInfo
+            {
+                SType = StructureType.FenceCreateInfo,
+                Flags = FenceCreateFlags.SignaledBit
+            };
+            _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _oneTimeCommandFence);
+        }
+
+        private void Denoise(CommandBuffer cmd)
+        {
+            // A-Trous Edge-Avoiding Filter (4 passes)
+            int[] steps = { 1, 2, 4, 8 };
+            
+            foreach (var step in steps)
+            {
+                var barrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+                var denoiseBarrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _denoiseImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit };
+                var varianceBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _historyVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrierToGen);
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &varianceBarrier);
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &denoiseBarrierToGen);
+
+                _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _denoisePipeline);
+                var ds = _denoiseDescriptorSets[GameRenderer.FrameIndex]; _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _denoisePipelineLayout, 0, 1, &ds, 0, null);
+                
+                var constants = new DenoiseConstants { StepSize = step, DebugMode = DenoiserDebugMode };
+                _ctx.Vk.CmdPushConstants(cmd, _denoisePipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(DenoiseConstants), &constants);
+                
+                _ctx.Vk.CmdDispatch(cmd, ((uint)_renderWidth + 15) / 16, ((uint)_renderHeight + 15) / 16, 1);
+
+                // Copy back to ray result image for next pass (ping-pong)
+                var barrierToWrite = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.TransferSrcOptimal, Image = _denoiseImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
+                var sharedBarrierToRead = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.TransferDstOptimal, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.TransferWriteBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrierToWrite);
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &sharedBarrierToRead);
+
+                var copyRegion = new ImageCopy { SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1), DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1), Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1) };
+                _ctx.Vk.CmdCopyImage(cmd, _denoiseImage, ImageLayout.TransferSrcOptimal, _rayResultImage, ImageLayout.TransferDstOptimal, 1, &copyRegion);
+
+                // --- THE CRITICAL FIX: Transition BOTH back to General for the next iteration or next frame ---
+                var backBarriers = stackalloc ImageMemoryBarrier[2];
+                backBarriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferSrcOptimal, NewLayout = ImageLayout.General, Image = _denoiseImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferReadBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
+                backBarriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferDstOptimal, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
+                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, backBarriers);
+            }
+        }
+
+        private void CopyResultToHistory(CommandBuffer cmd)
+        {
+            // Copy result to history for next frame
+            var historyBarrierToDst = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal, Image = _historyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.TransferWriteBit };
+            var historyNormalBarrierToDst = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal, Image = _historyNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.TransferWriteBit };
+            var historyVarianceBarrierToDst = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal, Image = _historyVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.TransferWriteBit };
+            
+            var resultBarrierToSrc = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.TransferSrcOptimal, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
+            var normalBarrierToSrc = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.TransferSrcOptimal, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
+            var varianceBarrierToSrc = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.TransferSrcOptimal, Image = _renderVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
+
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &historyBarrierToDst);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &historyNormalBarrierToDst);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &historyVarianceBarrierToDst);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &resultBarrierToSrc);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &normalBarrierToSrc);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &varianceBarrierToSrc);
+            
+            var historyCopyRegion = new ImageCopy { SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1), DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1), Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1) };
+            _ctx.Vk.CmdCopyImage(cmd, _rayResultImage, ImageLayout.TransferSrcOptimal, _historyImage, ImageLayout.TransferDstOptimal, 1, &historyCopyRegion);
+            _ctx.Vk.CmdCopyImage(cmd, _renderNormalImage, ImageLayout.TransferSrcOptimal, _historyNormalImage, ImageLayout.TransferDstOptimal, 1, &historyCopyRegion);
+            _ctx.Vk.CmdCopyImage(cmd, _renderVarianceImage, ImageLayout.TransferSrcOptimal, _historyVarianceImage, ImageLayout.TransferDstOptimal, 1, &historyCopyRegion);
+
+            var historyBarriersBack = stackalloc ImageMemoryBarrier[6];
+            historyBarriersBack[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferDstOptimal, NewLayout = ImageLayout.General, Image = _historyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            historyBarriersBack[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferDstOptimal, NewLayout = ImageLayout.General, Image = _historyNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            historyBarriersBack[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferDstOptimal, NewLayout = ImageLayout.General, Image = _historyVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            historyBarriersBack[3] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferSrcOptimal, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferReadBit, DstAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit | AccessFlags.ColorAttachmentReadBit };
+            historyBarriersBack[4] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferSrcOptimal, NewLayout = ImageLayout.General, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferReadBit, DstAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit | AccessFlags.ColorAttachmentReadBit };
+            historyBarriersBack[5] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.TransferSrcOptimal, NewLayout = ImageLayout.General, Image = _renderVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferReadBit, DstAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit };
+            
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 6, historyBarriersBack);
+        }
+
+        private void TransitionImageLayout(CommandBuffer cmd, Image image, Format format, ImageLayout oldLayout, ImageLayout newLayout, ImageAspectFlags aspect = ImageAspectFlags.ColorBit, uint mipLevels = 1, uint layerCount = 1)
+        {
+            VulkanSync.TransitionImageLayout(_ctx.Vk, cmd, image, format, oldLayout, newLayout, aspect, mipLevels, layerCount);
+        }
+
+        private void TemporalAccumulate(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Vector3 camPos, Vector3 camForward)
+        {
+            var barrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
+            var normalBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            var albedoBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderAlbedoImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
+            var historyBarrierToRead = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _historyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit };
+            var historyNormalBarrierToRead = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _historyNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit };
+            
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrierToGen);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &normalBarrier);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &albedoBarrier);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &historyBarrierToRead);
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &historyNormalBarrierToRead);
+
+            _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _temporalPipeline);
+            var ds = _temporalDescriptorSets[GameRenderer.FrameIndex]; _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _temporalPipelineLayout, 0, 1, &ds, 0, null);
+
+            var constants = new TemporalConstants { 
+                PrevViewProj = PrevViewProj, 
+                InvView = Matrix4.Invert(view), 
+                InvProj = Matrix4.Invert(proj), 
+                PrevCamPos = PrevCamPos,
+                PrevCamForward = _prevCamForward,
+                FrameCount = _frameCount 
+            };
+            _ctx.Vk.CmdPushConstants(cmd, _temporalPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TemporalConstants), &constants);
+
+            _ctx.Vk.CmdDispatch(cmd, ((uint)_renderWidth + 15) / 16, ((uint)_renderHeight + 15) / 16, 1);
+        }
+
+        /// <summary>
+        /// Clears <see cref="Tex2D.VulkanTexture"/> when it still points at images owned by this RT,
+        /// so SceneView can re-import instead of sampling destroyed VkImages.
+        /// </summary>
+        private void DetachSharedTex2DWrappersBeforeDestroy()
+        {
+            lock (_textureLock)
+            {
+                foreach (var kv in _textureCache)
+                {
+                    var tex = kv.Key;
+                    int idx = kv.Value;
+                    if (tex?.VulkanTexture == null || idx < 0 || idx >= _vulkanTextures.Count)
+                        continue;
+                    var res = _vulkanTextures[idx];
+                    if (res.ImageView.Handle == 0)
+                        continue;
+                    if (tex.VulkanTexture.ImageView.Handle == res.ImageView.Handle)
+                        tex.VulkanTexture = null;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            // Tool previews share VulkanRTContext with SceneView — never DeviceWaitIdle here.
+            // Caller (I3DPreview) already waited this preview's raster fences via GameRenderer.Dispose.
+            if (_ownsContext)
+                _ctx.SafeDeviceWaitIdle();
+            DisposeRenderContextHal();
+            _cameraDepthOfFieldPass?.Dispose();
+            _cameraDepthOfFieldPass = null;
+            _materialBuffer?.Dispose(); _geometryBuffer?.Dispose(); _sbtBuffer?.Dispose(); _boneBuffer?.Dispose(); _lightBuffer?.Dispose();
+            DetachSharedTex2DWrappersBeforeDestroy();
+            lock (_textureLock)
+            {
+                foreach (var tex in _vulkanTextures) 
+                { 
+                    if (tex.ImageView.Handle != 0 && tex.ImageView.Handle != _dummyView.Handle && tex.ImageView.Handle != _dummy2DView.Handle) 
+                        _ctx.Vk.DestroyImageView(_ctx.Device, tex.ImageView, null); 
+                    if (tex.Image.Handle != 0 && tex.Image.Handle != _dummyImage.Handle && tex.Image.Handle != _dummy2DImage.Handle) 
+                        _ctx.Vk.DestroyImage(_ctx.Device, tex.Image, null); 
+                    if (tex.Memory.Handle != 0 && tex.Memory.Handle != _dummyMemory.Handle && tex.Memory.Handle != _dummy2DMemory.Handle) 
+                        _ctx.Vk.FreeMemory(_ctx.Device, tex.Memory, null); 
+                }
+                _vulkanTextures.Clear();
+                _textureCache.Clear();
+            }
+            foreach (var mesh in _meshCache.Values) mesh.Dispose();
+            _meshCache.Clear();
+            foreach (var inst in _skeletalInstanceCache.Values) inst.Dispose();
+            _skeletalInstanceCache.Clear();
+            
+            DisposeMainResources();
+            
+            if (_renderColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderColorView, null);
+            if (_renderColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderColorImage, null);
+            if (_renderColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderColorMemory, null);
+
+            if (_renderVelocityView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null);
+            if (_renderVelocityImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null);
+            if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
+
+            if (_renderDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderDepthView, null);
+            if (_renderDepthImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderDepthImage, null);
+            if (_renderDepthMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderDepthMemory, null);
+
+            if (_renderNormalView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderNormalView, null);
+            if (_renderNormalImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderNormalImage, null);
+            if (_renderNormalMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderNormalMemory, null);
+
+            if (_renderAlbedoView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderAlbedoView, null);
+            if (_renderAlbedoImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderAlbedoImage, null);
+            if (_renderAlbedoMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderAlbedoMemory, null);
+
+            _ctx.Vk.DestroySampler(_ctx.Device, _sampler, null); 
+            if (_nearestSampler.Handle != 0) _ctx.Vk.DestroySampler(_ctx.Device, _nearestSampler, null);
+            if (_hiZSampler.Handle != 0) _ctx.Vk.DestroySampler(_ctx.Device, _hiZSampler, null);
+            _ctx.Vk.DestroyDescriptorPool(_ctx.Device, _descriptorPool, null); 
+            _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _rtDescriptorLayout, null);
+            _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _textureDescriptorLayout, null);
+            _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _denoiseDescriptorLayout, null);
+            _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _temporalDescriptorLayout, null);
+
+            _ctx.Vk.DestroyPipelineLayout(_ctx.Device, _pipelineLayout, null); 
+            _ctx.Vk.DestroyPipeline(_ctx.Device, _rtPipeline, null);
+            _ctx.Vk.DestroyPipelineLayout(_ctx.Device, _denoisePipelineLayout, null);
+            _ctx.Vk.DestroyPipeline(_ctx.Device, _denoisePipeline, null);
+            _ctx.Vk.DestroyPipelineLayout(_ctx.Device, _temporalPipelineLayout, null);
+            _ctx.Vk.DestroyPipeline(_ctx.Device, _temporalPipeline, null);
+
+            _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _skinningDescriptorLayout, null); 
+            _ctx.Vk.DestroyPipelineLayout(_ctx.Device, _skinningPipelineLayout, null); 
+            _ctx.Vk.DestroyPipeline(_ctx.Device, _skinningPipeline, null);
+            
+            _ctx.Vk.DestroyFence(_ctx.Device, _renderFences[0], null);
+            _ctx.Vk.DestroyFence(_ctx.Device, _renderFences[1], null);
+            _ctx.Vk.DestroyFence(_ctx.Device, _postProcessFences[0], null);
+            _ctx.Vk.DestroyFence(_ctx.Device, _postProcessFences[1], null);
+            if (_oneTimeCommandFence.Handle != 0)
+                _ctx.Vk.DestroyFence(_ctx.Device, _oneTimeCommandFence, null);
+            fixed (CommandBuffer* pCB = _commandBuffers) _ctx.Vk.FreeCommandBuffers(_ctx.Device, _renderCommandPool, 2, pCB);
+            _ctx.Vk.DestroyCommandPool(_ctx.Device, _renderCommandPool, null);
+            fixed (CommandBuffer* pCB = _postProcessCommandBuffers) _ctx.Vk.FreeCommandBuffers(_ctx.Device, _postProcessCommandPool, 2, pCB);
+            _ctx.Vk.DestroyCommandPool(_ctx.Device, _postProcessCommandPool, null);
+
+            // Destroy fallback/dummy textures
+            if (_dummyView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _dummyView, null);
+            if (_dummyCubeView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _dummyCubeView, null);
+            if (_dummyImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _dummyImage, null);
+            if (_dummyMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _dummyMemory, null);
+
+            if (_dummy2DView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _dummy2DView, null);
+            if (_dummy2DImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _dummy2DImage, null);
+            if (_dummy2DMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _dummy2DMemory, null);
+
+            _asManager.Dispose();
+            if (_ownsContext)
+                _ctx.Dispose();
+            else if (Current == this)
+                Current = null;
+        }
+
+        public void InvalidateMesh(Mesh mesh)
+        {
+            _pendingMeshInvalidations.Enqueue(mesh);
+        }
+
+        public void ProcessPendingMeshInvalidations()
+        {
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+            {
+                throw new InvalidOperationException("ProcessPendingMeshInvalidations must be called from the main thread.");
+            }
+
+            while (_pendingMainThreadActions.TryDequeue(out var action))
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRTManager] Error running main thread action: {ex.Message}");
+                }
+            }
+
+            if (_pendingMeshInvalidations.IsEmpty) return;
+
+            // Wait for GPU to finish processing all command buffers before destroying active geometry buffers
+            _ctx.SafeWaitIdle();
+
+            while (_pendingMeshInvalidations.TryDequeue(out var mesh))
+            {
+                if (_meshCache.TryGetValue((mesh, false), out var res))
+                {
+                    res.Dispose();
+                    _meshCache.Remove((mesh, false));
+                }
+
+                // Also invalidate in VulkanRasterManager
+                VulkanRasterManager.InvalidateMeshAll(mesh);
+            }
+        }
+
+        private uint PackNormal(Vector3 n) { uint x = (uint)Math.Clamp((n.X * 0.5f + 0.5f) * 1023.0f, 0, 1023); uint y = (uint)Math.Clamp((n.Y * 0.5f + 0.5f) * 1023.0f, 0, 1023); uint z = (uint)Math.Clamp((n.Z * 0.5f + 0.5f) * 1023.0f, 0, 1023); return x | (y << 10) | (z << 20); }
+        private uint PackColor(Vector4 c) { uint r = (uint)Math.Clamp(c.X * 255.0f, 0, 255); uint g = (uint)Math.Clamp(c.Y * 255.0f, 0, 255); uint b = (uint)Math.Clamp(c.Z * 255.0f, 0, 255); uint a = (uint)Math.Clamp(c.W * 255.0f, 0, 255); return r | (g << 8) | (b << 16) | (a << 24); }
+    }
+}

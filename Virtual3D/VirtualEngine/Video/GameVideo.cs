@@ -1,0 +1,734 @@
+using FFmpeg.AutoGen;
+using Virtual3D.Audio;
+using Virtual3D.Draw;
+using OpenTK.Mathematics;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Virtual3D.Core;
+using Silk.NET.Vulkan;
+using Virtual3D.Vulkan;
+
+namespace Virtual3D.Video
+{
+    /// <summary>
+    /// High-performance Video Player class using FFmpeg.AutoGen.
+    /// Handles decoding, YUV->RGBA conversion, and Audio synchronization via OpenAL.
+    /// </summary>
+    public unsafe class GameVideo : IDisposable
+    {
+        private static bool _ffmpegInitialized = false;
+
+        private static void SetupFFmpeg()
+        {
+            if (_ffmpegInitialized) return;
+
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string runtimesPath = System.IO.Path.Combine(baseDir, "runtimes", "win-x64", "native");
+            
+            string dllName = "avcodec-62.dll";
+            
+            // Check Root
+            if (File.Exists(System.IO.Path.Combine(baseDir, dllName)))
+            {
+                ffmpeg.RootPath = baseDir;
+            }
+            // Check Runtimes folder (Standard for RID-specific NuGet packages)
+            else if (File.Exists(System.IO.Path.Combine(runtimesPath, dllName)))
+            {
+                ffmpeg.RootPath = runtimesPath;
+            }
+            else
+            {
+                // Fallback: Recursive search in base directory
+                try
+                {
+                    string[] files = Directory.GetFiles(baseDir, dllName, SearchOption.AllDirectories);
+                    if (files.Length > 0)
+                    {
+                        ffmpeg.RootPath = System.IO.Path.GetDirectoryName(files[0]);
+                    }
+                    else
+                    {
+                        // One last try for older versions
+                        string[] fallbackFiles = Directory.GetFiles(baseDir, "avcodec-*.dll", SearchOption.AllDirectories);
+                        if (fallbackFiles.Length > 0)
+                        {
+                            ffmpeg.RootPath = System.IO.Path.GetDirectoryName(fallbackFiles[0]);
+                        }
+                        else
+                        {
+                            throw new FileNotFoundException($"CRITICAL: FFmpeg native libraries ({dllName}) not found in application directory or subfolders.");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameVideo] FFmpeg Search Error: {ex.Message}");
+                    throw;
+                }
+            }
+            
+            Console.WriteLine($"[GameVideo] Initializing FFmpeg from: {ffmpeg.RootPath}");
+            
+            try
+            {
+                ffmpeg.avformat_network_init();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameVideo] CRITICAL: Failed to initialize FFmpeg network (Bindings issue): {ex.Message}");
+                throw;
+            }
+            
+            _ffmpegInitialized = true;
+        }
+
+        public string Path { get; private set; }
+        public Tex2D? VideoTexture { get; private set; }
+        public bool IsPlaying { get; private set; }
+        /// <summary>True after a non-looping decode reaches EOF (or Stop was called after natural end).</summary>
+        public bool HasEnded { get; private set; }
+        public bool IsLooping { get; set; } = true;
+
+        public Tex2D? TexY => _texY;
+        public Tex2D? TexU => _texU;
+        public Tex2D? TexV => _texV;
+
+        public DescriptorSet CachedDescriptorSet { get; set; }
+        public ulong LastViewY { get; set; }
+        public ulong LastViewU { get; set; }
+        public ulong LastViewV { get; set; }
+
+        // FFmpeg Core
+        private AVFormatContext* _pFormatContext;
+        private AVCodecContext* _pVideoCodecContext;
+        private AVCodecContext* _pAudioCodecContext;
+        private SwrContext* _pSwrContext;
+        private Tex2D? _texY, _texU, _texV;
+        private int _videoStreamIndex = -1;
+        private int _audioStreamIndex = -1;
+
+        // Sync and Timing
+        private double _videoTimeBase;
+        private double _audioTimeBase;
+        private Stopwatch _masterClock = new Stopwatch();
+        private double _startTimePts = 0;
+        private double _currentPts = 0;
+
+        // Threads and Queues
+        private Thread? _decodeThread;
+        private bool _shouldStop = false;
+        private struct YuvPacket { public byte[] Y; public byte[] U; public byte[] V; public double Pts; }
+        private ConcurrentQueue<YuvPacket> _videoFrameQueue = new ConcurrentQueue<YuvPacket>();
+        private readonly ConcurrentQueue<byte[]> _audioPcmQueue = new ConcurrentQueue<byte[]>();
+        private readonly ConcurrentBag<byte[]> _poolY = new();
+        private readonly ConcurrentBag<byte[]> _poolU = new();
+        private readonly ConcurrentBag<byte[]> _poolV = new();
+        private readonly ConcurrentBag<byte[]> _poolPcm = new();
+        private const int MAX_QUEUE_SIZE = 45;
+        private const int MAX_AUDIO_QUEUE = 64;
+        private const int MIN_VIDEO_PREBUFFER = 10;
+        private bool _firstFrameUploaded = false;
+        private bool _playbackArmed = false;
+        private int _planeYSize;
+        private int _planeUvSize;
+
+        // Persistent staging — avoid alloc + WaitIdle per plane per frame
+        private VulkanBuffer? _stagingY;
+        private VulkanBuffer? _stagingU;
+        private VulkanBuffer? _stagingV;
+
+        // Audio System
+        private StreamChannel? _audioChannel;
+        private const int AUDIO_SAMPLE_RATE = 44100;
+
+        // Vulkan Rendering Resources
+        private VulkanDescriptorSetLayout? _videoDescriptorSetLayout;
+        private VulkanPipeline? _videoPipeline;
+        private VulkanDescriptorPool? _videoDescriptorPool;
+        private VulkanBuffer? _vbo;
+
+        public GameVideo(string path)
+        {
+            Path = path;
+            SetupFFmpeg();
+        }
+
+        public bool Open()
+        {
+            var pFormatContext = _pFormatContext;
+            if (ffmpeg.avformat_open_input(&pFormatContext, Path, null, null) < 0)
+            {
+                Console.WriteLine($"[GameVideo] Failed to open: {Path}");
+                return false;
+            }
+            _pFormatContext = pFormatContext;
+
+            if (ffmpeg.avformat_find_stream_info(_pFormatContext, null) < 0)
+            {
+                Console.WriteLine("[GameVideo] Could not find stream info.");
+                return false;
+            }
+
+            // 1. Find Streams
+            for (int i = 0; i < _pFormatContext->nb_streams; i++)
+            {
+                if (_pFormatContext->streams[i]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
+                    _videoStreamIndex = i;
+                else if (_pFormatContext->streams[i]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                    _audioStreamIndex = i;
+            }
+
+            if (_videoStreamIndex == -1) return false;
+
+            // 2. Setup Video Decoder
+            var vStream = _pFormatContext->streams[_videoStreamIndex];
+            var pVideoCodec = ffmpeg.avcodec_find_decoder(vStream->codecpar->codec_id);
+            _pVideoCodecContext = ffmpeg.avcodec_alloc_context3(pVideoCodec);
+            ffmpeg.avcodec_parameters_to_context(_pVideoCodecContext, vStream->codecpar);
+            if (ffmpeg.avcodec_open2(_pVideoCodecContext, pVideoCodec, null) < 0) return false;
+            
+            _videoTimeBase = ffmpeg.av_q2d(vStream->time_base);
+
+            int w = _pVideoCodecContext->width;
+            int h = _pVideoCodecContext->height;
+            _planeYSize = w * h;
+            _planeUvSize = (w / 2) * (h / 2);
+            _texY = new Tex2D(w, h, null) { GenerateMipmaps = false };
+            _texU = new Tex2D(w / 2, h / 2, null) { GenerateMipmaps = false };
+            _texV = new Tex2D(w / 2, h / 2, null) { GenerateMipmaps = false };
+
+            // 3. Setup Audio Decoder (if present)
+            if (_audioStreamIndex != -1)
+            {
+                var aStream = _pFormatContext->streams[_audioStreamIndex];
+                var pAudioCodec = ffmpeg.avcodec_find_decoder(aStream->codecpar->codec_id);
+                _pAudioCodecContext = ffmpeg.avcodec_alloc_context3(pAudioCodec);
+                ffmpeg.avcodec_parameters_to_context(_pAudioCodecContext, aStream->codecpar);
+                ffmpeg.avcodec_open2(_pAudioCodecContext, pAudioCodec, null);
+                
+                _audioTimeBase = ffmpeg.av_q2d(aStream->time_base);
+                // Extra OpenAL buffers so the decode thread never has to block on audio.
+                _audioChannel = new StreamChannel(12);
+
+                // Setup Audio Resampler (Modern FFmpeg 7/8 API)
+                AVChannelLayout outLayout;
+                ffmpeg.av_channel_layout_default(&outLayout, 2);
+                
+                SwrContext* pSwrContext = null;
+                int ret = ffmpeg.swr_alloc_set_opts2(
+                    &pSwrContext, 
+                    &outLayout, AVSampleFormat.AV_SAMPLE_FMT_S16, AUDIO_SAMPLE_RATE,
+                    &_pAudioCodecContext->ch_layout, _pAudioCodecContext->sample_fmt, _pAudioCodecContext->sample_rate, 
+                    0, null);
+                
+                if (ret < 0)
+                {
+                    Console.WriteLine($"[GameVideo] Failed to initialize SwrContext: {ret}");
+                }
+                else
+                {
+                    _pSwrContext = pSwrContext;
+                    ffmpeg.swr_init(_pSwrContext);
+                }
+                
+                ffmpeg.av_channel_layout_uninit(&outLayout);
+            }
+
+            // Setup Vulkan pipeline and buffers
+            try
+            {
+                var ctx = VulkanEngine.Context;
+                _videoDescriptorSetLayout = new VulkanDescriptorSetLayout(ctx, 3);
+                _videoDescriptorPool = new VulkanDescriptorPool(ctx, 10);
+                
+                var vertCode = VulkanShaderCompiler.LoadShaderBytes("default.vert.spv");
+                var videoFragCode = VulkanShaderCompiler.LoadShaderBytes("video_yuv.frag.spv");
+                var videoLayouts = new[] { _videoDescriptorSetLayout.Handle };
+                var format = VulkanEngine.Swapchain.ImageFormat;
+                
+                _videoPipeline = new VulkanPipeline(ctx, vertCode, videoFragCode, videoLayouts, format, true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add);
+                CachedDescriptorSet = _videoDescriptorPool.Allocate(_videoDescriptorSetLayout.Handle);
+                
+                // Create VBO for 6 vertices
+                _vbo = new VulkanBuffer(ctx.Vk, ctx.Device, ctx.PhysicalDevice, (ulong)(6 * sizeof(Draw2DVertex)), BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                Console.WriteLine($"[GameVideo] Initialized Vulkan pipeline and VBO for {Path}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameVideo] ERROR initializing Vulkan resources for video: {ex.Message}\n{ex.StackTrace}");
+                return false;
+            }
+
+            Console.WriteLine($"[GameVideo] Opened: {Path} ({_pVideoCodecContext->width}x{_pVideoCodecContext->height})");
+            return true;
+        }
+
+        public void Play()
+        {
+            if (IsPlaying) return;
+            IsPlaying = true;
+            HasEnded = false;
+            _shouldStop = false;
+            _playbackArmed = false;
+            _firstFrameUploaded = false;
+            _masterClock.Reset();
+            
+            _decodeThread = new Thread(DecodeLoop);
+            _decodeThread.IsBackground = true;
+            _decodeThread.Name = "GameVideo.Decode";
+            _decodeThread.Start();
+        }
+
+        public void Update()
+        {
+            // Keep draining after EOF so the last buffered frames still display.
+            if (!IsPlaying && !HasEnded) return;
+
+            // Hold presentation until we have a small lead-in so demux hitch can't underrun immediately.
+            if (!_playbackArmed)
+            {
+                bool videoReady = _videoFrameQueue.Count >= MIN_VIDEO_PREBUFFER || HasEnded;
+                bool audioReady = _audioChannel == null
+                    || _audioPcmQueue.Count >= 8
+                    || HasEnded;
+                if (!videoReady || !audioReady)
+                    return;
+
+                _playbackArmed = true;
+                _masterClock.Restart();
+            }
+
+            PumpAudioToOpenAL();
+
+            double currentTime = GetPresentationTime();
+
+            // Present at most one frame per tick. Drop late frames without uploading them.
+            YuvPacket? present = null;
+            while (_videoFrameQueue.TryPeek(out var packet))
+            {
+                bool due = !_firstFrameUploaded || packet.Pts <= currentTime;
+                if (!due)
+                    break;
+
+                if (!_videoFrameQueue.TryDequeue(out packet))
+                    break;
+
+                if (present.HasValue)
+                    ReturnPacket(present.Value);
+                present = packet;
+            }
+
+            if (present.HasValue)
+            {
+                var packet = present.Value;
+                if (!_firstFrameUploaded)
+                {
+                    Console.WriteLine($"[GameVideo] Uploading first frame: PTS={packet.Pts:F4}");
+                    _firstFrameUploaded = true;
+                }
+
+                UploadYuvFrame(packet.Y, packet.U, packet.V);
+                ReturnPacket(packet);
+            }
+
+            if (HasEnded && _videoFrameQueue.IsEmpty && _audioPcmQueue.IsEmpty)
+                IsPlaying = false;
+        }
+
+        /// <summary>
+        /// Prefer OpenAL playback position when audio is present so video never races a wall clock
+        /// while the decode thread is busy. Falls back to Stopwatch when silent / not yet started.
+        /// </summary>
+        private double GetPresentationTime()
+        {
+            if (_audioChannel != null)
+            {
+                _audioChannel.UpdateClock();
+                // SecOffset jumps per buffer; UpdateClock accumulates finished buffers into PlaybackPosition.
+                double audioSeconds = _audioChannel.PlaybackPosition;
+                if (audioSeconds > 0.0 || _audioChannel.IsPlaying || _audioChannel.BuffersQueued > 0)
+                    return _startTimePts + audioSeconds;
+            }
+
+            return _startTimePts + _masterClock.Elapsed.TotalSeconds;
+        }
+
+        private void PumpAudioToOpenAL()
+        {
+            if (_audioChannel == null) return;
+
+            _audioChannel.UpdateClock();
+            while (_audioPcmQueue.TryPeek(out var pcm))
+            {
+                uint bufferId = _audioChannel.GetAvailableBuffer();
+                if (bufferId == 0)
+                    break;
+
+                if (!_audioPcmQueue.TryDequeue(out pcm))
+                    break;
+
+                _audioChannel.QueueData(bufferId, pcm, Silk.NET.OpenAL.BufferFormat.Stereo16, AUDIO_SAMPLE_RATE);
+                if (pcm != null)
+                    _poolPcm.Add(pcm);
+            }
+        }
+
+        private byte[] RentPlane(ConcurrentBag<byte[]> pool, int size)
+        {
+            if (pool.TryTake(out var buf) && buf.Length == size)
+                return buf;
+            return new byte[size];
+        }
+
+        private void ReturnPacket(YuvPacket packet)
+        {
+            if (packet.Y != null) _poolY.Add(packet.Y);
+            if (packet.U != null) _poolU.Add(packet.U);
+            if (packet.V != null) _poolV.Add(packet.V);
+        }
+
+        private void EnsureStagingBuffers()
+        {
+            if (_stagingY != null) return;
+            var ctx = VulkanEngine.Context;
+            _stagingY = new VulkanBuffer(ctx.Vk, ctx.Device, ctx.PhysicalDevice, (ulong)_planeYSize,
+                BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            _stagingU = new VulkanBuffer(ctx.Vk, ctx.Device, ctx.PhysicalDevice, (ulong)_planeUvSize,
+                BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            _stagingV = new VulkanBuffer(ctx.Vk, ctx.Device, ctx.PhysicalDevice, (ulong)_planeUvSize,
+                BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+        }
+
+        private void UploadYuvFrame(byte[] y, byte[] u, byte[] v)
+        {
+            // First frame creates the Vulkan images (one-time path).
+            if (_texY?.VulkanTexture == null || _texU?.VulkanTexture == null || _texV?.VulkanTexture == null)
+            {
+                _texY!.Update(y, Format.R8Unorm);
+                _texU!.Update(u, Format.R8Unorm);
+                _texV!.Update(v, Format.R8Unorm);
+                EnsureStagingBuffers();
+                return;
+            }
+
+            EnsureStagingBuffers();
+
+            var vkY = _texY.VulkanTexture!;
+            var vkU = _texU.VulkanTexture!;
+            var vkV = _texV.VulkanTexture!;
+
+            fixed (byte* pY = y)
+            fixed (byte* pU = u)
+            fixed (byte* pV = v)
+            {
+                _stagingY!.CopyFrom(pY, (ulong)_planeYSize);
+                _stagingU!.CopyFrom(pU, (ulong)_planeUvSize);
+                _stagingV!.CopyFrom(pV, (ulong)_planeUvSize);
+            }
+
+            // One submit for all three planes — was previously 3× device WaitIdle.
+            VulkanEngine.Transfer.ExecuteOneTimeCommand(cmd =>
+            {
+                vkY.RecordUploadFromStaging(cmd, _stagingY.Buffer);
+                vkU.RecordUploadFromStaging(cmd, _stagingU.Buffer);
+                vkV.RecordUploadFromStaging(cmd, _stagingV.Buffer);
+            });
+        }
+
+        public void Render(Draw2D renderer, Vector2 position, Vector2 size)
+        {
+            DrawVideo(position, size, Vector4.One);
+        }
+
+        public void DrawVideo(Vector2 position, Vector2 size, Vector4 color)
+        {
+            var renderer = Draw2D.Current;
+            if (renderer == null || _videoPipeline == null || _vbo == null) return;
+
+            var texY = _texY;
+            var texU = _texU;
+            var texV = _texV;
+            
+            if (texY == null || texU == null || texV == null) return;
+
+            texY.PrepareVulkanTexture();
+            texU.PrepareVulkanTexture();
+            texV.PrepareVulkanTexture();
+
+            var vkY = texY.VulkanTexture;
+            var vkU = texU.VulkanTexture;
+            var vkV = texV.VulkanTexture;
+            
+            if (vkY == null || vkU == null || vkV == null) return;
+
+            DescriptorSet descSet = CachedDescriptorSet;
+            if (descSet.Handle == 0) return;
+
+            // Update descriptors if views changed
+            if (LastViewY != vkY.ImageView.Handle || 
+                LastViewU != vkU.ImageView.Handle || 
+                LastViewV != vkV.ImageView.Handle)
+            {
+                var views = new[] { vkY.ImageView, vkU.ImageView, vkV.ImageView };
+                var samplers = new[] { 
+                    vkY.Sampler.Handle != 0 ? vkY.Sampler : renderer.WhiteTexture.Sampler, 
+                    vkU.Sampler.Handle != 0 ? vkU.Sampler : renderer.WhiteTexture.Sampler, 
+                    vkV.Sampler.Handle != 0 ? vkV.Sampler : renderer.WhiteTexture.Sampler 
+                };
+                var layouts = new[] { vkY.PreferredLayout, vkU.PreferredLayout, vkV.PreferredLayout };
+                _videoDescriptorPool!.UpdateImages(descSet, views, samplers, layouts);
+
+                LastViewY = vkY.ImageView.Handle;
+                LastViewU = vkU.ImageView.Handle;
+                LastViewV = vkV.ImageView.Handle;
+            }
+
+            // Flush pending quads (and apply PushTransform/PushScissor from Game Preview).
+            renderer.Flush();
+            renderer.EnsureInsideRenderPass();
+
+            var cmd = renderer.ActiveCommandBuffer.Handle;
+            var ctx = VulkanEngine.Context;
+
+            // Match Draw2D: full render viewport, clip to active UI scissor (preview content rect).
+            var viewport = new Viewport(0, 0, renderer.ScreenWidth, renderer.ScreenHeight, 0, 1);
+            ctx.Vk.CmdSetViewport(cmd, 0, 1, &viewport);
+
+            renderer.GetCurrentScissor(out int sx, out int sy, out int sw, out int sh);
+            if (sw <= 0 || sh <= 0)
+                return;
+            var scissor = new Rect2D(new Offset2D(sx, sy), new Extent2D((uint)sw, (uint)sh));
+            ctx.Vk.CmdSetScissor(cmd, 0, 1, &scissor);
+
+            // Bind video pipeline
+            ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _videoPipeline.Handle);
+
+            // Bind push constants (projection matrix)
+            Matrix4 proj = renderer.Projection;
+            ctx.Vk.CmdPushConstants(cmd, _videoPipeline.Layout, ShaderStageFlags.VertexBit, 0, 64, &proj);
+
+            // Bind descriptor set
+            ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _videoPipeline.Layout, 0, 1, &descSet, 0, null);
+
+            // Apply Draw2D transform so video sits in Game Preview (not main-window origin).
+            Matrix4 transform = renderer.CurrentTransform;
+            Vector4 Map(float x, float y) => new Vector4(x, y, 0.0f, 1.0f) * transform;
+
+            float left = position.X;
+            float right = position.X + size.X;
+            float top = position.Y;
+            float bottom = position.Y + size.Y;
+
+            Draw2DVertex* vertices = (Draw2DVertex*)_vbo.MappedData;
+            
+            vertices[0].Position = Map(left, top);
+            vertices[0].TexCoord = new Vector2(0.0f, 0.0f);
+            vertices[0].Color = color;
+
+            vertices[1].Position = Map(left, bottom);
+            vertices[1].TexCoord = new Vector2(0.0f, 1.0f);
+            vertices[1].Color = color;
+
+            vertices[2].Position = Map(right, bottom);
+            vertices[2].TexCoord = new Vector2(1.0f, 1.0f);
+            vertices[2].Color = color;
+
+            vertices[3].Position = Map(left, top);
+            vertices[3].TexCoord = new Vector2(0.0f, 0.0f);
+            vertices[3].Color = color;
+
+            vertices[4].Position = Map(right, bottom);
+            vertices[4].TexCoord = new Vector2(1.0f, 1.0f);
+            vertices[4].Color = color;
+
+            vertices[5].Position = Map(right, top);
+            vertices[5].TexCoord = new Vector2(1.0f, 0.0f);
+            vertices[5].Color = color;
+
+            // Bind VBO and Draw
+            var vboHandle = _vbo.Buffer;
+            ulong offset = 0;
+            ctx.Vk.CmdBindVertexBuffers(cmd, 0, 1, &vboHandle, &offset);
+            ctx.Vk.CmdDraw(cmd, 6, 1, 0, 0);
+
+            // Tell Draw2D to reset its state, as we have overwritten the bound pipeline and VBO
+            renderer.ForceStateReset();
+        }
+
+        private void DecodeLoop()
+        {
+            var pPacket = ffmpeg.av_packet_alloc();
+            var pFrame = ffmpeg.av_frame_alloc();
+            
+            bool clockSeeded = false;
+            while (!_shouldStop)
+            {
+                // Back-pressure without blocking on OpenAL — that used to stall demux on a
+                // fixed audio-buffer period (~0.5s) and freeze video on the same cadence.
+                bool videoFull = _videoFrameQueue.Count >= MAX_QUEUE_SIZE;
+                bool audioFull = _audioChannel != null && _audioPcmQueue.Count >= MAX_AUDIO_QUEUE;
+                if (videoFull || audioFull)
+                {
+                    Thread.Sleep(1);
+                    continue;
+                }
+
+                if (ffmpeg.av_read_frame(_pFormatContext, pPacket) < 0)
+                {
+                    if (IsLooping)
+                    {
+                        ffmpeg.av_seek_frame(_pFormatContext, -1, 0, ffmpeg.AVSEEK_FLAG_BACKWARD);
+                        ffmpeg.avcodec_flush_buffers(_pVideoCodecContext);
+                        if (_pAudioCodecContext != null)
+                            ffmpeg.avcodec_flush_buffers(_pAudioCodecContext);
+                        clockSeeded = false;
+                        _playbackArmed = false;
+                        continue;
+                    }
+                    HasEnded = true;
+                    break;
+                }
+
+                if (pPacket->stream_index == _videoStreamIndex)
+                {
+                    if (ffmpeg.avcodec_send_packet(_pVideoCodecContext, pPacket) >= 0)
+                    {
+                        while (ffmpeg.avcodec_receive_frame(_pVideoCodecContext, pFrame) >= 0)
+                        {
+                            double pts = pFrame->best_effort_timestamp * _videoTimeBase;
+                            if (pFrame->best_effort_timestamp == ffmpeg.AV_NOPTS_VALUE)
+                                pts = 0;
+
+                            if (!clockSeeded)
+                            {
+                                _startTimePts = pts;
+                                clockSeeded = true;
+                            }
+                            
+                            int w = _pVideoCodecContext->width;
+                            int h = _pVideoCodecContext->height;
+
+                            byte[] yData = RentPlane(_poolY, _planeYSize);
+                            byte[] uData = RentPlane(_poolU, _planeUvSize);
+                            byte[] vData = RentPlane(_poolV, _planeUvSize);
+
+                            for (int i = 0; i < h; i++)
+                                Marshal.Copy((IntPtr)(pFrame->data[0] + i * pFrame->linesize[0]), yData, i * w, w);
+
+                            for (int i = 0; i < h / 2; i++)
+                            {
+                                Marshal.Copy((IntPtr)(pFrame->data[1] + i * pFrame->linesize[1]), uData, i * (w / 2), w / 2);
+                                Marshal.Copy((IntPtr)(pFrame->data[2] + i * pFrame->linesize[2]), vData, i * (w / 2), w / 2);
+                            }
+
+                            _videoFrameQueue.Enqueue(new YuvPacket { Y = yData, U = uData, V = vData, Pts = pts });
+                        }
+                    }
+                }
+                else if (pPacket->stream_index == _audioStreamIndex && _audioChannel != null && _pSwrContext != null)
+                {
+                    if (ffmpeg.avcodec_send_packet(_pAudioCodecContext, pPacket) >= 0)
+                    {
+                        while (ffmpeg.avcodec_receive_frame(_pAudioCodecContext, pFrame) >= 0)
+                        {
+                            int outSamples = ffmpeg.swr_get_out_samples(_pSwrContext, pFrame->nb_samples);
+                            if (outSamples <= 0 || pFrame->nb_samples <= 0)
+                                continue;
+
+                            byte* outBuffer;
+                            ffmpeg.av_samples_alloc(&outBuffer, null, 2, outSamples, AVSampleFormat.AV_SAMPLE_FMT_S16, 0);
+
+                            int convertedSamples = ffmpeg.swr_convert(
+                                _pSwrContext, &outBuffer, outSamples, (byte**)&pFrame->data, pFrame->nb_samples);
+
+                            if (convertedSamples > 0)
+                            {
+                                int bufferSize = convertedSamples * 2 * 2; // stereo S16
+                                byte[] managedAudio = RentPlane(_poolPcm, bufferSize);
+                                if (managedAudio.Length != bufferSize)
+                                {
+                                    // RentPlane only returns exact size or new — if pool had wrong size, replace.
+                                    managedAudio = new byte[bufferSize];
+                                }
+                                Marshal.Copy((IntPtr)outBuffer, managedAudio, 0, bufferSize);
+                                _audioPcmQueue.Enqueue(managedAudio);
+                            }
+
+                            ffmpeg.av_free(outBuffer);
+                        }
+                    }
+                }
+
+                ffmpeg.av_packet_unref(pPacket);
+            }
+
+            ffmpeg.av_frame_free(&pFrame);
+            ffmpeg.av_packet_free(&pPacket);
+
+            // Natural EOF (non-loop): mark ended; Update() keeps draining until the queue is empty.
+            if (!_shouldStop)
+                HasEnded = true;
+        }
+
+        public void Stop()
+        {
+            _shouldStop = true;
+            _decodeThread?.Join();
+            _masterClock.Stop();
+            IsPlaying = false;
+            _playbackArmed = false;
+            
+            while (_videoFrameQueue.TryDequeue(out var packet))
+                ReturnPacket(packet);
+            while (_audioPcmQueue.TryDequeue(out var pcm))
+            {
+                if (pcm != null)
+                    _poolPcm.Add(pcm);
+            }
+            _audioChannel?.Stop();
+        }
+
+        public void Dispose()
+        {
+            Stop();
+            
+            _pSwrContext = null;
+            
+            var pVideoCodecContext = _pVideoCodecContext;
+            ffmpeg.avcodec_free_context(&pVideoCodecContext);
+            _pVideoCodecContext = null;
+
+            var pAudioCodecContext = _pAudioCodecContext;
+            ffmpeg.avcodec_free_context(&pAudioCodecContext);
+            _pAudioCodecContext = null;
+
+            var pFormatContext = _pFormatContext;
+            ffmpeg.avformat_close_input(&pFormatContext);
+            _pFormatContext = null;
+            
+            _videoPipeline?.Dispose();
+            _videoDescriptorSetLayout?.Dispose();
+            _videoDescriptorPool?.Dispose();
+            _vbo?.Dispose();
+            _stagingY?.Dispose();
+            _stagingU?.Dispose();
+            _stagingV?.Dispose();
+            _stagingY = _stagingU = _stagingV = null;
+
+            _audioChannel?.Dispose();
+            VideoTexture?.Dispose();
+            _texY?.Dispose();
+            _texU?.Dispose();
+            _texV?.Dispose();
+            _texY = _texU = _texV = null;
+        }
+    }
+}

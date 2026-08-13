@@ -1,0 +1,58 @@
+using System;
+using System.IO;
+using System.Text.Json;
+
+namespace Virtual3D.Graphics
+{
+    /// <summary>
+    /// Persists the editor's preferred graphics backend to disk.
+    /// Default is <see cref="GraphicsBackend.DX12"/> when the file does not exist yet.
+    /// </summary>
+    public static class GraphicsBackendPreferences
+    {
+        private static string FilePath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "graphics_backend.json");
+
+        public static GraphicsBackend Load()
+        {
+            try
+            {
+                if (!File.Exists(FilePath))
+                    return GraphicsBackend.DX12;
+
+                string json = File.ReadAllText(FilePath);
+                var config = JsonSerializer.Deserialize<GraphicsBackendConfig>(json);
+                if (config != null
+                    && Enum.TryParse(config.Backend, ignoreCase: true, out GraphicsBackend backend))
+                {
+                    return backend;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GraphicsBackendPreferences] Failed to read {FilePath}: {ex.Message}");
+            }
+
+            return GraphicsBackend.DX12;
+        }
+
+        public static void Save(GraphicsBackend backend)
+        {
+            try
+            {
+                var config = new GraphicsBackendConfig { Backend = backend.ToString() };
+                string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(FilePath, json);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GraphicsBackendPreferences] Failed to write {FilePath}: {ex.Message}");
+            }
+        }
+
+        private sealed class GraphicsBackendConfig
+        {
+            public string Backend { get; set; } = nameof(GraphicsBackend.DX12);
+        }
+    }
+}

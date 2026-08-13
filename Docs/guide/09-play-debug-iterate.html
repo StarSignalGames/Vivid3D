@@ -1,0 +1,90 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Play, debug, iterate - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package" class="active">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a><span class='sep'>/</span><span>Play, debug, iterate</span></div></div>
+      <h1>9. Play, debug, iterate</h1>
+<p class="lead">Short feedback loops beat large speculative changes. Save, Play, observe Console and debug geometry, Stop, fix one behavior, and repeat before packaging.</p>
+<figure class="doc-figure tight"><img src="../assets/editor/s3d-editor/toolbar-playback.png" alt="Scene Editor playback toolbar" /><figcaption>Playback toolbar: Play enters runtime simulation; Stop returns to editing.</figcaption></figure>
+<figure class="doc-figure tight"><img src="../assets/editor/s3d-editor/icon-play.png" alt="Play icon" /> <img src="../assets/editor/s3d-editor/icon-stop.png" alt="Stop icon" /><figcaption>Play starts GameNode OnInit and Update. Stop ends runtime state and restores the editor workflow.</figcaption></figure>
+
+<h2>A reliable test loop</h2>
+<ol>
+  <li>Save scripts and wait for compilation to finish.</li>
+  <li>Save the <code class="inline">.scene</code>.</li>
+  <li>Press Play and reproduce one behavior with a short, explicit test.</li>
+  <li>Read Console from the first error onward; later errors can be consequences.</li>
+  <li>Use temporary DebugDraw lines and spheres to verify invisible spatial assumptions.</li>
+  <li>Press Stop before changing editor properties, then repeat.</li>
+</ol>
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/panel-console.png" alt="Scene Editor Console output panel" /><figcaption>Console: compilation diagnostics, runtime messages, and exceptions are part of the test result.</figcaption></figure>
+
+<h2>Visualize and schedule</h2>
+<pre><code><span class="kw">var</span> hit = <span class="fn">RayCastForward</span>(20f);
+<span class="kw">var</span> end = hit.Hit ? hit.Position : WorldPosition + Forward * 20f;
+DebugDraw.<span class="fn">Line</span>(WorldPosition, end);
+
+<span class="kw">if</span> (hit.Hit)
+    DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.2f, duration: 0.5f);
+
+<span class="fn">InvokeAfter</span>(0.25f, () =&gt;
+    CurrentScene.<span class="fn">PlayFX</span>(<span class="st">"fx/dust.particlefx.json"</span>, WorldPosition));</code></pre>
+<p><code class="inline">DebugDraw</code> makes rays, target points, normals, and ranges visible. <code class="inline">InvokeAfter</code> delegates to the scene scheduler and is preferable to a one-off countdown field. For global work, <code class="inline">SceneScheduler.InvokeAfter</code> returns a job id that can be tracked.</p>
+
+<h2>Before packaging</h2>
+<ol class="feature-list">
+  <li><div><strong>Resolve errors</strong><span>Package from a clean compile and test the startup path from a fresh launch.</span></div></li>
+  <li><div><strong>Verify project-relative assets</strong><span>Scenes, materials, FX, UI, audio, and models must resolve below the selected root.</span></div></li>
+  <li><div><strong>Check flow</strong><span>Test menu-to-game, pause/resume, failure, restart, and exit transitions.</span></div></li>
+  <li><div><strong>Use Project Manager</strong><span>Review project metadata and packaging settings, produce the build, then test that output separately.</span></div></li>
+</ol>
+<p>Open <a href="../editor/project-manager.html">Project Manager</a> from the Hub for packaging. A successful editor Play session does not prove the packaged build contains every referenced asset, so always run the produced game.</p>
+<div class="callout"><strong>Continue deeper:</strong> use the <a href="../api/gamenode.html">GameNode API</a>, <a href="../api/index.html">C# API guides</a>, and <a href="../editor/index.html">editor references</a> when a recipe needs exact overloads or tool controls.</div>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,761 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using Virtual3D.Core;
+using System.Security.Cryptography;
+using System.Text;
+using Virtual3D.Core;
+
+namespace Virtual3D.Draw
+{
+    public static class VulkanShaderCompiler
+    {
+        private static readonly Lazy<string> RepoRoot = new(FindRepoRoot);
+        public static string SHADER_DIR => Path.Combine(RepoRoot.Value, "VirtualEngine", "ShadersVK");
+        public static string EDITOR_SHADER_DIR => Path.Combine(RepoRoot.Value, "Virtual3D", "ShadersVK");
+        private static bool _alreadyCompiled = false;
+        private static readonly Lazy<string?> CompilerPathLazy = new(ResolveGlslangCompilerPath);
+        private static readonly Dictionary<string, string> _shaderPathCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Resolved path to glslangValidator.exe from VULKAN_SDK or the newest C:\VulkanSDK install.</summary>
+        public static string? CompilerPath => CompilerPathLazy.Value;
+
+        private static string? ResolveGlslangCompilerPath()
+        {
+            foreach (string candidate in EnumerateGlslangCompilerCandidates())
+            {
+                if (File.Exists(candidate))
+                {
+                    Console.WriteLine($"[ShaderCompiler] Using glslangValidator: {candidate}");
+                    return candidate;
+                }
+            }
+
+            Console.WriteLine("[ShaderCompiler] WARNING: glslangValidator not found. Set VULKAN_SDK or install the Vulkan SDK.");
+            return null;
+        }
+
+        private static IEnumerable<string> EnumerateGlslangCompilerCandidates()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Prefer explicit override for local dev machines.
+            string? overridePath = Environment.GetEnvironmentVariable("VIRTUAL3D_VULKAN_SDK");
+            if (!string.IsNullOrWhiteSpace(overridePath))
+            {
+                foreach (var c in AddFromRoot(overridePath, seen)) yield return c;
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                const string windowsRoot = @"C:\VulkanSDK";
+                if (Directory.Exists(windowsRoot))
+                {
+                    foreach (string versionDir in Directory.GetDirectories(windowsRoot)
+                                 .OrderByDescending(static d => d, StringComparer.OrdinalIgnoreCase))
+                    {
+                        foreach (var c in AddFromRoot(versionDir, seen)) yield return c;
+                    }
+                }
+            }
+
+            string? vulkanSdk = Environment.GetEnvironmentVariable("VULKAN_SDK");
+            if (!string.IsNullOrWhiteSpace(vulkanSdk))
+            {
+                foreach (var c in AddFromRoot(vulkanSdk, seen)) yield return c;
+            }
+
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string[] roots =
+                [
+                    Path.Combine(home, "VulkanSDK"),
+                    "/usr/local",
+                    "/opt/homebrew",
+                ];
+                foreach (string root in roots)
+                {
+                    if (!Directory.Exists(root))
+                        continue;
+
+                    if (File.Exists(Path.Combine(root, "bin", "glslangValidator")))
+                    {
+                        string full = Path.Combine(root, "bin", "glslangValidator");
+                        if (seen.Add(full))
+                            yield return full;
+                    }
+
+                    foreach (string versionDir in Directory.GetDirectories(root)
+                                 .OrderByDescending(static d => d, StringComparer.OrdinalIgnoreCase))
+                    {
+                        string unixBin = Path.Combine(versionDir, "bin", "glslangValidator");
+                        if (seen.Add(unixBin))
+                            yield return unixBin;
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<string> AddFromRoot(string root, HashSet<string> seen)
+        {
+            root = root.Trim().TrimEnd('\\', '/');
+            string windows = Path.Combine(root, "Bin", "glslangValidator.exe");
+            if (seen.Add(windows))
+                yield return windows;
+
+            string unix = Path.Combine(root, "bin", "glslangValidator");
+            if (seen.Add(unix))
+                yield return unix;
+        }
+
+        public static string GetShaderPath(string filename)
+        {
+            return ResolveShaderPath(SHADER_DIR, filename);
+        }
+
+        public static string GetEditorShaderPath(string filename)
+        {
+            return ResolveShaderPath(EDITOR_SHADER_DIR, filename);
+        }
+
+        /// <summary>Best shader source tree for this process (dev tree, then output ShadersVK).</summary>
+        public static string? ResolveActiveShaderDir()
+        {
+            if (VirtualInstall.IsInstallerRuntime)
+                return null;
+
+            if (!ProjectInfo.UseShippedEnginePack && Directory.Exists(SHADER_DIR))
+                return SHADER_DIR;
+
+            string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK");
+            if (Directory.Exists(local))
+                return local;
+
+            if (Directory.Exists(SHADER_DIR))
+                return SHADER_DIR;
+
+            return null;
+        }
+
+        /// <summary>
+        /// Resolves a shader source file for material export / upgrade.
+        /// Dev builds prefer <see cref="SHADER_DIR"/> (VirtualEngine/ShadersVK) over stale output copies.
+        /// </summary>
+        public static string ResolveShaderSourcePath(string fileName)
+        {
+            fileName = fileName.Replace('\\', '/');
+
+            if (!ProjectInfo.UseShippedEnginePack)
+            {
+                string enginePath = Path.Combine(SHADER_DIR, fileName);
+                if (File.Exists(enginePath))
+                    return enginePath;
+
+                string editorPath = Path.Combine(EDITOR_SHADER_DIR, fileName);
+                if (File.Exists(editorPath))
+                    return editorPath;
+            }
+
+            string outputPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK", fileName);
+            if (File.Exists(outputPath))
+                return outputPath;
+
+            if (ProjectInfo.UseShippedEnginePack)
+            {
+                string enginePath = Path.Combine(SHADER_DIR, fileName);
+                if (File.Exists(enginePath))
+                    return enginePath;
+            }
+
+            throw new FileNotFoundException(
+                $"Shader source not found: {fileName} (checked VirtualEngine/ShadersVK, editor ShadersVK, and output ShadersVK).",
+                fileName);
+        }
+
+        /// <summary>
+        /// Loads compiled shader SPIR-V bytes. Prefers local dev/output folders, then engine.content VFS.
+        /// </summary>
+        public static byte[] LoadShaderBytes(string filename)
+        {
+            string normalized = filename.Replace('\\', '/');
+
+            if (TryLoadShaderFromOrderedSources(normalized, out byte[]? data, out string? source))
+            {
+                if (ProjectInfo.UseShippedEnginePack)
+                    Console.WriteLine($"[ShaderLoader] {normalized} <- {source} ({data!.Length} bytes)");
+                return data;
+            }
+
+            if (TryCompileMissingSpv(normalized, out data))
+            {
+                if (ProjectInfo.UseShippedEnginePack)
+                    Console.WriteLine($"[ShaderLoader] {normalized} <- runtime compile fallback ({data!.Length} bytes)");
+                return data;
+            }
+
+            throw new FileNotFoundException(
+                $"Shader SPIR-V not found: {filename} (checked engine.content, output ShadersVK{(ProjectInfo.UseShippedEnginePack ? "" : ", dev tree")})");
+        }
+
+        private static bool TryLoadShaderFromOrderedSources(string normalized, out byte[]? data, out string? source)
+        {
+            if (ProjectInfo.UseShippedEnginePack)
+            {
+                if (TryLoadShaderFromEngineVfs(normalized, out data))
+                {
+                    source = "engine.content";
+                    return true;
+                }
+                if (TryLoadShaderFromOutputBin(normalized, out data))
+                {
+                    source = "output/ShadersVK";
+                    return true;
+                }
+                // Do not fall back to the dev shader tree in standalone builds — it masks stale
+                // engine.content issues and can load different SPIR-V than the packed export.
+            }
+            else
+            {
+                if (TryLoadShaderFromDevTree(normalized, out data))
+                {
+                    source = "dev tree";
+                    return true;
+                }
+                if (TryLoadShaderFromOutputBin(normalized, out data))
+                {
+                    source = "output/ShadersVK";
+                    return true;
+                }
+                if (TryLoadShaderFromEngineVfs(normalized, out data))
+                {
+                    source = "engine.content";
+                    return true;
+                }
+            }
+
+            data = null;
+            source = null;
+            return false;
+        }
+
+        private static bool TryLoadShaderFromDevTree(string normalized, out byte[]? data)
+        {
+            data = null;
+            string? shaderDir = ResolveActiveShaderDir();
+            if (shaderDir == null)
+                return false;
+
+            string spvPath = Path.Combine(shaderDir, normalized);
+            if (!TryEnsureSpvUpToDate(shaderDir, normalized, spvPath))
+                return false;
+
+            data = File.ReadAllBytes(spvPath);
+            return true;
+        }
+
+        private static bool TryLoadShaderFromOutputBin(string normalized, out byte[]? data)
+        {
+            data = null;
+            string outputDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK");
+            string spvPath = Path.Combine(outputDir, normalized);
+            if (!TryEnsureSpvUpToDate(outputDir, normalized, spvPath))
+                return false;
+
+            data = File.ReadAllBytes(spvPath);
+            return true;
+        }
+
+        private static bool TryEnsureSpvUpToDate(string shaderDir, string normalized, string spvPath)
+        {
+            if (!normalized.EndsWith(".spv", StringComparison.OrdinalIgnoreCase))
+                return File.Exists(spvPath);
+
+            string sourceName = normalized.Substring(0, normalized.Length - 4);
+            string srcPath = Path.Combine(shaderDir, sourceName);
+            if (File.Exists(srcPath))
+            {
+                EnsureCompiled(srcPath, spvPath);
+                return File.Exists(spvPath);
+            }
+
+            return File.Exists(spvPath);
+        }
+
+        private static bool TryLoadShaderFromEngineVfs(string normalized, out byte[]? data)
+        {
+            data = null;
+            string vfsPath = "ShadersVK/" + normalized;
+
+            // Prefer precompiled SPIR-V shipped in engine.content. Runtime recompile from packed
+            // GLSL can drift (different include staging / glslang flags) and has produced shaders
+            // that pass vkCreateShaderModule but crash inside vkCreateGraphicsPipelines in Release builds.
+            byte[]? packed = ResourceManager.LoadEngineFileData(vfsPath);
+            if (IsValidSpirv(packed))
+            {
+                EngineDiagnostics.LogVerbose($"[ShaderLoader] Loaded from engine.content: {vfsPath} ({packed!.Length} bytes)");
+                data = packed;
+                return true;
+            }
+
+            if (packed != null && packed.Length > 0)
+                Console.WriteLine($"[ShaderLoader] WARNING: Packed shader invalid SPIR-V, skipping: {vfsPath} ({packed.Length} bytes)");
+
+            if (TryCompileSpvFromEngineVfsSource(normalized, out data))
+            {
+                EngineDiagnostics.LogVerbose($"[ShaderLoader] Recompiled from engine.content source: {normalized}");
+                return true;
+            }
+
+            if (packed != null && packed.Length > 0)
+            {
+                EngineDiagnostics.LogVerbose($"[ShaderLoader] Loaded non-standard SPIR-V from engine.content: {vfsPath}");
+                data = packed;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsValidSpirv(byte[]? data) =>
+            data is { Length: >= 4 } && BitConverter.ToUInt32(data, 0) == 0x07230203u;
+
+        private static bool TryCompileSpvFromEngineVfsSource(string spvName, out byte[]? data)
+        {
+            data = null;
+            if (!spvName.EndsWith(".spv", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (CompilerPath == null)
+                return false;
+
+            string sourceName = spvName.Substring(0, spvName.Length - 4);
+            string vfsSrcPath = "ShadersVK/" + sourceName;
+            byte[]? srcData = ResourceManager.LoadEngineFileData(vfsSrcPath);
+            if (srcData == null || srcData.Length == 0)
+                return false;
+
+            string cacheDir = Path.Combine(AppContext.BaseDirectory, "shader_cache");
+            Directory.CreateDirectory(cacheDir);
+            StageEngineGlslIncludes(cacheDir);
+
+            string hash = ComputeEngineShaderHash(sourceName, srcData, cacheDir);
+            string cacheSpv = Path.Combine(cacheDir, hash + "_" + Path.GetFileName(spvName));
+            if (File.Exists(cacheSpv))
+            {
+                data = File.ReadAllBytes(cacheSpv);
+                return data.Length > 0;
+            }
+
+            string cacheSrc = Path.Combine(cacheDir, Path.GetFileName(sourceName));
+            File.WriteAllBytes(cacheSrc, srcData);
+            if (!CompileShader(cacheSrc, cacheSpv, out string errors))
+            {
+                Console.WriteLine($"[ShaderLoader] Failed to compile engine VFS shader {sourceName}: {errors}");
+                return false;
+            }
+
+            data = File.ReadAllBytes(cacheSpv);
+            return data.Length > 0;
+        }
+
+        private static void StageEngineGlslIncludes(string includeDir)
+        {
+            Directory.CreateDirectory(includeDir);
+            foreach (string path in ResourceManager.EnumerateEngineFilePaths())
+            {
+                if (!path.StartsWith("ShadersVK/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!path.EndsWith(".glsl", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                byte[]? glsl = ResourceManager.LoadEngineFileData(path);
+                if (glsl == null || glsl.Length == 0)
+                    continue;
+
+                string dest = Path.Combine(includeDir, Path.GetFileName(path));
+                File.WriteAllBytes(dest, glsl);
+            }
+        }
+
+        private static string ComputeEngineShaderHash(string sourceName, byte[] srcData, string includeDir)
+        {
+            using var sha = SHA256.Create();
+            sha.TransformBlock(srcData, 0, srcData.Length, null, 0);
+
+            if (Directory.Exists(includeDir))
+            {
+                foreach (string includePath in Directory.GetFiles(includeDir, "*.glsl").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    byte[] inc = File.ReadAllBytes(includePath);
+                    string name = Path.GetFileName(includePath);
+                    byte[] nameBytes = Encoding.UTF8.GetBytes(name);
+                    sha.TransformBlock(nameBytes, 0, nameBytes.Length, null, 0);
+                    sha.TransformBlock(inc, 0, inc.Length, null, 0);
+                }
+            }
+
+            byte[] sourceLabel = Encoding.UTF8.GetBytes(sourceName);
+            sha.TransformFinalBlock(sourceLabel, 0, sourceLabel.Length);
+            return Convert.ToHexString(sha.Hash!);
+        }
+
+        private static bool TryCompileMissingSpv(string spvName, out byte[]? data)
+        {
+            data = null;
+            if (!spvName.EndsWith(".spv", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string sourceName = spvName.Substring(0, spvName.Length - 4);
+
+            foreach (string? dir in EnumerateWritableShaderDirs())
+            {
+                string srcPath = Path.Combine(dir, sourceName);
+                if (!File.Exists(srcPath))
+                    continue;
+
+                string spvPath = Path.Combine(dir, spvName);
+                EnsureCompiled(srcPath, spvPath);
+                if (!File.Exists(spvPath))
+                    continue;
+
+                data = File.ReadAllBytes(spvPath);
+                return true;
+            }
+
+            return TryCompileSpvFromEngineVfsSource(spvName, out data);
+        }
+
+        private static IEnumerable<string> EnumerateWritableShaderDirs()
+        {
+            if (Directory.Exists(SHADER_DIR))
+                yield return SHADER_DIR;
+
+            string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK");
+            if (Directory.Exists(local))
+                yield return local;
+        }
+
+        private static void EnsureCompiled(string srcPath, string spvPath)
+        {
+            if (CompilerPath == null)
+                return;
+
+            if (!File.Exists(spvPath) || File.GetLastWriteTimeUtc(srcPath) > File.GetLastWriteTimeUtc(spvPath))
+            {
+                Console.WriteLine($"[ShaderCompiler] Recompiling {Path.GetFileName(srcPath)} (source newer than SPIR-V).");
+                Compile(srcPath, spvPath);
+                ClearShaderPathCache();
+            }
+        }
+
+        public static bool TryLoadShaderBytes(string filename, out byte[]? data)
+        {
+            try
+            {
+                data = LoadShaderBytes(filename);
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                data = null;
+                return false;
+            }
+        }
+
+        /// <summary>Compiles and caches a project-local GLSL stage with engine contract includes.</summary>
+        public static byte[] LoadOrCompileProjectShader(string projectRelativePath)
+        {
+            string relative = projectRelativePath.Replace('/', Path.DirectorySeparatorChar);
+            string source = Path.GetFullPath(Path.Combine(ProjectInfo.CurrentProjectPath, relative));
+            string projectRoot = Path.GetFullPath(ProjectInfo.CurrentProjectPath)
+                .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!source.StartsWith(projectRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(source))
+                throw new FileNotFoundException($"Project GLSL shader not found: {projectRelativePath}", source);
+
+            using var sha = SHA256.Create();
+            byte[] src = File.ReadAllBytes(source);
+            sha.TransformBlock(src, 0, src.Length, null, 0);
+            foreach (string inc in Directory.GetFiles(SHADER_DIR, "*.glsl").OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                byte[] bytes = File.ReadAllBytes(inc);
+                sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
+            }
+            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+
+            string cacheDir = Path.Combine(AppContext.BaseDirectory, "shader_cache", "project");
+            Directory.CreateDirectory(cacheDir);
+            string target = Path.Combine(cacheDir, Convert.ToHexString(sha.Hash!) + "_" + Path.GetFileName(source) + ".spv");
+            if (!File.Exists(target) && !CompileShader(source, target, out string errors, SHADER_DIR))
+                throw new InvalidOperationException($"Failed to compile project shader '{projectRelativePath}':{Environment.NewLine}{errors}");
+            return File.ReadAllBytes(target);
+        }
+
+        private static string ResolveShaderPath(string shaderDir, string filename)
+        {
+            if (_shaderPathCache.TryGetValue(filename, out var cached))
+                return cached;
+
+            // 1. Try absolute development path
+            string absPath = Path.Combine(shaderDir, filename);
+            if (File.Exists(absPath))
+            {
+                Console.WriteLine($"[ShaderLoader] Resolved: {absPath}");
+                _shaderPathCache[filename] = absPath;
+                return absPath;
+            }
+
+            // 2. Try relative output path
+            string relPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK", filename);
+            if (File.Exists(relPath))
+            {
+                EngineDiagnostics.LogVerbose($"[ShaderLoader] Resolved: {relPath}");
+                _shaderPathCache[filename] = relPath;
+                return relPath;
+            }
+
+            // 3. Packed engine VFS (path returned for callers that still need a string key)
+            string vfsPath = "ShadersVK/" + filename.Replace('\\', '/');
+            if (ResourceManager.EngineFileExists(vfsPath))
+            {
+                EngineDiagnostics.LogVerbose($"[ShaderLoader] Resolved (engine.content): {vfsPath}");
+                _shaderPathCache[filename] = vfsPath;
+                return vfsPath;
+            }
+
+            _shaderPathCache[filename] = absPath;
+            return absPath;
+        }
+
+        public static void ClearShaderPathCache() => _shaderPathCache.Clear();
+
+        private static bool _splashCompiled = false;
+
+        public static void CompileSplashShaders(string shaderDir)
+        {
+            if (CompilerPath == null)
+            {
+                Console.WriteLine($"[ShaderCompiler] ERROR: Compiler not found. Set VULKAN_SDK (current: {Environment.GetEnvironmentVariable("VULKAN_SDK") ?? "<unset>"}).");
+                return;
+            }
+
+            if (!Directory.Exists(shaderDir))
+            {
+                Console.WriteLine($"[ShaderCompiler] Skipping splash/UI shaders — directory not found: {shaderDir}");
+                return;
+            }
+
+            if (!_splashCompiled)
+            {
+                _splashCompiled = true;
+                Console.WriteLine("[ShaderCompiler] Compiling splash/UI shaders synchronously...");
+            }
+
+            string[] splashShaders =
+            {
+                "default.vert",
+                "default.frag",
+                "blur_chromatic.frag",
+                "rounded_rect.frag",
+                "video_yuv.frag"
+            };
+            foreach (var name in splashShaders)
+            {
+                string src = Path.Combine(shaderDir, name);
+                if (File.Exists(src))
+                {
+                    string ext = Path.GetExtension(src);
+                    string targetExt = ext == ".vert" || ext == ".frag" ? ext + ".spv" : ".spv";
+                    string target = Path.Combine(shaderDir, Path.GetFileNameWithoutExtension(src) + targetExt);
+
+                    if (!File.Exists(target) || File.GetLastWriteTime(src) > File.GetLastWriteTime(target))
+                    {
+                        Compile(src, target);
+                    }
+                }
+            }
+        }
+
+        public static void CompileAllShaders(string shaderDir)
+        {
+            CompileShaderDirectory(shaderDir, ref _alreadyCompiled, "engine");
+        }
+
+        private static bool _editorShadersCompiled;
+
+        public static void CompileEditorShaders()
+        {
+            CompileShaderDirectory(EDITOR_SHADER_DIR, ref _editorShadersCompiled, "editor");
+        }
+
+        private static void CompileShaderDirectory(string shaderDir, ref bool compiledFlag, string label)
+        {
+            if (CompilerPath == null)
+            {
+                Console.WriteLine($"[ShaderCompiler] ERROR: Compiler not found. Set VULKAN_SDK (current: {Environment.GetEnvironmentVariable("VULKAN_SDK") ?? "<unset>"}).");
+                return;
+            }
+
+            if (!Directory.Exists(shaderDir))
+            {
+                Console.WriteLine($"[ShaderCompiler] Skipping {label} shaders — directory not found: {shaderDir}");
+                return;
+            }
+
+            if (!compiledFlag)
+            {
+                compiledFlag = true;
+                Console.WriteLine($"[ShaderCompiler] Checking for {label} shader updates in {shaderDir}...");
+            }
+
+            var sourceFiles = Directory.GetFiles(shaderDir, "*.*")
+                .Where(f => f.EndsWith(".rgen") || f.EndsWith(".rchit") || f.EndsWith(".rmiss") || f.EndsWith(".rahit") || f.EndsWith(".rint") || f.EndsWith(".comp") || f.EndsWith(".vert") || f.EndsWith(".frag") || f.EndsWith(".task") || f.EndsWith(".mesh"))
+                .ToList();
+
+            // Any .glsl is an #include-only helper (no entry point), so it never
+            // gets its own .spv. A stale top-level .spv must therefore also be
+            // rebuilt when ANY include changes. Track the newest .glsl mtime
+            // across the shader dir and the engine shader dir.
+            DateTime latestIncludeWriteTime = DateTime.MinValue;
+            foreach (var dir in new[] { shaderDir, SHADER_DIR }.Distinct())
+            {
+                if (!Directory.Exists(dir)) continue;
+                foreach (var inc in Directory.GetFiles(dir, "*.glsl"))
+                {
+                    var t = File.GetLastWriteTime(inc);
+                    if (t > latestIncludeWriteTime) latestIncludeWriteTime = t;
+                }
+            }
+
+            int compileCount = 0;
+            foreach (var src in sourceFiles)
+            {
+                // Skip shaders already handled by the splash screen compiler
+                string name = Path.GetFileName(src);
+                if (name is "default.vert" or "default.frag" or "blur_chromatic.frag" or "rounded_rect.frag" or "video_yuv.frag")
+                {
+                    continue;
+                }
+
+                string ext = Path.GetExtension(src);
+                string targetExt = ext + ".spv";
+                string target = Path.Combine(shaderDir, Path.GetFileNameWithoutExtension(src) + targetExt);
+
+                bool sourceNewer = !File.Exists(target) || File.GetLastWriteTime(src) > File.GetLastWriteTime(target);
+                bool includeNewer = File.Exists(target) && latestIncludeWriteTime > File.GetLastWriteTime(target);
+                if (sourceNewer || includeNewer)
+                {
+                    Compile(src, target);
+                    compileCount++;
+                }
+            }
+
+            if (compileCount == 0)
+            {
+                Console.WriteLine($"[ShaderCompiler] All {label} shaders are up to date.");
+            }
+            else
+            {
+                ClearShaderPathCache();
+            }
+        }
+
+        private static void Compile(string src, string target)
+        {
+            Console.WriteLine($"[ShaderCompiler] Compiling {Path.GetFileName(src)} -> {Path.GetFileName(target)}...");
+
+            // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers
+            string includeDir = Path.GetDirectoryName(src) ?? SHADER_DIR;
+            string args = $"--target-env spirv1.6 -I\"{includeDir}\" -V \"{src}\" -o \"{target}\"";
+            
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = CompilerPath!,
+                Arguments = args,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            try {
+                using (var process = Process.Start(startInfo))
+                {
+                    process!.WaitForExit();
+                    string output = process.StandardOutput.ReadToEnd();
+                    string error = process.StandardError.ReadToEnd();
+
+                    if (process.ExitCode != 0)
+                    {
+                        Console.WriteLine($"[ShaderCompiler] FAILED to compile {Path.GetFileName(src)}:");
+                        Console.WriteLine(output);
+                        Console.WriteLine(error);
+                    }
+                }
+            } catch (Exception ex) {
+                Console.WriteLine($"[ShaderCompiler] EXCEPTION: {ex.Message}");
+            }
+        }
+
+        public static bool CompileShader(string src, string target, out string errors, string? additionalIncludeDir = null)
+        {
+            errors = "";
+            if (CompilerPath == null)
+            {
+                errors = $"Compiler not found. Set VULKAN_SDK (current: {Environment.GetEnvironmentVariable("VULKAN_SDK") ?? "<unset>"}).";
+                return false;
+            }
+
+            // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers
+            string includeDir = Path.GetDirectoryName(src) ?? SHADER_DIR;
+            string engineInclude = string.IsNullOrEmpty(additionalIncludeDir) ? "" : $" -I\"{additionalIncludeDir}\"";
+            string args = $"--target-env spirv1.6 -I\"{includeDir}\"{engineInclude} -V \"{src}\" -o \"{target}\"";
+            
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = CompilerPath!,
+                Arguments = args,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            try {
+                using (var process = Process.Start(startInfo))
+                {
+                    process!.WaitForExit();
+                    string output = process.StandardOutput.ReadToEnd();
+                    string error = process.StandardError.ReadToEnd();
+
+                    if (process.ExitCode != 0)
+                    {
+                        errors = output + "\n" + error;
+                        return false;
+                    }
+                    return true;
+                }
+            } catch (Exception ex) {
+                errors = ex.Message;
+                return false;
+            }
+        }
+
+        private static string FindRepoRoot()
+        {
+            if (VirtualInstall.IsInstallerRuntime)
+                return AppDomain.CurrentDomain.BaseDirectory;
+
+            string? dir = AppDomain.CurrentDomain.BaseDirectory;
+            for (int i = 0; i < 12 && !string.IsNullOrEmpty(dir); i++)
+            {
+                if (Directory.Exists(Path.Combine(dir, "VirtualEngine", "ShadersVK")))
+                    return dir;
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            return @"C:\GameProjects\Virtual3D";
+        }
+    }
+}

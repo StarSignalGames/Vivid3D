@@ -1,0 +1,82 @@
+[
+  {
+    "id": "02-primitives",
+    "file": "02-primitives.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "03-properties",
+    "file": "03-properties.png",
+    "width": 377,
+    "height": 560,
+    "source": "IProperties",
+    "capture": "properties"
+  },
+  {
+    "id": "08-transforms-lookat",
+    "file": "08-transforms-lookat.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "09-hierarchy",
+    "file": "09-hierarchy.png",
+    "width": 320,
+    "height": 560,
+    "source": "ISceneGraph",
+    "capture": "scene-graph"
+  },
+  {
+    "id": "11-raycast",
+    "file": "11-raycast.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "12-physics",
+    "file": "12-physics.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "15-lights",
+    "file": "15-lights.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "17-v3d-closeup",
+    "file": "17-v3d-closeup.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "22-arena-view",
+    "file": "22-arena-view.png",
+    "width": 892,
+    "height": 560,
+    "source": "SceneView",
+    "capture": "scene-view"
+  },
+  {
+    "id": "22-arena-overview",
+    "file": "22-arena-overview.png",
+    "width": 1600,
+    "height": 900,
+    "source": "GameUI",
+    "capture": "overview"
+  }
+]

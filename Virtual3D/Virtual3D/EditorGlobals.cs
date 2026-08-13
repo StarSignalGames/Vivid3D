@@ -1,0 +1,298 @@
+using Virtual3D.World;
+using Virtual3D.Core;
+using System;
+using System.IO;
+using System.Text.Json;
+using VirtualEditor.Gizmos;
+
+namespace VirtualEditor
+{
+    public enum ObjectEditMode
+    {
+        Omni,
+        Translate,
+        Rotate,
+        Scale
+    }
+
+    public enum GizmoSpace
+    {
+        Local,
+        World,
+        Camera
+    }
+
+    public enum SelectMode
+    {
+        Node,
+        Mesh,
+        Material
+    }
+
+    /// <summary>Boolean CSG operation applied between two scene nodes.</summary>
+    public enum CsgOperation
+    {
+        Cut,
+        Add,
+        Intersect,
+        Split,
+        Carve
+    }
+
+    public enum EditorMode
+    {
+        Scene,
+        Terrain
+    }
+
+    /// <summary>How the editor presents the viewport while playing.</summary>
+    public enum PlayDisplayMode
+    {
+        Full,
+        Editor
+    }
+
+    public enum TerrainEditMode
+    {
+        Sculpt,
+        Paint
+    }
+
+    public static class TileClipboard
+    {
+        public static GameTile?[,] Tiles { get; set; }
+        public static int Width => Tiles?.GetLength(0) ?? 0;
+        public static int Height => Tiles?.GetLength(1) ?? 0;
+    }
+
+    public class EditorConfig
+    {
+        public string ProjectPath { get; set; } = "";
+        public bool ShowViewportGrid { get; set; }
+    }
+
+    public static class EditorGlobals
+    {
+        public static SelectMode CurrentSelectMode { get; set; } = SelectMode.Node;
+        public static GameTile? ActiveEditTile { get; set; }
+        private static GameObject? _selectedObject;
+        private static object? _propertyTarget;
+        private static bool _propertyTargetPinned;
+
+        public static bool PropertyTargetPinned
+        {
+            get => _propertyTargetPinned;
+            set => _propertyTargetPinned = value;
+        }
+
+        public static object? PropertyTarget
+        {
+            get => _propertyTarget;
+            set => _propertyTarget = value;
+        }
+
+        public static GameObject? SelectedObject 
+        { 
+            get => _selectedObject; 
+            set
+            {
+                _selectedObject = value;
+                if (!_propertyTargetPinned)
+                    _propertyTarget = value;
+            }
+        }
+
+        public static void SetSelection(GraphNode? node, object? propertyTarget, bool pinPropertyTarget)
+        {
+            SelectedNode = node;
+            _selectedObject = node;
+            _propertyTarget = propertyTarget;
+            _propertyTargetPinned = pinPropertyTarget;
+        }
+
+        public static void ClearSelection()
+        {
+            SelectedNode = null;
+            _selectedObject = null;
+            _propertyTarget = null;
+            _propertyTargetPinned = false;
+        }
+        public static ObjectEditMode EditMode { get; set; } = ObjectEditMode.Translate;
+        public static GizmoSpace GizmoSpace { get; set; } = GizmoSpace.Local;
+        public static GameGraph? CurrentGraph
+        {
+            get => _currentGraph;
+            set
+            {
+                _currentGraph = value;
+                CurrentScene.Bind(value, ActiveGameCamera ?? EditorCamera);
+            }
+        }
+        private static GameGraph? _currentGraph;
+        public static string? CurrentScenePath { get; set; }
+        public static CameraComponent? EditorCamera
+        {
+            get => _editorCamera;
+            set
+            {
+                _editorCamera = value;
+                // Never install the orbit camera as ActiveCamera while Playing/Paused.
+                if (_activeGameCamera == null && !ProjectInfo.IsPlaySession)
+                    CurrentScene.SetActiveCamera(value);
+            }
+        }
+        private static CameraComponent? _editorCamera;
+        public static CameraComponent? ActiveGameCamera
+        {
+            get => _activeGameCamera;
+            set
+            {
+                _activeGameCamera = value;
+
+                // During Play/Paused + cinematic, never stomp the cine camera with editor/FPS selection.
+                if (ProjectInfo.IsPlaySession)
+                {
+                    if (GameCine.IsAnyPlaying &&
+                        GameManager.ActiveCinematic?.PlaybackContext is CinePlaybackContext ctx &&
+                        ctx.ActiveCamera3DOverride != null)
+                    {
+                        CurrentScene.SetActiveCamera(ctx.ActiveCamera3DOverride);
+                        return;
+                    }
+
+                    if (value != null)
+                        CurrentScene.SetActiveCamera(value);
+                    // Do NOT fall back to EditorCamera during Play/Paused.
+                    return;
+                }
+
+                CurrentScene.SetActiveCamera(value ?? _editorCamera);
+            }
+        }
+        private static CameraComponent? _activeGameCamera;
+        public static float EditorCameraYaw { get; set; }
+        public static float EditorCameraPitch { get; set; } = OpenTK.Mathematics.MathHelper.DegreesToRadians(-20);
+
+        /// <summary>
+        /// When true, the cinematic editor's Preview Camera is driving the SceneView editor camera.
+        /// Rendering and 3D audio listener should follow <see cref="EditorCamera"/>, not the
+        /// activated game/cine track camera node.
+        /// </summary>
+        public static bool CinematicPreviewCameraActive { get; set; }
+
+        public static GizmoBase? CurrentGizmo { get; set; }
+
+        // -----------------------------------------------------------------------
+        // Terrain editor state
+        public static EditorMode CurrentEditorMode { get; set; } = EditorMode.Scene;
+        public static TerrainEditMode TerrainBrushMode { get; set; } = TerrainEditMode.Paint;
+        public static float TerrainBrushRadius { get; set; } = 1f;
+        public static float TerrainBrushStrength { get; set; } = 0.3f;
+        public static int TerrainActivePaintLayer { get; set; } = 0;
+        /// <summary>The terrain currently being edited. Set when entering Terrain mode.</summary>
+        public static Virtual3D.World.TerrainData? ActiveTerrain { get; set; }
+
+        /// <summary>
+        /// Legacy: previously selected GameRendererRust. Always false — Scene View / tests use C# GameRenderer.
+        /// </summary>
+        public static bool UseRustGameRenderer { get; set; } = false;
+
+        // From former EditorGlobals
+        public static GizmoSpace SpaceMode { get; set; } = GizmoSpace.Local;
+
+        private static GraphNode? _selectedNode;
+        public static GraphNode? SelectedNode
+        {
+            get => _selectedNode;
+            set
+            {
+                if (_selectedNode == value)
+                    return;
+                _selectedNode = value;
+                CurrentGizmo?.CancelDrag();
+            }
+        }
+
+        public static EditorGrid Grid { get; } = new EditorGrid();
+
+        /// <summary>Show the floor reference grid in the 3D scene view (overlay only; off by default).</summary>
+        public static bool ShowViewportGrid { get; set; }
+
+        public static Virtual3D.Draw.Mesh? GetViewportGridMesh() => null;
+        // ShowViewportGrid ? Grid.GetMesh() : null;
+
+        private static string ConfigFilePath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor_config.json");
+
+        public static void SaveEditorConfig()
+        {
+            try
+            {
+                var config = new EditorConfig
+                {
+                    ProjectPath = ProjectInfo.CurrentProjectPath,
+                    ShowViewportGrid = ShowViewportGrid
+                };
+                string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(ConfigFilePath, json);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed to save editor config: {ex.Message}");
+            }
+        }
+
+        public static void LoadEditorConfig()
+        {
+            try
+            {
+                if (File.Exists(ConfigFilePath))
+                {
+                    string json = File.ReadAllText(ConfigFilePath);
+                    var config = JsonSerializer.Deserialize<EditorConfig>(json);
+                    if (config != null)
+                    {
+                        ShowViewportGrid = config.ShowViewportGrid;
+                        // Always restore a saved project path when present. CurrentProjectPath has a
+                        // non-empty default (YProject), so an "only if empty" check never applied the
+                        // hub selection after restart.
+                        if (!string.IsNullOrWhiteSpace(config.ProjectPath)
+                            && Directory.Exists(config.ProjectPath))
+                        {
+                            ProjectInfo.CurrentProjectPath = config.ProjectPath;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Failed to load editor config: {ex.Message}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(ProjectInfo.CurrentProjectPath))
+                ResourceManager.InitVFS(ProjectInfo.CurrentProjectPath);
+        }
+
+        /// <summary>
+        /// Fixes legacy script references and regenerates the game .csproj/.sln for Visual Studio IntelliSense.
+        /// </summary>
+        public static void RefreshGameProject(string? projectPath = null)
+        {
+            string path = projectPath ?? ProjectInfo.CurrentProjectPath;
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            {
+                Console.WriteLine("[EditorGlobals] RefreshGameProject skipped: invalid project path.");
+                return;
+            }
+
+            ProjectInfo.CurrentProjectPath = path;
+            ResourceManager.InitVFS(path);
+
+            int fixedFiles = Utils.VSProjectGenerator.FixProjectScripts(path);
+            if (fixedFiles > 0)
+                Console.WriteLine($"[EditorGlobals] Updated {fixedFiles} project file(s) with legacy namespace references.");
+
+            Utils.VSProjectGenerator.Generate(path);
+        }
+    }
+}

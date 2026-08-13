@@ -1,0 +1,561 @@
+using Virtual3D.UI;
+using Virtual3D.World;
+using OpenTK.Mathematics;
+using System.IO;
+using OpenCvSharp;
+using Size = OpenCvSharp.Size;
+using System.Collections.Generic;
+using Virtual3D.Scripting;
+using System.Linq;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+
+namespace VirtualEditor.UI
+{
+    public class IContent : IWindow
+    {
+        /// <summary>Invoked when a .scene file is double-clicked. The host (3D editor) wires this to load the scene.</summary>
+        public Action<string>? OnOpenScene { get; set; }
+
+        private IContentBrowserGrid _grid;
+        private string _currentPath;
+        private IButton _btnUp;
+        private TextInput _searchBar;
+        private IButton _btnFilter;
+        private bool _showImages = false;
+        private bool _showModels = true;
+        private bool _showScripts = true;
+        private static Dictionary<string, Tex2D> _thumbnailCache = new Dictionary<string, Tex2D>();
+        private List<ContentItem>? _pendingItems;
+        private bool _isRefreshing = false;
+        private double _refreshTimer = 0;
+        private Dictionary<string, (long Offset, long Ticks)> _thumbIndex = new Dictionary<string, (long, long)>();
+        private string _thumbDataPath = "";
+        private object _refreshLock = new object();
+        private object _cacheLock = new object();
+        private static readonly Dictionary<string, (long ticks, List<Tex2D?> icons, List<string> summary)> _folderTypeCache =
+            new Dictionary<string, (long, List<Tex2D?>, List<string>)>(StringComparer.OrdinalIgnoreCase);
+
+        public IContent()
+        {
+            Title = "Content Browser";
+            ShowTitleBar = true;
+            IsDraggable = true;
+            IsResizable = true;
+            BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
+
+            _currentPath = Virtual3D.Core.ProjectInfo.CurrentProjectPath;
+
+            // Use the IWindow.ToolBar for the content browser's quick-action buttons
+            var contentToolBar = new IToolBar();
+            contentToolBar.Size = new Vector2(contentToolBar.Size.X, 42); // Reduced from 54
+
+            _btnUp = new IButton 
+            { 
+                Icon = ProceduralIcons.FolderBack32, 
+                IconOnly = true, 
+                Size = new Vector2(38, 38), 
+                Tooltip = "Go to Parent Directory" 
+            };
+            _btnUp.OnClick = () => {
+                GoUp();
+            };
+            contentToolBar.AddTool(_btnUp);
+
+            contentToolBar.AddSeparator(0); // Set to 0 to move search bar 7px left + larger button naturally shifts it
+
+            _searchBar = new TextInput
+            {
+                Placeholder = "Search...",
+                Size = new Vector2(250, 24),
+                TextScale = 0.75f,
+                Tooltip = "Search project files"
+            };
+            _searchBar.OnTextChanged = (text) => {
+                Refresh();
+            };
+            contentToolBar.AddTool(_searchBar);
+
+            contentToolBar.AddSeparator(5);
+
+            _btnFilter = new IButton
+            {
+                Text = "Filter",
+                Size = new Vector2(60, 24),
+                Tooltip = "Filter asset types"
+            };
+            _btnFilter.OnClick = () => OpenFilterDropdown(_btnFilter);
+            contentToolBar.AddTool(_btnFilter);
+
+            ToolBar = contentToolBar;
+
+            _grid = new IContentBrowserGrid {
+                Position = new Vector2(5, 5),
+                Size = new Vector2(390, 440),
+                Padding = 2f
+            };
+
+            _grid.OnItemDoubleClicked = (item) => {
+                if (item.IsFolder)
+                {
+                    _currentPath = item.Path;
+                    _grid.CurrentPath = _currentPath;
+                    Refresh();
+                    return;
+                }
+
+                string ext = Path.GetExtension(item.Path).ToLowerInvariant();
+                if (ext == ".scene")
+                {
+                    OnOpenScene?.Invoke(item.Path);
+                }
+                else if (ext == ".cs")
+                {
+                    ICodeEditorWindow.OpenFile(item.Path, OwnerUI);
+                }
+            };
+
+            _grid.OnFolderModified = () => {
+                Refresh();
+            };
+            _grid.CurrentPath = _currentPath;
+
+            AddChild(_grid);
+            
+            _thumbDataPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".thumbnails", "thumbs.data");
+            LoadThumbnailIndex();
+
+            Refresh();
+            Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded += Refresh;
+        }
+
+        private void LoadThumbnailIndex()
+        {
+            lock (_cacheLock)
+            {
+                _thumbIndex.Clear();
+                string dir = Path.GetDirectoryName(_thumbDataPath)!;
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                if (!File.Exists(_thumbDataPath)) return;
+
+                try
+                {
+                    using (var fs = new FileStream(_thumbDataPath, FileMode.Open, FileAccess.Read))
+                    using (var reader = new BinaryReader(fs))
+                    {
+                        while (fs.Position < fs.Length)
+                        {
+                            long entryStart = fs.Position;
+                            string path = reader.ReadString();
+                            long ticks = reader.ReadInt64();
+                            int dataLen = reader.ReadInt32();
+                            fs.Position += dataLen; // Skip data
+
+                            // Newer entries for the same path (appended later) overwrite older ones
+                            _thumbIndex[path] = (entryStart, ticks);
+                        }
+                    }
+                    Console.WriteLine($"[IContent] Loaded thumbnail index: {_thumbIndex.Count} entries.");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[IContent] Failed to load thumbnail index: " + ex.Message);
+                }
+            }
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+
+            if (!IsVisibleInHierarchy)
+                return;
+
+            // Handle back button on mouse
+            if (GameInput.IsButtonPressed((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Button4))
+            {
+                GoUp();
+            }
+
+            // Auto-refresh every 2 seconds
+            _refreshTimer += args.Time;
+            if (_refreshTimer >= 2.0)
+            {
+                _refreshTimer = 0;
+                Refresh();
+            }
+
+            // Apply pending items from background refresh
+            lock (_refreshLock)
+            {
+                if (_pendingItems != null)
+                {
+                    _grid.Items.Clear();
+                    foreach (var item in _pendingItems) _grid.Items.Add(item);
+                    _pendingItems = null;
+                    _isRefreshing = false;
+                }
+            }
+
+            // Keep toolbar width in sync
+            if (ToolBar != null && ToolBar.Size.X != Size.X - 2)
+            {
+                ToolBar.Size = new Vector2(Size.X - 2, ToolBar.Size.Y);
+            }
+
+            // The IWindow scroll container already starts after titlebar + toolbar.
+            // Grid just needs a small top margin inside the scroll area.
+            float targetW = Size.X - 10;
+            float targetH = _grid.GetContentHeight();
+
+            // Ensure the grid stretches to fill the scroll container if content is smaller
+            if (_scrollContainer != null && targetH < _scrollContainer.Size.Y - 4)
+            {
+                targetH = _scrollContainer.Size.Y - 4;
+            }
+
+            if (Math.Abs(_grid.Size.X - targetW) >= 1f || Math.Abs(_grid.Size.Y - targetH) >= 1f)
+            {
+                _grid.Size = new Vector2(targetW, targetH);
+            }
+
+            if (_grid.Position != new Vector2(5, 2))
+            {
+                _grid.Position = new Vector2(5, 2);
+            }
+
+            // Update Up button state
+            _btnUp.IsEnabled = _currentPath.Length > Virtual3D.Core.ProjectInfo.CurrentProjectPath.Length;
+        }
+
+        private void GoUp()
+        {
+            string? parent = Directory.GetParent(_currentPath)?.FullName;
+            if (parent != null && _currentPath.StartsWith(Virtual3D.Core.ProjectInfo.CurrentProjectPath, StringComparison.OrdinalIgnoreCase) && _currentPath.Length > Virtual3D.Core.ProjectInfo.CurrentProjectPath.Length)
+            {
+                _currentPath = parent;
+                Refresh();
+            }
+        }
+
+        private void Refresh()
+        {
+            lock (_refreshLock)
+            {
+                if (_isRefreshing) return;
+                _isRefreshing = true;
+            }
+
+            string path = _currentPath;
+            string query = _searchBar?.Text.ToLower() ?? "";
+            bool isSearching = !string.IsNullOrEmpty(query);
+
+            System.Threading.Tasks.Task.Run(() => {
+                var items = new List<ContentItem>();
+
+                try {
+                    if (!Directory.Exists(path)) {
+                         lock (_refreshLock) { _isRefreshing = false; }
+                         return;
+                    }
+
+                    if (isSearching)
+                    {
+                        var searchOption = SearchOption.AllDirectories;
+                        foreach (var dir in Directory.EnumerateDirectories(path, "*", searchOption))
+                        {
+                            if (Path.GetFileName(dir).ToLower().Contains(query))
+                            {
+                                items.Add(CreateFolderItem(dir));
+                            }
+                        }
+                        foreach (var file in Directory.EnumerateFiles(path, "*", searchOption))
+                        {
+                            string ext = Path.GetExtension(file).ToLower();
+                            if (IsBrowserListedFile(file, ext))
+                            {
+                                string fileName = Path.GetFileName(file);
+                                if (fileName.ToLower().Contains(query))
+                                {
+                                    bool isImage = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga";
+                                    if (isImage && !_showImages) continue;
+                                    if ((ext == ".fbx" || ext == ".obj" || ext == ".v3d") && !_showModels) continue;
+                                    if (ext == ".cs" && !_showScripts) continue;
+
+                                    var item = new ContentItem { Name = fileName, Path = file, IsFolder = false };
+                                    if (isImage) item.Thumbnail = GetOrCreateThumbnail(file);
+                                    else if (ext == ".cs")
+                                    {
+                                        string previewPath = file + ".preview.dat";
+                                        if (!File.Exists(previewPath)) previewPath = Path.ChangeExtension(file, ".preview.dat");
+                                        if (File.Exists(previewPath)) item.Thumbnail = GetOrCreateThumbnail(previewPath);
+                                    }
+                                    SetIconColor(item, ext, file);
+                                    items.Add(item);
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        foreach (var dir in Directory.GetDirectories(path))
+                        {
+                            items.Add(CreateFolderItem(dir));
+                        }
+                        foreach (var file in Directory.GetFiles(path))
+                        {
+                            string ext = Path.GetExtension(file).ToLower();
+                            if (IsBrowserListedFile(file, ext))
+                            {
+                                string fileName = Path.GetFileName(file);
+
+                                    bool isImage = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga";
+                                    if (isImage && !_showImages) continue;
+                                    if ((ext == ".fbx" || ext == ".obj" || ext == ".v3d") && !_showModels) continue;
+                                    if (ext == ".cs" && !_showScripts) continue;
+
+                                var item = new ContentItem { Name = fileName, Path = file, IsFolder = false };
+                                if (isImage) item.Thumbnail = GetOrCreateThumbnail(file);
+                                else if (ext == ".cs")
+                                {
+                                    string previewPath = file + ".preview.dat";
+                                    if (!File.Exists(previewPath)) previewPath = Path.ChangeExtension(file, ".preview.dat");
+                                    if (File.Exists(previewPath)) item.Thumbnail = GetOrCreateThumbnail(previewPath);
+                                }
+                                SetIconColor(item, ext, file);
+                                items.Add(item);
+                            }
+                        }
+                    }
+                } catch (Exception ex) {
+                    Console.WriteLine("[IContent] Refresh Task Error: " + ex.Message);
+                }
+
+                lock (_refreshLock)
+                {
+                    _pendingItems = items;
+                }
+            });
+        }
+
+        private static ContentItem CreateFolderItem(string dir)
+        {
+            var (icons, summary) = ScanFolderTypes(dir);
+            return new ContentItem
+            {
+                Name = Path.GetFileName(dir),
+                Path = dir,
+                IsFolder = true,
+                FolderTypeIcons = icons,
+                FolderTypeSummary = summary
+            };
+        }
+
+        private static (List<Tex2D?> icons, List<string> summary) ScanFolderTypes(string dirPath)
+        {
+            try
+            {
+                long signature = GetFolderContentSignature(dirPath);
+                lock (_folderTypeCache)
+                {
+                    if (_folderTypeCache.TryGetValue(dirPath, out var cached) && cached.ticks == signature)
+                        return (cached.icons, cached.summary);
+                }
+
+                var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories))
+                {
+                    if (ShouldSkipScanPath(file)) continue;
+
+                    string? category = ContentBrowserIcons.CategoryForPath(file);
+                    if (category == null) continue;
+                    counts.TryGetValue(category, out int c);
+                    counts[category] = c + 1;
+                }
+
+                var top = counts
+                    .OrderByDescending(kv => kv.Value)
+                    .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                    .Take(3)
+                    .ToList();
+
+                var icons = top.Select(kv => ContentBrowserIcons.GetIconForCategory(kv.Key)).ToList();
+                var summary = top
+                    .Select(kv => $"{kv.Value} {ContentBrowserIcons.LabelForCategory(kv.Key)}")
+                    .ToList();
+
+                lock (_folderTypeCache)
+                    _folderTypeCache[dirPath] = (signature, icons, summary);
+
+                return (icons, summary);
+            }
+            catch
+            {
+                return (new List<Tex2D?>(), new List<string>());
+            }
+        }
+
+        private static bool ShouldSkipScanPath(string path)
+        {
+            string lower = path.Replace('\\', '/').ToLowerInvariant();
+            return lower.Contains("/bin/") || lower.Contains("/obj/") ||
+                   lower.Contains("/.git/") || lower.Contains("/.vs/");
+        }
+
+        /// <summary>
+        /// Cheap cache-bust signature: folder mtime xor'd with the newest file mtime in the subtree.
+        /// </summary>
+        private static long GetFolderContentSignature(string dirPath)
+        {
+            long sig = 0;
+            try
+            {
+                sig = new DirectoryInfo(dirPath).LastWriteTimeUtc.Ticks;
+                long newest = 0;
+                foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories))
+                {
+                    if (ShouldSkipScanPath(file)) continue;
+                    long t = File.GetLastWriteTimeUtc(file).Ticks;
+                    if (t > newest) newest = t;
+                }
+                sig ^= newest;
+            }
+            catch { }
+            return sig;
+        }
+
+        private Tex2D? GetOrCreateThumbnail(string originalPath)
+        {
+            try
+            {
+                FileInfo origInfo = new FileInfo(originalPath);
+                long currentTicks = origInfo.LastWriteTimeUtc.Ticks;
+
+                lock (_cacheLock)
+                {
+                    // 1. Check if we have it in memory already
+                    if (_thumbnailCache.TryGetValue(originalPath, out var cachedTex))
+                    {
+                        if (_thumbIndex.TryGetValue(originalPath, out var indexInfo) && indexInfo.Ticks == currentTicks)
+                        {
+                            return cachedTex;
+                        }
+                    }
+
+                    // 2. Check if we have a valid entry in the binary file
+                    if (_thumbIndex.TryGetValue(originalPath, out var info) && info.Ticks == currentTicks)
+                    {
+                        try
+                        {
+                            using (var fs = new FileStream(_thumbDataPath, FileMode.Open, FileAccess.Read))
+                            using (var reader = new BinaryReader(fs))
+                            {
+                                fs.Position = info.Offset;
+                                reader.ReadString(); // Skip Path
+                                reader.ReadInt64();  // Skip Ticks
+                                int len = reader.ReadInt32();
+                                byte[] pngData = reader.ReadBytes(len);
+
+                                var tex = new Tex2D(pngData);
+                                _thumbnailCache[originalPath] = tex;
+                                return tex;
+                            }
+                        }
+                        catch { /* Fallback to rebuild */ }
+                    }
+
+                    // 3. Rebuild/Create new thumbnail
+                    using var mat = Cv2.ImRead(originalPath);
+                    if (mat.Empty()) return null;
+
+                    using var res = new Mat();
+                    Cv2.Resize(mat, res, new Size(64, 64), 0, 0, InterpolationFlags.Area);
+                    
+                    byte[] encodedPng;
+                    Cv2.ImEncode(".png", res, out encodedPng);
+
+                    // Append to binary file
+                    long appendOffset = 0;
+                    using (var fs = new FileStream(_thumbDataPath, FileMode.Append, FileAccess.Write))
+                    using (var writer = new BinaryWriter(fs))
+                    {
+                        appendOffset = fs.Length; // Might not be 0
+                        writer.Write(originalPath);
+                        writer.Write(currentTicks);
+                        writer.Write(encodedPng.Length);
+                        writer.Write(encodedPng);
+                    }
+
+                    _thumbIndex[originalPath] = (appendOffset, currentTicks);
+                    
+                    var newTex = new Tex2D(encodedPng);
+                    _thumbnailCache[originalPath] = newTex;
+                    return newTex;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[IContent] Thumbnail Error: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static bool IsBrowserListedFile(string filePath, string ext) =>
+            ext == ".cs" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga"
+            || ext == ".mp3" || ext == ".wav" || ext == ".pfx" || ext == ".event" || ext == ".conv"
+            || ext == ".ui" || ext == ".obj" || ext == ".cine" || ext == ".fbx" || ext == ".v3d" || ext == ".scene"
+            || ext == ".node" || ext == ".pk3" || ext == ".ttf" || ext == ".otf" || ext == ".hdr"
+            || ParticleFXNode.IsParticleFxPath(filePath);
+
+        private void SetIconColor(ContentItem item, string ext, string? filePath = null)
+        {
+            if (ParticleFXNode.IsParticleFxPath(filePath ?? item.Path))
+                item.IconColor = new Vector4(0.35f, 0.85f, 0.95f, 1.0f); // Cyan for 3D particle FX
+            else if (ext == ".cs") item.IconColor = new Vector4(0.2f, 0.6f, 0.2f, 1.0f); // Green for scripts
+            else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") item.IconColor = new Vector4(0.6f, 0.2f, 0.6f, 1.0f); // Purple for images
+            else if (ext == ".mp3" || ext == ".wav") item.IconColor = new Vector4(0.2f, 0.4f, 0.8f, 1.0f); // Blue for audio
+            else if (ext == ".pfx") item.IconColor = new Vector4(0.9f, 0.6f, 0.1f, 1.0f); // Orange for FX
+            else if (ext == ".event") item.IconColor = new Vector4(0.2f, 0.8f, 0.8f, 1.0f); // Cyan for Events
+            else if (ext == ".conv") item.IconColor = new Vector4(0.8f, 0.2f, 0.4f, 1.0f); // Pink for Conversations
+            else if (ext == ".ui") item.IconColor = new Vector4(0.45f, 0.75f, 0.45f, 1.0f); // Green for UI layouts
+            else if (ext == ".obj" || ext == ".fbx" || ext == ".v3d") item.IconColor = new Vector4(0.8f, 0.8f, 0.2f, 1.0f); // Yellow for Objects
+            else if (ext == ".cine") item.IconColor = new Vector4(1.0f, 0.7f, 0.2f, 1.0f); // Gold for Cinematics
+            else if (ext == ".scene") item.IconColor = new Vector4(0.3f, 0.7f, 0.9f, 1.0f); // Light blue for Scenes
+            else if (ext == ".node") item.IconColor = new Vector4(0.55f, 0.75f, 0.95f, 1.0f); // Soft blue for saved nodes
+            else if (ext == ".hdr") item.IconColor = new Vector4(0.95f, 0.55f, 0.2f, 1.0f); // Warm orange for HDR skyboxes
+            else if (ext == ".pk3") item.IconColor = new Vector4(0.9f, 0.2f, 0.2f, 1.0f); // Red for maps
+            else if (ext == ".ttf" || ext == ".otf") item.IconColor = new Vector4(0.85f, 0.75f, 0.35f, 1.0f); // Warm gold for fonts
+        }
+
+        private void OpenFilterDropdown(IButton button)
+        {
+            Matrix4 worldM = button.GetWorldMatrix();
+            Vector4 localOffset = new Vector4(0, button.Size.Y + 2, 0, 1);
+            Vector4 screenPos4 = localOffset * worldM;
+            
+            float invW = 1.0f / (screenPos4.W != 0 ? screenPos4.W : 1.0f);
+            Vector2 finalPos = new Vector2(screenPos4.X * invW, screenPos4.Y * invW);
+
+            var dropdown = new Dropdown
+            {
+                Position = finalPos,
+                Size = new Vector2(130, 0)
+            };
+
+            dropdown.Items.Add((_showImages ? "[x] " : "[ ] ") + "Images");
+            dropdown.Items.Add((_showModels ? "[x] " : "[ ] ") + "3D Models");
+            dropdown.Items.Add((_showScripts ? "[x] " : "[ ] ") + "CS Scripts");
+
+            dropdown.OnItemSelected = (idx) =>
+            {
+                if (idx == 0) _showImages = !_showImages;
+                else if (idx == 1) _showModels = !_showModels;
+                else if (idx == 2) _showScripts = !_showScripts;
+
+                Refresh();
+            };
+
+            OwnerUI?.AddOverlay(dropdown);
+        }
+    }
+}

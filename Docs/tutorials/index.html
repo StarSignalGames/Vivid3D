@@ -1,0 +1,96 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tutorials - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="tutorials overview" class="active">Tutorials overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>Editor basics</h3>
+  <a href="01-hub-and-project.html" data-search="1. Hub and project">1. Hub and project</a>
+  <a href="02-create-primitives.html" data-search="2. Create primitives">2. Create primitives</a>
+  <a href="03-properties-tags-attributes.html" data-search="3. Properties, tags, attributes">3. Properties, tags, attributes</a>
+  <a href="04-play-vs-stop.html" data-search="4. Play versus Stop">4. Play versus Stop</a>
+  <a href="05-content-browser-and-scenes.html" data-search="5. Content Browser and scenes">5. Content Browser and scenes</a>
+</nav>
+<nav class="nav-section">
+  <h3>GameNode craft</h3>
+  <a href="06-minimal-gamenode.html" data-search="6. Minimal GameNode">6. Minimal GameNode</a>
+  <a href="07-input-actions.html" data-search="7. Input actions">7. Input actions</a>
+  <a href="08-transforms-lookat.html" data-search="8. Transforms and LookAt">8. Transforms and LookAt</a>
+  <a href="09-hierarchy-get-vs-find.html" data-search="9. Hierarchy: Get versus Find">9. Hierarchy: Get versus Find</a>
+  <a href="10-tags-and-queries.html" data-search="10. Tags and queries">10. Tags and queries</a>
+  <a href="11-raycast-aiming.html" data-search="11. Raycast aiming">11. Raycast aiming</a>
+  <a href="12-physics-jump.html" data-search="12. Physics jump">12. Physics jump</a>
+  <a href="13-spawn-destroy-fx.html" data-search="13. Spawn, destroy, FX">13. Spawn, destroy, FX</a>
+  <a href="14-scheduling-cooldowns.html" data-search="14. Scheduling and cooldowns">14. Scheduling and cooldowns</a>
+</nav>
+<nav class="nav-section">
+  <h3>Presentation</h3>
+  <a href="15-lights-and-camera.html" data-search="15. Lights and camera">15. Lights and camera</a>
+  <a href="16-assign-materials.html" data-search="16. Assign materials">16. Assign materials</a>
+  <a href="17-custom-v3d-models.html" data-search="17. Custom V3D models">17. Custom V3D models</a>
+  <a href="18-particle-fx.html" data-search="18. Particle FX">18. Particle FX</a>
+  <a href="19-menu-state-ui.html" data-search="19. Menu, State, and UI">19. Menu, State, and UI</a>
+  <a href="20-debugdraw.html" data-search="20. DebugDraw">20. DebugDraw</a>
+  <a href="21-package-checklist.html" data-search="21. Package checklist">21. Package checklist</a>
+</nav>
+<nav class="nav-section">
+  <h3>Capstone</h3>
+  <a href="22-orb-arena-minigame.html" data-search="22. Orb Arena minigame">22. Orb Arena minigame</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../guide/index.html" data-search="guide">Guide</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor">Editor</a>
+  <a href="../api/index.html" data-search="csharp api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Tutorials</a></div></div>
+      <h1>Tutorials</h1>
+<p class="lead">Build one small arena from an empty project to a packaged game. Every lesson leaves behind a concrete editor change or a reusable C# behavior; the capstone combines them into Orb Arena.</p>
+<figure class="doc-figure">
+  <img src="../assets/tutorials/shots/22-arena-overview.png" alt="Orb Arena open in the complete 3D Scene Editor" />
+  <figcaption>The full editor chrome around Orb Arena: Scene Graph, Scene View, Properties, Content Browser, and Console work as one loop.</figcaption>
+</figure>
+<div class="card-grid">
+  <a class="card" href="01-hub-and-project.html"><h3>Editor basics</h3><p>Create the project, block out a scene, inspect it, and test safely.</p><div class="meta">lessons 01-05</div></a>
+  <a class="card" href="06-minimal-gamenode.html"><h3>GameNode craft</h3><p>Input, transforms, hierarchy, sensing, physics, spawning, and timing.</p><div class="meta">lessons 06-14</div></a>
+  <a class="card" href="15-lights-and-camera.html"><h3>Presentation</h3><p>Lighting, materials, V3D models, particles, UI, debugging, and delivery.</p><div class="meta">lessons 15-21</div></a>
+  <a class="card" href="22-orb-arena-minigame.html"><h3>Orb Arena</h3><p>Combine the complete tutorial stack into a scored win-or-lose minigame.</p><div class="meta">lesson 22</div></a>
+</div>
+<h2>How to use this series</h2>
+<ol>
+  <li>Keep one tutorial project and save after every lesson.</li>
+  <li>Type the C# examples, compile, and resolve the first Console error before continuing.</li>
+  <li>Use project-relative paths. Tutorial models live under <code class="inline">../assets/tutorials/models</code> in these docs and under <code class="inline">models/</code> in your game project.</li>
+  <li>Finish each lesson's test before adding the next system.</li>
+</ol>
+<div class="callout"><strong>Start small.</strong> The final arena is assembled from tested pieces, not written as one large script.</div>
+<p>Begin with <a href="01-hub-and-project.html">1. Hub and project</a>. Keep the <a href="../guide/index.html">Guide</a> and <a href="../api/index.html">C# API</a> open for deeper reference.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

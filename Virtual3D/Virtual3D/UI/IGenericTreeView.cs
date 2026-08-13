@@ -1,0 +1,694 @@
+using Virtual3D.UI;
+using Virtual3D.Draw;
+using Virtual3D.Draw.Particles;
+using Virtual3D.Input;
+using Virtual3D.World;
+using VirtualEditor.States;
+using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+
+namespace VirtualEditor.UI
+{
+    public interface ITreeProvider<T>
+    {
+        string GetLabel(T item);
+        IEnumerable<T> GetChildren(T item);
+        bool IsExpanded(T item);
+        void SetExpanded(T item, bool expanded);
+        bool HasChildren(T item);
+        Tex2D? GetIcon(T item);
+    }
+
+    public class IGenericTreeView<T> : UIControl where T : class
+    {
+        private List<T> _roots = new List<T>();
+        private readonly List<T> _setRootsScratch = new List<T>();
+        private ITreeProvider<T>? _provider;
+        
+        public ITreeProvider<T>? Provider 
+        { 
+            get => _provider; 
+            set { _provider = value; RequestRebuild(); } 
+        }
+
+        public bool SolidBackground { get; set; } = false;
+
+        public Action<T>? OnItemSelected { get; set; }
+        public Action<T>? OnItemDoubleClicked { get; set; }
+        public Action<T, Vector2>? OnRightClick { get; set; }
+        public Action<GraphNode, GraphNode?, GraphNode?>? OnGraphNodeReparented { get; set; }
+
+        /// <summary>
+        /// Generic reparent callback. When set, drag/drop reparenting works for any T:
+        /// (dragged, newParent) where newParent may be null (become a root).
+        /// Return true if the reparent succeeded.
+        /// </summary>
+        public Func<T, T?, bool>? OnItemReparented { get; set; }
+
+        public T? SelectedItem { get; set; }
+        public float MinHeight { get; set; } = 100f;
+        public float RowHeight { get; set; } = 24f;
+
+        private float _lastTotalHeight = 0;
+        private T? _draggedItem;
+        private Vector2 _dragStart;
+        private bool _isDragging;
+        
+        private DateTime _lastClickTime = DateTime.MinValue;
+        private T? _lastClickedItem;
+        // private bool _needsRebuild = true; // Unused, previously causing CS0414 error
+
+        public IGenericTreeView()
+        {
+            CanBeEdited = false;
+        }
+
+        public void SetRoots(IEnumerable<T> roots)
+        {
+            _setRootsScratch.Clear();
+            foreach (var r in roots)
+                _setRootsScratch.Add(r);
+
+            if (_setRootsScratch.Count == _roots.Count)
+            {
+                bool same = true;
+                for (int i = 0; i < _roots.Count; i++)
+                {
+                    if (!ReferenceEquals(_roots[i], _setRootsScratch[i]))
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same)
+                    return;
+            }
+
+            _roots.Clear();
+            _roots.AddRange(_setRootsScratch);
+            RequestRebuild();
+        }
+
+        public void RequestRebuild()
+        {
+            // _needsRebuild = true;
+        }
+
+        public override float GetContentHeight()
+        {
+            float measured = MeasureContentHeight();
+            _lastTotalHeight = Math.Max(measured, MinHeight);
+            return _lastTotalHeight;
+        }
+
+        /// <summary>Walk visible rows to get full tree height (does not depend on last render).</summary>
+        private float MeasureContentHeight()
+        {
+            if (Provider == null) return MinHeight;
+            float y = 0f;
+            foreach (var root in _roots)
+                MeasureNodeRecursive(root, ref y);
+            return y;
+        }
+
+        private void MeasureNodeRecursive(T item, ref float currentY)
+        {
+            if (Provider == null) return;
+            currentY += RowHeight;
+            if (!Provider.IsExpanded(item)) return;
+            foreach (var child in Provider.GetChildren(item))
+                MeasureNodeRecursive(child, ref currentY);
+        }
+
+        public override void OnRender(Draw2D renderer, Virtual3D.Draw.Font? font)
+        {
+            if (Provider == null) return;
+
+            // Prefer measured content height so hit-testing matches scrolled rows.
+            float contentHeight = GetContentHeight();
+            float heightToDraw = Math.Max(contentHeight, MinHeight);
+
+            if (SolidBackground)
+            {
+                var themeBg = GameUI.CurrentTheme.BackgroundColor;
+                Vector4 solidColor = new Vector4(themeBg.X * 0.5f, themeBg.Y * 0.5f, themeBg.Z * 0.5f, themeBg.W);
+                renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, heightToDraw), solidColor, null);
+            }
+            else
+            {
+                // Draw alternating row backgrounds for the entire tree view height
+                int numRows = (int)Math.Ceiling(heightToDraw / RowHeight);
+                for (int i = 0; i < numRows; i++)
+                {
+                    Vector2 rowPos = new Vector2(0, i * RowHeight);
+                    Vector2 rowSize = new Vector2(Size.X, RowHeight);
+                    Vector4 rowBg = (i % 2 == 0) ? GameUI.CurrentTheme.TreeBright : GameUI.CurrentTheme.TreeDark;
+                    renderer.DrawRect(rowPos, rowSize, rowBg, null);
+                }
+            }
+
+            // Draw vertical column backgrounds for the 3 toggles (bright/dark/bright)
+            if (typeof(T) == typeof(GraphNode))
+            {
+                Vector4 brightCol = GameUI.CurrentTheme.Name == "Light"
+                    ? new Vector4(0.0f, 0.0f, 0.0f, 0.02f)
+                    : new Vector4(1.0f, 1.0f, 1.0f, 0.02f);
+                Vector4 darkCol = GameUI.CurrentTheme.Name == "Light"
+                    ? new Vector4(0.0f, 0.0f, 0.0f, 0.06f)
+                    : new Vector4(0.0f, 0.0f, 0.0f, 0.15f);
+
+                renderer.DrawRect(new Vector2(Size.X - 62, 0), new Vector2(20, heightToDraw), brightCol, null);
+                renderer.DrawRect(new Vector2(Size.X - 42, 0), new Vector2(20, heightToDraw), darkCol, null);
+                renderer.DrawRect(new Vector2(Size.X - 22, 0), new Vector2(20, heightToDraw), brightCol, null);
+            }
+
+            float currentY = 0;
+            
+            foreach (var root in _roots)
+            {
+                RenderNodeRecursive(renderer, font, root, 0, ref currentY, Vector2.Zero);
+            }
+
+            _lastTotalHeight = Math.Max(currentY, MinHeight);
+            // Do not assign Size here — that fought ISceneGraph's layout and 1px-flickered
+            // SceneView.Resize → DeviceWaitIdle → ~60 FPS whenever the tree panel was open.
+        }
+
+        private bool AreItemsEqual(T? a, T? b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null) return false;
+            
+            if (a is FileSystemInfo fsA && b is FileSystemInfo fsB)
+            {
+                return fsA.FullName.Equals(fsB.FullName, StringComparison.OrdinalIgnoreCase);
+            }
+            
+            return a.Equals(b);
+        }
+
+        private void RenderNodeRecursive(Draw2D renderer, Virtual3D.Draw.Font? font, T item, int depth, ref float currentY, Vector2 basePos)
+        {
+            if (Provider == null) return;
+
+            Vector2 nodePos = basePos + new Vector2(0, currentY);
+            Vector2 nodeSize = new Vector2(Size.X, RowHeight);
+
+            bool isDraggedOver = false;
+            if (GameUI.DragData != null && IsHovered)
+            {
+                var hoveredNode = GetNodeAtPosition(LocalMouseHit);
+                if (AreItemsEqual(hoveredNode, item))
+                {
+                    isDraggedOver = true;
+                }
+            }
+
+            Vector4 textColor = GameUI.CurrentTheme.TreeViewTextColor;
+            if (isDraggedOver)
+            {
+                renderer.DrawRect(nodePos, nodeSize, new Vector4(0.35f, 0.35f, 0.15f, 0.5f), null);
+                renderer.DrawRectOutline(nodePos, nodeSize, new Vector4(1.0f, 0.9f, 0.2f, 0.8f), 1.0f);
+                textColor = new Vector4(1.0f, 0.9f, 0.2f, 1.0f);
+            }
+            else if (AreItemsEqual(SelectedItem, item))
+            {
+                // Highlight the selected node clearly with background rectangle
+                renderer.DrawRect(nodePos, nodeSize, new Vector4(0.18f, 0.35f, 0.55f, 0.9f), null);
+                renderer.DrawRectOutline(nodePos, nodeSize, new Vector4(0.3f, 0.55f, 0.8f, 0.8f), 1.0f);
+            }
+
+            float indent = depth * 12.0f;
+            float indicatorOffset = 3.0f;
+            float cy = nodePos.Y + (RowHeight / 2.0f);
+            float textScale = 0.8f;
+            float textY = cy - (font?.Height ?? 14) * textScale / 2.0f + (font?.Ascent ?? 14) * textScale;
+
+            // Indicator
+            if (Provider.HasChildren(item))
+            {
+                Tex2D indicatorIcon = Provider.IsExpanded(item) ? ProceduralIcons.ArrowDown : ProceduralIcons.ArrowRight;
+                Vector4 indicatorColor = Vector4.One;
+                if (GameUI.CurrentTheme.Name == "Light")
+                {
+                    indicatorColor = new Vector4(0.8f, 0.8f, 0.8f, 1.0f);
+                }
+                renderer.DrawRect(new Vector2(nodePos.X + indent + indicatorOffset, cy - 8.0f), new Vector2(16, 16), indicatorColor, indicatorIcon);
+            }
+
+            // Draw Icon (if present)
+            Tex2D? icon = Provider.GetIcon(item);
+            float nameOffset = (icon != null) ? 36.0f : 25.0f;
+
+            if (icon != null)
+            {
+                Vector4 iconColor = Vector4.One;
+                if (GameUI.CurrentTheme.Name == "Light")
+                {
+                    iconColor = new Vector4(0.65f, 0.65f, 0.65f, 1.0f);
+                }
+                renderer.DrawRect(new Vector2(nodePos.X + indent + 16.0f, cy - 8.0f), new Vector2(16, 16), iconColor, icon);
+            }
+
+            // Name
+            string label = Provider.GetLabel(item);
+            font?.DrawString(renderer, label, new Vector2(nodePos.X + indent + nameOffset, textY), textScale, textColor);
+
+            // Draw Node Toggles on the right side of the tree row
+            if (item is GraphNode node)
+            {
+                // Visibility Toggle (Eye icon) — dim when self OR an ancestor is hidden.
+                Tex2D visIcon = ProceduralIcons.Eye;
+                bool effectivelyVisible = GraphNode.IsEffectivelyVisible(node);
+                Vector4 visColor = effectivelyVisible
+                    ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f) // Bright active blue
+                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f); // Dark inactive
+                renderer.DrawRect(new Vector2(nodePos.X + Size.X - 62, cy - 8), new Vector2(16, 16), visColor, visIcon);
+
+                // Physics Toggle (Physics icon)
+                Tex2D physIcon = ProceduralIcons.Physics;
+                Vector4 physColor = node.PhysicsEnabled 
+                    ? new Vector4(0.2f, 0.85f, 0.4f, 1.0f) // Bright active green
+                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f); // Dark inactive
+                renderer.DrawRect(new Vector2(nodePos.X + Size.X - 42, cy - 8), new Vector2(16, 16), physColor, physIcon);
+
+                // Scene Update Toggle (Play icon)
+                Tex2D updIcon = ProceduralIcons.Play;
+                Vector4 updColor = node.UpdateEnabled 
+                    ? new Vector4(1.0f, 0.65f, 0.15f, 1.0f) // Bright active orange/yellow
+                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f); // Dark inactive
+                renderer.DrawRect(new Vector2(nodePos.X + Size.X - 22, cy - 8), new Vector2(16, 16), updColor, updIcon);
+            }
+
+            currentY += RowHeight;
+
+            // Recurse
+            if (Provider.IsExpanded(item))
+            {
+                foreach (var child in Provider.GetChildren(item))
+                {
+                    RenderNodeRecursive(renderer, font, child, depth + 1, ref currentY, basePos);
+                }
+            }
+        }
+
+        public override void OnMouseDown(MouseButton button)
+        {
+            base.OnMouseDown(button);
+            if (Provider == null) return;
+
+            if (button == MouseButton.Left)
+            {
+                Vector2 localMouse = LocalMouseHit;
+                
+                float currentY = 0;
+                T? clickedItem = null;
+                bool clickedToggle = false;
+
+                foreach (var root in _roots)
+                {
+                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle)) break;
+                }
+
+                if (clickedItem != null)
+                {
+                    if (clickedItem is GraphNode node)
+                    {
+                        float localX = localMouse.X;
+                        if (localX >= Size.X - 22 && localX < Size.X - 6)
+                        {
+                            node.UpdateEnabled = !node.UpdateEnabled;
+                            if (EditorGlobals.CurrentGraph != null)
+                            {
+                                EditorGlobals.CurrentGraph.IsDirty = true;
+                            }
+                            return;
+                        }
+                        else if (localX >= Size.X - 42 && localX < Size.X - 26)
+                        {
+                            node.PhysicsEnabled = !node.PhysicsEnabled;
+                            if (EditorGlobals.CurrentGraph != null)
+                            {
+                                EditorGlobals.CurrentGraph.StructureDirty = true;
+                                EditorGlobals.CurrentGraph.InvalidateBVH();
+                                EditorGlobals.CurrentGraph.IsDirty = true;
+                            }
+                            return;
+                        }
+                        else if (localX >= Size.X - 62 && localX < Size.X - 46)
+                        {
+                            node.IsVisible = !node.IsVisible;
+                            return;
+                        }
+                    }
+
+                    if (clickedToggle)
+                    {
+                        Provider.SetExpanded(clickedItem, !Provider.IsExpanded(clickedItem));
+                        RequestRebuild();
+                    }
+                    else
+                    {
+                        _draggedItem = clickedItem;
+                        _dragStart = GameInput.MousePosition;
+                        _isDragging = true;
+                    }
+                }
+            }
+            else if (button == MouseButton.Right)
+            {
+                Vector2 localMouse = LocalMouseHit;
+                
+                float currentY = 0;
+                T? clickedItem = null;
+                bool clickedToggle = false;
+
+                foreach (var root in _roots)
+                {
+                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle)) break;
+                }
+
+                if (clickedItem != null)
+                {
+                    // For right click we still need screen position for the menu
+                    OnRightClick?.Invoke(clickedItem, GameInput.MousePosition);
+                }
+            }
+        }
+
+        public override void OnMouseMove(Vector2 position)
+        {
+            base.OnMouseMove(position);
+
+            if (_isDragging && _draggedItem != null && GameUI.DragData == null)
+            {
+                if (Vector2.Distance(position, _dragStart) > 20.0f)
+                {
+                    var item = _draggedItem;
+                    string label = Provider?.GetLabel(item) ?? "Node";
+                    var font = GameUI.CurrentFont;
+                    Vector2 textSize = font != null ? font.MeasureString(label, 0.8f) : new Vector2(120, 16);
+                    Vector2 previewSize = textSize + new Vector2(36, 20);
+                    GameUI.StartDrag(item, this, (r, origin) => {
+                        if (font != null && Provider != null) {
+                            var size = font.MeasureString(label, 0.8f) + new Vector2(20, 10);
+                            r.DrawRect(origin, size, new Vector4(0.12f, 0.12f, 0.15f, 0.85f), null);
+                            r.DrawRectOutline(origin, size, new Vector4(0.3f, 0.5f, 1.0f, 0.8f), 1f);
+                            font.DrawString(r, label, origin + new Vector2(10, 5 + font.Ascent * 0.8f), 0.8f, Vector4.One);
+                        }
+                    }, previewSize, new Vector2(16, 16));
+                    _isDragging = false;
+                    _draggedItem = null;
+                }
+            }
+        }
+
+        public override void OnMouseUp(MouseButton button)
+        {
+            base.OnMouseUp(button);
+            if (button == MouseButton.Left)
+            {
+                T? clickedItem = null;
+                if (_isDragging)
+                {
+                    _isDragging = false;
+                    if (GameUI.DragData == null && _draggedItem != null)
+                    {
+                        clickedItem = _draggedItem;
+                    }
+                    _draggedItem = null;
+                }
+                else if (_draggedItem != null)
+                {
+                    clickedItem = _draggedItem;
+                    _draggedItem = null;
+                }
+                
+                if (clickedItem != null)
+                {
+                    OnItemSelected?.Invoke(clickedItem);
+                }
+                
+                if (GameUI.DragSource == this)
+                {
+                    GameUI.EndDrag();
+                }
+            }
+        }
+
+        public override void OnDoubleClick(MouseButton button)
+        {
+            base.OnDoubleClick(button);
+            if (button == MouseButton.Left && Provider != null)
+            {
+                Vector2 localMouse = LocalMouseHit;
+                float currentY = 0;
+                T? clickedItem = null;
+                bool clickedToggle = false;
+
+                foreach (var root in _roots)
+                {
+                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle)) break;
+                }
+
+                if (clickedItem != null && !clickedToggle)
+                {
+                    OnItemDoubleClicked?.Invoke(clickedItem);
+                }
+            }
+        }
+
+        private bool FindClickedNode(T item, int depth, ref float currentY, Vector2 localMouse, out T? clicked, out bool toggle)
+        {
+            clicked = null;
+            toggle = false;
+
+            if (Provider == null) return false;
+
+            if (localMouse.Y >= currentY && localMouse.Y < currentY + RowHeight)
+            {
+                clicked = item;
+                float indent = depth * 12.0f;
+                if (localMouse.X >= indent && localMouse.X < indent + 20) toggle = true;
+                return true;
+            }
+            currentY += RowHeight;
+
+            if (Provider.IsExpanded(item))
+            {
+                foreach (var child in Provider.GetChildren(item))
+                {
+                    if (FindClickedNode(child, depth + 1, ref currentY, localMouse, out clicked, out toggle)) return true;
+                }
+            }
+            return false;
+        }
+
+        public T? GetNodeAtPosition(Vector2 localMouse)
+        {
+            if (Provider == null) return null;
+            float currentY = 0;
+            T? clickedItem = null;
+            bool clickedToggle = false;
+            foreach (var root in _roots)
+            {
+                if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle))
+                {
+                    return clickedItem;
+                }
+            }
+            return null;
+        }
+
+        public void SetSelected(T? item)
+        {
+            SelectedItem = item;
+        }
+
+        /// <summary>
+        /// Y offset of <paramref name="item"/> in tree content space, or -1 if not found / collapsed away.
+        /// </summary>
+        public float GetItemContentY(T item)
+        {
+            if (Provider == null || item == null)
+                return -1f;
+
+            float y = 0f;
+            foreach (var root in _roots)
+            {
+                if (TryGetItemContentY(root, item, ref y, out float itemY))
+                    return itemY;
+            }
+            return -1f;
+        }
+
+        private bool TryGetItemContentY(T node, T target, ref float currentY, out float itemY)
+        {
+            itemY = -1f;
+            if (Provider == null)
+                return false;
+
+            if (AreItemsEqual(node, target))
+            {
+                itemY = currentY;
+                return true;
+            }
+
+            currentY += RowHeight;
+            if (!Provider.IsExpanded(node))
+                return false;
+
+            foreach (var child in Provider.GetChildren(node))
+            {
+                if (TryGetItemContentY(child, target, ref currentY, out itemY))
+                    return true;
+            }
+            return false;
+        }
+
+        public bool TryReparentDroppedNode(GraphNode dragged, Vector2 localMouse)
+        {
+            if (typeof(T) != typeof(GraphNode))
+                return false;
+
+            GraphNode? target = GetNodeAtPosition(localMouse) as GraphNode;
+            return TryReparentGraphNode(dragged, target);
+        }
+
+        public override void OnDrop(object data)
+        {
+            if (data is GraphNode dragged && TryReparentDroppedNode(dragged, LocalMouseHit))
+                return;
+
+            if (data is T genericDragged && OnItemReparented != null)
+            {
+                if (TryReparentDroppedItem(genericDragged, LocalMouseHit))
+                    return;
+            }
+
+            base.OnDrop(data);
+        }
+
+        /// <summary>Generic drag-reparent for any tree item type when <see cref="OnItemReparented"/> is set.</summary>
+        public bool TryReparentDroppedItem(T dragged, Vector2 localMouse)
+        {
+            if (OnItemReparented == null)
+                return false;
+
+            T? target = GetNodeAtPosition(localMouse);
+            if (target != null && AreItemsEqual(dragged, target))
+                return false;
+
+            if (!OnItemReparented(dragged, target))
+                return false;
+
+            if (target != null)
+                Provider?.SetExpanded(target, true);
+
+            SetSelected(dragged);
+            OnItemSelected?.Invoke(dragged);
+            RequestRebuild();
+            return true;
+        }
+
+        private static bool IsAncestorOf(GraphNode ancestor, GraphNode node)
+        {
+            var p = node.Parent as GraphNode;
+            while (p != null)
+            {
+                if (p == ancestor)
+                    return true;
+                p = p.Parent as GraphNode;
+            }
+            return false;
+        }
+
+        private static bool IsSceneGraphNodeBlocked(GraphNode node)
+        {
+            return node.IsEditorTransient
+                || string.Equals(node.Name, "Translation Gizmo", StringComparison.Ordinal)
+                || string.Equals(node.Name, "Editor Camera", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// GPU particle emitters cache world pose separately from GraphNode.WorldMatrix.
+        /// After scene-tree reparent, force a sync so FX follow the new parent immediately.
+        /// </summary>
+        private static void SyncParticleFxAfterReparent(GraphNode node)
+        {
+            void Walk(GraphNode n)
+            {
+                if (n is ParticleFXNode pfx)
+                {
+                    foreach (var fx in pfx.Effects)
+                        fx.SyncGpuEmitters();
+                }
+                else if (n is ParticleEffectInstance fx)
+                {
+                    fx.SyncGpuEmitters();
+                }
+
+                foreach (var child in n.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            Walk(node);
+        }
+
+        private bool TryReparentGraphNode(GraphNode dragged, GraphNode? target)
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || IsSceneGraphNodeBlocked(dragged))
+                return false;
+
+            if (target != null && IsSceneGraphNodeBlocked(target))
+                return false;
+
+            if (target != null && (ReferenceEquals(dragged, target) || IsAncestorOf(dragged, target)))
+                return false;
+
+            GraphNode? oldParent = dragged.Parent as GraphNode;
+            bool wasRoot = dragged.Parent == null && graph.Roots.Contains(dragged);
+
+            if (target == null)
+            {
+                if (wasRoot)
+                    return true;
+
+                if (oldParent != null)
+                    oldParent.RemoveChild(dragged);
+
+                graph.AddRoot(dragged);
+            }
+            else
+            {
+                if (wasRoot)
+                    graph.RemoveRoot(dragged);
+
+                target.AttachChildPreserveWorld(dragged);
+                Provider?.SetExpanded((T)(object)target, true);
+            }
+
+            graph.StructureDirty = true;
+            graph.IsDirty = true;
+            graph.InvalidateBVH();
+
+            // Particle FX keep a separate GPU emitter pose — re-sync after hierarchy change.
+            SyncParticleFxAfterReparent(dragged);
+
+            OnGraphNodeReparented?.Invoke(dragged, oldParent, target);
+
+            EditorGlobals.SelectedNode = dragged;
+            EditorGlobals.SelectedObject = dragged;
+            SetSelected((T)(object)dragged);
+            RequestRebuild();
+
+            return true;
+        }
+    }
+}

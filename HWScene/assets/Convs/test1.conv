@@ -1,0 +1,61 @@
+{
+  "ConversationID": "new_conversation",
+  "RootNode": {
+    "ShortText": "Begin",
+    "LongText": "Hi, I am Antony Wells, Creator of Virtual3D.\n\nDo you have any questions?\n\n",
+    "Duration": 3,
+    "AudioDuration": 3,
+    "AudioPath": "",
+    "SpeakerImagePath": "ui\\profile.jpg",
+    "PreEvent": "",
+    "PostEvent": "",
+    "Choices": [
+      {
+        "ShortText": "Yes, what is Virtual3D?",
+        "LongText": "Virtual3D is an amazing new 3D Engine!",
+        "Duration": 3,
+        "AudioDuration": 3,
+        "AudioPath": "",
+        "SpeakerImagePath": "ui\\profile.jpg",
+        "PreEvent": "",
+        "PostEvent": "",
+        "Choices": [
+          {
+            "ShortText": "Continue",
+            "LongText": "\n",
+            "Duration": 3,
+            "AudioDuration": 3,
+            "AudioPath": "",
+            "SpeakerImagePath": "",
+            "PreEvent": "",
+            "PostEvent": "",
+            "Choices": []
+          }
+        ]
+      },
+      {
+        "ShortText": "Yes, who are you?",
+        "LongText": "We are Star Signal Games!\n",
+        "Duration": 3,
+        "AudioDuration": 3,
+        "AudioPath": "",
+        "SpeakerImagePath": "ui\\profile.jpg",
+        "PreEvent": "",
+        "PostEvent": "",
+        "Choices": [
+          {
+            "ShortText": "Continue",
+            "LongText": "",
+            "Duration": 3,
+            "AudioDuration": 3,
+            "AudioPath": "",
+            "SpeakerImagePath": "",
+            "PreEvent": "",
+            "PostEvent": "",
+            "Choices": []
+          }
+        ]
+      }
+    ]
+  }
+}

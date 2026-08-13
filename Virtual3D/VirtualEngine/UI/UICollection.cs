@@ -1,0 +1,40 @@
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Virtual3D.UI
+{
+    public class UICollection : List<UIControl>
+    {
+        public UICollection() { }
+        public UICollection(IEnumerable<UIControl> collection) : base(collection) { }
+
+        public T? FindControl<T>(string textOrName) where T : UIControl
+        {
+            foreach (var root in this)
+            {
+                var found = FindControlRecursive<T>(root, textOrName);
+                if (found != null) 
+                {
+                    Console.WriteLine($"[UICollection] Found '{textOrName}' as {typeof(T).Name}");
+                    return found;
+                }
+            }
+            Console.WriteLine($"[UICollection] FAILED to find '{textOrName}' as {typeof(T).Name}");
+            return null;
+        }
+
+        private T? FindControlRecursive<T>(UIControl control, string textOrName) where T : UIControl
+        {
+            // Console.WriteLine($"[UICollection] Checking {control.GetType().Name} (Text: '{control.Text}', Name: '{control.Name}') vs '{textOrName}'");
+            if (control is T t && (control.Text == textOrName || control.Name == textOrName))
+                return t;
+
+            foreach (var child in control.Children)
+            {
+                var found = FindControlRecursive<T>(child, textOrName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+    }
+}

@@ -1,0 +1,493 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GameInput - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput" class="active">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>GameInput</span></div>
+      </div>
+      <h1>GameInput</h1>
+<p class="lead">Low-level keys, buttons, axes, actions, and frame time. Namespace: <code class="inline">Virtual3D.Input</code>.</p>
+
+
+<p><strong>38</strong> members.</p>
+<div class="toc-api">  <a href="#sec-lifecycle">Lifecycle</a>
+  <a href="#sec-other">Other</a></div>
+<h2 id="sec-lifecycle">Lifecycle</h2>
+<ul class="toc">
+  <li><a href="#GameInput.Update"><code>Update</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="GameInput.Update">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.Update">Update</a></h3>
+  <code class="member-sig">void Update(float dt)</code>
+  <p>Advance prev-state / clear typed/scroll.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+</table>
+</div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#GameInput.PlayViewportSize"><code>PlayViewportSize</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameInput.PlayMousePosition"><code>PlayMousePosition</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameInput.ClipboardString"><code>ClipboardString</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameInput.MousePosition"><code>MousePosition</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameInput.ScreenMousePosition"><code>ScreenMousePosition</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameInput.CurrentInputType"><code>CurrentInputType</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameInput.MouseX"><code>MouseX</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.MouseY"><code>MouseY</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.MouseDeltaX"><code>MouseDeltaX</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.MouseDeltaY"><code>MouseDeltaY</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.ScreenMouseDeltaX"><code>ScreenMouseDeltaX</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.ScreenMouseDeltaY"><code>ScreenMouseDeltaY</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.MouseButtons"><code>MouseButtons</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.TypedChars"><code>TypedChars</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.Keys"><code>Keys</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.DeltaTime"><code>DeltaTime</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.MouseScrollDelta"><code>MouseScrollDelta</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.ScreenMouseX"><code>ScreenMouseX</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.ScreenMouseY"><code>ScreenMouseY</code></a> <span class="member-kind">field</span></li>
+  <li><a href="#GameInput.DoubleClickThreshold"><code>DoubleClickThreshold</code></a> <span class="member-kind">const</span></li>
+  <li><a href="#GameInput.PushCoordinateOffset"><code>PushCoordinateOffset</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.PopCoordinateOffset"><code>PopCoordinateOffset</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.BeginInputFrame"><code>BeginInputFrame</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.TryConsumeScrollDelta"><code>TryConsumeScrollDelta</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsButtonDown"><code>IsButtonDown</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsButtonPressed"><code>IsButtonPressed</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsButtonReleased"><code>IsButtonReleased</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsDoubleClicked"><code>IsDoubleClicked</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsKeyDown"><code>IsKeyDown</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsKeyPressed"><code>IsKeyPressed</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.GetMovement"><code>GetMovement</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.GetPrimary"><code>GetPrimary</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.GetLook"><code>GetLook</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.GetAxisValue"><code>GetAxisValue</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsActionDown"><code>IsActionDown</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsActionPressed"><code>IsActionPressed</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameInput.IsActionReleased"><code>IsActionReleased</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="GameInput.PlayViewportSize">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameInput.PlayViewportSize">PlayViewportSize</a></h3>
+  <code class="member-sig">Vector2 PlayViewportSize { get; set; }</code>
+  <p>Play-mode viewport size.</p>
+
+</div>
+<div class="member" id="GameInput.PlayMousePosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameInput.PlayMousePosition">PlayMousePosition</a></h3>
+  <code class="member-sig">Vector2 PlayMousePosition { get; set; }</code>
+  <p>Play-mode mouse coords.</p>
+
+</div>
+<div class="member" id="GameInput.ClipboardString">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameInput.ClipboardString">ClipboardString</a></h3>
+  <code class="member-sig">string ClipboardString { get; set; }</code>
+  <p>Clipboard via hooks.</p>
+
+</div>
+<div class="member" id="GameInput.MousePosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameInput.MousePosition">MousePosition</a></h3>
+  <code class="member-sig">Vector2 MousePosition { get; }</code>
+  <p>MouseX, MouseY.</p>
+
+</div>
+<div class="member" id="GameInput.ScreenMousePosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameInput.ScreenMousePosition">ScreenMousePosition</a></h3>
+  <code class="member-sig">Vector2 ScreenMousePosition { get; }</code>
+  <p>Desktop cursor pos.</p>
+
+</div>
+<div class="member" id="GameInput.CurrentInputType">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameInput.CurrentInputType">CurrentInputType</a></h3>
+  <code class="member-sig">InputType CurrentInputType { get; set; }</code>
+  <p>Active input type (default MouseKB).</p>
+
+</div>
+<div class="member" id="GameInput.MouseX">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.MouseX">MouseX</a></h3>
+  <code class="member-sig">float MouseX</code>
+  <p>Mouse X.</p>
+
+</div>
+<div class="member" id="GameInput.MouseY">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.MouseY">MouseY</a></h3>
+  <code class="member-sig">float MouseY</code>
+  <p>Mouse Y.</p>
+
+</div>
+<div class="member" id="GameInput.MouseDeltaX">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.MouseDeltaX">MouseDeltaX</a></h3>
+  <code class="member-sig">float MouseDeltaX</code>
+  <p>Mouse delta X.</p>
+
+</div>
+<div class="member" id="GameInput.MouseDeltaY">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.MouseDeltaY">MouseDeltaY</a></h3>
+  <code class="member-sig">float MouseDeltaY</code>
+  <p>Mouse delta Y.</p>
+
+</div>
+<div class="member" id="GameInput.ScreenMouseDeltaX">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.ScreenMouseDeltaX">ScreenMouseDeltaX</a></h3>
+  <code class="member-sig">float ScreenMouseDeltaX</code>
+  <p>Screen delta X.</p>
+
+</div>
+<div class="member" id="GameInput.ScreenMouseDeltaY">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.ScreenMouseDeltaY">ScreenMouseDeltaY</a></h3>
+  <code class="member-sig">float ScreenMouseDeltaY</code>
+  <p>Screen delta Y.</p>
+
+</div>
+<div class="member" id="GameInput.MouseButtons">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.MouseButtons">MouseButtons</a></h3>
+  <code class="member-sig">bool[] MouseButtons</code>
+  <p>Mouse button down states.</p>
+
+</div>
+<div class="member" id="GameInput.TypedChars">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.TypedChars">TypedChars</a></h3>
+  <code class="member-sig">List&lt;char&gt; TypedChars</code>
+  <p>Chars typed this frame.</p>
+
+</div>
+<div class="member" id="GameInput.Keys">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.Keys">Keys</a></h3>
+  <code class="member-sig">bool[] Keys</code>
+  <p>Key down states.</p>
+
+</div>
+<div class="member" id="GameInput.DeltaTime">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.DeltaTime">DeltaTime</a></h3>
+  <code class="member-sig">float DeltaTime</code>
+  <p>Last Update dt.</p>
+
+</div>
+<div class="member" id="GameInput.MouseScrollDelta">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.MouseScrollDelta">MouseScrollDelta</a></h3>
+  <code class="member-sig">Vector2 MouseScrollDelta</code>
+  <p>Scroll delta this frame.</p>
+
+</div>
+<div class="member" id="GameInput.ScreenMouseX">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.ScreenMouseX">ScreenMouseX</a></h3>
+  <code class="member-sig">float ScreenMouseX</code>
+  <p>Desktop cursor X.</p>
+
+</div>
+<div class="member" id="GameInput.ScreenMouseY">
+  <div class="member-kind">field</div>
+  
+  <h3><a href="#GameInput.ScreenMouseY">ScreenMouseY</a></h3>
+  <code class="member-sig">float ScreenMouseY</code>
+  <p>Desktop cursor Y.</p>
+
+</div>
+<div class="member" id="GameInput.DoubleClickThreshold">
+  <div class="member-kind">const</div>
+  
+  <h3><a href="#GameInput.DoubleClickThreshold">DoubleClickThreshold</a></h3>
+  <code class="member-sig">float DoubleClickThreshold = 0.3</code>
+  <p>Double-click window seconds.</p>
+
+</div>
+<div class="member" id="GameInput.PushCoordinateOffset">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.PushCoordinateOffset">PushCoordinateOffset</a></h3>
+  <code class="member-sig">void PushCoordinateOffset(Vector2 offset)</code>
+  <p>Push UI mouse offset.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>offset</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>Extra offset applied after a hit (often along +Y).</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.PopCoordinateOffset">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.PopCoordinateOffset">PopCoordinateOffset</a></h3>
+  <code class="member-sig">void PopCoordinateOffset()</code>
+  <p>Pop UI mouse offset.</p>
+
+</div>
+<div class="member" id="GameInput.BeginInputFrame">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.BeginInputFrame">BeginInputFrame</a></h3>
+  <code class="member-sig">void BeginInputFrame()</code>
+  <p>Bump input frame id.</p>
+
+</div>
+<div class="member" id="GameInput.TryConsumeScrollDelta">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.TryConsumeScrollDelta">TryConsumeScrollDelta</a></h3>
+  <code class="member-sig">bool TryConsumeScrollDelta(out Vector2 delta)</code>
+  <p>Once-per-frame scroll consume.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>delta</code></td><td><code>out Vector2</code></td><td><code>--</code></td><td>Translation delta this call.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsButtonDown">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsButtonDown">IsButtonDown</a></h3>
+  <code class="member-sig">bool IsButtonDown(int button)</code>
+  <p>Mouse held.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>button</code></td><td><code>int</code></td><td><code>--</code></td><td>Mouse button index.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsButtonPressed">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsButtonPressed">IsButtonPressed</a></h3>
+  <code class="member-sig">bool IsButtonPressed(int button)</code>
+  <p>Mouse down this frame.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>button</code></td><td><code>int</code></td><td><code>--</code></td><td>Mouse button index.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsButtonReleased">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsButtonReleased">IsButtonReleased</a></h3>
+  <code class="member-sig">bool IsButtonReleased(int button)</code>
+  <p>Mouse up this frame.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>button</code></td><td><code>int</code></td><td><code>--</code></td><td>Mouse button index.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsDoubleClicked">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsDoubleClicked">IsDoubleClicked</a></h3>
+  <code class="member-sig">bool IsDoubleClicked(int button)</code>
+  <p>Double-click this frame.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>button</code></td><td><code>int</code></td><td><code>--</code></td><td>Mouse button index.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsKeyDown">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsKeyDown">IsKeyDown</a></h3>
+  <code class="member-sig">bool IsKeyDown(Keys key)</code>
+  <p>Key held.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>key</code></td><td><code>Keys</code></td><td><code>--</code></td><td>Keyboard key.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsKeyPressed">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsKeyPressed">IsKeyPressed</a></h3>
+  <code class="member-sig">bool IsKeyPressed(Keys key)</code>
+  <p>Key down this frame.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>key</code></td><td><code>Keys</code></td><td><code>--</code></td><td>Keyboard key.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.GetMovement">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.GetMovement">GetMovement</a></h3>
+  <code class="member-sig">Vector2 GetMovement()</code>
+  <p>WASD unit vector (MouseKB).</p>
+
+</div>
+<div class="member" id="GameInput.GetPrimary">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.GetPrimary">GetPrimary</a></h3>
+  <code class="member-sig">bool GetPrimary()</code>
+  <p>Primary fire/click pressed.</p>
+
+</div>
+<div class="member" id="GameInput.GetLook">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.GetLook">GetLook</a></h3>
+  <code class="member-sig">Vector2 GetLook()</code>
+  <p>Look deltas (mouse).</p>
+
+</div>
+<div class="member" id="GameInput.GetAxisValue">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.GetAxisValue">GetAxisValue</a></h3>
+  <code class="member-sig">float GetAxisValue(string axisName)</code>
+  <p>Named axis (Horizontal/Vertical/Look*/Mouse*).</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>axisName</code></td><td><code>string</code></td><td><code>--</code></td><td>Named axis such as Horizontal, Vertical, LookX.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsActionDown">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsActionDown">IsActionDown</a></h3>
+  <code class="member-sig">bool IsActionDown(string actionName)</code>
+  <p>Jump/Fire/Interact held.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>actionName</code></td><td><code>string</code></td><td><code>--</code></td><td>Named action such as Jump, Fire, Interact.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsActionPressed">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsActionPressed">IsActionPressed</a></h3>
+  <code class="member-sig">bool IsActionPressed(string actionName)</code>
+  <p>Jump/Fire/Interact pressed.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>actionName</code></td><td><code>string</code></td><td><code>--</code></td><td>Named action such as Jump, Fire, Interact.</td></tr>
+</table>
+</div>
+<div class="member" id="GameInput.IsActionReleased">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameInput.IsActionReleased">IsActionReleased</a></h3>
+  <code class="member-sig">bool IsActionReleased(string actionName)</code>
+  <p>Jump/Fire/Interact released.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>actionName</code></td><td><code>string</code></td><td><code>--</code></td><td>Named action such as Jump, Fire, Interact.</td></tr>
+</table>
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

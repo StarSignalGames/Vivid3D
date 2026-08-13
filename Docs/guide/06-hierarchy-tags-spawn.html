@@ -1,0 +1,115 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hierarchy, tags, spawn - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components" class="active">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a><span class='sep'>/</span><span>Hierarchy, tags, spawn</span></div></div>
+      <h1>6. Hierarchy, tags, spawn</h1>
+<p class="lead">Use hierarchy for ownership and relative placement, components for capabilities, tags for roles, and scene queries for relationships that cross actor boundaries.</p>
+
+<h2>Get is direct; Find is recursive</h2>
+<table class="api-table">
+  <tr><th>Need</th><th>Use</th><th>Cost and intent</th></tr>
+  <tr><td>Known direct child</td><td><code>GetChild&lt;T&gt;()</code></td><td>Checks the immediate actor structure.</td></tr>
+  <tr><td>Nested descendant</td><td><code>FindChild&lt;T&gt;()</code></td><td>Walks deeper hierarchy.</td></tr>
+  <tr><td>Component on this node</td><td><code>GetComponent&lt;T&gt;()</code></td><td>Checks direct components.</td></tr>
+  <tr><td>Component below this node</td><td><code>FindComponent&lt;T&gt;()</code></td><td>Searches descendants.</td></tr>
+</table>
+<pre><code><span class="kw">private</span> <span class="ty">GameNode</span>? _muzzle;
+<span class="kw">private</span> <span class="ty">StaticMeshComponent</span>? _mesh;
+
+<span class="kw">public override void</span> <span class="fn">OnInit</span>()
+{
+    _muzzle = <span class="fn">FindChild</span>&lt;<span class="ty">GameNode</span>&gt;();
+    _mesh = <span class="fn">GetComponent</span>&lt;<span class="ty">StaticMeshComponent</span>&gt;()
+        ?? <span class="fn">FindComponent</span>&lt;<span class="ty">StaticMeshComponent</span>&gt;();
+}</code></pre>
+<p>Cache stable results in OnInit. Prefer Get when the actor contract says "this node owns it directly"; use Find only when nesting is intentionally flexible.</p>
+
+<h2>Tags are roles, not object names</h2>
+<pre><code><span class="kw">public override void</span> <span class="fn">OnInit</span>()
+{
+    <span class="fn">AddTag</span>(<span class="st">"enemy"</span>);
+    <span class="fn">AddTag</span>(<span class="st">"damageable"</span>);
+}
+
+<span class="kw">var</span> doors = CurrentScene.<span class="fn">FindNodesWithTag</span>(<span class="st">"door"</span>);
+<span class="kw">foreach</span> (<span class="kw">var</span> door <span class="kw">in</span> doors)
+    <span class="kw">if</span> (door.<span class="fn">HasTag</span>(<span class="st">"locked"</span>)) <span class="fn">ShowLockMarker</span>(door);</code></pre>
+<p>Names identify a particular authored object. Tags group any number of objects by gameplay meaning. Type queries express implementation type; tags express role.</p>
+
+<h2>Spawn and find at scene scope</h2>
+<pre><code><span class="kw">var</span> projectile = CurrentScene.<span class="fn">Spawn</span>&lt;<span class="ty">Projectile</span>&gt;(
+    WorldPosition + Forward, <span class="st">"PlayerProjectile"</span>);
+projectile.<span class="fn">AlignToVector</span>(Forward, <span class="ty">TransformSpace</span>.World);
+
+<span class="kw">var</span> crate = CurrentScene.<span class="fn">SpawnModel</span>(
+    <span class="st">"models/props/crate.fbx"</span>, WorldPosition + Right * 2f, <span class="st">"SupplyCrate"</span>);
+
+<span class="kw">var</span> nearest = CurrentScene.<span class="fn">FindNearest</span>&lt;<span class="ty">Enemy</span>&gt;(WorldPosition, 25f);</code></pre>
+<p><code class="inline">Spawn&lt;T&gt;</code> creates a typed root and is best for behavior. <code class="inline">SpawnModel</code> creates imported visual content. Give spawned roots useful names for debugging, and initialize tags or dependencies in the spawned type's OnInit.</p>
+
+<h2>Parenting pattern: weapon on a hand</h2>
+<p>Model the character as a root with skeleton/bone descendants. Place the weapon under the hand bone so the weapon's local transform becomes its grip offset. Keep gameplay behavior on a weapon GameNode and visuals/components below it. Cache the hand with a recursive child search during setup, parent the weapon once, then tune local position and rotation instead of rewriting world transforms every frame.</p>
+<pre><code><span class="kw">var</span> hand = <span class="fn">FindChild</span>&lt;<span class="ty">HandSocket</span>&gt;();
+<span class="kw">var</span> weapon = CurrentScene.<span class="fn">Spawn</span>&lt;<span class="ty">Rifle</span>&gt;(name: <span class="st">"EquippedRifle"</span>);
+<span class="kw">if</span> (hand != <span class="kw">null</span>)
+{
+    hand.<span class="fn">AddChild</span>(weapon);
+    weapon.LocalPosition = <span class="kw">new</span> <span class="ty">Vector3</span>(0.03f, 0.01f, -0.08f);
+    weapon.EulerRotation = <span class="kw">new</span> <span class="ty">Vector3</span>(0f, 90f, 0f);
+}</code></pre>
+
+<h2>Destroy timing</h2>
+<p><code class="inline">Destroy</code> removes a node from active scene life. Treat the node and its subtree as unavailable after requesting destruction: stop issuing movement, queries, or effects through it. For delayed cleanup, schedule destruction instead of maintaining a timer in Update.</p>
+<pre><code><span class="fn">PlayDeathFX</span>();
+<span class="fn">InvokeAfter</span>(0.15f, () =&gt; CurrentScene.<span class="fn">Destroy</span>(<span class="kw">this</span>));</code></pre>
+<p>References: <a href="../api/ref/currentscene.html">CurrentScene</a> and <a href="../api/gamenode.html#sec-hierarchy">GameNode hierarchy</a>.</p>
+<p>Next: <a href="07-materials-and-fx.html">7. Materials and FX</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

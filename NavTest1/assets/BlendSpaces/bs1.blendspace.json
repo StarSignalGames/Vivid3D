@@ -1,0 +1,55 @@
+{
+  "Version": 1,
+  "MeshPath": "char/basec1.fbx",
+  "PreviewBlendX": -0.6821705,
+  "PreviewBlendY": -0.7704348,
+  "Animations": [
+    {
+      "Name": "basec1",
+      "SourcePath": "char/basec1.fbx"
+    },
+    {
+      "Name": "Fast Run2",
+      "SourcePath": "char/Fast Run2.fbx"
+    },
+    {
+      "Name": "WalkBack2",
+      "SourcePath": "char/WalkBack2.fbx"
+    },
+    {
+      "Name": "WalkLeft",
+      "SourcePath": "char/WalkLeft.fbx"
+    },
+    {
+      "Name": "WalkRight",
+      "SourcePath": "char/WalkRight.fbx"
+    }
+  ],
+  "Points": [
+    {
+      "AnimName": "basec1",
+      "X": 0,
+      "Y": 0
+    },
+    {
+      "AnimName": "Fast Run2",
+      "X": 0,
+      "Y": -0.84000003
+    },
+    {
+      "AnimName": "WalkBack2",
+      "X": 0,
+      "Y": 0.78782606
+    },
+    {
+      "AnimName": "WalkLeft",
+      "X": -0.8488372,
+      "Y": -0.0052173734
+    },
+    {
+      "AnimName": "WalkRight",
+      "X": 0.8527132,
+      "Y": 0.0017391443
+    }
+  ]
+}

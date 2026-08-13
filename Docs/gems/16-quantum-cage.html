@@ -1,0 +1,91 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quantum Cage - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter gems..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="gems overview">Gems overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>Simple</h3>
+  <a href="01-ghost-ledger.html" data-search="Ghost Ledger editor">Ghost Ledger</a>
+  <a href="02-soft-latch.html" data-search="Soft Latch editor">Soft Latch</a>
+  <a href="03-chrome-mirage.html" data-search="Chrome Mirage editor">Chrome Mirage</a>
+  <a href="04-whisper-axis.html" data-search="Whisper Axis script">Whisper Axis</a>
+  <a href="05-ember-tick.html" data-search="Ember Tick script">Ember Tick</a>
+  <a href="06-silk-ray.html" data-search="Silk Ray script">Silk Ray</a>
+  <a href="07-hitchhiker-nodes.html" data-search="Hitchhiker Nodes both">Hitchhiker Nodes</a>
+</nav>
+<nav class="nav-section">
+  <h3>Medium</h3>
+  <a href="08-gravity-gossip.html" data-search="Gravity Gossip script">Gravity Gossip</a>
+  <a href="09-pocket-watch.html" data-search="Pocket Watch script">Pocket Watch</a>
+  <a href="10-velvet-socket.html" data-search="Velvet Socket both">Velvet Socket</a>
+  <a href="11-arc-reactor.html" data-search="Arc Reactor editor">Arc Reactor</a>
+  <a href="12-strobe-brand.html" data-search="Strobe Brand both">Strobe Brand</a>
+  <a href="13-doppelganger-cam.html" data-search="Doppelganger Cam script">Doppelganger Cam</a>
+  <a href="14-paper-trail.html" data-search="Paper Trail script">Paper Trail</a>
+</nav>
+<nav class="nav-section">
+  <h3>Complex</h3>
+  <a href="15-stage-whisper.html" data-search="Stage Whisper both">Stage Whisper</a>
+  <a href="16-quantum-cage.html" data-search="Quantum Cage both" class="active">Quantum Cage</a>
+  <a href="17-phantom-cargo.html" data-search="Phantom Cargo both">Phantom Cargo</a>
+  <a href="18-latchbox.html" data-search="Latchbox script">Latchbox</a>
+  <a href="19-timefold.html" data-search="Timefold both">Timefold</a>
+  <a href="20-eclipse-pass.html" data-search="Eclipse Pass editor">Eclipse Pass</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../guide/index.html" data-search="guide">Guide</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor">Editor</a>
+  <a href="../api/index.html" data-search="csharp api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Gems</a><span class='sep'>/</span><span>Quantum Cage</span></div></div>
+      <h1>Quantum Cage</h1>
+<p class="gem-meta"><span class="gem-badge gem-badge-both">Editor + Script</span> <span class="gem-tier gem-tier-complex">complex</span></p>
+<p class="lead">Boundary-tagged walls plus a soft clamp against FindNodesWithTag results.</p>
+<h2>Editor</h2>
+<ol>
+  <li>Tag enclosing wall cubes <code class="inline">boundary</code>.</li>
+  <li>Keep them static physics so the cage is solid.</li>
+</ol>
+<h2>Script</h2>
+<pre><code><span class="kw">var</span> walls = CurrentScene.<span class="fn">FindNodesWithTag</span>(<span class="st">"boundary"</span>);
+<span class="kw">float</span> radius = 9f;
+<span class="kw">var</span> p = WorldPosition;
+<span class="kw">var</span> flat = <span class="kw">new</span> <span class="ty">Vector3</span>(p.X, 0f, p.Z);
+<span class="kw">if</span> (flat.LengthSquared &gt; radius * radius)
+{
+    flat = flat.Normalized() * radius;
+    <span class="fn">SetWorldPosition</span>(<span class="kw">new</span> <span class="ty">Vector3</span>(flat.X, p.Y, flat.Z));
+}</code></pre>
+<p>Physics walls do the hard job. Soft clamp is a second quantum fence when impulse overshoot leaks.</p>
+<div class="callout"><strong>Why it shines:</strong> Designers resize the cage by moving tagged walls; code can still soft-clamp for extreme speeds.</div>
+<p>Next gem: <a href="17-phantom-cargo.html">Phantom Cargo</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>First scene - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube" class="active">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a><span class='sep'>/</span><span>First scene</span></div></div>
+      <h1>2. First scene</h1>
+<p class="lead">Build a small, readable test scene before importing a full level. A selected Cube gives every major panel something concrete to display.</p>
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/overview.png" alt="3D Scene Editor with Cube selected" /><figcaption>Cube is selected: its hierarchy entry, viewport outline, and editable fields refer to the same node.</figcaption></figure>
+
+<h2>Create a useful test scene</h2>
+<ol>
+  <li>Open <strong>3D Scene Editor</strong> and use <strong>Create</strong> to add a Cube primitive.</li>
+  <li>Add a plane or second wide Cube as a floor. Put its top near world Y = 0.</li>
+  <li>Use <strong>Create</strong> to add a directional or point light, then rotate or position it until the Cube reads clearly.</li>
+  <li>Add a camera if the scene does not already have one. Frame both Cube and floor.</li>
+  <li>Select Cube in the Scene Graph and use translate, rotate, and scale tools. Numeric properties are best for exact values; gizmos are best for composition.</li>
+  <li>Choose <strong>File - Save Scene</strong> and save a descriptive <code class="inline">.scene</code> below the project root.</li>
+</ol>
+
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/panel-scene-graph.png" alt="Scene Graph with Cube selected" /><figcaption>Scene Graph: selection and parent-child structure. Rename generic primitives as soon as their role is known.</figcaption></figure>
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/panel-properties.png" alt="Properties panel showing Cube fields" /><figcaption>Properties for the selected Cube, including the fields used to place, classify, collide, and render it.</figcaption></figure>
+
+<h2>Read the Properties sections</h2>
+<table class="api-table">
+  <tr><th>Section</th><th>What belongs there</th><th>First-scene check</th></tr>
+  <tr><td>Transform</td><td>Local position, rotation, and scale relative to the parent.</td><td>Cube sits above the floor and has sensible scale.</td></tr>
+  <tr><td>General</td><td>Name, visibility, tags, and script-facing identity.</td><td>Rename Cube for its role and add tags only when gameplay needs them.</td></tr>
+  <tr><td>Physics</td><td>Static/dynamic behavior, collision shape or layer, and body settings.</td><td>Floor is static; movable props use an appropriate body type.</td></tr>
+  <tr><td>Rendering</td><td>Mesh, material, shadows, and render options.</td><td>The mesh and material are visible from the game camera.</td></tr>
+</table>
+
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/toolbar-transform.png" alt="Translate rotate and scale toolbar" /><figcaption>Transform toolbar: choose a gizmo deliberately and verify whether your edit is local or world oriented.</figcaption></figure>
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/panel-scene-view.png" alt="Scene View with selected Cube" /><figcaption>Scene View: navigate, frame the selected Cube, and validate lighting and scale from several angles.</figcaption></figure>
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/panel-content.png" alt="Content Browser panel" /><figcaption>Content Browser: drag project assets into the scene or onto compatible properties.</figcaption></figure>
+
+<div class="callout"><strong>Save before Play.</strong> Play mode can move runtime objects; Stop returns to the editor state. A saved <code class="inline">.scene</code> is your durable source.</div>
+<p>Next: <a href="03-gameplay-scripts.html">3. Gameplay scripts</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

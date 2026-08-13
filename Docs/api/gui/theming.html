@@ -1,0 +1,98 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Theming and drawing - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>GUI</h3>
+  <a href="index.html" data-search="gui ui overview">GUI overview</a>
+  <a href="core.html" data-search="uicontrol gameui">UIControl and GameUI</a>
+  <a href="widgets.html" data-search="button label input slider">Widgets</a>
+  <a href="layout.html" data-search="vbox hbox splitter dock">Layout and docking</a>
+  <a href="theming.html" data-search="theme font icon draw2d" class="active">Theming and drawing</a>
+  <a href="game.html" data-search="hud menu game ui">In-game UI</a>
+  <a href="editor.html" data-search="ieditorwindow tool window">Editor windows</a>
+</nav>
+<nav class="nav-section">
+  <h3>Gameplay API</h3>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../ref/index.html" data-search="member reference">Member reference</a>
+  <a href="../gamenode.html" data-search="gamenode ref">GameNode ref</a>
+  <a href="../ref/graphnode.html" data-search="graphnode ref">GraphNode ref</a>
+  <a href="../ref/ieditorwindow.html" data-search="ieditorwindow">IEditorWindow ref</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/gui-designer.html" data-search="gui designer">GUI Designer</a>
+  <a href="../../editor/index.html" data-search="editor tools">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">GUI</a><span class="sep">/</span><span>Theming</span></div>
+      </div>
+      <h1>Theming and drawing</h1>
+<p class="lead">Colors and metrics come from <code class="inline">UITheme</code>. Drawing uses <code class="inline">Draw2D</code> and <code class="inline">Font</code>.</p>
+
+<h2>Themes</h2>
+<p>Assign globally:</p>
+<pre><code><span class="ty">GameUI</span>.CurrentTheme = <span class="kw">new</span> <span class="ty">ThemeDark</span>();</code></pre>
+<p>Built-in themes: <code class="inline">ThemeDark</code>, <code class="inline">ThemeArcade</code>, <code class="inline">ThemeSky</code>, <code class="inline">ThemeLight</code>, <code class="inline">ThemeBeauty</code>, <code class="inline">ThemeStation</code>, <code class="inline">ThemeOne</code> (<code class="inline">ThemeKind</code>).</p>
+<p><code class="inline">UITheme</code> defines palettes for buttons, windows, tabs, splitters, toolbars, menus, inputs, toggles, sliders, scrollbars, content browser, hub, and property editor.</p>
+
+<h2>Fonts</h2>
+<span class="sig">GameUI.CurrentFont
+GameUI.NarrationFont
+UITheme.Font</span>
+<p><code class="inline">Font</code> loads from TTF path or bytes. <code class="inline">DrawString</code> / <code class="inline">MeasureString</code> on <code class="inline">Draw2D</code>.</p>
+
+<h2>Icons</h2>
+<table class="api-table">
+  <tr><th>Source</th><th>Description</th></tr>
+  <tr><td><code>ProceduralIcons</code></td><td>Generated <code>Tex2D</code> icons (New, Save, Play, Folder, ...).</td></tr>
+  <tr><td><code>WindowIcons</code></td><td>Window chrome icons.</td></tr>
+  <tr><td>Textures</td><td><code>ResourceManager.LoadTexture</code> / <code>IImage.TexturePath</code>.</td></tr>
+</table>
+
+<h2>Draw2D</h2>
+<p>Used in <code class="inline">UIControl.OnRender</code>: <code class="inline">Begin</code>/<code class="inline">End</code>, transforms, scissors, rects, gradients, rounded rects, lines, circles, blur/glass helpers.</p>
+
+<pre><code><span class="kw">public override void</span> <span class="fn">OnRender</span>(<span class="ty">Draw2D</span> renderer, <span class="ty">Font</span>? font)
+{
+    renderer.<span class="fn">DrawRect</span>(<span class="ty">Vector2</span>.Zero, Size, BackgroundColor);
+    <span class="kw">base</span>.<span class="fn">OnRender</span>(renderer, font);
+}</code></pre>
+
+<h2>Cursors</h2>
+<p><code class="inline">UICursorKind</code>: Arrow, IBeam, Hand, resize cursors. Applied from the hovered or mouse-locked control.</p>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

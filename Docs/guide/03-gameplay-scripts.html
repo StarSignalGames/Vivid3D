@@ -1,0 +1,108 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gameplay scripts - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes" class="active">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a><span class='sep'>/</span><span>Gameplay scripts</span></div></div>
+      <h1>3. Gameplay scripts</h1>
+<p class="lead">A GameNode script turns an editor node into an actor. Initialize references once, update frame-dependent behavior with dt, and expose only the values designers should tune.</p>
+<figure class="doc-figure"><img src="../assets/editor/s3d-editor/panel-properties.png" alt="Cube Properties panel where a gameplay script is assigned" /><figcaption>Select Cube, assign the compiled GameNode class in Properties, then tune its exposed fields without changing code.</figcaption></figure>
+
+<h2>OnInit versus Update</h2>
+<ul>
+  <li><code class="inline">OnInit()</code> runs when play begins. Cache children/components, add runtime tags, and establish initial state here.</li>
+  <li><code class="inline">Update(float dt)</code> runs every frame. Read input and move using rates multiplied by <code class="inline">dt</code>.</li>
+  <li>Do not repeat hierarchy searches or resource loads every frame when the result can be cached in OnInit.</li>
+</ul>
+<pre><code><span class="kw">using</span> OpenTK.Mathematics;
+<span class="kw">using</span> Virtual3D.World;
+
+<span class="kw">public class</span> <span class="ty">Mover</span> : <span class="ty">GameNode</span>
+{
+    [<span class="ty">ShowInEditor</span>, <span class="ty">Range</span>(0.5f, 20f)]
+    <span class="kw">public float</span> Speed { <span class="kw">get</span>; <span class="kw">set</span>; } = 5f;
+
+    <span class="kw">public override void</span> <span class="fn">OnInit</span>()
+    {
+        <span class="fn">AddTag</span>(<span class="st">"player"</span>);
+    }
+
+    <span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
+    {
+        <span class="kw">var</span> move = CurrentInput.Move;
+        <span class="kw">var</span> direction = <span class="kw">new</span> <span class="ty">Vector3</span>(move.X, 0f, -move.Y);
+        <span class="fn">MoveAlong</span>(direction, Speed * dt, <span class="ty">TransformSpace</span>.World);
+
+        <span class="kw">if</span> (CurrentInput.<span class="fn">IsActionPressed</span>(<span class="st">"Jump"</span>) &amp;&amp; <span class="fn">IsGrounded</span>())
+            <span class="fn">AddImpulse</span>(<span class="ty">Vector3</span>.UnitY * 6f, <span class="ty">TransformSpace</span>.World);
+    }
+}</code></pre>
+
+<h2>ShowInEditor and related attributes</h2>
+<p><code class="inline">ShowInEditor</code> makes a public property visible to the inspector. <code class="inline">Range</code> communicates safe numeric bounds. <code class="inline">UserProperty</code> marks editable project data, while <code class="inline">HideInEditor</code> keeps an otherwise discoverable member out of the panel. Prefer properties with useful defaults and units in their names.</p>
+<pre><code>[<span class="ty">ShowInEditor</span>, <span class="ty">Range</span>(0f, 100f)]
+<span class="kw">public float</span> MaxHealth { <span class="kw">get</span>; <span class="kw">set</span>; } = 100f;
+
+[<span class="ty">ShowInEditor</span>]
+<span class="kw">public string</span> InteractAction { <span class="kw">get</span>; <span class="kw">set</span>; } = <span class="st">"Interact"</span>;
+
+[<span class="ty">HideInEditor</span>]
+<span class="kw">public float</span> RuntimeHealth { <span class="kw">get</span>; <span class="kw">private set</span>; }</code></pre>
+
+<h2>Attach, compile, test</h2>
+<ol>
+  <li>Create the <code class="inline">.cs</code> file under the project and save it.</li>
+  <li>Wait for the project assembly to recompile. Fix Console errors before looking for the class in Properties.</li>
+  <li>Select the target node, assign the compiled class, and set exposed values.</li>
+  <li>Save the scene, press Play, and test actions through <a href="../api/ref/currentinput.html"><code class="inline">CurrentInput</code></a>.</li>
+  <li>After a code change, save and let recompilation finish before pressing Play again. A stale assembly can make a correct edit appear ineffective.</li>
+</ol>
+<div class="callout"><strong>Keep actions semantic.</strong> Ask for <code class="inline">"Jump"</code>, <code class="inline">"Fire"</code>, or <code class="inline">"Interact"</code>, not a particular key. Input bindings can then change without rewriting actors.</div>
+<p>Next: <a href="04-transforms-and-motion.html">4. Transforms and motion</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

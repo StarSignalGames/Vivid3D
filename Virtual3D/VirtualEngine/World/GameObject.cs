@@ -1,0 +1,325 @@
+using OpenTK.Mathematics;
+using System.ComponentModel;
+using Virtual3D.UI;
+using System.Reflection;
+using System.Collections.Generic;
+using System.Linq;
+using Virtual3D.Core;
+using OpenTK.Windowing.Common;
+
+namespace Virtual3D.World
+{
+    public abstract class GameObject : IDynamicProperties
+    {
+        [ShowInEditor]
+        [Category("General")]
+        public string Name { get; set; } = "Object";
+        public string Category { get; set; } = "General";
+
+        /// <summary>
+        /// Persistent identity for scene references (interaction slots, etc.).
+        /// Survives rename and names that contain '.' (path delimiters).
+        /// </summary>
+        [Browsable(false)]
+        public string StableId { get; set; } = CreateStableId();
+
+        /// <summary>Allocate a new stable id (e.g. after duplicating a node).</summary>
+        public static string CreateStableId() => Guid.NewGuid().ToString("N");
+
+        /// <summary>Ensure <see cref="StableId"/> is non-empty (legacy loads / clones).</summary>
+        public void EnsureStableId()
+        {
+            if (string.IsNullOrWhiteSpace(StableId))
+                StableId = CreateStableId();
+        }
+        [ShowInEditor]
+        [Category("General")]
+        [Description("Whether this object is currently active and processing updates/rendering.")]
+        public bool IsActive { get; set; } = true;
+        
+        public object? Tag { get; set; }
+        public Vector2 Position { get; set; }
+        
+        [Category("Transform")]
+        [Description("Local rotation in degrees.")]
+        [Range(0.0f, 360.0f)]
+        public float Rotation { get; set; } = 0.0f; // Local rotation in degrees
+        
+        [Category("Transform")]
+        [Description("Local direction offset in degrees.")]
+        [Range(0.0f, 360.0f)]
+        public float Direction { get; set; } = 0.0f; // Local direction in degrees
+        public float Scale { get; set; } = 1.0f; // Local scale
+        
+        [Browsable(false)]
+        private Dictionary<string, object?> _savedState = new Dictionary<string, object?>();
+        
+        [Browsable(false)]
+        public float Z { get; set; } // Representing layer depth or height
+        
+        [Browsable(false)]
+        private GameObject? _parent;
+        public GameObject? Parent 
+        { 
+            get => _parent; 
+            set 
+            {
+                if (_parent == value) return;
+                
+                // Defensive check to prevent cycles
+                if (value != null)
+                {
+                    GameObject? ancestor = value;
+                    while (ancestor != null)
+                    {
+                        if (ancestor == this)
+                        {
+                            throw new System.InvalidOperationException($"[GameObject] CRITICAL: Attempted to create a hierarchy cycle! Cannot set '{value.Name}' as a parent of '{Name}' because '{Name}' is already an ancestor of '{value.Name}'.");
+                        }
+                        ancestor = ancestor.Parent;
+                    }
+                }
+                
+                _parent = value;
+            }
+        }
+        public System.Collections.Generic.List<GameObject> Children { get; } = new System.Collections.Generic.List<GameObject>();
+
+        [Browsable(false)]
+        public nkast.Aether.Physics2D.Dynamics.Body? PhysicsBody { get; set; }
+        
+        [Browsable(false)]
+        public bool IsExpanded { get; set; } = true;
+
+        public virtual void AddChild(GameObject child, bool preserveWorldTransform = true)
+        {
+            if (preserveWorldTransform)
+            {
+                Vector2 worldPos = child.WorldPosition;
+                float worldRot = child.WorldRotation;
+                float worldScale = child.WorldScale;
+
+                if (child.Parent != null)
+                {
+                    child.Parent.Children.Remove(child);
+                }
+
+                child.Parent = this;
+                Children.Add(child);
+
+                // Preserve world transform
+                child.WorldPosition = worldPos;
+                child.WorldRotation = worldRot;
+                child.WorldScale = worldScale;
+            }
+            else
+            {
+                if (child.Parent != null)
+                {
+                    child.Parent.Children.Remove(child);
+                }
+
+                child.Parent = this;
+                Children.Add(child);
+            }
+        }
+
+        public virtual void RemoveChild(GameObject child)
+        {
+            if (child.Parent == this)
+            {
+                Vector2 worldPos = child.WorldPosition;
+                float worldRot = child.WorldRotation;
+                float worldScale = child.WorldScale;
+
+                child.Parent = null;
+                Children.Remove(child);
+
+                child.WorldPosition = worldPos;
+                child.WorldRotation = worldRot;
+                child.WorldScale = worldScale;
+            }
+        }
+        public virtual void ClearChildren()
+        {
+            foreach (var child in Children.ToList())
+            {
+                RemoveChild(child);
+            }
+        }
+
+        public virtual void OnUpdate(FrameEventArgs args) { }
+        public virtual void Update(float dt)
+        {
+            // Update children
+            for (int i = Children.Count - 1; i >= 0; i--)
+            {
+                if (i < Children.Count)
+                {
+                    Children[i].Update(dt);
+                }
+            }
+        }
+
+        public virtual void OnStop() { }
+        public virtual void OnDestroy() { }
+
+        private bool IsMathType(Type type)
+        {
+            if (type.IsPrimitive || type.IsEnum) return true;
+            if (type == typeof(string)) return true; // Keep strings as they are used for PFX paths etc.
+            if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)) return true;
+            if (type == typeof(Quaternion) || type == typeof(Matrix4)) return true;
+            
+            // Nullables of math types
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Nullable<>))
+            {
+                return IsMathType(Nullable.GetUnderlyingType(type)!);
+            }
+            
+            return false;
+        }
+
+        public virtual void SaveState()
+        {
+            _savedState.Clear();
+            var props = this.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0 && p.GetCustomAttribute<BrowsableAttribute>()?.Browsable != false);
+            
+            foreach (var prop in props)
+            {
+                if (!IsMathType(prop.PropertyType)) continue;
+                // Runtime play flag — must not be snapshotted or Stop() can restore a stale value.
+                if (prop.Name == "IsPlaying") continue;
+
+                try
+                {
+                    _savedState[prop.Name] = prop.GetValue(this);
+                }
+                catch { }
+            }
+
+            foreach (var child in Children)
+            {
+                child.SaveState();
+            }
+        }
+
+        public virtual void RestoreState()
+        {
+            var props = this.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0);
+
+            foreach (var prop in props)
+            {
+                if (!IsMathType(prop.PropertyType)) continue;
+                if (prop.Name == "IsPlaying") continue;
+                
+                if (_savedState.TryGetValue(prop.Name, out object? val))
+                {
+                    try
+                    {
+                        prop.SetValue(this, val);
+                    }
+                    catch { }
+                }
+            }
+
+            foreach (var child in Children)
+            {
+                child.RestoreState();
+            }
+        }
+
+        public virtual bool IsPropertyVisible(string propertyName)
+        {
+            return true;
+        }
+
+        /// <summary>
+        /// Saves the object's configuration to a persistent store (e.g., .info file).
+        /// </summary>
+        public virtual void SaveConfig() { }
+
+        [Browsable(false)]
+        public float WorldRotation 
+        { 
+            get => (Parent?.WorldRotation ?? 0) + Rotation;
+            set 
+            {
+                Rotation = value - (Parent?.WorldRotation ?? 0);
+                if (PhysicsBody != null)
+                {
+                    PhysicsBody.Rotation = MathHelper.DegreesToRadians(value);
+                }
+            }
+        }
+
+        [Browsable(false)]
+        public float WorldDirection => WorldRotation + Direction;
+
+        [Browsable(false)]
+        public float WorldScale 
+        { 
+            get => (Parent?.WorldScale ?? 1.0f) * Scale;
+            set => Scale = value / (Parent?.WorldScale ?? 1.0f);
+        }
+
+        [Browsable(false)]
+        public virtual Vector2 WorldPosition
+        {
+            get
+            {
+                if (Parent == null) return Position;
+                // Recursive world position: Parent.WorldPos + Rotate(LocalPos * Parent.WorldScale, Parent.WorldRot)
+                float rad = MathHelper.DegreesToRadians(Parent.WorldRotation);
+                return Parent.WorldPosition + Virtual3D.Core.GameMaths.RotateVec2(Position * Parent.WorldScale, rad);
+            }
+            set
+            {
+                if (Parent == null)
+                {
+                    Position = value;
+                }
+                else
+                {
+                    // Convert world to local: Rotate( (WorldPos - Parent.WorldPos), -Parent.WorldRot) / Parent.WorldScale
+                    Vector2 delta = value - Parent.WorldPosition;
+                    float invRad = MathHelper.DegreesToRadians(-Parent.WorldRotation);
+                    Position = Virtual3D.Core.GameMaths.RotateVec2(delta, invRad) / Parent.WorldScale;
+                }
+
+                if (PhysicsBody != null)
+                {
+                    PhysicsBody.Position = value.ToAether();
+                }
+            }
+        }
+
+        [Browsable(false)]
+        public bool IsEditorTransient { get; set; } = false;
+
+        public virtual void RenderEditor(Virtual3D.Draw.Draw2D renderer, Virtual3D.World.GameCamera camera, Vector2 viewCenter, float iconSize, bool isSelected)
+        {
+            if (IsEditorTransient) return;
+            // Default implementation does nothing. Objects like GameLight can override to draw icons.
+        }
+
+        public static string GetUniqueName(string baseName, IEnumerable<string> existingNames)
+        {
+            var namesSet = new HashSet<string>(existingNames, StringComparer.OrdinalIgnoreCase);
+            if (!namesSet.Contains(baseName)) return baseName;
+
+            int index = 1;
+            while (true)
+            {
+                string newName = $"{baseName}_{index}";
+                if (!namesSet.Contains(newName)) 
+                {
+                    return newName;
+                }
+                index++;
+            }
+        }
+    }
+}

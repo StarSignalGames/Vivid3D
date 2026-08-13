@@ -1,0 +1,149 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Quarter-res crepuscular shafts: world-space march with CSM × cloud cookie.
+// Replaces epipolar sampling (which produced hard wedge artifacts).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D oShaft;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+
+layout(set = 1, binding = 0) uniform samplerCube uShadowMaps[16];
+layout(set = 1, binding = 1) uniform sampler2D uShadowMaps2D[16];
+layout(set = 1, binding = 8) uniform sampler2D uCloudShadow;
+layout(std140, set = 1, binding = 9) uniform CloudShadowParams {
+    vec3 uCloudShadowCenter;
+    float uCloudShadowStrength;
+    vec3 uCloudShadowHalfExtents;
+    float uCloudShadowDeferredStrength;
+    vec3 uCloudShadowSunDir;
+    float uCloudShadowPad1;
+} cloudShadow;
+
+struct DirectionalCsmEntry {
+    mat4 cascadeViewProj0;
+    mat4 cascadeViewProj1;
+    mat4 cascadeViewProj2;
+    mat4 cascadeViewProj3;
+    vec4 splits;
+    vec4 info;
+};
+layout(std430, set = 1, binding = 7) readonly buffer DirectionalCsmBuffer {
+    DirectionalCsmEntry directionalCsm[];
+};
+
+#include "cloud_shadow_cookie.glsl"
+
+layout(push_constant) uniform Constants {
+    mat4 uInvView;
+    mat4 uInvProj;
+    vec4 uCamNear;      // xyz cam, w near
+    vec4 uSunVolFar;    // xyz toward sun, w marchFar
+    vec4 uSunColorInt;  // rgb, intensity
+    vec4 uParams;       // sigmaS, sigmaT, phaseG, fullFar
+    ivec4 uCounts;      // shadowMapIdx, 0, 0, 0
+} push;
+
+float henyeyGreenstein(float cosTheta, float g)
+{
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - g2) / (denom * sqrt(denom));
+}
+
+vec3 worldDirFromUv(vec2 uv)
+{
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec4 view = push.uInvProj * vec4(ndc, 0.0, 1.0);
+    view /= max(view.w, 1e-6);
+    return normalize((push.uInvView * vec4(normalize(view.xyz), 0.0)).xyz);
+}
+
+float sampleCsmVisibility(vec3 worldPos)
+{
+    int idx = push.uCounts.x;
+    if (idx < 0 || idx >= 16)
+        return 1.0;
+    DirectionalCsmEntry entry = directionalCsm[idx];
+    if (entry.info.w < 0.5)
+        return 1.0;
+
+    float viewDepth = length(worldPos - push.uCamNear.xyz);
+    int cascade = 0;
+    if (viewDepth > entry.splits.x) cascade = 1;
+    if (viewDepth > entry.splits.y) cascade = 2;
+    if (viewDepth > entry.splits.z) cascade = 3;
+    int cascadeCount = clamp(int(entry.info.z + 0.5), 1, 4);
+    cascade = clamp(cascade, 0, cascadeCount - 1);
+
+    mat4 vp = cascade == 0 ? entry.cascadeViewProj0
+           : cascade == 1 ? entry.cascadeViewProj1
+           : cascade == 2 ? entry.cascadeViewProj2
+           : entry.cascadeViewProj3;
+
+    vec4 clip = vp * vec4(worldPos, 1.0);
+    vec3 ndc = clip.xyz / max(clip.w, 1e-6);
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+        return 1.0;
+
+    float tile = 0.5;
+    vec2 tileMin = vec2(float(cascade % 2), float(cascade / 2)) * tile;
+    vec2 atlasUv = tileMin + clamp(uv, vec2(0.001), vec2(0.999)) * tile;
+    float closest = texture(uShadowMaps2D[idx], atlasUv).r;
+    float recv = clamp(ndc.z, 0.0, 1.0);
+    return (recv - 0.0015 > closest) ? 0.0 : 1.0;
+}
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(oShaft);
+    if (coord.x >= size.x || coord.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(size);
+
+    float nearP = push.uCamNear.w;
+    float marchFar = push.uSunVolFar.w;
+    float rawZ = max(textureLod(uDepth, uv, 0.0).r, nearP);
+    float sceneZ = min(rawZ, marchFar);
+    if (sceneZ <= nearP + 0.05) {
+        imageStore(oShaft, coord, vec4(0.0, 0.0, 0.0, rawZ));
+        return;
+    }
+
+    vec3 cam = push.uCamNear.xyz;
+    vec3 rayDir = worldDirFromUv(uv);
+    vec3 sunToward = normalize(push.uSunVolFar.xyz);
+    vec3 lightTravel = normalize(-sunToward);
+    float phase = henyeyGreenstein(clamp(dot(lightTravel, -rayDir), -1.0, 1.0), push.uParams.z);
+    phase = clamp(phase, 0.15, 3.0);
+
+    float sigmaS = push.uParams.x;
+    float sigmaT = push.uParams.y;
+    const int steps = 28;
+    float ds = (sceneZ - nearP) / float(steps);
+    vec3 accum = vec3(0.0);
+    float Tr = 1.0;
+    vec3 sunColor = push.uSunColorInt.rgb;
+    float intensity = push.uSunColorInt.a;
+
+    for (int i = 0; i < steps; i++) {
+        float z = nearP + (float(i) + 0.5) * ds;
+        vec3 p = cam + rayDir * z;
+        float V = SampleCloudShadowCookie(p) * sampleCsmVisibility(p);
+        // Emphasize contrast: lit air contributes, fully shadowed adds nothing
+        accum += sunColor * (sigmaS * phase * V) * Tr * ds;
+        Tr *= exp(-sigmaT * ds);
+        if (Tr < 0.06) break;
+    }
+
+    accum *= intensity;
+    float luma = dot(accum, vec3(0.2126, 0.7152, 0.0722));
+    if (luma > 1.25)
+        accum *= 1.25 / luma;
+
+    imageStore(oShaft, coord, vec4(accum, rawZ));
+}

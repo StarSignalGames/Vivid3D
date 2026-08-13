@@ -1,0 +1,434 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GameObject - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject" class="active">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>GameObject</span></div>
+      </div>
+      <h1>GameObject</h1>
+<p class="lead">Abstract base for scene and UI objects with 2D transforms, hierarchy, and lifecycle hooks. Namespace: <code class="inline">Virtual3D.World</code>.</p>
+<div class="inherits"><strong>Inherits:</strong> <a href="idynamicproperties.html"><code>IDynamicProperties</code></a></div>
+
+<p><strong>31</strong> members.</p>
+<div class="toc-api">  <a href="#sec-identity-and-tags">Identity and tags</a>
+  <a href="#sec-lifecycle">Lifecycle</a>
+  <a href="#sec-hierarchy-and-lookup">Hierarchy and lookup</a>
+  <a href="#sec-transforms">Transforms</a>
+  <a href="#sec-physics">Physics</a>
+  <a href="#sec-gameobject-other-">GameObject (other)</a></div>
+<h2 id="sec-identity-and-tags">Identity and tags</h2>
+<ul class="toc">
+  <li><a href="#GameObject.Name"><code>Name</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Category"><code>Category</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.IsActive"><code>IsActive</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Tag"><code>Tag</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="GameObject.Name">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Name">Name</a></h3>
+  <code class="member-sig">string Name { get; set; }</code>
+  <p>Object name (default Object).</p>
+
+</div>
+<div class="member" id="GameObject.Category">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Category">Category</a></h3>
+  <code class="member-sig">string Category { get; set; }</code>
+  <p>Category string (default General).</p>
+
+</div>
+<div class="member" id="GameObject.IsActive">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.IsActive">IsActive</a></h3>
+  <code class="member-sig">bool IsActive { get; set; }</code>
+  <p>Whether object is active and processing updates/rendering.</p>
+
+</div>
+<div class="member" id="GameObject.Tag">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Tag">Tag</a></h3>
+  <code class="member-sig">object? Tag { get; set; }</code>
+  <p>Arbitrary tag.</p>
+
+</div>
+<h2 id="sec-lifecycle">Lifecycle</h2>
+<ul class="toc">
+  <li><a href="#GameObject.OnUpdate"><code>OnUpdate</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.Update"><code>Update</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.OnStop"><code>OnStop</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.OnDestroy"><code>OnDestroy</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.SaveState"><code>SaveState</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.RestoreState"><code>RestoreState</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.SaveConfig"><code>SaveConfig</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="GameObject.OnUpdate">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.OnUpdate">OnUpdate</a></h3>
+  <code class="member-sig">void OnUpdate(FrameEventArgs args)</code>
+  <p>Empty update hook.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>args</code></td><td><code>FrameEventArgs</code></td><td><code>--</code></td><td>Frame event arguments from the host loop.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.Update">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.Update">Update</a></h3>
+  <code class="member-sig">void Update(float dt)</code>
+  <p>Updates children (reverse index loop).</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.OnStop">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.OnStop">OnStop</a></h3>
+  <code class="member-sig">void OnStop()</code>
+  <p>Empty stop hook.</p>
+
+</div>
+<div class="member" id="GameObject.OnDestroy">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.OnDestroy">OnDestroy</a></h3>
+  <code class="member-sig">void OnDestroy()</code>
+  <p>Empty destroy hook.</p>
+
+</div>
+<div class="member" id="GameObject.SaveState">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.SaveState">SaveState</a></h3>
+  <code class="member-sig">void SaveState()</code>
+  <p>Saves browsable writable props; recurses children.</p>
+
+</div>
+<div class="member" id="GameObject.RestoreState">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.RestoreState">RestoreState</a></h3>
+  <code class="member-sig">void RestoreState()</code>
+  <p>Restores saved props; recurses children.</p>
+
+</div>
+<div class="member" id="GameObject.SaveConfig">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.SaveConfig">SaveConfig</a></h3>
+  <code class="member-sig">void SaveConfig()</code>
+  <p>Saves config to persistent store; empty default.</p>
+
+</div>
+<h2 id="sec-hierarchy-and-lookup">Hierarchy and lookup</h2>
+<ul class="toc">
+  <li><a href="#GameObject.Parent"><code>Parent</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Children"><code>Children</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.AddChild"><code>AddChild</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.RemoveChild"><code>RemoveChild</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.ClearChildren"><code>ClearChildren</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="GameObject.Parent">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Parent">Parent</a></h3>
+  <code class="member-sig">GameObject? Parent { get; set; }</code>
+  <p>Parent; setter rejects hierarchy cycles.</p>
+
+</div>
+<div class="member" id="GameObject.Children">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Children">Children</a></h3>
+  <code class="member-sig">List&lt;GameObject&gt; Children { get; }</code>
+  <p>Child list (mutable).</p>
+
+</div>
+<div class="member" id="GameObject.AddChild">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.AddChild">AddChild</a></h3>
+  <code class="member-sig">void AddChild(GameObject child, bool preserveWorldTransform = true)</code>
+  <p>Reparents child; optionally preserves 2D world transform.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>GameObject</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+  <tr><td><code>preserveWorldTransform</code></td><td><code>bool</code></td><td><code>true</code></td><td>When true, keep world transform after reparent.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.RemoveChild">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.RemoveChild">RemoveChild</a></h3>
+  <code class="member-sig">void RemoveChild(GameObject child)</code>
+  <p>Unparents; keeps child world transform.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>GameObject</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.ClearChildren">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.ClearChildren">ClearChildren</a></h3>
+  <code class="member-sig">void ClearChildren()</code>
+  <p>Removes all children via RemoveChild.</p>
+
+</div>
+<h2 id="sec-transforms">Transforms</h2>
+<ul class="toc">
+  <li><a href="#GameObject.Position"><code>Position</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Rotation"><code>Rotation</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Direction"><code>Direction</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Scale"><code>Scale</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.Z"><code>Z</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.WorldRotation"><code>WorldRotation</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.WorldDirection"><code>WorldDirection</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.WorldScale"><code>WorldScale</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.WorldPosition"><code>WorldPosition</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="GameObject.Position">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Position">Position</a></h3>
+  <code class="member-sig">Vector2 Position { get; set; }</code>
+  <p>Local 2D position.</p>
+
+</div>
+<div class="member" id="GameObject.Rotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Rotation">Rotation</a></h3>
+  <code class="member-sig">float Rotation { get; set; }</code>
+  <p>Local rotation in degrees.</p>
+
+</div>
+<div class="member" id="GameObject.Direction">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Direction">Direction</a></h3>
+  <code class="member-sig">float Direction { get; set; }</code>
+  <p>Local direction offset in degrees.</p>
+
+</div>
+<div class="member" id="GameObject.Scale">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Scale">Scale</a></h3>
+  <code class="member-sig">float Scale { get; set; }</code>
+  <p>Local scale.</p>
+
+</div>
+<div class="member" id="GameObject.Z">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.Z">Z</a></h3>
+  <code class="member-sig">float Z { get; set; }</code>
+  <p>Layer depth or height.</p>
+
+</div>
+<div class="member" id="GameObject.WorldRotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.WorldRotation">WorldRotation</a></h3>
+  <code class="member-sig">float WorldRotation { get; set; }</code>
+  <p>Parent world rot + local; syncs PhysicsBody on set.</p>
+
+</div>
+<div class="member" id="GameObject.WorldDirection">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.WorldDirection">WorldDirection</a></h3>
+  <code class="member-sig">float WorldDirection { get; }</code>
+  <p>WorldRotation + Direction.</p>
+
+</div>
+<div class="member" id="GameObject.WorldScale">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.WorldScale">WorldScale</a></h3>
+  <code class="member-sig">float WorldScale { get; set; }</code>
+  <p>Parent scale times local; setter writes local from world.</p>
+
+</div>
+<div class="member" id="GameObject.WorldPosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.WorldPosition">WorldPosition</a></h3>
+  <code class="member-sig">Vector2 WorldPosition { get; set; }</code>
+  <p>2D world position via parent transform.</p>
+
+</div>
+<h2 id="sec-physics">Physics</h2>
+<ul class="toc">
+  <li><a href="#GameObject.PhysicsBody"><code>PhysicsBody</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="GameObject.PhysicsBody">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.PhysicsBody">PhysicsBody</a></h3>
+  <code class="member-sig">Body? PhysicsBody { get; set; }</code>
+  <p>2D Aether physics body.</p>
+
+</div>
+<h2 id="sec-gameobject-other-">GameObject (other)</h2>
+<ul class="toc">
+  <li><a href="#GameObject.IsExpanded"><code>IsExpanded</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.IsEditorTransient"><code>IsEditorTransient</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GameObject.IsPropertyVisible"><code>IsPropertyVisible</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.RenderEditor"><code>RenderEditor</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.GetUniqueName"><code>GetUniqueName</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="GameObject.IsExpanded">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.IsExpanded">IsExpanded</a></h3>
+  <code class="member-sig">bool IsExpanded { get; set; }</code>
+  <p>Editor tree expansion.</p>
+
+</div>
+<div class="member" id="GameObject.IsEditorTransient">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GameObject.IsEditorTransient">IsEditorTransient</a></h3>
+  <code class="member-sig">bool IsEditorTransient { get; set; }</code>
+  <p>Skips editor rendering when true.</p>
+
+</div>
+<div class="member" id="GameObject.IsPropertyVisible">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.IsPropertyVisible">IsPropertyVisible</a></h3>
+  <code class="member-sig">bool IsPropertyVisible(string propertyName)</code>
+  <p>Always true (IDynamicProperties).</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>propertyName</code></td><td><code>string</code></td><td><code>--</code></td><td>Property name used by the inspector filter.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.RenderEditor">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.RenderEditor">RenderEditor</a></h3>
+  <code class="member-sig">void RenderEditor(Draw2D renderer, GameCamera camera, Vector2 viewCenter, float iconSize, bool isSelected)</code>
+  <p>Editor render hook; skips if IsEditorTransient.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>renderer</code></td><td><code>Draw2D</code></td><td><code>--</code></td><td>Draw2D or game renderer used for the call.</td></tr>
+  <tr><td><code>camera</code></td><td><code>GameCamera</code></td><td><code>--</code></td><td>CameraComponent to bind as ActiveCamera.</td></tr>
+  <tr><td><code>viewCenter</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>Editor view center in world/UI space.</td></tr>
+  <tr><td><code>iconSize</code></td><td><code>float</code></td><td><code>--</code></td><td>Editor icon size in pixels.</td></tr>
+  <tr><td><code>isSelected</code></td><td><code>bool</code></td><td><code>--</code></td><td>True when the object is the editor selection.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.GetUniqueName">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GameObject.GetUniqueName">GetUniqueName</a></h3>
+  <code class="member-sig">static string GetUniqueName(string baseName, IEnumerable&lt;string&gt; existingNames)</code>
+  <p>Returns unique name baseName, baseName_1, ...</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>baseName</code></td><td><code>string</code></td><td><code>--</code></td><td>Preferred name before uniqueness suffixes.</td></tr>
+  <tr><td><code>existingNames</code></td><td><code>IEnumerable&lt;string&gt;</code></td><td><code>--</code></td><td>Names already in use.</td></tr>
+</table>
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

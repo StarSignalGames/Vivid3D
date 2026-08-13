@@ -1,0 +1,227 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DebugDraw - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw" class="active">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>DebugDraw</span></div>
+      </div>
+      <h1>DebugDraw</h1>
+<p class="lead">Temporary world overlay primitives for debugging. Namespace: <code class="inline">Virtual3D.World</code>.</p>
+
+
+<p><strong>9</strong> members.</p>
+<div class="toc-api">  <a href="#sec-other">Other</a></div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#DebugDraw.Line"><code>Line</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.Ray"><code>Ray</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.Sphere"><code>Sphere</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.Box"><code>Box</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.Axes"><code>Axes</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.Clear"><code>Clear</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.Tick"><code>Tick</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.EndFrame"><code>EndFrame</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#DebugDraw.RenderOverlay"><code>RenderOverlay</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="DebugDraw.Line">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Line">Line</a></h3>
+  <code class="member-sig">static void Line(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0)</code>
+  <p>Draw line.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>from</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Segment / ray start.</td></tr>
+  <tr><td><code>to</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Segment end.</td></tr>
+  <tr><td><code>color</code></td><td><code>Vector4?</code></td><td><code>null</code></td><td>RGBA color; null uses DebugDraw default.</td></tr>
+  <tr><td><code>duration</code></td><td><code>float</code></td><td><code>0</code></td><td>Duration in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="DebugDraw.Ray">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Ray">Ray</a></h3>
+  <code class="member-sig">static void Ray(Vector3 origin, Vector3 direction, float length, Vector4? color = null, float duration = 0)</code>
+  <p>Draw ray.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>origin</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Ray or probe origin.</td></tr>
+  <tr><td><code>direction</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Direction vector (normalized when used as a facing).</td></tr>
+  <tr><td><code>length</code></td><td><code>float</code></td><td><code>--</code></td><td>Ray draw length.</td></tr>
+  <tr><td><code>color</code></td><td><code>Vector4?</code></td><td><code>null</code></td><td>RGBA color; null uses DebugDraw default.</td></tr>
+  <tr><td><code>duration</code></td><td><code>float</code></td><td><code>0</code></td><td>Duration in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="DebugDraw.Sphere">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Sphere">Sphere</a></h3>
+  <code class="member-sig">static void Sphere(Vector3 center, float radius, Vector4? color = null, float duration = 0)</code>
+  <p>Draw sphere.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>center</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>World-space center.</td></tr>
+  <tr><td><code>radius</code></td><td><code>float</code></td><td><code>--</code></td><td>Sphere or search radius.</td></tr>
+  <tr><td><code>color</code></td><td><code>Vector4?</code></td><td><code>null</code></td><td>RGBA color; null uses DebugDraw default.</td></tr>
+  <tr><td><code>duration</code></td><td><code>float</code></td><td><code>0</code></td><td>Duration in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="DebugDraw.Box">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Box">Box</a></h3>
+  <code class="member-sig">static void Box(Vector3 center, Vector3 halfExtents, Vector4? color = null, float duration = 0)</code>
+  <p>Draw box.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>center</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>World-space center.</td></tr>
+  <tr><td><code>halfExtents</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Axis-aligned box half-size.</td></tr>
+  <tr><td><code>color</code></td><td><code>Vector4?</code></td><td><code>null</code></td><td>RGBA color; null uses DebugDraw default.</td></tr>
+  <tr><td><code>duration</code></td><td><code>float</code></td><td><code>0</code></td><td>Duration in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="DebugDraw.Axes">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Axes">Axes</a></h3>
+  <code class="member-sig">static void Axes(Vector3 origin, float size = 1, float duration = 0)</code>
+  <p>Draw XYZ axes.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>origin</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Ray or probe origin.</td></tr>
+  <tr><td><code>size</code></td><td><code>float</code></td><td><code>1</code></td><td>Primitive size (edge length or plane extent).</td></tr>
+  <tr><td><code>duration</code></td><td><code>float</code></td><td><code>0</code></td><td>Duration in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="DebugDraw.Clear">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Clear">Clear</a></h3>
+  <code class="member-sig">static void Clear()</code>
+  <p>Clear all prims.</p>
+
+</div>
+<div class="member" id="DebugDraw.Tick">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.Tick">Tick</a></h3>
+  <code class="member-sig">static void Tick(float dt)</code>
+  <p>Age duration&gt;0 prims.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="DebugDraw.EndFrame">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.EndFrame">EndFrame</a></h3>
+  <code class="member-sig">static void EndFrame()</code>
+  <p>Remove one-frame prims.</p>
+
+</div>
+<div class="member" id="DebugDraw.RenderOverlay">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#DebugDraw.RenderOverlay">RenderOverlay</a></h3>
+  <code class="member-sig">static void RenderOverlay(Draw2D renderer, CameraComponent? camera, Vector2 viewportSize)</code>
+  <p>Project and draw overlay.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>renderer</code></td><td><code>Draw2D</code></td><td><code>--</code></td><td>Draw2D or game renderer used for the call.</td></tr>
+  <tr><td><code>camera</code></td><td><code>CameraComponent?</code></td><td><code>--</code></td><td>CameraComponent to bind as ActiveCamera.</td></tr>
+  <tr><td><code>viewportSize</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>The viewport size.</td></tr>
+</table>
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

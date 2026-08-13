@@ -1,0 +1,8 @@
+STRINGTABLE fmyexporter
+{
+  fmyexporter "Virtual3D Scene Exporter Settings";
+  MYEXPORTER_GROUP "Exporter Settings";
+  MYEXPORTER_EXPORT_GEOMETRY "Export Geometry";
+  MYEXPORTER_EXPORT_MATERIALS "Export Materials";
+  MYEXPORTER_EXPORT_ANIMATION "Export Animation";
+}

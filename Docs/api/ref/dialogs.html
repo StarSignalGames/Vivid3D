@@ -1,0 +1,234 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dialogs - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs" class="active">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>Dialogs</span></div>
+      </div>
+      <h1>Dialogs</h1>
+<p class="lead">FileBrowser, FolderBrowser, and IMessageBox show APIs. Namespace: <code class="inline">Virtual3D.UI</code>.</p>
+
+
+<p><strong>11</strong> members.</p>
+<div class="toc-api">  <a href="#sec-enums">Enums</a>
+  <a href="#sec-other">Other</a></div>
+<h2 id="sec-enums">Enums</h2>
+<ul class="toc">
+  <li><a href="#Dialogs.FileBrowserMode"><code>FileBrowserMode</code></a> <span class="member-kind">enum</span></li>
+</ul>
+<div class="member" id="Dialogs.FileBrowserMode">
+  <div class="member-kind">enum</div>
+  
+  <h3><a href="#Dialogs.FileBrowserMode">FileBrowserMode</a></h3>
+  <code class="member-sig">Open, Save</code>
+  <p>Open, Save</p>
+
+</div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#Dialogs.IMessageBox.Show"><code>IMessageBox.Show</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Dialogs.FileBrowser.Show"><code>FileBrowser.Show</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Dialogs.FileBrowser.Show-2"><code>FileBrowser.Show</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Dialogs.FolderBrowser.Show"><code>FolderBrowser.Show</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Dialogs.FolderBrowser.Show-2"><code>FolderBrowser.Show</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Dialogs.FileBrowserOptions.Title"><code>FileBrowserOptions.Title</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Dialogs.FileBrowserOptions.Mode"><code>FileBrowserOptions.Mode</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Dialogs.FileBrowserOptions.Filter"><code>FileBrowserOptions.Filter</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Dialogs.FolderBrowserOptions.Title"><code>FolderBrowserOptions.Title</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Dialogs.FolderBrowserOptions.RequireProjectInfo"><code>FolderBrowserOptions.RequireProjectInfo</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="Dialogs.IMessageBox.Show">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Dialogs.IMessageBox.Show">IMessageBox.Show</a></h3>
+  <code class="member-sig">static IMessageBox Show(GameUI ui, string title, string message)</code>
+  <p>Add centered message box to UI.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>ui</code></td><td><code>GameUI</code></td><td><code>--</code></td><td>GameUI that hosts the floating dialog.</td></tr>
+  <tr><td><code>title</code></td><td><code>string</code></td><td><code>--</code></td><td>Window or dialog title.</td></tr>
+  <tr><td><code>message</code></td><td><code>string</code></td><td><code>--</code></td><td>Body text for the message box.</td></tr>
+</table>
+</div>
+<div class="member" id="Dialogs.FileBrowser.Show">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Dialogs.FileBrowser.Show">FileBrowser.Show</a></h3>
+  <code class="member-sig">static void Show(GameUI ui, Action&lt;string?&gt; onComplete)</code>
+  <p>Open file picker with defaults.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>ui</code></td><td><code>GameUI</code></td><td><code>--</code></td><td>GameUI that hosts the floating dialog.</td></tr>
+  <tr><td><code>onComplete</code></td><td><code>Action&lt;string?&gt;</code></td><td><code>--</code></td><td>Optional completion callback (tween finished, or file path / null when cancelled).</td></tr>
+</table>
+</div>
+<div class="member" id="Dialogs.FileBrowser.Show-2">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Dialogs.FileBrowser.Show-2">FileBrowser.Show</a></h3>
+  <code class="member-sig">static void Show(GameUI ui, FileBrowserOptions? options, Action&lt;string?&gt; onComplete)</code>
+  <p>Open file picker; callback path or null.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>ui</code></td><td><code>GameUI</code></td><td><code>--</code></td><td>GameUI that hosts the floating dialog.</td></tr>
+  <tr><td><code>options</code></td><td><code>FileBrowserOptions?</code></td><td><code>--</code></td><td>Browser options (title, filter, MemoryKey, initial path).</td></tr>
+  <tr><td><code>onComplete</code></td><td><code>Action&lt;string?&gt;</code></td><td><code>--</code></td><td>Optional completion callback (tween finished, or file path / null when cancelled).</td></tr>
+</table>
+</div>
+<div class="member" id="Dialogs.FolderBrowser.Show">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Dialogs.FolderBrowser.Show">FolderBrowser.Show</a></h3>
+  <code class="member-sig">static void Show(GameUI ui, Action&lt;string?&gt; onComplete)</code>
+  <p>Open folder picker with defaults.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>ui</code></td><td><code>GameUI</code></td><td><code>--</code></td><td>GameUI that hosts the floating dialog.</td></tr>
+  <tr><td><code>onComplete</code></td><td><code>Action&lt;string?&gt;</code></td><td><code>--</code></td><td>Optional completion callback (tween finished, or file path / null when cancelled).</td></tr>
+</table>
+</div>
+<div class="member" id="Dialogs.FolderBrowser.Show-2">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Dialogs.FolderBrowser.Show-2">FolderBrowser.Show</a></h3>
+  <code class="member-sig">static void Show(GameUI ui, FolderBrowserOptions? options, Action&lt;string?&gt; onComplete)</code>
+  <p>Open folder picker; callback path or null.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>ui</code></td><td><code>GameUI</code></td><td><code>--</code></td><td>GameUI that hosts the floating dialog.</td></tr>
+  <tr><td><code>options</code></td><td><code>FolderBrowserOptions?</code></td><td><code>--</code></td><td>Browser options (title, filter, MemoryKey, initial path).</td></tr>
+  <tr><td><code>onComplete</code></td><td><code>Action&lt;string?&gt;</code></td><td><code>--</code></td><td>Optional completion callback (tween finished, or file path / null when cancelled).</td></tr>
+</table>
+</div>
+<div class="member" id="Dialogs.FileBrowserOptions.Title">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Dialogs.FileBrowserOptions.Title">FileBrowserOptions.Title</a></h3>
+  <code class="member-sig">string Title { get; set; }</code>
+  <p>Dialog title.</p>
+
+</div>
+<div class="member" id="Dialogs.FileBrowserOptions.Mode">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Dialogs.FileBrowserOptions.Mode">FileBrowserOptions.Mode</a></h3>
+  <code class="member-sig">FileBrowserMode Mode { get; set; }</code>
+  <p>Open or Save.</p>
+
+</div>
+<div class="member" id="Dialogs.FileBrowserOptions.Filter">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Dialogs.FileBrowserOptions.Filter">FileBrowserOptions.Filter</a></h3>
+  <code class="member-sig">string Filter { get; set; }</code>
+  <p>e.g. *.scene;*.txt.</p>
+
+</div>
+<div class="member" id="Dialogs.FolderBrowserOptions.Title">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Dialogs.FolderBrowserOptions.Title">FolderBrowserOptions.Title</a></h3>
+  <code class="member-sig">string Title { get; set; }</code>
+  <p>Dialog title.</p>
+
+</div>
+<div class="member" id="Dialogs.FolderBrowserOptions.RequireProjectInfo">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Dialogs.FolderBrowserOptions.RequireProjectInfo">FolderBrowserOptions.RequireProjectInfo</a></h3>
+  <code class="member-sig">bool RequireProjectInfo { get; set; }</code>
+  <p>Require project.info.</p>
+
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

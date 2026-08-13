@@ -1,0 +1,35 @@
+{
+  "EventID": "intro",
+  "Description": "",
+  "Actions": [
+    {
+      "Name": "PlayCinematic",
+      "Type": 16,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": null,
+      "Volume": 0.5,
+      "CinematicPath": "assets\\Cines\\cine1.cine",
+      "VariableName": null,
+      "VariableValue": null,
+      "ScriptName": null,
+      "ScriptParams": null,
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    }
+  ]
+}

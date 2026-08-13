@@ -1,0 +1,1740 @@
+global using Renderer = Virtual3D.Draw.GameRenderer;
+using Virtual3D.World;
+using System.Collections.Generic;
+using OpenTK.Graphics.OpenGL4;
+using OpenTK.Mathematics;
+using System;
+using Virtual3D.ECS;
+using Virtual3D.Core;
+using Virtual3D.Draw.Particles;
+
+namespace Virtual3D.Draw
+{
+    /// <summary>
+    /// Modern renderer that manages the ECS-driven rasterization pipeline.
+    /// Replaces the legacy HyRenderer with an optimized ECS architecture.
+    /// </summary>
+    public class GameRenderer : IGameRenderer
+    {
+        private ECSWorld _ecsWorld = new ECSWorld();
+        private int _width, _height;
+        private int _renderWidth, _renderHeight;
+
+        // --- Backing fields for instance state ---
+        private float _nearPlane = 0.1f;
+        private float _farPlane = 1000.0f;
+        private float _currentFOV = 60.0f;
+        private volatile int _frameCount = 0;
+        private float _renderScale = 1.0f;
+        private Vector2 _currentJitter = Vector2.Zero;
+        private bool _enableVolumetricFog = true;
+        private IUpscaler? _currentUpscaler;
+        private System.Threading.Tasks.Task? _activeRenderTask = null;
+        // Overlaps GPU fence waits with CPU setup; must be awaited before RenderECS/DispatchPostProcessing reset those fences.
+        private System.Threading.Tasks.Task? _framePreWaitTask;
+        private readonly RenderFrameSnapshot?[] _cachedSnapshots = new RenderFrameSnapshot?[2];
+        private volatile int _dirtyBakeFrames = 0;
+        private volatile int _cacheReuseAllowedAfterFrame = 0;
+        private VulkanRasterManager? _rasterManager;
+
+        /// <summary>Concrete Vulkan raster manager (particles / custom resolve still Vulkan-bound).</summary>
+        public VulkanRasterManager? RasterManager => _rasterManager;
+        private Virtual3D.Graphics.DX12.RasterManagerDX12? _rasterManagerDx12;
+        private Virtual3D.Graphics.DX12.RenderContextDX12? _renderContextDx12;
+        Virtual3D.Graphics.IRasterManager? Virtual3D.Draw.IGameRenderer.RasterManager =>
+            (Virtual3D.Graphics.IRasterManager?)_rasterManagerDx12 ?? _rasterManager;
+        public bool IsRustBackend => false;
+        public string BackendName => "C#";
+
+        /// <summary>When true, frame index/count are owned by GameRendererRust (VirtualRust.dll).</summary>
+        internal bool UseRustFrameLifecycle { get; set; }
+
+        private static readonly List<GameRenderer> _instances = new List<GameRenderer>();
+
+        public static void InvalidateAllCaches()
+        {
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                {
+                    r.InvalidateCache();
+                }
+            }
+        }
+
+        public static GameRenderer? Current { get; set; }
+
+        public ECSWorld World => _ecsWorld;
+        public bool HasAnyRTNodes { get; private set; }
+        public bool HasSkeletalNodes { get; private set; }
+        /// <summary>
+        /// When true, the preview/editor defers the ray-tracing + hybrid compose path and
+        /// displays the raster deferred color buffer instead (used by embedded previews).
+        /// </summary>
+        public bool SkipRaytracePass { get; set; }
+
+        /// <summary>
+        /// Tool viewport (Blend Space, etc.): floor + subject only. Skips PBR sky, clouds,
+        /// god rays, GTAO, bloom, VSM, volumetrics, and particles — those are SceneView globals
+        /// that otherwise run on the shared environment settings and tank FPS.
+        /// </summary>
+        public bool MinimalToolPreview { get; set; }
+
+        /// <summary>
+        /// When true with <see cref="MinimalToolPreview"/>, still creates and draws
+        /// <see cref="VulkanRasterManager.ParticleSystem"/> (Particle FX editor preview).
+        /// </summary>
+        public bool EnableParticles { get; set; }
+
+        /// <summary>Cached default particle sprite — must not allocate a new Tex2D every preview frame.</summary>
+        private Tex2D? _toolPreviewDefaultParticleTex;
+
+        /// <summary>True while an embedded minimal tool preview is the active <see cref="Current"/>.</summary>
+        public static bool IsMinimalToolPreview => Current?.MinimalToolPreview == true;
+
+        /// <summary>
+        /// Main-thread hook for embedded previews with GPU particles. Queued bindless imports
+        /// must run here — the preview render worker cannot call
+        /// <see cref="VulkanRTManager.ProcessPendingTextureImports"/>.
+        /// </summary>
+        public void PrepareToolPreviewParticleTextures(VulkanRTManager? rt)
+        {
+            if (!EnableParticles || rt == null)
+                return;
+
+            ParticleTextureGpu.ResolveIndex = tex => rt.GetOrImportTexture(tex);
+            _toolPreviewDefaultParticleTex ??= new Tex2D(ParticleTextureGpu.DefaultPath);
+            int defaultIdx = rt.GetOrImportTexture(_toolPreviewDefaultParticleTex);
+            if (defaultIdx >= 0)
+                ParticleTextureGpu.DefaultGpuIndex = (uint)defaultIdx;
+
+            rt.ProcessPendingTextureImports();
+            if (rt.DescriptorDirty)
+                rt.UpdateDescriptors();
+        }
+
+        public List<PostProcess> InstancePostProcesses { get; } = new List<PostProcess>();
+        public static List<PostProcess>? PostProcesses => Current?.InstancePostProcesses;
+
+        public Dictionary<UpScalingType, IUpscaler> Upscalers { get; } = new Dictionary<UpScalingType, IUpscaler>();
+
+        public enum UpScalingType { TSR3, FSR3, None }
+
+        private UpScalingType _upscaling = UpScalingType.None;
+        public UpScalingType Upscaling
+        {
+            get => _upscaling;
+            set
+            {
+                if (_upscaling != value)
+                {
+                    _upscaling = value;
+                    if (Upscalers.TryGetValue(value, out var u))
+                        _currentUpscaler = u;
+                    else
+                        _currentUpscaler = null;
+                    
+                    InvalidateCache();
+                }
+            }
+        }
+
+        // --- MIGRATED LEGACY STATIC PROPERTIES (Bridged to GameRenderer) ---
+        public static bool DisableCommandCache { get; set; } = false;
+        /// <summary>When true, editor Scene View uses GPU instance culling instead of CPU-filled indirect draws.</summary>
+        public static bool EnableEditorGpuCull { get; set; } = false;
+        /// <summary>Skip shadow map re-render when light parameters and casters are unchanged.</summary>
+        public static bool EnableShadowMapCache { get; set; } = true;
+
+        /// <summary>GPU-driven virtual shadow maps for directional and spot lights.</summary>
+        public static bool EnableVirtualShadowMaps { get; set; } = true;
+
+        /// <summary>
+        /// When true, VSM is used only for point lights; directional and spot lights fall back to
+        /// traditional ortho/perspective shadow maps. This gives sharper directional terrain shadows
+        /// and simpler shadow filtering while retaining VSM's sparse-page benefits for point lights.
+        /// Requires <see cref="EnableVirtualShadowMaps"/> to be true.
+        /// </summary>
+        public static bool VsmPointLightsOnly { get; set; } = true;
+
+        /// <summary>
+        /// Four-cascade PSSM for directional lights on the traditional shadow-map path.
+        /// Enabled by default with <see cref="VsmPointLightsOnly"/>.
+        /// </summary>
+        public static bool EnableDirectionalCSM { get; set; } = true;
+
+        public const int DirectionalCascadeCount = 4;
+
+        /// <summary>
+        /// Full atlas size for directional CSM (2×2 cascade tiles). Each cascade is atlas/2.
+        /// 8192 → 4096 per cascade (~2× the old 4096/2048 default).
+        /// </summary>
+        public static int DirectionalCsmAtlasResolution { get; set; } = 8192;
+
+        /// <summary>
+        /// Applies renderer defaults for standalone game builds (VSM on, legacy cubemap shadows off).
+        /// Safe to call every launch; does not affect editor-only toggles mid-session.
+        /// </summary>
+        public static void ApplyGameBuildDefaults()
+        {
+            EnableVirtualShadowMaps = true;
+            VsmPointLightsOnly = true;
+            EnableDirectionalCSM = true;
+            ResolveTileSkip = true;
+        }
+
+        /// <summary>When true, deferred shading exaggerates VSM shadow factor (hard 0/1) for debugging.</summary>
+        public static bool VsmDebugVisualize { get; set; } = false;
+
+        public static uint VsmDebugPad0
+        {
+            get
+            {
+                if (!VsmDebugVisualize) return 0u;
+                uint pad = 1u; // hard shadow compare
+                if (VsmDebugShowAtlasDepth) pad |= 4u;
+                if (VsmDebugShowReceiverDepth) pad |= 2u;
+                return pad;
+            }
+        }
+
+        /// <summary>Debug: visualize stored atlas depth (white=far/cleared).</summary>
+        public static bool VsmDebugShowAtlasDepth { get; set; }
+
+        /// <summary>Debug: visualize receiver linear depth.</summary>
+        public static bool VsmDebugShowReceiverDepth { get; set; }
+
+        /// <summary>Runtime VSM tuning (atlas size, virtual resolutions, max lights).</summary>
+        public static VsmSettingsAccessor Vsm => VsmSettingsAccessor.Instance;
+
+        public sealed class VsmSettingsAccessor
+        {
+            internal static readonly VsmSettingsAccessor Instance = new();
+            public uint PhysicalAtlasRes { get => VsmSettings.PhysicalAtlasRes; set => VsmSettings.PhysicalAtlasRes = value; }
+            public uint MaxLights => VsmSettings.MaxLights;
+            public uint VirtualResDirectional { get => VsmSettings.VirtualResDirectional; set => VsmSettings.VirtualResDirectional = value; }
+            public uint VirtualResSpot { get => VsmSettings.VirtualResSpot; set => VsmSettings.VirtualResSpot = value; }
+            public uint VirtualResPointFace
+            {
+                get => VsmSettings.VirtualResPointFace;
+                set => VsmSettings.VirtualResPointFace = VsmSettings.SnapPointFaceVirtualRes(value);
+            }
+            public void AutoConfigureAtlas(int w, int h) => VsmSettings.AutoConfigureAtlas(w, h);
+            public void AutoConfigureAtlas(int w, int h, int shadowLights, uint pagesPerLight) =>
+                VsmSettings.AutoConfigureAtlas(w, h, shadowLights, pagesPerLight);
+        }
+
+        /// <summary>Half-res deferred shading with edge-aware upsample (Phase 4).</summary>
+        public static bool HalfResShading { get; set; } = false;
+
+        /// <summary>Half-res visibility resolve + G-buffer upsample (Phase 4.1). Requires HalfResShading.</summary>
+        public static bool HalfResResolve { get; set; } = false;
+
+        /// <summary>Skip resolve pixels in 8×8 vis tiles with no corner hits (Phase 4.4).</summary>
+        public static bool ResolveTileSkip { get; set; } = false;
+
+        /// <summary>Enable the Vulkan cinematic screen-space-reflection post-process.</summary>
+        public static bool EnableCinematicSSR { get; set; } = false;
+
+        /// <summary>Enable screen-space ground-truth ambient occlusion in deferred ambient lighting.</summary>
+        public static bool EnableGtao { get; set; } = false;
+
+        /// <summary>World-space GTAO sampling radius in metres.</summary>
+        public static float GtaoRadius { get; set; } = 1.25f;
+
+        /// <summary>Artistic multiplier applied to GTAO before it modulates ambient light.</summary>
+        public static float GtaoIntensity { get; set; } = 1.0f;
+
+        /// <summary>GTAO quality tier: 0 = low, 1 = medium, 2 = high.</summary>
+        public static int GtaoQuality { get; set; } = 1;
+
+        /// <summary>Phase 5.4a — persistent instance pool: patch transforms instead of full resolve-buffer rebuild when scene structure is unchanged.</summary>
+        public static bool GpuDrivenInstances { get; set; } = true;
+
+        /// <summary>
+        /// Build the resolve instance pool from every active raster entity, not just frustum-visible ones.
+        /// Camera motion then only patches transforms + GPU frustum cull — no visibility-driven pool growth.
+        /// </summary>
+        public static bool StaticInstancePool { get; set; } = false;
+
+        /// <summary>
+        /// Legacy mesh LOD is globally retired. Retain the setter for scene/UI compatibility,
+        /// but never permit an imported or serialized scene to re-enable it.
+        /// </summary>
+        public static bool MeshLodEnabled
+        {
+            get => false;
+            set { }
+        }
+
+        /// <summary>
+        /// ODO continuous cluster LOD is globally retired. The setter is intentionally a no-op
+        /// so legacy render settings cannot reactivate it.
+        /// </summary>
+        public static bool OdoEnabled
+        {
+            get => false;
+            set { }
+        }
+
+        /// <summary>Effective ODO runtime toggle (same as <see cref="OdoEnabled"/>).</summary>
+        public static bool OdoRuntimeEnabled => false;
+
+        /// <summary>Target on-screen geometric error in pixels before a cluster refines.</summary>
+        public static float OdoTargetErrorPixels { get; set; } = 0.5f;
+
+        /// <summary>Extra pixels required before the next finer representation is preferred.</summary>
+        public static float OdoRefineHysteresisPixels { get; set; } = 0.125f;
+
+        /// <summary>Safety cap for ODO visible cluster draws emitted per frame.</summary>
+        public static uint OdoMaxVisibleClusters { get; set; } = 16384;
+
+        /// <summary>Editor-only debug view: render only ODO triangle edges in resolve.</summary>
+        public static bool OdoDebugWireframe { get; set; } = false;
+
+        /// <summary>
+        /// Experimental Phase 2 mesh/task vis-buffer raster path.
+        /// Keep this off by default until the new fast path matches classic ODO raster correctness.
+        /// </summary>
+        public static bool EnableOdoMeshShaderFastPath { get; set; } = true;
+
+        public int LastActiveTriangleCount =>
+            _rasterManagerDx12?.LastActiveTriangleCount ?? _rasterManager?.LastActiveTriangleCount ?? 0;
+        public int LastOdoFrontierTriangleCount => _rasterManager?.LastOdoFrontierTriangleCount ?? 0;
+        public int LastMaxActiveLodIndex => _rasterManager?.LastMaxActiveLodIndex ?? 0;
+        public int LastActiveUniqueLodCount => _rasterManager?.LastActiveUniqueLodCount ?? 0;
+        public int LastSceneMaxLodLevels => _rasterManager?.LastSceneMaxLodLevels ?? 1;
+        public int LastOdoCandidateCount => _rasterManager?.LastOdoCandidateCount ?? 0;
+        public int LastOdoRegisteredClusterCount => _rasterManager?.LastOdoRegisteredClusterCount ?? 0;
+        public string LastOdoSkipSummary =>
+            _rasterManagerDx12 != null
+                ? $"ODO skip: DX12 GBuffer+textures (tris={_rasterManagerDx12.LastActiveTriangleCount})"
+                : (_rasterManager?.LastOdoSkipSummary ?? "ODO skip: no raster manager");
+        public static bool IsVulkan => true;
+        public static bool IsShadowPass { get; set; } = false;
+        public static bool IsReflectionPass { get; set; } = false;
+        public static Matrix4 ViewMatrix { get; set; } = Matrix4.Identity;
+        public static Matrix4 ProjectionMatrix { get; set; } = Matrix4.Identity;
+        public static Vector3 CameraPosition { get; set; } = Vector3.Zero;
+
+        public static float NearPlane 
+        { 
+            get => Current != null ? Current._nearPlane : 0.1f;
+            set { if (Current != null) Current._nearPlane = value; }
+        }
+
+        public static float FarPlane 
+        { 
+            get => Current != null ? Current._farPlane : 1000.0f;
+            set { if (Current != null) Current._farPlane = value; }
+        }
+
+        public static float CurrentFOV 
+        { 
+            get => Current != null ? Current._currentFOV : 60.0f;
+            set { if (Current != null) Current._currentFOV = value; }
+        }
+
+        public static long FrameCount 
+        { 
+            get => Current != null ? Current._frameCount : 0;
+            set { if (Current != null) Current._frameCount = (int)value; }
+        }
+
+        public float RenderScale 
+        { 
+            get => _renderScale;
+            set => _renderScale = value;
+        }
+
+        public static Vector2 CurrentJitter
+        {
+            get => Current != null ? Current._currentJitter : Vector2.Zero;
+            set { if (Current != null) Current._currentJitter = value; }
+        }
+
+        public static bool EnableVolumetricFog
+        {
+            get => Current != null ? Current._enableVolumetricFog : true;
+            set { if (Current != null) Current._enableVolumetricFog = value; }
+        }
+
+        /// <summary>
+        /// HDR emissive bloom (dual-filter). Applied after deferred lighting, before skybox/volumetrics composite.
+        /// </summary>
+        public static bool EnableEmissiveBloom { get; set; } = true;
+
+        /// <summary>Strength of bloomed emissive added onto the lit scene.</summary>
+        public static float EmissiveBloomIntensity { get; set; } = 1.35f;
+
+        /// <summary>Blur tap offset in half-res pixels (fixed 5-tap separable kernel).</summary>
+        public static float EmissiveBloomBlurRadius { get; set; } = 2.0f;
+
+        /// <summary>Number of separable H/V blur iterations (more = wider glow).</summary>
+        public static int EmissiveBloomBlurPasses { get; set; } = 2;
+
+        /// <summary>HDR multiplier applied to captured emissive before blur.</summary>
+        public static float EmissiveBloomBoost { get; set; } = 1.7f;
+
+        /// <summary>Soft luminance knee — keeps dark gaps between panels out of the bloom chain.</summary>
+        public static float EmissiveBloomThreshold { get; set; } = 0.02f;
+
+        /// <summary>Debug: bloom apply pass replaces the whole framebuffer with solid green.</summary>
+        public static bool EmissiveBloomDebugSolidGreen { get; set; } = false;
+
+        /// <summary>Debug: show only the blurred bloom buffer (no scene). Black = emissive never reached prefilter.</summary>
+        public static bool EmissiveBloomDebugShowBloomOnly { get; set; } = false;
+
+        /// <summary>True when a bloom debug view is active (skips skybox/gizmo overlay).</summary>
+        public static bool EmissiveBloomDebugViewActive => EmissiveBloomDebugSolidGreen || EmissiveBloomDebugShowBloomOnly;
+
+        internal static string BloomProfilerLabel()
+        {
+            if (!EnableEmissiveBloom)
+                return "off";
+            if (Current?.RasterManager?.SceneHasEmissive != true)
+                return "skip(no emissive)";
+            return "on";
+        }
+
+        public static IUpscaler? CurrentUpscaler
+        {
+            get => Current != null ? Current._currentUpscaler : null;
+            set { if (Current != null) Current._currentUpscaler = value; }
+        }
+
+        /// <summary>
+        /// When true, post-processing must not signal the presentation semaphore — the active
+        /// upscaler is the final pass and signals it after writing <c>MainUpscaleOutputImage</c>.
+        /// </summary>
+        public static bool DeferPresentationSemaphoreSignal()
+        {
+            if (Current == null || Current.Upscaling == UpScalingType.None || Current._currentUpscaler == null)
+                return false;
+            if (Current.Upscaling == UpScalingType.TSR3)
+                return true;
+            if (Current.Upscaling == UpScalingType.FSR3 && ProjectInfo.Mode != EngineMode.Editor)
+                return true;
+            return false;
+        }
+
+        public class GBufferData 
+        { 
+            public int DepthHandle { get; set; } = 0; 
+            public int DepthBufferHandle { get; set; } = 0;
+            public int Width { get; set; } = 1920;
+            public int Height { get; set; } = 1080;
+            public int GetAttachmentHandle(object attachmentType) => 0;
+        }
+        public static GBufferData? GBuffer { get; set; } = new GBufferData();
+
+        public static Tex2D? FinalResult => VulkanRTManager.Current != null ? VulkanRTManager.Current.ColorOutputTex : null;
+
+        public enum UpscaleMethod { None, TSR, FSR3, DLSS }
+        public static UpscaleMethod CurrentMethod 
+        { 
+            get 
+            {
+                if (Current == null) return UpscaleMethod.None;
+                if (Current.Upscaling == UpScalingType.TSR3) return UpscaleMethod.TSR;
+                if (Current.Upscaling == UpScalingType.FSR3) return UpscaleMethod.FSR3;
+                return UpscaleMethod.None;
+            }
+            set 
+            {
+                if (Current != null)
+                {
+                    if (value == UpscaleMethod.TSR) Current.Upscaling = UpScalingType.TSR3;
+                    else if (value == UpscaleMethod.FSR3) Current.Upscaling = UpScalingType.FSR3;
+                    else Current.Upscaling = UpScalingType.None;
+                }
+            }
+        }
+
+        public static Shader? ShadowShader { get; set; }
+        public static Vector4 GlobalClipPlane { get; set; } = new Vector4(0, 0, 0, 1);
+        public static int FrameIndex { get; internal set; } = 0;
+        public static Matrix4 PrevViewMatrix { get; set; } = Matrix4.Identity;
+        public static Matrix4 PrevProjectionMatrix { get; set; } = Matrix4.Identity;
+        public static bool IsAdditivePass { get; set; } = false;
+        public static bool IsInstancedPass { get; set; } = false;
+        public static RenderTarget2D? RefractionTarget { get; set; }
+        public static RenderTarget2D? ReflectionTarget { get; set; }
+        public static GameLight3D? CurrentLight { get; set; }
+        public static TexCube? IrradianceMap { get; set; }
+        public static TexCube? PrefilterMap { get; set; }
+        public static Tex2D? BrdfLUT { get; set; }
+        public static Vector3 AmbientColor { get; set; } = Vector3.One;
+        /// <summary>Editor/scene default matches historical SceneView exposure (was 1.0 and blew out IBL).</summary>
+        public static float EnvironmentIntensity { get; set; } = 0.35f;
+        /// <summary>
+        /// Extra gain on env/irr/pref when <see cref="UsesPbrSky"/> — procedural sky probes are dimmer
+        /// than studio HDRs at the same EnvironmentIntensity.
+        /// </summary>
+        public static float PbrSkyIblIntensityScale { get; set; } = 2f;
+        /// <summary>Background / sky mode. IBL is independent via <see cref="EnableIBL"/>.</summary>
+        public static EnvironmentType ActiveEnvironmentType { get; set; } = EnvironmentType.CubeMap;
+        /// <summary>When false, meshes skip image-based lighting (irradiance / specular env) regardless of environment type.</summary>
+        public static bool EnableIBL { get; set; } = true;
+        /// <summary>Solid background color when <see cref="ActiveEnvironmentType"/> is <see cref="EnvironmentType.Color"/>.</summary>
+        public static Vector3 EnvironmentColor { get; set; } = new Vector3(0.12f, 0.13f, 0.16f);
+        /// <summary>
+        /// Project-relative path to the HDR equirect used for CubeMap sky / IBL
+        /// (e.g. <c>content/sky/studio.hdr</c>). Empty = engine fallback search.
+        /// </summary>
+        public static string EnvironmentHdrPath { get; set; } = "";
+        /// <summary>
+        /// Raised after a <c>.scene</c> load applies <see cref="EnvironmentHdrPath"/> /
+        /// environment type (editor open, mid-play <c>OpenScene</c>, etc.).
+        /// Hosts that own the IBL bake (SceneView) should restart probes when the path changes.
+        /// </summary>
+        public static Action? OnSceneRenderSettingsApplied { get; set; }
+        /// <summary>
+        /// Multiplier on CubeMap IBL (irradiance / specular env) relative to the engine
+        /// exposure base. 1 = default; up to 8 for dim space / nebula HDRs.
+        /// Does not apply under PBR sky (that uses <see cref="PbrSkyIblIntensityScale"/>).
+        /// </summary>
+        public static float EnvironmentHdrBrightness
+        {
+            get => _environmentHdrBrightness;
+            set => _environmentHdrBrightness = Math.Clamp(value, 0.05f, 8f);
+        }
+        private static float _environmentHdrBrightness = 1f;
+        /// <summary>IBL strength applied to lighting; zero when IBL is disabled.
+        /// Independent of environment type — PBR sky probes still respect <see cref="EnableIBL"/>.</summary>
+        public static float EffectiveEnvironmentIntensity =>
+            EnableIBL
+                ? EnvironmentIntensity
+                    * (UsesPbrSky
+                        ? PbrSkyIblIntensityScale
+                        : EnvironmentHdrBrightness)
+                : 0f;
+        /// <summary>True when the skybox should sample the environment cubemap.</summary>
+        public static bool UsesCubeMapSky => ActiveEnvironmentType == EnvironmentType.CubeMap;
+        /// <summary>True when procedural Bruneton / Hillaire PBR sky is active.</summary>
+        public static bool UsesPbrSky => ActiveEnvironmentType == EnvironmentType.PbrSky;
+        public static bool IsDeferredPass { get; set; } = false;
+        public static Vector2 PrevJitter { get; set; } = Vector2.Zero;
+        public static TexCube? EnvironmentMap { get; set; }
+
+        /// <summary>
+        /// Live clear-sky atmosphere LUTs + SH buffer when PBR sky is active.
+        /// Volumetric clouds should read this and <see cref="PbrSkySettings.Current"/> — not trigger IBL rebakes.
+        /// </summary>
+        public static IAtmosphereProvider? Atmosphere { get; set; }
+
+        /// <summary>True when deferred should prefer sky SH over the irradiance cubemap.</summary>
+        public static bool UsesPbrSkySh => UsesPbrSky && Atmosphere is { SkyShReady: true };
+
+        public static Func<(GraphNode? selectedNode, Vector3 position, int editMode, int spaceMode)>? GetEditorStateKeys;
+
+        public static void UpdateCurrentUpscaler() {}
+        public static void Initialize(int w, int h) {}
+        public static void Resize(int w, int h) {}
+        public static void Present(Draw2D uiRenderer, Vector2 pos, Vector2 size) {}
+        public static void Shutdown() { Current?.Dispose(); Current = null; }
+        public static void RenderScene(GameGraph graph)
+        {
+            if (Current != null && VulkanRTManager.Current != null)
+            {
+                RenderScene(graph, VulkanRTManager.Current);
+            }
+        }
+        public static void RenderScene(GameGraph graph, RenderTarget2D rt)
+        {
+            if (Current != null && VulkanRTManager.Current != null)
+            {
+                RenderScene(graph, VulkanRTManager.Current);
+            }
+        }
+        public static void RenderScene(GameGraph graph, VulkanRTManager rt) 
+        {
+            if (Current != null && rt != null)
+            {
+                VulkanRTManager.Current = rt;
+                CameraComponent? cam = null;
+                foreach (var r in graph.AllRenderables)
+                {
+                    cam = r.Owner?.GetComponent<CameraComponent>();
+                    if (cam != null) break;
+                }
+                if (cam != null)
+                {
+                    Current.Render(rt, cam, graph);
+                }
+            }
+        }
+
+        public GameRenderer()
+        {
+            lock (_instances)
+            {
+                _instances.Add(this);
+            }
+            Current = this;
+        }
+
+        private void SyncVolumetricFogFromScene()
+        {
+            var reg = _ecsWorld.Registry;
+            bool anyVolumetric = false;
+            for (int i = 0; i < reg.EntityCount; i++)
+            {
+                if (!reg.EntityActive[i] || (reg.ComponentMask[i] & ECSRegistry.MaskLight) == 0)
+                    continue;
+                if (reg.Lights[i].EnableVolumetric)
+                {
+                    anyVolumetric = true;
+                    break;
+                }
+            }
+            _enableVolumetricFog = anyVolumetric;
+        }
+
+        public void Bake(GameGraph graph)
+        {
+            Bake(graph, VulkanRTManager.Current);
+        }
+
+        /// <summary>
+        /// Bake against an explicit RT. Embedded previews must pass their own RT — relying on
+        /// ambient <see cref="VulkanRTManager.Current"/> binds a second RasterManager to SceneView.
+        /// </summary>
+        public void Bake(GameGraph graph, VulkanRTManager? rt)
+        {
+            // Finish CPU record/submit. Do not GPU-stall the editor UI thread — that WaitFence
+            // chain is a solid ~60 FPS lock whenever a real scene is in the viewport.
+            if (ProjectInfo.Mode != EngineMode.Editor)
+                Wait();
+            else if (IsRenderTaskInFlight)
+                return;
+            // Never DeviceWaitIdle here — on a shared device with tool previews / FrameSync live
+            // it permanently tanks editor cadence to ~4–8 FPS. Fence-wait our own submits only.
+            if (rt != null && !SkipRaytracePass && ProjectInfo.Mode != EngineMode.Editor)
+            {
+                try
+                {
+                    _rasterManager?.WaitForFrameGpuComplete(0);
+                    _rasterManager?.WaitForFrameGpuComplete(1);
+                    rt.WaitForPostProcessGpuComplete(0);
+                    rt.WaitForPostProcessGpuComplete(1);
+                    rt.Context.FrameSync.ResetSlotBookkeeping();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] Bake fence wait: {ex.Message}");
+                }
+            }
+
+            graph.UpdateAnimationMatrices();
+            graph.BakeToECS(_ecsWorld.Registry);
+            SyncVolumetricFogFromScene();
+            PrewarmGpuMeshes(_ecsWorld.Registry);
+
+            if (rt != null)
+            {
+                EnsureResources(rt, rt.Width, rt.Height);
+                PrewarmRenderGpuResources(_ecsWorld.Registry);
+                rt.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
+                PrewarmEditorDrawMeshes(rt);
+                rt.WaitForTexturesECS(_ecsWorld);
+                rt.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
+                rt.ProcessPendingTextureImports();
+                if (rt.DescriptorDirty)
+                    rt.UpdateDescriptors();
+            }
+        }
+
+        /// <summary>
+        /// Incrementally syncs scene-graph transforms/materials into the ECS registry.
+        /// Call each editor frame (play or stopped) before <see cref="Render"/>.
+        /// </summary>
+        public void SyncFromGraph(GameGraph graph)
+        {
+            if (graph == null) return;
+            Profiler.ProfileCall("SyncFromGraph");
+            try
+            {
+                graph.BakeToECS(_ecsWorld.Registry);
+                SyncVolumetricFogFromScene();
+                PrewarmRenderGpuResources(_ecsWorld.Registry);
+            }
+            finally
+            {
+                Profiler.EndCall("SyncFromGraph");
+            }
+        }
+
+        /// <summary>
+        /// Main-thread GPU upload for skeletal instances and global mesh atlas entries.
+        /// Must run after <see cref="GameGraph.BakeToECS"/> so new renderables are in the registry.
+        /// </summary>
+        private void PrewarmRenderGpuResources(ECSRegistry registry)
+        {
+            var rt = VulkanRTManager.Current;
+            if (rt == null) return;
+
+            int skeletalBefore = CountSkeletalRenderables(registry);
+            rt.PrewarmSkeletalInstancesForRegistry(registry);
+            RasterManager?.PrewarmGlobalMeshes(registry);
+            if (CountSkeletalRenderables(registry) > 0 && skeletalBefore == 0)
+                RasterManager?.InvalidateResolveCaches();
+        }
+
+        private static int CountSkeletalRenderables(ECSRegistry registry)
+        {
+            int count = 0;
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (registry.EntityActive[i]
+                    && (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) != 0
+                    && registry.Renderables[i].IsSkeletal)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Upload meshes to the GPU on the main thread during Bake, so the render thread
+        /// never submits one-off BLAS builds mid command-buffer recording (which can hang
+        /// the queue and trigger ErrorDeviceLost on the next submit).
+        /// </summary>
+        private static void PrewarmGpuMeshes(ECSRegistry registry)
+        {
+            var rt = VulkanRTManager.Current;
+            if (rt == null) return;
+
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                var mesh = registry.Renderables[i].Mesh;
+                if (mesh != null)
+                {
+                    rt.GetOrImportMesh(mesh);
+                    if (mesh.LodGroup != null)
+                    {
+                        foreach (var lodMesh in mesh.LodGroup.Levels)
+                        {
+                            if (lodMesh != mesh)
+                                rt.GetOrImportMesh(lodMesh);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void PrewarmEditorDrawMeshes(VulkanRTManager rt)
+        {
+            var gridMesh = VulkanRasterManager.GetGridMesh?.Invoke();
+            if (gridMesh != null)
+                rt.GetOrImportMesh(gridMesh);
+
+            var gizmoRoots = VulkanRasterManager.GetGizmoRoots?.Invoke();
+            if (gizmoRoots == null) return;
+
+            foreach (var root in gizmoRoots)
+                PrewarmGizmoMeshesRecursive(root, rt);
+        }
+
+        private static void PrewarmGizmoMeshesRecursive(GraphNode node, VulkanRTManager rt)
+        {
+            if (!node.IsActive || !node.IsVisible) return;
+            foreach (var comp in node.Components)
+            {
+                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh : comp is SkeletalMeshComponent sk ? sk.Mesh : null;
+                if (mesh != null)
+                    rt.GetOrImportMesh(mesh);
+            }
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    PrewarmGizmoMeshesRecursive(gn, rt);
+            }
+        }
+
+        public void Update(float dt)
+        {
+            _ecsWorld.Update(dt);
+        }
+
+        /// <summary>
+        /// Waits only for the CPU-side render task to finish (i.e. all GPU work has been
+        /// <em>submitted</em>). Does NOT block on GPU fence completion — the caller must
+        /// either use <see cref="GetRenderFinishedSemaphore"/> to chain GPU work or call
+        /// <see cref="WaitForGpuFrameComplete"/> directly when a CPU-side sync point is
+        /// unavoidable.
+        /// </summary>
+        /// <summary>
+        /// Game builds overlap CPU presentation with GPU scene recording: the main thread does not
+        /// wait on render-thread fence waits; swapchain/UI work chains via semaphores instead.
+        /// </summary>
+        private static bool UseOverlappedGameRendering =>
+            ProjectInfo.Mode == EngineMode.Game || ProjectInfo.Mode == EngineMode.Editor;
+
+        /// <summary>
+        /// True while the background record/submit task is still inside GPU fence waits.
+        /// SceneView must not join that task on the UI thread — that is what pins the editor to ~60 FPS.
+        /// </summary>
+        public bool IsRenderTaskInFlight =>
+            _activeRenderTask != null && !_activeRenderTask.IsCompleted;
+
+        public void Wait()
+        {
+            if (_activeRenderTask == null)
+                return;
+
+            Profiler.BeginSample("CPU: Wait For Render Task (present)");
+            _activeRenderTask.Wait();
+            Profiler.EndSample("CPU: Wait For Render Task (present)");
+
+            VulkanRTManager.Current?.ProcessPendingMeshInvalidations();
+        }
+
+        /// <summary>
+        /// Returns the frame timeline semaphore used for GPU chaining after rendering.
+        /// Pair with <see cref="GetRenderFinishedTimelineValue"/> for the wait value.
+        /// </summary>
+        public Virtual3D.Graphics.TimelineSemaphore? GetRenderFinishedSemaphore()
+        {
+            var rt = VulkanRTManager.Current;
+            if (rt == null) return null;
+            return ((Virtual3D.Graphics.IRenderContext)rt).FrameTimelineSemaphore;
+        }
+
+        public ulong GetRenderFinishedTimelineValue()
+            => VulkanRTManager.Current?.RenderFinishedTimelineValue(_lastSubmitFrameIndex) ?? 0;
+
+        /// <summary>
+        /// Blocks the calling CPU thread until the GPU has finished the current frame.
+        /// Prefer <see cref="GetRenderFinishedSemaphore"/> for normal rendering; only use
+        /// this when a hard CPU sync is required (e.g. readback, screenshot).
+        /// </summary>
+        public void WaitForGpuFrameComplete()
+        {
+            int fIdx = _lastSubmitFrameIndex;
+            _rasterManager?.WaitForFrameGpuComplete(fIdx);
+            VulkanRTManager.Current?.WaitForPostProcessGpuComplete(fIdx);
+        }
+
+        /// <summary>
+        /// Waits until the color buffer is safe to sample for UI blit.
+        /// Embedded previews (<see cref="SkipRaytracePass"/>) only submit the raster path and
+        /// must not wait on the shared post-process semaphore chain.
+        /// </summary>
+        public void WaitForPresentationComplete()
+        {
+            int fIdx = _lastSubmitFrameIndex;
+            _rasterManager?.WaitForFrameGpuComplete(fIdx);
+            if (!SkipRaytracePass)
+                VulkanRTManager.Current?.WaitForPostProcessGpuComplete(fIdx);
+            if (DeferPresentationSemaphoreSignal())
+                _currentUpscaler?.WaitForGpuComplete(fIdx);
+        }
+
+        private int _lastSubmitFrameIndex;
+        public int LastSubmitFrameIndex => _lastSubmitFrameIndex;
+        private readonly System.Threading.Tasks.Task?[] _frameSlotTasks = new System.Threading.Tasks.Task?[2];
+
+        private static bool _lodDiagnosticSessionStarted;
+
+        /// <summary>
+        /// Renders using this GameRenderer instance without permanently overwriting the static
+        /// <see cref="Current"/> and <see cref="VulkanRTManager.Current"/> slots.
+        /// Use this for secondary/preview renderers (e.g. blend space editor, material preview)
+        /// so the main scene renderer is not displaced as the active Current renderer.
+        /// </summary>
+        public void RenderIsolated(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
+        {
+            // Never stack isolated frames. Tool previews kick async and return immediately so the
+            // AfterSwapchainPresent callback cannot GPU-stall the editor.
+            if (IsRenderTaskInFlight)
+                return;
+
+            var prevRenderer = Current;
+            var prevRT       = VulkanRTManager.Current;
+            int prevFrameIndex = FrameIndex;
+            var prevRasterInstance = VulkanRasterManager.FindForRt(prevRT)
+                ?? prevRenderer?.RasterManager;
+            try
+            {
+                Render(rt, camera, graph);
+                // Full scene path must finish before restoring globals. Tool previews
+                // (SkipRaytracePass) own Current inside their worker task — do not Wait here.
+                if (!SkipRaytracePass)
+                    Wait();
+            }
+            finally
+            {
+                FrameIndex              = prevFrameIndex;
+                Current                 = prevRenderer;
+                VulkanRTManager.Current = prevRT;
+                if (prevRasterInstance != null)
+                    VulkanRasterManager.PromoteInstance(prevRasterInstance);
+            }
+        }
+
+        /// <summary>
+        /// Temporarily binds this renderer and RT as <see cref="Current"/> /
+        /// <see cref="VulkanRTManager.Current"/> so callers can safely read
+        /// <see cref="VulkanRTManager.ColorOutputTex"/> or run GPU sync after
+        /// <see cref="RenderIsolated"/>.
+        /// </summary>
+        public void WithRenderContext(VulkanRTManager rt, Action action)
+        {
+            var prevRenderer = Current;
+            var prevRT       = VulkanRTManager.Current;
+            try
+            {
+                Current                 = this;
+                VulkanRTManager.Current = rt;
+                action();
+            }
+            finally
+            {
+                Current                 = prevRenderer;
+                VulkanRTManager.Current = prevRT;
+            }
+        }
+
+        public void Render(Virtual3D.Graphics.IRenderContext ctx, CameraComponent camera, GameGraph graph)
+        {
+            if (ctx is Virtual3D.Graphics.DX12.RenderContextDX12 dxCtx)
+            {
+                RenderDx12(dxCtx, camera, graph);
+                return;
+            }
+            if (ctx is not VulkanRTManager rt)
+                throw new ArgumentException("Render requires VulkanRTManager or RenderContextDX12.", nameof(ctx));
+            Render(rt, camera, graph);
+        }
+
+        /// <summary>DX12 deferred frame: mesh pass + GTAO + cinematic SSR via <see cref="RasterManagerDX12"/>.</summary>
+        public void RenderDx12(Virtual3D.Graphics.DX12.RenderContextDX12 ctx, CameraComponent camera, GameGraph graph)
+        {
+            _renderContextDx12 = ctx;
+            try
+            {
+                if (_rasterManagerDx12 == null)
+                    _rasterManagerDx12 = new Virtual3D.Graphics.DX12.RasterManagerDX12((Virtual3D.Graphics.DX12.GraphicsAPIDX12)ctx.Graphics, ctx);
+
+                if (graph != null)
+                    SyncFromGraph(graph);
+
+                var view = camera.GetViewMatrix();
+                var proj = camera.GetProjectionMatrix();
+                // Match Vulkan: CamPos from Invert(view); near/far from the camera lens.
+                var camPos = Matrix4.Invert(view).ExtractTranslation();
+                float near = camera.NearPlane;
+                float far = camera.FarPlane;
+                // DX12: never run GTAO/SSR until those passes match Vulkan depth/normal space.
+                bool enableSsr = false;
+                bool enableGtao = false;
+                if (Virtual3D.Graphics.Graphics.Backend != Virtual3D.Graphics.GraphicsBackend.DX12)
+                {
+                    enableSsr = EnableCinematicSSR
+                        || InstancePostProcesses.Exists(p => p is Virtual3D.World.CinematicSSR { Enabled: true });
+                    enableGtao = EnableGtao;
+                }
+
+                // Inject/remove Sun+Moon on the live ECS before lighting upload.
+                // Always sync: leaving PBR sky must deactivate celestial lights (and their shadows).
+                _rasterManagerDx12.SyncPbrSkyCelestialLightsToRegistry(_ecsWorld.Registry);
+
+                // Bake LUTs/IBL outside the frame command list (nested ExecuteImmediate is unsafe).
+                _rasterManagerDx12.PreparePbrSky();
+
+                ctx.Graphics.ExecuteImmediate(Virtual3D.Graphics.QueueKind.Graphics, cmd =>
+                {
+                    _rasterManagerDx12.RenderFrame(
+                        cmd, _ecsWorld.Registry, in view, in proj, camPos, near, far,
+                        enableGtao: enableGtao,
+                        enableSsr: enableSsr);
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameRenderer.RenderDx12] {ex.GetType().Name}: {ex.Message}");
+                if (ctx.Graphics is Virtual3D.Graphics.DX12.GraphicsAPIDX12 dx)
+                    dx.DumpDebugMessages("RenderDx12");
+                throw;
+            }
+        }
+
+        /// <summary>Ensure a DX12 render context exists when the graphics backend is DX12.</summary>
+        public Virtual3D.Graphics.DX12.RenderContextDX12 EnsureDx12Context(uint width, uint height)
+        {
+            if (_renderContextDx12 == null)
+            {
+                var api = (Virtual3D.Graphics.DX12.GraphicsAPIDX12)Virtual3D.Graphics.Graphics.API;
+                _renderContextDx12 = new Virtual3D.Graphics.DX12.RenderContextDX12(api, width, height);
+            }
+            else
+            {
+                _renderContextDx12.Resize(width, height);
+            }
+            return _renderContextDx12;
+        }
+
+        public void Render(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
+        {
+            // Editor SceneView: never join the GPU fence wait on this thread (60 Hz lock).
+            // Skip the kick if the previous record/submit is still running.
+            // Embedded tool previews (SkipRaytracePass) call Wait()/WaitForPresentationComplete
+            // after Render — skipping here leaves the blit on a black/stale SDR buffer.
+            if (ProjectInfo.Mode == EngineMode.Editor && IsRenderTaskInFlight && !SkipRaytracePass)
+                return;
+
+            if (_activeRenderTask != null)
+            {
+                Profiler.BeginSample("CPU: Wait For Render Task");
+                _activeRenderTask.Wait();
+                Profiler.EndSample("CPU: Wait For Render Task");
+            }
+
+            // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
+            // vkWaitForFences is thread-safe, but vkResetFences is not — RenderECS resets the same
+            // fences, so ExecuteRenderPipeline must await this task before recording starts.
+            // For C# frame lifecycle, next FrameIndex = (_frameCount+1) % 2.
+            // With UseRustFrameLifecycle, FrameIndex is already set by Rust before HostRender runs.
+            if (_rasterManager != null)
+                _rasterManager.SignalRasterFinishedSemaphore = !SkipRaytracePass;
+            bool waitPostProcessFence = !SkipRaytracePass;
+            // Tool previews: do not kick a background pre-wait. That wait used to block on compute
+            // fences stuck behind SceneView FrameSync, and RenderIsolated.Wait() joined it.
+            if (!UseOverlappedGameRendering && !SkipRaytracePass)
+            {
+                int preWaitIdx = UseRustFrameLifecycle
+                    ? FrameIndex
+                    : (int)((_frameCount + 1) % 2);
+                var rm  = _rasterManager;
+                var rtm = rt;
+                _framePreWaitTask = System.Threading.Tasks.Task.Run(() =>
+                {
+                    rm?.WaitForFrameGpuComplete(preWaitIdx);
+                    if (waitPostProcessFence)
+                        rtm?.WaitForPostProcessGpuComplete(preWaitIdx);
+                });
+            }
+            else
+            {
+                _framePreWaitTask = null;
+            }
+
+            if (!_lodDiagnosticSessionStarted && MeshLodDiagnostics.Enabled)
+            {
+                MeshLodDiagnostics.BeginSession();
+                _lodDiagnosticSessionStarted = true;
+                if (!string.IsNullOrEmpty(MeshLodDiagnostics.LogFilePath))
+                    EngineDiagnostics.LogVerbose($"[MeshLod] Diagnostic log: {MeshLodDiagnostics.LogFilePath}");
+            }
+
+            Profiler.BeginSample("CPU: Prewarm + Import");
+            if (!SkipRaytracePass)
+            {
+                EnsureUserMaterialTexturesImported(_ecsWorld.Registry);
+                rt?.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
+                rt?.ProcessPendingTextureImports();
+                rt?.ProcessPendingMeshInvalidations();
+                if (rt != null) PrewarmEditorDrawMeshes(rt);
+                rt?.WaitForTexturesECS(_ecsWorld);
+                rt?.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
+                rt?.ProcessPendingTextureImports();
+                if (rt != null && rt.DescriptorDirty)
+                    rt.UpdateDescriptors();
+            }
+            else
+            {
+                // Tool preview: skip heavy prewarm, but particle sprites still need bindless
+                // slots resolved on the main thread (worker only queues _pendingImports).
+                rt?.ProcessPendingMeshInvalidations();
+                PrepareToolPreviewParticleTextures(rt);
+                if (!EnableParticles && rt != null && rt.DescriptorDirty)
+                    rt.UpdateDescriptors();
+            }
+            Profiler.EndSample("CPU: Prewarm + Import");
+
+            if (!UseRustFrameLifecycle)
+            {
+                _frameCount++;
+                // Embedded previews must not flip the shared static FrameIndex — SceneView's
+                // FrameSync slots / PP waits / temporal god-ray history all key off it.
+                if (!SkipRaytracePass)
+                    FrameIndex = (int)(_frameCount % 2);
+            }
+
+            Current = this;
+            VulkanRTManager.Current = rt;
+            if (!SkipRaytracePass && _rasterManager != null)
+                VulkanRasterManager.PromoteInstance(_rasterManager);
+            _nearPlane = camera.NearPlane;
+            _farPlane = camera.FarPlane;
+            _currentFOV = camera.FieldOfView;
+
+            if (graph != null)
+            {
+                graph.UpdateAnimationMatrices();
+
+                bool structureDirty = graph.StructureDirty;
+                bool graphDirty = graph.IsDirty;
+                if (graphDirty)
+                    graph.IsDirty = false;
+
+                // Sync animated transforms / skeletal state into ECS every frame (cheap).
+                graph.BakeToECS(_ecsWorld.Registry);
+
+                if (structureDirty)
+                {
+                    _dirtyBakeFrames = 3;
+                    InvalidateCache();
+                }
+                else if (graphDirty)
+                {
+                    _dirtyBakeFrames = Math.Max(_dirtyBakeFrames, 1);
+                }
+
+                if (_dirtyBakeFrames > 0)
+                {
+                    if (ProjectInfo.Mode == EngineMode.Editor)
+                    {
+                        // BakeToECS already ran this frame. A full Bake() GPU-stalls both
+                        // in-flight 3D slots and locks the editor to display refresh.
+                        PrewarmRenderGpuResources(_ecsWorld.Registry);
+                    }
+                    else
+                    {
+                        Bake(graph);
+                    }
+                    _dirtyBakeFrames--;
+                }
+            }
+
+            PrewarmRenderGpuResources(_ecsWorld.Registry);
+
+            // 1. Perform ECS culling and updates synchronously on Gameplay/Main thread
+            Profiler.BeginSample("CPU: ECS Cull + Update");
+            _ecsWorld.Render(camera);
+            if (!SkipRaytracePass)
+                SyncVolumetricFogFromScene();
+            Profiler.EndSample("CPU: ECS Cull + Update");
+
+            Profiler.BeginSample("CPU: Bone Matrix Update");
+            // Update bone matrices (must be done after waiting because bone buffer is shared)
+            rt.UpdateBoneMatrices(_ecsWorld.Registry);
+            Profiler.EndSample("CPU: Bone Matrix Update");
+
+            int fbW = rt.Width;
+            int fbH = rt.Height;
+            EnsureResources(rt, fbW, fbH);
+            // After raster manager exists: freeze VFX to the same graph pose BakeToECS just
+            // copied into ECS. The render task must not re-read the live graph.
+            _rasterManager?.CaptureParticlePosesForFrame(graph);
+
+            HasAnyRTNodes = false;
+            HasSkeletalNodes = false;
+            bool hasSkeletal = false;
+            var reg = _ecsWorld.Registry;
+            for (int i = 0; i < reg.EntityCount; i++)
+            {
+                if (reg.EntityActive[i] && (reg.ComponentMask[i] & ECSRegistry.MaskRenderable) != 0)
+                {
+                    var rKind = reg.Renderables[i].RenderKind;
+                    if (rKind == RenderKind.Raytraced || rKind == RenderKind.RasterizerRT)
+                    {
+                        HasAnyRTNodes = true;
+                    }
+                    if (reg.Renderables[i].IsSkeletal)
+                    {
+                        hasSkeletal = true;
+                    }
+                }
+            }
+            HasSkeletalNodes = hasSkeletal;
+
+            var viewMatrix = camera.GetViewMatrix();
+            var invViewMatrix = Matrix4.Invert(viewMatrix);
+            var camForward = -invViewMatrix.Column2.Xyz;
+            Renderer.CameraPosition = camera.Owner?.WorldPosition ?? invViewMatrix.ExtractTranslation();
+
+            // Sync celestial Sun/Moon into the live ECS before cache matching / snapshot copy.
+            // Always run so switching away from PBR sky deactivates the injected sun/moon (+ shadows).
+            _rasterManager?.SyncPbrSkyCelestialLightsToRegistry(_ecsWorld.Registry);
+            _rasterManagerDx12?.SyncPbrSkyCelestialLightsToRegistry(_ecsWorld.Registry);
+
+            var editorKeys = GetEditorStateKeys?.Invoke() ?? (null, Vector3.Zero, 0, 0);
+
+            // Determine if we can use the cached command buffer for this FrameIndex
+            var cached = System.Threading.Volatile.Read(ref _cachedSnapshots[FrameIndex]);
+            bool record = true;
+            bool basicMatch = false;
+            bool canReuseCachedCommands = false;
+
+            // Skeletal meshes animate bones every frame; replay skips GPU skinning and corrupts instance state.
+            if (DisableCommandCache || ProjectInfo.Mode == EngineMode.Editor || hasSkeletal)
+            {
+                record = true;
+            }
+            else if (cached != null)
+            {
+                // Check if all camera parameters and visible lists match cached state
+                basicMatch = 
+                    editorKeys.selectedNode == cached.SelectedNode &&
+                    editorKeys.position == cached.SelectedNodePosition &&
+                    editorKeys.editMode == cached.EditMode &&
+                    editorKeys.spaceMode == cached.SpaceMode &&
+                    viewMatrix == cached.ViewMatrix &&
+                    camera.GetProjectionMatrix() == cached.ProjMatrix &&
+                    camera.NearPlane == cached.Near &&
+                    camera.FarPlane == cached.Far &&
+                    camera.FieldOfView == cached.FOV &&
+                    camera.Owner.WorldPosition == cached.CamPos &&
+                    camForward == cached.CamForward &&
+                    HasAnyRTNodes == cached.HasAnyRTNodes &&
+                    hasSkeletal == cached.HasSkeletalNodes &&
+                    _ecsWorld.VisibleEntities.Count == cached.VisibleEntitiesSnapshot.Count &&
+                    InstancePostProcesses.Count == cached.PostProcesses.Count;
+
+                if (basicMatch)
+                {
+                    // Check visible entities list
+                    for (int i = 0; i < _ecsWorld.VisibleEntities.Count; i++)
+                    {
+                        if (_ecsWorld.VisibleEntities[i] != cached.VisibleEntitiesSnapshot[i])
+                        {
+                            basicMatch = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (basicMatch)
+                {
+                    // Check post-processes list
+                    for (int i = 0; i < InstancePostProcesses.Count; i++)
+                    {
+                        if (InstancePostProcesses[i] != cached.PostProcesses[i])
+                        {
+                            basicMatch = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (basicMatch)
+                {
+                    // Check registry match directly on the main thread (completely allocation-free!)
+                    if (_ecsWorld.Registry.Matches(cached.RegistrySnapshot))
+                    {
+                        // Scene is static! Force jitter to Zero for temporal convergence and buffer reuse
+                        _currentJitter = Vector2.Zero;
+
+                        canReuseCachedCommands = _frameCount >= _cacheReuseAllowedAfterFrame
+                            && !hasSkeletal
+                            && (_rasterManager?.HasPendingUserMaterialPipelines != true)
+                            && (_rasterManager?.BypassHiZFrames == 0)
+                            && (_dirtyBakeFrames == 0);
+
+                        if (cached.Jitter == Vector2.Zero && (rt == null || !rt.DescriptorDirty) && canReuseCachedCommands)
+                        {
+                            record = false;
+                        }
+                    }
+                }
+            }
+
+            Profiler.BeginSample("CPU: Snapshot Build");
+            if (record)
+            {
+                if (cached == null)
+                {
+                    cached = new RenderFrameSnapshot
+                    {
+                        RegistrySnapshot = new ECSRegistry(),
+                        VisibleEntitiesSnapshot = new List<int>(),
+                        PostProcesses = new List<PostProcess>()
+                    };
+                    System.Threading.Volatile.Write(ref _cachedSnapshots[FrameIndex], cached);
+                }
+
+                // Copy state into cached snapshot (completely allocation-free!)
+                if (cached.RegistrySnapshot.StructureMatches(_ecsWorld.Registry))
+                    cached.RegistrySnapshot.CopyDynamicFrom(_ecsWorld.Registry);
+                else
+                    cached.RegistrySnapshot.CopyFrom(_ecsWorld.Registry);
+                
+                cached.VisibleEntitiesSnapshot.Clear();
+                cached.VisibleEntitiesSnapshot.AddRange(_ecsWorld.VisibleEntities);
+                
+                cached.ViewMatrix = viewMatrix;
+                cached.ProjMatrix = camera.GetProjectionMatrix();
+                cached.Near = camera.NearPlane;
+                cached.Far = camera.FarPlane;
+                cached.FOV = camera.FieldOfView;
+                cached.CamPos = camera.Owner.WorldPosition;
+                cached.CamForward = camForward;
+                cached.Jitter = _currentJitter;
+                cached.HasAnyRTNodes = HasAnyRTNodes;
+                cached.HasSkeletalNodes = hasSkeletal;
+                cached.SelectedNode = editorKeys.selectedNode;
+                cached.SelectedNodePosition = editorKeys.position;
+                cached.EditMode = editorKeys.editMode;
+                cached.SpaceMode = editorKeys.spaceMode;
+                
+                cached.PostProcesses.Clear();
+                cached.PostProcesses.AddRange(InstancePostProcesses);
+            }
+
+            Profiler.EndSample("CPU: Snapshot Build");
+            Profiler.SetContext("Resolution", $"{fbW}x{fbH} @ scale {_renderScale:P0}");
+            Profiler.SetContext("Mode", ProjectInfo.Mode.ToString());
+            Profiler.SetContext("CommandCache", record ? "record" : "replay");
+            Profiler.SetContext("Bloom", BloomProfilerLabel());
+            Profiler.SetContext("HalfResShading", HalfResShading ? "on" : "off");
+            Profiler.SetContext("HalfResResolve", HalfResResolve ? "on" : "off");
+            Profiler.SetContext("ResolveTileSkip", ResolveTileSkip ? "on" : "off");
+            bool gpuCullActive = GpuDrivenInstances && ProjectInfo.Mode == EngineMode.Editor && EnableEditorGpuCull;
+            Profiler.SetContext("GpuDrivenInstances", GpuDrivenInstances ? "on" : "off");
+            Profiler.SetContext("StaticInstancePool", StaticInstancePool ? "on" : "off");
+            Profiler.SetContext("GpuCull", gpuCullActive ? "on" : "off (CPU path)");
+            Profiler.SetContext("MeshLod", MeshLodEnabled ? "on" : "off");
+            Profiler.SetContext("VolumetricFog", _enableVolumetricFog ? "on" : "off");
+            Profiler.SetContext("Upscaling", Upscaling.ToString());
+            Profiler.SetContext("VSM", GameRenderer.EnableVirtualShadowMaps ? "on" : "off");
+            Profiler.SetContext("VsmDebug", GameRenderer.VsmDebugVisualize ? "on" : "off");
+            Profiler.SetContext("Entities", reg.EntityCount);
+            Profiler.SetContext("VisibleEntities", _ecsWorld.VisibleEntities.Count);
+            Profiler.SetContext("VRS",
+                _rasterManager != null && rt?.Context.VRSSupported == true
+                    ? (ProjectInfo.Mode == EngineMode.Editor ? "supported-off-in-editor" : "active")
+                    : "unsupported");
+
+            // Previews always use slot 0 so a single fence gates in-flight work (no ping-pong stalls).
+            int submitFrameIdx = SkipRaytracePass
+                ? 0
+                : FrameIndex;
+            _lastSubmitFrameIndex = submitFrameIdx;
+            // Previews must not clear shared FrameSync slots — that races SceneView (god-ray flicker).
+            if (!SkipRaytracePass)
+                rt?.Context.FrameSync.BeginFrameSlot(submitFrameIdx);
+
+            if (UseOverlappedGameRendering)
+            {
+                var slotTask = _frameSlotTasks[submitFrameIdx];
+                if (slotTask != null && !slotTask.IsCompleted)
+                {
+                    Profiler.BeginSample("CPU: Wait For Frame Slot");
+                    slotTask.Wait();
+                    Profiler.EndSample("CPU: Wait For Frame Slot");
+                }
+            }
+
+            // Tool previews: fire-and-forget like SceneView's deferred 3D. Never GPU-wait on the
+            // UI / AfterSwapchainPresent thread — that is what made orbit feel like 1 FPS while
+            // UpdateFrame still reported 1000+ FPS.
+            if (SkipRaytracePass)
+            {
+                var capturedRt = rt;
+                var capturedSnap = cached!;
+                var capturedCam = camera;
+                var capturedRecord = record;
+                int pinnedFrame = submitFrameIdx;
+                _activeRenderTask = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var prevRenderer = Current;
+                    var prevRT = VulkanRTManager.Current;
+                    var prevRaster = VulkanRasterManager.FindForRt(prevRT) ?? prevRenderer?.RasterManager;
+                    try
+                    {
+                        Current = this;
+                        VulkanRTManager.Current = capturedRt;
+                        ExecuteRenderPipeline(capturedRt, capturedSnap, capturedCam, capturedRecord, pinnedFrame);
+                        // Submit returns before the GPU finishes. Keep the task in-flight until
+                        // this preview's fences signal so AfterPresent / Resize cannot treat
+                        // "CPU submit done" as "GPU idle" and stomp in-flight SDR targets.
+                        _rasterManager?.WaitForFrameGpuComplete(pinnedFrame);
+                    }
+                    catch (Exception ex)
+                    {
+                        var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
+                        Console.WriteLine($"[GameRenderer] Preview render task failed: {root.GetType().Name}: {root.Message}");
+                    }
+                    finally
+                    {
+                        Current = prevRenderer;
+                        VulkanRTManager.Current = prevRT;
+                        if (prevRaster != null)
+                            VulkanRasterManager.PromoteInstance(prevRaster);
+                    }
+                });
+                _frameSlotTasks[submitFrameIdx] = _activeRenderTask;
+                return;
+            }
+
+            _activeRenderTask = System.Threading.Tasks.Task.Run(() =>
+            {
+                // Pin the frame index for the whole submit chain — RT skinning / PP use FrameIndex internally.
+                int pinnedFrame = submitFrameIdx;
+                int prevFrameIndex = FrameIndex;
+                FrameIndex = pinnedFrame;
+                try
+                {
+                    ExecuteRenderPipeline(rt, cached!, camera, record, pinnedFrame);
+                }
+                catch (Exception ex)
+                {
+                    var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
+                    Console.WriteLine($"[GameRenderer] Render task failed: {root.GetType().Name}: {root.Message}");
+                    Console.WriteLine(root.StackTrace);
+                    throw;
+                }
+                finally
+                {
+                    FrameIndex = prevFrameIndex;
+                }
+            });
+            _frameSlotTasks[submitFrameIdx] = _activeRenderTask;
+        }
+
+        private void ExecuteRenderPipeline(VulkanRTManager rt, RenderFrameSnapshot snapshot, CameraComponent camera, bool record, int submitFrameIdx)
+        {
+            // Pre-wait may still be blocking on the raster/PP fences from a background thread.
+            // Await it here so RenderECS/DispatchPostProcessing can safely Wait+Reset those fences.
+            if (_framePreWaitTask != null)
+            {
+                Profiler.BeginSample("CPU: Wait For Pre-Wait Task");
+                _framePreWaitTask.Wait();
+                _framePreWaitTask = null;
+                Profiler.EndSample("CPU: Wait For Pre-Wait Task");
+            }
+
+            bool needsFullRtPass = snapshot.HasAnyRTNodes && !SkipRaytracePass;
+            bool needsRtSubmit = needsFullRtPass;
+            rt.LastOutputIsHybrid = needsFullRtPass && rt.HybridHdrImage.Handle != 0;
+
+            if (!record)
+            {
+                // We are not recording! Simply wait for fences and submit the pre-recorded command buffers directly on this thread.
+                // 1. Wait for Rasterizer fence & submit
+                _rasterManager?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: true, record: false, frameIdx: submitFrameIdx);
+
+                if (!SkipRaytracePass)
+                {
+                    // 2. Wait for Raytracing fence & submit
+                    if (needsFullRtPass)
+                    {
+                        rt.RenderECS(null!, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: true, record: false, frameIdx: submitFrameIdx);
+                    }
+
+                    // 3. Wait for Post-Processing fence & submit
+                    rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: true, record: false, frameIdx: submitFrameIdx);
+                }
+                
+                // 4. Upscaling Dispatch (Native Vulkan: TSR3 or FSR3)
+                if (Upscaling != UpScalingType.None && _currentUpscaler != null)
+                {
+                    Profiler.BeginSample($"{Upscaling} - Total");
+                    bool success = _currentUpscaler.Upscale(null, null, null, null, snapshot.Jitter);
+                    Profiler.EndSample($"{Upscaling} - Total");
+                }
+                return;
+            }
+
+            // Skeletal meshes animate every frame; record raster (incl. compute skinning) before RT.
+            // RT pass shares VulkanRTManager with raster (textures/meshes/pipeline) — never record both in parallel.
+            bool serialRecord = snapshot.HasSkeletalNodes || UseOverlappedGameRendering || needsFullRtPass || SkipRaytracePass;
+            bool recordedRaster = false;
+            if (serialRecord)
+            {
+                recordedRaster = _rasterManager?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
+
+                if (needsFullRtPass)
+                {
+                    var tempWorld = new ECSWorld(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot);
+                    rt.RenderECS(tempWorld, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: false, record: true, frameIdx: submitFrameIdx);
+                }
+            }
+            else
+            {
+                var recordRasterTask = System.Threading.Tasks.Task.Run(() =>
+                {
+                    recordedRaster = _rasterManager?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
+                });
+
+                var recordRTTask = System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (needsFullRtPass)
+                    {
+                        var tempWorld = new ECSWorld(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot);
+                        rt.RenderECS(tempWorld, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: false, record: true, frameIdx: submitFrameIdx);
+                    }
+                });
+
+                System.Threading.Tasks.Task.WaitAll(recordRasterTask, recordRTTask);
+            }
+
+            if (SkipRaytracePass)
+            {
+                // Only submit when RenderECS actually recorded (not GPU-busy skip).
+                if (recordedRaster)
+                    _rasterManager?.SubmitECS();
+                return;
+            }
+
+            // Always record post-processing — even when the effect chain is empty, the submit must
+            // wait on the raster timeline value before signaling PP complete.
+            rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: false, record: true, frameIdx: submitFrameIdx);
+
+            // Sequentially submit recorded command buffers in strict Vulkan semaphore sequence
+            // 1. Submit Rasterizer
+            _rasterManager?.SubmitECS();
+
+            // 2. Submit Raytracing (if active)
+            if (needsRtSubmit)
+            {
+                rt.SubmitRenderECS(submitFrameIdx);
+            }
+
+            // 3. Submit Post-Processing (waits on raster finished semaphore)
+            rt.SubmitPostProcessing(needsFullRtPass, submitFrameIdx);
+
+            // 4. Upscaling Dispatch — native vendor SDKs (FSR3, DLSS) are skipped in editor to reduce
+            //    GPU load / isolate TDR risk; TSR3 is our own compute shader and is safe in editor.
+            bool upscalerSafeInEditor = Upscaling == UpScalingType.TSR3;
+            if (Upscaling != UpScalingType.None && _currentUpscaler != null &&
+                (upscalerSafeInEditor || ProjectInfo.Mode != EngineMode.Editor))
+            {
+                Profiler.BeginSample($"{Upscaling} - Total");
+                _currentUpscaler.Upscale(null, null, null, null, snapshot.Jitter);
+                Profiler.EndSample($"{Upscaling} - Total");
+            }
+        }
+
+        public void InvalidateCache()
+        {
+            // Property edits (e.g. RenderKind → Raytraced) call InvalidateAllCaches from the UI
+            // thread while the previous frame's render task may still be reading ODO / resolve lists.
+            // Never join the active task from inside itself — ProcessPendingPipelineBuilds can call
+            // InvalidateAllCaches mid-record and would deadlock the preview worker forever.
+            WaitForActiveRenderTask();
+
+            System.Threading.Volatile.Write(ref _cachedSnapshots[0], null);
+            System.Threading.Volatile.Write(ref _cachedSnapshots[1], null);
+            // Both FrameIndex slots must re-record before replay is safe (e.g. after custom material pipelines build).
+            _cacheReuseAllowedAfterFrame = _frameCount + 4;
+            _rasterManager?.InvalidateResolveCaches();
+        }
+
+        /// <summary>
+        /// Blocks until the in-flight render task finishes so resolve/ODO/raster CPU state
+        /// is not mutated concurrently (InvalidateAllCaches runs from the UI thread).
+        /// </summary>
+        private void WaitForActiveRenderTask()
+        {
+            var task = _activeRenderTask;
+            if (task == null || task.IsCompleted)
+                return;
+
+            // Joining the task that is currently executing this call is a permanent deadlock.
+            if (System.Threading.Tasks.Task.CurrentId is int id && id == task.Id)
+                return;
+
+            try
+            {
+                task.Wait();
+            }
+            catch (AggregateException ex)
+            {
+                var root = ex.GetBaseException();
+                Console.WriteLine($"[GameRenderer] Render task failed during cache invalidation: {root.GetType().Name}: {root.Message}");
+                throw;
+            }
+        }
+
+        private static void EnsureUserMaterialTexturesImported(ECSRegistry registry)
+        {
+            var rt = VulkanRTManager.Current;
+            if (rt == null) return;
+
+            for (int i = 0; i < registry.EntityCount; i++)
+            {
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                if (registry.Renderables[i].Material is UserMaterial userMat)
+                {
+                    ResourceManager.EnsureUserMaterialTexturesReady(userMat);
+                }
+            }
+        }
+
+        public void SetRenderScale(float scale, int width, int height)
+        {
+            if (_renderScale != scale)
+            {
+                _renderScale = scale;
+                EngineDiagnostics.LogVerbose($"[GameRenderer] RenderScale set to {scale * 100}%");
+                InvalidateCache();
+            }
+        }
+
+        public void ToggleUpscaling()
+        {
+            if (Upscaling == UpScalingType.None) Upscaling = UpScalingType.TSR3;
+            else if (Upscaling == UpScalingType.TSR3) Upscaling = UpScalingType.FSR3;
+            else Upscaling = UpScalingType.None;
+
+            EngineDiagnostics.LogVerbose($"[GameRenderer] Upscaling Method: {Upscaling}");
+        }
+
+        private void EnsureResources(VulkanRTManager rt, int w, int h)
+        {
+            if (Upscalers.Count == 0)
+            {
+                // Embedded previews skip upscalers entirely — allocating TSR/FSR for a 420²
+                // tool viewport is waste and can fight the SceneView upscaler on the device.
+                if (!SkipRaytracePass)
+                {
+                    Upscalers[UpScalingType.TSR3] = new TSRUpscaler();
+                    Upscalers[UpScalingType.FSR3] = new FSR3Upscaler();
+                    foreach (var u in Upscalers.Values) u.Initialize(w, h);
+                    if (Upscalers.TryGetValue(Upscaling, out var curU))
+                        _currentUpscaler = curU;
+                }
+                else
+                {
+                    Upscaling = UpScalingType.None;
+                }
+            }
+
+            int renderW = (Upscaling == UpScalingType.None) ? w : (int)(w * _renderScale);
+            int renderH = (Upscaling == UpScalingType.None) ? h : (int)(h * _renderScale);
+
+            if (rt != null)
+            {
+                rt.Resize(w, h, renderW, renderH);
+                
+                if (_width != w || _height != h || _renderWidth != renderW || _renderHeight != renderH)
+                {
+                    _width = w; _height = h;
+                    _renderWidth = renderW; _renderHeight = renderH;
+                    InvalidateCache();
+                }
+            }
+
+            // Never keep a RasterManager that was accidentally baked against a foreign RT
+            // (I3DPreview Bake used to attach to SceneView's RT via ambient Current).
+            if (_rasterManager != null && rt != null && !ReferenceEquals(_rasterManager.BoundRt, rt))
+            {
+                Console.WriteLine("[GameRenderer] Rebinding RasterManager — was attached to a different RT (preview/SceneView mixup).");
+                try { _rasterManager.Dispose(); }
+                catch (Exception ex) { Console.WriteLine($"[GameRenderer] RasterManager dispose: {ex.Message}"); }
+                _rasterManager = null;
+            }
+
+            if (_rasterManager == null && rt != null)
+            {
+                _rasterManager = new VulkanRasterManager(rt, MinimalToolPreview, EnableParticles);
+            }
+
+            if (_currentUpscaler != null)
+            {
+                _currentUpscaler.Resize(w, h, renderW, renderH);
+            }
+        }
+
+        public void Dispose()
+        {
+            _framePreWaitTask?.Wait();
+            _activeRenderTask?.Wait();
+            try
+            {
+                // Preview renderers must not wait on VulkanRTManager.Current's post-process fence
+                // (usually SceneView) — that stalls/desyncs the main viewport on tool close.
+                if (SkipRaytracePass || MinimalToolPreview)
+                {
+                    _rasterManager?.WaitForFrameGpuComplete(0);
+                    _rasterManager?.WaitForFrameGpuComplete(1);
+                }
+                else
+                {
+                    WaitForGpuFrameComplete();
+                }
+            }
+            catch { }
+
+            if (Current == this)
+                Current = null;
+
+            lock (_instances)
+            {
+                _instances.Remove(this);
+            }
+            _rasterManager?.Dispose();
+            _rasterManagerDx12?.Dispose();
+            _renderContextDx12?.Dispose();
+            _rasterManager = null;
+            _rasterManagerDx12 = null;
+            _renderContextDx12 = null;
+            _rasterManager = null;
+        }
+    }
+
+    public class RenderFrameSnapshot
+    {
+        public ECSRegistry RegistrySnapshot;
+        public List<int> VisibleEntitiesSnapshot;
+        public Matrix4 ViewMatrix;
+        public Matrix4 ProjMatrix;
+        public float Near;
+        public float Far;
+        public float FOV;
+        public Vector3 CamPos;
+        public Vector3 CamForward;
+        public Vector2 Jitter;
+        public bool HasAnyRTNodes;
+        public bool HasSkeletalNodes;
+        public List<PostProcess> PostProcesses;
+        public GraphNode? SelectedNode;
+        public Vector3 SelectedNodePosition;
+        public int EditMode;
+        public int SpaceMode;
+
+        public bool Matches(RenderFrameSnapshot other)
+        {
+            if (other == null) return false;
+            if (SelectedNode != other.SelectedNode) return false;
+            if (SelectedNodePosition != other.SelectedNodePosition) return false;
+            if (EditMode != other.EditMode) return false;
+            if (SpaceMode != other.SpaceMode) return false;
+            if (ViewMatrix != other.ViewMatrix) return false;
+            if (ProjMatrix != other.ProjMatrix) return false;
+            if (Near != other.Near) return false;
+            if (Far != other.Far) return false;
+            if (FOV != other.FOV) return false;
+            if (CamPos != other.CamPos) return false;
+            if (CamForward != other.CamForward) return false;
+            if (Jitter != other.Jitter) return false;
+            if (HasAnyRTNodes != other.HasAnyRTNodes) return false;
+            if (HasSkeletalNodes != other.HasSkeletalNodes) return false;
+
+            if (VisibleEntitiesSnapshot.Count != other.VisibleEntitiesSnapshot.Count) return false;
+            for (int i = 0; i < VisibleEntitiesSnapshot.Count; i++)
+            {
+                if (VisibleEntitiesSnapshot[i] != other.VisibleEntitiesSnapshot[i]) return false;
+            }
+
+            if (PostProcesses.Count != other.PostProcesses.Count) return false;
+            for (int i = 0; i < PostProcesses.Count; i++)
+            {
+                if (PostProcesses[i] != other.PostProcesses[i]) return false;
+            }
+
+            if (!RegistrySnapshot.Matches(other.RegistrySnapshot)) return false;
+
+            return true;
+        }
+    }
+}

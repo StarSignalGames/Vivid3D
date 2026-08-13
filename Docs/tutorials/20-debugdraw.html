@@ -1,0 +1,106 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DebugDraw - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Outfit:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="tutorials overview">Tutorials overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>Editor basics</h3>
+  <a href="01-hub-and-project.html" data-search="1. Hub and project">1. Hub and project</a>
+  <a href="02-create-primitives.html" data-search="2. Create primitives">2. Create primitives</a>
+  <a href="03-properties-tags-attributes.html" data-search="3. Properties, tags, attributes">3. Properties, tags, attributes</a>
+  <a href="04-play-vs-stop.html" data-search="4. Play versus Stop">4. Play versus Stop</a>
+  <a href="05-content-browser-and-scenes.html" data-search="5. Content Browser and scenes">5. Content Browser and scenes</a>
+</nav>
+<nav class="nav-section">
+  <h3>GameNode craft</h3>
+  <a href="06-minimal-gamenode.html" data-search="6. Minimal GameNode">6. Minimal GameNode</a>
+  <a href="07-input-actions.html" data-search="7. Input actions">7. Input actions</a>
+  <a href="08-transforms-lookat.html" data-search="8. Transforms and LookAt">8. Transforms and LookAt</a>
+  <a href="09-hierarchy-get-vs-find.html" data-search="9. Hierarchy: Get versus Find">9. Hierarchy: Get versus Find</a>
+  <a href="10-tags-and-queries.html" data-search="10. Tags and queries">10. Tags and queries</a>
+  <a href="11-raycast-aiming.html" data-search="11. Raycast aiming">11. Raycast aiming</a>
+  <a href="12-physics-jump.html" data-search="12. Physics jump">12. Physics jump</a>
+  <a href="13-spawn-destroy-fx.html" data-search="13. Spawn, destroy, FX">13. Spawn, destroy, FX</a>
+  <a href="14-scheduling-cooldowns.html" data-search="14. Scheduling and cooldowns">14. Scheduling and cooldowns</a>
+</nav>
+<nav class="nav-section">
+  <h3>Presentation</h3>
+  <a href="15-lights-and-camera.html" data-search="15. Lights and camera">15. Lights and camera</a>
+  <a href="16-assign-materials.html" data-search="16. Assign materials">16. Assign materials</a>
+  <a href="17-custom-v3d-models.html" data-search="17. Custom V3D models">17. Custom V3D models</a>
+  <a href="18-particle-fx.html" data-search="18. Particle FX">18. Particle FX</a>
+  <a href="19-menu-state-ui.html" data-search="19. Menu, State, and UI">19. Menu, State, and UI</a>
+  <a href="20-debugdraw.html" data-search="20. DebugDraw" class="active">20. DebugDraw</a>
+  <a href="21-package-checklist.html" data-search="21. Package checklist">21. Package checklist</a>
+</nav>
+<nav class="nav-section">
+  <h3>Capstone</h3>
+  <a href="22-orb-arena-minigame.html" data-search="22. Orb Arena minigame">22. Orb Arena minigame</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../guide/index.html" data-search="guide">Guide</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor">Editor</a>
+  <a href="../api/index.html" data-search="csharp api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Tutorials</a><span class='sep'>/</span><span>DebugDraw</span></div></div>
+      <h1>20. DebugDraw</h1>
+<p class="lead">Draw invisible assumptions in world space. Rays, ranges, spawn points, and normals become inspectable evidence instead of guesses.</p>
+<h2>Build it</h2>
+<ol>
+  <li>Add a <code class="inline">Debug</code> action that toggles a private visualization flag.</li>
+  <li>Draw the player's aim ray and a sphere at every orb spawn point.</li>
+  <li>Draw a circle or line that communicates hazard activation range.</li>
+  <li>On ray hits, draw a short line from hit position along the surface normal.</li>
+  <li>Disable the toggle and confirm normal gameplay has no persistent debug clutter.</li>
+</ol>
+<pre><code><span class="kw">if</span> (_showDebug)
+{
+    <span class="kw">foreach</span> (<span class="kw">var</span> point <span class="kw">in</span> _orbSpawns)
+        DebugDraw.<span class="fn">Sphere</span>(point.WorldPosition, 0.2f);
+
+    <span class="kw">var</span> hit = <span class="fn">RayCastForward</span>(20f);
+    <span class="kw">var</span> end = hit.Hit ? hit.Position : WorldPosition + Forward * 20f;
+    DebugDraw.<span class="fn">Line</span>(WorldPosition, end);
+    <span class="kw">if</span> (hit.Hit)
+        DebugDraw.<span class="fn">Line</span>(hit.Position, hit.Position + hit.Normal);
+}</code></pre>
+<div class="code-downloads">
+  <h2>Download complete code</h2>
+  <p>Drop these into your project <code class="inline">scripts/</code> folder (one lesson set at a time if types collide).</p>
+  <ul class="download-list">
+    <li><a class="download-btn" href="../assets/tutorials/code/20-ArenaPlayer.cs" download>20-ArenaPlayer.cs</a></li>
+  </ul>
+</div>
+<div class="callout"><strong>Pitfall:</strong> Debug geometry is only useful when its space and lifetime match the question. A world point drawn as a local offset can confidently display the wrong answer.</div>
+<p>References: <a href="../api/ref/debugdraw.html">DebugDraw</a> and <a href="../guide/09-play-debug-iterate.html">Play, debug, iterate</a>.</p>
+<p>Next: <a href="21-package-checklist.html">21. Package checklist</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

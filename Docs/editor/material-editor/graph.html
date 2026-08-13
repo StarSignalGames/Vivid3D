@@ -1,0 +1,85 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Material Graph - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>Material Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="compile clean export">Toolbar</a>
+  <a href="menus.html" data-search="file edit new material">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace</h3>
+  <a href="graph.html" data-search="graph wires pan" class="active">Material Graph</a>
+  <a href="nodes.html" data-search="node palette categories">Nodes</a>
+  <a href="preview.html" data-search="preview sphere cube">Preview</a>
+  <a href="properties.html" data-search="properties inspector">Properties</a>
+  <a href="variables.html" data-search="variables uniforms">Variables</a>
+  <a href="content-browser.html" data-search="content browser">Content Browser</a>
+</nav>
+<nav class="nav-section">
+  <h3>Pipeline</h3>
+  <a href="compile-export.html" data-search="compile export shader">Compile and Export</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../s3d-editor/index.html" data-search="s3d">3D Scene Editor</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">Material Editor</a><span class='sep'>/</span><span>Material Graph</span></div></div>
+      <h1>Material Graph</h1>
+<p class="lead">Window title <strong>Material Graph</strong> (<code class="inline">IMaterialGraph</code> hosting <code class="inline">MaterialGraphEditor : IGraphEditor</code>). Center dock.</p>
+<figure class="doc-figure"><img src="../../assets/editor/material-editor/panel-graph.png" alt="Material Graph" /></figure>
+
+<h2>Navigation and selection</h2>
+<table class="api-table">
+  <tr><th>Input</th><th>Action</th></tr>
+  <tr><td>RMB drag</td><td>Pan the graph</td></tr>
+  <tr><td>RMB click (drag &lt; 10px)</td><td>Open node palette</td></tr>
+  <tr><td>LMB on node</td><td>Select (Shift = multi)</td></tr>
+  <tr><td>LMB drag empty</td><td>Marquee select</td></tr>
+  <tr><td>LMB drag node</td><td>Move selection</td></tr>
+  <tr><td>LMB drag pin</td><td>Create link (<code>EditorGraph.Connect</code>)</td></tr>
+  <tr><td>Delete / Backspace</td><td>Delete selection, hovered pin links, or hovered link</td></tr>
+  <tr><td>F</td><td><code>ZoomToFitOrSelection</code> (pan only; zoom scale is unused)</td></tr>
+  <tr><td>Space / Shift+A</td><td>Open node palette (when graph/node focused)</td></tr>
+</table>
+
+<h2>Links</h2>
+<p>Opposite pin directions, different nodes, matching types or Wildcard. Each input accepts one wire. Helpers may offer Vec4&lt;-&gt;Vec3 split/make and float component auto-complete after a wire attempt.</p>
+
+<h2>Texture drop</h2>
+<p>Dropping a <code class="inline">.png</code> onto the graph spawns a <code class="inline">Texture2DNode</code>. Albedo-named images may prompt smart import of sibling maps via <code class="inline">HelperActions.ImportFullMaterial</code>.</p>
+
+<h2>Selection to Properties</h2>
+<p><code class="inline">OnSelectionChanged</code> / <code class="inline">INodeControl.OnNodeFocused</code> set <code class="inline">EditorGlobals.PropertyTarget</code> when exactly one node is selected.</p>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

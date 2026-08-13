@@ -1,0 +1,1327 @@
+using System;
+using System.Collections.Generic;
+using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
+using Virtual3D.Draw;
+using Virtual3D.UI;
+using VirtualEditor;
+
+namespace VirtualEditor.UI
+{
+    public class IRenderSettingsDialog : IWindow
+    {
+        private const float DefaultSplit = 148f;
+        private const float FormPadding = 12f;
+
+        private enum RenderSettingsCategory
+        {
+            Shadows,
+            Environment,
+            PostProcessing,
+            Performance,
+            Viewport,
+            Advanced
+        }
+
+        private ICheckbox _chkVsm = null!;
+        private ICheckbox _chkVsmPointOnly = null!;
+        private ICheckbox _chkVsmDebug = null!;
+        private ICheckbox _chkShadowCache = null!;
+        private EnumSelector _selectAtlasSize = null!;
+        private TextLabel _lblAtlasValue = null!;
+        private EnumSelector _selectVsmQualityDir = null!;
+        private TextLabel _lblVirtDirValue = null!;
+        private EnumSelector _selectVsmQualitySpot = null!;
+        private TextLabel _lblVirtSpotValue = null!;
+        private EnumSelector _selectVsmQuality = null!;
+        private TextLabel _lblVirtPointValue = null!;
+        private ICheckbox _chkHalfResShading = null!;
+        private ICheckbox _chkHalfResResolve = null!;
+        private ICheckbox _chkResolveTileSkip = null!;
+        private ICheckbox _chkGpuDrivenInstances = null!;
+        private ICheckbox _chkEditorGpuCull = null!;
+        private ICheckbox _chkShowViewportGrid = null!;
+        private ICheckbox _chkMeshLod = null!;
+        private ICheckbox _chkOdo = null!;
+        private ICheckbox _chkDisableCommandCache = null!;
+        private ICheckbox _chkVolumetricFog = null!;
+        private ICheckbox _chkEmissiveBloom = null!;
+        private ICheckbox _chkCinematicSSR = null!;
+        private ICheckbox _chkGtao = null!;
+        private NumberInput _txtGtaoRadius = null!;
+        private NumberInput _txtGtaoIntensity = null!;
+        private NumberInput _txtGtaoQuality = null!;
+        private NumberInput _txtBloomIntensity = null!;
+        private NumberInput _txtBloomBlurRadius = null!;
+        private NumberInput _txtBloomPasses = null!;
+        private NumberInput _txtBloomBoost = null!;
+        private NumberInput _txtBloomThreshold = null!;
+        private EnumSelector _upscaleSelector = null!;
+        private NumberInput _txtRenderScale = null!;
+        private EnumSelector _selectEnvironmentType = null!;
+        private ICheckbox _chkEnableIbl = null!;
+        private IVBox _hdrSkyboxSection = null!;
+        private HdrAssetDropSlot _hdrDropSlot = null!;
+        private NumberInput _txtHdrBrightness = null!;
+        private IHBox _environmentColorRow = null!;
+        private EnvironmentColorSwatch _environmentColorSwatch = null!;
+        private IVBox _pbrSkySection = null!;
+        private EnumSelector _selectPbrTimePreset = null!;
+        private NumberInput _txtPbrTime = null!;
+        private NumberInput _txtPbrDay = null!;
+        private NumberInput _txtPbrLatitude = null!;
+        private NumberInput _txtPbrLongitude = null!;
+        private NumberInput _txtPbrPlayRate = null!;
+        private ICheckbox _chkCloudsEnabled = null!;
+        private EnumSelector _selectCloudAmount = null!;
+        private EnumSelector _selectCloudQuality = null!;
+        private EnumSelector _selectCloudWind = null!;
+        private ICheckbox _chkLightShafts = null!;
+        private EnumSelector _selectShaftStrength = null!;
+        private UIControl _shaftStrengthRow = null!;
+        private NumberInput _txtCloudCenterX = null!;
+        private NumberInput _txtCloudCenterY = null!;
+        private NumberInput _txtCloudCenterZ = null!;
+        private NumberInput _txtCloudExtentX = null!;
+        private NumberInput _txtCloudExtentY = null!;
+        private NumberInput _txtCloudExtentZ = null!;
+        private NumberInput _txtCloudSeed = null!;
+        private TextLabel _lblHint = null!;
+        private bool _syncingEnvironmentUi;
+
+        private UIControl[] _vsmControls = Array.Empty<UIControl>();
+        private UIControl[] _bloomControls = Array.Empty<UIControl>();
+        private readonly Dictionary<RenderSettingsCategory, IVBox> _categoryPanels = new();
+
+        private ISplitter _splitter = null!;
+        private ICategorySelector _categorySelector = null!;
+        private UIControl _rightPanel = null!;
+        private IScrollContainer _settingsScroll = null!;
+        private RenderSettingsCategory _activeCategory = RenderSettingsCategory.Shadows;
+        private float _formWidth = 500f;
+        private bool _splitInitialized;
+
+        public IRenderSettingsDialog()
+        {
+            Title = "Render Settings";
+            Size = new Vector2(720, 560);
+            ShowCloseButton = true;
+            IsResizable = true;
+            EnableScrollbar = false;
+            FooterHeight = 0;
+            BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
+
+            BuildCategoryPanels();
+
+            _splitter = new ISplitter
+            {
+                Orientation = SplitterOrientation.Horizontal,
+                KeepSplitPointFixed = true,
+                MinChildSize = 110f
+            };
+
+            _categorySelector = new ICategorySelector();
+            foreach (RenderSettingsCategory category in Enum.GetValues<RenderSettingsCategory>())
+            {
+                var captured = category;
+                var item = _categorySelector.AddItem(CategoryLabel(captured), () => SelectCategory(captured));
+                if (captured == RenderSettingsCategory.Shadows)
+                    item.IsSelected = true;
+            }
+            _splitter.Control1 = _categorySelector;
+
+            _rightPanel = new UIControl
+            {
+                BackgroundColor = new Vector4(0.14f, 0.14f, 0.17f, 1f),
+                ClipsContent = true
+            };
+
+            _settingsScroll = new IScrollContainer
+            {
+                AllowScrolling = true,
+                ClipsContent = true,
+                Position = Vector2.Zero
+            };
+            _rightPanel.AddChild(_settingsScroll);
+            _splitter.Control2 = _rightPanel;
+            AddChild(_splitter);
+
+            SelectCategory(RenderSettingsCategory.Shadows);
+            UpdateVsmSectionEnabled();
+            UpdateBloomSectionEnabled();
+            UpdateEnvironmentColorVisibility();
+            UpdateHdrSkyboxVisibility();
+            UpdatePbrSkyVisibility();
+        }
+
+        private void BuildCategoryPanels()
+        {
+            var shadows = CreateCategoryPanel(RenderSettingsCategory.Shadows);
+            shadows.AddChild(SectionLabel("Shadows"));
+            _chkVsm = AddCheckbox(shadows, "Virtual Shadow Maps (VSM)", GameRenderer.EnableVirtualShadowMaps);
+            _chkVsm.OnValueChanged = v =>
+            {
+                GameRenderer.EnableVirtualShadowMaps = v;
+                UpdateVsmSectionEnabled();
+                InvalidateRenderer();
+                GameRenderer.Current?.RasterManager?.InvalidateResolveCaches();
+                _lblHint.Text = HintText();
+            };
+            _chkVsmPointOnly = AddCheckbox(shadows, "VSM Point Lights Only (directional = traditional map)", GameRenderer.VsmPointLightsOnly);
+            _chkVsmPointOnly.OnValueChanged = v =>
+            {
+                GameRenderer.VsmPointLightsOnly = v;
+                GameRenderer.Current?.RasterManager?.InvalidateResolveCaches();
+                InvalidateRenderer();
+                _lblHint.Text = HintText();
+            };
+            _chkVsmDebug = AddCheckbox(shadows, "VSM Debug (gray=no page, black=shadow)", GameRenderer.VsmDebugVisualize);
+            _chkVsmDebug.OnValueChanged = v =>
+            {
+                GameRenderer.VsmDebugVisualize = v;
+                if (!v)
+                {
+                    GameRenderer.VsmDebugShowAtlasDepth = false;
+                    GameRenderer.VsmDebugShowReceiverDepth = false;
+                }
+                InvalidateRenderer();
+                _lblHint.Text = HintText();
+            };
+            AddCheckbox(shadows, "VSM Debug — show atlas depth", GameRenderer.VsmDebugShowAtlasDepth).OnValueChanged = v =>
+            {
+                GameRenderer.VsmDebugShowAtlasDepth = v;
+                if (v) GameRenderer.VsmDebugVisualize = true;
+                InvalidateRenderer();
+            };
+            _chkShadowCache = AddCheckbox(shadows, "Shadow Map Cache", GameRenderer.EnableShadowMapCache);
+            _chkShadowCache.OnValueChanged = v => GameRenderer.EnableShadowMapCache = v;
+
+            shadows.AddChild(SectionLabel("Virtual Shadow Maps"));
+            var atlasRow = AddEnumSelectorRow(shadows, "Physical Atlas", typeof(AtlasSize), GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes), out _selectAtlasSize, out _lblAtlasValue);
+            _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
+            _selectAtlasSize.OnValueChanged = _ => ApplyVsmFields();
+            var virtDirRow = AddEnumSelectorRow(shadows, "Virtual Res — Directional", typeof(VSMQuality),
+                GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional), out _selectVsmQualityDir, out _lblVirtDirValue);
+            _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
+            _selectVsmQualityDir.OnValueChanged = _ => ApplyVsmFields();
+            var virtSpotRow = AddEnumSelectorRow(shadows, "Virtual Res — Spot", typeof(VSMQuality),
+                GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot), out _selectVsmQualitySpot, out _lblVirtSpotValue);
+            _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
+            _selectVsmQualitySpot.OnValueChanged = _ => ApplyVsmFields();
+            var virtPointRow = AddEnumSelectorRow(shadows, "Virtual Res — Point", typeof(VSMQuality),
+                GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace), out _selectVsmQuality, out _lblVirtPointValue);
+            _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
+            _selectVsmQuality.OnValueChanged = _ => ApplyVsmFields();
+            _vsmControls = new UIControl[] { _chkVsmPointOnly, atlasRow, virtDirRow, virtSpotRow, virtPointRow };
+            var btnAutoAtlas = new IButton { Text = "Auto VSM Atlas", Size = new Vector2(130, 28), TextScale = 0.65f };
+            btnAutoAtlas.OnClick = AutoConfigureVsmAtlas;
+            shadows.AddChild(btnAutoAtlas);
+
+            var environment = CreateCategoryPanel(RenderSettingsCategory.Environment);
+            environment.AddChild(SectionLabel("Environment"));
+            var envTypeRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
+            envTypeRow.AddChild(new TextLabel { Text = "Environment Type", Size = new Vector2(180, 28), TextScale = 0.7f });
+            _selectEnvironmentType = new EnumSelector(typeof(EnvironmentType))
+            {
+                Size = new Vector2(_formWidth - 190, 28),
+                SelectedValue = GameRenderer.ActiveEnvironmentType,
+                ShowTypePrefix = false,
+                TextScale = 0.7f
+            };
+            _selectEnvironmentType.OnValueChanged = v =>
+            {
+                GameRenderer.ActiveEnvironmentType = (EnvironmentType)v;
+                UpdateEnvironmentColorVisibility();
+                UpdateHdrSkyboxVisibility();
+                UpdatePbrSkyVisibility();
+                if (GameRenderer.UsesPbrSky)
+                {
+                    PbrSkySettings.ForceIblRebake = true;
+                    PbrSkySettings.LastIblBakeHours = float.NaN;
+                }
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            envTypeRow.AddChild(_selectEnvironmentType);
+            environment.AddChild(envTypeRow);
+
+            _chkEnableIbl = AddCheckbox(environment, "Image-Based Lighting (IBL)", GameRenderer.EnableIBL);
+            _chkEnableIbl.OnValueChanged = v =>
+            {
+                GameRenderer.EnableIBL = v;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            _hdrSkyboxSection = new IVBox
+            {
+                Size = new Vector2(_formWidth + FormPadding * 2f, 110),
+                Padding = Vector4.Zero,
+                Interval = 4,
+                AutoSizeChildren = false
+            };
+            _hdrSkyboxSection.AddChild(new TextLabel
+            {
+                Text = "HDR Skybox",
+                Size = new Vector2(_formWidth, 20),
+                TextScale = 0.7f
+            });
+            _hdrDropSlot = new HdrAssetDropSlot
+            {
+                Size = new Vector2(_formWidth, 48),
+                AssetPath = GameRenderer.EnvironmentHdrPath ?? ""
+            };
+            _hdrDropSlot.OnPathDropped = path =>
+            {
+                GameRenderer.EnvironmentHdrPath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+                _hdrDropSlot.AssetPath = GameRenderer.EnvironmentHdrPath;
+                MarkSceneRenderSettingsDirty();
+                GlobalWindows.SceneView?.RequestEnvironmentHdrReload();
+                InvalidateRenderer();
+            };
+            _hdrSkyboxSection.AddChild(_hdrDropSlot);
+            _txtHdrBrightness = AddFloatField(_hdrSkyboxSection, "HDR IBL Brightness", GameRenderer.EnvironmentHdrBrightness, 0.05f, 8f);
+            _txtHdrBrightness.OnTextChanged = _ =>
+            {
+                if (_syncingEnvironmentUi) return;
+                GameRenderer.EnvironmentHdrBrightness = (float)_txtHdrBrightness.Value;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            environment.AddChild(_hdrSkyboxSection);
+
+            _environmentColorRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
+            _environmentColorRow.AddChild(new TextLabel { Text = "Background Color", Size = new Vector2(180, 28), TextScale = 0.7f });
+            var color = GameRenderer.EnvironmentColor;
+            _environmentColorSwatch = new EnvironmentColorSwatch
+            {
+                Size = new Vector2(22, 22),
+                Color = new Vector4(color, 1f)
+            };
+            _environmentColorSwatch.OnClick = OpenEnvironmentColorPicker;
+            _environmentColorRow.AddChild(_environmentColorSwatch);
+            environment.AddChild(_environmentColorRow);
+
+            _pbrSkySection = new IVBox
+            {
+                Size = new Vector2(_formWidth + FormPadding * 2f, 200),
+                Padding = Vector4.Zero,
+                Interval = 8,
+                AutoSizeChildren = false
+            };
+            _pbrSkySection.AddChild(SectionLabel("PBR Sky (SunCalc / Meeus)"));
+            AddEnumSelectorRow(_pbrSkySection, "Time of Day", typeof(PbrSkyTimePreset),
+                PbrSkySettings.DetectTimePreset(), out _selectPbrTimePreset, out _);
+            _selectPbrTimePreset.OnValueChanged = v =>
+            {
+                if (_syncingEnvironmentUi) return;
+                var preset = (PbrSkyTimePreset)v;
+                if (preset == PbrSkyTimePreset.Custom)
+                    return;
+                PbrSkySettings.ApplyTimePreset(preset);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtPbrTime = AddFloatField(_pbrSkySection, "Time (hours)", PbrSkySettings.TimeOfDayHours, 0f, 23.999f);
+            _txtPbrTime.OnTextChanged = _ =>
+            {
+                if (_syncingEnvironmentUi) return;
+                PbrSkySettings.TimeOfDayHours = (float)_txtPbrTime.Value;
+                PbrSkySettings.ForceIblRebake = true;
+                PbrSkySettings.Tick(0f);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtPbrDay = AddIntField(_pbrSkySection, "Day of Year", PbrSkySettings.DayOfYear, 1, 366);
+            _txtPbrDay.OnTextChanged = _ =>
+            {
+                PbrSkySettings.DayOfYear = Math.Clamp((int)_txtPbrDay.Value, 1, 366);
+                PbrSkySettings.ForceIblRebake = true;
+                PbrSkySettings.Tick(0f);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtPbrLatitude = AddFloatField(_pbrSkySection, "Latitude (deg)", PbrSkySettings.LatitudeDeg, -89f, 89f);
+            _txtPbrLatitude.OnTextChanged = _ =>
+            {
+                PbrSkySettings.LatitudeDeg = (float)_txtPbrLatitude.Value;
+                PbrSkySettings.ForceIblRebake = true;
+                PbrSkySettings.Tick(0f);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtPbrLongitude = AddFloatField(_pbrSkySection, "Longitude (deg)", PbrSkySettings.LongitudeDeg, -180f, 180f);
+            _txtPbrLongitude.OnTextChanged = _ =>
+            {
+                PbrSkySettings.LongitudeDeg = (float)_txtPbrLongitude.Value;
+                PbrSkySettings.ForceIblRebake = true;
+                PbrSkySettings.Tick(0f);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtPbrPlayRate = AddFloatField(_pbrSkySection, "Play Rate (hours/sec)", PbrSkySettings.PlayRate, 0f, 24f);
+            _txtPbrPlayRate.OnTextChanged = _ =>
+            {
+                PbrSkySettings.PlayRate = (float)_txtPbrPlayRate.Value;
+                MarkSceneRenderSettingsDirty();
+            };
+
+            _pbrSkySection.AddChild(SectionLabel("Volumetric Clouds (Vulkan)"));
+            _chkCloudsEnabled = AddCheckbox(_pbrSkySection, "Enable Volumetric Clouds", CloudSettings.Enabled);
+            _chkCloudsEnabled.OnValueChanged = v =>
+            {
+                CloudSettings.Enabled = v;
+                CloudSettings.MarkTemporalDirty();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            AddEnumSelectorRow(_pbrSkySection, "Cloud Amount", typeof(CloudAmountPreset),
+                CloudSettings.DetectAmountPreset(), out _selectCloudAmount, out _);
+            _selectCloudAmount.OnValueChanged = v =>
+            {
+                if (_syncingEnvironmentUi) return;
+                var preset = (CloudAmountPreset)v;
+                if (preset == CloudAmountPreset.Custom)
+                    return;
+                CloudSettings.ApplyAmountPreset(preset);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            AddEnumSelectorRow(_pbrSkySection, "Cloud Quality", typeof(CloudQualityPreset),
+                CloudSettings.DetectQualityPreset(), out _selectCloudQuality, out _);
+            _selectCloudQuality.OnValueChanged = v =>
+            {
+                if (_syncingEnvironmentUi) return;
+                CloudSettings.ApplyQualityPreset((CloudQualityPreset)v);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            AddEnumSelectorRow(_pbrSkySection, "Cloud Wind", typeof(CloudWindPreset),
+                CloudSettings.DetectWindPreset(), out _selectCloudWind, out _);
+            _selectCloudWind.OnValueChanged = v =>
+            {
+                if (_syncingEnvironmentUi) return;
+                var preset = (CloudWindPreset)v;
+                if (preset == CloudWindPreset.Custom)
+                    return;
+                CloudSettings.ApplyWindPreset(preset);
+                MarkSceneRenderSettingsDirty();
+            };
+
+            _chkLightShafts = AddCheckbox(_pbrSkySection, "Enable Light Shafts (through clouds)", CloudSettings.EnableEpipolarShafts);
+            _chkLightShafts.OnValueChanged = v =>
+            {
+                CloudSettings.EnableEpipolarShafts = v;
+                CloudSettings.MarkTemporalDirty();
+                UpdateShaftStrengthRowEnabled();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            _shaftStrengthRow = AddEnumSelectorRow(_pbrSkySection, "Shaft Strength", typeof(CloudShaftStrengthPreset),
+                CloudSettings.DetectShaftStrengthPreset(), out _selectShaftStrength, out _);
+            _selectShaftStrength.OnValueChanged = v =>
+            {
+                if (_syncingEnvironmentUi) return;
+                var preset = (CloudShaftStrengthPreset)v;
+                if (preset == CloudShaftStrengthPreset.Custom)
+                    return;
+                CloudSettings.ApplyShaftStrengthPreset(preset);
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            UpdateShaftStrengthRowEnabled();
+
+            _txtCloudSeed = AddIntField(_pbrSkySection, "Cloud Seed", CloudSettings.Seed, 0, 999999);
+            _txtCloudSeed.OnTextChanged = _ =>
+            {
+                CloudSettings.Seed = (int)_txtCloudSeed.Value;
+                CloudSettings.MarkBakeDirty();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            _pbrSkySection.AddChild(SectionLabel("Cloud Placement"));
+            _txtCloudCenterX = AddFloatField(_pbrSkySection, "Cloud Center X", CloudSettings.Center.X, -200000f, 200000f);
+            _txtCloudCenterY = AddFloatField(_pbrSkySection, "Cloud Center Y", CloudSettings.Center.Y, -200000f, 200000f);
+            _txtCloudCenterZ = AddFloatField(_pbrSkySection, "Cloud Center Z", CloudSettings.Center.Z, -200000f, 200000f);
+            void ApplyCloudCenter()
+            {
+                CloudSettings.Center = new Vector3(
+                    (float)_txtCloudCenterX.Value,
+                    (float)_txtCloudCenterY.Value,
+                    (float)_txtCloudCenterZ.Value);
+                CloudSettings.MarkBakeDirty();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            }
+            _txtCloudCenterX.OnTextChanged = _ => ApplyCloudCenter();
+            _txtCloudCenterY.OnTextChanged = _ => ApplyCloudCenter();
+            _txtCloudCenterZ.OnTextChanged = _ => ApplyCloudCenter();
+            _txtCloudExtentX = AddFloatField(_pbrSkySection, "Cloud Half Ext X", CloudSettings.HalfExtents.X, 10f, 200000f);
+            _txtCloudExtentY = AddFloatField(_pbrSkySection, "Cloud Half Ext Y", CloudSettings.HalfExtents.Y, 10f, 200000f);
+            _txtCloudExtentZ = AddFloatField(_pbrSkySection, "Cloud Half Ext Z", CloudSettings.HalfExtents.Z, 10f, 200000f);
+            void ApplyCloudExtents()
+            {
+                CloudSettings.HalfExtents = new Vector3(
+                    Math.Max(10f, (float)_txtCloudExtentX.Value),
+                    Math.Max(10f, (float)_txtCloudExtentY.Value),
+                    Math.Max(10f, (float)_txtCloudExtentZ.Value));
+                CloudSettings.MarkBakeDirty();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            }
+            _txtCloudExtentX.OnTextChanged = _ => ApplyCloudExtents();
+            _txtCloudExtentY.OnTextChanged = _ => ApplyCloudExtents();
+            _txtCloudExtentZ.OnTextChanged = _ => ApplyCloudExtents();
+            environment.AddChild(_pbrSkySection);
+
+            var post = CreateCategoryPanel(RenderSettingsCategory.PostProcessing);
+            post.AddChild(SectionLabel("Screen-Space Effects"));
+            _chkCinematicSSR = AddCheckbox(post, "Cinematic Screen-Space Reflections", GameRenderer.EnableCinematicSSR);
+            _chkCinematicSSR.OnValueChanged = v =>
+            {
+                GameRenderer.EnableCinematicSSR = v;
+                InvalidateRenderer();
+            };
+            _chkGtao = AddCheckbox(post, "Ground-Truth Ambient Occlusion (GTAO)", GameRenderer.EnableGtao);
+            _chkGtao.OnValueChanged = v =>
+            {
+                GameRenderer.EnableGtao = v;
+                InvalidateRenderer();
+            };
+            _txtGtaoRadius = AddFloatField(post, "GTAO Radius (m)", GameRenderer.GtaoRadius, 0.05f, 8f);
+            _txtGtaoRadius.OnTextChanged = _ => ApplyGtaoFields();
+            _txtGtaoIntensity = AddFloatField(post, "GTAO Intensity", GameRenderer.GtaoIntensity, 0f, 4f);
+            _txtGtaoIntensity.OnTextChanged = _ => ApplyGtaoFields();
+            _txtGtaoQuality = AddIntField(post, "GTAO Quality (0 Low, 1 Med, 2 High)", GameRenderer.GtaoQuality, 0, 2);
+            _txtGtaoQuality.OnTextChanged = _ => ApplyGtaoFields();
+
+            post.AddChild(SectionLabel("Lighting Effects"));
+            _chkVolumetricFog = AddCheckbox(post, "Volumetric Fog", GameRenderer.EnableVolumetricFog);
+            _chkVolumetricFog.OnValueChanged = v => { GameRenderer.EnableVolumetricFog = v; InvalidateRenderer(); };
+            _chkEmissiveBloom = AddCheckbox(post, "Emissive Bloom (disable to skip pass)", GameRenderer.EnableEmissiveBloom);
+            _chkEmissiveBloom.OnValueChanged = v =>
+            {
+                GameRenderer.EnableEmissiveBloom = v;
+                UpdateBloomSectionEnabled();
+                InvalidateRenderer();
+            };
+            _txtBloomIntensity = AddFloatField(post, "Bloom Intensity", GameRenderer.EmissiveBloomIntensity, 0f, 8f);
+            _txtBloomIntensity.OnTextChanged = _ => ApplyBloomFields();
+            _txtBloomBlurRadius = AddFloatField(post, "Bloom Blur Spread", GameRenderer.EmissiveBloomBlurRadius, 1f, 8f);
+            _txtBloomBlurRadius.OnTextChanged = _ => ApplyBloomFields();
+            _txtBloomPasses = AddIntField(post, "Bloom Blur Passes", GameRenderer.EmissiveBloomBlurPasses, 1, 6);
+            _txtBloomPasses.OnTextChanged = _ => ApplyBloomFields();
+            _txtBloomBoost = AddFloatField(post, "Bloom Boost", GameRenderer.EmissiveBloomBoost, 0f, 8f);
+            _txtBloomBoost.OnTextChanged = _ => ApplyBloomFields();
+            _txtBloomThreshold = AddFloatField(post, "Bloom Threshold", GameRenderer.EmissiveBloomThreshold, 0f, 1f);
+            _txtBloomThreshold.OnTextChanged = _ => ApplyBloomFields();
+            _bloomControls = new UIControl[]
+            {
+                _txtBloomIntensity, _txtBloomBlurRadius, _txtBloomPasses, _txtBloomBoost, _txtBloomThreshold
+            };
+
+            var performance = CreateCategoryPanel(RenderSettingsCategory.Performance);
+            performance.AddChild(SectionLabel("Resolution Paths"));
+            _chkHalfResShading = AddCheckbox(performance, "Half-Res Deferred Shading", GameRenderer.HalfResShading);
+            _chkHalfResShading.OnValueChanged = v => { GameRenderer.HalfResShading = v; InvalidateRenderer(); };
+            _chkHalfResResolve = AddCheckbox(performance, "Half-Res G-Buffer Resolve", GameRenderer.HalfResResolve);
+            _chkHalfResResolve.OnValueChanged = v => { GameRenderer.HalfResResolve = v; InvalidateRenderer(); };
+            _chkResolveTileSkip = AddCheckbox(performance, "Resolve Tile Skip (8×8)", GameRenderer.ResolveTileSkip);
+            _chkResolveTileSkip.OnValueChanged = v => { GameRenderer.ResolveTileSkip = v; InvalidateRenderer(); };
+            _chkGpuDrivenInstances = AddCheckbox(performance, "GPU-Driven Instance Pool", GameRenderer.GpuDrivenInstances);
+            _chkGpuDrivenInstances.OnValueChanged = v => { GameRenderer.GpuDrivenInstances = v; InvalidateRenderer(); };
+            _chkEditorGpuCull = AddCheckbox(performance, "Editor GPU Instance Cull", GameRenderer.EnableEditorGpuCull);
+            _chkEditorGpuCull.OnValueChanged = v => { GameRenderer.EnableEditorGpuCull = v; InvalidateRenderer(); };
+            _chkDisableCommandCache = AddCheckbox(performance, "Disable Command Cache", GameRenderer.DisableCommandCache);
+            _chkDisableCommandCache.OnValueChanged = v => GameRenderer.DisableCommandCache = v;
+
+            performance.AddChild(SectionLabel("Upscaling & Scale"));
+            var upscaleRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
+            upscaleRow.AddChild(new TextLabel { Text = "Upscaler", Size = new Vector2(160, 28), TextScale = 0.7f });
+            _upscaleSelector = new EnumSelector(typeof(GameRenderer.UpScalingType))
+            {
+                Size = new Vector2(_formWidth - 170, 28),
+                SelectedValue = CurrentUpscale(),
+                ShowTypePrefix = false
+            };
+            _upscaleSelector.OnValueChanged = v =>
+            {
+                if (GameRenderer.Current != null)
+                    GameRenderer.Current.Upscaling = (GameRenderer.UpScalingType)v;
+                InvalidateRenderer();
+            };
+            upscaleRow.AddChild(_upscaleSelector);
+            performance.AddChild(upscaleRow);
+            _txtRenderScale = AddFloatField(performance, "Internal Render Scale", CurrentRenderScale(), 0.25f, 2f);
+            _txtRenderScale.OnTextChanged = _ => ApplyRenderScale();
+
+            var viewport = CreateCategoryPanel(RenderSettingsCategory.Viewport);
+            viewport.AddChild(SectionLabel("Editor Viewport"));
+            _chkShowViewportGrid = AddCheckbox(viewport, "Show Floor Grid", EditorGlobals.ShowViewportGrid);
+            _chkShowViewportGrid.OnValueChanged = v =>
+            {
+                EditorGlobals.ShowViewportGrid = v;
+                EditorGlobals.SaveEditorConfig();
+                InvalidateRenderer();
+            };
+
+            var advanced = CreateCategoryPanel(RenderSettingsCategory.Advanced);
+            advanced.AddChild(SectionLabel("Legacy Level of Detail"));
+            _chkMeshLod = AddCheckbox(advanced, "Classic Mesh LOD — non-ODO meshes only", GameRenderer.MeshLodEnabled);
+            _chkMeshLod.OnValueChanged = v =>
+            {
+                GameRenderer.MeshLodEnabled = v;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _chkOdo = AddCheckbox(advanced, "ODO Continuous LOD — scene master switch (per-node Use ODO also required)", GameRenderer.OdoEnabled);
+            _chkOdo.OnValueChanged = v =>
+            {
+                GameRenderer.OdoEnabled = v;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
+            advanced.AddChild(SectionLabel("Scene Defaults"));
+            _lblHint = new TextLabel
+            {
+                Text = HintText(),
+                Size = new Vector2(_formWidth, 52),
+                TextScale = 0.62f
+            };
+            advanced.AddChild(_lblHint);
+            var btnReset = new IButton { Text = "Reset Defaults", Size = new Vector2(130, 28), TextScale = 0.65f };
+            btnReset.OnClick = ResetDefaults;
+            advanced.AddChild(btnReset);
+        }
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            if (!IsVisible)
+                return;
+
+            LayoutChrome();
+            SyncFromRenderer();
+        }
+
+        private void LayoutChrome()
+        {
+            // ContentRoot is already below the title bar; fill it edge-to-edge (no footer).
+            float bodyW = Math.Max(200f, Size.X - 4); // 2px inset from the window outline
+            float bodyH = Math.Max(80f, Size.Y - GetContentOffset() - 1f);
+            _splitter.Position = Vector2.Zero;
+            _splitter.Size = new Vector2(bodyW, bodyH);
+
+            // SplitPoint > 1 is treated as absolute pixels; must set after splitter has a real size.
+            if (!_splitInitialized && _splitter.Size.X > 200f)
+            {
+                _splitter.SplitPoint = DefaultSplit;
+                _splitInitialized = true;
+            }
+
+            float rightWidth = Math.Max(180f, _rightPanel.Size.X);
+
+            _settingsScroll.Position = Vector2.Zero;
+            _settingsScroll.Size = new Vector2(rightWidth, Math.Max(80f, _rightPanel.Size.Y));
+
+            float nextFormWidth = Math.Max(280f, rightWidth - FormPadding * 2f - 8f);
+            if (Math.Abs(nextFormWidth - _formWidth) > 0.5f)
+            {
+                _formWidth = nextFormWidth;
+                RelayoutActiveForm();
+            }
+
+            if (_categoryPanels.TryGetValue(_activeCategory, out var panel))
+            {
+                float contentH = Math.Max(panel.GetContentHeight(), _settingsScroll.Size.Y);
+                panel.Size = new Vector2(_formWidth + FormPadding * 2f, contentH);
+                _settingsScroll.UpdateLayout();
+            }
+        }
+
+        private void RelayoutActiveForm()
+        {
+            foreach (var panel in _categoryPanels.Values)
+                ResizePanelRows(panel);
+        }
+
+        private void ResizePanelRows(IVBox panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is TextLabel label && label.Size.Y <= 22f)
+                {
+                    label.Size = new Vector2(_formWidth, label.Size.Y);
+                    continue;
+                }
+
+                if (child is ICheckbox checkbox)
+                {
+                    checkbox.Size = new Vector2(_formWidth, checkbox.Size.Y);
+                    continue;
+                }
+
+                if (child is IHBox row && row.Children.Count >= 2)
+                {
+                    row.Size = new Vector2(_formWidth, row.Size.Y);
+                    float labelW = Math.Min(180f, _formWidth * 0.38f);
+                    row.Children[0].Size = new Vector2(labelW, row.Children[0].Size.Y);
+                    float remain = Math.Max(80f, _formWidth - labelW - 10f);
+                    if (row.Children.Count == 2)
+                    {
+                        if (row.Children[1] is EnvironmentColorSwatch)
+                        {
+                            const float swatch = 22f;
+                            row.Children[1].Size = new Vector2(swatch, swatch);
+                        }
+                        else
+                        {
+                            row.Children[1].Size = new Vector2(remain, row.Children[1].Size.Y);
+                        }
+                    }
+                    else if (row.Children.Count >= 3)
+                    {
+                        float valueW = 60f;
+                        row.Children[1].Size = new Vector2(Math.Max(80f, remain - valueW - 10f), row.Children[1].Size.Y);
+                        row.Children[2].Size = new Vector2(valueW, row.Children[2].Size.Y);
+                    }
+                }
+            }
+        }
+
+        private void SyncFromRenderer()
+        {
+            _chkVsm.IsChecked = GameRenderer.EnableVirtualShadowMaps;
+            _chkVsmPointOnly.IsChecked = GameRenderer.VsmPointLightsOnly;
+            _chkVsmDebug.IsChecked = GameRenderer.VsmDebugVisualize;
+            _chkShadowCache.IsChecked = GameRenderer.EnableShadowMapCache;
+            _chkHalfResShading.IsChecked = GameRenderer.HalfResShading;
+            _chkHalfResResolve.IsChecked = GameRenderer.HalfResResolve;
+            _chkResolveTileSkip.IsChecked = GameRenderer.ResolveTileSkip;
+            _chkGpuDrivenInstances.IsChecked = GameRenderer.GpuDrivenInstances;
+            _chkEditorGpuCull.IsChecked = GameRenderer.EnableEditorGpuCull;
+            _chkShowViewportGrid.IsChecked = EditorGlobals.ShowViewportGrid;
+            _chkMeshLod.IsChecked = GameRenderer.MeshLodEnabled;
+            _chkOdo.IsChecked = GameRenderer.OdoEnabled;
+            _chkDisableCommandCache.IsChecked = GameRenderer.DisableCommandCache;
+            _chkVolumetricFog.IsChecked = GameRenderer.EnableVolumetricFog;
+            _chkEmissiveBloom.IsChecked = GameRenderer.EnableEmissiveBloom;
+            _chkCinematicSSR.IsChecked = GameRenderer.EnableCinematicSSR;
+            _chkGtao.IsChecked = GameRenderer.EnableGtao;
+            _upscaleSelector.SelectedValue = CurrentUpscale();
+            if (!Equals(_selectEnvironmentType.SelectedValue, GameRenderer.ActiveEnvironmentType))
+                _selectEnvironmentType.SelectedValue = GameRenderer.ActiveEnvironmentType;
+            _chkEnableIbl.IsChecked = GameRenderer.EnableIBL;
+            if (_hdrDropSlot != null
+                && !string.Equals(_hdrDropSlot.AssetPath, GameRenderer.EnvironmentHdrPath ?? "", StringComparison.OrdinalIgnoreCase))
+                _hdrDropSlot.AssetPath = GameRenderer.EnvironmentHdrPath ?? "";
+            if (_txtHdrBrightness != null && !_txtHdrBrightness.IsEditing)
+                _txtHdrBrightness.SetValue(GameRenderer.EnvironmentHdrBrightness, notify: false);
+            var envColor = GameRenderer.EnvironmentColor;
+            _environmentColorSwatch.Color = new Vector4(envColor, 1f);
+            if (!_txtPbrTime.IsEditing)
+                _txtPbrTime.SetValue(PbrSkySettings.TimeOfDayHours, notify: false);
+            if (!_txtPbrDay.IsEditing)
+                _txtPbrDay.SetValue(PbrSkySettings.DayOfYear, notify: false);
+            if (!_txtPbrLatitude.IsEditing)
+                _txtPbrLatitude.SetValue(PbrSkySettings.LatitudeDeg, notify: false);
+            if (_txtPbrLongitude != null && !_txtPbrLongitude.IsEditing)
+                _txtPbrLongitude.SetValue(PbrSkySettings.LongitudeDeg, notify: false);
+            if (!_txtPbrPlayRate.IsEditing)
+                _txtPbrPlayRate.SetValue(PbrSkySettings.PlayRate, notify: false);
+            _chkCloudsEnabled.IsChecked = CloudSettings.Enabled;
+            _chkLightShafts.IsChecked = CloudSettings.EnableEpipolarShafts;
+            _syncingEnvironmentUi = true;
+            try
+            {
+                _selectPbrTimePreset.SelectedValue = PbrSkySettings.DetectTimePreset();
+                _selectCloudAmount.SelectedValue = CloudSettings.DetectAmountPreset();
+                _selectCloudQuality.SelectedValue = CloudSettings.DetectQualityPreset();
+                _selectCloudWind.SelectedValue = CloudSettings.DetectWindPreset();
+                _selectShaftStrength.SelectedValue = CloudSettings.DetectShaftStrengthPreset();
+            }
+            finally
+            {
+                _syncingEnvironmentUi = false;
+            }
+            UpdateShaftStrengthRowEnabled();
+            if (!_txtCloudCenterX.IsEditing) _txtCloudCenterX.SetValue(CloudSettings.Center.X, notify: false);
+            if (!_txtCloudCenterY.IsEditing) _txtCloudCenterY.SetValue(CloudSettings.Center.Y, notify: false);
+            if (!_txtCloudCenterZ.IsEditing) _txtCloudCenterZ.SetValue(CloudSettings.Center.Z, notify: false);
+            if (!_txtCloudExtentX.IsEditing) _txtCloudExtentX.SetValue(CloudSettings.HalfExtents.X, notify: false);
+            if (!_txtCloudExtentY.IsEditing) _txtCloudExtentY.SetValue(CloudSettings.HalfExtents.Y, notify: false);
+            if (!_txtCloudExtentZ.IsEditing) _txtCloudExtentZ.SetValue(CloudSettings.HalfExtents.Z, notify: false);
+            if (!_txtCloudSeed.IsEditing) _txtCloudSeed.SetValue(CloudSettings.Seed, notify: false);
+            UpdatePbrSkyVisibility();
+            _lblHint.Text = HintText();
+            _lblHint.Size = new Vector2(_formWidth, 52);
+
+            var atlasVal = GameRenderer.Vsm.PhysicalAtlasRes;
+            var virtDirVal = GameRenderer.Vsm.VirtualResDirectional;
+            var virtSpotVal = GameRenderer.Vsm.VirtualResSpot;
+            var virtPointVal = GameRenderer.Vsm.VirtualResPointFace;
+
+            var atlasSize = GetAtlasSizeEnum(atlasVal);
+            if (!Equals(_selectAtlasSize.SelectedValue, atlasSize))
+                _selectAtlasSize.SelectedValue = atlasSize;
+            _lblAtlasValue.Text = $"({atlasVal})";
+
+            var dirQuality = GetVSMQualityEnum(virtDirVal);
+            if (!Equals(_selectVsmQualityDir.SelectedValue, dirQuality))
+                _selectVsmQualityDir.SelectedValue = dirQuality;
+            _lblVirtDirValue.Text = $"({virtDirVal})";
+
+            var spotQuality = GetVSMQualityEnum(virtSpotVal);
+            if (!Equals(_selectVsmQualitySpot.SelectedValue, spotQuality))
+                _selectVsmQualitySpot.SelectedValue = spotQuality;
+            _lblVirtSpotValue.Text = $"({virtSpotVal})";
+
+            var pointQuality = GetVSMQualityEnum(virtPointVal);
+            if (!Equals(_selectVsmQuality.SelectedValue, pointQuality))
+                _selectVsmQuality.SelectedValue = pointQuality;
+            _lblVirtPointValue.Text = $"({virtPointVal})";
+
+            UpdateVsmSectionEnabled();
+            UpdateBloomSectionEnabled();
+            UpdateEnvironmentColorVisibility();
+            UpdateHdrSkyboxVisibility();
+        }
+
+        private void ApplyVsmFields()
+        {
+            var atlasSize = (AtlasSize)_selectAtlasSize.SelectedValue;
+            var dirQuality = (VSMQuality)_selectVsmQualityDir.SelectedValue;
+            var spotQuality = (VSMQuality)_selectVsmQualitySpot.SelectedValue;
+            var pointQuality = (VSMQuality)_selectVsmQuality.SelectedValue;
+
+            if (ClampVsmQualityForAtlas(ref dirQuality, atlasSize))
+                _selectVsmQualityDir.SelectedValue = dirQuality;
+            if (ClampVsmQualityForAtlas(ref spotQuality, atlasSize))
+                _selectVsmQualitySpot.SelectedValue = spotQuality;
+            if (ClampVsmQualityForAtlas(ref pointQuality, atlasSize))
+                _selectVsmQuality.SelectedValue = pointQuality;
+
+            var atlasVal = GetAtlasSizeValue(atlasSize);
+            var virtDirVal = GetVSMQualityValue(dirQuality);
+            var virtSpotVal = GetVSMQualityValue(spotQuality);
+            var virtPointVal = GetVSMQualityValue(pointQuality);
+
+            VsmSettings.EnableAutoAtlas = false;
+            GameRenderer.Vsm.PhysicalAtlasRes = atlasVal;
+            GameRenderer.Vsm.VirtualResDirectional = virtDirVal;
+            GameRenderer.Vsm.VirtualResSpot = virtSpotVal;
+            GameRenderer.Vsm.VirtualResPointFace = virtPointVal;
+
+            _lblAtlasValue.Text = $"({atlasVal})";
+            _lblVirtDirValue.Text = $"({virtDirVal})";
+            _lblVirtSpotValue.Text = $"({virtSpotVal})";
+            _lblVirtPointValue.Text = $"({virtPointVal})";
+            InvalidateRenderer();
+        }
+
+        private void ApplyBloomFields()
+        {
+            _txtBloomIntensity.CommitPendingEdit();
+            _txtBloomBlurRadius.CommitPendingEdit();
+            _txtBloomPasses.CommitPendingEdit();
+            _txtBloomBoost.CommitPendingEdit();
+            _txtBloomThreshold.CommitPendingEdit();
+
+            GameRenderer.EmissiveBloomIntensity = (float)_txtBloomIntensity.Value;
+            GameRenderer.EmissiveBloomBlurRadius = (float)_txtBloomBlurRadius.Value;
+            GameRenderer.EmissiveBloomBlurPasses = (int)_txtBloomPasses.Value;
+            GameRenderer.EmissiveBloomBoost = (float)_txtBloomBoost.Value;
+            GameRenderer.EmissiveBloomThreshold = (float)_txtBloomThreshold.Value;
+            InvalidateRenderer();
+        }
+
+        private void ApplyGtaoFields()
+        {
+            _txtGtaoRadius.CommitPendingEdit();
+            _txtGtaoIntensity.CommitPendingEdit();
+            _txtGtaoQuality.CommitPendingEdit();
+            GameRenderer.GtaoRadius = Math.Clamp((float)_txtGtaoRadius.Value, 0.05f, 8f);
+            GameRenderer.GtaoIntensity = Math.Clamp((float)_txtGtaoIntensity.Value, 0f, 4f);
+            GameRenderer.GtaoQuality = Math.Clamp((int)_txtGtaoQuality.Value, 0, 2);
+            InvalidateRenderer();
+        }
+
+        private void ApplyRenderScale()
+        {
+            _txtRenderScale.CommitPendingEdit();
+            if (GameRenderer.Current != null)
+                GameRenderer.Current.RenderScale = (float)_txtRenderScale.Value;
+            InvalidateRenderer();
+        }
+
+        private void AutoConfigureVsmAtlas()
+        {
+            VsmSettings.EnableAutoAtlas = true;
+            var rt = VulkanRTManager.Current;
+            int w = rt?.RenderWidth ?? 1920;
+            int h = rt?.RenderHeight ?? 1080;
+            GameRenderer.Vsm.AutoConfigureAtlas(w, h, 2, VsmSettings.PagesPerPointLight());
+            _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
+            _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
+            InvalidateRenderer();
+            _lblHint.Text = $"VSM atlas set to {GameRenderer.Vsm.PhysicalAtlasRes}px for {w}×{h} viewport.";
+        }
+
+        private void ResetDefaults()
+        {
+            VsmSettings.EnableAutoAtlas = true;
+            GameRenderer.EnableVirtualShadowMaps = true;
+            GameRenderer.VsmPointLightsOnly = true;
+            GameRenderer.EnableShadowMapCache = true;
+            GameRenderer.HalfResShading = false;
+            GameRenderer.HalfResResolve = false;
+            GameRenderer.ResolveTileSkip = false;
+            GameRenderer.GpuDrivenInstances = true;
+            GameRenderer.EnableEditorGpuCull = false;
+            EditorGlobals.ShowViewportGrid = false;
+            EditorGlobals.SaveEditorConfig();
+            GameRenderer.MeshLodEnabled = true;
+            GameRenderer.OdoEnabled = false;
+            GameRenderer.DisableCommandCache = false;
+            GameRenderer.EnableVolumetricFog = true;
+            GameRenderer.EnableCinematicSSR = false;
+            GameRenderer.EnableGtao = false;
+            GameRenderer.GtaoRadius = 1.25f;
+            GameRenderer.GtaoIntensity = 1.0f;
+            GameRenderer.GtaoQuality = 1;
+            GameRenderer.EnableEmissiveBloom = true;
+            GameRenderer.EmissiveBloomIntensity = 1.35f;
+            GameRenderer.EmissiveBloomBlurRadius = 2f;
+            GameRenderer.EmissiveBloomBlurPasses = 2;
+            GameRenderer.EmissiveBloomBoost = 1.7f;
+            GameRenderer.EmissiveBloomThreshold = 0.02f;
+            GameRenderer.ActiveEnvironmentType = EnvironmentType.CubeMap;
+            GameRenderer.EnableIBL = true;
+            GameRenderer.EnvironmentColor = new Vector3(0.12f, 0.13f, 0.16f);
+            GameRenderer.EnvironmentHdrPath = "";
+            GameRenderer.EnvironmentHdrBrightness = 1f;
+            GlobalWindows.SceneView?.RequestEnvironmentHdrReload();
+            PbrSkySettings.DayOfYear = 174;
+            PbrSkySettings.LatitudeDeg = 51.5f;
+            PbrSkySettings.LongitudeDeg = 0f;
+            PbrSkySettings.PlayRate = 0f;
+            PbrSkySettings.ForceIblRebake = true;
+            PbrSkySettings.ApplyTimePreset(PbrSkyTimePreset.Afternoon);
+            CloudSettings.Enabled = false;
+            CloudSettings.EnableEpipolarShafts = true;
+            CloudSettings.ApplyAmountPreset(CloudAmountPreset.Medium);
+            CloudSettings.ApplyQualityPreset(CloudQualityPreset.Medium);
+            CloudSettings.ApplyWindPreset(CloudWindPreset.Moderate);
+            CloudSettings.ApplyShaftStrengthPreset(CloudShaftStrengthPreset.Medium);
+            CloudSettings.Seed = 1337;
+            CloudSettings.Center = new Vector3(0f, 850f, 0f);
+            CloudSettings.HalfExtents = new Vector3(2000f, 600f, 2000f);
+            GameRenderer.Vsm.PhysicalAtlasRes = 4096;
+            GameRenderer.Vsm.VirtualResDirectional = 2048;
+            GameRenderer.Vsm.VirtualResSpot = 1024;
+            GameRenderer.Vsm.VirtualResPointFace = VsmSettings.DefaultVirtualResPointFace;
+
+            if (GameRenderer.Current != null)
+            {
+                GameRenderer.Current.Upscaling = GameRenderer.UpScalingType.None;
+                GameRenderer.Current.RenderScale = 1f;
+            }
+
+            _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
+            _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
+            _selectVsmQualityDir.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional);
+            _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
+            _selectVsmQualitySpot.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot);
+            _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
+            _selectVsmQuality.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace);
+            _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
+            _txtBloomIntensity.SetValue(GameRenderer.EmissiveBloomIntensity, notify: true);
+            _txtBloomBlurRadius.SetValue(GameRenderer.EmissiveBloomBlurRadius, notify: true);
+            _txtBloomPasses.SetValue(GameRenderer.EmissiveBloomBlurPasses, notify: true);
+            _txtBloomBoost.SetValue(GameRenderer.EmissiveBloomBoost, notify: true);
+            _txtBloomThreshold.SetValue(GameRenderer.EmissiveBloomThreshold, notify: true);
+            _txtRenderScale.SetValue(1f, notify: true);
+            _selectEnvironmentType.SelectedValue = GameRenderer.ActiveEnvironmentType;
+            _chkEnableIbl.IsChecked = GameRenderer.EnableIBL;
+            _environmentColorSwatch.Color = new Vector4(GameRenderer.EnvironmentColor, 1f);
+
+            SyncFromRenderer();
+            InvalidateRenderer();
+            _lblHint.Text = "Restored default render settings.";
+        }
+
+        private IVBox CreateCategoryPanel(RenderSettingsCategory category)
+        {
+            if (_categoryPanels.TryGetValue(category, out var existing))
+                return existing;
+
+            var panel = new IVBox
+            {
+                Size = new Vector2(_formWidth + FormPadding * 2f, 700),
+                Padding = new Vector4(FormPadding, FormPadding, FormPadding, FormPadding),
+                Interval = 8,
+                AutoSizeChildren = false
+            };
+            _categoryPanels.Add(category, panel);
+            return panel;
+        }
+
+        private void SelectCategory(RenderSettingsCategory category)
+        {
+            _activeCategory = category;
+            var panel = _categoryPanels[category];
+            panel.Position = Vector2.Zero;
+            _settingsScroll.SetContent(panel);
+            ResizePanelRows(panel);
+            float contentH = Math.Max(panel.GetContentHeight(), _settingsScroll.Size.Y);
+            panel.Size = new Vector2(_formWidth + FormPadding * 2f, contentH);
+            _settingsScroll.UpdateLayout();
+        }
+
+        private static string CategoryLabel(RenderSettingsCategory category) => category switch
+        {
+            RenderSettingsCategory.Shadows => "Shadows",
+            RenderSettingsCategory.Environment => "Environment",
+            RenderSettingsCategory.PostProcessing => "Post Processes",
+            RenderSettingsCategory.Performance => "Performance",
+            RenderSettingsCategory.Viewport => "Viewport",
+            RenderSettingsCategory.Advanced => "Advanced",
+            _ => category.ToString()
+        };
+
+        private void UpdateVsmSectionEnabled()
+        {
+            bool enabled = _chkVsm.IsChecked;
+            _chkVsmDebug.IsEnabled = enabled;
+            foreach (var control in _vsmControls)
+                control.IsEnabled = enabled;
+        }
+
+        private void UpdateBloomSectionEnabled()
+        {
+            bool enabled = _chkEmissiveBloom.IsChecked;
+            foreach (var control in _bloomControls)
+                control.IsEnabled = enabled;
+        }
+
+        private void UpdateShaftStrengthRowEnabled()
+        {
+            bool on = _chkLightShafts != null && _chkLightShafts.IsChecked;
+            if (_shaftStrengthRow != null)
+                _shaftStrengthRow.IsEnabled = on;
+            if (_selectShaftStrength != null)
+                _selectShaftStrength.IsEnabled = on;
+        }
+
+        private void UpdateEnvironmentColorVisibility()
+        {
+            bool showColor = GameRenderer.ActiveEnvironmentType == EnvironmentType.Color;
+            _environmentColorRow.IsVisible = showColor;
+            _environmentColorRow.IsEnabled = showColor;
+            _environmentColorRow.Size = new Vector2(_formWidth, showColor ? 28f : 0f);
+        }
+
+        private void UpdateHdrSkyboxVisibility()
+        {
+            // HDR equirect drives CubeMap sky and IBL probes; PBR sky bakes its own probes.
+            bool show = GameRenderer.ActiveEnvironmentType != EnvironmentType.PbrSky;
+            _hdrSkyboxSection.IsVisible = show;
+            _hdrSkyboxSection.IsEnabled = show;
+            _hdrSkyboxSection.Size = new Vector2(_formWidth + FormPadding * 2f, show ? 110f : 0f);
+        }
+
+        private void UpdatePbrSkyVisibility()
+        {
+            bool show = GameRenderer.ActiveEnvironmentType == EnvironmentType.PbrSky;
+            _pbrSkySection.IsVisible = show;
+            _pbrSkySection.IsEnabled = show;
+            // Collapse when hidden so the category panel doesn't leave a blank gap.
+            float contentH = show ? Math.Max(120f, _pbrSkySection.GetContentHeight()) : 0f;
+            _pbrSkySection.Size = new Vector2(_formWidth + FormPadding * 2f, contentH);
+        }
+
+        private void OpenEnvironmentColorPicker()
+        {
+            Matrix4 worldM = _environmentColorSwatch.GetWorldMatrix();
+            Vector4 localPos = new Vector4(20, -100, 0, 1);
+            Vector4 screenPos4 = localPos * worldM;
+            float invW = 1.0f / (screenPos4.W != 0 ? screenPos4.W : 1.0f);
+            Vector2 targetPos = new Vector2(screenPos4.X * invW, screenPos4.Y * invW);
+
+            var picker = new IColorPicker
+            {
+                Color = _environmentColorSwatch.Color,
+                Position = targetPos
+            };
+            picker.OnColorChanged = c =>
+            {
+                GameRenderer.EnvironmentColor = new Vector3(c.X, c.Y, c.Z);
+                _environmentColorSwatch.Color = c;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            OwnerUI?.AddEditorControl(picker);
+        }
+
+        private sealed class EnvironmentColorSwatch : UIControl
+        {
+            public Vector4 Color { get; set; }
+            public Action? OnClick { get; set; }
+
+            public override void OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button == OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left)
+                    OnClick?.Invoke();
+            }
+
+            public override void OnRender(Draw2D renderer, Virtual3D.Draw.Font? font)
+            {
+                renderer.DrawRect(Vector2.Zero, Size, Color, null);
+                renderer.DrawRectOutline(Vector2.Zero, Size, new Vector4(1, 1, 1, 0.5f), 1.0f);
+            }
+        }
+
+        /// <summary>Drop target for a Content Browser <c>.hdr</c> asset.</summary>
+        private sealed class HdrAssetDropSlot : UIControl
+        {
+            private string _assetPath = "";
+            private bool _dragHover;
+
+            public string AssetPath
+            {
+                get => _assetPath;
+                set => _assetPath = value ?? "";
+            }
+
+            public Action<string>? OnPathDropped { get; set; }
+
+            public override void OnDragEnter(object data)
+            {
+                _dragHover = IsHdrDrag(data);
+                base.OnDragEnter(data);
+            }
+
+            public override void OnDragLeave(object data)
+            {
+                _dragHover = false;
+                base.OnDragLeave(data);
+            }
+
+            public override void OnDrop(object data)
+            {
+                _dragHover = false;
+                if (data is DragContent content && !content.IsFolder && IsHdrExtension(content))
+                {
+                    string path = Virtual3D.Core.ResourceManager.NormalizePath(content.FilePath);
+                    AssetPath = path;
+                    OnPathDropped?.Invoke(path);
+                    return;
+                }
+                base.OnDrop(data);
+            }
+
+            public override void OnRender(Draw2D renderer, Virtual3D.Draw.Font? font)
+            {
+                Vector4 bg = _dragHover
+                    ? new Vector4(0.22f, 0.4f, 0.55f, 0.95f)
+                    : new Vector4(0.16f, 0.17f, 0.2f, 0.95f);
+                renderer.DrawRect(Vector2.Zero, Size, bg, null);
+                renderer.DrawRectOutline(
+                    Vector2.Zero,
+                    Size,
+                    _dragHover ? new Vector4(0.55f, 0.85f, 1f, 1f) : new Vector4(0.45f, 0.48f, 0.55f, 1f),
+                    1f);
+
+                if (font == null) return;
+
+                bool empty = string.IsNullOrWhiteSpace(AssetPath);
+                string line1 = empty ? "Drop .hdr here" : System.IO.Path.GetFileName(AssetPath);
+                string line2 = empty
+                    ? "from Content Browser"
+                    : (AssetPath.Length > 54 ? "…" + AssetPath[^53..] : AssetPath);
+
+                const float scale1 = 0.72f;
+                const float scale2 = 0.58f;
+                const float gap = 4f;
+                Vector2 m1 = font.MeasureString(line1, scale1);
+                Vector2 m2 = font.MeasureString(line2, scale2);
+                float blockH = m1.Y + gap + m2.Y;
+                float y0 = MathF.Max(4f, (Size.Y - blockH) * 0.5f);
+
+                font.DrawString(renderer, line1, new Vector2(10, y0), scale1, Vector4.One);
+                font.DrawString(
+                    renderer,
+                    line2,
+                    new Vector2(10, y0 + m1.Y + gap),
+                    scale2,
+                    empty
+                        ? new Vector4(0.65f, 0.68f, 0.75f, 1f)
+                        : new Vector4(0.75f, 0.78f, 0.85f, 1f));
+            }
+
+            private static bool IsHdrDrag(object data)
+                => data is DragContent content && !content.IsFolder && IsHdrExtension(content);
+
+            private static bool IsHdrExtension(DragContent content)
+            {
+                string ext = content.Extension;
+                if (string.IsNullOrEmpty(ext))
+                    ext = System.IO.Path.GetExtension(content.FilePath);
+                return string.Equals(ext, ".hdr", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private static void InvalidateRenderer() => GameRenderer.InvalidateAllCaches();
+
+        private static GameRenderer.UpScalingType CurrentUpscale() =>
+            GameRenderer.Current?.Upscaling ?? GameRenderer.UpScalingType.None;
+
+        private static float CurrentRenderScale() =>
+            GameRenderer.Current?.RenderScale ?? 1f;
+
+        private static string HintText()
+        {
+            string shadow = GameRenderer.EnableVirtualShadowMaps
+                ? "Shadows: VSM only (legacy fallback disabled)."
+                : "Shadows: legacy cubemap / 2D maps only.";
+            string upscale = GameRenderer.Current?.Upscaling.ToString() ?? "None";
+            string odo = GameRenderer.OdoEnabled ? "ODO: on" : "ODO: off";
+            return $"{shadow} {odo}. Upscaler: {upscale}. Save the scene to ship these settings in a game build.";
+        }
+
+        private static void MarkSceneRenderSettingsDirty()
+        {
+            if (EditorGlobals.CurrentGraph != null)
+                EditorGlobals.CurrentGraph.IsDirty = true;
+        }
+
+        private TextLabel SectionLabel(string text) =>
+            new TextLabel { Text = text, Size = new Vector2(_formWidth, 20), TextScale = 0.72f };
+
+        private ICheckbox AddCheckbox(IVBox root, string label, bool isChecked)
+        {
+            var checkbox = new ICheckbox
+            {
+                Text = label,
+                Size = new Vector2(_formWidth, 24),
+                IsChecked = isChecked,
+                TextScale = 0.7f
+            };
+            root.AddChild(checkbox);
+            return checkbox;
+        }
+
+        private NumberInput AddFloatField(IVBox root, string label, float defaultValue, float min, float max)
+        {
+            var row = new IHBox { Size = new Vector2(_formWidth, 22), Interval = 10, AutoSizeChildren = false };
+            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 22), TextScale = 0.7f });
+            var input = new NumberInput
+            {
+                Text = defaultValue.ToString(),
+                Size = new Vector2(_formWidth - 190, 22),
+                TextScale = 0.75f,
+                DefaultValue = defaultValue,
+                Min = min,
+                Max = max,
+                DecimalPlaces = 3
+            };
+            row.AddChild(input);
+            root.AddChild(row);
+            return input;
+        }
+
+        private NumberInput AddIntField(IVBox root, string label, int defaultValue, int min, int max)
+        {
+            var row = new IHBox { Size = new Vector2(_formWidth, 22), Interval = 10, AutoSizeChildren = false };
+            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 22), TextScale = 0.7f });
+            var input = new NumberInput
+            {
+                Text = defaultValue.ToString(),
+                Size = new Vector2(_formWidth - 190, 22),
+                TextScale = 0.75f,
+                DefaultValue = defaultValue,
+                Min = min,
+                Max = max,
+                IntegerMode = true
+            };
+            row.AddChild(input);
+            root.AddChild(row);
+            return input;
+        }
+
+        private static AtlasSize GetAtlasSizeEnum(uint value)
+        {
+            if (value >= 8192) return AtlasSize.Ultra;
+            if (value >= 4096) return AtlasSize.High;
+            return AtlasSize.Medium;
+        }
+
+        private static uint GetAtlasSizeValue(AtlasSize size) => size switch
+        {
+            AtlasSize.Medium => 2048,
+            AtlasSize.High => 4096,
+            AtlasSize.Ultra => 8192,
+            _ => 4096
+        };
+
+        private static bool ClampVsmQualityForAtlas(ref VSMQuality quality, AtlasSize atlasSize)
+        {
+            // Ultra point (2048 virt) needs 1536 phys tiles → atlas edge >= 8192.
+            if (quality == VSMQuality.Ultra && atlasSize != AtlasSize.Ultra)
+            {
+                quality = VSMQuality.High;
+                return true;
+            }
+            return false;
+        }
+
+        private static VSMQuality GetVSMQualityEnum(uint value)
+        {
+            if (value >= 2048) return VSMQuality.Ultra;
+            if (value >= 1024) return VSMQuality.High;
+            if (value >= 512) return VSMQuality.Medium;
+            return VSMQuality.Low;
+        }
+
+        private static uint GetVSMQualityValue(VSMQuality quality) => quality switch
+        {
+            VSMQuality.Low => 256,
+            VSMQuality.Medium => 512,
+            VSMQuality.High => 1024,
+            VSMQuality.Ultra => 2048,
+            _ => 512
+        };
+
+        private IHBox AddEnumSelectorRow(IVBox root, string label, Type enumType, object initialValue, out EnumSelector selector, out TextLabel valueLabel)
+        {
+            var row = new IHBox { Size = new Vector2(_formWidth, 24), Interval = 10, AutoSizeChildren = false };
+            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 24), TextScale = 0.7f });
+
+            selector = new EnumSelector(enumType)
+            {
+                Size = new Vector2(_formWidth - 260, 24),
+                SelectedValue = initialValue,
+                ShowTypePrefix = false,
+                TextScale = 0.7f
+            };
+            row.AddChild(selector);
+
+            valueLabel = new TextLabel
+            {
+                Text = $"({initialValue})",
+                Size = new Vector2(60, 24),
+                TextScale = 0.7f
+            };
+            row.AddChild(valueLabel);
+            root.AddChild(row);
+            return row;
+        }
+    }
+}

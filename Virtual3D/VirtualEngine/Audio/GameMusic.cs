@@ -1,0 +1,456 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using OpenTK.Mathematics;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using System.Collections.Concurrent;
+
+namespace Virtual3D.Audio
+{
+    /// <summary>
+    /// A high-level music player that uses a software DSP streaming engine over OpenAL.
+    /// Supports asynchronous loading, playback control, volume fading, and real-time DSP tails.
+    /// </summary>
+    public class GameMusic : IDisposable
+    {
+        private static readonly ConcurrentDictionary<string, RawSoundData> _pcmCache =
+            new ConcurrentDictionary<string, RawSoundData>(StringComparer.OrdinalIgnoreCase);
+
+        private StreamChannel? _activeChannel;
+        private string? _currentPath;
+        private float _clipDuration;
+        private float _basePitch = 1f;
+        private bool _affectedByTimeTracks = true;
+
+        public bool IsLooping { get; set; } = false;
+
+        /// <summary>
+        /// When true, stream pitch follows cinematic time tracks.
+        /// Default true for gameplay / conversation; cinematic music tracks set this false unless opted in.
+        /// </summary>
+        public bool AffectedByTimeTracks
+        {
+            get => _affectedByTimeTracks;
+            set
+            {
+                _affectedByTimeTracks = value;
+                if (_activeChannel != null)
+                    _activeChannel.AffectedByTimeTracks = value;
+            }
+        }
+
+        /// <summary>Seconds of the clip currently (or last) loaded for playback.</summary>
+        public float ClipDuration => _clipDuration;
+
+        /// <summary>Current stream position in seconds (0 while loading / stopped).</summary>
+        public float PlaybackPosition
+        {
+            get
+            {
+                if (_activeChannel == null)
+                    return 0f;
+                _activeChannel.UpdateClock();
+                return Math.Max(0f, _activeChannel.PlaybackPosition);
+            }
+        }
+
+        /// <summary>True while a stream channel is actively playing.</summary>
+        public bool IsPlaying => _activeChannel != null && _activeChannel.IsPlaying;
+
+        private List<SoftwareAudioFilter> _dspChain = new List<SoftwareAudioFilter>();
+        
+        private CancellationTokenSource? _activeCts;
+        private Action? _signalStopToActiveThread;
+
+        private bool _isAsyncLoading = false;
+        private bool _isFadePending = false;
+        private float _pendingFadeTarget = 1.0f;
+        private float _pendingFadeTime = 0f;
+
+        private float _fadeTarget = 1.0f;
+        private float _fadeStartVolume = 0f;
+        private float _fadeTotalTime = 0f;
+        private float _fadeElapsed = 0f;
+        private float _volume = 1.0f;
+
+        private volatile bool _pauseRequested = false;
+
+        public float Volume 
+        { 
+            get => _volume;
+            // OpenAL gain may exceed 1 to boost quiet sources (e.g. conversation VO).
+            set { _volume = Math.Max(0f, value); if (_activeChannel != null) _activeChannel.Volume = _volume; }
+        }
+
+        /// <summary>Decode and cache music PCM so <see cref="Play"/> can start without a hitch.</summary>
+        public static void Precache(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath))
+                return;
+
+            string key = Core.ResourceManager.NormalizePath(filePath);
+            if (_pcmCache.ContainsKey(key))
+                return;
+
+            try
+            {
+                if (!Core.ResourceManager.VFileExists(key))
+                {
+                    Console.WriteLine($"[GameMusic] Precache skipped (missing): {key}");
+                    return;
+                }
+
+                var data = GameSound.DecodeFile(key);
+                _pcmCache[key] = data;
+                Console.WriteLine($"[GameMusic] Precached: {key}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameMusic] Precache failed for {key}: {ex.Message}");
+            }
+        }
+
+        public static bool TryGetCached(string filePath, out RawSoundData data)
+        {
+            data = default;
+            if (string.IsNullOrEmpty(filePath))
+                return false;
+            return _pcmCache.TryGetValue(Core.ResourceManager.NormalizePath(filePath), out data);
+        }
+
+        public void SetEcho(float delay = 0.4f, float feedback = 0.7f)
+        {
+            _dspChain.Clear();
+            _dspChain.Add(new EchoDSP { Delay = delay, Feedback = feedback });
+        }
+
+        public void Play(string filePath, float initialVolume = 1.0f)
+        {
+            string key = Core.ResourceManager.NormalizePath(filePath);
+            if (_currentPath == key && _activeChannel != null && _activeChannel.IsPlaying) return;
+
+            Stop(); // This orphans the current playing thread so it can ring out
+            _currentPath = key;
+
+            var filters = new List<SoftwareAudioFilter>();
+            foreach (var f in _dspChain)
+            {
+                if (f is EchoDSP echo) filters.Add(new EchoDSP { Delay = echo.Delay, Feedback = echo.Feedback });
+            }
+
+            if (TryGetCached(key, out var cached))
+            {
+                StartPlayback(cached, filters, initialVolume);
+                return;
+            }
+
+            _isAsyncLoading = true;
+            _isFadePending = false;
+
+            Task.Run(() => {
+                try
+                {
+                    if (!Core.ResourceManager.VFileExists(key))
+                    {
+                        Console.WriteLine($"[GameMusic] File not found: {key}");
+                        _isAsyncLoading = false;
+                        return;
+                    }
+
+                    var data = GameSound.DecodeFile(key);
+                    _pcmCache[key] = data;
+
+                    if (_currentPath != key)
+                    {
+                        _isAsyncLoading = false;
+                        return;
+                    }
+
+                    StartPlayback(data, filters, initialVolume);
+                    _isAsyncLoading = false;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameMusic] Error loading music asynchronously: {ex.Message}");
+                    _isAsyncLoading = false;
+                }
+            });
+        }
+
+        private void StartPlayback(RawSoundData data, List<SoftwareAudioFilter> filters, float initialVolume)
+        {
+            var channel = new StreamChannel();
+            channel.ConfigureAs2D(); // Music / VO streams are always 2D
+            channel.Volume = Math.Max(0f, initialVolume);
+            channel.AffectedByTimeTracks = _affectedByTimeTracks;
+            channel.Pitch = _basePitch;
+
+            _activeChannel = channel;
+            _clipDuration = data.Duration > 0f ? data.Duration : 0f;
+            _volume = Math.Max(0f, initialVolume);
+            _pauseRequested = false;
+
+            var cts = new CancellationTokenSource();
+            _activeCts = cts;
+
+            bool threadStopRequested = false;
+            _signalStopToActiveThread = () => threadStopRequested = true;
+
+            Task.Run(() => StreamLoop(data, channel, filters, cts.Token, () => threadStopRequested, IsLooping));
+
+            if (_isFadePending) FadeTo(_pendingFadeTarget, _pendingFadeTime);
+            else
+            {
+                _fadeTarget = initialVolume;
+                _fadeTotalTime = 0;
+                _fadeElapsed = 0;
+            }
+
+            Console.WriteLine($"[GameMusic] Started streaming playback: {_currentPath}");
+        }
+
+        private void StreamLoop(RawSoundData data, StreamChannel channel, List<SoftwareAudioFilter> dspChain, CancellationToken token, Func<bool> isStopRequested, bool loop)
+        {
+            try
+            {
+                int bytesPerSample = data.BitsPerSample == 16 ? 2 : 1;
+                int bytesPerFrame = bytesPerSample * (int)data.Channels; 
+                
+                int framesPerChunk = 4096;
+                int bytesPerChunk = framesPerChunk * bytesPerFrame;
+                
+                byte[] srcBuffer = data.PCM;
+                int srcPos = 0;
+                
+                float[] floatBuffer = new float[framesPerChunk * data.Channels];
+                byte[] outBuffer = new byte[bytesPerChunk];
+
+                while (!token.IsCancellationRequested)
+                {
+                    if (_pauseRequested && channel == _activeChannel) { Thread.Sleep(10); continue; }
+
+                    uint freeBuffer = channel.GetAvailableBuffer();
+                    if (freeBuffer == 0)
+                    {
+                        Thread.Sleep(5); // Wait for OpenAL to digest a buffer
+                        continue;
+                    }
+
+                    bool sourceSilent = false;
+                    if (isStopRequested() || srcPos >= srcBuffer.Length)
+                    {
+                        if (!isStopRequested())
+                        {
+                            if (loop) srcPos = 0; 
+                            else sourceSilent = true; // Natural end of file
+                        }
+                        else
+                        {
+                            sourceSilent = true; // User requested stop
+                        }
+                    }
+
+                    if (sourceSilent)
+                    {
+                        Array.Clear(floatBuffer, 0, floatBuffer.Length);
+                    }
+                    else
+                    {
+                        int toCopy = Math.Min(bytesPerChunk, srcBuffer.Length - srcPos);
+                        
+                        if (data.BitsPerSample == 16)
+                        {
+                            // Cast safely
+                            var byteSpan = new ReadOnlySpan<byte>(srcBuffer, srcPos, toCopy);
+                            var shortSpan = MemoryMarshal.Cast<byte, short>(byteSpan);
+                            
+                            for(int i = 0; i < shortSpan.Length; i++)
+                                floatBuffer[i] = shortSpan[i] / 32768f;
+                            
+                            for(int i = shortSpan.Length; i < floatBuffer.Length; i++) 
+                                floatBuffer[i] = 0f;
+                        }
+                        else
+                        {
+                            // 8-bit fallback
+                            for(int i = 0; i < toCopy; i++)
+                                floatBuffer[i] = (srcBuffer[srcPos + i] - 128f) / 128f;
+                            for(int i = toCopy; i < floatBuffer.Length; i++) 
+                                floatBuffer[i] = 0f;
+                        }
+                        srcPos += toCopy;
+                    }
+
+                    bool tailActive = false;
+                    foreach(var dsp in dspChain)
+                    {
+                        dsp.SourceStopped = sourceSilent;
+                        bool active = dsp.Process(floatBuffer, (int)data.Channels, (int)data.SampleRate);
+                        tailActive = tailActive || active;
+                    }
+
+                    if (sourceSilent && !tailActive)
+                    {
+                        break; // Thread finished producing sound and tails!
+                    }
+
+                    if (data.BitsPerSample == 16)
+                    {
+                        var outSpan = MemoryMarshal.Cast<byte, short>(new Span<byte>(outBuffer));
+                        for(int i = 0; i < floatBuffer.Length; i++)
+                            outSpan[i] = (short)Math.Clamp(floatBuffer[i] * 32767f, short.MinValue, short.MaxValue);
+                    }
+                    else
+                    {
+                        for(int i = 0; i < floatBuffer.Length; i++)
+                            outBuffer[i] = (byte)Math.Clamp((floatBuffer[i] * 128f) + 128f, 0, 255);
+                    }
+
+                    channel.QueueData(freeBuffer, outBuffer, data.Format, (int)data.SampleRate);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[StreamLoop] Error: {ex.Message}");
+            }
+            finally
+            {
+                channel.Dispose();
+            }
+        }
+
+        public void Stop()
+        {
+            // Orphan the current thread setup.
+            // By triggering the stop flag, the thread realizes the dry track is done,
+            // but continues generating FX tails until they decay, then self-destructs.
+            if (_signalStopToActiveThread != null)
+            {
+                _signalStopToActiveThread.Invoke();
+                _signalStopToActiveThread = null;
+            }
+
+            _activeChannel = null;
+            _activeCts = null;
+            _currentPath = null;
+            _clipDuration = 0f;
+            _isAsyncLoading = false;
+        }
+
+        /// <summary>
+        /// Immediately halt playback (no DSP tail). Used when closing a game preview.
+        /// Leaves this instance reusable for a later Play().
+        /// </summary>
+        public void StopImmediate()
+        {
+            _signalStopToActiveThread?.Invoke();
+            _signalStopToActiveThread = null;
+
+            if (_activeCts != null)
+            {
+                try { _activeCts.Cancel(); } catch { }
+                try { _activeCts.Dispose(); } catch { }
+                _activeCts = null;
+            }
+
+            var channel = _activeChannel;
+            _activeChannel = null;
+            if (channel != null)
+            {
+                try { channel.Volume = 0f; } catch { }
+                try { channel.Stop(); } catch { }
+                // StreamLoop's finally also Disposes; guard against double-free races.
+                try { channel.Dispose(); } catch { }
+            }
+
+            _currentPath = null;
+            _clipDuration = 0f;
+            _isAsyncLoading = false;
+            _isFadePending = false;
+            _fadeTotalTime = 0f;
+        }
+
+        public void Pause() 
+        { 
+            _pauseRequested = true;
+            _activeChannel?.Pause();
+        }
+
+        public void Resume() 
+        { 
+            _pauseRequested = false;
+            _activeChannel?.Play();
+        }
+
+        public void SetVolume(float volume)
+        {
+            Volume = volume;
+            _fadeTarget = Volume;
+            _fadeTotalTime = 0;
+            _isFadePending = false;
+        }
+
+        public void FadeTo(float target, float duration)
+        {
+            if (_activeChannel == null) 
+            {
+                if (_isAsyncLoading)
+                {
+                    _isFadePending = true;
+                    _pendingFadeTarget = target;
+                    _pendingFadeTime = duration;
+                }
+                return;
+            }
+            
+            _fadeStartVolume = _activeChannel.Volume;
+            _fadeTarget = Math.Clamp(target, 0f, 1f);
+            _fadeTotalTime = duration;
+            _fadeElapsed = 0;
+            _isFadePending = false;
+        }
+
+        public void Update(float deltaTime)
+        {
+            if (_activeChannel == null)
+                return;
+
+            _activeChannel.UpdateClock();
+
+            if (_fadeTotalTime <= 0)
+                return;
+
+            _fadeElapsed += deltaTime;
+            float t = Math.Clamp(_fadeElapsed / _fadeTotalTime, 0f, 1f);
+            _activeChannel.Volume = MathHelper.Lerp(_fadeStartVolume, _fadeTarget, t);
+            
+            if (t >= 1.0f)
+            {
+                _fadeTotalTime = 0;
+            }
+        }
+
+        /// <summary>Sets authored (base) pitch. Time scale is applied by <see cref="TimedAudio"/> when affected.</summary>
+        public void SetPitch(float pitch)
+        {
+            _basePitch = Math.Max(0.0001f, pitch);
+            if (_activeChannel != null)
+                _activeChannel.Pitch = _basePitch;
+        }
+
+        public void Dispose()
+        {
+            // On hard dispose, kill any active streaming thread immediately
+            if (_activeCts != null)
+            {
+                _activeCts.Cancel();
+                _activeCts.Dispose();
+                _activeCts = null;
+            }
+            _activeChannel?.Dispose();
+            _activeChannel = null;
+        }
+    }
+}

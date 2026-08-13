@@ -1,0 +1,1005 @@
+using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+using System.Collections.Generic;
+using System;
+using Virtual3D.World; // Added for GameObject
+using System.Linq; // Added for OfType<T>()
+using Virtual3D.Core; // Added for GameManager
+using System.ComponentModel;
+
+namespace Virtual3D.UI
+{
+    public enum UIAnchorX { Left, Center, Right, Stretch }
+    public enum UIAnchorY { Top, Middle, Bottom, Stretch }
+    public enum UIAlignment { Left, Center, Right }
+
+    public class UIControl : Virtual3D.World.GameObject, IDisposable
+    {
+        public static bool MouseWheelConsumed { get; set; }
+
+        // --- Transform (shadow GameObject so they appear under ShowInEditor filtering) ---
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Local position within the parent or canvas.")]
+        public new Vector2 Position
+        {
+            get => base.Position;
+            set => base.Position = value;
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Width and height of the control.")]
+        public virtual Vector2 Size 
+        { 
+            get => _size; 
+            set 
+            {
+                if (_size != value)
+                {
+                    Vector2 oldSize = _size;
+                    _size = value;
+                    OnResize(oldSize, _size);
+                    OnResized?.Invoke(oldSize, _size);
+                }
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Local rotation in degrees.")]
+        [Range(0.0f, 360.0f)]
+        public new float Rotation
+        {
+            get => base.Rotation;
+            set => base.Rotation = value;
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Local uniform scale.")]
+        public new float Scale
+        {
+            get => base.Scale;
+            set => base.Scale = value;
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Local direction offset in degrees.")]
+        [Range(0.0f, 360.0f)]
+        public new float Direction
+        {
+            get => base.Direction;
+            set => base.Direction = value;
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        public UIAnchorX HorizontalAnchor { get; set; } = UIAnchorX.Left;
+
+        [ShowInEditor]
+        [Category("Transform")]
+        public UIAnchorY VerticalAnchor { get; set; } = UIAnchorY.Top;
+
+        /// <summary>
+        /// When true, parent window layout will not override this control's Size
+        /// (used by fill-to-parent editors that size themselves each frame).
+        /// </summary>
+        public bool ManagesOwnSize { get; set; }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Optional 3D-style Euler rotation for the control (degrees).")]
+        public Vector3 TDRotation { get; set; } = Vector3.Zero;
+
+        // Position is now inherited from GameObject
+        public override Vector2 WorldPosition
+        {
+            get => GetAbsolutePosition();
+            set 
+            {
+                if (Parent == null) Position = value;
+                else Position = value - Parent.GetChildBasePosition(this);
+            }
+        }
+        
+        private Vector2 _size;
+        public Action<Vector2, Vector2>? OnResized;
+
+        public virtual Vector2 DefaultSize => new Vector2(100, 100);
+        public virtual Vector2 GetPreferredSize() => Size;
+
+        [ShowInEditor]
+        [Category("State")]
+        public bool IsVisible { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("State")]
+        public bool IsEnabled { get; set; } = true;
+
+        /// <summary>
+        /// True when this control and every UI ancestor is visible.
+        /// Use to skip heavy OnUpdate work for tools that stay in the UI tree after Close.
+        /// </summary>
+        [Browsable(false)]
+        public bool IsVisibleInHierarchy
+        {
+            get
+            {
+                for (UIControl? c = this; c != null; c = c.Parent as UIControl)
+                {
+                    if (!c.IsVisible)
+                        return false;
+                }
+                return true;
+            }
+        }
+
+        [Browsable(false)]
+        public bool IsInternal { get; set; } = false;
+
+        [Browsable(false)]
+        public bool CanBeEdited { get; set; } = false;
+
+        [Browsable(false)]
+        public virtual bool AcceptsChildren { get; set; } = false;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public virtual string Text { get; set; } = "";
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public Vector4 TextColor { get; set; } = Vector4.One;
+
+        /// <summary>
+        /// Optional per-character alpha multipliers (same length as <see cref="Text"/>).
+        /// Used for fade-in FX; null means fully opaque.
+        /// </summary>
+        [Browsable(false)]
+        public float[]? CharacterAlphas { get; set; }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [Range(0.1f, 4.0f)]
+        public virtual float TextScale { get; set; } = 1.0f;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public string? Tooltip { get; set; }
+
+        [Browsable(false)]
+        public Tex2D? TooltipIcon { get; set; }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public string? TooltipShortcut { get; set; }
+
+        [ShowInEditor]
+        [Category("Layout")]
+        [Description("When true, layout containers may stretch this control to fill available space.")]
+        public bool IsFlexible { get; set; } = false;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public Vector4 BackgroundColor { get; set; } = Vector4.Zero;
+
+        [Browsable(false)]
+        public Action<FrameEventArgs>? OnUpdateAction { get; set; }
+
+        [Browsable(false)]
+        public Action? OnClick { get; set; }
+
+        [Browsable(false)]
+        public IVerticalMenu? ContextMenu { get; set; }
+
+        /// <summary>When set, this overlay is rendered/input on the matching OS floating host, not the main window.</summary>
+        [Browsable(false)]
+        public IWindow? ExternalOverlayHost { get; set; }
+
+        /// <summary>Requested Win32 cursor while this control is hovered (or locked).</summary>
+        [Browsable(false)]
+        public virtual UICursorKind? CursorKind { get; set; }
+        
+        [Browsable(false)]
+        public DragContent? DragContent { get; set; }
+        protected bool _isPreparedToDrag;
+        protected bool _isPressed;
+        protected Vector2 _dragStartPos;
+
+        [ShowInEditor]
+        [Category("Interaction")]
+        public bool CanFocus { get; set; } = false;
+
+        [Browsable(false)]
+        public bool IsFocused { get; set; } = false;
+
+        /// <summary>When true, this control wants to handle Tab key presses itself.
+        /// GameUI will skip focus-cycling and let the control receive the key instead.</summary>
+        [Browsable(false)]
+        public virtual bool ConsumesTab => false;
+        public virtual void OnFocused() { }
+        public virtual void OnUnfocused() { }
+        public virtual void ActivateFirst() { }
+
+        public void Focus()
+        {
+            if (OwnerUI != null) GameUI.FocusedControl = this;
+        }
+
+        public IWindow? FindExternalFloatingWindow()
+        {
+            UIControl? c = this;
+            while (c != null)
+            {
+                if (c is IWindow w && w.IsExternalFloating) return w;
+                c = c.Parent;
+            }
+            return null;
+        }
+
+        public struct UIChildList : IEnumerable<UIControl>
+        {
+            private List<GameObject> _list;
+            public UIChildList(List<GameObject> list) => _list = list ?? new List<GameObject>();
+            public int Count => _list.Count;
+            public UIControl this[int i] => (UIControl)_list[i];
+            public Enumerator GetEnumerator() => new Enumerator(_list);
+            IEnumerator<UIControl> IEnumerable<UIControl>.GetEnumerator() => GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+            public struct Enumerator : IEnumerator<UIControl>
+            {
+                private List<GameObject>.Enumerator _inner;
+                public Enumerator(List<GameObject> list) => _inner = list.GetEnumerator();
+                public UIControl Current => (UIControl)_inner.Current;
+                object? System.Collections.IEnumerator.Current => Current;
+                public void Dispose() => _inner.Dispose();
+                public bool MoveNext() => _inner.MoveNext();
+                public void Reset() => ((System.Collections.IEnumerator)_inner).Reset();
+            }
+        }
+
+        // Parent and Children are now inherited from GameObject. 
+        // We can cast them to UIControl when needed for UI-specific logic.
+        public new UIControl? Parent 
+        { 
+            get => base.Parent as UIControl; 
+            set => base.Parent = value; 
+        }
+        public new UIChildList Children => new UIChildList(base.Children);
+
+        private GameUI? _ownerUi;
+        public virtual GameUI? OwnerUI 
+        { 
+            get => _ownerUi;
+            set
+            {
+                if (_ownerUi != value)
+                {
+                    // If we are getting a new owner, we MUST NOT be a root anymore
+                    if (value != null && Parent != null)
+                    {
+                        value.NotifyControlReparented(this);
+                    }
+
+                    _ownerUi = value;
+                    foreach (var child in Children)
+                    {
+                        if (child != null) child.OwnerUI = value;
+                    }
+                }
+            }
+        }
+
+        public override void AddChild(GameObject child, bool preserveWorldTransform = false)
+        {
+            if (child is UIControl uiChild)
+            {
+                // Aggressively scrub the GameUI's root lists to prevent "ghost" 2D rendering 
+                // when a control is moved into a 3D window hierarchy.
+                if (uiChild.OwnerUI != null)
+                {
+                    uiChild.OwnerUI.NotifyControlReparented(uiChild);
+                }
+            }
+
+            base.AddChild(child, preserveWorldTransform);
+
+            if (child is UIControl uiComp)
+            {
+                uiComp.OwnerUI = this.OwnerUI;
+            }
+        }
+
+        public virtual void AddChild(UIControl child, bool preserveWorldTransform = true)
+        {
+            AddChild((GameObject)child, preserveWorldTransform);
+        }
+
+        public virtual void RemoveChild(UIControl child)
+        {
+            base.RemoveChild(child);
+        }
+
+        public override void ClearChildren()
+        {
+            foreach (var child in Children.ToList())
+            {
+                child.Dispose();
+                RemoveChild(child);
+            }
+        }
+
+        public virtual Matrix4 GetLocalMatrix()
+        {
+            Vector2 center = Size * 0.5f;
+            Matrix4 m = Matrix4.Identity;
+
+            if (Rotation != 0 || TDRotation != Vector3.Zero)
+            {
+                // 1. Move to local origin (center of the control)
+                m = Matrix4.CreateTranslation(-center.X, -center.Y, 0);
+                
+                // 2. Apply Rotations
+                if (Rotation != 0)
+                    m *= Matrix4.CreateRotationZ(MathHelper.DegreesToRadians(Rotation));
+                    
+                if (TDRotation != Vector3.Zero)
+                {
+                     // Apply 3D rotations in X-Y-Z order
+                     m *= Matrix4.CreateRotationX(MathHelper.DegreesToRadians(TDRotation.X));
+                     m *= Matrix4.CreateRotationY(MathHelper.DegreesToRadians(TDRotation.Y));
+                     m *= Matrix4.CreateRotationZ(MathHelper.DegreesToRadians(TDRotation.Z));
+                }
+
+                // 3. Apply Local Perspective focal distortion while at the origin
+                Matrix4 perspective = Matrix4.Identity;
+                perspective.M34 = 1.0f / (GameManager.Renderer?.PerspectiveDepth ?? 1000.0f);
+                m *= perspective;
+
+                // 4. Move back to the actual Parent-Relative position 
+                // (accounting for our center being at the origin)
+                m *= Matrix4.CreateTranslation(Position.X + center.X, Position.Y + center.Y, 0);
+            }
+            else
+            {
+                // Simple axis-aligned translation
+                m = Matrix4.CreateTranslation(Position.X, Position.Y, 0);
+            }
+
+            return m;
+        }
+
+        public virtual Matrix4 GetWorldMatrix()
+        {
+            if (Parent != null)
+            {
+                return GetLocalMatrix() * Parent.GetWorldMatrix();
+            }
+            return GetLocalMatrix();
+        }
+
+        public virtual void ReplaceChildren(IEnumerable<UIControl> newChildren)
+        {
+            // Dispose of old children first
+            foreach (var child in Children.ToList())
+            {
+                child.Dispose();
+                RemoveChild(child);
+            }
+            // Batch add new children
+            foreach (var child in newChildren)
+            {
+                AddChild(child);
+            }
+        }
+
+        protected bool _isHovered;
+        
+        // Expose hovered state so GameUI can check it directly if needed
+        public bool IsHovered => _isHovered;
+        [Browsable(false)]
+        public Vector2 LocalMouseHit { get; protected set; }
+
+        public bool IsMouseOver()
+        {
+            return _isHovered;
+        }
+
+        /// <summary>
+        /// True when the mouse is inside this control's screen bounds (including children).
+        /// Prefer this over <see cref="IsMouseOver"/> for click-outside dismissal during OnUpdate,
+        /// before ProcessInput refreshes hover state.
+        /// </summary>
+        public bool IsMouseWithinBounds()
+        {
+            if (!IsVisible || !IsEnabled)
+                return false;
+
+            Vector2 mouse = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+            Vector2 pos = GetAbsolutePosition();
+            return mouse.X >= pos.X && mouse.X <= pos.X + Size.X &&
+                   mouse.Y >= pos.Y && mouse.Y <= pos.Y + Size.Y;
+        }
+
+        public static UIControl? FindDeepestControlAt(UIControl root, Vector2 screenMousePos, Func<UIControl, bool> filter, UIControl? exclude = null)
+        {
+            if (!root.IsVisible || !root.IsEnabled) return null;
+            if (root == exclude) return null;
+
+            // Deepest child first (top-most in Z-order)
+            for (int i = root.Children.Count - 1; i >= 0; i--)
+            {
+                var result = FindDeepestControlAt(root.Children[i], screenMousePos, filter, exclude);
+                if (result != null) return result;
+            }
+
+            // If no child matched, check if THIS control matches
+            // NEW: Skip controls marked as internal for selection/hit-testing if they shouldn't be picked
+            if (root.IsInternal) return null;
+            Vector2 absPos = root.GetAbsolutePosition();
+            bool isInside = screenMousePos.X >= absPos.X && screenMousePos.X <= absPos.X + root.Size.X &&
+                            screenMousePos.Y >= absPos.Y && screenMousePos.Y <= absPos.Y + root.Size.Y;
+
+            if (isInside && filter(root))
+            {
+                return root;
+            }
+
+            return null;
+        }
+
+        public virtual void OnMouseEnter() { }
+        public virtual void OnMouseLeave() { }
+        public virtual void OnMouseDown(MouseButton button) 
+        { 
+            if (button == MouseButton.Left)
+            {
+                _isPressed = true;
+                if (DragContent != null)
+                {
+                    _isPreparedToDrag = true;
+                    _dragStartPos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                }
+            }
+            else if (button == MouseButton.Right && ContextMenu != null)
+            {
+                Vector2 mousePos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                if (ContextMenu.OwnerUI == null && OwnerUI != null)
+                {
+                    OwnerUI.AddControl(ContextMenu);
+                }
+                ContextMenu.Open(mousePos);
+            }
+        }
+        public virtual void OnMouseUp(MouseButton button) 
+        { 
+            if (button == MouseButton.Left)
+            {
+                if (_isPressed && _isHovered && !_isPreparedToDrag)
+                {
+                    OnClick?.Invoke();
+                }
+                _isPressed = false;
+            }
+            _isPreparedToDrag = false;
+        }
+
+        public virtual void OnDoubleClick(MouseButton button) { }
+        public virtual void OnMouseMove(Vector2 position) 
+        { 
+            if (_isPreparedToDrag && DragContent != null && GameInput.IsButtonDown((int)MouseButton.Left) && GameUI.DragData == null)
+            {
+                if (Vector2.Distance(position, _dragStartPos) > 5.0f)
+                {
+                    GameUI.StartDrag(DragContent, this, (renderer, p) => {
+                        GameUI.CurrentFont?.DrawString(renderer, DragContent.Text, p + new Vector2(10, 0), 0.8f, new Vector4(1, 1, 1, 0.7f));
+                    });
+                    _isPreparedToDrag = false;
+                }
+            }
+        }
+        public virtual bool OnMouseWheel(Vector2 offset) { return false; }
+        
+        public override void Update(float dt)
+        {
+            base.Update(dt);
+            // We still want OnUpdate to be called for legacy/UI specific reasons if needed
+        }
+
+        public virtual void OnUpdate(FrameEventArgs args) 
+        {
+            OnUpdateAction?.Invoke(args);
+            // Update children using the base GameObject list
+            for (int i = base.Children.Count - 1; i >= 0; i--)
+            {
+                if (i >= base.Children.Count) continue; // Handle list modification during iteration
+                if (base.Children[i] is UIControl uiChild)
+                {
+                    uiChild.OnUpdate(args);
+                }
+            }
+        }
+
+        protected virtual void OnResize(Vector2 oldSize, Vector2 newSize)
+        {
+        }
+
+        [ShowInEditor]
+        [Category("Layout")]
+        [Description("When true, children are clipped to this control's bounds.")]
+        public bool ClipsContent { get; set; } = false;
+
+        public void Render(Draw2D renderer, Font? font)
+        {
+            if (!IsVisible) return;
+            // Zero-size clipped panels (collapsed property categories) still walked every
+            // child and burned the Draw2D VBO — composite FX then blanked the rest of the UI.
+            if (Size.X <= 0.5f || Size.Y <= 0.5f)
+                return;
+
+            Matrix4 localMatrix = GetLocalMatrix();
+            renderer.PushTransform(localMatrix);
+
+            if (ClipsContent)
+            {
+                renderer.PushScissor(Vector2.Zero, Size);
+            }
+
+            OnRender(renderer, font);
+
+            if (ClipsContent)
+            {
+                renderer.PopScissor();
+            }
+
+            renderer.PopTransform();
+        }
+
+        public virtual void OnRender(Draw2D renderer, Font? font)
+        {
+            if (BackgroundColor.W > 0)
+            {
+                renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null);
+            }
+            var children = base.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is UIControl uiChild)
+                {
+                    uiChild.Render(renderer, font);
+                }
+            }
+        }
+
+        [ThreadStatic] private static int _contentHeightRecursionGuard;
+        public virtual float GetContentHeight()
+        {
+            if (_contentHeightRecursionGuard > 100) return Size.Y;
+            _contentHeightRecursionGuard++;
+            try
+            {
+                var children = base.Children;
+                float maxContentHeight = 0f;
+                bool hasVisibleChildren = false;
+                for (int i = 0; i < children.Count; i++)
+                {
+                    var child = children[i];
+                    if (child is UIControl uiChild && uiChild.IsVisible)
+                    {
+                        maxContentHeight = Math.Max(maxContentHeight, uiChild.Position.Y + uiChild.GetContentHeight());
+                        hasVisibleChildren = true;
+                    }
+                }
+                return hasVisibleChildren ? maxContentHeight : Size.Y;
+            }
+            finally
+            {
+                _contentHeightRecursionGuard--;
+            }
+        }
+
+        /// <summary>Width available for layout inside a parent scroll container, excluding scrollbar gutter.</summary>
+        public float GetVisualContentWidth()
+        {
+            UIControl? current = this;
+            while (current != null)
+            {
+                if (current.Parent is IScrollContainer scroll)
+                    return scroll.ContentViewportWidth;
+                current = current.Parent;
+            }
+
+            return Size.X;
+        }
+
+        public virtual Vector2 GetChildBasePosition(UIControl child)
+        {
+            if (_absPosRecursionGuard > 100) return Position;
+            return GetAbsolutePosition();
+        }
+
+        [ThreadStatic] private static int _absPosRecursionGuard;
+        public virtual Vector2 GetAbsolutePosition()
+        {
+            if (_absPosRecursionGuard > 100)
+            {
+                Console.WriteLine($"[UIControl] CRITICAL: Hierarchy cycle detected at {GetType().Name} ({Name})! Breaking recursion.");
+                return Position;
+            }
+            
+            _absPosRecursionGuard++;
+            try
+            {
+                Vector2 res = Position;
+                if (Parent != null)
+                {
+                    res = Position + Parent.GetChildBasePosition(this);
+                }
+                return res;
+            }
+            finally
+            {
+                _absPosRecursionGuard--;
+            }
+        }
+
+        public virtual void OnDragEnter(object data) { Parent?.OnDragEnter(data); }
+        public virtual void OnDragLeave(object data) { Parent?.OnDragLeave(data); }
+        public virtual void OnDrop(object data) { Parent?.OnDrop(data); }
+
+        private DateTime[]? _lastClickTime;
+        private Vector2[]? _lastClickPos;
+
+        public bool IsLockedOrHasLockedChild()
+        {
+            if (GameUI.MouseLockedControl == this) return true;
+            foreach (var child in base.Children)
+            {   
+                if (child is UIControl uiChild && uiChild.IsLockedOrHasLockedChild())
+                    return true;
+            }
+            return false;
+        }
+
+        [ThreadStatic] private static int _processInputRecursionGuard;
+        public virtual bool UpdateLocalMouseHit()
+        {
+            if (!IsVisible || !IsEnabled) return false;
+
+            Vector2 mousePos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+            
+            // Perspective-Correct 3D Hit Testing
+            // We want to find (lx, ly) such that Project((lx, ly, 0, 1) * WorldM) == MousePos
+            Matrix4 m = GetWorldMatrix();
+            
+            // X' = (lx*M11 + ly*M21 + M41) / (lx*M14 + ly*M24 + M44) = Sx
+            // Y' = (lx*M12 + ly*M22 + M42) / (lx*M14 + ly*M24 + M44) = Sy
+            
+            // lx(M11 - Sx*M14) + ly(M21 - Sx*M24) = Sx*M44 - M41
+            // lx(M12 - Sy*M14) + ly(M22 - Sy*M24) = Sy*M44 - M42
+            
+            float Sx = mousePos.X;
+            float Sy = mousePos.Y;
+            
+            float a = m.M11 - Sx * m.M14;
+            float b = m.M21 - Sx * m.M24;
+            float e = Sx * m.M44 - m.M41;
+            
+            float c = m.M12 - Sy * m.M14;
+            float d = m.M22 - Sy * m.M24;
+            float f = Sy * m.M44 - m.M42;
+            
+            float det = a * d - b * c;
+            if (Math.Abs(det) < 1e-6)
+            {
+                // Singular matrix (e.g. plane viewed edge-on)
+                LocalMouseHit = new Vector2(-1000, -1000);
+                return false;
+            }
+            
+            LocalMouseHit = new Vector2((e * d - b * f) / det, (a * f - e * c) / det);
+            
+            return LocalMouseHit.X >= 0.0f && LocalMouseHit.X <= Size.X &&
+                   LocalMouseHit.Y >= 0.0f && LocalMouseHit.Y <= Size.Y;
+        }
+
+        public virtual bool ProcessInput(bool inputConsumed = false)
+        {
+            if (_processInputRecursionGuard > 100)
+            {
+                Console.WriteLine($"[UIControl] CRITICAL: Input recursion loop detected at {GetType().Name} ({Name})! Breaking recursion.");
+                return true; 
+            }
+            _processInputRecursionGuard++;
+            try
+            {
+                if (!IsVisible || !IsEnabled) return false;
+
+                Vector2 mousePos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                bool isInside = UpdateLocalMouseHit();
+
+                if (isInside && GameInput.IsButtonPressed((int)MouseButton.Left))
+                {
+                    //Console.WriteLine($"[UIControl] INPUT ENTRY: {GetType().Name} ({Name}). isInside: {isInside}, Consumed: {inputConsumed}");
+                }
+
+                bool isLockedByThis = GameUI.MouseLockedControl == this;
+                bool isLockedInHierarchy = IsLockedOrHasLockedChild();
+                bool anyChildConsumed = false;
+
+                // If this control clips its content and the mouse is outside its bounds, 
+                // no child inside should process input UNLESS a child is part of the locked hierarchy.
+                bool shouldConsumeForChildren = inputConsumed;
+                if (ClipsContent && !isInside && !isLockedInHierarchy)
+                {
+                    shouldConsumeForChildren = true;
+                }
+
+                // Process children first if NOT locked by this control
+                // Iterate in reverse order so top-most children get input first
+                if (!isLockedByThis)
+                {
+                    for (int i = base.Children.Count - 1; i >= 0; i--)
+                    {
+                        if (i >= base.Children.Count) continue; // Safety: Handle list modification during iteration
+                        if (base.Children[i] is UIControl uiChild)
+                        {
+                            // Pass down if input is already consumed by a previous sibling (higher Z-order) or parent
+                            bool childConsumed = uiChild.ProcessInput(shouldConsumeForChildren || anyChildConsumed);
+                            if (childConsumed && !(shouldConsumeForChildren || anyChildConsumed))
+                            {
+                                anyChildConsumed = true;
+                            }
+                        }
+                    }
+                }
+
+                // If input is already consumed, we can't interact, but we might need to clear hover
+                // EXCEPTION: If we are the LOCK (or have a locked child), we should still process 
+                // our own logic so we can receive the button RELEASE event to clear the lock.
+                if ((inputConsumed || anyChildConsumed) && !isLockedByThis && !isLockedInHierarchy)
+                {
+                    if (_isHovered)
+                    {
+                        _isHovered = false;
+                        if (GameUI.HoveredControl == this) GameUI.HoveredControl = null;
+                        OnMouseLeave();
+                        if (GameUI.DragData != null) OnDragLeave(GameUI.DragData);
+                    }
+
+                    // NEW: If a child consumed the input but didn't handle the drop, 
+                    // this parent gets a chance to handle it. We must NOT handle it if inputConsumed was true (e.g. parent clipped).
+                    if (!inputConsumed && anyChildConsumed && GameInput.IsButtonReleased((int)MouseButton.Left) && GameUI.DragData != null)
+                    {
+                        if (GetType().Name.Contains("Grid") || GetType().Name.Contains("SceneView") || GetType().Name.Contains("TreeView") || GetType().Name.Contains("SceneGraph"))
+                        {
+                            Console.WriteLine($"[UIControl] Drop Release check: {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
+                        }
+                        if (isInside)
+                        {
+                            Console.WriteLine($"[UIControl] DROP ATTEMPT (Consumed Path) on {GetType().Name} ({Name})");
+                            OnDrop(GameUI.DragData);
+                            GameUI.EndDrag();
+                        }
+                    }
+
+                    // Wheel on this control only when a descendant claimed click/hover — not when
+                    // inputConsumed was set by a sibling root (e.g. modal over the editor hub).
+                    if (!inputConsumed && !MouseWheelConsumed && isInside)
+                    {
+                        Vector2 scroll = GameInput.MouseScrollDelta;
+                        if (scroll != Vector2.Zero)
+                        {
+                            if (OnMouseWheel(scroll))
+                            {
+                                MouseWheelConsumed = true;
+                            }
+                        }
+                    }
+
+                    return true; // Return true as we (or children) are part of the consumed hierarchy
+                }
+
+                // We already computed isInside and mousePos/absPos above
+
+                if (isInside || isLockedInHierarchy)
+                {
+                    if (!_isHovered)
+                    {
+                        // Only enter if actually inside
+                        if (isInside)
+                        {
+                            _isHovered = true;
+                            GameUI.HoveredControl = this;
+                            OnMouseEnter();
+                            if (GameUI.DragData != null) OnDragEnter(GameUI.DragData);
+                        }
+                    }
+                    else if (!isInside && !isLockedByThis)
+                    {
+                        // Leave if not inside and not locked
+                        _isHovered = false;
+                        if (GameUI.HoveredControl == this) GameUI.HoveredControl = null;
+                        OnMouseLeave();
+                        if (GameUI.DragData != null) OnDragLeave(GameUI.DragData);
+                    }
+                    else if (!isInside && isLockedByThis)
+                    {
+                        if (_isHovered)
+                        {
+                            _isHovered = false;
+                            if (GameUI.HoveredControl == this) GameUI.HoveredControl = null;
+                            OnMouseLeave();
+                            if (GameUI.DragData != null) OnDragLeave(GameUI.DragData);
+                        }
+                    }
+                    else if (isInside && !_isHovered)
+                    {
+                        _isHovered = true;
+                        GameUI.HoveredControl = this;
+                        OnMouseEnter();
+                        if (GameUI.DragData != null) OnDragEnter(GameUI.DragData);
+                    }
+
+                    OnMouseMove(mousePos);
+                    
+                    if (!MouseWheelConsumed && isInside)
+                    {
+                        Vector2 scroll = GameInput.MouseScrollDelta;
+                        if (scroll != Vector2.Zero)
+                        {
+                            if (OnMouseWheel(scroll))
+                            {
+                                MouseWheelConsumed = true;
+                            }
+                        }
+                    }
+
+                    if (!inputConsumed)
+                    {
+                        if (GameInput.IsButtonReleased((int)MouseButton.Left) && GameUI.DragData != null)
+                        {
+                            if (GetType().Name.Contains("Grid") || GetType().Name.Contains("SceneView") || GetType().Name.Contains("TreeView") || GetType().Name.Contains("SceneGraph"))
+                            {
+                                Console.WriteLine($"[UIControl] Drop Release check (Primary): {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
+                            }
+                            if (isInside)
+                            {
+                                Console.WriteLine($"[UIControl] DROP ATTEMPT (Primary Path) on {GetType().Name} ({Name})");
+                                OnDrop(GameUI.DragData);
+                                GameUI.EndDrag();
+                                return true;
+                            }
+                        }
+
+                        for (int i = 0; i < (int)MouseButton.Last; i++)
+                        {
+                            if (GameInput.IsButtonPressed(i)) 
+                            {
+                                if (isInside)
+                                {
+                                    if (i == (int)MouseButton.Left)
+                                    {
+                                        // Focusable controls take keyboard focus; everything else
+                                        // (scene view, buttons, panels, etc.) commits/deactivates
+                                        // any active text or number field.
+                                        GameUI.FocusedControl = CanFocus ? this : null;
+                                    }
+
+                                    if (GameUI.MouseLockedControl == null && GameUI.DragData == null)
+                                    {
+                                        Console.WriteLine($"[UIControl] LOCKING: {GetType().Name} ({Name}) for button {i}");
+                                        GameUI.MouseLockedControl = this;
+                                    }
+                                    
+                                    // Selection Logic (Editor Mode only)
+                                    if (i == (int)MouseButton.Left && OwnerUI != null && OwnerUI.IsEditorMode)
+                                    {
+                                        // Bubble up to find the nearest editable control
+                                        UIControl? targetSelection = this;
+                                        while (targetSelection != null && !targetSelection.CanBeEdited)
+                                        {
+                                            targetSelection = targetSelection.Parent;
+                                        }
+
+                                        if (targetSelection != null && !targetSelection.GetType().Name.Contains("Board"))
+                                        {
+                                            Console.WriteLine($"[UIControl] SELECTION (Bubbled): {targetSelection.GetType().Name} ({targetSelection.Name})");
+                                            OwnerUI.OnControlSelected?.Invoke(targetSelection);
+                                        }
+                                    }
+
+                                    if (_lastClickTime == null || _lastClickPos == null)
+                                    {
+                                        _lastClickTime = new DateTime[(int)MouseButton.Last];
+                                        _lastClickPos = new Vector2[(int)MouseButton.Last];
+                                    }
+
+                                    var now = DateTime.Now;
+                                    // Check double click timeframe and distance
+                                    if ((now - _lastClickTime[i]).TotalMilliseconds < 300 && Vector2.Distance(mousePos, _lastClickPos[i]) < 5.0f)
+                                    {
+                                        OnDoubleClick((MouseButton)i);
+                                        _lastClickTime[i] = DateTime.MinValue; // reset to avoid triple click matching
+                                    }
+                                    else
+                                    {
+                                        OnMouseDown((MouseButton)i);
+                                        _lastClickTime[i] = now;
+                                        _lastClickPos[i] = mousePos;
+                                    }
+
+                                    return true; // Consumed click
+                                }
+                            }
+
+                            if (GameInput.IsButtonReleased(i)) 
+                            {
+                                OnMouseUp((MouseButton)i);
+                                // Unlock on release if we are the locked control
+                                if (GameUI.MouseLockedControl == this)
+                                {
+                                    GameUI.MouseLockedControl = null;
+                                }
+                            }
+                        }
+                    }
+                    
+                    // If we are inside, we consume hover events too? 
+                    // Usually yes, UI blocks UI below it.
+                    if (isInside) return true;
+                }
+                else
+                {
+                    if (_isHovered)
+                    {
+                        _isHovered = false;
+                        if (GameUI.HoveredControl == this) GameUI.HoveredControl = null;
+                        OnMouseLeave();
+                        if (GameUI.DragData != null) OnDragLeave(GameUI.DragData);
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                _processInputRecursionGuard--;
+            }
+        }
+
+
+        public virtual void ResetInteractionState()
+        {
+            _isHovered = false;
+            _isPressed = false;
+            _isPreparedToDrag = false;
+
+            if (GameUI.MouseLockedControl == this) GameUI.MouseLockedControl = null;
+            if (GameUI.HoveredControl == this) GameUI.HoveredControl = null;
+
+            foreach (var child in Children)
+            {
+                child.ResetInteractionState();
+            }
+        }
+
+        public virtual void Dispose()
+        {
+            if (GameUI.MouseLockedControl == this) GameUI.MouseLockedControl = null;
+            if (GameUI.HoveredControl == this) GameUI.HoveredControl = null;
+            if (GameUI.DragSource == this) GameUI.EndDrag();
+
+            foreach (var child in Children)
+            {
+                child.Dispose();
+            }
+        }
+    }
+}

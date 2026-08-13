@@ -1,0 +1,578 @@
+using System;
+using System.IO;
+using Silk.NET.Vulkan;
+using StbImageSharp;
+using Virtual3D.Core;
+using Virtual3D.Vulkan;
+
+namespace Virtual3D.Draw
+{
+    public class Tex2D : IDisposable
+    {
+        private static Tex2D? _whiteTexture;
+        public static Tex2D WhiteTexture
+        {
+            get
+            {
+                if (_whiteTexture == null)
+                {
+                    byte[] data = new byte[16 * 16 * 4];
+                    for (int i = 0; i < data.Length; i++) data[i] = 255;
+                    _whiteTexture = new Tex2D(16, 16, data);
+                }
+                return _whiteTexture;
+            }
+        }
+
+        public VulkanTexture? VulkanTexture { get; set; }
+        public Virtual3D.Graphics.Texture? HalTexture { get; set; }
+        public int Width { get; protected set; }
+        public int Height { get; protected set; }
+        public string? Path { get; set; }
+        public int Handle { get; set; }
+
+        /// <summary>
+        /// When true, this Tex2D was loaded solely for GUI/UI preview purposes.
+        /// VulkanRTManager will NOT cache/reuse this instance for 3D material rendering,
+        /// preventing descriptor set collisions that caused AMD driver timeouts.
+        /// </summary>
+        public bool IsGuiPreview { get; set; } = false;
+        public OpenTK.Mathematics.Vector2 Hotspot { get; set; } = new OpenTK.Mathematics.Vector2(16, 16);
+
+        public static Tex2D FromHandle(int handle, int width, int height) => new Tex2D() { Handle = handle, Width = width, Height = height };
+        public static Tex2D FromHal(Virtual3D.Graphics.Texture tex)
+            => new Tex2D
+            {
+                HalTexture = tex ?? throw new ArgumentNullException(nameof(tex)),
+                Width = (int)tex.Width,
+                Height = (int)tex.Height
+            };
+        public static implicit operator Tex2D?(VulkanTexture? vkTex) => vkTex != null ? new Tex2D() { VulkanTexture = vkTex, Width = (int)vkTex.Width, Height = (int)vkTex.Height } : null;
+
+        private byte[]? _pendingData;
+        private float[]? _pendingFloatData;
+        /// <summary>CPU copy kept for procedural textures so material import can re-upload after early GPU upload.</summary>
+        private byte[]? _retainedPixelData;
+        private bool _isLoading = false;
+        private object _lock = new object();
+
+        public bool IsLoading => _isLoading;
+        public bool GenerateMipmaps { get; set; } = true;
+
+        public Tex2D() { }
+
+        public static Tex2D CreateLoading()
+        {
+            var tex = new Tex2D();
+            tex._isLoading = true;
+            return tex;
+        }
+
+        public void SetLoadingData(int width, int height, byte[] data)
+        {
+            lock (_lock)
+            {
+                Width = width;
+                Height = height;
+                _pendingData = data;
+                _retainedPixelData = data;
+                _pendingFloatData = null;
+                _isLoading = false;
+            }
+        }
+
+        public void SetLoadingData(int width, int height, float[] data)
+        {
+            lock (_lock)
+            {
+                Width = width;
+                Height = height;
+                _pendingFloatData = data;
+                _pendingData = null;
+                _isLoading = false;
+            }
+        }
+
+        public Tex2D(string path)
+        {
+            Path = path;
+            ImageLoadException.ThrowIfMissing(path, File.Exists(path));
+
+            _isLoading = true;
+            GenerateMipmaps = true;
+            bool isHDR = path.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase);
+            
+            System.Threading.Tasks.Task.Run(() => {
+                try
+                {
+                    if (!isHDR && TexDiskCache.TryLoad(path, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                    {
+                        SetLoadingData(cacheW, cacheH, cacheRgba);
+                        return;
+                    }
+
+                    using (Stream stream = File.OpenRead(path))
+                    {
+                        if (isHDR)
+                        {
+                            var image = ImageResultFloat.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
+                            SetLoadingData(image.Width, image.Height, image.Data);
+                        }
+                        else
+                        {
+                            var image = ImageResult.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
+                            SetLoadingData(image.Width, image.Height, image.Data);
+                            TexDiskCache.SaveAsync(path, image.Width, image.Height, image.Data);
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not ImageLoadException)
+                {
+                    ImageLoadException.ThrowOnFailure(path, ex);
+                }
+            });
+        }
+
+        public static Tex2D LoadHDR(string path)
+        {
+            var tex = CreateLoading();
+            tex.Path = path;
+            tex.GenerateMipmaps = true;
+            
+            System.Threading.Tasks.Task.Run(() => {
+                try
+                {
+                    if (!File.Exists(path))
+                    {
+                        Console.WriteLine($"[Tex2D] HDR file not found: {path}");
+                        lock (tex._lock) { tex._isLoading = false; }
+                        return;
+                    }
+
+                    using (Stream stream = File.OpenRead(path))
+                    {
+                        var image = ImageResultFloat.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
+                        tex.SetLoadingData(image.Width, image.Height, image.Data);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Tex2D] Error loading HDR {path}: {ex.Message}");
+                    lock (tex._lock) { tex._isLoading = false; }
+                }
+            });
+            return tex;
+        }
+
+        public Tex2D(byte[] encodedData)
+        {
+            if (encodedData == null || encodedData.Length == 0)
+                throw new ImageLoadException("<bytes>", "Required image byte buffer is empty.");
+
+            _isLoading = true;
+            GenerateMipmaps = true;
+            
+            System.Threading.Tasks.Task.Run(() => {
+                try
+                {
+                    using (MemoryStream ms = new MemoryStream(encodedData))
+                    {
+                        ImageResult image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
+                        SetLoadingData(image.Width, image.Height, image.Data);
+                    }
+                }
+                catch (Exception ex) when (ex is not ImageLoadException)
+                {
+                    ImageLoadException.ThrowOnFailure("<bytes>", ex);
+                }
+            });
+        }
+
+        public Tex2D(VulkanTexture vulkanTexture)
+        {
+            VulkanTexture = vulkanTexture;
+            Width = (int)vulkanTexture.Width;
+            Height = (int)vulkanTexture.Height;
+        }
+
+        /// <summary>Wrap an existing HAL texture for Draw2D sampling (DX12 / Vulkan HAL).</summary>
+        public Tex2D(Virtual3D.Graphics.Texture halTexture)
+        {
+            HalTexture = halTexture ?? throw new ArgumentNullException(nameof(halTexture));
+            Width = (int)halTexture.Width;
+            Height = (int)halTexture.Height;
+        }
+
+        public Tex2D(int width, int height, byte[]? data)
+        {
+            Width = width;
+            Height = height;
+            GenerateMipmaps = true;
+            
+            if (data != null)
+            {
+                lock (_lock)
+                {
+                    _retainedPixelData = data;
+                }
+
+                if (VulkanEngine.Context != null)
+                {
+                    TryUploadPixelData(data);
+                }
+                else
+                {
+                    lock (_lock)
+                    {
+                        _pendingData = data;
+                    }
+                }
+            }
+        }
+
+        /// <summary>Small UI/procedural icon — no mipmaps, deferred GPU upload until explicitly requested.</summary>
+        public static Tex2D CreateUiIcon(int width, int height, byte[] data)
+        {
+            var tex = new Tex2D
+            {
+                Width = width,
+                Height = height,
+                GenerateMipmaps = false,
+                IsGuiPreview = true
+            };
+            lock (tex._lock)
+            {
+                tex._pendingData = data;
+            }
+            return tex;
+        }
+
+        /// <summary>Upload pending pixel data to the GPU. Safe to call multiple times; failures are logged, not thrown.</summary>
+        public void EnsureGpuUpload()
+        {
+            if (_isLoading || VulkanTexture != null) return;
+            PrepareVulkanTexture();
+        }
+
+        /// <summary>Ensure a GPU texture exists for framebuffer region capture.</summary>
+        public void EnsureGpuCopyTarget(uint width, uint height, Silk.NET.Vulkan.Format format)
+        {
+            Width = (int)width;
+            Height = (int)height;
+            GenerateMipmaps = false;
+            if (VulkanTexture != null && VulkanTexture.Width == width && VulkanTexture.Height == height && VulkanTexture.Format == format)
+                return;
+            if (VulkanEngine.Context == null || VulkanEngine.Transfer == null)
+                return;
+
+            VulkanTexture?.Dispose();
+            VulkanTexture = Vulkan.VulkanTexture.CreateEmptyCopyTarget(
+                VulkanEngine.Context,
+                width,
+                height,
+                format);
+        }
+
+        private void TryUploadPixelData(byte[] data)
+        {
+            try
+            {
+                VulkanTexture = new VulkanTexture(VulkanEngine.Context!, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Tex2D] GPU upload failed ({Width}x{Height}): {ex.Message}");
+                lock (_lock)
+                {
+                    _pendingData = data;
+                }
+            }
+        }
+
+        public long GetBindlessHandle()
+        {
+            return 0; // Legacy GL interop, ignored in pure Vulkan for now unless descriptor indexing is used
+        }
+
+        public void PrepareVulkanTexture()
+        {
+            if (_isLoading) return;
+
+            lock (_lock)
+            {
+                if (_pendingData != null && VulkanEngine.Context != null)
+                {
+                    byte[] data = _pendingData;
+                    try
+                    {
+                        VulkanTexture?.Dispose();
+                        VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+                        _pendingData = null;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Tex2D] PrepareVulkanTexture failed ({Width}x{Height}): {ex.Message}");
+                    }
+                }
+                else if (_pendingFloatData != null && VulkanEngine.Context != null)
+                {
+                    byte[] bytes = new byte[_pendingFloatData.Length * 4];
+                    System.Buffer.BlockCopy(_pendingFloatData, 0, bytes, 0, bytes.Length);
+                    try
+                    {
+                        VulkanTexture?.Dispose();
+                        VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, bytes, GenerateMipmaps, Format.R32G32B32A32Sfloat);
+                        _pendingFloatData = null;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Tex2D] PrepareVulkanTexture (HDR) failed ({Width}x{Height}): {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        /// <summary>Upload pending RGBA8 or HDR float pixels through the active HAL backend.</summary>
+        public void PrepareHalTexture(Virtual3D.Graphics.GraphicsAPI api)
+        {
+            if (_isLoading || api == null) return;
+            lock (_lock)
+            {
+                // Already uploaded — do not re-create from retained pixels every draw
+                // (that caused hub TDR via per-flush ExecuteImmediate + descriptor churn).
+                if (HalTexture != null)
+                    return;
+                if (Width <= 0 || Height <= 0)
+                    return;
+                try
+                {
+                    if (_pendingFloatData != null)
+                    {
+                        HalTexture = api.CreateTexture(new Virtual3D.Graphics.TextureDesc
+                        {
+                            Width = (uint)Width,
+                            Height = (uint)Height,
+                            Depth = 1,
+                            MipLevels = 1,
+                            ArrayLayers = 1,
+                            Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sfloat,
+                            Usage = Virtual3D.Graphics.TextureUsage.Sampled,
+                            Dimension = Virtual3D.Graphics.TextureDimension.Tex2D
+                        });
+                        HalTexture.UploadFloatRGBA(_pendingFloatData);
+                        _pendingFloatData = null;
+                        return;
+                    }
+
+                    if (_pendingData == null)
+                    {
+                        // Vulkan may have already consumed pending pixels; recover from retained/path.
+                        if (_retainedPixelData != null)
+                            _pendingData = _retainedPixelData;
+                        else if (!string.IsNullOrEmpty(Path))
+                        {
+                            try
+                            {
+                                string diskPath = File.Exists(Path) ? Path : Virtual3D.Core.ResourceManager.GetPath(Path);
+                                if (TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                                {
+                                    Width = cacheW;
+                                    Height = cacheH;
+                                    _pendingData = cacheRgba;
+                                    _retainedPixelData = cacheRgba;
+                                }
+                                else
+                                {
+                                    byte[]? encodedData = Virtual3D.Core.ResourceManager.LoadVFileData(Path);
+                                    if (encodedData != null)
+                                    {
+                                        using var ms = new MemoryStream(encodedData);
+                                        var image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
+                                        Width = image.Width;
+                                        Height = image.Height;
+                                        _pendingData = image.Data;
+                                        _retainedPixelData = image.Data;
+                                        if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
+                                            TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data);
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine($"[Tex2D] PrepareHalTexture path reload failed ({Path}): {ex.Message}");
+                            }
+                        }
+                    }
+                    if (_pendingData == null)
+                        return;
+                    // Match VulkanTexture: full mip chain when GenerateMipmaps (roughness filtering at graze).
+                    if (api is Virtual3D.Graphics.DX12.GraphicsAPIDX12 dxApi)
+                        HalTexture = dxApi.CreateTexture2D((uint)Width, (uint)Height, GenerateMipmaps);
+                    else
+                        HalTexture = api.CreateTexture2D((uint)Width, (uint)Height);
+                    HalTexture.UploadRGBA8(_pendingData);
+                    _pendingData = null;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Tex2D] PrepareHalTexture failed ({Width}x{Height}): {ex.Message}");
+                }
+            }
+        }
+
+        public void Use() // Legacy no-arg used for API parity temporarily
+        {
+            PrepareVulkanTexture();
+        }
+
+        public void Use(OpenTK.Graphics.OpenGL4.TextureUnit unit)
+        {
+            // Dummy for compilation
+        }
+
+        public byte[] GetPixelData()
+        {
+            lock (_lock)
+            {
+                if (_pendingData != null) return _pendingData;
+                if (_retainedPixelData != null) return _retainedPixelData;
+                if (!string.IsNullOrEmpty(Path))
+                {
+                    try
+                    {
+                        string diskPath = Path;
+                        if (!File.Exists(diskPath))
+                            diskPath = Virtual3D.Core.ResourceManager.GetPath(Path);
+
+                        if (TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                        {
+                            Width = cacheW;
+                            Height = cacheH;
+                            _retainedPixelData = cacheRgba;
+                            return cacheRgba;
+                        }
+
+                        byte[]? encodedData = Virtual3D.Core.ResourceManager.LoadVFileData(Path);
+                        if (encodedData != null)
+                        {
+                            using (MemoryStream ms = new MemoryStream(encodedData))
+                            {
+                                var image = StbImageSharp.ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
+                                if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
+                                    TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data);
+                                return image.Data;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[Tex2D] Error reading pixel data from VFS/disk for {Path}: {ex.Message}");
+                    }
+                }
+                return new byte[Width * Height * 4];
+            }
+        }
+
+        public Tex2D(int width, int height, byte[]? data, OpenTK.Graphics.OpenGL4.PixelInternalFormat format)
+        {
+            Width = width;
+            Height = height;
+        }
+
+        public Tex2D(int width, int height, byte[]? data, OpenTK.Graphics.OpenGL4.PixelInternalFormat format, bool dummy)
+        {
+            Width = width;
+            Height = height;
+        }
+
+        public Tex2D(IntPtr handle, int width, int height, ulong size, OpenTK.Graphics.OpenGL4.PixelInternalFormat format)
+        {
+            Width = width;
+            Height = height;
+        }
+
+        public void SetFilter(OpenTK.Graphics.OpenGL4.TextureMinFilter minFilter, OpenTK.Graphics.OpenGL4.TextureMagFilter magFilter)
+        {
+        }
+
+        public virtual void Resize(int width, int height)
+        {
+            if (Width == width && Height == height) return;
+            Width = width;
+            Height = height;
+            
+            if (VulkanTexture != null)
+            {
+                VulkanTexture.Dispose();
+                VulkanTexture = null;
+            }
+        }
+
+        public void Update(byte[] data)
+        {
+            if (VulkanEngine.Context == null)
+            {
+                lock (_lock)
+                {
+                    _pendingData = data;
+                    _retainedPixelData = data;
+                }
+                return;
+            }
+            if (VulkanTexture != null && VulkanTexture.Width == Width && VulkanTexture.Height == Height && VulkanTexture.Format == Format.R8G8B8A8Unorm)
+            {
+                VulkanTexture.UpdateData(VulkanEngine.Transfer, data);
+            }
+            else
+            {
+                VulkanTexture?.Dispose();
+                VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+            }
+        }
+
+        /// <summary>
+        /// Uploads only a sub-rectangle to the GPU texture.
+        /// Requires that a live, non-wrapper <see cref="VulkanTexture"/> already exists
+        /// (i.e. after the first full <see cref="Update"/> call).
+        /// Falls back to a full <see cref="Update"/> when the texture is not ready yet.
+        /// </summary>
+        /// <param name="subData">Tightly-packed RGBA8 bytes for the region (w × h × 4 bytes).</param>
+        public void UpdateSubRegion(int x, int y, int w, int h, byte[] subData)
+        {
+            if (VulkanEngine.Context == null) return;
+            if (VulkanTexture != null && !VulkanTexture.IsWrapper
+                && VulkanTexture.Width == Width && VulkanTexture.Height == Height
+                && VulkanTexture.Format == Format.R8G8B8A8Unorm)
+            {
+                VulkanTexture.UpdateSubData(VulkanEngine.Transfer, subData, x, y, w, h);
+            }
+            else
+            {
+                // Texture not yet initialised or is a wrapper — skip; caller should do a full Update first.
+            }
+        }
+
+        public void Update(byte[] data, Format format)
+        {
+            if (VulkanEngine.Context == null) return;
+            if (VulkanTexture != null && VulkanTexture.Width == Width && VulkanTexture.Height == Height && VulkanTexture.Format == format)
+            {
+                VulkanTexture.UpdateData(VulkanEngine.Transfer, data);
+            }
+            else
+            {
+                VulkanTexture?.Dispose();
+                VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, format);
+            }
+        }
+
+
+        public virtual void Dispose()
+        {
+            VulkanTexture?.Dispose();
+            VulkanTexture = null;
+            HalTexture?.Dispose();
+            HalTexture = null;
+        }
+    }
+}

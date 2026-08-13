@@ -1,0 +1,488 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ParticleEffectInstance - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance" class="active">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>ParticleEffectInstance</span></div>
+      </div>
+      <h1>ParticleEffectInstance</h1>
+<p class="lead">Runtime particle FX instance with playback and graph helpers. Namespace: <code class="inline">Virtual3D.Draw.Particles</code>.</p>
+<div class="inherits"><strong>Inherits:</strong> <a href="gamenode.html"><code>GameNode</code></a></div>
+
+<p><strong>36</strong> members.</p>
+<div class="toc-api">  <a href="#sec-lifecycle">Lifecycle</a>
+  <a href="#sec-hierarchy-and-lookup">Hierarchy and lookup</a>
+  <a href="#sec-transforms">Transforms</a>
+  <a href="#sec-other">Other</a></div>
+<h2 id="sec-lifecycle">Lifecycle</h2>
+<ul class="toc">
+  <li><a href="#ParticleEffectInstance.IsPlaying"><code>IsPlaying</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.OnInit"><code>OnInit</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.Stop"><code>Stop</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.Update"><code>Update</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="ParticleEffectInstance.IsPlaying">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.IsPlaying">IsPlaying</a></h3>
+  <code class="member-sig">bool IsPlaying { get; }</code>
+  <p>Active playback cycle.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.OnInit">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.OnInit">OnInit</a></h3>
+  <code class="member-sig">void OnInit()</code>
+  <p>Auto-play by SceneBeginMode.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.Stop">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.Stop">Stop</a></h3>
+  <code class="member-sig">void Stop()</code>
+  <p>Deactivate emitters.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.Update">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.Update">Update</a></h3>
+  <code class="member-sig">void Update(float dt)</code>
+  <p>Sync transforms only.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+</table>
+</div>
+<h2 id="sec-hierarchy-and-lookup">Hierarchy and lookup</h2>
+<ul class="toc">
+  <li><a href="#ParticleEffectInstance.AttachChildPreserveWorld"><code>AttachChildPreserveWorld</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="ParticleEffectInstance.AttachChildPreserveWorld">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.AttachChildPreserveWorld">AttachChildPreserveWorld</a></h3>
+  <code class="member-sig">bool AttachChildPreserveWorld(ParticleEffectInstance child)</code>
+  <p>Parent preserving world transform.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>ParticleEffectInstance</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+</table>
+</div>
+<h2 id="sec-transforms">Transforms</h2>
+<ul class="toc">
+  <li><a href="#ParticleEffectInstance.Position"><code>Position</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.Rotation"><code>Rotation</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="ParticleEffectInstance.Position">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.Position">Position</a></h3>
+  <code class="member-sig">Vector3 Position { get; }</code>
+  <p>Alias WorldPosition.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.Rotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.Rotation">Rotation</a></h3>
+  <code class="member-sig">Quaternion Rotation { get; }</code>
+  <p>Alias FxWorldRotation.</p>
+
+</div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#ParticleEffectInstance.TemplateId"><code>TemplateId</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.PlaybackMode"><code>PlaybackMode</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.SceneBeginMode"><code>SceneBeginMode</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.TemplateName"><code>TemplateName</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.IsGraphRoot"><code>IsGraphRoot</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.FxWorldPosition"><code>FxWorldPosition</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.FxWorldRotation"><code>FxWorldRotation</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.FxChildren"><code>FxChildren</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.FxParent"><code>FxParent</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.Emitters"><code>Emitters</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#ParticleEffectInstance.CreateGraphRoot"><code>CreateGraphRoot</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.Register"><code>Register</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.Unregister"><code>Unregister</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.UnregisterRecursive"><code>UnregisterRecursive</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.PlayOnce"><code>PlayOnce</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.TickPlayback"><code>TickPlayback</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.IsPlaybackCycleComplete"><code>IsPlaybackCycleComplete</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.EstimatePlaybackCycleDuration"><code>EstimatePlaybackCycleDuration</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.TickPlaybackRecursive"><code>TickPlaybackRecursive</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.PlayOnceRecursive"><code>PlayOnceRecursive</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.StartPlaybackRecursive"><code>StartPlaybackRecursive</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.StopRecursive"><code>StopRecursive</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.SetPosition"><code>SetPosition</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.SetRotation"><code>SetRotation</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.SyncGpuEmitters"><code>SyncGpuEmitters</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.DetachFromParent"><code>DetachFromParent</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.IsDescendantOf"><code>IsDescendantOf</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.EnumerateSelfAndDescendants"><code>EnumerateSelfAndDescendants</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#ParticleEffectInstance.EnumerateEffects"><code>EnumerateEffects</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="ParticleEffectInstance.TemplateId">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.TemplateId">TemplateId</a></h3>
+  <code class="member-sig">string TemplateId { get; set; }</code>
+  <p>Template id string.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.PlaybackMode">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.PlaybackMode">PlaybackMode</a></h3>
+  <code class="member-sig">ParticleFxPlaybackMode PlaybackMode { get; set; }</code>
+  <p>Once/Loop (default Once).</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.SceneBeginMode">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.SceneBeginMode">SceneBeginMode</a></h3>
+  <code class="member-sig">ParticleFxSceneBeginMode SceneBeginMode { get; set; }</code>
+  <p>Begin/Wait (default Begin).</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.TemplateName">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.TemplateName">TemplateName</a></h3>
+  <code class="member-sig">string TemplateName { get; set; }</code>
+  <p>Alias of Name.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.IsGraphRoot">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.IsGraphRoot">IsGraphRoot</a></h3>
+  <code class="member-sig">bool IsGraphRoot { get; }</code>
+  <p>True for editor graph root.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.FxWorldPosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.FxWorldPosition">FxWorldPosition</a></h3>
+  <code class="member-sig">Vector3 FxWorldPosition { get; }</code>
+  <p>WorldPosition.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.FxWorldRotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.FxWorldRotation">FxWorldRotation</a></h3>
+  <code class="member-sig">Quaternion FxWorldRotation { get; }</code>
+  <p>World rotation.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.FxChildren">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.FxChildren">FxChildren</a></h3>
+  <code class="member-sig">IEnumerable&lt;ParticleEffectInstance&gt; FxChildren { get; }</code>
+  <p>Child FX instances.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.FxParent">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.FxParent">FxParent</a></h3>
+  <code class="member-sig">ParticleEffectInstance? FxParent { get; }</code>
+  <p>Parent FX if any.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.Emitters">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#ParticleEffectInstance.Emitters">Emitters</a></h3>
+  <code class="member-sig">IReadOnlyList&lt;GpuParticleEmitter&gt; Emitters { get; }</code>
+  <p>GPU emitters list.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.CreateGraphRoot">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.CreateGraphRoot">CreateGraphRoot</a></h3>
+  <code class="member-sig">static ParticleEffectInstance CreateGraphRoot(string name = &quot;FX Root&quot;)</code>
+  <p>Hierarchy root (no emitters).</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>name</code></td><td><code>string</code></td><td><code>&quot;FX Root&quot;</code></td><td>Object, clip, action, cooldown, or asset name.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.Register">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.Register">Register</a></h3>
+  <code class="member-sig">void Register(ParticleSystemManager particles)</code>
+  <p>Register emitters.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager</code></td><td><code>--</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.Unregister">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.Unregister">Unregister</a></h3>
+  <code class="member-sig">void Unregister(ParticleSystemManager particles)</code>
+  <p>Unregister emitters.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager</code></td><td><code>--</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.UnregisterRecursive">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.UnregisterRecursive">UnregisterRecursive</a></h3>
+  <code class="member-sig">void UnregisterRecursive(ParticleSystemManager particles)</code>
+  <p>Unregister subtree.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager</code></td><td><code>--</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.PlayOnce">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.PlayOnce">PlayOnce</a></h3>
+  <code class="member-sig">void PlayOnce(ParticleSystemManager? particles = null)</code>
+  <p>Start/restart playback.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager?</code></td><td><code>null</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.TickPlayback">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.TickPlayback">TickPlayback</a></h3>
+  <code class="member-sig">void TickPlayback(float dt, ParticleSystemManager? particles = null)</code>
+  <p>Advance playback clock.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager?</code></td><td><code>null</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.IsPlaybackCycleComplete">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.IsPlaybackCycleComplete">IsPlaybackCycleComplete</a></h3>
+  <code class="member-sig">bool IsPlaybackCycleComplete()</code>
+  <p>True when finished displaying.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.EstimatePlaybackCycleDuration">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.EstimatePlaybackCycleDuration">EstimatePlaybackCycleDuration</a></h3>
+  <code class="member-sig">float EstimatePlaybackCycleDuration()</code>
+  <p>Estimated cycle length.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.TickPlaybackRecursive">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.TickPlaybackRecursive">TickPlaybackRecursive</a></h3>
+  <code class="member-sig">void TickPlaybackRecursive(float dt, ParticleSystemManager? particles = null)</code>
+  <p>Tick graph tree.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager?</code></td><td><code>null</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.PlayOnceRecursive">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.PlayOnceRecursive">PlayOnceRecursive</a></h3>
+  <code class="member-sig">void PlayOnceRecursive(ParticleSystemManager? particles = null)</code>
+  <p>PlayOnce subtree.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager?</code></td><td><code>null</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.StartPlaybackRecursive">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.StartPlaybackRecursive">StartPlaybackRecursive</a></h3>
+  <code class="member-sig">void StartPlaybackRecursive(ParticleSystemManager? particles = null)</code>
+  <p>Alias PlayOnceRecursive.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>particles</code></td><td><code>ParticleSystemManager?</code></td><td><code>null</code></td><td>ParticleSystemManager used to register GPU emitters.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.StopRecursive">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.StopRecursive">StopRecursive</a></h3>
+  <code class="member-sig">void StopRecursive()</code>
+  <p>Stop subtree.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.SetPosition">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.SetPosition">SetPosition</a></h3>
+  <code class="member-sig">void SetPosition(Vector3 worldPos)</code>
+  <p>Set world position and sync.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>worldPos</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>The world pos.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.SetRotation">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.SetRotation">SetRotation</a></h3>
+  <code class="member-sig">void SetRotation(Quaternion worldRot)</code>
+  <p>Set world rotation and sync.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>worldRot</code></td><td><code>Quaternion</code></td><td><code>--</code></td><td>The world rot.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.SyncGpuEmitters">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.SyncGpuEmitters">SyncGpuEmitters</a></h3>
+  <code class="member-sig">void SyncGpuEmitters()</code>
+  <p>Force sync emitter origins.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.DetachFromParent">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.DetachFromParent">DetachFromParent</a></h3>
+  <code class="member-sig">bool DetachFromParent()</code>
+  <p>Unparent from GraphNode.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.IsDescendantOf">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.IsDescendantOf">IsDescendantOf</a></h3>
+  <code class="member-sig">bool IsDescendantOf(ParticleEffectInstance ancestor)</code>
+  <p>Ancestry check.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>ancestor</code></td><td><code>ParticleEffectInstance</code></td><td><code>--</code></td><td>The ancestor.</td></tr>
+</table>
+</div>
+<div class="member" id="ParticleEffectInstance.EnumerateSelfAndDescendants">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.EnumerateSelfAndDescendants">EnumerateSelfAndDescendants</a></h3>
+  <code class="member-sig">IEnumerable&lt;ParticleEffectInstance&gt; EnumerateSelfAndDescendants()</code>
+  <p>DFS including self.</p>
+
+</div>
+<div class="member" id="ParticleEffectInstance.EnumerateEffects">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#ParticleEffectInstance.EnumerateEffects">EnumerateEffects</a></h3>
+  <code class="member-sig">IEnumerable&lt;ParticleEffectInstance&gt; EnumerateEffects()</code>
+  <p>Non-root descendants and self.</p>
+
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

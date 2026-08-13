@@ -1,0 +1,1068 @@
+using OpenTK.Windowing.Common;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+using System.Collections.Generic;
+using OpenTK.Mathematics;
+using Virtual3D.Core;
+using Virtual3D.World;
+using System.Linq;
+
+namespace Virtual3D.UI
+{
+    public class DragContent
+    {
+        public string FilePath { get; set; } = "";
+        public string Text { get; set; } = "";
+        public string Extension { get; set; } = "";
+        public bool IsFolder { get; set; }
+    }
+
+    public class GameUI
+    {
+        public List<UIControl> Roots { get; } = new List<UIControl>();
+        private IMainMenu? _mainMenu;
+        public IMainMenu? MainMenu 
+        { 
+            get => _mainMenu;
+            set 
+            {
+                _mainMenu = value;
+                if (_mainMenu != null) 
+                {
+                    _mainMenu.OwnerUI = this;
+                    AddRestoreInitialLayoutMenuItem(_mainMenu);
+                }
+            }
+        }
+
+        private void AddRestoreInitialLayoutMenuItem(IMainMenu menu)
+        {
+            if (menu == null) return;
+            
+            IMenuItem? windowsItem = null;
+            foreach (var child in menu.Children.OfType<IMenuItem>())
+            {
+                if (child.Text == "Windows")
+                {
+                    windowsItem = child;
+                    break;
+                }
+            }
+
+            if (windowsItem == null)
+            {
+                var windowsMenu = new IVerticalMenu();
+                windowsItem = new IMenuItem("Windows", null) { SubMenu = windowsMenu };
+                menu.AddItem(windowsItem);
+            }
+
+            if (windowsItem.SubMenu != null)
+            {
+                bool hasRestore = false;
+                foreach (var item in windowsItem.SubMenu.Children.OfType<IMenuItem>())
+                {
+                    if (item.Text == "Restore Initial Layout")
+                    {
+                        hasRestore = true;
+                        break;
+                    }
+                }
+
+                if (!hasRestore)
+                {
+                    if (windowsItem.SubMenu.Children.Count > 0)
+                    {
+                        windowsItem.SubMenu.AddSeparator();
+                    }
+                    windowsItem.SubMenu.AddItem("Restore Initial Layout", () =>
+                    {
+                        Dock?.RestoreInitialLayout();
+                    });
+                }
+            }
+        }
+        
+        private IToolBar? _toolBar;
+        public IToolBar? ToolBar 
+        { 
+            get => _toolBar;
+            set 
+            {
+                _toolBar = value;
+                if (_toolBar != null) _toolBar.OwnerUI = this;
+            }
+        }
+        private WindowDockManager? _dock;
+        public WindowDockManager? Dock 
+        { 
+            get => _dock;
+            set 
+            { 
+                _dock = value;
+                if (_dock != null) _dock.OwnerUI = this;
+            }
+        }
+        public static Font? CurrentFont { get; set; }
+        public static Font? NarrationFont { get; set; }
+        public static UITheme CurrentTheme { get; set; } = new ThemeDark();
+
+        /// <summary>Optional play-mode theme from scene GUI settings (does not replace editor chrome).</summary>
+        public static UITheme? PlayTheme { get; set; }
+
+        /// <summary>Optional play-mode font from scene GUI settings.</summary>
+        public static Font? PlayFont { get; set; }
+
+        /// <summary>
+        /// When true, this GameUI host uses <see cref="PlayTheme"/> / <see cref="PlayFont"/>
+        /// (editor play viewport HUD and standalone game UI).
+        /// </summary>
+        public bool UseGameChrome { get; set; }
+
+        /// <summary>Theme for a control's owner UI (play HUD prefers scene GUI settings).</summary>
+        public static UITheme GetActiveTheme(GameUI? ownerUi = null)
+        {
+            if (ownerUi != null && ownerUi.UseGameChrome && PlayTheme != null)
+                return PlayTheme;
+            return CurrentTheme;
+        }
+
+        /// <summary>Font for a control's owner UI (play HUD prefers scene GUI settings).</summary>
+        public static Font? GetActiveFont(GameUI? ownerUi = null)
+        {
+            if (ownerUi != null && ownerUi.UseGameChrome)
+            {
+                if (PlayFont != null)
+                    return PlayFont;
+                if (PlayTheme?.Font != null)
+                    return PlayTheme.Font;
+            }
+            return CurrentTheme?.Font ?? CurrentFont ?? NarrationFont;
+        }
+
+        private static UIControl? _mouseLockedControl;
+        public static UIControl? MouseLockedControl 
+        { 
+            get => _mouseLockedControl;
+            set
+            {
+                if (_mouseLockedControl != value)
+                {
+                    _mouseLockedControl = value;
+                }
+            }
+        }
+
+        public static UIControl? HoveredControl { get; set; }
+        public static IVerticalMenu? ActiveContextMenu { get; set; }
+
+        /// <summary>
+        /// Routes input to the active context menu. Call from satellite OS window hosts too.
+        /// </summary>
+        public static void ProcessActiveContextMenu(ref bool inputConsumed)
+        {
+            if (ActiveContextMenu == null || !ActiveContextMenu.IsVisible) return;
+            if (FloatingWindowManager.IsExternalOverlay(ActiveContextMenu)) return;
+
+            // Main-menu dropdowns are already in Overlays and processed in that pass.
+            bool alreadyProcessedAsOverlay = ActiveContextMenu.OwnerUI != null
+                && ActiveContextMenu.OwnerUI.Overlays.Contains(ActiveContextMenu);
+
+            if (!alreadyProcessedAsOverlay)
+            {
+                if (ActiveContextMenu.ProcessInput(inputConsumed))
+                    inputConsumed = true;
+            }
+
+            // Dismiss on left-click outside the menu. RMB opens context menus — closing on
+            // the same RMB press would immediately dispose the menu we just opened.
+            if (!inputConsumed && GameInput.IsButtonPressed((int)MouseButton.Left))
+            {
+                // Main-menu dropdowns must clear the bar's active item; Close() alone
+                // removes the overlay but leaves IsMenuActive stuck true.
+                if (ActiveContextMenu.Parent is IMainMenu mainMenu)
+                    mainMenu.CloseAll();
+                else
+                    ActiveContextMenu.Close();
+            }
+        }
+
+        private static UIControl? _lastHoveredControl;
+        private static float _hoverTimer = 0f;
+        private static bool _tooltipVisible = false;
+        private static UIControl? _tooltipControl;
+        
+
+        private static UIControl? _focusedControl;
+        public static UIControl? FocusedControl
+        {
+            get => _focusedControl;
+            set
+            {
+                if (_focusedControl != value)
+                {
+                    if (_focusedControl != null)
+                    {
+                        _focusedControl.IsFocused = false;
+                        _focusedControl.OnUnfocused();
+                    }
+                    _focusedControl = value;
+                    if (_focusedControl != null)
+                    {
+                        _focusedControl.IsFocused = true;
+                        _focusedControl.OnFocused();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// True when keyboard focus is on a text/number field that consumes typing
+        /// (including <see cref="NumberInput"/> via <see cref="TextInput"/>).
+        /// </summary>
+        public static bool FocusedControlIsTextInput()
+        {
+            return FocusedControl is TextInput or ITextEditor;
+        }
+
+        public List<UIControl> EditorRoots { get; } = new List<UIControl>();
+        public List<UIControl> Overlays { get; } = new List<UIControl>();
+
+        public void NotifyControlReparented(UIControl child)
+        {
+            if (child == null) return;
+            Roots.Remove(child);
+            EditorRoots.Remove(child);
+            Overlays.Remove(child);
+        }
+        public OpenTK.Mathematics.Vector2 Size => Host != null ? new OpenTK.Mathematics.Vector2(Host.ClientSize.X, Host.ClientSize.Y) : OpenTK.Mathematics.Vector2.Zero;
+        public OpenTK.Mathematics.Vector2 LocalMousePosition { get; set; }
+        public Core.IStateHost? Host { get; set; }
+
+        private Queue<System.Action> _postQueue = new Queue<System.Action>();
+
+        /// <summary>
+        /// Schedules an action to be executed on the main UI thread during the next Update.
+        /// Use this to update UI from background threads.
+        /// </summary>
+        public void Post(System.Action action)
+        {
+            lock (_postQueue)
+            {
+                _postQueue.Enqueue(action);
+            }
+        }
+
+        public bool RenderDragVisual { get; set; } = true;
+        public bool IsEditorMode { get; set; } = false;
+        public bool HandleGlobalDragEnd { get; set; } = true;
+        public bool HandleInputInUpdate { get; set; } = true;
+        /// <summary>
+        /// When true, this GameUI keeps receiving input during play (e.g. Scene View play HUD).
+        /// Editor chrome UIs leave this false so an invisible game cursor cannot hover tooltips.
+        /// </summary>
+        public bool AllowInputDuringPlay { get; set; } = false;
+        public OpenTK.Mathematics.Vector2 ScreenOffset { get; set; } = OpenTK.Mathematics.Vector2.Zero;
+        public System.Action<UIControl>? OnControlSelected { get; set; }
+
+        private float _fadeAlpha = 0;
+        private float _fadeTarget = 0;
+        private float _fadeSpeed = 1.0f;
+
+        /// <summary>
+        /// Size of the black fade overlay in this UI's local space.
+        /// When unset (zero), falls back to <see cref="GameManager.ScreenSize"/>.
+        /// Scene View / Test Project set this to the play viewport so fades do not cover the editor.
+        /// </summary>
+        public OpenTK.Mathematics.Vector2 FadeOverlaySize { get; set; }
+
+        public bool IsFading => System.Math.Abs(_fadeAlpha - _fadeTarget) > 0.001f;
+
+        public void FadeIn(float duration = 1.0f)
+        {
+            _fadeTarget = 0.0f;
+            _fadeSpeed = duration > 0 ? 1.0f / duration : 100.0f;
+        }
+
+        public void FadeOut(float duration = 1.0f)
+        {
+            _fadeTarget = 1.0f;
+            _fadeSpeed = duration > 0 ? 1.0f / duration : 100.0f;
+        }
+
+        /// <summary>Clear fade state immediately (play stop / HUD teardown).</summary>
+        public void ResetFade()
+        {
+            _fadeAlpha = 0f;
+            _fadeTarget = 0f;
+        }
+
+        /// <summary>
+        /// Advance the fade overlay by <paramref name="dt"/> seconds.
+        /// Called from <see cref="Update"/> and from EventRunner while blocked on Fade In/Out
+        /// so the fade keeps progressing even if Update order differs.
+        /// </summary>
+        public void TickFade(float dt)
+        {
+            if (System.Math.Abs(_fadeAlpha - _fadeTarget) <= 0.001f)
+            {
+                _fadeAlpha = _fadeTarget;
+                return;
+            }
+
+            if (_fadeAlpha < _fadeTarget)
+                _fadeAlpha = System.Math.Min(_fadeTarget, _fadeAlpha + _fadeSpeed * dt);
+            else
+                _fadeAlpha = System.Math.Max(_fadeTarget, _fadeAlpha - _fadeSpeed * dt);
+        }
+
+        public void AddControl(UIControl control)
+        {
+            if (control.Parent != null) return;
+            control.OwnerUI = this;
+            Roots.Add(control);
+        }
+
+        public void AddCollection(UICollection collection)
+        {
+            foreach (var control in collection)
+            {
+                AddControl(control);
+            }
+        }
+
+        public void AddEditorControl(UIControl control)
+        {
+            if (control.Parent != null) return;
+            control.OwnerUI = this;
+            EditorRoots.Add(control);
+        }
+
+        public void RemoveControl(UIControl control)
+        {
+            control.Dispose();
+            control.OwnerUI = null;
+            Roots.Remove(control);
+        }
+
+        public void RemoveEditorControl(UIControl control)
+        {
+            control.Dispose();
+            control.OwnerUI = null;
+            EditorRoots.Remove(control);
+        }
+
+        public void AddOverlay(UIControl control)
+        {
+            control.OwnerUI = this;
+            if (control.ExternalOverlayHost == null)
+            {
+                control.ExternalOverlayHost = FloatingWindowManager.InputHostPanel
+                    ?? control.FindExternalFloatingWindow();
+            }
+            Overlays.Add(control);
+        }
+
+        public void RemoveOverlay(UIControl control)
+        {
+            control.Dispose();
+            control.OwnerUI = null;
+            control.ExternalOverlayHost = null;
+            Overlays.Remove(control);
+        }
+
+        public static void RemoveFromParent(UIControl control)
+        {
+            if (control.Parent != null)
+            {
+                if (control.Parent is ISplitter splitter)
+                {
+                    if (splitter.Control1 == control) splitter.Control1 = null;
+                    else if (splitter.Control2 == control) splitter.Control2 = null;
+                }
+                else if (control.Parent is EditorTabGroup tabGroup && control is IWindow tabWin)
+                {
+                    tabGroup.RemoveWindow(tabWin);
+                }
+                else if (control.Parent is IWindow win && control is IWindow guest)
+                {
+                    if (win.DockedEntries.Contains(guest))
+                    {
+                        win.DockedEntries.Remove(guest);
+                        if (win.ActiveDockIndex >= win.DockedEntries.Count)
+                            win.ActiveDockIndex = win.DockedEntries.Count - 1;
+                        win.RebuildTitle();
+                    }
+                    win.RemoveChild(guest);
+                }
+                else
+                {
+                    control.Parent.RemoveChild(control);
+                }
+                control.Parent = null;
+            }
+            
+            if (control.OwnerUI != null)
+            {
+                control.OwnerUI.NotifyControlReparented(control);
+            }
+        }
+
+        public static void EnsureFullyUndocked(IWindow window)
+        {
+            if (window == null) return;
+
+            var ui = window.OwnerUI;
+            if (ui != null)
+            {
+                // Remove from root lists to prevent duplicates when reloading layouts
+                ui.NotifyControlReparented(window);
+
+                // Scan and remove from the Dock Manager properly using UndockWindow
+                if (ui.Dock != null)
+                {
+                    ui.Dock.UndockWindow(window);
+                }
+
+                // Remove from parent hierarchy
+                RemoveFromParent(window);
+
+                // Scan all windows in roots and DockManager to remove them from tab groups recursively
+                List<IWindow> allWindows = new List<IWindow>();
+                CollectAllWindows(ui, allWindows);
+
+                foreach (var win in allWindows)
+                {
+                    if (win != window)
+                    {
+                        if (win.DockedEntries.Contains(window))
+                        {
+                            win.DockedEntries.Remove(window);
+                            if (win.ActiveDockIndex >= win.DockedEntries.Count)
+                                win.ActiveDockIndex = win.DockedEntries.Count - 1;
+                            win.RebuildTitle();
+                        }
+                    }
+                }
+            }
+            else
+            {
+                RemoveFromParent(window);
+            }
+        }
+
+        private static void CollectAllWindows(GameUI ui, List<IWindow> list)
+        {
+            foreach (var root in ui.Roots) CollectAllWindows(root, list);
+            foreach (var root in ui.EditorRoots) CollectAllWindows(root, list);
+            foreach (var root in ui.Overlays) CollectAllWindows(root, list);
+            if (ui.Dock != null) CollectAllWindows(ui.Dock, list);
+        }
+
+        private static void CollectAllWindows(UIControl control, List<IWindow> list)
+        {
+            if (control is IWindow win)
+            {
+                if (!list.Contains(win))
+                    list.Add(win);
+                foreach (var guest in win.DockedEntries)
+                {
+                    CollectAllWindows(guest, list);
+                }
+            }
+            foreach (var child in control.Children)
+            {
+                CollectAllWindows(child, list);
+            }
+        }
+
+        public static void StartDrag(
+            object data,
+            UIControl source,
+            Action<Draw2D, OpenTK.Mathematics.Vector2> visualRenderer,
+            OpenTK.Mathematics.Vector2? previewSize = null,
+            OpenTK.Mathematics.Vector2? cursorAnchor = null)
+        {
+            Console.WriteLine($"[GameUI] StartDrag: {data?.GetType().Name} from {source?.GetType().Name}");
+            DragData = data;
+            DragSource = source;
+            DragVisualRenderer = visualRenderer;
+            DragPreviewAnchor = cursorAnchor ?? DragPreviewManager.DefaultCursorAnchor;
+            MouseLockedControl = null;
+
+            // OS drag ghost only when satellite OS windows are enabled (must draw above them).
+            // Otherwise GameUI draws the same DragVisualRenderer in-canvas — same callback either way.
+            // Never leave an OS host active without Render ticks (that used to hide all drag visuals
+            // when EnableOsFloatingWindows was false).
+            if (visualRenderer != null && FloatingWindowManager.EnableOsFloatingWindows)
+            {
+                DragPreviewManager.Start(
+                    previewSize ?? DragPreviewManager.DefaultPreviewSize,
+                    cursorAnchor);
+            }
+            else
+            {
+                DragPreviewManager.Stop();
+            }
+        }
+
+        public static void EndDrag()
+        {
+            Console.WriteLine("[GameUI] EndDrag called.");
+            DragPreviewManager.Stop();
+            DragData = null;
+            DragSource = null;
+            DragVisualRenderer = null;
+            DragPreviewAnchor = Vector2.Zero;
+        }
+
+        public static void ClearStatics()
+        {
+            Console.WriteLine("[GameUI] Clearing all static input/drag states.");
+            DragPreviewManager.Stop();
+            MouseLockedControl = null;
+            ActiveContextMenu = null;
+            DragData = null;
+            DragSource = null;
+            DragVisualRenderer = null;
+            DragPreviewAnchor = Vector2.Zero;
+            HoveredControl = null;
+            _lastHoveredControl = null;
+            _tooltipVisible = false;
+            FocusedControl = null; // Also clear focus
+        }
+
+        public void ResetAllControls()
+        {
+            Console.WriteLine("[GameUI] Systemic UI Interaction Reset started.");
+            foreach (var root in Roots) root.ResetInteractionState();
+            foreach (var root in EditorRoots) root.ResetInteractionState();
+            foreach (var root in Overlays) root.ResetInteractionState();
+            Dock?.ResetInteractionState();
+            MainMenu?.ResetInteractionState();
+            ToolBar?.ResetInteractionState();
+        }
+
+        public Vector2 GetLocalProjection(UIControl control, Vector2 localPos)
+        {
+            // For now, we return the 2D baseline screen-space projection.
+            // This is the absolute position of the control + the local offset.
+            return control.GetAbsolutePosition() + localPos;
+        }
+
+        // REFINED: Actually, we just want to know where the Top-Left of the window is in screen space.
+        // UIControl.GetAbsolutePosition() already does exactly this recursion!
+        // So GetLocalProjection(control, Vector2.Zero) is literally just control.GetAbsolutePosition().
+        // I will keep it as a helper for clarity and potential future 3D enhancements.
+        // Actually, looking at IWindow.cs, it was using GetAbsolutePosition() before.
+        // The problem is that GetAbsolutePosition() doesn't account for the 3D matrix.
+        // But neither does GetLocalProjection if it just sums things.
+        
+        // Let's implement a TRULY 3D-aware projection if we have the matrix.
+        // But for now, since floating windows are 2D, we just need the 2D baseline.
+
+        public bool ProcessInput(bool inputConsumed = false)
+        {
+            if (FloatingWindowManager.SuppressMainUiInput)
+                return false;
+
+            // Play mode: only the play HUD (AllowInputDuringPlay) may consume mouse/hover.
+            // Otherwise an invisible grabbed cursor still moves over editor chrome and shows tooltips.
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing && !AllowInputDuringPlay)
+            {
+                if (ReferenceEquals(HoveredControl?.OwnerUI, this))
+                    HoveredControl = null;
+                _tooltipControl = null;
+                _tooltipVisible = false;
+                _hoverTimer = 0f;
+                return false;
+            }
+
+            UIControl.MouseWheelConsumed = false;
+            // Global Shortcuts (Tab navigation has priority)
+            if (!inputConsumed)
+            {
+                if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Tab))
+                {
+                    // If the focused control wants Tab (e.g. code editor inserting spaces),
+                    // do NOT cycle focus — let the control handle it in its own OnUpdate/HandleKeys.
+                    bool focusedWantsTab = FocusedControl != null && FocusedControl.ConsumesTab;
+                    if (!focusedWantsTab)
+                    {
+                        if (Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftShift) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightShift))
+                            FocusPrevious();
+                        else
+                            FocusNext();
+                        return true; // Shortcut handled
+                    }
+                    // else: fall through so the focused control can process Tab in its own input handling
+                }
+
+                // Global Command Palette (Ctrl+Shift+P / Ctrl+P)
+                if ((Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl)) && 
+                    Virtual3D.Input.GameInput.IsKeyPressed(Keys.P))
+                {
+                    if (!Overlays.Any(o => o is ICommandPalette))
+                    {
+                        var palette = new ICommandPalette();
+                        AddOverlay(palette);
+                        FocusedControl = palette;
+                        return true;
+                    }
+                }
+
+                // Global Undo/Redo
+                if (Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl))
+                {
+                    if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Z))
+                    {
+                        Core.HistoryManager.Undo();
+                        return true;
+                    }
+                    if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Y))
+                    {
+                        Core.HistoryManager.Redo();
+                        return true;
+                    }
+                }
+            }
+
+            UIControl? lockedRoot = null;
+            if (MouseLockedControl != null)
+            {
+                // Safety check: If the locked control or any parent is no longer visible or enabled, clear the lock.
+                // We check this GLOBALLY across all GameUIs because MouseLockedControl is static.
+                bool isInteractable = true;
+                UIControl? curr = MouseLockedControl;
+                while (curr != null)
+                {
+                    if (!curr.IsVisible || !curr.IsEnabled)
+                    {
+                        isInteractable = false;
+                        break;
+                    }
+                    curr = curr.Parent;
+                }
+
+                if (!isInteractable || MouseLockedControl.OwnerUI == null)
+                {
+                    // Console.WriteLine($"[GameUI] Global clearing of stale MouseLockedControl: {MouseLockedControl.GetType().Name} (Hidden/Disabled or Orphaned)");
+                    MouseLockedControl = null;
+                }
+                else if (MouseLockedControl.OwnerUI == this)
+                {
+                    lockedRoot = MouseLockedControl;
+                    while (lockedRoot.Parent is UIControl p) lockedRoot = p;
+                }
+            }
+
+            // 1. Process Overlays first (highest priority)
+            // Use a snapshot to safely handle removal during ProcessInput (e.g. selector closing itself)
+            var overlaySnapshot = Overlays.ToList();
+            for (int i = overlaySnapshot.Count - 1; i >= 0; i--)
+            {
+                var overlay = overlaySnapshot[i];
+                if (!Overlays.Contains(overlay)) continue; // Was removed during iteration
+                if (FloatingWindowManager.IsExternalOverlay(overlay)) continue;
+                if (overlay == lockedRoot) continue;
+                if (overlay.ProcessInput(inputConsumed))
+                {
+                    inputConsumed = true;
+                }
+            }
+
+            // Process locked root first if it exists
+            if (lockedRoot != null)
+            {
+                if (lockedRoot.ProcessInput(inputConsumed))
+                    inputConsumed = true;
+            }
+
+            // Process MainMenu first (highest priority) then ToolBar
+            if (MainMenu != null && MainMenu != lockedRoot && MainMenu.ProcessInput(inputConsumed))
+            {
+                inputConsumed = true;
+            }
+            
+            if (ToolBar != null && ToolBar != lockedRoot && ToolBar.ProcessInput(inputConsumed))
+            {
+                inputConsumed = true;
+            }
+
+            // 3. Process EditorRoots (Reverse iteration for top-most priority)
+            for (int i = EditorRoots.Count - 1; i >= 0; i--)
+            {
+                var root = EditorRoots[i];
+                if (root == lockedRoot) continue;
+                if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
+                if (root.ProcessInput(inputConsumed))
+                {
+                    inputConsumed = true;
+                }
+            }
+
+            // 4. Process Roots (Reverse iteration for top-most priority)
+            for (int i = Roots.Count - 1; i >= 0; i--)
+            {
+                var root = Roots[i];
+                if (root == lockedRoot) continue;
+                if (root == Dock) continue;
+                if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
+                if (root.ProcessInput(inputConsumed))
+                {
+                    inputConsumed = true;
+                }
+            }
+
+            // 5. Process Dock (Lowest priority, sits behind floating windows)
+            if (Dock != null && Dock != lockedRoot && Dock.ProcessInput(inputConsumed))
+            {
+                inputConsumed = true;
+            }
+
+            // Handle context menu auto-close
+            ProcessActiveContextMenu(ref inputConsumed);
+
+            // Safety: if a slider still owns the mouse lock but LMB is up, end it immediately.
+            if (MouseLockedControl is ISlider lockedSlider && !Virtual3D.Input.GameInput.IsButtonDown((int)MouseButton.Left))
+                lockedSlider.ForceEndDrag();
+
+            // Clear focus if clicking empty space
+            if (!inputConsumed && Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left))
+            {
+                FocusedControl = null;
+            }
+
+            return inputConsumed;
+        }
+
+        private void FocusNext()
+        {
+            var list = GetTabOrder();
+            if (list.Count == 0) return;
+            int idx = (FocusedControl != null) ? list.IndexOf(FocusedControl) : -1;
+            int nextIdx = (idx + 1) % list.Count;
+            FocusedControl = list[nextIdx];
+        }
+
+        private void FocusPrevious()
+        {
+            var list = GetTabOrder();
+            if (list.Count == 0) return;
+            int idx = (FocusedControl != null) ? list.IndexOf(FocusedControl) : list.Count;
+            int nextIdx = (idx - 1 + list.Count) % list.Count;
+            FocusedControl = list[nextIdx];
+        }
+
+        private List<UIControl> GetTabOrder()
+        {
+            List<UIControl> order = new List<UIControl>();
+            foreach (var root in Roots) CollectTabable(root, order);
+            foreach (var root in EditorRoots) CollectTabable(root, order);
+            if (Dock != null) CollectTabable(Dock, order);
+            if (ToolBar != null) CollectTabable(ToolBar, order);
+            if (MainMenu != null) CollectTabable(MainMenu, order);
+            return order;
+        }
+
+        private void CollectTabable(UIControl control, List<UIControl> list)
+        {
+            if (!control.IsVisible || !control.IsEnabled) return;
+            if (control.CanFocus) list.Add(control);
+            foreach (var child in control.Children) CollectTabable(child, list);
+        }
+
+        public void Render(Draw2D renderer, bool includePlayOverlays = true)
+        {
+            // Render background docking layout first
+            Dock?.Render(renderer, CurrentFont);
+
+            foreach (var root in Roots.ToList())
+            {
+                if (root == Dock) continue;
+                if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
+                root.Render(renderer, CurrentFont);
+            }
+            foreach (var root in EditorRoots.ToList())
+            {
+                if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
+                root.Render(renderer, CurrentFont);
+            }
+
+            // Render ToolBar then MainMenu on top of standard roots, but under overlays
+            ToolBar?.Render(renderer, CurrentFont);
+            MainMenu?.Render(renderer, CurrentFont);
+
+            // Render Overlays on top of everything
+            foreach (var root in Overlays.ToList())
+            {
+                if (FloatingWindowManager.IsExternalOverlay(root)) continue;
+
+                if (root.Parent is UIControl parentUI)
+                {
+                    // If the overlay has a parent, it's a "3D Contextual Popup"
+                    // We must apply the parent's world matrix so it renders in the same 3D space
+                    renderer.PushTransform(parentUI.GetWorldMatrix());
+                    root.Render(renderer, CurrentFont);
+                    renderer.PopTransform();
+                }
+                else
+                {
+                    root.Render(renderer, CurrentFont);
+                }
+            }
+
+            // Render Docking Compass Overlay
+            if (Dock != null)
+            {
+                renderer.PushTransform(Dock.GetWorldMatrix());
+                Dock.RenderCompassOverlay(renderer, CurrentFont);
+                renderer.PopTransform();
+            }
+
+            // Drag ghost: OS layered window when DragPreviewManager is active (floating OS panels on),
+            // otherwise the same DragVisualRenderer is drawn in-canvas on the main UI.
+            if (RenderDragVisual && !DragPreviewManager.IsActive && DragData != null && DragVisualRenderer != null)
+            {
+                Vector2 mouse = UiCoordinates.GetMainWindowClientMouse();
+                DragVisualRenderer(renderer, mouse - DragPreviewAnchor);
+            }
+
+            // Render Tooltip (main window only — OS floating panels draw their own in FloatingWindowHost)
+            if (_tooltipVisible && _tooltipControl != null && _tooltipControl.FindExternalFloatingWindow() == null)
+            {
+                DrawTooltip(renderer, _tooltipControl, GameInput.MousePosition);
+            }
+
+            if (includePlayOverlays)
+                RenderPlayOverlays(renderer);
+        }
+
+        /// <summary>
+        /// Fade + DisplayText. Call after HUD / crosshair so Fade Out covers them too.
+        /// </summary>
+        public void RenderPlayOverlays(Draw2D renderer)
+        {
+            if (_fadeAlpha > 0)
+            {
+                Vector2 fadeSize = FadeOverlaySize;
+                if (fadeSize.X <= 0f || fadeSize.Y <= 0f)
+                    fadeSize = GameManager.ScreenSize;
+                if (fadeSize.X > 0f && fadeSize.Y > 0f)
+                    renderer.DrawRect(Vector2.Zero, fadeSize, new Vector4(0, 0, 0, _fadeAlpha), null, BlendMode.Alpha);
+            }
+
+            // Event DisplayText — above the fade so titles stay readable on black.
+            if (ReferenceEquals(this, GameManager.PlayUI) || UseGameChrome)
+                GameDisplayText.Render(renderer, this);
+        }
+
+        private UIControl? GetTooltipControl(UIControl? control)
+        {
+            UIControl? curr = control;
+            while (curr != null)
+            {
+                if (!string.IsNullOrEmpty(curr.Tooltip) || curr.TooltipIcon != null || !string.IsNullOrEmpty(curr.TooltipShortcut))
+                    return curr;
+                if (curr is IButton btn && !string.IsNullOrEmpty(btn.HoverName))
+                    return curr;
+                curr = curr.Parent;
+            }
+            return null;
+        }
+
+        private void DrawTooltip(Draw2D renderer, UIControl control, Vector2 mousePos)
+        {
+            if (CurrentFont == null) return;
+            
+            OpenTK.Mathematics.Vector2 size = new OpenTK.Mathematics.Vector2(10, 10);
+            OpenTK.Mathematics.Vector2 textSize = OpenTK.Mathematics.Vector2.Zero;
+            
+            string tooltipText = control.Tooltip ?? "";
+            if (string.IsNullOrEmpty(tooltipText) && control is IButton hoverBtn)
+                tooltipText = hoverBtn.HoverName ?? "";
+            if (!string.IsNullOrEmpty(control.TooltipShortcut))
+            {
+                if (!string.IsNullOrEmpty(tooltipText)) tooltipText += " ";
+                tooltipText += $"({control.TooltipShortcut})";
+            }
+
+            if (!string.IsNullOrEmpty(tooltipText))
+            {
+                textSize = CurrentFont.MeasureString(tooltipText, 0.8f);
+                size.X += textSize.X + 10;
+                size.Y = System.Math.Max(size.Y, textSize.Y + 10);
+            }
+            
+            if (control.TooltipIcon != null)
+            {
+                size.X += 32 + 5; // Assumed 32x32 icon max bounds
+                size.Y = System.Math.Max(size.Y, 32 + 10);
+            }
+
+            // Default position (bottom right of mouse pointer)
+            OpenTK.Mathematics.Vector2 pos = mousePos + new OpenTK.Mathematics.Vector2(12, 12);
+
+            // Bounds check could go here if we had screen dimensions easily accessible.
+            
+            OpenTK.Mathematics.Vector4 bgColor = new OpenTK.Mathematics.Vector4(0.1f, 0.1f, 0.1f, 0.95f);
+            OpenTK.Mathematics.Vector4 borderColor = new OpenTK.Mathematics.Vector4(0.4f, 0.4f, 0.4f, 1.0f);
+            OpenTK.Mathematics.Vector4 textColor = OpenTK.Mathematics.Vector4.One;
+            
+            if (CurrentTheme != null)
+            {
+                bgColor = CurrentTheme.BackgroundColor;
+                borderColor = CurrentTheme.ButtonHoverColor;
+                textColor = CurrentTheme.TextColor;
+            }
+
+            renderer.DrawRect(pos, size, bgColor, null);
+            renderer.DrawRectOutline(pos, size, borderColor, 1f);
+
+            float startX = pos.X + 5;
+            float cy = pos.Y + size.Y * 0.5f;
+
+            if (control.TooltipIcon != null)
+            {
+                OpenTK.Mathematics.Vector2 iconSize = new OpenTK.Mathematics.Vector2(32, 32); 
+                // Fit actual icon size if smaller
+                if (control.TooltipIcon.Width < 32) iconSize.X = control.TooltipIcon.Width;
+                if (control.TooltipIcon.Height < 32) iconSize.Y = control.TooltipIcon.Height;
+
+                renderer.DrawRect(new OpenTK.Mathematics.Vector2(startX, cy - iconSize.Y * 0.5f), iconSize, OpenTK.Mathematics.Vector4.One, control.TooltipIcon);
+                startX += iconSize.X + 5;
+            }
+
+            if (!string.IsNullOrEmpty(tooltipText))
+            {
+                CurrentFont.DrawString(renderer, tooltipText, new OpenTK.Mathematics.Vector2(startX, cy - textSize.Y * 0.5f + CurrentFont.Ascent * 0.8f - 3f), 0.8f, textColor);
+            }
+        }
+
+        /// <summary>Draws the active tooltip when it belongs to an OS-hosted floating panel.</summary>
+        internal void RenderExternalPanelTooltip(Draw2D renderer, IWindow hostPanel, Vector2 clientMouse)
+        {
+            if (!_tooltipVisible || _tooltipControl == null || CurrentFont == null)
+                return;
+
+            if (_tooltipControl.FindExternalFloatingWindow() != hostPanel)
+                return;
+
+            DrawTooltip(renderer, _tooltipControl, clientMouse);
+        }
+
+        public void Update(FrameEventArgs args)
+        {
+            // Process thread-safe dispatch queue
+            lock (_postQueue)
+            {
+                while (_postQueue.Count > 0)
+                {
+                    _postQueue.Dequeue().Invoke();
+                }
+            }
+
+            float dt = (float)args.Time;
+            TickFade(dt);
+
+            // Play-surface display text lifetime
+            if (ReferenceEquals(this, GameManager.PlayUI))
+                GameDisplayText.Update(dt);
+
+            // Update Mouse Local Position
+            LocalMousePosition = Virtual3D.Input.GameInput.MousePosition - ScreenOffset;
+
+            // Update background docking layout first
+            Dock?.OnUpdate(args);
+
+            // Update Logic
+            foreach (var root in Roots.ToList())
+            {
+                if (root == Dock) continue;
+                if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
+                root.OnUpdate(args);
+            }
+            foreach (var root in EditorRoots.ToList())
+            {
+                if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
+                root.OnUpdate(args);
+            }
+            foreach (var root in Overlays.ToList())
+            {
+                root.OnUpdate(args);
+            }
+            if (MainMenu != null)
+            {
+                AddRestoreInitialLayoutMenuItem(MainMenu);
+            }
+            MainMenu?.OnUpdate(args);
+            ToolBar?.OnUpdate(args);
+
+            // Input Logic
+            if (HandleInputInUpdate) ProcessInput();
+
+            // Tooltip Tracking
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing && !AllowInputDuringPlay)
+            {
+                _tooltipControl = null;
+                _tooltipVisible = false;
+                _hoverTimer = 0f;
+            }
+            else if (HoveredControl != _lastHoveredControl)
+            {
+                _lastHoveredControl = HoveredControl;
+                var newTooltipControl = GetTooltipControl(HoveredControl);
+                
+                if (newTooltipControl != _tooltipControl)
+                {
+                    _tooltipControl = newTooltipControl;
+                    if (_tooltipControl == null)
+                    {
+                        _tooltipVisible = false;
+                        _hoverTimer = 0f;
+                    }
+                    else if (!_tooltipVisible)
+                    {
+                        _hoverTimer = 0f;
+                    }
+                }
+            }
+
+            if (_tooltipControl != null && !_tooltipVisible)
+            {
+                _hoverTimer += (float)args.Time;
+                if (_hoverTimer >= 0.4f) 
+                {
+                    _tooltipVisible = true;
+                }
+            }
+
+            // Global Drag End Check
+            // If mouse is released and we are still dragging (meaning no control handled the Drop), end the drag.
+            // ONLY execute this if this UI is responsible for global drag clearing.
+            // This MUST happen after all controls had a chance to ProcessInput!
+            if (HandleGlobalDragEnd && DragData != null && Virtual3D.Input.GameInput.IsButtonReleased((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left))
+            {
+                // OS-hosted panels finish dock drops in FloatingWindowManager (mouse may release over main window).
+                if (DragData is IWindow { IsExternalFloating: true })
+                {
+                    // skip — FloatingWindowManager.Update handles drop + EndDrag
+                }
+                else
+                {
+                    EndDrag();
+                }
+            }
+
+            // Apply Win32 cursor for main-window UI (OS panels set their own in FloatingWindowHost).
+            // Skip while play-mode Game mouse lock owns the host cursor.
+            if (!FloatingWindowManager.SuppressMainUiInput && !Virtual3D.Input.GameInput.IsGameMouseLocked)
+                SystemCursor.ApplyForUi();
+        }
+
+        public static object? DragData { get; internal set; }
+        public static UIControl? DragSource { get; internal set; }
+        public static Action<Draw2D, OpenTK.Mathematics.Vector2>? DragVisualRenderer { get; private set; }
+        public static Vector2 DragPreviewAnchor { get; private set; }
+    }
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <!--
+    Shared Vulkan SDK paths for Virtual3D native builds.
+    Resolution order:
+      1. $(VulkanSdkRoot) if already set
+      2. VIRTUAL3D_VULKAN_SDK environment variable
+      3. Default install: C:\VulkanSDK\1.4.350.0
+      4. VULKAN_SDK environment variable (when headers exist)
+  -->
+  <PropertyGroup>
+    <DefaultVulkanSdkVersion>1.4.350.0</DefaultVulkanSdkVersion>
+    <DefaultVulkanSdkRoot>C:\VulkanSDK\$(DefaultVulkanSdkVersion)</DefaultVulkanSdkRoot>
+
+    <VulkanSdkRoot Condition="'$(VulkanSdkRoot)' == '' and '$(VIRTUAL3D_VULKAN_SDK)' != ''">$(VIRTUAL3D_VULKAN_SDK)</VulkanSdkRoot>
+    <VulkanSdkRoot Condition="'$(VulkanSdkRoot)' == '' and Exists('$(DefaultVulkanSdkRoot)\Include\vulkan\vulkan.h')">$(DefaultVulkanSdkRoot)</VulkanSdkRoot>
+    <VulkanSdkRoot Condition="'$(VulkanSdkRoot)' == '' and '$(VULKAN_SDK)' != '' and Exists('$(VULKAN_SDK)\Include\vulkan\vulkan.h')">$(VULKAN_SDK)</VulkanSdkRoot>
+
+    <VulkanSdkInclude>$(VulkanSdkRoot)\Include</VulkanSdkInclude>
+    <VulkanSdkLib>$(VulkanSdkRoot)\Lib</VulkanSdkLib>
+    <VulkanSdkBin>$(VulkanSdkRoot)\Bin</VulkanSdkBin>
+  </PropertyGroup>
+
+  <Target Name="ValidateVulkanSdkRoot"
+          BeforeTargets="ClCompile"
+          Condition="'$(MSBuildProjectExtension)' == '.vcxproj' and '$(VulkanSdkRoot)' == ''">
+    <Error Text="Vulkan SDK not found. Install LunarG Vulkan SDK $(DefaultVulkanSdkVersion) or set VULKAN_SDK / VIRTUAL3D_VULKAN_SDK." />
+  </Target>
+</Project>

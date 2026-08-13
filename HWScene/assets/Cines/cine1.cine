@@ -1,0 +1,364 @@
+{
+  "Name": "New Cinematic",
+  "Duration": 30,
+  "AutoDuration": false,
+  "IsLooping": false,
+  "CanBeSkipped": true,
+  "PlaybackSpeed": 1,
+  "Tracks": [
+    {
+      "$type": "audio",
+      "AudioPath": "C:\\GameProjects\\HWScene\\music\\bg1.mp3",
+      "IsLooping": false,
+      "MasterVolumeMultiplier": 1,
+      "StopAtEndOfCine": false,
+      "AffectedByTimeTracks": false,
+      "AudioDuration": 191.88719,
+      "VolumeTrack": {
+        "Keyframes": [],
+        "KeyframeCount": 0,
+        "Duration": 0,
+        "Name": "Volume",
+        "IsEnabled": true,
+        "IsMuted": false,
+        "IsLocked": false
+      },
+      "TriggerTrack": {
+        "Name": "Triggers",
+        "IsEnabled": true,
+        "IsMuted": false,
+        "IsLocked": false,
+        "KeyframeCount": 1,
+        "Duration": 0.41,
+        "Keyframes": [
+          {
+            "Time": 0.41,
+            "Easing": 13,
+            "Value": "Play",
+            "Volume": 0.28019324,
+            "Name": "Keyframe",
+            "Category": "Cinematic",
+            "IsActive": true
+          }
+        ]
+      },
+      "KeyframeCount": 1,
+      "Duration": 192.2972,
+      "Name": "Audio Track",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "node3d",
+      "NodeName": "Camera 2",
+      "ActivateCamera": true,
+      "Keyframes": [
+        {
+          "Time": 0,
+          "Easing": 14,
+          "Value": {
+            "Position": [
+              3.887691,
+              6.746538,
+              -2.0168028
+            ],
+            "EulerRotation": [
+              -2.6966786,
+              -1.7188451,
+              3.3387506E-09
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "StableId": "f1e8b422265d4f2da01efbd5d0755aee",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 3,
+          "Easing": 14,
+          "Value": {
+            "Position": [
+              -5.653165,
+              5.1444035,
+              7.3079634
+            ],
+            "EulerRotation": [
+              -0.86322004,
+              91.032616,
+              -2.4015105E-07
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "StableId": "d3778290ba3c405384111fb547bb91d7",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 5.49,
+          "Easing": 14,
+          "Value": {
+            "Position": [
+              -5.2590904,
+              4.1496754,
+              2.4896657
+            ],
+            "EulerRotation": [
+              -7.624094,
+              0.9168222,
+              -2.6918388E-08
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "StableId": "cf106a6cb1b14d928c2421a664620cfb",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 8,
+          "Easing": 14,
+          "Value": {
+            "Position": [
+              -13.524304,
+              5.0668983,
+              7.9608006
+            ],
+            "EulerRotation": [
+              -4.8738976,
+              -71.6875,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "StableId": "1e4f0a58ea524f638bf5187b0368ff9c",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 4,
+      "Duration": 8,
+      "Name": "3D Node: Camera 2",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "gameevent",
+      "Keyframes": [],
+      "KeyframeCount": 0,
+      "Duration": 0,
+      "Name": "Event: BeginGame",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "narration",
+      "Duration": 75.42218,
+      "Keyframes": [
+        {
+          "Time": 0.40000004,
+          "Easing": 0,
+          "Value": "C:\\GameProjects\\HWScene\\assets\\Convs\\1_narrate.conv",
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "StableId": "da6dfc69cd8f4b01a252a5a117a85bd7",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 1,
+      "Name": "New Narration Track",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "time",
+      "Keyframes": [
+        {
+          "TimeFactor": 0.25,
+          "Duration": 0.80999994,
+          "Time": 2.98,
+          "Easing": 13,
+          "Value": 0.25,
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Time Event",
+          "Category": "Cinematic",
+          "StableId": "ed1dc95d878e49c890aff2ddb360448c",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 1,
+      "Duration": 3.79,
+      "Name": "New Time Track",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "gameevent",
+      "Keyframes": [
+        {
+          "Time": 76.51999,
+          "Easing": 13,
+          "Value": "assets/Events/phoneCall1.event",
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "StableId": "539e56f19a0d4eb7b860c79258758d57",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 1,
+      "Duration": 76.51999,
+      "Name": "Event: phoneCall1",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    }
+  ]
+}

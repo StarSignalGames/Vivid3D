@@ -1,0 +1,87 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>General Guide - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview" class="active">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a></div></div>
+      <h1>General Guide</h1>
+<p class="lead">Build a Virtual3D project from its first scene to a packaged game. The guide covers the editor workflow, practical C# gameplay, visual polish, UI, debugging, and delivery.</p>
+<figure class="doc-figure">
+  <img src="../assets/editor/editor-hub/overview.png" alt="Editor Hub showing the available Virtual3D workspaces" />
+  <figcaption>The Editor Hub opens the workspace that matches the job: scene building, shading, UI, code, or project delivery.</figcaption>
+</figure>
+
+<h2>The complete pipeline</h2>
+<ol class="feature-list">
+  <li><div><strong>Project and Hub</strong><span>Choose the folder containing project.info and open the right editor.</span></div></li>
+  <li><div><strong>First scene</strong><span>Create a Cube, light, and camera; inspect and save the scene.</span></div></li>
+  <li><div><strong>Gameplay scripts</strong><span>Attach GameNode code, expose tuning fields, and read input actions.</span></div></li>
+  <li><div><strong>Transforms and motion</strong><span>Move, orient, follow, ground, and apply physics in the correct space.</span></div></li>
+  <li><div><strong>Raycasts and queries</strong><span>Turn lines of sight and screen positions into useful hits.</span></div></li>
+  <li><div><strong>Hierarchy, tags, spawn</strong><span>Find related objects, compose actors, and create runtime content.</span></div></li>
+  <li><div><strong>Materials and FX</strong><span>Assign authored surfaces and spawn one-shot effects.</span></div></li>
+  <li><div><strong>Menus and UI</strong><span>Load layouts, bind controls, and transition between States.</span></div></li>
+  <li><div><strong>Play, debug, iterate</strong><span>Test safely, visualize behavior, schedule work, and package.</span></div></li>
+</ol>
+
+<div class="callout"><strong>The craft chapters are 4-6.</strong> They bridge "a script runs" and "the game feels intentional": spatial reasoning, perception, and scene composition.</div>
+
+<h2>Chapters</h2>
+<div class="card-grid">
+  <a class="card" href="01-project-and-hub.html"><h3>1. Project and Hub</h3><p>Project roots and workspace choices.</p><div class="meta">start</div></a>
+  <a class="card" href="02-first-scene.html"><h3>2. First scene</h3><p>Cube, light, camera, properties, save.</p><div class="meta">editor</div></a>
+  <a class="card" href="03-gameplay-scripts.html"><h3>3. Gameplay scripts</h3><p>Lifecycle, input, inspector fields.</p><div class="meta">C#</div></a>
+  <a class="card" href="04-transforms-and-motion.html"><h3>4. Transforms and motion</h3><p>Spaces, orientation, following, physics.</p><div class="meta">craft</div></a>
+  <a class="card" href="05-raycasts-and-queries.html"><h3>5. Raycasts and queries</h3><p>Hits, picking, aim, interaction.</p><div class="meta">craft</div></a>
+  <a class="card" href="06-hierarchy-tags-spawn.html"><h3>6. Hierarchy, tags, spawn</h3><p>Composition and runtime objects.</p><div class="meta">craft</div></a>
+  <a class="card" href="07-materials-and-fx.html"><h3>7. Materials and FX</h3><p>Material graphs and particles.</p><div class="meta">look</div></a>
+  <a class="card" href="08-menus-and-ui.html"><h3>8. Menus and UI</h3><p>Layouts, controls, and States.</p><div class="meta">flow</div></a>
+  <a class="card" href="09-play-debug-iterate.html"><h3>9. Play, debug, iterate</h3><p>Console, debug draw, packaging.</p><div class="meta">ship</div></a>
+</div>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

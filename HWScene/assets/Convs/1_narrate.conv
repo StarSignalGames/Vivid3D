@@ -1,0 +1,86 @@
+{
+  "ConversationID": "new_conversation",
+  "RootNode": {
+    "ShortText": "Start",
+    "LongText": "They say the world is a series of systems. Networks. Interchangeable high speed data exchange.\nMoney gained and lost quicker than light travels. Lifes bought and sold for the dollar. ",
+    "Duration": 3,
+    "AudioDuration": 3,
+    "AudioPath": "assets\\Voices\\1_Narrate\\1_TheySayTheWorld.mp3",
+    "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+    "PreEvent": "",
+    "PostEvent": "",
+    "Choices": [
+      {
+        "ShortText": "Continue",
+        "LongText": "They say the world is a vast network of organizations. Baying for power. At each other\u0027s throats. \nDying to be kings. Or just dying. ",
+        "Duration": 3,
+        "AudioDuration": 3,
+        "AudioPath": "assets\\Voices\\1_Narrate\\2_Orgs.mp3",
+        "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+        "PreEvent": "",
+        "PostEvent": "",
+        "Choices": [
+          {
+            "ShortText": "Continue",
+            "LongText": "They say we\u0027re all expendable. Tagged. Positioned and fought against in a world of shadow cooperation who make it their business to keep the status, qou. ",
+            "Duration": 3,
+            "AudioDuration": 3,
+            "AudioPath": "assets\\Voices\\1_Narrate\\3_Expendable.mp3",
+            "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+            "PreEvent": "",
+            "PostEvent": "",
+            "Choices": [
+              {
+                "ShortText": "Continue",
+                "LongText": "In this world, they\u0027re not wrong.  ",
+                "Duration": 3,
+                "AudioDuration": 3,
+                "AudioPath": "assets\\Voices\\1_Narrate\\4_ThisWorld.mp3",
+                "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                "PreEvent": "",
+                "PostEvent": "",
+                "Choices": [
+                  {
+                    "ShortText": "Continue",
+                    "LongText": "I am Icarus. No last name. I am the product of a world of bias. A world where life is secondary\nto big business and end profit. \n",
+                    "Duration": 3,
+                    "AudioDuration": 3,
+                    "AudioPath": "assets\\Voices\\1_Narrate\\5_Bias.mp3",
+                    "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                    "PreEvent": "",
+                    "PostEvent": "",
+                    "Choices": [
+                      {
+                        "ShortText": "Continue",
+                        "LongText": "I am also the leader of Jet Sky. We are not terrorists, but there are plenty\nwho fear us\n",
+                        "Duration": 3,
+                        "AudioDuration": 3,
+                        "AudioPath": "assets\\Voices\\1_Narrate\\6_Fear.mp3",
+                        "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                        "PreEvent": "",
+                        "PostEvent": "",
+                        "Choices": [
+                          {
+                            "ShortText": "Continue",
+                            "LongText": "We signal change. In a world that subsides on static virtues. We built this world on a foundation of hope and prosperity. We threw it to the dogs.",
+                            "Duration": 3,
+                            "AudioDuration": 3,
+                            "AudioPath": "assets\\Voices\\1_Narrate\\7_Dogs.mp3",
+                            "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                            "PreEvent": "",
+                            "PostEvent": "",
+                            "Choices": []
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

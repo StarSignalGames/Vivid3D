@@ -1,0 +1,2574 @@
+using Virtual3D.States;
+using Virtual3D.UI;
+using Virtual3D.Draw;
+using Virtual3D.Core;
+using Virtual3D.World;
+using Virtual3D.Audio;
+using OpenTK.Windowing.Common;
+using OpenTK.Mathematics;
+using System;
+using System.IO;
+using System.Linq;
+using OpenTK.Graphics.OpenGL4;
+using Virtual3D.Vulkan;
+using Virtual3D.Input;
+using VirtualEditor.UI;
+using VirtualEditor.Gizmos;
+using VirtualEditor.Navigation;
+using VirtualEditor;
+using VirtualEditor.EditorPlugins;
+using VirtualEditor.Docs;
+using Font = Virtual3D.Draw.Font;
+
+namespace VirtualEditor.States
+{
+    public class S3DEditor : State
+    {
+        private Draw2D? _uiRenderer;
+        
+        // Dock manager and timing
+
+        private WindowDockManager? _dockManager;
+        private float _totalTime = 0.0f;
+
+        // Workspace panel instances
+        private IContent? _contentBrowser;
+        private ISceneGraph? _sceneGraphWindow;
+        private IProperties? _propertiesWindow;
+        private SceneView? _sceneViewWindow;
+        private ILightmapperDialog? _lightmapperDialog;
+        private ICSGToolsDialog? _csgToolsDialog;
+        private IBlendSpaceEditor? _blendSpaceEditor;
+        private IConversationEditor? _conversationEditor;
+        private IEventEditor? _eventEditor;
+        private ICinematicEditor? _cinematicEditor;
+        private INavigationDialog? _navigationDialog;
+        private IRenderSettingsDialog? _renderSettingsDialog;
+        private readonly GuiSettingsSheet _guiSettingsSheet = new GuiSettingsSheet();
+        private IConsoleWindow? _consoleWindow;
+        private IInternetRadioWindow? _radioWindow;
+        private INesPlayerWindow?     _nesPlayerWindow;
+        private VirtualEditor.UI.ITerrainTools? _terrainToolsWindow;
+
+        // Chrome UI
+        private IMainMenu? _mainMenu;
+        private IToolBar? _toolBar;
+        private ControlGroup? _transformGroup;
+        private ControlGroup? _modeGroup;
+        private ControlGroup? _snapGroup;
+        private ControlGroup? _cameraGroup;
+        private ControlGroup? _playbackGroup;
+        private IButton? _btnOmni;
+        private IButton? _btnTranslate;
+        private IButton? _btnRotate;
+        private IButton? _btnScale;
+        private IButton? _btnTranslateStep;
+        private IButton? _btnRotateStep;
+        private IGizmoStepPopup? _activeStepPopup;
+        private EnumSelector? _spaceSelector;
+        private EnumSelector? _editorModeSelector;
+        private IButton? _btnPlay;
+        private IButton? _btnPause;
+        private IButton? _btnStop;
+        private EnumSelector? _playDisplaySelector;
+        private ISelector? _cameraSelector;
+        private string? _toolbarThemeName;
+        private List<CameraComponent> _cachedCameras = new List<CameraComponent>();
+        private EditorPluginManager? _editorPluginManager;
+        private EditorTabGroup? _sceneViewTabGroup;
+        private EditorTabGroup? _fullPlayHostGroup;
+        private EditorTabGroup? _bottomTabGroup;
+        private bool _fullPlayActive;
+
+        /// <summary>Full scene JSON captured at StartPlay; recalled on StopPlay.</summary>
+        private string? _playRestoreJson;
+        private NavigationSerializer.NavigationData? _playNavSnapshot;
+        private bool _playNavPreview;
+        private string? _playSelectedNodeName;
+        private bool _playRestoreWasDirty;
+
+        public override void InitState()
+        {
+            ProjectInfo.Mode = EngineMode.Editor;
+            GameManager.ProjectPath = ProjectInfo.CurrentProjectPath;
+            if (string.IsNullOrEmpty(GameManager.ProjectPath))
+            {
+                GameManager.ProjectPath = @"c:\gameprojects\yproject";
+            }
+
+            base.InitState();
+
+            EnsureUiFonts();
+
+            // Initialize and compile scripts
+            string scriptsDir = ProjectInfo.CurrentProjectPath;
+            if (string.IsNullOrEmpty(scriptsDir))
+            {
+                scriptsDir = GameManager.ProjectPath;
+            }
+            Virtual3D.Scripting.ScriptManager.Instance.Init(scriptsDir);
+            Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded += OnScriptsReloaded;
+
+            int fbW = Window.FramebufferSize.X;
+            int fbH = Window.FramebufferSize.Y;
+
+            _uiRenderer = new Draw2D(fbW, fbH);
+
+            // Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
+
+            // 2. Scene Graph Setup
+            // Scene graph initialization and IBL setup moved to SceneView
+
+
+
+            // 4. Setup Main Menu & Toolbar
+            SetupChrome();
+            LoadEditorPlugins();
+
+            // 5. Setup Window Dock Manager
+            _dockManager = new WindowDockManager
+            {
+                Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y - 60),
+                Position = new Vector2(0, 60),
+                LeftWidth = 260f,
+                RightWidth = 300f,
+                TopHeight = 180f,
+                BottomHeight = 200f
+            };
+            UI.Dock = _dockManager;
+
+            // Instantiate/get panels
+            if (GlobalWindows.ContentBrowser == null)
+                GlobalWindows.ContentBrowser = new IContent { GlassTitleBar = false, GlassContent = false };
+            if (GlobalWindows.SceneGraph == null)
+                GlobalWindows.SceneGraph = new ISceneGraph { GlassTitleBar = false, GlassContent = false };
+            if (GlobalWindows.Properties == null)
+                GlobalWindows.Properties = new IProperties { GlassTitleBar = false, GlassContent = false };
+            if (GlobalWindows.SceneView == null)
+                GlobalWindows.SceneView = new SceneView { GlassTitleBar = false, GlassContent = false };
+            if (GlobalWindows.ConsoleWindow == null)
+                GlobalWindows.ConsoleWindow = new IConsoleWindow { GlassTitleBar = false, GlassContent = false };
+
+            _contentBrowser = GlobalWindows.ContentBrowser;
+            _contentBrowser.OnOpenScene = LoadSceneFromPath;
+            _sceneGraphWindow = GlobalWindows.SceneGraph;
+            _propertiesWindow = GlobalWindows.Properties;
+            _sceneViewWindow = GlobalWindows.SceneView;
+            _consoleWindow = GlobalWindows.ConsoleWindow;
+            _consoleWindow.RegisterEditorConsole();
+
+            EditorConsole.WriteLine("Editor starting...", 0.75f, 0.82f, 0.95f);
+
+            NavigationEditor.OnSceneGraphChanged = RebuildRendererAfterNavChange;
+            ResourceManager.OnNavigationLoaded = (graph, data) => NavigationEditor.ApplyLoadedNavigation(graph, data);
+
+            // Make sure they are visible when starting
+            _contentBrowser.IsVisible = true;
+            _sceneGraphWindow.IsVisible = true;
+            _propertiesWindow.IsVisible = true;
+            _sceneViewWindow.IsVisible = true;
+            _consoleWindow.IsVisible = true;
+
+            // Center Group containing 3D Scene View
+            var centerGroup = new EditorTabGroup();
+            centerGroup.AddWindow(_sceneViewWindow);
+            _sceneViewTabGroup = centerGroup;
+
+            // Right Group containing Properties
+            var rightGroup = new EditorTabGroup();
+            rightGroup.AddWindow(_propertiesWindow);
+
+            // Split between Center and Right (horizontal split)
+            var centerRightSplit = new ISplitter
+            {
+                Orientation = SplitterOrientation.Horizontal,
+                SplitPoint = 0.7f,
+                MinChildSize = 50f
+            };
+            centerRightSplit.Control1 = centerGroup;
+            centerRightSplit.Control2 = rightGroup;
+
+            // Left Group containing Scene Graph
+            var leftGroup = new EditorTabGroup();
+            leftGroup.AddWindow(_sceneGraphWindow);
+
+            // Upper part: split between Left and CenterRight (horizontal split)
+            var upperSplit = new ISplitter
+            {
+                Orientation = SplitterOrientation.Horizontal,
+                SplitPoint = 0.2f,
+                MinChildSize = 50f
+            };
+            upperSplit.Control1 = leftGroup;
+            upperSplit.Control2 = centerRightSplit;
+
+            // Bottom Group containing Content Browser and Console Output
+            var bottomGroup = new EditorTabGroup();
+            bottomGroup.AddWindow(_contentBrowser);
+            bottomGroup.AddWindow(_consoleWindow);
+            _bottomTabGroup = bottomGroup;
+
+            // Root split: split between Upper part and Bottom part (vertical split)
+            var rootSplit = new ISplitter
+            {
+                Orientation = SplitterOrientation.Vertical,
+                SplitPoint = 0.7f,
+                MinChildSize = 50f
+            };
+            rootSplit.Control1 = upperSplit;
+            rootSplit.Control2 = bottomGroup;
+
+            _dockManager.RootNode = rootSplit;
+
+            EditorConsole.WriteLine("Editor ready.", 0.45f, 0.95f, 0.55f);
+            MeshPickDebug.Enabled = false;
+            VulkanRTManager.EnableSkeletalPickGpuReadback = true;
+
+            RegisterDocsCaptureTargets();
+        }
+
+        private static void EnsureUiFonts()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string menuFontPath = Path.Combine(baseDir, "game/UI/menufont.ttf");
+            if (GameUI.CurrentFont == null && File.Exists(menuFontPath))
+                GameUI.CurrentFont = new Font(menuFontPath, 20);
+
+            string gameFontPath = Path.Combine(baseDir, "game/UI/gamefont.ttf");
+            if (GameUI.NarrationFont == null && File.Exists(gameFontPath))
+                GameUI.NarrationFont = new Font(gameFontPath, 24);
+
+            if (GameUI.CurrentFont == null)
+                Console.WriteLine("[S3DEditor] WARNING: UI font not loaded (game/UI/menufont.ttf missing). Text will not render.");
+        }
+
+        private void RegisterDocsCaptureTargets()
+        {
+            if (!DocsCaptureSession.IsActive)
+                return;
+
+            var targets = new S3DEditorCaptureTargets
+            {
+                UI = UI,
+                MainMenu = _mainMenu,
+                ToolBar = _toolBar,
+                TransformGroup = _transformGroup,
+                ModeGroup = _modeGroup,
+                SnapGroup = _snapGroup,
+                CameraGroup = _cameraGroup,
+                PlaybackGroup = _playbackGroup,
+                SceneView = _sceneViewWindow,
+                SceneGraph = _sceneGraphWindow,
+                Properties = _propertiesWindow,
+                ContentBrowser = _contentBrowser,
+                Console = _consoleWindow
+            };
+
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-render-settings",
+                EnsureVisible = DocsEnsureRenderSettings,
+                AfterCapture = () => DocsHideDialog(_renderSettingsDialog)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-lightmapper",
+                EnsureVisible = DocsEnsureLightmapper,
+                AfterCapture = () => DocsHideDialog(_lightmapperDialog)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-csg-tools",
+                EnsureVisible = DocsEnsureCsgTools,
+                AfterCapture = () => DocsHideDialog(_csgToolsDialog)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-blend-space",
+                EnsureVisible = DocsEnsureBlendSpace,
+                AfterCapture = () => DocsHideDialog(_blendSpaceEditor)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-navigation",
+                EnsureVisible = DocsEnsureNavigation,
+                AfterCapture = () => DocsHideDialog(_navigationDialog)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-terrain-tools",
+                EnsureVisible = DocsEnsureTerrainTools,
+                AfterCapture = () =>
+                {
+                    if (_terrainToolsWindow != null)
+                    {
+                        _terrainToolsWindow.IsVisible = false;
+                        _terrainToolsWindow.IsEnabled = false;
+                    }
+                    SetEditorMode(EditorMode.Scene);
+                }
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-terrain-flat",
+                EnsureVisible = DocsEnsureTerrainFlat,
+                AfterCapture = () => DocsRemoveDialog(ref _docsTerrainFlat)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-terrain-heightmap",
+                EnsureVisible = DocsEnsureTerrainHeightMap,
+                AfterCapture = () => DocsRemoveDialog(ref _docsTerrainHeightMap)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-terrain-noise",
+                EnsureVisible = DocsEnsureTerrainNoise,
+                AfterCapture = () => DocsRemoveDialog(ref _docsTerrainNoise)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-internet-radio",
+                EnsureVisible = DocsEnsureInternetRadio,
+                AfterCapture = () => DocsHideDialog(_radioWindow)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-nes-player",
+                EnsureVisible = DocsEnsureNesPlayer,
+                AfterCapture = () => DocsHideDialog(_nesPlayerWindow)
+            });
+
+            targets.PrepareSceneForDocs = () =>
+            {
+                // Tutorials capture iterates tutorial-shots.json itself.
+                if (string.Equals(DocsCaptureSession.Options?.ToolId, "tutorials", StringComparison.OrdinalIgnoreCase))
+                    return;
+                SeedDocsDemoScene();
+            };
+
+            DocsCaptureSession.RegisterTargets(targets);
+        }
+
+        /// <summary>
+        /// Populates a small grounded scene and selects a mesh so docs screenshots
+        /// show hierarchy + filled Properties (not an empty inspector).
+        /// </summary>
+        private void SeedDocsDemoScene()
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            // Avoid stacking if capture is re-run into a dirty graph.
+            bool alreadySeeded = EditorGlobals.CurrentGraph.Roots.Any(r =>
+                string.Equals(r.Name, "Cube", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Name, "DocsFloor", StringComparison.OrdinalIgnoreCase));
+            if (alreadySeeded)
+            {
+                var existingCube = EditorGlobals.CurrentGraph.Roots.FirstOrDefault(r =>
+                    string.Equals(r.Name, "Cube", StringComparison.OrdinalIgnoreCase));
+                if (existingCube != null)
+                {
+                    EditorGlobals.PropertyTargetPinned = false;
+                    EditorGlobals.SetSelection(existingCube, existingCube, false);
+                }
+                return;
+            }
+
+            Console.WriteLine("[DocsCapture] Seeding demo scene (floor, cube, sphere, light)...");
+
+            var floor = PrefabGen.CreatePlane(8.0f);
+            floor.Name = "DocsFloor";
+            floor.LocalPosition = Vector3.Zero;
+            floor.LocalScale = new Vector3(4f, 1f, 4f);
+            EditorGlobals.CurrentGraph.AddRoot(floor);
+
+            var cube = PrefabGen.CreateCube(1.0f);
+            cube.Name = "Cube";
+            cube.LocalPosition = new Vector3(0f, 0.5f, 0f);
+            cube.AddTag("demo");
+            EditorGlobals.CurrentGraph.AddRoot(cube);
+
+            var sphere = PrefabGen.CreateSphere(0.5f);
+            sphere.Name = "Sphere";
+            sphere.LocalPosition = new Vector3(2.2f, 0.5f, -0.5f);
+            EditorGlobals.CurrentGraph.AddRoot(sphere);
+
+            var lightNode = new GraphNode { Name = "Point Light" };
+            lightNode.LocalPosition = new Vector3(1.5f, 3.5f, 2.5f);
+            var lightComp = lightNode.AddComponent<GameLight3D>();
+            lightComp.Type = Light3DType.Point;
+            lightComp.Intensity = 6.0f;
+            lightComp.Range = 25.0f;
+            lightComp.CastShadows = false;
+            EditorGlobals.CurrentGraph.AddRoot(lightNode);
+
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.PropertyTargetPinned = false;
+            EditorGlobals.SetSelection(cube, cube, false);
+
+            if (EditorGlobals.EditorCamera?.Owner != null)
+            {
+                // Place the editor camera so the demo meshes are framed in Scene View.
+                EditorGlobals.EditorCamera.Owner.LocalPosition = new Vector3(4.5f, 3.2f, 5.5f);
+                EditorGlobals.EditorCameraYaw = MathHelper.DegreesToRadians(35f);
+                EditorGlobals.EditorCameraPitch = MathHelper.DegreesToRadians(-25f);
+            }
+
+            Console.WriteLine("[DocsCapture] Selected Cube for Properties panel.");
+        }
+
+        /// <summary>
+        /// Seeds Orb Arena + custom V3D props for Tutorials screenshots.
+        /// </summary>
+        private void SeedTutorialsScene()
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            bool alreadySeeded = EditorGlobals.CurrentGraph.Roots.Any(r =>
+                string.Equals(r.Name, "ArenaFloor", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Name, "Player", StringComparison.OrdinalIgnoreCase));
+            if (alreadySeeded)
+            {
+                var existingPlayer = EditorGlobals.CurrentGraph.Roots.FirstOrDefault(r =>
+                    string.Equals(r.Name, "Player", StringComparison.OrdinalIgnoreCase));
+                if (existingPlayer != null)
+                {
+                    EditorGlobals.PropertyTargetPinned = false;
+                    EditorGlobals.SetSelection(existingPlayer, existingPlayer, false);
+                }
+                return;
+            }
+
+            Console.WriteLine("[DocsCapture] Seeding Tutorials Orb Arena scene...");
+
+            var floor = PrefabGen.CreatePlane(10.0f);
+            floor.Name = "ArenaFloor";
+            floor.LocalPosition = Vector3.Zero;
+            floor.LocalScale = new Vector3(5f, 1f, 5f);
+            EditorGlobals.CurrentGraph.AddRoot(floor);
+
+            var player = PrefabGen.CreateCube(0.9f);
+            player.Name = "Player";
+            player.LocalPosition = new Vector3(0f, 0.45f, 2.5f);
+            player.AddTag("player");
+            EditorGlobals.CurrentGraph.AddRoot(player);
+
+            TryAddTutorialV3d("assets/tutorials/models/crystal.v3d", "CrystalA", new Vector3(-2.2f, 0f, -1.0f), "orb");
+            TryAddTutorialV3d("assets/tutorials/models/crystal.v3d", "CrystalB", new Vector3(2.4f, 0f, -0.5f), "orb");
+            TryAddTutorialV3d("assets/tutorials/models/prism.v3d", "Prism", new Vector3(0.2f, 0f, -2.5f), "orb");
+            TryAddTutorialV3d("assets/tutorials/models/hazard_spike.v3d", "SpikeA", new Vector3(-1.2f, 0f, 1.0f), "hazard");
+            TryAddTutorialV3d("assets/tutorials/models/hazard_spike.v3d", "SpikeB", new Vector3(1.6f, 0f, 0.2f), "hazard");
+
+            var lightNode = new GraphNode { Name = "Arena Light" };
+            lightNode.LocalPosition = new Vector3(2f, 5f, 3f);
+            var lightComp = lightNode.AddComponent<GameLight3D>();
+            lightComp.Type = Light3DType.Point;
+            lightComp.Intensity = 8.0f;
+            lightComp.Range = 35.0f;
+            lightComp.CastShadows = false;
+            EditorGlobals.CurrentGraph.AddRoot(lightNode);
+
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.PropertyTargetPinned = false;
+            EditorGlobals.SetSelection(player, player, false);
+
+            if (EditorGlobals.EditorCamera?.Owner != null)
+            {
+                EditorGlobals.EditorCamera.Owner.LocalPosition = new Vector3(6.5f, 4.5f, 7.5f);
+                EditorGlobals.EditorCameraYaw = MathHelper.DegreesToRadians(40f);
+                EditorGlobals.EditorCameraPitch = MathHelper.DegreesToRadians(-28f);
+            }
+
+            Console.WriteLine("[DocsCapture] Tutorials arena seeded; Player selected.");
+        }
+
+        private void TryAddTutorialV3d(string relativePath, string name, Vector3 position, string tag)
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            try
+            {
+                var loaded = ResourceManager.LoadV3d(relativePath);
+                GraphNode? root = loaded?.PrimaryNode ?? loaded?.Roots.FirstOrDefault();
+                if (root == null)
+                {
+                    Console.WriteLine($"[DocsCapture] V3D missing or empty: {relativePath}");
+                    return;
+                }
+
+                // Primary may already be in Roots; clone identity onto graph once.
+                root.Name = name;
+                root.LocalPosition = position;
+                root.AddTag(tag);
+                if (!EditorGlobals.CurrentGraph.Roots.Contains(root))
+                    EditorGlobals.CurrentGraph.AddRoot(root);
+                foreach (var extra in loaded!.Roots)
+                {
+                    if (!ReferenceEquals(extra, root) && !EditorGlobals.CurrentGraph.Roots.Contains(extra))
+                        EditorGlobals.CurrentGraph.AddRoot(extra);
+                }
+                Console.WriteLine($"[DocsCapture] Added V3D '{name}' from {relativePath}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[DocsCapture] V3D load failed ({relativePath}): {ex.Message}");
+            }
+        }
+
+        private ITerrainFlatDialog? _docsTerrainFlat;
+        private ITerrainHeightMapDialog? _docsTerrainHeightMap;
+        private ITerrainNoiseDialog? _docsTerrainNoise;
+
+        private void DocsRemoveDialog<T>(ref T? window) where T : IWindow
+        {
+            if (window == null) return;
+            window.IsVisible = false;
+            window.IsEnabled = false;
+            UI.RemoveControl(window);
+            window = null;
+        }
+
+        private static void DocsHideDialog(IWindow? window)
+        {
+            if (window == null) return;
+            window.IsVisible = false;
+            window.IsEnabled = false;
+        }
+
+        private IWindow? DocsEnsureRenderSettings()
+        {
+            if (_renderSettingsDialog == null)
+            {
+                _renderSettingsDialog = new IRenderSettingsDialog();
+                _renderSettingsDialog.Position = new Vector2(Window.ClientSize.X / 2f - 235f, Window.ClientSize.Y / 2f - 250f);
+                UI.AddControl(_renderSettingsDialog);
+            }
+            _renderSettingsDialog.IsVisible = true;
+            _renderSettingsDialog.IsEnabled = true;
+            return _renderSettingsDialog;
+        }
+
+        private IWindow? DocsEnsureLightmapper()
+        {
+            if (_lightmapperDialog == null)
+            {
+                _lightmapperDialog = new ILightmapperDialog();
+                _lightmapperDialog.Position = new Vector2(Window.ClientSize.X / 2f - 150f, Window.ClientSize.Y / 2f - 100f);
+                UI.AddControl(_lightmapperDialog);
+            }
+            _lightmapperDialog.IsVisible = true;
+            _lightmapperDialog.IsEnabled = true;
+            return _lightmapperDialog;
+        }
+
+        private IWindow? DocsEnsureCsgTools()
+        {
+            if (_csgToolsDialog == null)
+            {
+                _csgToolsDialog = new ICSGToolsDialog();
+                _csgToolsDialog.Position = new Vector2(Window.ClientSize.X / 2f - 235f, Window.ClientSize.Y / 2f - 145f);
+                UI.AddControl(_csgToolsDialog);
+            }
+            _csgToolsDialog.IsVisible = true;
+            _csgToolsDialog.IsEnabled = true;
+            return _csgToolsDialog;
+        }
+
+        private IWindow? DocsEnsureBlendSpace()
+        {
+            if (_blendSpaceEditor == null)
+            {
+                _blendSpaceEditor = new IBlendSpaceEditor();
+                _blendSpaceEditor.Position = new Vector2(Window.ClientSize.X / 2f - 480f, Window.ClientSize.Y / 2f - 320f);
+                _blendSpaceEditor.ShowCloseButton = true;
+                UI.AddControl(_blendSpaceEditor);
+            }
+            _blendSpaceEditor.IsVisible = true;
+            _blendSpaceEditor.IsEnabled = true;
+            return _blendSpaceEditor;
+        }
+
+        private IWindow? DocsEnsureNavigation()
+        {
+            if (_navigationDialog == null)
+            {
+                _navigationDialog = new INavigationDialog();
+                _navigationDialog.Position = new Vector2(Window.ClientSize.X / 2f - 245f, Window.ClientSize.Y / 2f - 210f);
+                UI.AddControl(_navigationDialog);
+            }
+            _navigationDialog.IsVisible = true;
+            _navigationDialog.IsEnabled = true;
+            return _navigationDialog;
+        }
+
+        private IWindow? DocsEnsureTerrainTools()
+        {
+            EnsureTerrainToolsWindow();
+            if (_terrainToolsWindow == null) return null;
+            _terrainToolsWindow.IsVisible = true;
+            _terrainToolsWindow.IsEnabled = true;
+            SetEditorMode(EditorMode.Terrain);
+            return _terrainToolsWindow;
+        }
+
+        private IWindow? DocsEnsureTerrainFlat()
+        {
+            if (_docsTerrainFlat == null)
+            {
+                _docsTerrainFlat = new ITerrainFlatDialog();
+                _docsTerrainFlat.Position = new Vector2(
+                    Window.ClientSize.X / 2f - _docsTerrainFlat.Size.X / 2f,
+                    Window.ClientSize.Y / 2f - _docsTerrainFlat.Size.Y / 2f);
+                UI.AddControl(_docsTerrainFlat);
+            }
+            _docsTerrainFlat.IsVisible = true;
+            _docsTerrainFlat.IsEnabled = true;
+            return _docsTerrainFlat;
+        }
+
+        private IWindow? DocsEnsureTerrainHeightMap()
+        {
+            if (_docsTerrainHeightMap == null)
+            {
+                _docsTerrainHeightMap = new ITerrainHeightMapDialog();
+                _docsTerrainHeightMap.Position = new Vector2(
+                    Window.ClientSize.X / 2f - _docsTerrainHeightMap.Size.X / 2f,
+                    Window.ClientSize.Y / 2f - _docsTerrainHeightMap.Size.Y / 2f);
+                UI.AddControl(_docsTerrainHeightMap);
+            }
+            _docsTerrainHeightMap.IsVisible = true;
+            _docsTerrainHeightMap.IsEnabled = true;
+            return _docsTerrainHeightMap;
+        }
+
+        private IWindow? DocsEnsureTerrainNoise()
+        {
+            if (_docsTerrainNoise == null)
+            {
+                _docsTerrainNoise = new ITerrainNoiseDialog();
+                _docsTerrainNoise.Position = new Vector2(
+                    Window.ClientSize.X / 2f - _docsTerrainNoise.Size.X / 2f,
+                    Window.ClientSize.Y / 2f - _docsTerrainNoise.Size.Y / 2f);
+                UI.AddControl(_docsTerrainNoise);
+            }
+            _docsTerrainNoise.IsVisible = true;
+            _docsTerrainNoise.IsEnabled = true;
+            return _docsTerrainNoise;
+        }
+
+        private IWindow? DocsEnsureInternetRadio()
+        {
+            if (_radioWindow == null)
+                _radioWindow = new IInternetRadioWindow();
+            ShowWindow(_radioWindow);
+            return _radioWindow;
+        }
+
+        private IWindow? DocsEnsureNesPlayer()
+        {
+            if (_nesPlayerWindow == null)
+                _nesPlayerWindow = new INesPlayerWindow();
+            ShowWindow(_nesPlayerWindow);
+            return _nesPlayerWindow;
+        }
+
+        private void ShowWindow(Virtual3D.UI.IWindow? window)
+        {
+            if (window == null) return;
+
+            window.IsVisible = true;
+            
+            if (window.Parent == null && !UI.Roots.Contains(window) && !UI.EditorRoots.Contains(window))
+            {
+                Virtual3D.UI.GameUI.EnsureFullyUndocked(window);
+                window.IsVisible = true;
+                window.Size = window.DefaultSize;
+                if (Window != null)
+                {
+                    window.Position = new Vector2(
+                        (Window.ClientSize.X - window.Size.X) / 2f,
+                        (Window.ClientSize.Y - window.Size.Y) / 2f
+                    );
+                }
+                UI.AddControl(window);
+            }
+            else
+            {
+                var parent = window.Parent;
+                if (parent is Virtual3D.UI.EditorTabGroup tabGroup)
+                {
+                    int index = tabGroup.Windows.IndexOf(window);
+                    if (index >= 0)
+                    {
+                        tabGroup.ActiveTabIndex = index;
+                    }
+                }
+                else if (parent is Virtual3D.UI.IWindow hostWindow)
+                {
+                    int index = hostWindow.DockedEntries.IndexOf(window);
+                    if (index >= 0)
+                    {
+                        hostWindow.ActiveDockIndex = index;
+                    }
+                }
+            }
+        }
+
+        private void LoadEditorPlugins()
+        {
+            if (_mainMenu == null)
+                return;
+
+            _editorPluginManager ??= new EditorPluginManager();
+            _editorPluginManager.DiscoverPlugins();
+            _editorPluginManager.RegisterMenuItems(_mainMenu, ShowWindow);
+        }
+
+        private void SetupChrome()
+        {
+            // --- Main Menu ---
+            var fileMenu = new IVerticalMenu();
+            fileMenu.AddItem(new IMenuItem { Text = "New 3D Scene", Icon = ProceduralIcons.New, OnClick = () => NewScene() });
+            fileMenu.AddItem(new IMenuItem { Text = "Open 3D Scene", Icon = ProceduralIcons.Load, OnClick = () => LoadScene() });
+            fileMenu.AddItem(new IMenuItem { Text = "Save 3D Scene", Icon = ProceduralIcons.Save, OnClick = () => SaveScene() });
+            fileMenu.AddItem(new IMenuItem { IsSeparator = true });
+            fileMenu.AddItem(new IMenuItem { Text = "Exit Editor", Icon = ProceduralIcons.Exit, OnClick = () => ExitEditor() });
+            var fileTab = new IMenuItem("File", null) { SubMenu = fileMenu };
+
+            // --- Windows Menu ---
+            var windowsMenu = new IVerticalMenu();
+            windowsMenu.AddItem(new IMenuItem { Text = "Scene View",        Icon = ProceduralIcons.SceneView,  Tooltip = "Show Scene View",        OnClick = () => ShowWindow(_sceneViewWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = "Scene Graph",       Icon = ProceduralIcons.SceneGraph, Tooltip = "Show Scene Graph",       OnClick = () => ShowWindow(_sceneGraphWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = "Properties Editor", Icon = ProceduralIcons.Properties, Tooltip = "Show Properties Editor", OnClick = () => ShowWindow(_propertiesWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = "Content Browser",   Icon = ProceduralIcons.Window,     Tooltip = "Show Content Browser",   OnClick = () => ShowWindow(_contentBrowser) });
+            windowsMenu.AddItem(new IMenuItem { Text = "Console Output",    Icon = ProceduralIcons.Window,     Tooltip = "Show Console Output",    OnClick = () => ShowWindow(_consoleWindow) });
+            var windowsTab = new IMenuItem("Windows", null) { SubMenu = windowsMenu };
+
+            var viewMenu = new IVerticalMenu();
+            viewMenu.AddItem(new IMenuItem
+            {
+                Text = "Show Grid",
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ShowViewportGrid,
+                OnToggle = val =>
+                {
+                    EditorGlobals.ShowViewportGrid = val;
+                    EditorGlobals.SaveEditorConfig();
+                }
+            });
+            var viewTab = new IMenuItem("View", null) { SubMenu = viewMenu };
+
+            // --- Tools Menu ---
+            var toolsMenu = new IVerticalMenu();
+            toolsMenu.AddItem(new IMenuItem { Text = "Render Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenRenderSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = "Scene Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = "GUI Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
+            toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
+            toolsMenu.AddItem(new IMenuItem { Text = "Lightmapper", Icon = ProceduralIcons.Lightmapper, OnClick = () => OpenLightmapper() });
+            toolsMenu.AddItem(new IMenuItem { Text = "CSG Tools", Icon = ProceduralIcons.Node, OnClick = () => OpenCsgTools() });
+            toolsMenu.AddItem(new IMenuItem { Text = "Blend Space Editor", Icon = ProceduralIcons.Cinematic, OnClick = () => OpenBlendSpaceEditor() });
+            toolsMenu.AddItem(new IMenuItem { Text = "Navigation", Icon = ProceduralIcons.Physics, OnClick = () => OpenNavigation() });
+            toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
+            toolsMenu.AddItem(new IMenuItem { Text = "Terrain Tools", Icon = ProceduralIcons.Node, OnClick = () => OpenTerrainTools() });
+            var toolsTab = new IMenuItem("Tools", null) { SubMenu = toolsMenu };
+
+            // --- Editors Menu ---
+            var editorsMenu = new IVerticalMenu();
+            editorsMenu.AddItem(new IMenuItem { Text = "Conversation Editor", Icon = ProceduralIcons.Conversation, Tooltip = "Open the Conversation Editor tool", OnClick = () => OpenConversationEditor() });
+            editorsMenu.AddItem(new IMenuItem { Text = "Event Editor", Icon = ProceduralIcons.Event, Tooltip = "Open the Event Editor tool", OnClick = () => OpenEventEditor() });
+            editorsMenu.AddItem(new IMenuItem { Text = "Cinematic Editor", Icon = ProceduralIcons.Cinematic, Tooltip = "Open the Cinematic Editor tool", OnClick = () => OpenCinematicEditor() });
+            var editorsTab = new IMenuItem("Editors", null) { SubMenu = editorsMenu };
+
+            // --- Create Menu ---
+            var createMenu = new IVerticalMenu();
+            createMenu.AddItem(new IMenuItem { Text = "Camera", OnClick = () => CreateCameraNode() });
+            createMenu.AddItem(new IMenuItem { Text = "FPS Controller", OnClick = () => CreateFPSControllerNode() });
+            createMenu.AddItem(new IMenuItem { Text = "3D Sound", OnClick = () => CreateSoundNode() });
+            
+            // Add Light Submenu (Point, Directional, Spot)
+            var lightMenu = new IVerticalMenu();
+            lightMenu.AddItem(new IMenuItem { Text = "Point Light", OnClick = () => CreateLightNode(Light3DType.Point) });
+            lightMenu.AddItem(new IMenuItem { Text = "Directional Light", OnClick = () => CreateLightNode(Light3DType.Directional) });
+            lightMenu.AddItem(new IMenuItem { Text = "Spot Light", OnClick = () => CreateLightNode(Light3DType.Spot) });
+            createMenu.AddItem(new IMenuItem("Add Light", null) { SubMenu = lightMenu });
+
+            // Add Primitive Submenu (Cube, Sphere, Plane, Torus, Capsule, Pyramid)
+            var primitiveMenu = new IVerticalMenu();
+            primitiveMenu.AddItem(new IMenuItem { Text = "Cube", OnClick = () => CreatePrimitiveNode("Cube") });
+            primitiveMenu.AddItem(new IMenuItem { Text = "Sphere", OnClick = () => CreatePrimitiveNode("Sphere") });
+            primitiveMenu.AddItem(new IMenuItem { Text = "Plane", OnClick = () => CreatePrimitiveNode("Plane") });
+            primitiveMenu.AddItem(new IMenuItem { Text = "Torus", OnClick = () => CreatePrimitiveNode("Torus") });
+            primitiveMenu.AddItem(new IMenuItem { Text = "Capsule", OnClick = () => CreatePrimitiveNode("Capsule") });
+            primitiveMenu.AddItem(new IMenuItem { Text = "Pyramid", OnClick = () => CreatePrimitiveNode("Pyramid") });
+            createMenu.AddItem(new IMenuItem("Add Primitive", null) { SubMenu = primitiveMenu });
+
+            // Add Terrain Submenu (Flat, Height Map, Noise)
+            var terrainMenu = new IVerticalMenu();
+            terrainMenu.AddItem(new IMenuItem { Text = "Flat Terrain",  OnClick = () => OpenFlatTerrainDialog() });
+            terrainMenu.AddItem(new IMenuItem { Text = "Height Map",    OnClick = () => OpenHeightMapTerrainDialog() });
+            terrainMenu.AddItem(new IMenuItem { Text = "Noise",         OnClick = () => OpenNoiseTerrainDialog() });
+            createMenu.AddItem(new IMenuItem("Add Terrain", null) { SubMenu = terrainMenu });
+
+            var createTab = new IMenuItem("Create", null) { SubMenu = createMenu };
+
+            var transformMenu = new IVerticalMenu();
+            transformMenu.AddItem(new IMenuItem { Text = "Reset Transform", OnClick = () => EditorNodeCommands.ResetSelectedNodeRotation() });
+
+            var nodeMenu = new IVerticalMenu();
+            nodeMenu.AddItem(new IMenuItem("Transform", null) { SubMenu = transformMenu });
+            nodeMenu.AddItem(new IMenuItem { IsSeparator = true });
+            nodeMenu.AddItem(new IMenuItem
+            {
+                Text = "Align Node To Camera",
+                OnClick = () => EditorNodeCommands.AlignSelectedNodeToEditorCamera(GlobalWindows.SceneView)
+            });
+            nodeMenu.AddItem(new IMenuItem
+            {
+                Text = "Align Camera To Node",
+                OnClick = () => EditorNodeCommands.AlignEditorCameraToSelectedNode(GlobalWindows.SceneView)
+            });
+            nodeMenu.AddItem(new IMenuItem { IsSeparator = true });
+            nodeMenu.AddItem(new IMenuItem
+            {
+                Text = "Delete Node",
+                OnClick = () => EditorNodeCommands.DeleteSelectedNode()
+            });
+            var nodeTab = new IMenuItem("Node", null) { SubMenu = nodeMenu };
+
+            var funMenu = new IVerticalMenu();
+            funMenu.AddItem(new IMenuItem { Text = "Internet Radio", Icon = ProceduralIcons.Window, OnClick = () => OpenInternetRadio() });
+            funMenu.AddItem(new IMenuItem { Text = "Nes Player",     Icon = ProceduralIcons.Window, OnClick = () => OpenNesPlayer() });
+            var funTab = new IMenuItem("Fun", null) { SubMenu = funMenu };
+
+            _mainMenu = new IMainMenu();
+            _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
+            _mainMenu.Position = new Vector2(0, 0);
+            _mainMenu.AddItem(fileTab);
+            _mainMenu.AddItem(createTab);
+            _mainMenu.AddItem(nodeTab);
+            _mainMenu.AddItem(viewTab);
+            _mainMenu.AddItem(windowsTab);
+            _mainMenu.AddItem(toolsTab);
+            _mainMenu.AddItem(editorsTab);
+            _mainMenu.AddItem(funTab);
+            UI.MainMenu = _mainMenu;
+
+
+            // --- ToolBar (ControlGroups: Transform | Mode | Snap | Camera | Playback) ---
+            _toolBar = new IToolBar();
+            _toolBar.Size = new Vector2(Window.ClientSize.X, 36);
+            _toolBar.Position = new Vector2(0, 24);
+
+            var transformGroup = new ControlGroup("Transform");
+            _transformGroup = transformGroup;
+            _btnOmni = new IButton
+            {
+                Icon = ProceduralIcons.Omni32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Omni Gizmo (Move, Rotate, Scale)",
+                OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Omni
+            };
+            transformGroup.AddControl(_btnOmni);
+
+            _btnTranslate = new IButton
+            {
+                Icon = ProceduralIcons.Translate32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Translate Gizmo",
+                OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Translate
+            };
+            transformGroup.AddControl(_btnTranslate);
+
+            _btnRotate = new IButton
+            {
+                Icon = ProceduralIcons.Rotate32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Rotate Gizmo",
+                OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Rotate
+            };
+            transformGroup.AddControl(_btnRotate);
+
+            _btnScale = new IButton
+            {
+                Icon = ProceduralIcons.Scale32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Scale Gizmo",
+                OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Scale
+            };
+            transformGroup.AddControl(_btnScale);
+            _toolBar.AddTool(transformGroup);
+
+            _toolBar.AddSeparator(10);
+
+            var modeGroup = new ControlGroup("Mode");
+            _modeGroup = modeGroup;
+            _editorModeSelector = new EnumSelector(typeof(EditorMode))
+            {
+                Size = new Vector2(130, 20),
+                SelectedValue = EditorGlobals.CurrentEditorMode,
+                Tooltip = "Editor Mode (Scene / Terrain)",
+                OnValueChanged = (val) =>
+                {
+                    if (val is EditorMode mode)
+                        SetEditorMode(mode);
+                }
+            };
+            modeGroup.AddControl(_editorModeSelector);
+
+            _spaceSelector = new EnumSelector(typeof(GizmoSpace))
+            {
+                Size = new Vector2(140, 20),
+                SelectedValue = EditorGlobals.SpaceMode,
+                Tooltip = "Gizmo Space (Local / World)",
+                OnValueChanged = (val) =>
+                {
+                    if (val is GizmoSpace space)
+                    {
+                        EditorGlobals.SpaceMode = space;
+                        EditorGlobals.GizmoSpace = space;
+                    }
+                }
+            };
+            modeGroup.AddControl(_spaceSelector);
+
+            var selectModeSelector = new EnumSelector(typeof(SelectMode))
+            {
+                Size = new Vector2(140, 20),
+                SelectedValue = EditorGlobals.CurrentSelectMode,
+                Tooltip = "Selection Mode",
+                OnValueChanged = (val) =>
+                {
+                    if (val is SelectMode mode)
+                    {
+                        EditorGlobals.CurrentSelectMode = mode;
+                        EditorGlobals.PropertyTargetPinned = false;
+                        if (EditorGlobals.SelectedNode != null)
+                            EditorGlobals.PropertyTarget = EditorGlobals.SelectedNode;
+                    }
+                }
+            };
+            modeGroup.AddControl(selectModeSelector);
+            _toolBar.AddTool(modeGroup);
+
+            _toolBar.AddSeparator(10);
+
+            var snapGroup = new ControlGroup("Snap");
+            _snapGroup = snapGroup;
+            _btnTranslateStep = new IButton
+            {
+                Icon = ProceduralIcons.TranslateStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Translate step snap",
+                OnClick = () =>
+                {
+                    GizmoGlobals.TranslateStepMode = !GizmoGlobals.TranslateStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowGizmoStepPopup(_btnTranslateStep!, isRotation: false)
+            };
+            snapGroup.AddControl(_btnTranslateStep);
+
+            _btnRotateStep = new IButton
+            {
+                Icon = ProceduralIcons.RotateStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Rotate step snap",
+                OnClick = () =>
+                {
+                    GizmoGlobals.RotateStepMode = !GizmoGlobals.RotateStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowGizmoStepPopup(_btnRotateStep!, isRotation: true)
+            };
+            snapGroup.AddControl(_btnRotateStep);
+            _toolBar.AddTool(snapGroup);
+
+            _toolBar.AddSeparator(10);
+
+            var cameraGroup = new ControlGroup("Camera");
+            _cameraGroup = cameraGroup;
+            _cameraSelector = new ISelector
+            {
+                Label = "Game Cam",
+                Size = new Vector2(200, 20),
+                Items = new List<string> { "None" },
+                SelectedIndex = 0,
+                Tooltip = "Active Game Camera"
+            };
+            _cameraSelector.OnSelectedIndexChanged = (idx) =>
+            {
+                UpdateActiveGameCameraFromSelection(idx);
+            };
+            cameraGroup.AddControl(_cameraSelector);
+            _toolBar.AddTool(cameraGroup);
+
+            var playbackGroup = new ControlGroup("Playback")
+            {
+                HorizontalAnchor = UIAnchorX.Center
+            };
+            _playbackGroup = playbackGroup;
+            _btnPlay = new IButton
+            {
+                Icon = ProceduralIcons.Play32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Play Scene",
+                OnClick = StartPlay
+            };
+            playbackGroup.AddControl(_btnPlay);
+
+            _btnPause = new IButton
+            {
+                Icon = ProceduralIcons.Pause32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Pause / Resume (F1)",
+                OnClick = TogglePausePlay
+            };
+            playbackGroup.AddControl(_btnPause);
+
+            _btnStop = new IButton
+            {
+                Icon = ProceduralIcons.Stop32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Stop Scene",
+                OnClick = StopPlay
+            };
+            playbackGroup.AddControl(_btnStop);
+
+            _playDisplaySelector = new EnumSelector(typeof(PlayDisplayMode))
+            {
+                Size = new Vector2(90, 20),
+                ShowTypePrefix = false,
+                SelectedValue = PlayDisplayMode.Editor,
+                Tooltip = "Play display (Full / Editor)"
+            };
+            playbackGroup.AddControl(_playDisplaySelector);
+            _toolBar.AddTool(playbackGroup);
+
+            UI.ToolBar = _toolBar;
+
+            ProjectInfo.CurrentRunMode = RunMode.Stopped;
+        }
+
+        private void NewScene()
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            var graph = EditorGlobals.CurrentGraph;
+
+            EditorGlobals.CurrentGizmo?.CancelDrag();
+            graph.GizmoRoots.Clear();
+            EditorGlobals.ActiveTerrain = null;
+
+            NavigationEditor.Clear(graph);
+            graph.Influences.Clear();
+            graph.SetDebugNavPath(null);
+
+            graph.Roots.Clear();
+
+            // Re-add camera from active scene view window if it exists
+            if (_sceneViewWindow?.EditorCameraNode != null)
+            {
+                graph.AddRoot(_sceneViewWindow.EditorCameraNode);
+            }
+
+            EditorGlobals.ClearSelection();
+            EditorGlobals.CurrentScenePath = null;
+            HistoryManager.Clear();
+
+            graph.IsDirty = true;
+            graph.StructureDirty = true;
+
+            GameRenderer.InvalidateAllCaches();
+            _sceneViewWindow?.GameRenderer?.Bake(graph);
+        }
+
+        private void SaveScene()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            string? initialDir = GameManager.ProjectPath;
+            string? initialName = "Untitled.scene";
+            if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
+            {
+                initialDir = Path.GetDirectoryName(EditorGlobals.CurrentScenePath);
+                initialName = Path.GetFileName(EditorGlobals.CurrentScenePath);
+            }
+
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = "S3DEditor.SaveScene",
+                Title = "Save 3D Scene",
+                Description = "Choose a folder and file name for the scene.",
+                Mode = FileBrowserMode.Save,
+                InitialDirectory = initialDir,
+                InitialFileName = initialName,
+                Filter = "*.scene",
+                FilterDisplayName = "3D Scene Files",
+                SelectButtonText = "Save"
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path) || EditorGlobals.CurrentGraph == null)
+                    return;
+
+                Virtual3D.Core.SceneSerializer.SaveScene(
+                    EditorGlobals.CurrentGraph,
+                    path,
+                    EditorGlobals.ActiveGameCamera,
+                    _sceneViewWindow?.EditorCameraNode,
+                    EditorGlobals.EditorCameraYaw,
+                    EditorGlobals.EditorCameraPitch,
+                    NavigationEditor.Settings);
+                EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            });
+        }
+
+        private void LoadScene()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            string? initialDir = GameManager.ProjectPath;
+            string? initialName = null;
+            if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
+            {
+                initialDir = Path.GetDirectoryName(EditorGlobals.CurrentScenePath);
+                initialName = Path.GetFileName(EditorGlobals.CurrentScenePath);
+            }
+
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = "S3DEditor.OpenScene",
+                Title = "Open 3D Scene",
+                Description = "Browse to a .scene file, then click Open.",
+                Mode = FileBrowserMode.Open,
+                InitialDirectory = initialDir,
+                InitialFileName = initialName,
+                Filter = "*.scene",
+                FilterDisplayName = "3D Scene Files",
+                SelectButtonText = "Open"
+            }, path =>
+            {
+                if (!string.IsNullOrWhiteSpace(path))
+                    LoadSceneFromPath(path);
+            });
+        }
+
+        private void LoadSceneFromPath(string path)
+        {
+            if (EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path)) return;
+
+            EditorGlobals.ActiveTerrain = null;
+
+            // Force fresh model prototypes after renderer-side asset cooking changes
+            // so scene reloads don't keep using stale in-memory meshes.
+            Virtual3D.Core.ResourceManager.ClearModelCache();
+            Virtual3D.IO.V3dSceneLoader.ClearFileAssetsCache();
+            EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+
+            var result = Virtual3D.Core.ResourceManager.LoadScene(
+                EditorGlobals.CurrentGraph, path, _sceneViewWindow?.GameRenderer);
+            if (result != null)
+            {
+                if (_sceneViewWindow?.EditorCameraNode != null)
+                {
+                    if (result.EditorCameraPosition.HasValue)
+                    {
+                        _sceneViewWindow.EditorCameraNode.LocalPosition = result.EditorCameraPosition.Value;
+                    }
+                    EditorGlobals.EditorCameraYaw = result.EditorCameraYaw;
+                    EditorGlobals.EditorCameraPitch = result.EditorCameraPitch;
+                    _sceneViewWindow.EditorCameraNode.LocalRotation =
+                        Matrix4.CreateRotationX(result.EditorCameraPitch) *
+                        Matrix4.CreateRotationY(result.EditorCameraYaw);
+                }
+
+                EditorGlobals.ActiveGameCamera = null;
+                if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
+                {
+                    EditorGlobals.ActiveGameCamera = FindCameraByNameInGraph(EditorGlobals.CurrentGraph, result.ActiveGameCameraNodeName);
+                }
+
+                Console.WriteLine($"[S3DEditor] Opened scene: {path}");
+                _sceneViewWindow?.NotifySceneEnvironmentChanged();
+            }
+        }
+
+        private CameraComponent? FindCameraByNameInGraph(GameGraph graph, string name)
+        {
+            foreach (var root in graph.Roots)
+            {
+                var cam = FindCameraInNodeByName(root, name);
+                if (cam != null) return cam;
+            }
+            return null;
+        }
+
+        private CameraComponent? FindCameraInNodeByName(GraphNode node, string name)
+        {
+            if (node.Name == name)
+            {
+                var cam = node.GetComponent<CameraComponent>();
+                if (cam != null) return cam;
+            }
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                var cam = FindCameraInNodeByName(child, name);
+                if (cam != null) return cam;
+            }
+            return null;
+        }
+
+        private void ExitEditor()
+        {
+            if (ProjectInfo.IsPlaySession)
+                StopPlay();
+
+            Window.PopState();
+            Window.PushState(new SEditorMain());
+        }
+
+        private PlayDisplayMode GetPlayDisplayMode()
+        {
+            if (_playDisplaySelector?.SelectedValue is PlayDisplayMode mode)
+                return mode;
+            return PlayDisplayMode.Editor;
+        }
+
+        private void StartPlay()
+        {
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return;
+
+            if (ProjectInfo.CurrentRunMode == RunMode.Paused)
+            {
+                ResumePlay();
+                return;
+            }
+
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            CapturePlayRestorePoint();
+
+            // Don't let cine-editor Preview Camera leave the audio listener stuck on the editor cam.
+            EditorGlobals.CinematicPreviewCameraActive = false;
+            GameManager.AudioListenerCameraOverride = null;
+
+            ProjectInfo.CurrentRunMode = RunMode.Playing;
+            // Bind GPU particles before OnInit/Begin so scripted PlayOnce has a system.
+            _sceneViewWindow?.BindParticleFxForPlay();
+
+            // Expand / mount HUD BEFORE Graph.Play so StartEvent → StartConversation can AddUI.
+            if (GetPlayDisplayMode() == PlayDisplayMode.Full)
+                EnterFullPlayChrome();
+
+            _sceneViewWindow?.OnEditorPlayStarted();
+            EditorGlobals.CurrentGraph.Play();
+            UpdateToolbarHighlights();
+        }
+
+        /// <summary>Freeze the running game without restoring the editor snapshot.</summary>
+        private void PausePlay()
+        {
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                return;
+
+            ProjectInfo.CurrentRunMode = RunMode.Paused;
+            EditorGlobals.CurrentGraph?.Pause();
+            if (GameManager.ActiveCinematic?.State == CinePlaybackState.Playing)
+                GameManager.ActiveCinematic.Pause();
+            SpatialAudio.PauseAllPlaying();
+            GameManager.StateHost?.ThemeMusic.Pause();
+            UpdateToolbarHighlights();
+        }
+
+        private void ResumePlay()
+        {
+            if (ProjectInfo.CurrentRunMode != RunMode.Paused)
+                return;
+
+            ProjectInfo.CurrentRunMode = RunMode.Playing;
+            EditorGlobals.CurrentGraph?.Resume();
+            if (GameManager.ActiveCinematic?.State == CinePlaybackState.Paused)
+                GameManager.ActiveCinematic.Play();
+            SpatialAudio.ResumeAllPausedByGame();
+            GameManager.StateHost?.ThemeMusic.Resume();
+            UpdateToolbarHighlights();
+        }
+
+        private void TogglePausePlay()
+        {
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                PausePlay();
+            else if (ProjectInfo.CurrentRunMode == RunMode.Paused)
+                ResumePlay();
+        }
+
+        private void StopPlay()
+        {
+            if (_fullPlayActive)
+                ExitFullPlayChrome();
+
+            if (ProjectInfo.CurrentRunMode == RunMode.Stopped)
+                return;
+
+            ProjectInfo.CurrentRunMode = RunMode.Stopped;
+
+            // Tear down physics, audio, events, conversations on the live play instances first.
+            EditorGlobals.CinematicPreviewCameraActive = false;
+            GameManager.AudioListenerCameraOverride = null;
+            EditorGlobals.CurrentGraph?.Stop();
+
+            // Rebuild the graph from the pre-play snapshot so transforms, interactions,
+            // components, lights, sounds, spawns, etc. match the editor state before Play.
+            ApplyPlayRestorePoint();
+
+            _sceneViewWindow?.OnEditorPlayStopped();
+            GlobalWindows.Properties?.ForceRefresh();
+            UpdateToolbarHighlights();
+        }
+
+        /// <summary>
+        /// Snapshot the entire scene (nodes, components, interactions, render settings, …)
+        /// before Play mutates anything. Recalled by <see cref="ApplyPlayRestorePoint"/>.
+        /// </summary>
+        private void CapturePlayRestorePoint()
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null)
+            {
+                ClearPlayRestorePoint();
+                return;
+            }
+
+            _playRestoreWasDirty = graph.IsDirty;
+            _playSelectedNodeName = EditorGlobals.SelectedObject is GraphNode gn ? gn.Name : null;
+            _playNavPreview = NavigationEditor.PreviewNav;
+            _playNavSnapshot = graph.NavMesh != null && graph.NavMesh.Vertices.Count > 0
+                ? NavigationSerializer.FromGraph(graph, NavigationEditor.Settings)
+                : null;
+
+            try
+            {
+                _playRestoreJson = SceneSerializer.SaveSceneToString(
+                    graph,
+                    EditorGlobals.ActiveGameCamera,
+                    _sceneViewWindow?.EditorCameraNode,
+                    EditorGlobals.EditorCameraYaw,
+                    EditorGlobals.EditorCameraPitch,
+                    GetCurrentNavigationPath());
+                Console.WriteLine($"[S3DEditor] Play restore point captured ({_playRestoreJson.Length} chars).");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Failed to capture play restore point: {ex.Message}");
+                ClearPlayRestorePoint();
+            }
+        }
+
+        /// <summary>
+        /// Reload the graph from the StartPlay snapshot and restore editor camera / selection / nav.
+        /// </summary>
+        private void ApplyPlayRestorePoint()
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || string.IsNullOrEmpty(_playRestoreJson))
+            {
+                ClearPlayRestorePoint();
+                return;
+            }
+
+            string? selectedName = _playSelectedNodeName;
+            var navSnapshot = _playNavSnapshot;
+            bool previewNav = _playNavPreview;
+            bool wasDirty = _playRestoreWasDirty;
+            string json = _playRestoreJson;
+
+            try
+            {
+                EditorGlobals.ActiveTerrain = null;
+                EditorGlobals.PropertyTargetPinned = false;
+                EditorGlobals.PropertyTarget = null;
+
+                var result = SceneSerializer.LoadSceneFromJson(
+                    graph,
+                    json,
+                    _sceneViewWindow?.GameRenderer,
+                    EditorGlobals.CurrentScenePath ?? "");
+
+                if (result != null)
+                {
+                    if (_sceneViewWindow?.EditorCameraNode != null)
+                    {
+                        if (result.EditorCameraPosition.HasValue)
+                            _sceneViewWindow.EditorCameraNode.LocalPosition = result.EditorCameraPosition.Value;
+
+                        EditorGlobals.EditorCameraYaw = result.EditorCameraYaw;
+                        EditorGlobals.EditorCameraPitch = result.EditorCameraPitch;
+                        _sceneViewWindow.EditorCameraNode.LocalRotation =
+                            Matrix4.CreateRotationX(result.EditorCameraPitch) *
+                            Matrix4.CreateRotationY(result.EditorCameraYaw);
+                    }
+
+                    EditorGlobals.ActiveGameCamera = null;
+                    if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
+                    {
+                        EditorGlobals.ActiveGameCamera = FindCameraByNameInGraph(
+                            graph, result.ActiveGameCameraNodeName);
+                    }
+                }
+
+                RestoreNavigationAfterSceneReload(navSnapshot, previewNav);
+                RestoreSelectionByName(selectedName);
+
+                // Scene matches pre-play authored state — don't leave a false dirty from Stop/reload.
+                graph.IsDirty = wasDirty;
+
+                Console.WriteLine("[S3DEditor] Play restore point applied.");
+                _sceneViewWindow?.NotifySceneEnvironmentChanged();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Failed to apply play restore point: {ex.Message}");
+            }
+            finally
+            {
+                ClearPlayRestorePoint();
+            }
+        }
+
+        private void ClearPlayRestorePoint()
+        {
+            _playRestoreJson = null;
+            _playNavSnapshot = null;
+            _playSelectedNodeName = null;
+            _playNavPreview = false;
+            _playRestoreWasDirty = false;
+        }
+
+        private void RestoreSelectionByName(string? selectedName)
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            if (string.IsNullOrEmpty(selectedName))
+            {
+                EditorGlobals.SelectedNode = null;
+                EditorGlobals.SelectedObject = null;
+                return;
+            }
+
+            GraphNode? newSelected = null;
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+            {
+                newSelected = FindNodeOrChildByName(root, selectedName);
+                if (newSelected != null) break;
+            }
+
+            if (newSelected != null)
+            {
+                EditorGlobals.SelectedNode = newSelected;
+                EditorGlobals.SelectedObject = newSelected;
+            }
+            else
+            {
+                EditorGlobals.SelectedNode = null;
+                EditorGlobals.SelectedObject = null;
+            }
+        }
+
+        private void EnterFullPlayChrome()
+        {
+            if (_fullPlayActive || _sceneViewWindow == null)
+                return;
+
+            _fullPlayActive = true;
+            _fullPlayHostGroup = _sceneViewWindow.Parent as EditorTabGroup ?? _sceneViewTabGroup;
+
+            if (_mainMenu != null) _mainMenu.IsVisible = false;
+            if (_toolBar != null) _toolBar.IsVisible = false;
+            if (_dockManager != null) _dockManager.IsVisible = false;
+
+            if (_fullPlayHostGroup != null && _fullPlayHostGroup.Windows.Contains(_sceneViewWindow))
+                _fullPlayHostGroup.RemoveWindow(_sceneViewWindow);
+            else
+                GameUI.RemoveFromParent(_sceneViewWindow);
+
+            _sceneViewWindow.ShowTitleBar = false;
+            _sceneViewWindow.IsTabbed = true; // suppress floating window chrome while fullscreen
+            _sceneViewWindow.IsDraggable = false;
+            _sceneViewWindow.IsResizable = false;
+            _sceneViewWindow.IsInternal = true;
+            _sceneViewWindow.ShowShadow = false;
+            _sceneViewWindow.Position = Vector2.Zero;
+            _sceneViewWindow.Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y);
+            UI.AddEditorControl(_sceneViewWindow);
+        }
+
+        private void ExitFullPlayChrome()
+        {
+            if (!_fullPlayActive || _sceneViewWindow == null)
+                return;
+
+            _fullPlayActive = false;
+
+            // Detach without disposing (RemoveEditorControl would Dispose).
+            UI.EditorRoots.Remove(_sceneViewWindow);
+            UI.NotifyControlReparented(_sceneViewWindow);
+
+            var host = _fullPlayHostGroup ?? _sceneViewTabGroup;
+            _fullPlayHostGroup = null;
+
+            if (host != null)
+            {
+                host.AddWindow(_sceneViewWindow);
+            }
+            else
+            {
+                _sceneViewWindow.ShowTitleBar = false;
+                _sceneViewWindow.IsTabbed = true;
+                _sceneViewWindow.IsInternal = true;
+            }
+
+            _sceneViewWindow.ShowShadow = true;
+
+            if (_mainMenu != null) _mainMenu.IsVisible = true;
+            if (_toolBar != null) _toolBar.IsVisible = true;
+            if (_dockManager != null)
+            {
+                _dockManager.IsVisible = true;
+                _dockManager.Position = new Vector2(0, 60);
+                _dockManager.Size = new Vector2(Window.ClientSize.X, Math.Max(0, Window.ClientSize.Y - 60));
+                _dockManager.RecalculateLayout();
+            }
+        }
+
+        public override void UpdateState(FrameEventArgs args)
+        {
+            base.UpdateState(args);
+
+            float dt = (float)args.Time;
+
+            // Update ScriptManager to process file system watcher compile events
+            Virtual3D.Scripting.ScriptManager.Instance.Update();
+
+            _totalTime += dt;
+
+            if (ProjectInfo.IsPlaySession
+                && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Escape))
+            {
+                StopPlay();
+            }
+
+            if (ProjectInfo.IsPlaySession
+                && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.F1))
+            {
+                TogglePausePlay();
+            }
+
+            _sceneViewWindow?.UpdatePlayInputContext();
+
+            // Paused: still render, but GameGraph.Update early-outs so simulation freezes.
+            Profiler.ProfileCall("Editor:Graph.Update");
+            EditorGlobals.CurrentGraph?.BeginSimulationFrame();
+            EditorGlobals.CurrentGraph?.Update(GameManager.ScaledDeltaTime(dt));
+            Profiler.EndCall("Editor:Graph.Update");
+
+            Profiler.ProfileCall("Editor:UpdateAnimationMatrices");
+            EditorGlobals.CurrentGraph?.UpdateAnimationMatrices();
+            Profiler.EndCall("Editor:UpdateAnimationMatrices");
+            // ECS bake happens once in GameRenderer.Render — SyncFromGraph here was a duplicate BakeToECS.
+
+            UpdateToolbarHighlights();
+
+            if (DocsCaptureSession.IsActive)
+            {
+                DocsCaptureSession.Tick(() => Window?.Close());
+            }
+        }
+
+        private void UpdateToolbarHighlights()
+        {
+            if (_btnOmni != null) _btnOmni.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Omni);
+            if (_btnTranslate != null) _btnTranslate.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Translate);
+            if (_btnRotate != null) _btnRotate.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Rotate);
+            if (_btnScale != null) _btnScale.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Scale);
+            if (_spaceSelector != null) _spaceSelector.SelectedValue = EditorGlobals.SpaceMode;
+            if (_editorModeSelector != null) _editorModeSelector.SelectedValue = EditorGlobals.CurrentEditorMode;
+            if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
+            if (_btnRotateStep != null) _btnRotateStep.IsSelected = GizmoGlobals.RotateStepMode;
+            if (_btnTranslateStep != null)
+                _btnTranslateStep.Tooltip = $"Translate step snap ({GizmoGlobals.TranslateStepDegrees:g})";
+            if (_btnRotateStep != null)
+                _btnRotateStep.Tooltip = $"Rotate step snap ({GizmoGlobals.RotateStepDegrees:g}°)";
+            if (_btnPlay != null) _btnPlay.IsSelected = (ProjectInfo.CurrentRunMode == RunMode.Playing);
+            if (_btnPause != null) _btnPause.IsSelected = (ProjectInfo.CurrentRunMode == RunMode.Paused);
+            if (_btnStop != null) _btnStop.IsSelected = (ProjectInfo.CurrentRunMode == RunMode.Stopped);
+
+            string themeName = GameUI.CurrentTheme?.Name ?? "Default";
+            if (_toolbarThemeName != themeName)
+            {
+                _toolbarThemeName = themeName;
+                ProceduralIcons.InvalidateTransportIcons();
+                if (_btnPlay != null) _btnPlay.Icon = ProceduralIcons.Play32;
+                if (_btnPause != null) _btnPause.Icon = ProceduralIcons.Pause32;
+                if (_btnStop != null) _btnStop.Icon = ProceduralIcons.Stop32;
+            }
+
+            UpdateCameraSelector();
+        }
+
+        private void ShowGizmoStepPopup(UIControl anchor, bool isRotation)
+        {
+            _activeStepPopup?.Close();
+            _activeStepPopup = null;
+
+            float current = isRotation ? GizmoGlobals.RotateStepDegrees : GizmoGlobals.TranslateStepDegrees;
+            var popup = new IGizmoStepPopup(
+                isRotation ? "Rotation snap (°)" : "Translation snap",
+                current,
+                isRotation);
+
+            popup.OnClosed = () =>
+            {
+                if (_activeStepPopup == popup)
+                    _activeStepPopup = null;
+            };
+            popup.OnApply = step =>
+            {
+                if (isRotation)
+                    GizmoGlobals.RotateStepDegrees = step;
+                else
+                    GizmoGlobals.TranslateStepDegrees = step;
+                UpdateToolbarHighlights();
+            };
+
+            Vector2 anchorPos = anchor.GetAbsolutePosition();
+            popup.Position = anchorPos + new Vector2(-80f, anchor.Size.Y + 4f);
+
+            float maxX = UI.Size.X - popup.Size.X - 8f;
+            float maxY = UI.Size.Y - popup.Size.Y - 8f;
+            popup.Position = new Vector2(
+                Math.Clamp(popup.Position.X, 8f, Math.Max(8f, maxX)),
+                Math.Clamp(popup.Position.Y, 8f, Math.Max(8f, maxY)));
+
+            _activeStepPopup = popup;
+            UI.AddOverlay(popup);
+        }
+
+        private void CreateCameraNode()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+            
+            // Count cameras to give a unique name
+            var currentCameras = new List<CameraComponent>();
+            FindCamerasInGraph(EditorGlobals.CurrentGraph, currentCameras);
+            int index = currentCameras.Count + 1;
+
+            var camNode = new GraphNode { Name = $"Camera {index}" };
+            
+            if (EditorGlobals.EditorCamera?.Owner != null)
+            {
+                camNode.LocalPosition = EditorGlobals.EditorCamera.Owner.WorldPosition + EditorGlobals.EditorCamera.Owner.Forward * 5.0f;
+                camNode.LocalRotation = EditorGlobals.EditorCamera.Owner.LocalRotation;
+            }
+            else
+            {
+                camNode.LocalPosition = new Vector3(0, 2, 5);
+            }
+
+            var camComp = camNode.AddComponent<CameraComponent>();
+            EditorGlobals.CurrentGraph.AddRoot(camNode);
+
+            // Invalidate cache to force renderer update
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.SelectedNode = camNode;
+            EditorGlobals.SelectedObject = camNode;
+        }
+
+        private void CreateSoundNode()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            var soundNode = new SoundNode
+            {
+                Name = "Sound",
+                LocalPosition = GetSpawnPosition(false)
+            };
+
+            EditorGlobals.CurrentGraph.AddRoot(soundNode);
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.SelectedNode = soundNode;
+            EditorGlobals.SelectedObject = soundNode;
+        }
+
+        private void CreateFPSControllerNode()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            int index = 1;
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+            {
+                if (root is FPSController)
+                    index++;
+            }
+
+            var fps = PrefabGen.CreateFPSController();
+            fps.Name = index == 1 ? "FPS Controller" : $"FPS Controller {index}";
+
+            Vector3 spawn = GetSpawnPosition(true);
+            spawn.Y = fps.CapsuleHalfHeight;
+            fps.LocalPosition = spawn;
+
+            EditorGlobals.CurrentGraph.AddRoot(fps);
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.SelectedNode = fps;
+            EditorGlobals.SelectedObject = fps;
+
+            var cam = fps.GetCamera();
+            if (cam != null)
+            {
+                EditorGlobals.ActiveGameCamera = cam;
+                UpdateCameraSelector();
+            }
+        }
+
+        private Vector3 GetSpawnPosition(bool projectToGround)
+        {
+            if (EditorGlobals.EditorCamera?.Owner != null)
+            {
+                Vector3 pos = EditorGlobals.EditorCamera.Owner.WorldPosition + EditorGlobals.EditorCamera.Owner.Forward * 5.0f;
+                if (projectToGround)
+                {
+                    pos.Y = 0f;
+                }
+                return pos;
+            }
+            return projectToGround ? new Vector3(0, 0, 0) : new Vector3(0, 2, 0);
+        }
+
+        private void CreateLightNode(Light3DType type)
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            var lightNode = new GraphNode { Name = $"{type} Light" };
+            lightNode.LocalPosition = GetSpawnPosition(false);
+            if (EditorGlobals.EditorCamera?.Owner != null)
+            {
+                lightNode.LocalRotation = EditorGlobals.EditorCamera.Owner.LocalRotation;
+            }
+
+            var lightComp = lightNode.AddComponent<GameLight3D>();
+            lightComp.Type = type;
+            lightComp.Intensity = 5.0f;
+            lightComp.Range = 20.0f;
+            lightComp.EnableVolumetric = false;
+            // Temporary ODO stabilization: editor-created lights start shadowless so the
+            // main ODO vis/resolve path can be inspected without entering the shadow path.
+            lightComp.CastShadows = false;
+
+            if (type == Light3DType.Spot)
+            {
+                lightComp.Intensity = 8.0f;
+                lightComp.Range = 25.0f;
+                lightComp.InnerAngle = 20.0f;  // Visible cone with smooth falloff
+                lightComp.OuterAngle = 30.0f;
+            }
+            else if (type == Light3DType.Directional)
+            {
+                lightComp.Intensity = 1.5f;
+                lightComp.Range = 1000.0f;
+                // Tilt the directional light downward slightly so it lights the scene on creation
+                lightNode.LocalRotation = OpenTK.Mathematics.Matrix4.CreateRotationX(
+                    OpenTK.Mathematics.MathHelper.DegreesToRadians(-45f));
+            }
+
+            EditorGlobals.CurrentGraph.AddRoot(lightNode);
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.SelectedNode = lightNode;
+            EditorGlobals.SelectedObject = lightNode;
+        }
+
+        private void CreatePrimitiveNode(string type)
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            GraphNode? primNode = null;
+            if (type == "Cube") primNode = PrefabGen.CreateCube(1.0f);
+            else if (type == "Sphere") primNode = PrefabGen.CreateSphere(0.5f);
+            else if (type == "Plane") primNode = PrefabGen.CreatePlane(1.0f);
+            else if (type == "Torus") primNode = PrefabGen.CreateTorus(0.8f, 0.2f);
+            else if (type == "Capsule") primNode = PrefabGen.CreateCapsule(0.3f, 1.0f);
+            else if (type == "Pyramid") primNode = PrefabGen.CreatePyramid(1.0f, 1.0f);
+
+            if (primNode == null) return;
+
+            primNode.LocalPosition = GetSpawnPosition(true);
+
+            EditorGlobals.CurrentGraph.AddRoot(primNode);
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+            EditorGlobals.SelectedNode = primNode;
+            EditorGlobals.SelectedObject = primNode;
+        }
+
+        // -----------------------------------------------------------------------
+        // Terrain creation
+
+        private void OpenFlatTerrainDialog()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+            var dlg = new ITerrainFlatDialog();
+            dlg.Position = new Vector2(Window.ClientSize.X / 2 - dlg.Size.X / 2,
+                                       Window.ClientSize.Y / 2 - dlg.Size.Y / 2);
+            dlg.OnCreate = (resX, resZ, worldW, worldD, heightScale) =>
+                PlaceTerrainNode(new TerrainData(resX, resZ, worldW, worldD) { HeightScale = heightScale });
+            UI.AddControl(dlg);
+        }
+
+        private void OpenHeightMapTerrainDialog()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+            var dlg = new ITerrainHeightMapDialog();
+            dlg.Position = new Vector2(Window.ClientSize.X / 2 - dlg.Size.X / 2,
+                                       Window.ClientSize.Y / 2 - dlg.Size.Y / 2);
+            dlg.OnCreate = (srcData, srcW, srcH, worldW, worldD, heightScale, quality, smooth) =>
+            {
+                int res = TerrainData.TerrainHeightmapSettings.GridResolution(quality);
+                var terrain = new TerrainData(res, res, worldW, worldD) { HeightScale = heightScale };
+                terrain.LoadHeightmapData(srcData, srcW, srcH, quality, smooth);
+                PlaceTerrainNode(terrain);
+            };
+            UI.AddControl(dlg);
+        }
+
+        private void OpenNoiseTerrainDialog()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+            var dlg = new ITerrainNoiseDialog();
+            dlg.Position = new Vector2(Window.ClientSize.X / 2 - dlg.Size.X / 2,
+                                       Window.ClientSize.Y / 2 - dlg.Size.Y / 2);
+            dlg.OnCreate = (resX, resZ, worldW, worldD, heightScale, noiseSettings) =>
+            {
+                var terrain = new TerrainData(resX, resZ, worldW, worldD) { HeightScale = heightScale };
+                terrain.ApplyNoise(noiseSettings);
+                PlaceTerrainNode(terrain);
+            };
+            UI.AddControl(dlg);
+        }
+
+        /// <summary>
+        /// Adds a constructed <see cref="TerrainData"/> node to the scene, selects it,
+        /// and triggers a GPU bake.  Shadows cast and are received automatically because
+        /// the terrain uses <see cref="MaterialTerrain"/> and ERenderable.CastShadows defaults to true.
+        /// </summary>
+        private void PlaceTerrainNode(TerrainData terrain)
+        {
+            terrain.Name = "Terrain";
+            terrain.LocalPosition = Vector3.Zero;
+            EditorGlobals.CurrentGraph!.AddRoot(terrain);
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+            EditorGlobals.SelectedNode   = terrain;
+            EditorGlobals.SelectedObject = terrain;
+        }
+
+        private void UpdateCameraSelector()
+        {
+            if (_cameraSelector == null || EditorGlobals.CurrentGraph == null) return;
+
+            var currentCameras = new List<CameraComponent>();
+            FindCamerasInGraph(EditorGlobals.CurrentGraph, currentCameras);
+
+            bool listChanged = currentCameras.Count != _cachedCameras.Count;
+            if (!listChanged)
+            {
+                for (int i = 0; i < currentCameras.Count; i++)
+                {
+                    if (currentCameras[i] != _cachedCameras[i] || currentCameras[i].Owner?.Name != _cachedCameras[i].Owner?.Name)
+                    {
+                        listChanged = true;
+                        break;
+                    }
+                }
+            }
+
+            if (listChanged)
+            {
+                _cachedCameras = currentCameras;
+                var items = new List<string> { "None" };
+                foreach (var cam in _cachedCameras)
+                {
+                    items.Add(cam.Owner?.Name ?? "Unnamed Camera");
+                }
+                _cameraSelector.Items = items;
+            }
+
+            // Update selected index to reflect EditorGlobals.ActiveGameCamera
+            if (EditorGlobals.ActiveGameCamera == null)
+            {
+                _cameraSelector.SelectedIndex = 0;
+            }
+            else
+            {
+                int index = _cachedCameras.IndexOf(EditorGlobals.ActiveGameCamera);
+                _cameraSelector.SelectedIndex = index >= 0 ? index + 1 : 0;
+            }
+        }
+
+        private void FindCamerasInGraph(GameGraph graph, List<CameraComponent> list)
+        {
+            foreach (var root in graph.Roots)
+            {
+                if (root.Name == "Editor Camera" || root.IsEditorTransient) continue;
+                FindCamerasInNode(root, list);
+            }
+        }
+
+        private void FindCamerasInNode(GraphNode node, List<CameraComponent> list)
+        {
+            var cam = node.GetComponent<CameraComponent>();
+            if (cam != null)
+            {
+                list.Add(cam);
+            }
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                FindCamerasInNode(child, list);
+            }
+        }
+
+        private void UpdateActiveGameCameraFromSelection(int idx)
+        {
+            if (idx <= 0 || idx - 1 >= _cachedCameras.Count)
+            {
+                EditorGlobals.ActiveGameCamera = null;
+            }
+            else
+            {
+                EditorGlobals.ActiveGameCamera = _cachedCameras[idx - 1];
+            }
+        }
+
+        public override void RenderState(FrameEventArgs args)
+        {
+            _uiRenderer?.Clear(new Vector4(0.04f, 0.04f, 0.05f, 1.0f));
+
+
+
+            if (_uiRenderer != null)
+            {
+                _uiRenderer.Begin();
+
+                // Draw header panel area (hidden during Full play)
+                if (!_fullPlayActive)
+                {
+                    _uiRenderer.DrawRect(Vector2.Zero, new Vector2(Window.ClientSize.X, 60), new Vector4(0.08f, 0.08f, 0.1f, 1.0f), null);
+                    _uiRenderer.DrawLine(new Vector2(0, 59), new Vector2(Window.ClientSize.X, 59), new Vector4(0.2f, 0.2f, 0.25f, 0.6f));
+                }
+
+                UI.Render(_uiRenderer);
+                _uiRenderer.End();
+            }
+        }
+
+        public override void ResizeState(ResizeEventArgs e)
+        {
+            base.ResizeState(e);
+            GameManager.ScreenSize = new Vector2(e.Width, e.Height);
+            _uiRenderer?.Resize(e.Width, e.Height);
+
+            if (_fullPlayActive && _sceneViewWindow != null)
+            {
+                _sceneViewWindow.Position = Vector2.Zero;
+                _sceneViewWindow.Size = new Vector2(e.Width, e.Height);
+                return;
+            }
+
+            if (_mainMenu != null)
+            {
+                _mainMenu.Size = new Vector2(e.Width, 24);
+                _mainMenu.Position = new Vector2(0, 0);
+            }
+
+            if (_toolBar != null)
+            {
+                _toolBar.Size = new Vector2(e.Width, 36);
+                _toolBar.Position = new Vector2(0, 24);
+            }
+
+            if (_dockManager != null)
+            {
+                _dockManager.Size = new Vector2(e.Width, e.Height - 60);
+                _dockManager.RecalculateLayout();
+            }
+        }
+
+        private GraphNode? FindNodeOrChildByName(GraphNode parent, string name)
+        {
+            if (parent.Name == name) return parent;
+            foreach (var child in parent.Children.OfType<GraphNode>())
+            {
+                var found = FindNodeOrChildByName(child, name);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private void OnScriptsReloaded()
+        {
+            if (_mainMenu != null && _editorPluginManager != null)
+                _editorPluginManager.Refresh(_mainMenu, ShowWindow);
+
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            bool wasPlaying = ProjectInfo.IsPlaySession
+                || EditorGlobals.CurrentGraph.State == GraphState.Playing
+                || EditorGlobals.CurrentGraph.State == GraphState.Paused;
+
+            Console.WriteLine("[S3DEditor] Scripts recompiled. Reloading scene graph to update type references...");
+
+            string? selectedName = EditorGlobals.SelectedObject is GraphNode gn ? gn.Name : null;
+            var navSnapshot = EditorGlobals.CurrentGraph.NavMesh != null && EditorGlobals.CurrentGraph.NavMesh.Vertices.Count > 0
+                ? NavigationSerializer.FromGraph(EditorGlobals.CurrentGraph, NavigationEditor.Settings)
+                : null;
+            bool previewNav = NavigationEditor.PreviewNav;
+
+            try
+            {
+                if (wasPlaying)
+                    EditorGlobals.CurrentGraph.Stop();
+
+                // Save scene to an in-memory JSON string
+                string json = Virtual3D.Core.SceneSerializer.SaveSceneToString(
+                    EditorGlobals.CurrentGraph,
+                    EditorGlobals.ActiveGameCamera,
+                    _sceneViewWindow?.EditorCameraNode,
+                    EditorGlobals.EditorCameraYaw,
+                    EditorGlobals.EditorCameraPitch,
+                    GetCurrentNavigationPath());
+
+                // Load scene from the JSON string (re-instantiates everything under the new assembly types)
+                var result = Virtual3D.Core.SceneSerializer.LoadSceneFromJson(
+                    EditorGlobals.CurrentGraph,
+                    json,
+                    _sceneViewWindow?.GameRenderer,
+                    EditorGlobals.CurrentScenePath ?? "");
+
+                if (result != null)
+                {
+                    if (_sceneViewWindow?.EditorCameraNode != null)
+                    {
+                        if (result.EditorCameraPosition.HasValue)
+                        {
+                            _sceneViewWindow.EditorCameraNode.LocalPosition = result.EditorCameraPosition.Value;
+                        }
+                        EditorGlobals.EditorCameraYaw = result.EditorCameraYaw;
+                        EditorGlobals.EditorCameraPitch = result.EditorCameraPitch;
+                        _sceneViewWindow.EditorCameraNode.LocalRotation = 
+                            Matrix4.CreateRotationX(result.EditorCameraPitch) * 
+                            Matrix4.CreateRotationY(result.EditorCameraYaw);
+                    }
+
+                    EditorGlobals.ActiveGameCamera = null;
+                    if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
+                    {
+                        EditorGlobals.ActiveGameCamera = FindCameraByNameInGraph(EditorGlobals.CurrentGraph, result.ActiveGameCameraNodeName);
+                    }
+                }
+
+                RestoreNavigationAfterSceneReload(navSnapshot, previewNav);
+
+                // Restore selection if possible
+                RestoreSelectionByName(selectedName);
+
+                if (wasPlaying)
+                {
+                    ProjectInfo.CurrentRunMode = RunMode.Playing;
+                    _sceneViewWindow?.BindParticleFxForPlay();
+                    _sceneViewWindow?.OnEditorPlayStarted();
+                    EditorGlobals.CurrentGraph.Play();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Error during scene reload after compilation: {ex.Message}");
+            }
+        }
+
+        public override void DestroyState()
+        {
+            Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded -= OnScriptsReloaded;
+
+            if (_fullPlayActive || ProjectInfo.IsPlaySession)
+                StopPlay();
+            else if (EditorGlobals.CurrentGraph?.State == GraphState.Playing
+                     || EditorGlobals.CurrentGraph?.State == GraphState.Paused)
+                EditorGlobals.CurrentGraph.Stop();
+
+            Virtual3D.Vulkan.VulkanEngine.Context?.SafeDeviceWaitIdle();
+
+            EditorGlobals.CurrentGraph = null;
+
+            // Tear down scene GPU resources before the UI renderer (shared Vulkan device).
+            GlobalWindows.SceneView?.Dispose();
+            GlobalWindows.SceneView = null;
+            GlobalWindows.SceneGraph = null;
+            GlobalWindows.Properties = null;
+            GlobalWindows.ContentBrowser = null;
+            GlobalWindows.ConsoleWindow = null;
+
+            _uiRenderer?.Dispose();
+            _uiRenderer = null;
+
+
+
+            if (UI.Dock == _dockManager)
+            {
+                UI.Dock = null;
+            }
+
+            if (_dockManager != null)
+            {
+                _dockManager.Dispose();
+                _dockManager = null;
+            }
+
+            if (UI.MainMenu == _mainMenu) UI.MainMenu = null;
+            if (UI.ToolBar == _toolBar) UI.ToolBar = null;
+
+            if (_contentBrowser != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_contentBrowser); _contentBrowser = null; }
+            if (_sceneGraphWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneGraphWindow); _sceneGraphWindow = null; }
+            if (_propertiesWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_propertiesWindow); _propertiesWindow = null; }
+            if (_sceneViewWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneViewWindow); _sceneViewWindow = null; }
+            if (_lightmapperDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_lightmapperDialog); _lightmapperDialog = null; }
+            if (_blendSpaceEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_blendSpaceEditor); _blendSpaceEditor = null; }
+            if (_conversationEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_conversationEditor); _conversationEditor = null; }
+            if (_eventEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_eventEditor); _eventEditor = null; }
+            if (_cinematicEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_cinematicEditor); _cinematicEditor = null; }
+            if (_consoleWindow != null) { _consoleWindow.Unregister(); Virtual3D.UI.GameUI.EnsureFullyUndocked(_consoleWindow); _consoleWindow = null; }
+            _bottomTabGroup = null;
+
+            NavigationEditor.ResetAll();
+            NavigationEditor.OnSceneGraphChanged = null;
+
+            base.DestroyState();
+        }
+
+        private void OpenLightmapper()
+        {
+            if (_lightmapperDialog == null)
+            {
+                _lightmapperDialog = new ILightmapperDialog();
+                _lightmapperDialog.Position = new Vector2(Window.ClientSize.X / 2 - 150, Window.ClientSize.Y / 2 - 100);
+                _lightmapperDialog.OnCreate = (quality, useGI) =>
+                {
+                    Console.WriteLine($"[Lightmapper] Start baking: Quality={quality}, GI={useGI}");
+                };
+                UI.AddControl(_lightmapperDialog);
+            }
+            else
+            {
+                _lightmapperDialog.IsVisible = !_lightmapperDialog.IsVisible;
+                _lightmapperDialog.IsEnabled = _lightmapperDialog.IsVisible;
+            }
+        }
+
+        private void OpenCsgTools()
+        {
+            if (_csgToolsDialog == null)
+            {
+                _csgToolsDialog = new ICSGToolsDialog();
+                _csgToolsDialog.Position = new Vector2(Window.ClientSize.X / 2 - 235, Window.ClientSize.Y / 2 - 145);
+                _csgToolsDialog.OnProcess = (_, _, _) =>
+                {
+                    _sceneViewWindow?.GameRenderer?.InvalidateCache();
+                    _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+                };
+                UI.AddControl(_csgToolsDialog);
+            }
+            else
+            {
+                _csgToolsDialog.IsVisible = !_csgToolsDialog.IsVisible;
+                _csgToolsDialog.IsEnabled = _csgToolsDialog.IsVisible;
+            }
+        }
+
+        private static void RestoreNavigationAfterSceneReload(
+            NavigationSerializer.NavigationData? navSnapshot,
+            bool previewNav)
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || navSnapshot == null || navSnapshot.Vertices.Count == 0)
+                return;
+
+            if (graph.NavMesh != null && graph.NavMesh.Vertices.Count > 0)
+                return;
+
+            NavigationSerializer.ApplyToGraph(graph, navSnapshot);
+            navSnapshot.BakeSettings.ApplyTo(NavigationEditor.Settings);
+            NavigationEditor.SetPreviewNav(graph, previewNav);
+        }
+
+        private static string? GetCurrentNavigationPath()
+        {
+            if (string.IsNullOrEmpty(EditorGlobals.CurrentScenePath))
+                return null;
+
+            return Virtual3D.Core.ResourceManager.GetNavigationRelativePath(EditorGlobals.CurrentScenePath);
+        }
+
+        private void RebuildRendererAfterNavChange()
+        {
+            _sceneViewWindow?.GameRenderer?.InvalidateCache();
+            if (EditorGlobals.CurrentGraph != null)
+                _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+        }
+
+        private void OpenRenderSettings()
+        {
+            if (_renderSettingsDialog == null)
+            {
+                _renderSettingsDialog = new IRenderSettingsDialog();
+                _renderSettingsDialog.Position = new Vector2(Window.ClientSize.X / 2 - 235, Window.ClientSize.Y / 2 - 250);
+                UI.AddControl(_renderSettingsDialog);
+            }
+            else
+            {
+                _renderSettingsDialog.IsVisible = !_renderSettingsDialog.IsVisible;
+                _renderSettingsDialog.IsEnabled = _renderSettingsDialog.IsVisible;
+            }
+        }
+
+        private void OpenGuiSettings()
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            _guiSettingsSheet.Bind(EditorGlobals.CurrentGraph);
+            EditorGlobals.PropertyTargetPinned = true;
+            EditorGlobals.PropertyTarget = _guiSettingsSheet;
+            ShowWindow(_propertiesWindow);
+        }
+
+        private void OpenSceneSettings()
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+
+            EditorGlobals.PropertyTargetPinned = true;
+            EditorGlobals.PropertyTarget = EditorGlobals.CurrentGraph;
+            ShowWindow(_propertiesWindow);
+        }
+
+        private void OpenNavigation()
+        {
+            if (NavigationEditor.PreviewNav)
+                NavigationEditor.RebuildDebugOverlay(EditorGlobals.CurrentGraph);
+
+            if (_navigationDialog == null)
+            {
+                _navigationDialog = new INavigationDialog();
+                _navigationDialog.Position = new Vector2(Window.ClientSize.X / 2 - 245, Window.ClientSize.Y / 2 - 210);
+                UI.AddControl(_navigationDialog);
+            }
+            else
+            {
+                _navigationDialog.IsVisible = !_navigationDialog.IsVisible;
+                _navigationDialog.IsEnabled = _navigationDialog.IsVisible;
+            }
+        }
+
+        private void OpenTerrainTools()
+        {
+            EnsureTerrainToolsWindow();
+            _terrainToolsWindow!.IsVisible = !_terrainToolsWindow.IsVisible;
+            _terrainToolsWindow.IsEnabled  = _terrainToolsWindow.IsVisible;
+
+            // Keep editor mode in sync with window visibility
+            SetEditorMode(_terrainToolsWindow.IsVisible ? EditorMode.Terrain : EditorMode.Scene);
+        }
+
+        private void EnsureTerrainToolsWindow()
+        {
+            _terrainToolsWindow = VirtualEditor.UI.ITerrainTools.GetOrCreate();
+
+            // Only add to the root UI when the window is not already parented/docked
+            // somewhere. Using a flag here would fail: the docking system re-parents the
+            // window without notifying us, so the flag would stay true and the window
+            // would never be re-added. Mirroring the ShowWindow() pattern is correct.
+            if (_terrainToolsWindow.Parent == null
+                && !UI.Roots.Contains(_terrainToolsWindow)
+                && !UI.EditorRoots.Contains(_terrainToolsWindow))
+            {
+                _terrainToolsWindow.Position = new Vector2(Window.ClientSize.X - 330, 80);
+                UI.AddControl(_terrainToolsWindow);
+            }
+        }
+
+        /// <summary>
+        /// Central place to switch EditorMode.  Updates <see cref="EditorGlobals.CurrentEditorMode"/>,
+        /// resolves the active terrain, syncs the toolbar selector and opens the tools window.
+        /// </summary>
+        private void SetEditorMode(EditorMode mode)
+        {
+            EditorGlobals.CurrentEditorMode = mode;
+
+            // Keep the toolbar selector in sync
+            if (_editorModeSelector != null)
+                _editorModeSelector.SelectedValue = mode;
+
+            if (mode == EditorMode.Terrain)
+            {
+                // Resolve first terrain in scene if none set
+                if (EditorGlobals.ActiveTerrain == null && EditorGlobals.CurrentGraph != null)
+                    EditorGlobals.ActiveTerrain = FindFirstTerrain(EditorGlobals.CurrentGraph);
+
+                // Open + refresh the tools window
+                EnsureTerrainToolsWindow();
+                _terrainToolsWindow!.IsVisible = true;
+                _terrainToolsWindow.IsEnabled  = true;
+                _terrainToolsWindow.RefreshLayers();
+            }
+            else
+            {
+                // Scene mode — hide tools window, clear active terrain
+                if (_terrainToolsWindow != null)
+                {
+                    _terrainToolsWindow.IsVisible = false;
+                    _terrainToolsWindow.IsEnabled  = false;
+                }
+                EditorGlobals.ActiveTerrain = null;
+
+                // Remove the old gizmo's scene node BEFORE nulling the reference.
+                // If we null first, UpdateActiveGizmo() can't find the old RootNode to
+                // remove it, so it ends up with two gizmo nodes in GizmoRoots (the
+                // orphaned old one + the newly created one), causing the visible duplicate.
+                if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                EditorGlobals.CurrentGizmo = null;
+            }
+        }
+
+        private static Virtual3D.World.TerrainData? FindFirstTerrain(Virtual3D.World.GameGraph graph)
+        {
+            foreach (var root in graph.Roots)
+            {
+                var t = FindTerrainInNode(root);
+                if (t != null) return t;
+            }
+            return null;
+        }
+
+        private static Virtual3D.World.TerrainData? FindTerrainInNode(Virtual3D.World.GraphNode node)
+        {
+            var comp = node.GetComponent<Virtual3D.World.StaticMeshComponent>();
+            if (comp?.Material is Virtual3D.Draw.MaterialTerrain mt) return mt.Terrain;
+            foreach (var child in node.Children)
+            {
+                if (child is Virtual3D.World.GraphNode gn)
+                {
+                    var t = FindTerrainInNode(gn);
+                    if (t != null) return t;
+                }
+            }
+            return null;
+        }
+
+        private void OpenBlendSpaceEditor()
+        {
+            if (_blendSpaceEditor == null)
+            {
+                _blendSpaceEditor = new IBlendSpaceEditor();
+                _blendSpaceEditor.Position = new Vector2(Window.ClientSize.X / 2 - 480, Window.ClientSize.Y / 2 - 320);
+                _blendSpaceEditor.ShowCloseButton = true;
+                _blendSpaceEditor.OnClose = () =>
+                {
+                    if (_blendSpaceEditor == null) return;
+                    _blendSpaceEditor.IsVisible = false;
+                    _blendSpaceEditor.IsEnabled = false;
+                    _blendSpaceEditor.ReleasePreviewGpu();
+                };
+                UI.AddControl(_blendSpaceEditor);
+            }
+            else
+            {
+                bool show = !_blendSpaceEditor.IsVisible;
+                _blendSpaceEditor.IsVisible = show;
+                _blendSpaceEditor.IsEnabled = show;
+                // Keep GPU resources on hide — ReleasePreviewGpu only on OnClose.
+            }
+        }
+
+        private void OpenConversationEditor()
+        {
+            if (_conversationEditor == null)
+            {
+                _conversationEditor = new IConversationEditor();
+                _conversationEditor.Position = new Vector2(Window.ClientSize.X / 2 - 450, Window.ClientSize.Y / 2 - 300);
+                _conversationEditor.ShowCloseButton = true;
+                UI.AddControl(_conversationEditor);
+            }
+            else
+            {
+                _conversationEditor.IsVisible = !_conversationEditor.IsVisible;
+                _conversationEditor.IsEnabled = _conversationEditor.IsVisible;
+            }
+        }
+
+        private void OpenEventEditor()
+        {
+            if (_eventEditor == null)
+            {
+                _eventEditor = new IEventEditor();
+                _eventEditor.Position = new Vector2(Window.ClientSize.X / 2 - 450, Window.ClientSize.Y / 2 - 300);
+                _eventEditor.ShowCloseButton = true;
+                UI.AddControl(_eventEditor);
+            }
+            else
+            {
+                _eventEditor.IsVisible = !_eventEditor.IsVisible;
+                _eventEditor.IsEnabled = _eventEditor.IsVisible;
+            }
+        }
+
+        private void OpenCinematicEditor()
+        {
+            try
+            {
+                if (_cinematicEditor == null)
+                {
+                    _cinematicEditor = new ICinematicEditor();
+                    _cinematicEditor.ShowCloseButton = true;
+                }
+
+                // Layout restore rebuilds the dock tree, so the Init-time _bottomTabGroup
+                // reference can be orphaned — always resolve the live bottom pane.
+                EditorTabGroup? bottom = ResolveBottomTabGroup();
+                if (bottom != null)
+                {
+                    if (!bottom.Windows.Contains(_cinematicEditor))
+                        bottom.AddWindow(_cinematicEditor);
+                    else
+                        bottom.ActiveTabIndex = bottom.Windows.IndexOf(_cinematicEditor);
+
+                    _cinematicEditor.IsVisible = true;
+                    _cinematicEditor.IsEnabled = true;
+                    _dockManager?.FlagLayoutDirty();
+                    return;
+                }
+
+                ShowWindow(_cinematicEditor);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] OpenCinematicEditor failed: {ex}");
+                EditorConsole.WriteLine($"Cinematic Editor failed to open: {ex.Message}", 1f, 0.35f, 0.35f);
+            }
+        }
+
+        /// <summary>
+        /// Finds the dock tab group that currently hosts Content Browser / Console
+        /// (the bottom pane), refreshing <see cref="_bottomTabGroup"/> after layout loads.
+        /// </summary>
+        private EditorTabGroup? ResolveBottomTabGroup()
+        {
+            if (_dockManager?.RootNode == null)
+                return _bottomTabGroup;
+
+            if (_contentBrowser != null)
+            {
+                var g = FindTabGroupContaining(_dockManager.RootNode, _contentBrowser);
+                if (g != null)
+                {
+                    _bottomTabGroup = g;
+                    return g;
+                }
+            }
+
+            if (_consoleWindow != null)
+            {
+                var g = FindTabGroupContaining(_dockManager.RootNode, _consoleWindow);
+                if (g != null)
+                {
+                    _bottomTabGroup = g;
+                    return g;
+                }
+            }
+
+            if (_dockManager.RootNode is ISplitter root
+                && root.Orientation == SplitterOrientation.Vertical
+                && root.Control2 is EditorTabGroup bottom)
+            {
+                _bottomTabGroup = bottom;
+                return bottom;
+            }
+
+            return _bottomTabGroup;
+        }
+
+        private static EditorTabGroup? FindTabGroupContaining(UIControl? node, IWindow window)
+        {
+            if (node is EditorTabGroup group && group.Windows.Contains(window))
+                return group;
+
+            if (node is ISplitter splitter)
+                return FindTabGroupContaining(splitter.Control1, window)
+                    ?? FindTabGroupContaining(splitter.Control2, window);
+
+            return null;
+        }
+
+        private void OpenInternetRadio()
+        {
+            if (_radioWindow == null)
+            {
+                _radioWindow = new IInternetRadioWindow();
+            }
+            ShowWindow(_radioWindow);
+        }
+
+        private void OpenNesPlayer()
+        {
+            if (_nesPlayerWindow == null)
+            {
+                _nesPlayerWindow = new INesPlayerWindow();
+            }
+            ShowWindow(_nesPlayerWindow);
+        }
+    }
+}

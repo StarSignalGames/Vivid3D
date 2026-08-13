@@ -1,0 +1,1569 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Virtual3D.Core;
+using Virtual3D.UI;
+using OpenTK.Mathematics;
+
+namespace Virtual3D.World
+{
+    public class EventRunner : GameObject
+    {
+        private readonly List<GameAction> _actions = new();
+        private Queue<GameAction> _queue = new Queue<GameAction>();
+        private float _waitTimer = 0;
+        private GameAction? _currentAction;
+        private GameMap? _map;
+        private GameGraph? _graph;
+        private GameCine? _activeCine;
+        private EventRunner? _subRunner;
+        private CustomEvent? _activeCustomEvent;
+        private CustomEventContext? _customEventContext;
+        private bool _isBlocking = false;
+        private string? _eventPath;
+        private int _waitInteractionGeneration;
+        private bool _running = true;
+        /// <summary>UI that received the current Fade In/Out (may differ from CurrentUI).</summary>
+        private GameUI? _fadeHost;
+        private bool _waitingOnDisplayText;
+
+        /// <summary>True while this runner is still registered with <see cref="GlobalEventHost"/>.</summary>
+        public bool IsRunning => _running;
+
+        private List<GameObject>? HostTimeObjects =>
+            _map != null ? _map.GameTimeObjects : _graph?.GameTimeObjects;
+
+        public EventRunner(GameMap map, GameEvent ev, string? eventPath = null)
+        {
+            _map = map;
+            _eventPath = eventPath;
+            Init(ev);
+        }
+
+        public EventRunner(GameGraph graph, GameEvent ev, string? eventPath = null)
+        {
+            _graph = graph;
+            _eventPath = eventPath;
+            Init(ev);
+        }
+
+        /// <summary>
+        /// Loads and starts an event on the global host (persists beyond the cinematic / action that fired it).
+        /// </summary>
+        public static EventRunner? Start(string? eventPath, GameGraph? graph = null, GameMap? map = null)
+        {
+            if (string.IsNullOrWhiteSpace(eventPath))
+                return null;
+
+            graph ??= CurrentScene.Graph;
+            map ??= GameManager.CurrentMap;
+
+            try
+            {
+                EventPrecache.Precache(eventPath);
+                var ev = EventPrecache.GetOrLoadEvent(eventPath);
+                if (ev == null)
+                {
+                    Console.WriteLine($"[EventRunner] Failed to load event '{eventPath}'.");
+                    return null;
+                }
+
+                if (graph != null)
+                {
+                    var runner = new EventRunner(graph, ev, eventPath);
+                    Console.WriteLine($"[EventRunner] Started global '{eventPath}'.");
+                    return runner;
+                }
+
+                if (map != null)
+                {
+                    var runner = new EventRunner(map, ev, eventPath);
+                    Console.WriteLine($"[EventRunner] Started global '{eventPath}'.");
+                    return runner;
+                }
+
+                Console.WriteLine($"[EventRunner] Cannot start '{eventPath}' — no GameGraph or GameMap host.");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[EventRunner] Failed to start event '{eventPath}': {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Stops all active runners whose path matches <paramref name="eventPath"/>.</summary>
+        public static int StopByPath(string? eventPath)
+        {
+            if (string.IsNullOrWhiteSpace(eventPath))
+                return 0;
+
+            string key = ResourceManager.NormalizePath(eventPath);
+            var matches = GlobalEventHost.ActiveRunners
+                .Where(r => !string.IsNullOrEmpty(r._eventPath)
+                            && string.Equals(ResourceManager.NormalizePath(r._eventPath!), key, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var r in matches)
+                r.EndNow();
+            return matches.Count;
+        }
+
+        private void Init(GameEvent ev)
+        {
+            Name = $"EventRunner_{ev.EventID}";
+            IsEditorTransient = true; // Don't save this to the map/scene file
+
+            _actions.Clear();
+            _actions.AddRange(ev.Actions);
+            RebuildQueueFrom(0);
+            _running = true;
+            GlobalEventHost.Register(this);
+        }
+
+        /// <summary>Rebuilds the pending action queue starting at <paramref name="startIndex"/> (inclusive).</summary>
+        private void RebuildQueueFrom(int startIndex)
+        {
+            _queue.Clear();
+            for (int i = startIndex; i < _actions.Count; i++)
+                _queue.Enqueue(_actions[i]);
+        }
+
+        public override void Update(float dt)
+        {
+            base.Update(dt);
+
+            if (_waitTimer > 0)
+                _waitTimer -= dt;
+
+            // Update active cinematic if we have one
+            if (_activeCine != null)
+            {
+                if (_activeCine.PlaybackContext is CinePlaybackContext context)
+                {
+                    GameManager.ActiveCinematicContext = context;
+                    GameManager.ActiveCinematic = _activeCine;
+                }
+
+                if (_activeCine.CanBeSkipped
+                    && _activeCine.State == CinePlaybackState.Playing
+                    && GameCine.WantsSkipInput())
+                {
+                    _activeCine.SkipToEnd();
+                }
+                else
+                {
+                    _activeCine.Update(dt, _activeCine.PlaybackContext);
+                }
+
+                if (_activeCine.State == CinePlaybackState.Stopped)
+                {
+                    _activeCine = null;
+                    GameManager.ActiveCinematicContext = null;
+                    GameManager.ActiveCinematic = null;
+                }
+            }
+
+            if (_activeCustomEvent != null && _customEventContext != null)
+            {
+                _activeCustomEvent.Update(dt, _customEventContext);
+                if (_activeCustomEvent.Complete)
+                {
+                    _activeCustomEvent = null;
+                    _customEventContext = null;
+                }
+            }
+
+            if (_isBlocking)
+            {
+                // Keep fade progressing even if this runner updates before GameUI.Update.
+                if (_currentAction?.Type == GameActionType.FadeIn
+                    || _currentAction?.Type == GameActionType.FadeOut)
+                {
+                    var fadeUi = _fadeHost ?? GameManager.PlayOrCurrentUI;
+                    fadeUi?.TickFade(dt);
+                }
+
+                if (IsCurrentActionComplete())
+                {
+                    _isBlocking = false;
+                    if (_currentAction?.Type == GameActionType.FadeIn
+                        || _currentAction?.Type == GameActionType.FadeOut)
+                        _fadeHost = null;
+                    _waitingOnDisplayText = false;
+                    ProcessNext();
+                }
+                return;
+            }
+
+            if (_currentAction == null && _queue.Count > 0)
+            {
+                ProcessNext();
+            }
+
+            if (_currentAction == null && _queue.Count == 0 && !_isBlocking)
+            {
+                // Queue empty and no blocks — detach from the global host (survives cine teardown).
+                DetachFromHost();
+                Console.WriteLine($"[EventRunner] Finished event: {Name}");
+            }
+        }
+
+        public override void OnStop()
+        {
+            base.OnStop();
+            if (_activeCine != null)
+            {
+                _activeCine.Stop();
+                _activeCine = null;
+            }
+
+            if (_currentAction?.Type == GameActionType.StartConversation)
+                ConversationRuntime.Stop(invokeFinished: false);
+        }
+
+        private bool IsCurrentActionComplete()
+        {
+            if (_currentAction == null) return true;
+            if (_currentAction.DoNotWait) return true;
+
+            switch (_currentAction.Type)
+            {
+                case GameActionType.Wait:
+                    return _waitTimer <= 0;
+
+                case GameActionType.FadeIn:
+                case GameActionType.FadeOut:
+                    {
+                        // Prefer the host we started; fall back if it was torn down.
+                        var fadeUi = _fadeHost ?? GameManager.PlayOrCurrentUI;
+                        if (fadeUi == null)
+                            return true;
+                        return !fadeUi.IsFading;
+                    }
+
+                case GameActionType.DisplayText:
+                    // Wait only for fade-in to finish (text stays until ClearDisplayText).
+                    if (_waitingOnDisplayText)
+                        return !GameDisplayText.IsFadingIn;
+                    return true;
+
+                case GameActionType.PlayCinematic:
+                    return _activeCine == null || _activeCine.State == CinePlaybackState.Stopped;
+
+                case GameActionType.StartEvent:
+                    return _subRunner == null || !_subRunner.IsRunning;
+
+                case GameActionType.StartConversation:
+                    return !ConversationRuntime.IsActive;
+
+                case GameActionType.CustomEvent:
+                    return _activeCustomEvent == null || _activeCustomEvent.Complete;
+
+                case GameActionType.WaitUntilRegister:
+                    {
+                        if (EvaluateBranchConditionPassed(_currentAction))
+                            return true;
+                        // Duration > 0 is a timeout; 0 means wait forever.
+                        if (_currentAction.Duration > 0f && _waitTimer <= 0f)
+                            return true;
+                        return false;
+                    }
+
+                case GameActionType.WaitUntilInteraction:
+                    {
+                        if (NodeInteractionSystem.InteractionGeneration > _waitInteractionGeneration
+                            && !string.IsNullOrEmpty(_currentAction.ObjectPath)
+                            && string.Equals(NodeInteractionSystem.LastInteractedNodeName, _currentAction.ObjectPath, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        if (_currentAction.Duration > 0f && _waitTimer <= 0f)
+                            return true;
+                        return false;
+                    }
+
+                default:
+                    return true;
+            }
+        }
+
+        private void ProcessNext()
+        {
+            if (_queue.Count == 0)
+            {
+                _currentAction = null;
+                return;
+            }
+
+            _currentAction = _queue.Dequeue();
+            ExecuteAction(_currentAction);
+        }
+
+        /// <summary>Stops this runner immediately — remaining actions are discarded.</summary>
+        private void EndNow()
+        {
+            AbortActions();
+            DetachFromHost();
+            Console.WriteLine($"[EventRunner] Ended event: {Name}");
+        }
+
+        /// <summary>
+        /// Abort without unregistering from <see cref="GlobalEventHost"/> (host already cleared the list).
+        /// </summary>
+        internal void ForceStop()
+        {
+            AbortActions();
+            _running = false;
+            HostTimeObjects?.Remove(this);
+            Console.WriteLine($"[EventRunner] Force-stopped event: {Name}");
+        }
+
+        private void AbortActions()
+        {
+            _queue.Clear();
+            _currentAction = null;
+            _isBlocking = false;
+            _waitTimer = 0;
+            _subRunner = null;
+            _activeCustomEvent = null;
+            _customEventContext = null;
+            _fadeHost = null;
+            _waitingOnDisplayText = false;
+
+            if (_activeCine != null)
+            {
+                _activeCine.Stop();
+                _activeCine = null;
+                GameManager.ActiveCinematicContext = null;
+                GameManager.ActiveCinematic = null;
+            }
+        }
+
+        private void DetachFromHost()
+        {
+            if (!_running)
+                return;
+            _running = false;
+            GlobalEventHost.Unregister(this);
+            HostTimeObjects?.Remove(this);
+        }
+
+        private void ExecuteAction(GameAction action)
+        {
+            if (!action.Enabled)
+            {
+                ProcessNext();
+                return;
+            }
+
+            Console.WriteLine($"[EventRunner] Executing: {action.Type} ({action.Name})");
+
+            switch (action.Type)
+            {
+                case GameActionType.Wait:
+                    _waitTimer = action.Duration;
+                    if (!action.DoNotWait) _isBlocking = true;
+                    else ProcessNext();
+                    break;
+
+                case GameActionType.PlayMusic:
+                    if (!string.IsNullOrEmpty(action.MusicPath))
+                    {
+                        float vol = Math.Clamp(action.Volume, 0f, 1f);
+                        Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Play(action.MusicPath, vol);
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.StopMusic:
+                    Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Stop();
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ActivateObject:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] ActivateObject: ObjectPath is empty.");
+                        }
+                        else if (!TrySetObjectActive(action.ObjectPath, active: true))
+                        {
+                            Console.WriteLine($"[EventRunner] ActivateObject: '{action.ObjectPath}' not found.");
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.DeactivateObject:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] DeactivateObject: ObjectPath is empty.");
+                        }
+                        else if (!TrySetObjectActive(action.ObjectPath, active: false))
+                        {
+                            Console.WriteLine($"[EventRunner] DeactivateObject: '{action.ObjectPath}' not found.");
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.StartEvent:
+                    if (!string.IsNullOrEmpty(action.EventPath))
+                    {
+                        _subRunner = Start(action.EventPath, _graph, _map);
+                        if (_subRunner == null)
+                            Console.WriteLine($"[EventRunner] Failed to start nested event {action.EventPath}");
+                    }
+
+                    if (!action.DoNotWait && _subRunner != null) _isBlocking = true;
+                    else ProcessNext();
+                    break;
+
+                case GameActionType.StopEvent:
+                    if (string.IsNullOrWhiteSpace(action.EventPath))
+                        Console.WriteLine("[EventRunner] StopEvent: EventPath is empty.");
+                    else
+                    {
+                        int n = StopByPath(action.EventPath);
+                        Console.WriteLine($"[EventRunner] StopEvent: stopped {n} runner(s) for '{action.EventPath}'.");
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ShakeCamera:
+                    {
+                        float amplitude = 0.15f;
+                        if (!string.IsNullOrWhiteSpace(action.Value)
+                            && float.TryParse(action.Value, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out float parsedAmp))
+                            amplitude = parsedAmp;
+                        float dur = action.Duration > 0f ? action.Duration : 0.4f;
+                        CurrentScene.Shake(amplitude, dur);
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.CallScript:
+                    Console.WriteLine("[EventRunner] CallScript is retired — use CustomEvent instead.");
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ChangeMap:
+                    Console.WriteLine("[EventRunner] ChangeMap is not implemented yet (no map-load API).");
+                    ProcessNext();
+                    break;
+
+                case GameActionType.OpenScene:
+                    {
+                        string? path = action.ScenePath;
+                        if (string.IsNullOrWhiteSpace(path))
+                        {
+                            Console.WriteLine("[EventRunner] OpenScene: ScenePath is empty.");
+                            ProcessNext();
+                            break;
+                        }
+
+                        path = ResourceManager.NormalizePath(path);
+
+                        // Scene change clears GlobalEventHost — detach before teardown.
+                        EndNow();
+
+                        try
+                        {
+                            if (GameManager.StateHost?.GetCurrentState() is Virtual3D.States.GameState gameState)
+                            {
+                                gameState.SetScene(path);
+                            }
+                            else if (!CurrentScene.Open(path, _graph))
+                            {
+                                Console.WriteLine($"[EventRunner] OpenScene failed for '{path}'.");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[EventRunner] OpenScene error: {ex.Message}");
+                        }
+                    }
+                    break;
+
+                case GameActionType.TeleportPlayer:
+                    if (_map != null)
+                    {
+                        var player = FindObjectByNameRecursive(_map.Objects, "Player");
+                        if (player != null)
+                        {
+                            player.WorldPosition = action.Position;
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.StartConversation:
+                    {
+                        var graph = _graph ?? CurrentScene.Graph;
+                        var hud = SceneHudRuntime.Current;
+                        string? uiPath = graph?.ConversationUI;
+
+                        bool started = false;
+                        if (hud != null && !string.IsNullOrEmpty(uiPath) && !string.IsNullOrEmpty(action.ConversationPath))
+                        {
+                            started = ConversationRuntime.Start(hud, uiPath, action.ConversationPath, graph: graph);
+                            if (!started)
+                                Console.WriteLine($"[EventRunner] StartConversation failed for '{action.ConversationPath}' (UI '{uiPath}').");
+                        }
+                        else
+                        {
+                            if (hud == null)
+                                Console.WriteLine("[EventRunner] StartConversation: no active HUD (set SceneHud and/or ConversationUI).");
+                            else if (string.IsNullOrEmpty(uiPath))
+                                Console.WriteLine("[EventRunner] StartConversation: Scene ConversationUI is not set.");
+                            else
+                                Console.WriteLine("[EventRunner] StartConversation: ConversationPath is empty.");
+                        }
+
+                        if (!action.DoNotWait && started)
+                            _isBlocking = true;
+                        else
+                            ProcessNext();
+                        break;
+                    }
+
+                case GameActionType.FadeOut:
+                    {
+                        float duration = action.Duration > 0 ? action.Duration : 1.0f;
+                        _fadeHost = GameManager.PlayOrCurrentUI;
+                        if (_fadeHost != null)
+                            _fadeHost.FadeOut(duration);
+                        else
+                            Console.WriteLine("[EventRunner] FadeOut: no PlayUI/CurrentUI.");
+
+                        if (!action.DoNotWait)
+                            _isBlocking = true;
+                        else
+                        {
+                            _fadeHost = null;
+                            ProcessNext();
+                        }
+                        break;
+                    }
+
+                case GameActionType.FadeIn:
+                    {
+                        float duration = action.Duration > 0 ? action.Duration : 1.0f;
+                        _fadeHost = GameManager.PlayOrCurrentUI;
+                        if (_fadeHost != null)
+                            _fadeHost.FadeIn(duration);
+                        else
+                            Console.WriteLine("[EventRunner] FadeIn: no PlayUI/CurrentUI.");
+
+                        if (!action.DoNotWait)
+                            _isBlocking = true;
+                        else
+                        {
+                            _fadeHost = null;
+                            ProcessNext();
+                        }
+                        break;
+                    }
+
+                case GameActionType.DisplayText:
+                    {
+                        GameDisplayText.Show(
+                            action.DisplayText,
+                            action.Position,
+                            action.FontSize > 0f ? action.FontSize : GameDisplayText.DefaultFontSize,
+                            action.Color,
+                            action.FadeLeftToRight);
+
+                        if (!action.DoNotWait)
+                        {
+                            _waitingOnDisplayText = true;
+                            _isBlocking = true;
+                        }
+                        else
+                        {
+                            _waitingOnDisplayText = false;
+                            ProcessNext();
+                        }
+                        break;
+                    }
+
+                case GameActionType.ClearDisplayText:
+                    GameDisplayText.Clear();
+                    ProcessNext();
+                    break;
+
+                case GameActionType.PlayCinematic:
+                    if (!string.IsNullOrEmpty(action.CinematicPath))
+                    {
+                        try
+                        {
+                            _activeCine = EventPrecache.GetOrLoadCinematic(action.CinematicPath);
+                            if (_activeCine != null)
+                            {
+                                _activeCine.PlaybackContext = new CinePlaybackContext(_map, GameManager.Camera, _graph ?? CurrentScene.Graph)
+                                {
+                                    GetHostActiveCamera3D = () =>
+                                        CinePlaybackContext.HostGetActiveCamera3D?.Invoke()
+                                        ?? CurrentScene.ActiveCamera,
+                                    SetHostActiveCamera3D = cam =>
+                                    {
+                                        CurrentScene.SetActiveCamera(cam);
+                                        CinePlaybackContext.HostSetActiveCamera3D?.Invoke(cam);
+                                    }
+                                };
+                                _activeCine.Play();
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[EventRunner] Failed to start cinematic {action.CinematicPath}: {ex.Message}");
+                        }
+                    }
+
+                    if (!action.DoNotWait && _activeCine != null) _isBlocking = true;
+                    else ProcessNext();
+                    break;
+
+                case GameActionType.SetVariable:
+                    if (!string.IsNullOrEmpty(action.VariableName))
+                    {
+                        SetGlobalRegisterValue(action.VariableName, action.VariableValue);
+                    }
+                    else
+                    {
+                        Console.WriteLine("[EventRunner] SetVariable: VariableName is empty.");
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.SetRegister:
+                    if (string.IsNullOrWhiteSpace(action.VariableName))
+                    {
+                        Console.WriteLine("[EventRunner] SetRegister: VariableName is empty.");
+                    }
+                    else
+                    {
+                        ApplySetRegister(action);
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ToggleRegister:
+                    if (string.IsNullOrWhiteSpace(action.VariableName))
+                    {
+                        Console.WriteLine("[EventRunner] ToggleRegister: VariableName is empty.");
+                    }
+                    else
+                    {
+                        bool next = !Register.GetOrDefault(action.VariableName, false);
+                        Register.Set(action.VariableName, next);
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.RemoveRegister:
+                    if (string.IsNullOrWhiteSpace(action.VariableName))
+                        Console.WriteLine("[EventRunner] RemoveRegister: VariableName is empty.");
+                    else
+                        Register.Remove(action.VariableName);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.AddRegister:
+                    if (string.IsNullOrWhiteSpace(action.VariableName))
+                    {
+                        Console.WriteLine("[EventRunner] AddRegister: VariableName is empty.");
+                    }
+                    else
+                    {
+                        switch (action.RegisterType)
+                        {
+                            case RegisterValueType.Int:
+                                Register.Add(action.VariableName, action.RegisterIntValue);
+                                break;
+                            case RegisterValueType.Float:
+                                Register.Add(action.VariableName, action.RegisterFloatValue);
+                                break;
+                            default:
+                                Console.WriteLine("[EventRunner] AddRegister: RegisterType must be Int or Float.");
+                                break;
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.SetRegisterOnce:
+                    if (string.IsNullOrWhiteSpace(action.VariableName))
+                        Console.WriteLine("[EventRunner] SetRegisterOnce: VariableName is empty.");
+                    else
+                        ApplySetRegisterOnce(action);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.WaitUntilRegister:
+                    if (action.DoNotWait)
+                    {
+                        ProcessNext();
+                        break;
+                    }
+                    if (EvaluateBranchConditionPassed(action))
+                    {
+                        ProcessNext();
+                        break;
+                    }
+                    _waitTimer = action.Duration > 0f ? action.Duration : 0f;
+                    _isBlocking = true;
+                    break;
+
+                case GameActionType.CompareAndSetRegister:
+                    if (string.IsNullOrWhiteSpace(action.VariableName))
+                        Console.WriteLine("[EventRunner] CompareAndSetRegister: VariableName is empty.");
+                    else
+                        ApplyCompareAndSetRegister(action);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.CopyRegister:
+                    if (string.IsNullOrWhiteSpace(action.VariableName) || string.IsNullOrWhiteSpace(action.RegisterDestName))
+                    {
+                        Console.WriteLine("[EventRunner] CopyRegister: VariableName and RegisterDestName are required.");
+                    }
+                    else if (Register.TryGetDynamic(action.VariableName, out object? copied))
+                    {
+                        Register.SetDynamic(action.RegisterDestName, copied);
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[EventRunner] CopyRegister: source '{action.VariableName}' not found.");
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ClearRegisters:
+                    {
+                        // VariableName = optional prefix. Empty clears the entire register.
+                        int removed = Register.ClearByNamePrefix(action.VariableName);
+                        Console.WriteLine($"[EventRunner] ClearRegisters: removed {removed} entries.");
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.PlaySfx:
+                    if (string.IsNullOrWhiteSpace(action.AudioPath))
+                        Console.WriteLine("[EventRunner] PlaySfx: AudioPath is empty.");
+                    else
+                        CurrentScene.PlaySound(action.AudioPath, Math.Clamp(action.Volume, 0f, 1f));
+                    ProcessNext();
+                    break;
+
+                case GameActionType.PlaySfxAt:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.AudioPath))
+                        {
+                            Console.WriteLine("[EventRunner] PlaySfxAt: AudioPath is empty.");
+                        }
+                        else
+                        {
+                            Vector3 pos = Vector3.Zero;
+                            if (!string.IsNullOrWhiteSpace(action.ObjectPath))
+                            {
+                                var node = FindSceneNode(action.ObjectPath);
+                                if (node != null)
+                                    pos = node.WorldPosition;
+                                else
+                                    Console.WriteLine($"[EventRunner] PlaySfxAt: node '{action.ObjectPath}' not found — playing at origin.");
+                            }
+                            CurrentScene.PlaySoundAt(action.AudioPath, pos, Math.Clamp(action.Volume, 0f, 1f),
+                                action.MaxDistance > 0f ? action.MaxDistance : 50f);
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.BeginParticleFX:
+                case GameActionType.StopParticleFX:
+                    {
+                        var fx = FindSceneNode(action.ObjectPath) as ParticleFXNode;
+                        if (fx == null)
+                            Console.WriteLine($"[EventRunner] {action.Type}: ParticleFXNode '{action.ObjectPath}' not found.");
+                        else if (action.Type == GameActionType.BeginParticleFX)
+                            fx.Begin();
+                        else
+                            fx.Stop();
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.PlaySoundNode:
+                case GameActionType.StopSoundNode:
+                    {
+                        var sound = FindSceneNode(action.ObjectPath) as SoundNode;
+                        if (sound == null)
+                            Console.WriteLine($"[EventRunner] {action.Type}: SoundNode '{action.ObjectPath}' not found.");
+                        else if (action.Type == GameActionType.PlaySoundNode)
+                            sound.Play();
+                        else
+                            sound.StopSound();
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.SpawnPrefab:
+                    SpawnPrefabAction(action);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.DestroyObject:
+                    DestroyObjectAction(action);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.UseInteraction:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] UseInteraction: ObjectPath is empty.");
+                        }
+                        else
+                        {
+                            var node = FindSceneNode(action.ObjectPath);
+                            if (node == null)
+                                Console.WriteLine($"[EventRunner] UseInteraction: GraphNode '{action.ObjectPath}' not found.");
+                            else if (!NodeInteractionSystem.InvokeFirst(node, action.InteractionMode))
+                                Console.WriteLine($"[EventRunner] UseInteraction: '{action.ObjectPath}' has no interactions.");
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.EnableInteraction:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] EnableInteraction: ObjectPath is empty.");
+                        }
+                        else
+                        {
+                            var node = FindSceneNode(action.ObjectPath);
+                            if (node == null)
+                                Console.WriteLine($"[EventRunner] EnableInteraction: GraphNode '{action.ObjectPath}' not found.");
+                            else
+                                node.Interaction = action.InteractionEnabled;
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ToggleInteraction:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] ToggleInteraction: ObjectPath is empty.");
+                        }
+                        else
+                        {
+                            var node = FindSceneNode(action.ObjectPath);
+                            if (node == null)
+                                Console.WriteLine($"[EventRunner] ToggleInteraction: GraphNode '{action.ObjectPath}' not found.");
+                            else
+                                node.Interaction = !node.Interaction;
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.Branch:
+                case GameActionType.GotoLabel:
+                    if (string.IsNullOrWhiteSpace(action.BranchLabel))
+                    {
+                        Console.WriteLine($"[EventRunner] {action.Type}: BranchLabel is empty.");
+                        ProcessNext();
+                    }
+                    else if (!TryJumpToLabel(action.BranchLabel))
+                    {
+                        Console.WriteLine($"[EventRunner] {action.Type}: no BranchLabel named '{action.BranchLabel}' found.");
+                        ProcessNext();
+                    }
+                    break;
+
+                case GameActionType.PrintLog:
+                    Console.WriteLine($"[Event LOG]: {action.VariableValue}");
+                    ProcessNext();
+                    break;
+
+                case GameActionType.SetLight:
+                    SetLightAction(action);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.NavigateTo:
+                    NavigateToAction(action);
+                    ProcessNext();
+                    break;
+
+                case GameActionType.ShowUI:
+                case GameActionType.HideUI:
+                    {
+                        var hud = SceneHudRuntime.Current;
+                        if (hud == null)
+                            Console.WriteLine($"[EventRunner] {action.Type}: no active HUD.");
+                        else if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                            Console.WriteLine($"[EventRunner] {action.Type}: ObjectPath (control name) is empty.");
+                        else
+                        {
+                            var control = hud.FindControl<Virtual3D.UI.UIControl>(action.ObjectPath);
+                            if (control == null)
+                                Console.WriteLine($"[EventRunner] {action.Type}: control '{action.ObjectPath}' not found.");
+                            else
+                                control.IsVisible = action.Type == GameActionType.ShowUI;
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.WaitUntilInteraction:
+                    if (action.DoNotWait)
+                    {
+                        ProcessNext();
+                        break;
+                    }
+                    _waitInteractionGeneration = NodeInteractionSystem.InteractionGeneration;
+                    _waitTimer = action.Duration > 0f ? action.Duration : 0f;
+                    _isBlocking = true;
+                    break;
+
+                case GameActionType.SetNodeActive:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] SetNodeActive: ObjectPath is empty.");
+                        }
+                        else if (!TrySetObjectActive(action.ObjectPath, action.RegisterBoolValue))
+                        {
+                            Console.WriteLine($"[EventRunner] SetNodeActive: '{action.ObjectPath}' not found.");
+                        }
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.PlayAnimation:
+                    {
+                        var node = FindSceneNode(action.ObjectPath);
+                        if (node == null)
+                            Console.WriteLine($"[EventRunner] PlayAnimation: GraphNode '{action.ObjectPath}' not found.");
+                        else if (string.IsNullOrWhiteSpace(action.Value))
+                            Console.WriteLine("[EventRunner] PlayAnimation: Value (animation name) is empty.");
+                        else
+                            node.PlayAnimation(action.Value);
+                    }
+                    ProcessNext();
+                    break;
+
+                case GameActionType.BranchLabel:
+                    // Marker only — continue. BranchIf jumps to this action and then falls through.
+                    ProcessNext();
+                    break;
+
+                case GameActionType.BranchIf:
+                    {
+                        bool passed = EvaluateBranchCondition(action);
+                        if (action.InvertCondition)
+                            passed = !passed;
+
+                        if (!passed)
+                        {
+                            ProcessNext();
+                            break;
+                        }
+
+                        if (string.IsNullOrWhiteSpace(action.BranchLabel))
+                        {
+                            Console.WriteLine("[EventRunner] BranchIf: BranchLabel target is empty.");
+                            ProcessNext();
+                            break;
+                        }
+
+                        if (!TryJumpToLabel(action.BranchLabel))
+                        {
+                            Console.WriteLine($"[EventRunner] BranchIf: no BranchLabel named '{action.BranchLabel}' found.");
+                            ProcessNext();
+                        }
+                        break;
+                    }
+
+                case GameActionType.ClickInteraction:
+                    {
+                        if (string.IsNullOrWhiteSpace(action.ObjectPath))
+                        {
+                            Console.WriteLine("[EventRunner] ClickInteraction: ObjectPath is empty.");
+                        }
+                        else
+                        {
+                            var graph = _graph ?? CurrentScene.Graph;
+                            var node = graph != null ? FindGraphNodeByName(graph, action.ObjectPath) : null;
+                            if (node == null)
+                            {
+                                Console.WriteLine($"[EventRunner] ClickInteraction: GraphNode '{action.ObjectPath}' not found.");
+                            }
+                            else if (!NodeInteractionSystem.InvokeFirstClicked(node))
+                            {
+                                Console.WriteLine($"[EventRunner] ClickInteraction: '{action.ObjectPath}' has no interactions.");
+                            }
+                        }
+                        ProcessNext();
+                        break;
+                    }
+
+                case GameActionType.EndEvent:
+                    EndNow();
+                    break;
+
+                case GameActionType.CustomEvent:
+                    {
+                        _activeCustomEvent = null;
+                        _customEventContext = null;
+
+                        var custom = CustomEvent.CreateInstance(action.CustomEventClass ?? action.ScriptName);
+                        if (custom == null)
+                        {
+                            Console.WriteLine($"[EventRunner] Custom event class '{action.ScriptName}' not found.");
+                            ProcessNext();
+                            break;
+                        }
+
+                        CustomEvent.ApplyProperties(custom, action.CustomProperties);
+                        _customEventContext = new CustomEventContext
+                        {
+                            Map = _map,
+                            Graph = _graph ?? CurrentScene.Graph,
+                            Action = action
+                        };
+
+                        try
+                        {
+                            custom.Execute(_customEventContext);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[EventRunner] Custom event '{action.ScriptName}' failed: {ex.Message}");
+                            ProcessNext();
+                            break;
+                        }
+
+                        if (custom.WaitUntilComplete && !custom.Complete)
+                        {
+                            _activeCustomEvent = custom;
+                            _isBlocking = true;
+                        }
+                        else
+                        {
+                            ProcessNext();
+                        }
+                        break;
+                    }
+
+                default:
+                    Console.WriteLine($"[EventRunner] Action type {action.Type} not specifically implemented in EventRunner.");
+                    ProcessNext();
+                    break;
+            }
+        }
+
+        private GameObject? FindObjectByNameRecursive(IEnumerable<GameObject> objects, string name)
+        {
+            foreach (var obj in objects)
+            {
+                if (obj.Name == name) return obj;
+                var found = FindObjectByNameRecursive(obj.Children, name);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private GraphNode? FindSceneNode(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return null;
+            var graph = _graph ?? CurrentScene.Graph;
+            return graph != null ? FindGraphNodeByName(graph, name) : null;
+        }
+
+        /// <summary>
+        /// Activate/deactivate a 3D <see cref="GraphNode"/> by name, falling back to a 2D map object.
+        /// Toggling IsActive alone is not enough for 3D: BakeToECS only iterates AllRenderables,
+        /// which skips inactive nodes only after a StructureDirty rebuild.
+        /// </summary>
+        private bool TrySetObjectActive(string objectPath, bool active)
+        {
+            var node = FindSceneNode(objectPath);
+            if (node != null)
+            {
+                if (node.IsActive != active)
+                    node.IsActive = active;
+                Console.WriteLine($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GraphNode '{objectPath}' IsActive={active}.");
+                return true;
+            }
+
+            if (_map != null)
+            {
+                var target = FindObjectByNameRecursive(_map.Objects, objectPath);
+                if (target != null)
+                {
+                    target.IsActive = active;
+                    Console.WriteLine($"[EventRunner] {(active ? "Activate" : "Deactivate")}Object: GameObject '{objectPath}' IsActive={active}.");
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void SpawnPrefabAction(GameAction action)
+        {
+            if (string.IsNullOrWhiteSpace(action.PrefabPath))
+            {
+                Console.WriteLine("[EventRunner] SpawnPrefab: PrefabPath is empty.");
+                return;
+            }
+
+            var prefab = PrefabManager.InstantiatePrefab(action.PrefabPath);
+            if (prefab == null)
+            {
+                Console.WriteLine($"[EventRunner] SpawnPrefab: failed to load '{action.PrefabPath}'.");
+                return;
+            }
+
+            prefab.Position = action.Position;
+            if (_map != null)
+            {
+                prefab.Name = GameObject.GetUniqueName(prefab.Name, _map.GetAllObjectNames());
+                _map.Objects.Add(prefab);
+            }
+            else
+            {
+                Console.WriteLine("[EventRunner] SpawnPrefab: map host required (3D graph prefabs not supported here yet).");
+            }
+        }
+
+        private void DestroyObjectAction(GameAction action)
+        {
+            if (string.IsNullOrWhiteSpace(action.ObjectPath))
+            {
+                Console.WriteLine("[EventRunner] DestroyObject: ObjectPath is empty.");
+                return;
+            }
+
+            var graphNode = FindSceneNode(action.ObjectPath);
+            if (graphNode != null)
+            {
+                var graph = _graph ?? CurrentScene.Graph;
+                if (graphNode.Parent is GraphNode parent)
+                    parent.RemoveChild(graphNode);
+                else
+                    graph?.Roots.Remove(graphNode);
+                graphNode.OnDestroy();
+                return;
+            }
+
+            if (_map != null)
+            {
+                var obj = FindObjectByNameRecursive(_map.Objects, action.ObjectPath);
+                if (obj != null)
+                {
+                    if (obj.Parent != null)
+                        obj.Parent.RemoveChild(obj);
+                    else
+                        _map.Objects.Remove(obj);
+                    obj.OnDestroy();
+                    return;
+                }
+            }
+
+            Console.WriteLine($"[EventRunner] DestroyObject: '{action.ObjectPath}' not found.");
+        }
+
+        private void SetLightAction(GameAction action)
+        {
+            if (string.IsNullOrWhiteSpace(action.ObjectPath))
+            {
+                Console.WriteLine("[EventRunner] SetLight: ObjectPath is empty.");
+                return;
+            }
+
+            var node = FindSceneNode(action.ObjectPath);
+            if (node != null)
+            {
+                var light3d = node.GetComponent<GameLight3D>();
+                if (light3d != null)
+                {
+                    light3d.Intensity = action.RegisterFloatValue;
+                    light3d.Color = action.Color.Xyz;
+                    light3d.IsEnabled = action.RegisterBoolValue;
+                    return;
+                }
+                // Toggle whole node if no light component
+                TrySetObjectActive(action.ObjectPath, action.RegisterBoolValue);
+                return;
+            }
+
+            if (_map != null)
+            {
+                var obj = FindObjectByNameRecursive(_map.Objects, action.ObjectPath);
+                if (obj is GameLight light2d)
+                {
+                    light2d.Intensity = action.RegisterFloatValue;
+                    light2d.Color = action.Color.Xyz;
+                    light2d.IsActive = action.RegisterBoolValue;
+                    return;
+                }
+                if (obj != null)
+                {
+                    obj.IsActive = action.RegisterBoolValue;
+                    return;
+                }
+            }
+
+            Console.WriteLine($"[EventRunner] SetLight: '{action.ObjectPath}' not found.");
+        }
+
+        private void NavigateToAction(GameAction action)
+        {
+            if (string.IsNullOrWhiteSpace(action.ObjectPath))
+            {
+                Console.WriteLine("[EventRunner] NavigateTo: ObjectPath (agent) is empty.");
+                return;
+            }
+
+            var agentNode = FindSceneNode(action.ObjectPath);
+            var agent = agentNode?.GetComponent<NavAgent>();
+            if (agent == null)
+            {
+                Console.WriteLine($"[EventRunner] NavigateTo: NavAgent on '{action.ObjectPath}' not found.");
+                return;
+            }
+
+            Vector3 targetPos;
+            if (!string.IsNullOrWhiteSpace(action.VariableValue))
+            {
+                var targetNode = FindSceneNode(action.VariableValue);
+                if (targetNode == null)
+                {
+                    Console.WriteLine($"[EventRunner] NavigateTo: target node '{action.VariableValue}' not found.");
+                    return;
+                }
+                targetPos = targetNode.WorldPosition;
+            }
+            else
+            {
+                targetPos = new Vector3(action.Position.X, 0f, action.Position.Y);
+            }
+
+            float speed = action.Speed > 0f ? action.Speed : 2f;
+            agent.MoveTo(targetPos, speed, rotate: true);
+        }
+
+        private static GraphNode? FindGraphNodeByName(GameGraph graph, string name)
+        {
+            foreach (var root in graph.Roots)
+            {
+                var found = FindGraphNodeByNameRecursive(root, name);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
+
+        private static GraphNode? FindGraphNodeByNameRecursive(GraphNode node, string name)
+        {
+            if (string.Equals(node.Name, name, StringComparison.OrdinalIgnoreCase))
+                return node;
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                {
+                    var found = FindGraphNodeByNameRecursive(gn, name);
+                    if (found != null)
+                        return found;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Jumps execution to the first enabled <see cref="GameActionType.BranchLabel"/> with a matching label.
+        /// Returns false if no such label exists.
+        /// </summary>
+        private bool TryJumpToLabel(string label)
+        {
+            for (int i = 0; i < _actions.Count; i++)
+            {
+                var a = _actions[i];
+                if (!a.Enabled || a.Type != GameActionType.BranchLabel)
+                    continue;
+                if (!string.Equals(a.BranchLabel, label, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                RebuildQueueFrom(i);
+                ProcessNext();
+                return true;
+            }
+            return false;
+        }
+
+        private static bool EvaluateBranchCondition(GameAction action)
+        {
+            string? registerName = action.VariableName;
+            if (string.IsNullOrWhiteSpace(registerName))
+            {
+                Console.WriteLine("[EventRunner] BranchIf: VariableName (register) is empty.");
+                return false;
+            }
+
+            bool exists = Register.ValueExists(registerName);
+            Register.TryGetDynamic(registerName, out object? current);
+
+            switch (action.BranchCondition)
+            {
+                case BranchCondition.Exists:
+                    return exists;
+
+                case BranchCondition.NotExists:
+                    return !exists;
+
+                case BranchCondition.IsTrue:
+                    return exists && current is bool tb && tb;
+
+                case BranchCondition.IsFalse:
+                    return exists && current is bool fb && !fb;
+
+                case BranchCondition.ValueIsBool:
+                    return exists && Register.ValueIs<string, bool>(registerName);
+
+                case BranchCondition.ValueIsInt:
+                    return exists && Register.ValueIs<string, int>(registerName);
+
+                case BranchCondition.ValueIsFloat:
+                    return exists && Register.ValueIs<string, float>(registerName);
+
+                case BranchCondition.ValueIsString:
+                    return exists && Register.ValueIs<string, string>(registerName);
+
+                case BranchCondition.Equals:
+                    return exists && ValuesEqual(current, ParseRegisterValue(action.VariableValue));
+
+                case BranchCondition.NotEquals:
+                    return exists && !ValuesEqual(current, ParseRegisterValue(action.VariableValue));
+
+                case BranchCondition.GreaterThan:
+                    return TryCompareNumbers(current, ParseRegisterValue(action.VariableValue), out int gt) && gt > 0;
+
+                case BranchCondition.GreaterOrEqual:
+                    return TryCompareNumbers(current, ParseRegisterValue(action.VariableValue), out int ge) && ge >= 0;
+
+                case BranchCondition.LessThan:
+                    return TryCompareNumbers(current, ParseRegisterValue(action.VariableValue), out int lt) && lt < 0;
+
+                case BranchCondition.LessOrEqual:
+                    return TryCompareNumbers(current, ParseRegisterValue(action.VariableValue), out int le) && le <= 0;
+
+                case BranchCondition.StringContains:
+                    return TryGetString(current, out string? hayContains)
+                           && hayContains!.Contains(action.VariableValue ?? "", StringComparison.OrdinalIgnoreCase);
+
+                case BranchCondition.StringStartsWith:
+                    return TryGetString(current, out string? hayStarts)
+                           && hayStarts!.StartsWith(action.VariableValue ?? "", StringComparison.OrdinalIgnoreCase);
+
+                case BranchCondition.StringEndsWith:
+                    return TryGetString(current, out string? hayEnds)
+                           && hayEnds!.EndsWith(action.VariableValue ?? "", StringComparison.OrdinalIgnoreCase);
+
+                default:
+                    return false;
+            }
+        }
+
+        private static bool ValuesEqual(object? left, object right)
+        {
+            if (left == null)
+                return false;
+
+            if (left.Equals(right))
+                return true;
+
+            // Cross-numeric / string coercion for designer-entered compare values.
+            if (TryCompareNumbers(left, right, out int cmp))
+                return cmp == 0;
+
+            return string.Equals(Convert.ToString(left), Convert.ToString(right), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryCompareNumbers(object? left, object? right, out int comparison)
+        {
+            comparison = 0;
+            if (!TryToDouble(left, out double a) || !TryToDouble(right, out double b))
+                return false;
+            comparison = a.CompareTo(b);
+            return true;
+        }
+
+        private static bool TryToDouble(object? value, out double result)
+        {
+            switch (value)
+            {
+                case int i:
+                    result = i;
+                    return true;
+                case long l:
+                    result = l;
+                    return true;
+                case float f:
+                    result = f;
+                    return true;
+                case double d:
+                    result = d;
+                    return true;
+                case bool b:
+                    result = b ? 1 : 0;
+                    return true;
+                case string s when double.TryParse(s, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double parsed):
+                    result = parsed;
+                    return true;
+                default:
+                    result = 0;
+                    return false;
+            }
+        }
+
+        private static bool TryGetString(object? value, out string? text)
+        {
+            if (value is string s)
+            {
+                text = s;
+                return true;
+            }
+            text = value?.ToString();
+            return text != null;
+        }
+
+        /// <summary>
+        /// Parses <paramref name="raw"/> into bool/int/float/string and writes it to the global <see cref="Register"/>.
+        /// </summary>
+        private static void SetGlobalRegisterValue(string variableName, string? raw)
+        {
+            Register.SetDynamic(variableName, ParseRegisterValue(raw));
+        }
+
+        private static void ApplySetRegister(GameAction action)
+        {
+            string name = action.VariableName!;
+            switch (action.RegisterType)
+            {
+                case RegisterValueType.Bool:
+                    Register.Set(name, action.RegisterBoolValue);
+                    break;
+                case RegisterValueType.Int:
+                    Register.Set(name, action.RegisterIntValue);
+                    break;
+                case RegisterValueType.Float:
+                    Register.Set(name, action.RegisterFloatValue);
+                    break;
+                case RegisterValueType.String:
+                    Register.Set(name, action.VariableValue ?? "");
+                    break;
+                default:
+                    Console.WriteLine($"[EventRunner] SetRegister: unsupported RegisterType {action.RegisterType}.");
+                    break;
+            }
+        }
+
+        private static void ApplySetRegisterOnce(GameAction action)
+        {
+            string name = action.VariableName!;
+            switch (action.RegisterType)
+            {
+                case RegisterValueType.Bool:
+                    Register.SetOnce(name, action.RegisterBoolValue);
+                    break;
+                case RegisterValueType.Int:
+                    Register.SetOnce(name, action.RegisterIntValue);
+                    break;
+                case RegisterValueType.Float:
+                    Register.SetOnce(name, action.RegisterFloatValue);
+                    break;
+                case RegisterValueType.String:
+                    Register.SetOnce(name, action.VariableValue ?? "");
+                    break;
+                default:
+                    Console.WriteLine($"[EventRunner] SetRegisterOnce: unsupported RegisterType {action.RegisterType}.");
+                    break;
+            }
+        }
+
+        private static void ApplyCompareAndSetRegister(GameAction action)
+        {
+            string name = action.VariableName!;
+            object expected = CoerceRegisterText(action.VariableValue, action.RegisterType);
+
+            switch (action.RegisterType)
+            {
+                case RegisterValueType.Bool:
+                    Register.CompareAndSet(name, (bool)expected, action.RegisterBoolValue);
+                    break;
+                case RegisterValueType.Int:
+                    Register.CompareAndSet(name, (int)expected, action.RegisterIntValue);
+                    break;
+                case RegisterValueType.Float:
+                    Register.CompareAndSet(name, (float)expected, action.RegisterFloatValue);
+                    break;
+                case RegisterValueType.String:
+                    Register.CompareAndSet(name, (string)expected, action.RegisterNewValue ?? "");
+                    break;
+                default:
+                    Console.WriteLine($"[EventRunner] CompareAndSetRegister: unsupported RegisterType {action.RegisterType}.");
+                    break;
+            }
+        }
+
+        private static object CoerceRegisterText(string? raw, RegisterValueType type)
+        {
+            raw ??= "";
+            return type switch
+            {
+                RegisterValueType.Bool => bool.TryParse(raw, out bool b) && b,
+                RegisterValueType.Int => int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int i) ? i : 0,
+                RegisterValueType.Float => float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out float f) ? f : 0f,
+                _ => raw
+            };
+        }
+
+        private static bool EvaluateBranchConditionPassed(GameAction action)
+        {
+            bool passed = EvaluateBranchCondition(action);
+            return action.InvertCondition ? !passed : passed;
+        }
+
+        private static object ParseRegisterValue(string? raw)
+        {
+            if (raw == null)
+                return string.Empty;
+
+            if (bool.TryParse(raw, out bool b))
+                return b;
+
+            if (int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int i))
+                return i;
+
+            if (float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out float f))
+                return f;
+
+            return raw;
+        }
+    }
+}

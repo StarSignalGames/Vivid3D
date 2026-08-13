@@ -1,0 +1,209 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Textures nodes - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+<nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>Material Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="compile clean export">Toolbar</a>
+  <a href="menus.html" data-search="file edit new material">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace</h3>
+  <a href="graph.html" data-search="graph wires pan">Material Graph</a>
+  <a href="nodes.html" data-search="node palette categories" class="active">Nodes</a>
+  <a href="preview.html" data-search="preview sphere cube">Preview</a>
+  <a href="properties.html" data-search="properties inspector">Properties</a>
+  <a href="variables.html" data-search="variables uniforms">Variables</a>
+  <a href="content-browser.html" data-search="content browser">Content Browser</a>
+</nav>
+<nav class="nav-section">
+  <h3>Node categories</h3>
+  <a href="nodes-constants.html" data-search="Constants nodes">Constants (23)</a>
+  <a href="nodes-creative.html" data-search="Creative nodes">Creative (10)</a>
+  <a href="nodes-maths.html" data-search="Maths nodes">Maths (47)</a>
+  <a href="nodes-noise.html" data-search="Noise nodes">Noise (3)</a>
+  <a href="nodes-output.html" data-search="Output nodes">Output (4)</a>
+  <a href="nodes-textures.html" data-search="Textures nodes" class="active">Textures (9)</a>
+  <a href="nodes-uv.html" data-search="UV nodes">UV (5)</a>
+  <a href="nodes-variables.html" data-search="Variables nodes">Variables (1)</a>
+</nav>
+<nav class="nav-section">
+  <h3>Pipeline</h3>
+  <a href="compile-export.html" data-search="compile export shader">Compile and Export</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../s3d-editor/index.html" data-search="s3d">3D Scene Editor</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+</nav>
+
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">Material Editor</a><span class='sep'>/</span><a href='nodes.html'>Nodes</a><span class='sep'>/</span><span>Textures</span></div></div>
+<h1>Textures nodes</h1>
+<p class="lead">9 unique node type(s) in category <strong>Textures</strong>. Pins and properties are read from constructed node instances during docs capture.</p>
+<p><a href="nodes.html">All node categories</a></p>
+<h2 id="node-cube-map-sample-node">CubeMap Sample</h2>
+<p><code class="inline">CubeMapSampleNode</code> -- Samples a 3D CubeMap texture using a direction vector.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-cube-map-sample-node.png" alt="CubeMap Sample node" /><figcaption>CubeMap Sample node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Sampler</td><td><code>SamplerCube</code></td><td>Input. Texture sampler resource used for lookups. Type: SamplerCube (cube map).</td></tr>
+<tr><td>Dir</td><td><code>Vec3</code></td><td>Input. Direction vector (typically normalized). Type: Vector3.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec4</code></td><td>Output. Node result. Type: Vector4.</td></tr>
+</table>
+
+<h2 id="node-normal-map-node">Normal Map</h2>
+<p><code class="inline">NormalMapNode</code> -- Samples a normal map texture and converts it to a normalized world-space direction vector.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-normal-map-node.png" alt="Normal Map node" /><figcaption>Normal Map node UI.</figcaption></figure>
+<p><em>No inputs pins.</em></p>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Normal</td><td><code>Vec3</code></td><td>Output. Tangent-space or world-space normal vector used for lighting. Type: Vector3.</td></tr>
+</table>
+
+<h3>Properties</h3>
+<table class="api-table"><tr><th>Property</th><th>Type</th><th>Description</th></tr>
+<tr><td>TexturePath</td><td><code>string</code></td><td>Project-relative path of the texture asset sampled by this node.</td></tr>
+<tr><td>FlipY</td><td><code>bool</code></td><td>When true, flips the green channel of the normal map (OpenGL vs DirectX convention).</td></tr>
+</table>
+<h2 id="node-parallax-mapping-node">Parallax Mapping</h2>
+<p><code class="inline">ParallaxMappingNode</code> -- Simulates depth and self-occlusion in textures based on a heightmap and view direction.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-parallax-mapping-node.png" alt="Parallax Mapping node" /><figcaption>Parallax Mapping node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>UV</td><td><code>Vec2</code></td><td>Input. Texture coordinates (usually 0–1 across the surface). Type: Vector2.</td></tr>
+<tr><td>HeightMap</td><td><code>Sampler2D</code></td><td>Input. Height map sampler used for parallax or displacement. Type: Sampler2D (2D texture).</td></tr>
+<tr><td>ViewDir</td><td><code>Vec3</code></td><td>Input. View direction from the surface toward the camera. Type: Vector3.</td></tr>
+<tr><td>Scale</td><td><code>Float</code></td><td>Input. Scalar scale controlling frequency or strength. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec2</code></td><td>Output. Node result. Type: Vector2.</td></tr>
+</table>
+
+<h2 id="node-scene-color-node">Scene Color</h2>
+<p><code class="inline">SceneColorNode</code> -- Returns the color of the scene buffer at the current screen pixel.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-scene-color-node.png" alt="Scene Color node" /><figcaption>Scene Color node UI.</figcaption></figure>
+<p><em>No inputs pins.</em></p>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Color</td><td><code>Vec4</code></td><td>Output. Color value (typically RGBA). Type: Vector4.</td></tr>
+</table>
+
+<h2 id="node-scene-texture-node">Scene Texture</h2>
+<p><code class="inline">SceneTextureNode</code> -- Provides the raw sampler for the scene color buffer.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-scene-texture-node.png" alt="Scene Texture node" /><figcaption>Scene Texture node UI.</figcaption></figure>
+<p><em>No inputs pins.</em></p>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Sampler</td><td><code>Sampler2D</code></td><td>Output. Texture sampler resource used for lookups. Type: Sampler2D (2D texture).</td></tr>
+</table>
+
+<h2 id="node-texture-asset-node">Texture 2D Asset</h2>
+<p><code class="inline">TextureAssetNode</code> -- References a 2D texture asset from the project files.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-texture-asset-node.png" alt="Texture 2D Asset node" /><figcaption>Texture 2D Asset node UI.</figcaption></figure>
+<p><em>No inputs pins.</em></p>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Sampler</td><td><code>Sampler2D</code></td><td>Output. Texture sampler resource used for lookups. Type: Sampler2D (2D texture).</td></tr>
+</table>
+
+<h3>Properties</h3>
+<table class="api-table"><tr><th>Property</th><th>Type</th><th>Description</th></tr>
+<tr><td>TexturePath</td><td><code>string</code></td><td>Project-relative path of the texture asset sampled by this node.</td></tr>
+</table>
+<h2 id="node-texture2-dnode">Texture Sample</h2>
+<p><code class="inline">Texture2DNode</code> -- Samples a 2D texture at the current texture coordinates.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-texture2-dnode.png" alt="Texture Sample node" /><figcaption>Texture Sample node UI.</figcaption></figure>
+<p><em>No inputs pins.</em></p>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>RGBA</td><td><code>Vec4</code></td><td>Output. Full RGBA color sample. Type: Vector4.</td></tr>
+<tr><td>R</td><td><code>Float</code></td><td>Output. Red channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>G</td><td><code>Float</code></td><td>Output. Green channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>B</td><td><code>Float</code></td><td>Output. Blue channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>A</td><td><code>Float</code></td><td>Output. Result channel A / first component path. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Properties</h3>
+<table class="api-table"><tr><th>Property</th><th>Type</th><th>Description</th></tr>
+<tr><td>TexturePath</td><td><code>string</code></td><td>Project-relative path of the texture asset sampled by this node.</td></tr>
+<tr><td>IsSRGB</td><td><code>bool</code></td><td>When true, the texture is sampled as sRGB color data.</td></tr>
+</table>
+<h2 id="node-texture-sample-node">Texture Sample</h2>
+<p><code class="inline">TextureSampleNode</code> -- Samples a texture using UV coordinates and returns color components.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-texture-sample-node.png" alt="Texture Sample node" /><figcaption>Texture Sample node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Sampler</td><td><code>Sampler2D</code></td><td>Input. Texture sampler resource used for lookups. Type: Sampler2D (2D texture).</td></tr>
+<tr><td>UV</td><td><code>Vec2</code></td><td>Input. Texture coordinates (usually 0–1 across the surface). Type: Vector2.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>RGBA</td><td><code>Vec4</code></td><td>Output. Full RGBA color sample. Type: Vector4.</td></tr>
+<tr><td>RGB</td><td><code>Vec3</code></td><td>Output. RGB color without alpha. Type: Vector3.</td></tr>
+<tr><td>R</td><td><code>Float</code></td><td>Output. Red channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>G</td><td><code>Float</code></td><td>Output. Green channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>B</td><td><code>Float</code></td><td>Output. Blue channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>A</td><td><code>Float</code></td><td>Output. Result channel A / first component path. Type: Float (scalar).</td></tr>
+</table>
+
+<h2 id="node-triplanar-mapping-node">Triplanar Mapping</h2>
+<p><code class="inline">TriplanarMappingNode</code> -- Maps a texture onto an object from three directions, preventing stretching on vertical surfaces.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-triplanar-mapping-node.png" alt="Triplanar Mapping node" /><figcaption>Triplanar Mapping node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Sampler</td><td><code>Sampler2D</code></td><td>Input. Texture sampler resource used for lookups. Type: Sampler2D (2D texture).</td></tr>
+<tr><td>Position</td><td><code>Vec3</code></td><td>Input. World or local position used for sampling. Type: Vector3.</td></tr>
+<tr><td>Normal</td><td><code>Vec3</code></td><td>Input. Tangent-space or world-space normal vector used for lighting. Type: Vector3.</td></tr>
+<tr><td>Tiling</td><td><code>Float</code></td><td>Input. Scale applied to UVs (repeat density). Type: Float (scalar).</td></tr>
+<tr><td>Blend</td><td><code>Float</code></td><td>Input. Blend sharpness or mix weight. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec4</code></td><td>Output. Node result. Type: Vector4.</td></tr>
+</table>
+
+
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

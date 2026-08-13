@@ -1,0 +1,93 @@
+#version 460
+
+// Bilateral upsample of quarter-res shafts into full-res HDR.
+// Depth-aware — no epipolar wedges / silhouette bleed.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform image2D uHdr;
+layout(set = 0, binding = 1) uniform sampler2D uShaft;
+layout(set = 0, binding = 2) uniform sampler2D uDepth;
+
+layout(push_constant) uniform Constants {
+    vec2 uResolution;
+    float uNear;
+    float uFar;
+} push;
+
+float depthW(float sampleZ, float pixelZ)
+{
+    float denom = max(max(pixelZ, sampleZ), 1.0);
+    float rel = abs(sampleZ - pixelZ) / denom;
+    if (rel > 0.15)
+        return 0.0;
+    return exp(-rel * 24.0);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uHdr);
+    if (pixel.x >= size.x || pixel.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(pixel) + 0.5) / push.uResolution;
+    float pixelZ = max(textureLod(uDepth, uv, 0.0).r, push.uNear);
+
+    // 2×2 tap around mapped quarter-res location (plus slight spread)
+    vec2 shaftSize = vec2(textureSize(uShaft, 0));
+    vec2 shaftUv = uv * shaftSize - 0.5;
+    ivec2 base = ivec2(floor(shaftUv));
+    vec2 f = fract(shaftUv);
+
+    vec3 shaft = vec3(0.0);
+    float wSum = 0.0;
+    for (int j = 0; j <= 1; j++) {
+        for (int i = 0; i <= 1; i++) {
+            ivec2 tc = clamp(base + ivec2(i, j), ivec2(0), ivec2(shaftSize) - 1);
+            vec4 s = texelFetch(uShaft, tc, 0);
+            float bw = (i == 0 ? (1.0 - f.x) : f.x) * (j == 0 ? (1.0 - f.y) : f.y);
+            float dw = depthW(s.a, pixelZ);
+            float w = bw * max(dw, 1e-4);
+            // If depth rejects all bilinear taps, still allow tiny weight later via fallback
+            if (dw < 1e-5)
+                w = 0.0;
+            shaft += s.rgb * w;
+            wSum += w;
+        }
+    }
+
+    if (wSum < 1e-5) {
+        // Nearest depth-matched tap in 3×3
+        ivec2 center = clamp(ivec2(round(uv * shaftSize - 0.5)), ivec2(0), ivec2(shaftSize) - 1);
+        float best = 0.0;
+        vec3 bestRgb = vec3(0.0);
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                ivec2 tc = clamp(center + ivec2(i, j), ivec2(0), ivec2(shaftSize) - 1);
+                vec4 s = texelFetch(uShaft, tc, 0);
+                float dw = depthW(s.a, pixelZ);
+                if (dw > best) {
+                    best = dw;
+                    bestRgb = s.rgb;
+                }
+            }
+        }
+        if (best < 1e-4)
+            return;
+        shaft = bestRgb;
+    } else {
+        shaft /= wSum;
+    }
+
+    // Keep near geometry mostly clean; shafts live in air / sky
+    float air = smoothstep(push.uNear + 1.5, 60.0, pixelZ);
+    shaft *= mix(0.12, 1.0, air);
+
+    float luma = dot(shaft, vec3(0.2126, 0.7152, 0.0722));
+    if (luma > 1.25)
+        shaft *= 1.25 / luma;
+
+    vec4 hdr = imageLoad(uHdr, pixel);
+    imageStore(uHdr, pixel, vec4(hdr.rgb + shaft, hdr.a));
+}

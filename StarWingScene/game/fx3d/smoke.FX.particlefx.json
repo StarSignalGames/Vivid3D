@@ -1,0 +1,133 @@
+{
+  "Version": 1,
+  "Name": "smoke.FX",
+  "Effects": [
+    {
+      "TemplateId": "quad.smoke_small",
+      "Name": "Smoke (Small)",
+      "PlaybackMode": "loop",
+      "SceneBeginMode": "begin",
+      "LocalPosition": [
+        -1.1641532E-10,
+        1.2472688,
+        7.6293945E-06
+      ],
+      "EulerRotation": [
+        0,
+        0,
+        0
+      ],
+      "LocalScale": [
+        1,
+        1,
+        1
+      ],
+      "Layers": [
+        {
+          "Id": "",
+          "Name": "Smoke (Small)",
+          "Category": "Misc",
+          "VisualType": "quad",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "constant",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 0,
+          "SpawnRate": 18,
+          "Lifetime": 3.2,
+          "Size": 0.18,
+          "MaxParticles": 2048,
+          "TexturePath": "game/fx/particle.png",
+          "StartColor": [
+            0.5,
+            0.5,
+            0.52,
+            0.28
+          ],
+          "EndColor": [
+            0.3,
+            0.3,
+            0.32,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            0.45,
+            0
+          ],
+          "VelocityVariance": 0.12,
+          "SpawnRadius": 0,
+          "GravityScale": 0,
+          "CollideWithScene": true,
+          "CollisionResponse": "StickSlide",
+          "CollisionFriction": 0.45,
+          "CollisionRestitution": 0.3,
+          "CollisionRadius": 0.04,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        }
+      ],
+      "Children": []
+    }
+  ]
+}

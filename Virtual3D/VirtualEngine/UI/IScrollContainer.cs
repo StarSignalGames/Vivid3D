@@ -1,0 +1,228 @@
+using OpenTK.Mathematics;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+using System;
+using System.Linq;
+
+namespace Virtual3D.UI
+{
+    public class IScrollContainer : UIControl
+    {
+        private UIControl _content;
+        public UIControl Content 
+        { 
+            get => _content;
+            set
+            {
+                if (_content != value)
+                {
+                    if (_content != null) RemoveChild(_content);
+                    _content = value;
+                    if (_content != null)
+                    {
+                        // Do not enable ClipsContent on the content itself — that scissor
+                        // travels with the scrolled content and permanently clips children
+                        // below the initial view. The scroll container scissors the viewport.
+                        AddChild(_content, false);
+                    }
+                    
+                    if (Children.Cast<UIControl>().Contains(Scroller))
+                    {
+                        RemoveChild(Scroller);
+                        AddChild(Scroller);
+                    }
+                    UpdateLayout();
+                }
+            }
+        }
+
+        public IVerticalScroller Scroller { get; private set; }
+        public float ScrollSpeed { get; set; } = 20.0f;
+        public bool AllowScrolling { get; set; } = true;
+        public bool ForceDisableScrollbar { get; set; } = false;
+
+        public float ScrollbarGutterWidth =>
+            Scroller.IsVisible ? IVerticalScroller.GutterWidth + IVerticalScroller.RightInset : 0f;
+
+        /// <summary>Client width available for content, excluding the vertical scrollbar gutter.</summary>
+        public float ContentViewportWidth => Math.Max(0f, Size.X - ScrollbarGutterWidth);
+
+        /// <summary>
+        /// Scroll so content local Y <paramref name="contentY"/> is visible in the viewport
+        /// (preferably near the top third). <paramref name="contentY"/> is in content space.
+        /// </summary>
+        public void ScrollToContentY(float contentY, float rowHeight = 24f)
+        {
+            if (Content == null || ForceDisableScrollbar || !AllowScrolling)
+                return;
+
+            float contentHeight = Content.GetContentHeight();
+            float viewHeight = Size.Y;
+            if (contentHeight <= viewHeight + 0.5f)
+            {
+                Scroller.Value = 0f;
+                UpdateContentPosition();
+                return;
+            }
+
+            float maxScroll = contentHeight - viewHeight;
+            float currentTop = Scroller.Value * maxScroll;
+            float currentBottom = currentTop + viewHeight;
+            float targetTop = contentY - viewHeight * 0.25f;
+            float targetBottom = contentY + rowHeight;
+
+            float newTop = currentTop;
+            if (contentY < currentTop || targetBottom > currentBottom)
+                newTop = Math.Clamp(targetTop, 0f, maxScroll);
+
+            Scroller.Value = Math.Clamp(newTop / maxScroll, 0f, 1f);
+            UpdateContentPosition();
+        }
+
+        public IScrollContainer()
+        {
+            AcceptsChildren = true;
+            ClipsContent = true;
+            Scroller = new IVerticalScroller
+            {
+                IsInternal = true,
+                Size = new Vector2(IVerticalScroller.GutterWidth, 0),
+                Value = 0.0f
+            };
+            Scroller.OnValueChanged = OnScroll;
+            AddChild(Scroller);
+        }
+
+        public void SetContent(UIControl content)
+        {
+            Content = content;
+        }
+
+        private void OnScroll(float value)
+        {
+            UpdateContentPosition();
+        }
+
+        private void UpdateContentPosition()
+        {
+            if (Content == null) return;
+
+            float contentHeight = Content.GetContentHeight();
+            float viewHeight = Size.Y;
+
+            // Always pin X to 0. RemoveChild on UIControl bakes WorldPosition into local
+            // Position; preserving X here made swapped content (e.g. settings categories)
+            // walk further right on every SetContent.
+            if (ForceDisableScrollbar || !AllowScrolling || contentHeight <= viewHeight)
+            {
+                Content.Position = new Vector2(0, 0);
+            }
+            else
+            {
+                float maxScroll = contentHeight - viewHeight;
+                Content.Position = new Vector2(0, -Scroller.Value * maxScroll);
+            }
+        }
+
+        public void UpdateLayout()
+        {
+            float gutter = (!ForceDisableScrollbar && AllowScrolling) ? IVerticalScroller.GutterWidth : 0f;
+            Scroller.Position = new Vector2(Size.X - gutter - IVerticalScroller.RightInset, 2);
+            Scroller.Size = new Vector2(gutter, Math.Max(0f, Size.Y - 4));
+
+            if (Content != null)
+            {
+                float contentWidth = ContentViewportWidth;
+                if (Math.Abs(Content.Size.X - contentWidth) > 0.5f)
+                    Content.Size = new Vector2(contentWidth, Content.Size.Y);
+
+                float contentHeight = Content.GetContentHeight();
+                float viewHeight = Size.Y;
+                
+                if (!ForceDisableScrollbar && AllowScrolling && contentHeight > viewHeight + 0.5f)
+                {
+                    float ratio = viewHeight / contentHeight;
+                    Scroller.ThumbSize = Math.Max(20, viewHeight * ratio);
+                    Scroller.IsEnabled = true;
+                    Scroller.IsVisible = true;
+                }
+                else
+                {
+                    Scroller.ThumbSize = viewHeight;
+                    Scroller.IsEnabled = false; 
+                    Scroller.IsVisible = false;
+                    Scroller.Value = 0.0f;
+                }
+                
+                UpdateContentPosition();
+            }
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            UpdateLayout();
+        }
+
+        public override bool OnMouseWheel(Vector2 scroll)
+        {
+            base.OnMouseWheel(scroll);
+            
+            bool isShift = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift) ||
+                           Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+            if (isShift) return false;
+
+            if (UIControl.MouseWheelConsumed) return false;
+
+            if (!ForceDisableScrollbar && AllowScrolling && Content != null && Content.GetContentHeight() > Size.Y)
+            {
+                if (scroll != Vector2.Zero)
+                {
+                    UIControl.MouseWheelConsumed = true;
+                    float contentHeight = Content.GetContentHeight();
+                    float viewHeight = Size.Y;
+                    float maxScroll = contentHeight - viewHeight;
+                    
+                    float scrollAmount = ScrollSpeed / maxScroll;
+                    float newValue = Scroller.Value - (scroll.Y * scrollAmount);
+                    
+                    Scroller.Value = Math.Clamp(newValue, 0.0f, 1.0f);
+                    UpdateContentPosition();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            UpdateLayout();
+
+            if (BackgroundColor.W > 0)
+                renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null);
+
+            float clipWidth = ContentViewportWidth;
+            var children = base.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is not UIControl child || !child.IsVisible || child == Scroller)
+                    continue;
+
+                if (ScrollbarGutterWidth > 0f)
+                {
+                    renderer.PushScissor(Vector2.Zero, new Vector2(clipWidth, Size.Y));
+                    child.Render(renderer, font);
+                    renderer.PopScissor();
+                }
+                else
+                {
+                    child.Render(renderer, font);
+                }
+            }
+
+            if (Scroller.IsVisible)
+                Scroller.Render(renderer, font);
+        }
+    }
+}

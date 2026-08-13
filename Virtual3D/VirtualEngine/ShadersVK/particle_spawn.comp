@@ -1,0 +1,643 @@
+#version 460
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct ParticleFull
+{
+    vec4 Position;
+    vec4 Velocity;
+    vec4 Color;
+    float Age;
+    float MaxAge;
+    float Size;
+    uint TypeFlags;
+    uint ParentIndex;
+    uint SegmentIndex;
+    uint EmitterId;
+    uint TextureIndex;
+    vec4 Extra; // generic per-type slot; ForceField: xyz internal hex color, w internal hex strength
+};
+
+// Spawn writes into the *read* pool so the following simulate pass (read->write) picks them up.
+layout(std430, set = 0, binding = 0) buffer ParticlesSpawn
+{
+    ParticleFull Particles[];
+} gParticlesSpawn;
+
+struct SpawnRequest
+{
+    vec4 PositionSpawnRate; // xyz pos, w spawnRate
+    vec4 Rotation;
+    ivec4 IdTypeMaxSpawn;   // x emitterId, y typeFlags, z maxParticles, w spawnCount
+    ivec4 SeedPad;          // x randomSeed, yzw type-specific (see BuildSpawnRequest)
+    vec4  SizeLifeAccDt;    // x size, y lifetime, z accumulatorRemainder, w deltaTime
+    vec4 Params0;
+    vec4 Params1;
+    vec4 Params2;           // further type-specific params (see BuildSpawnRequest per emitter type)
+    mat4 WorldTransform;    // FX node world matrix (mesh-equivalent attached pose)
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer SpawnRequests
+{
+    SpawnRequest Requests[];
+} gReq;
+
+layout(std430, set = 0, binding = 4) buffer CounterBlock
+{
+    uint AliveQuadCount;
+    uint AliveRibbonCount;
+    uint AliveLightningCount;
+    uint AliveTotalCount;
+    uint PrevAliveQuadCount;
+    uint AllocCursor;
+    int  DeadCount;
+    uint AliveForceFieldCount;
+    uint AliveAfterburnerCount;
+} gCnt;
+
+// Unified alive list used for next-frame simulation (ping-ponged by host).
+layout(std430, set = 0, binding = 5) buffer AliveAllCurr
+{
+    uint Indices[];
+} gAliveAll;
+
+layout(std430, set = 0, binding = 6) buffer AliveCurrRibbon
+{
+    uint Indices[];
+} gAliveRibbon;
+
+layout(std430, set = 0, binding = 7) buffer AliveCurrLightning
+{
+    uint Indices[];
+} gAliveLightning;
+
+layout(std430, set = 0, binding = 13) buffer AliveCurrForceField
+{
+    uint Indices[];
+} gAliveForceField;
+
+layout(std430, set = 0, binding = 14) buffer AliveCurrAfterburner
+{
+    uint Indices[];
+} gAliveAfterburner;
+
+// Previous-frame unified alive list (for singleton replace: afterburner / etc.).
+layout(std430, set = 0, binding = 10) readonly buffer AliveAllPrev
+{
+    uint Indices[];
+} gAlivePrev;
+
+// Quads render list (not ping-ponged).
+layout(std430, set = 0, binding = 11) buffer AliveQuadsRender
+{
+    uint Indices[];
+} gAliveQuads;
+
+layout(std430, set = 0, binding = 9) buffer DeadIndices
+{
+    uint Indices[];
+} gDead;
+
+layout(std430, set = 0, binding = 12) buffer RibbonHistory
+{
+    // Flat array: particleIndex * RibbonMaxNodes + node
+    vec4 Nodes[];
+} gRibbonHistory;
+
+layout(std140, set = 0, binding = 8) uniform SimParams
+{
+    float uDeltaTime;
+    float uTime;
+    uint  uFrameIndex;
+    uint  uRandomSeed;
+    vec4  uGravityDrag; // xyz gravity, w drag
+    vec4  uCameraPosition;
+    vec4  uCameraRight;
+    vec4  uCameraUp;
+    mat4  uViewProj;
+    uint  uActiveEmitterCount;
+    uint  uTotalParticleCapacity;
+    uint  uParticleTextureIndex;
+    uint  _pad1;
+} uSim;
+
+const uint RIBBON_MAX_NODES = 100u;
+
+uint wang_hash(uint seed)
+{
+    seed = (seed ^ 61u) ^ (seed >> 16u);
+    seed *= 9u;
+    seed = seed ^ (seed >> 4u);
+    seed *= 0x27d4eb2du;
+    seed = seed ^ (seed >> 15u);
+    return seed;
+}
+
+float rand01(inout uint seed)
+{
+    seed = wang_hash(seed);
+    return float(seed) / 4294967295.0;
+}
+
+vec3 quatRotate(vec4 q, vec3 v)
+{
+    // q = (x,y,z,w)
+    vec3 u = q.xyz;
+    float s = q.w;
+    return 2.0 * dot(u, v) * u + (s * s - dot(u, u)) * v + 2.0 * s * cross(u, v);
+}
+
+void main()
+{
+    uint emitterIndex = gl_GlobalInvocationID.x;
+    if (emitterIndex >= uSim.uActiveEmitterCount)
+        return;
+
+    SpawnRequest r = gReq.Requests[emitterIndex];
+    // IdTypeMaxSpawn.w = requested spawn count, .z = emitter MaxParticles budget.
+    uint requested = uint(max(0, r.IdTypeMaxSpawn.w));
+    uint budget = uint(max(1, r.IdTypeMaxSpawn.z));
+    uint count = min(requested, min(budget, 2048u)); // hard cap for dispatch safety
+
+    uint typeFlagsReq = uint(r.IdTypeMaxSpawn.y);
+    bool reqLightning = (typeFlagsReq & (1u << 2)) != 0u;
+    bool reqForceField = (typeFlagsReq & (1u << 5)) != 0u;
+    bool reqAfterburner = (typeFlagsReq & (1u << 6)) != 0u;
+    // Lightning / force field / afterburner: stable seed (no frame-index flicker).
+    uint seedBase = (reqLightning || reqForceField || reqAfterburner)
+        ? (uint(r.SeedPad.x) ^ (uint(r.IdTypeMaxSpawn.x) * 9781u) ^ emitterIndex)
+        : (uint(r.SeedPad.x) ^ (uSim.uFrameIndex * 9781u) ^ emitterIndex);
+
+    for (uint i = 0; i < count; i++)
+    {
+        // Pop from dead list if available (stack semantics).
+        int oldDead = atomicAdd(gCnt.DeadCount, -1);
+        uint idx;
+        if (oldDead > 0)
+        {
+            idx = gDead.Indices[uint(oldDead - 1)];
+        }
+        else
+        {
+            // Restore if we underflowed.
+            atomicAdd(gCnt.DeadCount, 1);
+            idx = atomicAdd(gCnt.AllocCursor, 1u);
+            if (idx >= uSim.uTotalParticleCapacity)
+                return;
+        }
+
+        ParticleFull p;
+        uint typeFlags = typeFlagsReq;
+        bool isLightning = reqLightning;
+
+        if (isLightning)
+        {
+            // Proper lightning: 1 particle = 1 bolt. The vertex shader generates the strip.
+            // Packed by LightningParticleEmitter.BuildSpawnRequest:
+            // - Rotation.xyz: targetOffset, Rotation.w: displacementScale
+            // - Params0: coreColor, Params1: glowColor
+            // - Params2.x: directionSpreadDegrees (0 = disabled)
+            // - Params2.yzw: branchGrowDuration, holdDuration, fadeOutDuration
+            // - SeedPad.y: branchCount, SeedPad.z: chaos*1000, SeedPad.w: segmentLength*1000
+            // - Extra.xyz: branch timing mirror (read by lightning vert)
+            uint seed = seedBase ^ (i * 747796405u);
+
+            // Per-bolt random direction: when enabled, each bolt in the burst gets its
+            // own heading (baked once at spawn, stays fixed for the bolt's lifetime)
+            // instead of every bolt tracing the exact same authored TargetOffset line —
+            // used for e.g. an "electric static" crackle that fans out around an impact
+            // point rather than one repeated straight arc.
+            vec3 targetOffset = r.Rotation.xyz;
+            float spreadDeg = clamp(r.Params2.x, 0.0, 179.0);
+            if (spreadDeg > 0.5)
+            {
+                float axisLen = length(targetOffset);
+                vec3 axis = axisLen > 1e-5 ? (targetOffset / axisLen) : vec3(0.0, 0.0, 1.0);
+                vec3 upRef = abs(axis.y) > 0.85 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+                vec3 t1 = normalize(cross(axis, upRef));
+                vec3 t2 = cross(axis, t1);
+
+                uint dirSeed = seed ^ 0xA53F1B2Cu;
+                float u1 = rand01(dirSeed);
+                float u2 = rand01(dirSeed);
+                float thetaMax = radians(spreadDeg);
+                // Uniform sampling over the spherical cap's solid angle (not a naive
+                // uniform angle lerp) — this naturally weights toward the cone's rim,
+                // so wide angles read as "spread across the tangent plane" rather than
+                // "clustered near the axis."
+                float cosTheta = mix(1.0, cos(thetaMax), u1);
+                float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+                float phi = u2 * 6.2831853;
+                vec3 dirRand = axis * cosTheta + (t1 * cos(phi) + t2 * sin(phi)) * sinTheta;
+                targetOffset = dirRand * axisLen;
+            }
+
+            vec3 glowRgb = clamp(r.Params1.xyz, vec3(0.0), vec3(1.0));
+            uint glowA = uint(clamp(r.Params1.w, 0.0, 1.0) * 255.0);
+            // 0xAARRGGBB — glow tint + strength for newly spawned bolts only.
+            uint glowPacked =
+                (glowA << 24) |
+                (uint(glowRgb.r * 255.0) << 16) |
+                (uint(glowRgb.g * 255.0) << 8)  |
+                 uint(glowRgb.b * 255.0);
+
+            uint branchCount = uint(clamp(r.SeedPad.y, 1, 16));
+            // Store (branchCount-1) in high 4 bits so 16 fits (0..15).
+            uint seedWithBranches = (seed & 0x0FFFFFFFu) | (((branchCount - 1u) & 0xFu) << 28);
+
+            float segLen = max(0.01, float(r.SeedPad.w) * 0.001);
+            float chaos = max(0.0, float(r.SeedPad.z) * 0.001);
+
+            p.Position = vec4(r.PositionSpawnRate.xyz, r.Rotation.w); // w = displacementScale
+            p.Velocity = vec4(targetOffset, segLen);                 // xyz targetOffset (possibly randomized), w segmentLength
+            p.Color = r.Params0;                                      // core
+            p.Age = max(0.0, r.SizeLifeAccDt.w);                      // one tick so bolt is visible immediately
+            p.MaxAge = max(0.01, r.SizeLifeAccDt.y);                  // authored Lifetime
+            p.Size = max(0.01, r.SizeLifeAccDt.x);
+            p.TypeFlags = typeFlags | (1u << 3); // Alive
+            p.ParentIndex = seedWithBranches;    // seed + branchCount
+            p.SegmentIndex = glowPacked;         // glow RGBA
+            // Pack chaos milli into EmitterId high half; keep real emitter id in low half.
+            uint emitterId = uint(r.IdTypeMaxSpawn.x) & 0xFFFFu;
+            uint chaosMilli = uint(clamp(chaos * 1000.0, 0.0, 65535.0));
+            p.EmitterId = emitterId | (chaosMilli << 16);
+            p.TextureIndex = uSim.uParticleTextureIndex; // lightning uses global fallback (procedural)
+            p.Extra = vec4(
+                max(0.01, r.Params2.y),
+                max(0.0, r.Params2.z),
+                max(0.05, r.Params2.w),
+                0.0);
+
+            gParticlesSpawn.Particles[idx] = p;
+
+            uint outSlotL = atomicAdd(gCnt.AliveLightningCount, 1u);
+            gAliveLightning.Indices[outSlotL] = idx;
+
+            uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+            gAliveAll.Indices[allSlot] = idx;
+            continue;
+        }
+
+        bool isForceField = reqForceField;
+        if (isForceField)
+        {
+            // Halo hex shield: 1 particle = 1 sphere pulse. Vertex shader builds UV sphere.
+            // Packed by ForceFieldParticleEmitter.BuildSpawnRequest:
+            // - Rotation: impact orientation (local +Z = impact normal)
+            // - Params0: shellColor, Params1.xyz rippleColor, Params1.w idleShell
+            // - Params2.xyz: internalHexColor, Params2.w: internalHexStrength
+            // - SeedPad.y: hexSize*1000, SeedPad.z: rippleSpeed*1000
+            // - SeedPad.w: packed(lineW | ripW<<8 | inten<<16)
+            // - SizeLifeAccDt.x: radius
+            uint seed = seedBase ^ (i * 747796405u);
+
+            vec4 q = r.Rotation;
+            float qLen = length(q);
+            if (qLen < 1e-6)
+                q = vec4(0.0, 0.0, 0.0, 1.0);
+            else
+                q *= inversesqrt(qLen);
+            vec3 impactN = normalize(quatRotate(q, vec3(0.0, 0.0, 1.0)));
+
+            float hexSize = max(0.05, float(r.SeedPad.y) * 0.001);
+            float rippleSpeed = max(0.0, float(r.SeedPad.z) * 0.001);
+            uint packedStyle = uint(max(0, r.SeedPad.w));
+
+            vec3 ripRgb = clamp(r.Params1.xyz, vec3(0.0), vec3(1.0));
+            uint ripPacked =
+                (uint(ripRgb.r * 255.0) << 16) |
+                (uint(ripRgb.g * 255.0) << 8)  |
+                 uint(ripRgb.b * 255.0);
+            uint idleBit = r.Params1.w > 0.5 ? 1u : 0u;
+            vec3 internalColor = clamp(r.Params2.xyz, vec3(0.0), vec3(1.0));
+            float internalStrength = clamp(r.Params2.w, 0.0, 1.0);
+
+            p.Position = vec4(r.PositionSpawnRate.xyz, max(0.05, r.SizeLifeAccDt.x));
+            p.Velocity = vec4(impactN, hexSize);
+            p.Color = r.Params0;
+            p.Age = max(0.0, r.SizeLifeAccDt.w);
+            p.MaxAge = max(0.05, r.SizeLifeAccDt.y);
+            p.Size = max(0.05, r.SizeLifeAccDt.x); // radius mirror
+            p.TypeFlags = typeFlagsReq | (1u << 3); // Alive
+            p.ParentIndex = ripPacked | (idleBit << 24);
+            p.SegmentIndex = packedStyle;
+            uint emitterId = uint(r.IdTypeMaxSpawn.x) & 0xFFFFu;
+            uint speedMilli = uint(clamp(rippleSpeed * 1000.0, 0.0, 65535.0));
+            p.EmitterId = emitterId | (speedMilli << 16);
+            p.TextureIndex = uSim.uParticleTextureIndex;
+            p.Extra = vec4(internalColor, internalStrength);
+
+            gParticlesSpawn.Particles[idx] = p;
+
+            uint outSlotF = atomicAdd(gCnt.AliveForceFieldCount, 1u);
+            gAliveForceField.Indices[outSlotF] = idx;
+
+            uint allSlotF = atomicAdd(gCnt.AliveTotalCount, 1u);
+            gAliveAll.Indices[allSlotF] = idx;
+            continue;
+        }
+
+        bool isAfterburner = reqAfterburner;
+        if (isAfterburner)
+        {
+            // Solid dual-shell exhaust. 1 particle = 1 nozzle.
+            // Singleton replace: property-edit PlayOnce must not stack additive plumes.
+            uint eid = uint(r.IdTypeMaxSpawn.x) & 0xFFFFu;
+            uint idxReuse = 0xFFFFFFFFu;
+            uint scanN = min(gCnt.PrevAliveQuadCount, min(uSim.uTotalParticleCapacity, 8192u));
+            for (uint j = 0u; j < scanN; j++)
+            {
+                uint pidx = gAlivePrev.Indices[j];
+                if (pidx >= uSim.uTotalParticleCapacity)
+                    continue;
+                ParticleFull ep = gParticlesSpawn.Particles[pidx];
+                if ((ep.TypeFlags & (1u << 6)) == 0u || (ep.TypeFlags & (1u << 3)) == 0u)
+                    continue;
+                if ((ep.EmitterId & 0xFFFFu) != eid)
+                    continue;
+                idxReuse = pidx;
+                break;
+            }
+
+            bool reused = idxReuse != 0xFFFFFFFFu;
+            uint idxA = reused ? idxReuse : idx;
+            if (reused)
+            {
+                // Return the slot this iteration just popped — we don't need a second particle.
+                // Do not rewrite the live shell: simulate owns pose + eased length.
+                int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+                if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+                    gDead.Indices[uint(deadSlot)] = idx;
+                continue;
+            }
+
+            vec3 exhaust = r.Rotation.xyz;
+            float eLen = length(exhaust);
+            if (eLen < 1e-6)
+                exhaust = vec3(0.0, 0.0, -1.0);
+            else
+                exhaust *= inversesqrt(eLen);
+
+            float startR = max(0.01, r.SizeLifeAccDt.x);
+            float lengthM = max(0.0, r.PositionSpawnRate.w);
+            float endR = max(0.01, r.Params2.x);
+            float flicker = max(0.0, float(r.SeedPad.y) * 0.001);
+            float softDepth = max(0.0, float(r.SeedPad.z) * 0.001);
+            uint stylePacked = uint(max(0, r.SeedPad.w)) & 0x00FFFFFFu;
+            uint softMilli = uint(clamp(softDepth * 1000.0, 0.0, 65535.0));
+            uint flickMilli = uint(clamp(flicker * 1000.0, 0.0, 65535.0));
+            uint dCount = uint(clamp(r.Params2.y, 0.0, 255.0));
+            uint dSpace = uint(clamp(r.Params2.z * 1000.0, 0.0, 65535.0));
+            float glowA = clamp(r.Params1.w, 0.0, 1.0);
+
+            ParticleFull pA;
+            pA.Position = vec4(r.PositionSpawnRate.xyz, startR);
+            pA.Velocity = vec4(exhaust, 0.0);
+            pA.Color = r.Params0;
+            pA.Age = 0.0;
+            pA.MaxAge = max(0.05, r.SizeLifeAccDt.y);
+            pA.Size = endR;
+            pA.TypeFlags = typeFlagsReq | (1u << 3);
+            pA.ParentIndex = softMilli | (flickMilli << 16);
+            pA.SegmentIndex = stylePacked | ((dCount & 0xFFu) << 24);
+            pA.EmitterId = eid | (dSpace << 16);
+            pA.TextureIndex = packHalf2x16(vec2(glowA, max(0.0, r.Params2.w)));
+            pA.Extra = vec4(r.Params1.xyz, lengthM);
+
+            gParticlesSpawn.Particles[idxA] = pA;
+
+            // Reused shells remain on the prev alive list; simulate re-emits them.
+            if (!reused)
+            {
+                uint outSlotA = atomicAdd(gCnt.AliveAfterburnerCount, 1u);
+                gAliveAfterburner.Indices[outSlotA] = idxA;
+
+                uint allSlotA = atomicAdd(gCnt.AliveTotalCount, 1u);
+                gAliveAll.Indices[allSlotA] = idxA;
+            }
+            continue;
+        }
+
+        bool isRibbon = (typeFlagsReq & (1u << 1)) != 0u;
+        if (isRibbon)
+        {
+            // Camera-facing ribbon streak: 1 particle = 1 moving head.
+            // Tip-driven (afterburner companion or wing-tip trail): Params2.z / Rotation.w >= 1.5
+            // — singleton snapped to packed Position each simulate step (no ballistic drift).
+            bool tipDriven = r.Params2.z > 1.5 || r.Rotation.w > 1.5;
+
+            uint eidR = uint(r.IdTypeMaxSpawn.x) & 0xFFFFu;
+            uint idxReuseR = 0xFFFFFFFFu;
+            if (tipDriven)
+            {
+                uint scanN = min(gCnt.PrevAliveQuadCount, min(uSim.uTotalParticleCapacity, 8192u));
+                for (uint j = 0u; j < scanN; j++)
+                {
+                    uint pidx = gAlivePrev.Indices[j];
+                    if (pidx >= uSim.uTotalParticleCapacity)
+                        continue;
+                    ParticleFull ep = gParticlesSpawn.Particles[pidx];
+                    if ((ep.TypeFlags & (1u << 1)) == 0u || (ep.TypeFlags & (1u << 3)) == 0u)
+                        continue;
+                    if (ep.Extra.x < 1.5)
+                        continue;
+                    if ((ep.EmitterId & 0xFFFFu) != eidR)
+                        continue;
+                    idxReuseR = pidx;
+                    break;
+                }
+            }
+
+            bool reusedR = idxReuseR != 0xFFFFFFFFu;
+            uint idxR = reusedR ? idxReuseR : idx;
+            if (reusedR)
+            {
+                int deadSlotR = atomicAdd(gCnt.DeadCount, 1);
+                if (deadSlotR >= 0 && uint(deadSlotR) < uSim.uTotalParticleCapacity)
+                    gDead.Indices[uint(deadSlotR)] = idx;
+            }
+
+            uint seed = seedBase ^ (i * 747796405u);
+            float nodeSpacing = max(0.01, tipDriven
+                ? float(r.SeedPad.z) * 0.001
+                : r.Params1.w);
+            if (tipDriven)
+                nodeSpacing = max(0.01, r.Params1.w);
+
+            vec3 endRgb = clamp(r.Params1.xyz, vec3(0.0), vec3(1.0));
+            uint endPacked =
+                (uint(endRgb.r * 255.0) << 16) |
+                (uint(endRgb.g * 255.0) << 8)  |
+                 uint(endRgb.b * 255.0);
+
+            vec3 spawnPos = r.PositionSpawnRate.xyz;
+            float trailDrag = tipDriven ? 0.0 : max(0.0, float(r.SeedPad.z) * 0.01);
+            vec3 vel = vec3(0.0);
+            if (!tipDriven)
+            {
+                float jitter = max(0.0, r.Rotation.w);
+                vec3 baseVel = r.Rotation.xyz;
+                if (dot(baseVel, baseVel) < 1e-8)
+                    baseVel = vec3(0.0, 1.5, 0.0);
+                float jx = (rand01(seed) * 2.0 - 1.0) * jitter;
+                float jy = (rand01(seed) * 2.0 - 1.0) * jitter * 0.35;
+                float jz = (rand01(seed) * 2.0 - 1.0) * jitter;
+                vel = baseVel + vec3(jx, jy, jz);
+
+                float spawnRadius = max(0.0, r.Params2.x);
+                if (spawnRadius > 1e-5)
+                {
+                    float z = rand01(seed) * 2.0 - 1.0;
+                    float t = rand01(seed) * 6.28318530718;
+                    float xy = sqrt(max(0.0, 1.0 - z * z));
+                    vec3 dir = vec3(xy * cos(t), xy * sin(t), z);
+                    float rad = spawnRadius * pow(rand01(seed), 1.0 / 3.0);
+                    spawnPos += dir * rad;
+                }
+            }
+
+            float gravityScale = tipDriven ? 0.0 : max(0.0, r.Params2.y);
+
+            ParticleFull pR;
+            if (reusedR)
+                pR = gParticlesSpawn.Particles[idxR];
+
+            pR.Position = vec4(spawnPos, nodeSpacing);
+            pR.Velocity = tipDriven
+                ? vec4(0.0, 0.0, -1.0, max(0.05, r.SizeLifeAccDt.z))
+                : vec4(vel, trailDrag);
+            pR.Color = r.Params0;
+            pR.Age = reusedR ? min(pR.Age, max(0.05, r.SizeLifeAccDt.y) * 0.25) : 0.0;
+            pR.MaxAge = max(0.01, r.SizeLifeAccDt.y);
+            pR.Size = max(0.0025, r.SizeLifeAccDt.x);
+            pR.TypeFlags = typeFlagsReq | (1u << 3); // Alive
+            pR.ParentIndex = endPacked;
+            if (reusedR)
+            {
+                // Keep history cursor/filled; refresh stiffness only.
+                uint cursor = (pR.SegmentIndex >> 16) & 0xFFu;
+                uint filled = (pR.SegmentIndex >> 24) & 0xFFu;
+                pR.SegmentIndex = (uint(max(0, r.SeedPad.y)) & 0xFFFFu)
+                    | ((cursor & 0xFFu) << 16)
+                    | ((filled & 0xFFu) << 24);
+            }
+            else
+            {
+                pR.SegmentIndex = (uint(max(0, r.SeedPad.y)) & 0xFFFFu) | (0u << 16) | (1u << 24);
+            }
+            pR.EmitterId = eidR;
+            pR.TextureIndex = uint(max(0, r.SeedPad.w));
+            // Extra.x = 2 => tip-driven afterburner companion (simulate snaps from AB request).
+            pR.Extra = tipDriven ? vec4(2.0, endRgb) : vec4(1.0, 0.0, 0.0, gravityScale);
+
+            gParticlesSpawn.Particles[idxR] = pR;
+
+            if (!reusedR)
+            {
+                uint histBase = idxR * RIBBON_MAX_NODES;
+                gRibbonHistory.Nodes[histBase + 0u] = vec4(pR.Position.xyz, uSim.uTime);
+
+                uint outSlot = atomicAdd(gCnt.AliveRibbonCount, 1u);
+                gAliveRibbon.Indices[outSlot] = idxR;
+
+                uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+                gAliveAll.Indices[allSlot] = idxR;
+            }
+            continue;
+        }
+
+        // Quad: standard per-particle spawn
+        // Packed by QuadParticleEmitter.BuildSpawnRequest:
+        // - Rotation.xyz: velocityMin, Rotation.w: EndColor.rgb as uint bits (floatBitsToUint)
+        // - Params0: startColor, Params1.xyz: velocityMax, Params1.w: EndColor.a
+        // - Params2.x: spawnRadius, Params2.y: gravityScale (0 = GravityEnabled off)
+        // - SeedPad.y: orientation mode (0 FaceCamera, 1 Static, 2 Forward, 3 FaceCameraDirection)
+        // - SeedPad.z: yaw/roll centi-degrees (Static); SizeLifeAccDt.z: pitch degrees (Static)
+        uint seed = seedBase ^ (i * 747796405u);
+        vec3 velMin = min(r.Rotation.xyz, r.Params1.xyz);
+        vec3 velMax = max(r.Rotation.xyz, r.Params1.xyz);
+        vec3 vel = vec3(
+            mix(velMin.x, velMax.x, rand01(seed)),
+            mix(velMin.y, velMax.y, rand01(seed)),
+            mix(velMin.z, velMax.z, rand01(seed)));
+
+        uint endRgbBits = floatBitsToUint(r.Rotation.w);
+        vec3 endRgb = vec3(
+            float((endRgbBits >> 16) & 255u),
+            float((endRgbBits >> 8) & 255u),
+            float(endRgbBits & 255u)) / 255.0;
+        endRgb = clamp(endRgb, vec3(0.0), vec3(1.0));
+        uint endPacked =
+            (uint(endRgb.r * 255.0) << 16) |
+            (uint(endRgb.g * 255.0) << 8)  |
+             uint(endRgb.b * 255.0);
+
+        vec3 spawnPos = r.PositionSpawnRate.xyz;
+        float spawnRadius = max(0.0, r.Params2.x);
+        if (spawnRadius > 1e-5)
+        {
+            // Uniform random point inside a sphere of radius spawnRadius.
+            float z = rand01(seed) * 2.0 - 1.0;
+            float t = rand01(seed) * 6.28318530718;
+            float xy = sqrt(max(0.0, 1.0 - z * z));
+            vec3 dir = vec3(xy * cos(t), xy * sin(t), z);
+            float rad = spawnRadius * pow(rand01(seed), 1.0 / 3.0);
+            spawnPos += dir * rad;
+        }
+
+        float gravityScale = max(0.0, r.Params2.y);
+        float collideMode = r.Params2.z; // 0 off, 1 stick/slide, 2 bounce
+        float collideParam = clamp(r.Params2.w, 0.0, 1.0);
+
+        // SeedPad.y: low 2 bits = orientation mode; upper bits = sizeInertia * 1000
+        int modeAndInertia = r.SeedPad.y;
+        uint orientMode = uint(modeAndInertia & 3);
+        float sizeInertia = max(0.01, float(modeAndInertia >> 2) * 0.001);
+        float pitchDeg = r.SizeLifeAccDt.z;
+        float endSize = max(0.001, r.SizeLifeAccDt.w);
+        float startSize = max(0.001, r.SizeLifeAccDt.x);
+        int yawRollPacked = r.SeedPad.z;
+        int yawCenti = (yawRollPacked << 16) >> 16;
+        int rollCenti = yawRollPacked >> 16;
+        float yawDeg = float(yawCenti) * 0.01;
+        float rollDeg = float(rollCenti) * 0.01;
+
+        // Position.w / Velocity.w hold Static euler (degrees). Non-Static keeps Position.w=1, Velocity.w=0.
+        float posW = (orientMode == 1u) ? pitchDeg : 1.0;
+        float velW = (orientMode == 1u) ? yawDeg : 0.0;
+        uint endA = uint(clamp(r.Params1.w, 0.0, 1.0) * 255.0);
+        uint seg = endA;
+        if (orientMode == 1u)
+            seg |= (uint(rollCenti) & 0xFFFFu) << 16;
+
+        // TextureIndex: low 16 = bindless slot; high 16 = half(sizeInertia)
+        uint texIdx = uint(max(0, r.SeedPad.w)) & 0xFFFFu;
+        uint inertiaBits = packHalf2x16(vec2(sizeInertia, 0.0)) & 0xFFFFu;
+
+        p.Position = vec4(spawnPos, posW);
+        p.Velocity = vec4(vel, velW);
+        p.Color = r.Params0; // start color; vertex shader mixes toward end via ParentIndex
+        p.Age = 0.0;
+        p.MaxAge = max(0.01, r.SizeLifeAccDt.y);
+        p.Size = startSize;
+        // TypeFlags bits 8-9 = orientation mode
+        p.TypeFlags = typeFlags | (1u << 3) | ((orientMode & 3u) << 8);
+        p.ParentIndex = endPacked;
+        p.SegmentIndex = seg;
+        p.EmitterId = uint(r.IdTypeMaxSpawn.x);
+        p.TextureIndex = texIdx | (inertiaBits << 16);
+        // Extra.x = gravity scale; Extra.y = collide mode; Extra.z = friction/restitution; Extra.w = end size.
+        p.Extra = vec4(gravityScale, collideMode, collideParam, endSize);
+
+        gParticlesSpawn.Particles[idx] = p;
+
+        {
+            uint outSlot = atomicAdd(gCnt.AliveQuadCount, 1u);
+            gAliveQuads.Indices[outSlot] = idx;
+        }
+
+        uint allSlotQ = atomicAdd(gCnt.AliveTotalCount, 1u);
+        gAliveAll.Indices[allSlotQ] = idx;
+    }
+}
+

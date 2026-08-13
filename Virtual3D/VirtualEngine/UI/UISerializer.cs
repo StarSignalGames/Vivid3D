@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.ComponentModel;
+using OpenTK.Mathematics;
+
+namespace Virtual3D.UI
+{
+    public static class UISerializer
+    {
+        public class UIData
+        {
+            public float[] ReferenceResolution { get; set; } = new float[] { 1920, 1080 };
+            public List<ControlData> Roots { get; set; } = new List<ControlData>();
+        }
+
+        public class ControlData
+        {
+            public string Type { get; set; } = "";
+            public string Name { get; set; } = "";
+            public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
+            public List<ControlData> Children { get; set; } = new List<ControlData>();
+        }
+
+        public static void Save(string path, GameUI ui, Vector2 referenceResolution)
+        {
+            var data = new UIData
+            {
+                ReferenceResolution = new float[] { referenceResolution.X, referenceResolution.Y },
+                Roots = SerializeControlsRecursive(ui.Roots, new HashSet<UIControl>())
+            };
+
+            var options = new JsonSerializerOptions { WriteIndented = true };
+            string json = JsonSerializer.Serialize(data, options);
+            File.WriteAllText(path, json);
+        }
+
+        public static UICollection LoadFromJson(string json, Vector2? targetResolution = null)
+        {
+            if (string.IsNullOrEmpty(json)) return new UICollection();
+
+            try
+            {
+                var data = JsonSerializer.Deserialize<UIData>(json);
+                if (data == null) return new UICollection();
+
+                Vector2 scale = Vector2.One;
+                Vector2 centeringOffset = Vector2.Zero;
+                Vector2 refRes = (data.ReferenceResolution != null && data.ReferenceResolution.Length >= 2) 
+                    ? new Vector2(data.ReferenceResolution[0], data.ReferenceResolution[1]) 
+                    : new Vector2(1920, 1080);
+
+                Vector2 axialScale = Vector2.One;
+                if (targetResolution.HasValue && refRes.X > 0 && refRes.Y > 0)
+                {
+                    // Layout fills the play surface (axial). Control sizes use uniform scale so
+                    // each widget keeps its design aspect ratio (no X/Y stretch).
+                    float scaleX = targetResolution.Value.X / refRes.X;
+                    float scaleY = targetResolution.Value.Y / refRes.Y;
+                    axialScale = new Vector2(scaleX, scaleY);
+                    float uniform = Math.Min(scaleX, scaleY);
+                    scale = new Vector2(uniform, uniform);
+                    centeringOffset = Vector2.Zero;
+
+                    Console.WriteLine($"[UISerializer] Applying UI scale (Uniform size: {uniform}, Axial layout: {axialScale}) (Ref: {refRes}, Target: {targetResolution})");
+                }
+                else
+                {
+                    Console.WriteLine($"[UISerializer] Applying UI scale {scale} (Ref: {refRes}, Target: {targetResolution})");
+                }
+
+                var roots = DeserializeControlsRecursive(data.Roots, scale, axialScale, centeringOffset, refRes, targetResolution, true, targetResolution ?? refRes, refRes);
+                var finalRoots = new UICollection();
+                foreach (var root in roots)
+                {
+                    if (root.GetType().Name == "IDesignerBoard")
+                    {
+                        foreach (var child in root.Children.OfType<UIControl>().ToList()) // Use ToList and cast to UIControl
+                        {
+                            child.Parent = null; // Detach from the board
+                            finalRoots.Add(child);
+                        }
+                    }
+                    else
+                    {
+                        finalRoots.Add(root);
+                    }
+                }
+                return finalRoots;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[UISerializer] Error loading UI from JSON: {ex.Message}");
+                return new UICollection();
+            }
+        }
+
+        public static UICollection Load(string path, Vector2? targetResolution = null)
+        {
+            if (!File.Exists(path)) return new UICollection();
+            return LoadFromJson(File.ReadAllText(path), targetResolution);
+        }
+
+        /// <summary>
+        /// Deep-clone a control (and its children) via the same serialize/deserialize path as .ui files.
+        /// No resolution scaling is applied — the copy keeps design-space sizes and positions.
+        /// </summary>
+        public static UIControl? CloneControl(UIControl source)
+        {
+            if (source == null) return null;
+
+            try
+            {
+                var dataList = SerializeControlsRecursive(new[] { source }, new HashSet<UIControl>());
+                if (dataList.Count == 0) return null;
+
+                // Round-trip through JSON so property values become JsonElement (same as Load).
+                var envelope = new UIData
+                {
+                    ReferenceResolution = new float[] { 1f, 1f },
+                    Roots = dataList
+                };
+                string json = JsonSerializer.Serialize(envelope);
+                var restored = JsonSerializer.Deserialize<UIData>(json);
+                if (restored?.Roots == null || restored.Roots.Count == 0)
+                    return null;
+
+                var roots = DeserializeControlsRecursive(
+                    restored.Roots,
+                    Vector2.One,
+                    Vector2.One,
+                    Vector2.Zero,
+                    Vector2.One,
+                    null,
+                    false,
+                    Vector2.One,
+                    Vector2.One);
+
+                return roots.Count > 0 ? roots[0] : null;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[UISerializer] CloneControl failed: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static List<UIControl> DeserializeControlsRecursive(List<ControlData> controls, Vector2 uniformScale, Vector2 axialScale, Vector2 centeringOffset, Vector2 refRes, Vector2? targetResolution, bool isRootContext, Vector2 currentContextSize, Vector2 designContextSize)
+        {
+            var result = new List<UIControl>();
+            if (controls == null) return result;
+
+            foreach (var data in controls)
+            {
+                Type? type = null;
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    type = assembly.GetType(data.Type);
+                    if (type != null) break;
+                }
+
+                if (type == null)
+                {
+                    // Special case for IDesignerBoard (ignore in game)
+                    if (data.Type.Contains("IDesignerBoard"))
+                    {
+                        result.AddRange(DeserializeControlsRecursive(data.Children, uniformScale, axialScale, centeringOffset, refRes, targetResolution, isRootContext, currentContextSize, designContextSize));
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[UISerializer] Warning: Could not resolve type '{data.Type}'. Skipping.");
+                    }
+                    continue;
+                }
+
+                if (type.IsAbstract) continue;
+
+                try
+                {
+                    var control = Activator.CreateInstance(type) as UIControl;
+                    if (control == null) continue;
+
+                    if (!string.IsNullOrEmpty(data.Name))
+                        control.Name = data.Name;
+
+                    // 1. Set all internal properties first
+                    foreach (var prop in type.GetProperties())
+                    {
+                        if (data.Properties.TryGetValue(prop.Name, out var rawVal))
+                        {
+                            try
+                            {
+                                object? finalVal = rawVal;
+                                if (finalVal is JsonElement je) finalVal = ConvertJsonElement(je, prop.PropertyType);
+                                prop.SetValue(control, finalVal);
+                            }
+                            catch { }
+                        }
+                    }
+
+                    // .ui layouts (menus, HUDs, game chrome) always stay in-display.
+                    // Detachable OS floating panels are created from editor code, not .ui files.
+                    if (control is IWindow loadedWindow)
+                        loadedWindow.CanBeOSWindow = false;
+
+                    Vector2 designSize = control.Size;
+
+                    // 2. Apply Custom Anchoring/Scaling logic
+                    if (targetResolution.HasValue)
+                    {
+                        Vector2 designPos = control.Position;
+                        // designSize is moved up to higher scope
+
+                        // Size: uniform scale preserves each control's design aspect ratio.
+                        // Position: axial scale so layout still spans the full play surface.
+                        float newW = designSize.X * uniformScale.X;
+                        float newH = designSize.Y * uniformScale.Y;
+                        float newX = designPos.X * axialScale.X;
+                        float newY = designPos.Y * axialScale.Y;
+
+                        if (isRootContext && centeringOffset != Vector2.Zero)
+                        {
+                            newX += centeringOffset.X;
+                            newY += centeringOffset.Y;
+                        }
+
+                        // Apply anchoring logic. 
+                        bool hasHorizontalAnchor = control.HorizontalAnchor != UIAnchorX.Left;
+                        bool hasVerticalAnchor = control.VerticalAnchor != UIAnchorY.Top;
+
+                        if (isRootContext || hasHorizontalAnchor || hasVerticalAnchor)
+                        {
+                            Vector2 anchorTargetSize = currentContextSize;
+                            
+                            // Horizontal Anchor
+                            if (control.HorizontalAnchor == UIAnchorX.Right)
+                            {
+                                float distFromRight = designContextSize.X - (designPos.X + designSize.X);
+                                newX = anchorTargetSize.X - distFromRight * axialScale.X - newW;
+                                // Snap to edge if very close (within 5px design margin)
+                                if (distFromRight < 5.0f) newX = anchorTargetSize.X - newW;
+                            }
+                            else if (control.HorizontalAnchor == UIAnchorX.Center)
+                            {
+                                float offsetFromCenter = (designPos.X + designSize.X * 0.5f) - designContextSize.X * 0.5f;
+                                newX = anchorTargetSize.X * 0.5f + (offsetFromCenter * axialScale.X) - newW * 0.5f;
+                            }
+                            else if (control.HorizontalAnchor == UIAnchorX.Stretch)
+                            {
+                                // Stretch intentionally breaks aspect on this axis to fill the parent.
+                                float distFromLeft = designPos.X;
+                                float distFromRight = designContextSize.X - (designPos.X + designSize.X);
+                                
+                                float snapThresholdX = isRootContext ? 30.0f : 5.0f;
+                                if (distFromLeft < snapThresholdX) distFromLeft = 0;
+                                if (distFromRight < snapThresholdX) distFromRight = 0;
+
+                                newX = distFromLeft * axialScale.X;
+                                newW = anchorTargetSize.X - distFromRight * axialScale.X - newX;
+                                
+                                if (isRootContext && distFromRight == 0 && distFromLeft == 0)
+                                {
+                                    newX = 0;
+                                    newW = anchorTargetSize.X;
+                                }
+                            }
+
+                            // Vertical Anchor
+                            if (control.VerticalAnchor == UIAnchorY.Bottom)
+                            {
+                                float distFromBottom = designContextSize.Y - (designPos.Y + designSize.Y);
+                                newY = anchorTargetSize.Y - distFromBottom * axialScale.Y - newH;
+                                if (distFromBottom < 5.0f) newY = anchorTargetSize.Y - newH;
+                            }
+                            else if (control.VerticalAnchor == UIAnchorY.Middle)
+                            {
+                                float offsetFromMiddle = (designPos.Y + designSize.Y * 0.5f) - designContextSize.Y * 0.5f;
+                                newY = anchorTargetSize.Y * 0.5f + (offsetFromMiddle * axialScale.Y) - newH * 0.5f;
+                            }
+                            else if (control.VerticalAnchor == UIAnchorY.Stretch)
+                            {
+                                float distFromTop = designPos.Y;
+                                float distFromBottom = designContextSize.Y - (designPos.Y + designSize.Y);
+                                
+                                float snapThresholdY = isRootContext ? 30.0f : 5.0f;
+                                if (distFromTop < snapThresholdY) distFromTop = 0;
+                                if (distFromBottom < snapThresholdY) distFromBottom = 0;
+
+                                newY = distFromTop * axialScale.Y;
+                                newH = anchorTargetSize.Y - distFromBottom * axialScale.Y - newY;
+
+                                if (isRootContext && distFromBottom == 0 && distFromTop == 0)
+                                {
+                                    newY = 0;
+                                    newH = anchorTargetSize.Y;
+                                }
+                            }
+                        }
+
+                        control.Position = new Vector2(newX, newY);
+                        control.Size = new Vector2(newW, newH);
+                        
+                        // Scale specific properties that were already set by the loop above
+                        float avgScale = (uniformScale.X + uniformScale.Y) * 0.5f;
+                        foreach (var prop in type.GetProperties())
+                        {
+                            if (data.Properties.TryGetValue(prop.Name, out var rawVal))
+                            {
+                                if (prop.Name == "Padding" && rawVal is JsonElement jPad && jPad.ValueKind == JsonValueKind.Array)
+                                {
+                                   var pad = (Vector4)ConvertJsonElement(jPad, typeof(Vector4));
+                                   prop.SetValue(control, new Vector4(pad.X * uniformScale.X, pad.Y * uniformScale.Y, pad.Z * uniformScale.X, pad.W * uniformScale.Y));
+                                }
+                                else if ((prop.Name == "Interval" || prop.Name == "TextScale") && (rawVal is JsonElement jNum && jNum.ValueKind == JsonValueKind.Number))
+                                {
+                                   float val = jNum.GetSingle();
+                                   prop.SetValue(control, val * avgScale);
+                                }
+                            }
+                        }
+                    }
+
+                    // Load children
+                    // Pass BOTH the live scaled size (control.Size) and the original design size (designSize)
+                    var children = DeserializeControlsRecursive(data.Children, uniformScale, axialScale, Vector2.Zero, refRes, targetResolution, false, control.Size, designSize);
+                    foreach (var child in children)
+                    {
+                        // IMPORTANT: Disable world transform preservation during load.
+                        // The saved positions are already local to the intended parent (after scaling).
+                        control.AddChild(child, false);
+                    }
+
+                    result.Add(control);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[UISerializer] Error instantiating {data.Type}: {ex.Message}");
+                }
+            }
+
+            return result;
+        }
+
+        private static Type? ResolveType(string fullName)
+        {
+            Type? type = Type.GetType(fullName);
+            if (type != null) return type;
+
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                type = asm.GetType(fullName);
+                if (type != null) return type;
+            }
+
+            // Simple name fallback
+            string simpleName = fullName;
+            if (simpleName.Contains('.')) simpleName = simpleName.Substring(simpleName.LastIndexOf('.') + 1);
+            
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                type = asm.GetTypes().FirstOrDefault(t => t.Name == simpleName);
+                if (type != null) return type;
+            }
+
+            return null;
+        }
+
+        private static object? ConvertJsonElement(JsonElement je, Type targetType)
+        {
+            bool isNullable = targetType.IsGenericType && targetType.GetGenericTypeDefinition() == typeof(Nullable<>);
+            Type innerType = isNullable ? Nullable.GetUnderlyingType(targetType)! : targetType;
+
+            if (innerType == typeof(Vector2))
+            {
+                var arr = je.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+                return new Vector2(arr[0], arr[1]);
+            }
+            if (innerType == typeof(Vector3))
+            {
+                var arr = je.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+                return new Vector3(arr[0], arr[1], arr[2]);
+            }
+            if (innerType == typeof(Vector4))
+            {
+                var arr = je.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+                return new Vector4(arr[0], arr[1], arr[2], arr[3]);
+            }
+            if (innerType.IsEnum)
+            {
+                if (je.ValueKind == JsonValueKind.String)
+                    return Enum.Parse(innerType, je.GetString()!);
+                if (je.ValueKind == JsonValueKind.Number)
+                    return Enum.ToObject(innerType, je.GetInt32());
+            }
+
+            if (je.ValueKind == JsonValueKind.Number) return Convert.ChangeType(je.GetDouble(), innerType);
+            if (je.ValueKind == JsonValueKind.True) return true;
+            if (je.ValueKind == JsonValueKind.False) return false;
+            if (je.ValueKind == JsonValueKind.String) return je.GetString();
+
+            return null;
+        }
+
+        private static List<ControlData> SerializeControlsRecursive(IEnumerable<UIControl> controls, HashSet<UIControl> visited)
+        {
+            var result = new List<ControlData>();
+            foreach (var control in controls)
+            {
+                if (control == null || visited.Contains(control)) continue;
+                visited.Add(control);
+
+                // If the control is internal (like Window.ContentRoot) or it's the DesignerBoard itself,
+                // we don't save IT, but we should save its children into this list (flattening).
+                if (control.IsInternal || control.GetType().Name == "IDesignerBoard")
+                {
+                    result.AddRange(SerializeControlsRecursive(control.Children, visited));
+                    continue;
+                }
+
+                var data = new ControlData
+                {
+                    Type = control.GetType().FullName ?? control.GetType().Name,
+                    Name = control.Name,
+                    Properties = new Dictionary<string, object>(),
+                    Children = SerializeControlsRecursive(control.Children, visited)
+                };
+
+                // Use reflection to get browsable properties
+                var props = control.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0 && 
+                           p.GetCustomAttribute<BrowsableAttribute>()?.Browsable != false);
+
+                foreach (var prop in props)
+                {
+                    // Skip hierarchy properties
+                    if (prop.Name == "Parent" || prop.Name == "Children" || prop.Name == "Name" || prop.Name == "OwnerUI" || prop.Name == "IsInternal") continue;
+                    
+                    try
+                    {
+                        object? val = prop.GetValue(control);
+                        if (val == null) continue;
+
+                        Type pt = prop.PropertyType;
+                        bool isSimple = pt.IsPrimitive || pt == typeof(string) || pt.IsEnum || 
+                                        pt == typeof(Vector2) || pt == typeof(Vector3) || pt == typeof(Vector4);
+
+                        if (!isSimple) continue; // Skip complex types like Tex2D, UIControl, etc
+
+                        // Convert complex types for JSON
+                        if (val is Vector2 v2) data.Properties[prop.Name] = new float[] { v2.X, v2.Y };
+                        else if (val is Vector3 v3) data.Properties[prop.Name] = new float[] { v3.X, v3.Y, v3.Z };
+                        else if (val is Vector4 v4) data.Properties[prop.Name] = new float[] { v4.X, v4.Y, v4.Z, v4.W };
+                        else if (val.GetType().IsEnum) data.Properties[prop.Name] = val.ToString();
+                        else data.Properties[prop.Name] = val;
+                    }
+                    catch { }
+                }
+
+                result.Add(data);
+            }
+            return result;
+        }
+    }
+}

@@ -1,0 +1,110 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Create Terrain - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>3D Scene Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="toolbar gizmo">Toolbar</a>
+  <a href="menus.html" data-search="menus file create">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace panels</h3>
+  <a href="scene-view.html" data-search="viewport camera play">Scene View</a>
+  <a href="scene-graph.html" data-search="hierarchy drop">Scene Graph</a>
+  <a href="properties.html" data-search="inspector properties">Properties</a>
+  <a href="content-browser.html" data-search="content browser assets">Content Browser</a>
+  <a href="console.html" data-search="console log">Console</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools windows</h3>
+  <a href="render-settings.html" data-search="render settings vsm">Render Settings</a>
+  <a href="lightmapper.html" data-search="lightmapper bake">Lightmapper</a>
+  <a href="csg-tools.html" data-search="csg boolean">CSG Tools</a>
+  <a href="blend-space.html" data-search="blend space animation">Blend Space</a>
+  <a href="navigation.html" data-search="navigation bake">Navigation</a>
+  <a href="terrain-tools.html" data-search="terrain brush paint">Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Create / Fun</h3>
+  <a href="create-terrain.html" data-search="flat heightmap noise terrain" class="active">Create Terrain</a>
+  <a href="internet-radio.html" data-search="internet radio">Internet Radio</a>
+  <a href="nes-player.html" data-search="nes player rom">NES Player</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+  <a href="../../api/gui/editor.html" data-search="ieditorwindow">Editor windows API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">3D Scene Editor</a><span class='sep'>/</span><span>Create Terrain</span></div></div>
+      <h1>Create Terrain</h1>
+<p class="lead">Create - Add Terrain opens one of three dialogs in <code class="inline">ITerrainDialog.cs</code>. On success, <code class="inline">PlaceTerrainNode</code> adds a <code class="inline">TerrainData</code> root named Terrain at the origin and bakes.</p>
+
+<h2>Flat Terrain</h2>
+<p>Title <strong>Flat Terrain</strong> (<code class="inline">ITerrainFlatDialog</code>). Zero-height canvas for sculpting and painting.</p>
+<figure class="doc-figure"><img src="../../assets/editor/s3d-editor/dialog-terrain-flat.png" alt="Flat Terrain" /></figure>
+<table class="api-table">
+  <tr><th>Control</th><th>Notes</th></tr>
+  <tr><td>Presets</td><td>Compact 64m / Standard 256m / Large 512m (sets size, verts, height scale)</td></tr>
+  <tr><td>World Size</td><td>Width, Depth, Height Scale (meters); Square terrain links W x D</td></tr>
+  <tr><td>Mesh Detail</td><td>Verts X / Verts Z (integer)</td></tr>
+  <tr><td>Summary</td><td>Live summary of resolution and world size</td></tr>
+  <tr><td>Create Flat Terrain</td><td>Invokes <code>OnCreate(resX, resZ, worldW, worldD, heightScale)</code></td></tr>
+</table>
+
+<h2>Height Map Terrain</h2>
+<p>Title <strong>Height Map Terrain</strong> (<code class="inline">ITerrainHeightMapDialog</code>). Brightness encodes elevation (dark = low).</p>
+<figure class="doc-figure"><img src="../../assets/editor/s3d-editor/dialog-terrain-heightmap.png" alt="Height Map Terrain" /></figure>
+<table class="api-table">
+  <tr><th>Control</th><th>Notes</th></tr>
+  <tr><td>Import zone / Browse</td><td>FileBrowser filter <code>*.png;*.jpg;*.jpeg;*.bmp;*.tga</code></td></tr>
+  <tr><td>World Width / Depth / Height Scale</td><td>Meters; optional square link</td></tr>
+  <tr><td>Quality</td><td><code>TerrainHeightmapQuality</code> (sets grid resolution)</td></tr>
+  <tr><td>Smooth terrain</td><td>Passed to <code>LoadHeightmapData</code></td></tr>
+  <tr><td>Height Preview</td><td>Live preview after import</td></tr>
+  <tr><td>Create from Height Map</td><td>Requires imported data first</td></tr>
+</table>
+
+<h2>Procedural Noise Terrain</h2>
+<p>Title <strong>Procedural Noise Terrain</strong> (<code class="inline">ITerrainNoiseDialog</code>). fBm Perlin via <code class="inline">TerrainNoiseSettings</code>.</p>
+<figure class="doc-figure"><img src="../../assets/editor/s3d-editor/dialog-terrain-noise.png" alt="Noise Terrain" /></figure>
+<table class="api-table">
+  <tr><th>Control</th><th>Notes</th></tr>
+  <tr><td>Presets</td><td>Rolling Hills / Mountains / Plains / Islands</td></tr>
+  <tr><td>World and Mesh</td><td>Width, Depth, Verts X/Z, Height Scale, square link</td></tr>
+  <tr><td>Seed + Randomize Seed</td><td>Integer seed</td></tr>
+  <tr><td>Feature Scale / Octaves / Persistence / Lacunarity</td><td>Sliders; live preview</td></tr>
+  <tr><td>Offset X / Z</td><td>Noise sampling offsets</td></tr>
+  <tr><td>Create Noise Terrain</td><td><code>ApplyNoise</code> then place node</td></tr>
+</table>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Per-froxel unshadowed in-scatter (σs·L·phase). Cloud cookie is applied in integrate
+// AFTER blur so shaft structure is not washed out (Frostbite / Enshrouded pattern).
+#include "volumetric_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer LightBuffer { RTLight lights[]; };
+layout(set = 1, binding = 0, rgba16f) uniform image3D uInjectVolume;
+
+// Set 2 kept compatible with shadow layout (cookie sampled in integrate only).
+layout(set = 2, binding = 8) uniform sampler2D uCloudShadow;
+layout(std140, set = 2, binding = 9) uniform CloudShadowParams {
+    vec3 uCloudShadowCenter;
+    float uCloudShadowStrength;
+    vec3 uCloudShadowHalfExtents;
+    float uCloudShadowDeferredStrength;
+    vec3 uCloudShadowSunDir;
+    float uCloudShadowPad1;
+} cloudShadow;
+
+#include "volumetric_scatter.glsl"
+
+layout(push_constant) uniform Constants {
+    mat4 uInverseProjection;
+    mat4 uView;
+    mat4 uInverseView;
+    vec3 uCamPos;
+    float uNear;
+    float uFar;
+    int uLightCount;
+    vec2 uResolution;
+    vec2 uJitter;
+    layout(offset = 232) float uVolNear;
+    layout(offset = 236) float uVolFar;
+    layout(offset = 240) ivec3 uGridSize;
+    layout(offset = 252) int uFroxelGridZ;
+} push;
+
+void froxelCellCenter(ivec3 coord, out vec3 worldPos) {
+    ivec2 grid = froxelGridXY(push.uResolution);
+    vec2 uv = (vec2(coord.xy) + vec2(0.5)) / vec2(grid);
+    float zNear, zFar;
+    froxelSliceLinearDepths(coord.z, push.uFroxelGridZ, push.uVolNear, push.uVolFar, zNear, zFar);
+    worldPos = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, (zNear + zFar) * 0.5);
+}
+
+void main() {
+    ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
+    ivec2 grid = froxelGridXY(push.uResolution);
+    if (coord.x >= grid.x || coord.y >= grid.y || coord.z >= push.uFroxelGridZ) return;
+
+    vec3 worldPos;
+    froxelCellCenter(coord, worldPos);
+
+    vec3 scatterSource = vec3(0.0);
+    for (int i = 0; i < push.uLightCount; i++) {
+        RTLight light = lights[i];
+        if (light.IsVolumetric == 0) continue;
+        scatterSource += evalVolumetricScatter(worldPos, push.uCamPos, push.uLightCount, push.uVolFar, i);
+    }
+
+    imageStore(uInjectVolume, coord, vec4(scatterSource, VOLUMETRIC_EXTINCTION));
+}

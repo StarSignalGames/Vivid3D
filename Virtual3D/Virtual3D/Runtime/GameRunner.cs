@@ -1,0 +1,382 @@
+using Virtual3D.States;
+using Virtual3D.Core;
+using Virtual3D.Draw;
+using Virtual3D.Scripting;
+using OpenTK.Windowing.Common;
+using OpenTK.Graphics.OpenGL4;
+using OpenTK.Mathematics;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+namespace VirtualEditor.Runtime
+{
+    /// <summary>
+    /// A standalone state manager that runs compiled user states independently
+    /// of the main editor state stack. Renders into a provided RenderTarget2D.
+    /// </summary>
+    public class GameRunner : IDisposable, IStateHost
+    {
+        private Stack<State> _stateStack = new Stack<State>();
+        private IStateHost _window;
+        private Draw2D? _renderer;
+        private Assembly? _compiledAssembly;
+        private Assembly? _previousScriptAssembly;
+        private bool _isFirstFrame = true;
+
+        public bool IsRunning => _stateStack.Count > 0;
+        public string StatusMessage { get; private set; } = "";
+
+        // IStateHost implementation
+        public Vector2i ClientSize { get; set; }
+        public Vector2i FramebufferSize => ClientSize;
+        public Vector2i Location { get => _window.Location; set => _window.Location = value; }
+        public WindowBorder WindowBorder { get => _window.WindowBorder; set => _window.WindowBorder = value; }
+        public WindowState WindowState { get => _window.WindowState; set => _window.WindowState = value; }
+        public OpenTK.Windowing.GraphicsLibraryFramework.MouseState MouseState => _window.MouseState;
+        public OpenTK.Windowing.GraphicsLibraryFramework.KeyboardState KeyboardState => _window.KeyboardState;
+        public Virtual3D.Audio.GameMusic ThemeMusic { get; } = new Virtual3D.Audio.GameMusic();
+        public Virtual3D.Draw.Tex2D? Cursor { get; set; }
+        public CursorState CursorState { get => _window.CursorState; set => _window.CursorState = value; }
+        public OpenTK.Mathematics.Vector2 MousePosition
+        {
+            get => _window.MousePosition;
+            set => _window.MousePosition = value;
+        }
+        public bool IsFocused => _window.IsFocused;
+        public string Title { get => _window.Title; set => _window.Title = value; }
+        public Virtual3D.Draw.Font? CurrentFont { get; set; }
+        public Virtual3D.UI.UITheme? CurrentTheme { get; set; }
+        public int FPS => _window.FPS;
+
+        public void Close()
+        {
+            Stop();
+        }
+
+        public GameRunner(IStateHost window)
+        {
+            _window = window;
+        }
+
+        /// <summary>
+        /// Compile the state files and start running the initial state.
+        /// </summary>
+        /// <param name="projectDir">The project root directory.</param>
+        /// <param name="initialStatePath">Relative path to the initial state .cs file.</param>
+        /// <param name="additionalStatePaths">Relative paths to additional state .cs files.</param>
+        /// <returns>True if compilation and instantiation succeeded.</returns>
+        public bool CompileAndStart(string projectDir, string initialStatePath, List<string> additionalStatePaths)
+        {
+            Stop();
+            _isFirstFrame = true;
+            // Same project re-run (path unchanged) still needs a blank register for a fresh session.
+            Register.Clear();
+            ProjectInfo.CurrentRunMode = RunMode.Playing;
+            // Default to GUI until we know the state type; GameState switches to Game below.
+            Virtual3D.Input.GameInput.SuppressHostCursorGrab = true;
+            Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, this);
+
+            // Ensure isolated renderer is ready
+            if (_renderer == null)
+            {
+                int w = ClientSize.X > 0 ? ClientSize.X : 800;
+                int h = ClientSize.Y > 0 ? ClientSize.Y : 600;
+                _renderer = new Draw2D(w, h);
+            }
+
+            // Collect all .cs files to compile, deduplicating by normalized relative path
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var filesToCompile = new List<string>();
+
+            string initialFullPath = Path.Combine(projectDir, initialStatePath);
+            bool initialExistsVFS = Virtual3D.Core.ResourceManager.LoadVFileData(initialStatePath) != null;
+            bool initialExistsDisk = File.Exists(initialFullPath);
+
+            if (!initialExistsVFS && !initialExistsDisk)
+            {
+                string vfsStatus = Virtual3D.Core.ResourceManager.IsVFSLoaded ? "Loaded" : "Not Loaded";
+                StatusMessage = $"Initial state file not found: {initialStatePath}\n(VFS: {vfsStatus}, Disk: {(initialExistsDisk ? "Exists" : "Missing")})";
+                return false;
+            }
+
+            if (seen.Add(initialStatePath))
+                filesToCompile.Add(initialStatePath);
+
+            foreach (var path in additionalStatePaths)
+            {
+                if (!seen.Add(path))
+                    continue;
+
+                string fullPath = Path.Combine(projectDir, path);
+                bool existsVFS = Virtual3D.Core.ResourceManager.LoadVFileData(path) != null;
+                bool existsDisk = File.Exists(fullPath);
+
+                if (existsVFS || existsDisk)
+                    filesToCompile.Add(path);
+                else
+                    Console.WriteLine($"[GameRunner] Warning: State file not found: {path}");
+            }
+
+            // Compile using Roslyn (same approach as ScriptManager)
+            _compiledAssembly = CompileFiles(filesToCompile);
+            if (_compiledAssembly == null)
+            {
+                return false;
+            }
+
+            _previousScriptAssembly = ScriptManager.Instance.CurrentAssembly;
+            ScriptManager.Instance.CurrentAssembly = _compiledAssembly;
+
+            // Find the initial state class
+            string initialClassName = Path.GetFileNameWithoutExtension(initialStatePath);
+            Type? stateType = FindStateType(_compiledAssembly, initialClassName);
+            if (stateType == null)
+            {
+                StatusMessage = $"Could not find a State class named '{initialClassName}' in the compiled assembly.";
+                return false;
+            }
+
+            // Ensure isolated renderer is updated to current client size if it was already created
+            if (_renderer.ScreenWidth != ClientSize.X || _renderer.ScreenHeight != ClientSize.Y)
+            {
+                _renderer.Resize(ClientSize.X, ClientSize.Y);
+            }
+
+            // Instantiate and start the state
+            try
+            {
+                var state = (State?)Activator.CreateInstance(stateType);
+                if (state == null)
+                {
+                    StatusMessage = $"Failed to instantiate state: {initialClassName}";
+                    return false;
+                }
+
+                // Sync renderer early so InitState can use it
+                GameManager.Renderer = _renderer;
+                Virtual3D.Core.GameManager.StateHost = this;
+
+                PushState(state);
+
+                // Capture the UI state set by the game's InitState
+                this.CurrentFont = Virtual3D.UI.GameUI.CurrentFont;
+                this.CurrentTheme = Virtual3D.UI.GameUI.CurrentTheme;
+
+                StatusMessage = $"Running: {initialClassName}";
+                Console.WriteLine($"[GameRunner] Started state: {initialClassName}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Error starting state: {ex.Message}";
+                Console.WriteLine($"[GameRunner] Error: {ex}");
+                return false;
+            }
+        }
+
+        private Assembly? CompileFiles(List<string> files)
+        {
+            try
+            {
+                var syntaxTrees = files.Select(file =>
+                {
+                    string? scriptSource = Virtual3D.Core.ResourceManager.LoadVFileText(file);
+                    if (scriptSource == null)
+                    {
+                        var fullPath = Virtual3D.Core.ResourceManager.GetPath(file);
+                        scriptSource = File.Exists(fullPath) ? File.ReadAllText(fullPath) : "";
+                    }
+                    return Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
+                        scriptSource, path: file);
+                }).ToArray();
+
+                string assemblyName = $"GamePreview_{Guid.NewGuid()}";
+
+                var references = new List<Microsoft.CodeAnalysis.MetadataReference>();
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    try
+                    {
+                        if (assembly.IsDynamic || string.IsNullOrWhiteSpace(assembly.Location))
+                            continue;
+                        references.Add(Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(assembly.Location));
+                    }
+                    catch
+                    {
+                        // Ignore assemblies that throw when fetching location
+                    }
+                }
+
+                var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+                    assemblyName,
+                    syntaxTrees: syntaxTrees,
+                    references: references,
+                    options: new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+                        Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+
+                using (var ms = new MemoryStream())
+                {
+                    var result = compilation.Emit(ms);
+
+                    if (!result.Success)
+                    {
+                        var errors = result.Diagnostics.Where(d =>
+                            d.IsWarningAsError || d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+
+                        StatusMessage = "Compilation failed:\n";
+                        foreach (var diag in errors)
+                        {
+                            StatusMessage += $"  {diag.GetMessage()}\n";
+                            Console.WriteLine($"[GameRunner] {diag.Id}: {diag.GetMessage()}");
+                        }
+                        return null;
+                    }
+
+                    ms.Seek(0, SeekOrigin.Begin);
+                    var assembly = Assembly.Load(ms.ToArray());
+                    Console.WriteLine($"[GameRunner] Compiled successfully: {assemblyName}");
+                    return assembly;
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Compilation error: {ex.Message}";
+                Console.WriteLine($"[GameRunner] Compile exception: {ex}");
+                return null;
+            }
+        }
+
+        private Type? FindStateType(Assembly assembly, string className)
+        {
+            return assembly.GetTypes().FirstOrDefault(t =>
+                (t.Name == className || t.FullName?.EndsWith("." + className) == true) &&
+                typeof(State).IsAssignableFrom(t) &&
+                !t.IsAbstract);
+        }
+
+        /// <summary>
+        /// Find all State types in the compiled assembly (for future Push/Pop support).
+        /// </summary>
+        public Type? FindCompiledStateType(string className)
+        {
+            if (_compiledAssembly == null) return null;
+            return FindStateType(_compiledAssembly, className);
+        }
+
+        public void PushState(State state)
+        {
+            state.Window = this;
+            _stateStack.Push(state);
+            ApplyInputModeForState(state);
+            state.InitState();
+            StatusMessage = $"Running: {state.GetType().Name}";
+        }
+
+        /// <summary>
+        /// Logos/menus (plain State) use free-cursor GUI input so preview chrome stays usable.
+        /// Playable GameState previews grab the cursor for look (same as S3DEditor play).
+        /// </summary>
+        private void ApplyInputModeForState(State state)
+        {
+            bool isGame = state is GameState;
+            // Menus/intro: keep editor cursor free so the preview window can be dragged/closed.
+            // In-world GameState: allow host grab so MouseDelta drives look like Scene View play.
+            Virtual3D.Input.GameInput.SuppressHostCursorGrab = !isGame;
+            Virtual3D.Input.GameInput.SetMouseMode(
+                isGame ? Virtual3D.Input.MouseMode.Game : Virtual3D.Input.MouseMode.GUI,
+                this);
+
+            // Test Project keeps CurrentRunMode=Playing for the whole preview. Menu states
+            // must still receive clicks (GameUI otherwise ignores input while Playing).
+            if (!isGame)
+                state.UI.AllowInputDuringPlay = true;
+        }
+
+        public void PopState()
+        {
+            if (_stateStack.Count > 0)
+            {
+                var state = _stateStack.Pop();
+                state.DestroyState();
+            }
+        }
+
+        public State? GetCurrentState()
+        {
+            return _stateStack.Count > 0 ? _stateStack.Peek() : null;
+        }
+
+        public void Update(FrameEventArgs args)
+        {
+            // Always clamp — New Game → SBeginGame loads/bakes mid-frame and the next
+            // Update can see a multi-second hitch that tunnels the FPS capsule.
+            double dt = Math.Min(Math.Max(args.Time, 0.0), 0.05);
+            if (_isFirstFrame)
+            {
+                dt = 0.016;
+                _isFirstFrame = false;
+            }
+
+            args = new FrameEventArgs(dt);
+            ThemeMusic.Update((float)args.Time);
+            GetCurrentState()?.UpdateState(args);
+        }
+
+        public void Render(Draw2D renderer)
+        {
+            var state = GetCurrentState();
+            if (state == null) return;
+
+            // Ensure GameManager is using the correct renderer for this preview
+            GameManager.Renderer = renderer;
+
+            // The state renders its own content (including UI, shadows, etc.)
+            state.RenderState(args: new FrameEventArgs(0));
+        }
+
+        public void Stop()
+        {
+            ThemeMusic.StopImmediate();
+            Virtual3D.World.CineAudioTrack.StopAllActive();
+            ProjectInfo.CurrentRunMode = RunMode.Stopped;
+            Virtual3D.Input.GameInput.SuppressHostCursorGrab = false;
+            Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, _window);
+            Virtual3D.Core.GameManager.StateHost = _window;
+
+            if (_previousScriptAssembly != null)
+            {
+                ScriptManager.Instance.CurrentAssembly = _previousScriptAssembly;
+                _previousScriptAssembly = null;
+            }
+
+            try
+            {
+                Virtual3D.Vulkan.VulkanEngine.Context?.SafeDeviceWaitIdle();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameRunner] GPU wait before stop failed: {ex.Message}");
+            }
+
+            while (_stateStack.Count > 0)
+            {
+                var state = _stateStack.Pop();
+                state.DestroyState();
+            }
+
+            _renderer?.Dispose();
+            _renderer = null;
+            _compiledAssembly = null;
+            StatusMessage = "Stopped";
+            Console.WriteLine("[GameRunner] Stopped");
+        }
+
+        public void Dispose()
+        {
+            Stop();
+        }
+    }
+}

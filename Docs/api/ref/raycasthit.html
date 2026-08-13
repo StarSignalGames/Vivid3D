@@ -1,0 +1,211 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RayCastHit - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit" class="active">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>RayCastHit</span></div>
+      </div>
+      <h1>RayCastHit</h1>
+<p class="lead">Result of scene and GameNode raycasts. Namespace: <code class="inline">Virtual3D.World</code>.</p>
+
+
+<p><strong>11</strong> members.</p>
+<div class="toc-api">  <a href="#sec-transforms">Transforms</a>
+  <a href="#sec-other">Other</a></div>
+<h2 id="sec-transforms">Transforms</h2>
+<ul class="toc">
+  <li><a href="#RayCastHit.Position"><code>Position</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="RayCastHit.Position">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.Position">Position</a></h3>
+  <code class="member-sig">Vector3 Position { get; set; }</code>
+  <p>World hit position.</p>
+
+</div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#RayCastHit.Hit"><code>Hit</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.Distance"><code>Distance</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.Fraction"><code>Fraction</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.Normal"><code>Normal</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.RayOrigin"><code>RayOrigin</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.RayDirection"><code>RayDirection</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.HitNode"><code>HitNode</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.HitComponent"><code>HitComponent</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.HitGameNode"><code>HitGameNode</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#RayCastHit.Miss"><code>Miss</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="RayCastHit.Hit">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.Hit">Hit</a></h3>
+  <code class="member-sig">bool Hit { get; set; }</code>
+  <p>Whether ray hit something.</p>
+
+</div>
+<div class="member" id="RayCastHit.Distance">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.Distance">Distance</a></h3>
+  <code class="member-sig">float Distance { get; set; }</code>
+  <p>Hit distance (MaxValue if miss).</p>
+
+</div>
+<div class="member" id="RayCastHit.Fraction">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.Fraction">Fraction</a></h3>
+  <code class="member-sig">float Fraction { get; set; }</code>
+  <p>0-1 along cast when Hit.</p>
+
+</div>
+<div class="member" id="RayCastHit.Normal">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.Normal">Normal</a></h3>
+  <code class="member-sig">Vector3 Normal { get; set; }</code>
+  <p>World surface normal.</p>
+
+</div>
+<div class="member" id="RayCastHit.RayOrigin">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.RayOrigin">RayOrigin</a></h3>
+  <code class="member-sig">Vector3 RayOrigin { get; set; }</code>
+  <p>Cast origin.</p>
+
+</div>
+<div class="member" id="RayCastHit.RayDirection">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.RayDirection">RayDirection</a></h3>
+  <code class="member-sig">Vector3 RayDirection { get; set; }</code>
+  <p>Cast direction.</p>
+
+</div>
+<div class="member" id="RayCastHit.HitNode">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.HitNode">HitNode</a></h3>
+  <code class="member-sig">GraphNode? HitNode { get; set; }</code>
+  <p>Hit graph node.</p>
+
+</div>
+<div class="member" id="RayCastHit.HitComponent">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.HitComponent">HitComponent</a></h3>
+  <code class="member-sig">NodeComponent? HitComponent { get; set; }</code>
+  <p>Hit component.</p>
+
+</div>
+<div class="member" id="RayCastHit.HitGameNode">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.HitGameNode">HitGameNode</a></h3>
+  <code class="member-sig">GameNode? HitGameNode { get; }</code>
+  <p>Nearest GameNode ancestor.</p>
+
+</div>
+<div class="member" id="RayCastHit.Miss">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#RayCastHit.Miss">Miss</a></h3>
+  <code class="member-sig">static RayCastHit Miss { get; }</code>
+  <p>Miss sentinel.</p>
+
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "atmosphere_common.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D uTransmittance;
+layout(set = 0, binding = 1) uniform sampler2D uMultiScatter;
+layout(std430, set = 0, binding = 2) buffer ShOut {
+    vec4 coeffs[9]; // RGB + pad; radiance SH L2
+    float useSkySh; // 1 when valid — deferred samples this instead of irradiance cube
+    float padA;
+    float padB;
+    float padC;
+} shOut;
+
+layout(push_constant) uniform ShPush {
+    vec3 sunDir;
+    float sunIntensity;
+    vec3 moonDir;
+    float moonIntensity;
+    vec3 moonTint;
+    float moonPhase;
+    float nightFactor;
+    float exposure;
+    float pad0;
+    float pad1;
+} push;
+
+shared vec3 sSh[9][64];
+
+// Real spherical harmonics Y_lm (not scaled) — Ramamoorthi convention used with irradiance reconstruct.
+void evalShBasis(vec3 d, out float y[9]) {
+    float x = d.x, yy = d.y, z = d.z;
+    y[0] = 0.282095;
+    y[1] = 0.488603 * yy;
+    y[2] = 0.488603 * z;
+    y[3] = 0.488603 * x;
+    y[4] = 1.092548 * x * yy;
+    y[5] = 1.092548 * yy * z;
+    y[6] = 0.315392 * (3.0 * z * z - 1.0);
+    y[7] = 1.092548 * x * z;
+    y[8] = 0.546274 * (x * x - yy * yy);
+}
+
+// Low-discrepancy direction on the sphere (Fibonacci / Vogel).
+vec3 fibonacciSphere(uint i, uint n) {
+    float phi = acos(1.0 - 2.0 * (float(i) + 0.5) / float(n));
+    float theta = 2.399963229728653 * float(i); // golden angle
+    float s = sin(phi);
+    return vec3(cos(theta) * s, cos(phi), sin(theta) * s);
+}
+
+vec3 sampleSky(vec3 dir) {
+    vec3 d = normalize(dir);
+    vec3 sky = atmSkyLuminance(uTransmittance, uMultiScatter, d, normalize(push.sunDir), 16);
+    // Soft sun/moon contribution for diffuse SH (no hard disc fireflies, no stars).
+    float sunDot = max(dot(d, normalize(push.sunDir)), 0.0);
+    sky += ATM_SOLAR_IRRADIANCE * max(push.sunIntensity, 0.0) * pow(sunDot, 256.0) * 4.0;
+    float moonDot = max(dot(d, normalize(push.moonDir)), 0.0);
+    sky += push.moonTint * max(push.moonIntensity, 0.0) * pow(moonDot, 128.0) * 1.5;
+    // Night: keep a minimal deep-sky fill so SH doesn't go to pure zero (avoids smear artifacts later).
+    sky += vec3(0.002, 0.003, 0.006) * push.nightFactor;
+    if (any(isnan(sky)) || any(isinf(sky))) sky = vec3(0.0);
+    return sky * push.exposure;
+}
+
+void main() {
+    const uint SAMPLE_COUNT = 512u;
+    uint lid = gl_LocalInvocationID.x;
+
+    vec3 local[9];
+    for (int k = 0; k < 9; k++) local[k] = vec3(0.0);
+
+    for (uint i = lid; i < SAMPLE_COUNT; i += 64u) {
+        vec3 dir = fibonacciSphere(i, SAMPLE_COUNT);
+        // Upper hemisphere bias: sky dominates; still include lower for ground bounce approx.
+        vec3 col = sampleSky(dir);
+        float y[9];
+        evalShBasis(dir, y);
+        float w = 4.0 * PI_ATM / float(SAMPLE_COUNT);
+        for (int k = 0; k < 9; k++)
+            local[k] += col * y[k] * w;
+    }
+
+    for (int k = 0; k < 9; k++)
+        sSh[k][lid] = local[k];
+    barrier();
+
+    // Parallel reduce within workgroup
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (lid < stride) {
+            for (int k = 0; k < 9; k++)
+                sSh[k][lid] += sSh[k][lid + stride];
+        }
+        barrier();
+    }
+
+    if (lid == 0u) {
+        for (int k = 0; k < 9; k++)
+            shOut.coeffs[k] = vec4(sSh[k][0], 0.0);
+        shOut.useSkySh = 1.0;
+        shOut.padA = 0.0;
+        shOut.padB = 0.0;
+        shOut.padC = 0.0;
+    }
+}

@@ -1,0 +1,118 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Raycasts and queries - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query" class="active">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a><span class='sep'>/</span><span>Raycasts and queries</span></div></div>
+      <h1>5. Raycasts and queries</h1>
+<p class="lead">Raycasts answer what lies along a segment. Use GameNode casts for actor-relative sensing and CurrentScene picks for screen, camera, and world queries.</p>
+
+<h2>Choose the cast that states intent</h2>
+<table class="api-table">
+  <tr><th>API</th><th>Meaning</th></tr>
+  <tr><td><code>RayCastForward(distance)</code></td><td>From this node along local Forward.</td></tr>
+  <tr><td><code>RayCastUp(distance)</code></td><td>From this node along local +Y.</td></tr>
+  <tr><td><code>RayCastDown(distance)</code></td><td>From this node along world -Y.</td></tr>
+  <tr><td><code>RayCastTo(worldEnd)</code></td><td>From this node to an exact world point.</td></tr>
+  <tr><td><code>CurrentScene.MousePick(screenPos)</code></td><td>From the active viewport through a screen coordinate.</td></tr>
+  <tr><td><code>CurrentScene.CameraPick(screenPos)</code></td><td>Explicit alias for camera-oriented screen picking.</td></tr>
+  <tr><td><code>CurrentScene.GroundCast(origin)</code></td><td>World -Y from an arbitrary origin.</td></tr>
+</table>
+<pre><code><span class="kw">if</span> (<span class="fn">RayCast</span>(Forward, 25f, <span class="kw">out var</span> hit, <span class="ty">TransformSpace</span>.World))
+{
+    DebugDraw.<span class="fn">Line</span>(hit.RayOrigin, hit.Position);
+    DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.15f, duration: 0.25f);
+}</code></pre>
+<p>The return-value form is convenient when you need the complete <code class="inline">RayCastHit</code>. The bool/out overload reads naturally in a conditional. Inspect <code class="inline">Hit</code>, <code class="inline">Position</code>, <code class="inline">Normal</code>, <code class="inline">Distance</code>, and <code class="inline">HitGameNode</code>. A GameNode cast ignores its owning subtree so the actor does not immediately hit its own mesh.</p>
+
+<h2>Scene picking and explicit ignore lists</h2>
+<pre><code>CurrentScene.<span class="fn">PreferGpuPicking</span>();
+
+<span class="kw">var</span> picked = CurrentScene.<span class="fn">MousePick</span>(
+    CurrentInput.MousePosition,
+    <span class="kw">new</span> <span class="ty">GraphNode</span>[] { <span class="kw">this</span> },
+    ignoreSubtrees: <span class="kw">true</span>);
+
+<span class="kw">if</span> (picked.Hit)
+    DebugDraw.<span class="fn">Sphere</span>(picked.Position, 0.1f, duration: 0.1f);</code></pre>
+<p>GPU picking can improve viewport-style selection when supported. Keep CPU raycasts for gameplay physics questions and use an ignore list when the query originates outside a GameNode helper. Ignoring the whole self-subtree handles weapons, child meshes, and attachments together.</p>
+
+<h2>Recipe: soft aim assist</h2>
+<pre><code><span class="kw">var</span> shot = <span class="fn">RayCastForward</span>(80f);
+<span class="kw">if</span> (!shot.Hit)
+{
+    <span class="kw">var</span> target = CurrentScene.<span class="fn">FindNearest</span>&lt;<span class="ty">Enemy</span>&gt;(
+        WorldPosition + Forward * 18f, 5f);
+    <span class="kw">if</span> (target != <span class="kw">null</span> &amp;&amp;
+        CurrentScene.<span class="fn">HasLineOfSight</span>(<span class="kw">this</span>, target))
+        shot = <span class="fn">RayCastTo</span>(target.WorldPosition);
+}
+
+<span class="kw">if</span> (shot.Hit)
+    CurrentScene.<span class="fn">PlayFX</span>(<span class="st">"fx/hit.particlefx.json"</span>, shot.Position);</code></pre>
+<p>Keep the assist radius small and require line of sight. Direct aim wins; assistance only fills a near miss.</p>
+
+<h2>Recipe: prompt while looking at a tagged door</h2>
+<pre><code>[<span class="ty">ShowInEditor</span>]
+<span class="kw">public UIControl</span>? InteractionPrompt { <span class="kw">get</span>; <span class="kw">set</span>; }
+
+<span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
+{
+    <span class="kw">var</span> hit = <span class="fn">RayCastForward</span>(3f);
+    <span class="kw">var</span> door = hit.HitGameNode;
+    <span class="kw">bool</span> canOpen = door != <span class="kw">null</span> &amp;&amp; door.<span class="fn">HasTag</span>(<span class="st">"door"</span>);
+
+    <span class="kw">if</span> (InteractionPrompt != <span class="kw">null</span>)
+        InteractionPrompt.IsVisible = canOpen;
+
+    DebugDraw.<span class="fn">Line</span>(WorldPosition, hit.Hit ? hit.Position : WorldPosition + Forward * 3f);
+}</code></pre>
+<p>References: <a href="../api/raycasting.html">Raycasting guide</a> and <a href="../api/ref/raycasthit.html">RayCastHit</a>.</p>
+<p>Next: <a href="06-hierarchy-tags-spawn.html">6. Hierarchy, tags, spawn</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Content Browser - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>3D Scene Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="toolbar gizmo">Toolbar</a>
+  <a href="menus.html" data-search="menus file create">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace panels</h3>
+  <a href="scene-view.html" data-search="viewport camera play">Scene View</a>
+  <a href="scene-graph.html" data-search="hierarchy drop">Scene Graph</a>
+  <a href="properties.html" data-search="inspector properties">Properties</a>
+  <a href="content-browser.html" data-search="content browser assets" class="active">Content Browser</a>
+  <a href="console.html" data-search="console log">Console</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools windows</h3>
+  <a href="render-settings.html" data-search="render settings vsm">Render Settings</a>
+  <a href="lightmapper.html" data-search="lightmapper bake">Lightmapper</a>
+  <a href="csg-tools.html" data-search="csg boolean">CSG Tools</a>
+  <a href="blend-space.html" data-search="blend space animation">Blend Space</a>
+  <a href="navigation.html" data-search="navigation bake">Navigation</a>
+  <a href="terrain-tools.html" data-search="terrain brush paint">Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Create / Fun</h3>
+  <a href="create-terrain.html" data-search="flat heightmap noise terrain">Create Terrain</a>
+  <a href="internet-radio.html" data-search="internet radio">Internet Radio</a>
+  <a href="nes-player.html" data-search="nes player rom">NES Player</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+  <a href="../../api/gui/editor.html" data-search="ieditorwindow">Editor windows API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">3D Scene Editor</a><span class='sep'>/</span><span>Content Browser</span></div></div>
+      <h1>Content Browser</h1>
+<p class="lead">Window title <strong>Content Browser</strong> (<code class="inline">IContent</code> + <code class="inline">IContentBrowserGrid</code>). Bottom dock tab. <code class="inline">OnOpenScene</code> is wired to <code class="inline">LoadSceneFromPath</code>.</p>
+<figure class="doc-figure"><img src="../../assets/editor/s3d-editor/panel-content.png" alt="Content Browser" /><figcaption>Content Browser panel.</figcaption></figure>
+<figure class="doc-figure tight"><img src="../../assets/editor/s3d-editor/panel-content-toolbar.png" alt="Content toolbar" /><figcaption>Content Browser toolbar.</figcaption></figure>
+
+<h2>Toolbar</h2>
+<table class="api-table">
+  <tr><th>Control</th><th>Tooltip / text</th><th>Action</th></tr>
+  <tr><td>Up (<code>FolderBack32</code>)</td><td>Go to Parent Directory</td><td><code>GoUp()</code>; disabled at project root</td></tr>
+  <tr><td>Search</td><td>Placeholder Search... / Search project files</td><td><code>OnTextChanged</code> -&gt; <code>Refresh()</code></td></tr>
+  <tr><td>Filter</td><td>Filter asset types</td><td>Opens filter dropdown</td></tr>
+</table>
+
+<h2>Filter dropdown</h2>
+<p>Toggle checkboxes (defaults from <code class="inline">IContent</code>):</p>
+<ul>
+  <li>Images -- off by default (<code>_showImages</code>)</li>
+  <li>3D Models -- on (<code>_showModels</code>)</li>
+  <li>CS Scripts -- on (<code>_showScripts</code>)</li>
+</ul>
+<p>Changing a filter calls <code class="inline">Refresh()</code>.</p>
+
+<h2>Listed file types</h2>
+<p><code class="inline">IsBrowserListedFile</code> includes:</p>
+<table class="api-table">
+  <tr><th>Category</th><th>Extensions</th></tr>
+  <tr><td>Scripts</td><td><code>.cs</code></td></tr>
+  <tr><td>Images</td><td><code>.png</code> <code>.jpg</code> <code>.jpeg</code> <code>.tga</code></td></tr>
+  <tr><td>Audio</td><td><code>.mp3</code> <code>.wav</code></td></tr>
+  <tr><td>FX / events</td><td><code>.pfx</code> particle FX paths; <code>.event</code> <code>.conv</code></td></tr>
+  <tr><td>3D / scenes</td><td><code>.obj</code> <code>.fbx</code> <code>.v3d</code> <code>.scene</code> <code>.pk3</code></td></tr>
+  <tr><td>Other</td><td><code>.cine</code></td></tr>
+</table>
+
+<h2>Search behavior</h2>
+<ul>
+  <li>Empty query: current folder only.</li>
+  <li>Non-empty: recursive under the current path; name contains query (case-insensitive).</li>
+  <li>Image / model / script filters still apply to results.</li>
+</ul>
+
+<h2>Grid tiles</h2>
+<ul>
+  <li>Item size 140x100; LMB select; double-click activates.</li>
+  <li>Folder tiles show stacked type icons (top categories) and hover summaries (counts).</li>
+  <li>Images use thumbnails; scripts may use <code>.preview.dat</code>.</li>
+  <li>Disk thumbnail cache under <code>.thumbnails/thumbs.data</code>.</li>
+  <li>Per-extension icon tint colors (script green, model yellow, scene light blue, etc.).</li>
+  <li>Hover: truncated names show full tooltip.</li>
+</ul>
+
+<h2>Double-click actions</h2>
+<table class="api-table">
+  <tr><th>Target</th><th>Result</th></tr>
+  <tr><td>Folder</td><td>Enter folder</td></tr>
+  <tr><td><code>.scene</code></td><td><code>OnOpenScene</code> -&gt; <code>LoadSceneFromPath</code></td></tr>
+  <tr><td><code>.cs</code></td><td><code>ICodeEditorWindow.OpenFile</code></td></tr>
+  <tr><td>Other files</td><td>Select only (no default opener)</td></tr>
+</table>
+
+<h2>Drag out</h2>
+<p>After 5px mouse move on a <strong>file</strong> (not folder): <code class="inline">GameUI.StartDrag</code> with <code class="inline">DragContent</code> (path, extension, tile preview). Particle FX uses extension <code class="inline">.particlefx.json</code>.</p>
+<p>Drop targets that accept these paths include Scene View and Scene Graph (see those pages).</p>
+
+<h2>Drop onto browser</h2>
+<p>Accepts a <code class="inline">GameObject</code> drop and saves a prefab under the current folder via <code class="inline">PrefabManager.SavePrefab</code> (unique <code class="inline">_N</code> suffix), then refreshes.</p>
+
+<h2>Refresh and navigation</h2>
+<ul>
+  <li>Mouse Button4: parent directory (<code>GoUp</code>).</li>
+  <li>Auto-refresh every 2 seconds; also refreshes on script reload and folder modify.</li>
+</ul>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

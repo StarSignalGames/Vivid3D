@@ -1,0 +1,321 @@
+using System;
+using System.IO;
+using Virtual3D.Draw;
+using OpenTK.Mathematics;
+using Virtual3D.World;
+using OpenTK.Graphics.OpenGL4;
+
+namespace Virtual3D.Core
+{
+    public static class GameManager
+    {
+        public static GameMap? CurrentMap { get; set; }
+        public static GameCamera Camera { get; } = new GameCamera();
+        public static IStateHost? StateHost { get; set; }
+        public static Draw2D? Renderer { get; set; }
+        public static Virtual3D.UI.GameUI? CurrentUI { get; set; }
+
+        /// <summary>
+        /// Play-surface UI for in-game overlays (fade, HUD). Prefer this over <see cref="CurrentUI"/>
+        /// so editor chrome is not faded during Scene View / Test Project play.
+        /// </summary>
+        public static Virtual3D.UI.GameUI? PlayUI { get; set; }
+
+        /// <summary>Play UI when available, otherwise the active state UI.</summary>
+        public static Virtual3D.UI.GameUI? PlayOrCurrentUI => PlayUI ?? CurrentUI;
+
+        public static Vector2 ScreenSize { get; set; }
+        public static float DeltaTime { get; private set; }
+        public static int FPS { get; set; }
+
+        /// <summary>
+        /// Global simulation / cinematic time multiplier (1 = realtime).
+        /// Written by <see cref="World.CineTimeTrack"/> while a time event is active.
+        /// </summary>
+        public static float TimeScale
+        {
+            get => _timeScale;
+            set
+            {
+                float clamped = Math.Clamp(value, 0.01f, 10f);
+                if (Math.Abs(_timeScale - clamped) < 0.0001f) return;
+                _timeScale = clamped;
+                ApplyAudioTimeScale(_timeScale);
+            }
+        }
+
+        private static float _timeScale = 1f;
+
+        /// <summary>Wall-clock delta scaled by <see cref="TimeScale"/>.</summary>
+        public static float ScaledDeltaTime(float wallDt) => wallDt * _timeScale;
+
+        /// <summary>Reset time scale to realtime (cine stop / leave play).</summary>
+        public static void ResetTimeScale()
+        {
+            if (Math.Abs(_timeScale - 1f) < 0.0001f) return;
+            _timeScale = 1f;
+            ApplyAudioTimeScale(1f);
+        }
+
+        private static void ApplyAudioTimeScale(float scale)
+        {
+            // All live Channel / StreamChannel instances opt in via AffectedByTimeTracks.
+            Virtual3D.Audio.TimedAudio.ApplyTimeScale(scale);
+        }
+
+        public static CinePlaybackContext? ActiveCinematicContext { get; set; }
+        /// <summary>Currently playing cinematic (editor preview or in-game EventRunner), if any.</summary>
+        public static GameCine? ActiveCinematic { get; set; }
+        /// <summary>
+        /// Optional override for 3D audio listener (e.g. SceneView editor camera while cine Preview Camera is on).
+        /// When set, takes priority over cinematic track / ActiveCamera.
+        /// </summary>
+        public static CameraComponent? AudioListenerCameraOverride { get; set; }
+        public static string? ActiveNarrationText { get; set; }
+        public static float ActiveNarrationProgress { get; set; }
+        public static string? ProjectPath { get; set; }
+        /// <summary>
+        /// Initializes the engine systems for the game.
+        /// </summary>
+        public static void Initialize(int width, int height)
+        {
+            EngineDiagnostics.ApplyDefaults();
+            if (ProjectInfo.Mode == EngineMode.Game)
+                GameRenderer.ApplyGameBuildDefaults();
+            ScreenSize = new Vector2(width, height);
+            if (Renderer == null)
+            {
+                Renderer = new Draw2D(width, height);
+            }
+            else
+            {
+                Renderer.Resize(width, height);
+            }
+
+            // Load cinematic shader if not already loaded
+            if (_cineShader == null)
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string cineVert = Path.Combine(baseDir, "Shaders/MapCine.vert");
+                string cineFrag = Path.Combine(baseDir, "Shaders/MapCine.frag");
+                if (File.Exists(cineVert) && File.Exists(cineFrag))
+                {
+                    _cineShader = new Shader(cineVert, cineFrag);
+                }
+            }
+
+            // Create blank normal (128, 128, 255)
+            if (BlankNormal == null)
+            {
+                byte[] data = new byte[16 * 16 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = 128;     // R
+                    data[i + 1] = 128; // G
+                    data[i + 2] = 255; // B
+                    data[i + 3] = 255; // A
+                }
+                BlankNormal = new Tex2D(16, 16, data);
+            }
+
+            // Create blank white (255, 255, 255)
+            if (BlankWhite == null)
+            {
+                byte[] data = new byte[16 * 16 * 4];
+                for (int i = 0; i < data.Length; i++) data[i] = 255;
+                BlankWhite = new Tex2D(16, 16, data);
+            }
+
+            // Create blank depth (255, 255, 255) - Max height for solid objects/sprites
+            if (BlankDepth == null)
+            {
+                byte[] data = new byte[64 * 64 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = 255;     // R
+                    data[i + 1] = 255; // G
+                    data[i + 2] = 255; // B
+                    data[i + 3] = 255; // A
+                }
+                BlankDepth = new Tex2D(64, 64, data);
+            }
+
+            // Create blank floor depth (0, 0, 0) - Floor height for tiles
+            if (BlankFloorDepth == null)
+            {
+                byte[] data = new byte[64 * 64 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = 0;     // R
+                    data[i + 1] = 0; // G
+                    data[i + 2] = 0; // B
+                    data[i + 3] = 255; // A
+                }
+                BlankFloorDepth = new Tex2D(64, 64, data);
+            }
+
+            // Create blank black (0, 0, 0)
+            if (BlankBlack == null)
+            {
+                byte[] data = new byte[16 * 16 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = 0;
+                    data[i + 1] = 0;
+                    data[i + 2] = 0;
+                    data[i + 3] = 255;
+                }
+                BlankBlack = new Tex2D(16, 16, data);
+            }
+
+            // Create blank flat tile depth (16, 16, 16) - For uniform tile height
+            if (BlankFlatTileDepth == null)
+            {
+                byte[] data = new byte[64 * 64 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = 16;     // R
+                    data[i + 1] = 16; // G
+                    data[i + 2] = 16; // B
+                    data[i + 3] = 255; // A
+                }
+                BlankFlatTileDepth = new Tex2D(64, 64, data);
+            }
+
+            // Create default metallic (0 = dielectric) — used only as an explicit map, not an implicit fallback
+            if (DefaultMetallic == null)
+            {
+                byte v = 0;
+                byte[] data = new byte[16 * 16 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = v;
+                    data[i + 1] = v;
+                    data[i + 2] = v;
+                    data[i + 3] = 255;
+                }
+                DefaultMetallic = new Tex2D(16, 16, data);
+            }
+
+            // Create default roughness (0.5 = mid / neutral)
+            if (DefaultRoughness == null)
+            {
+                byte v = (byte)(0.5f * 255);
+                byte[] data = new byte[16 * 16 * 4];
+                for (int i = 0; i < data.Length; i += 4)
+                {
+                    data[i] = v;
+                    data[i + 1] = v;
+                    data[i + 2] = v;
+                    data[i + 3] = 255;
+                }
+                DefaultRoughness = new Tex2D(16, 16, data);
+            }
+            // Initialize Audio System (OpenAL)
+            Virtual3D.Audio.GameAudio.InitAudio();
+
+            EngineDiagnostics.LogVerbose($"[GameManager] Initialized with resolution: {width}x{height}");
+        }
+
+        public static Tex2D BlankNormal { get; private set; } = null!;
+        public static Tex2D BlankWhite { get; private set; } = null!;
+        public static Tex2D BlankDepth { get; private set; } = null!;
+        public static Tex2D BlankFloorDepth { get; private set; } = null!;
+        public static Tex2D BlankBlack { get; private set; } = null!;
+        public static Tex2D BlankFlatTileDepth { get; private set; } = null!;
+        public static Tex2D DefaultMetallic { get; private set; } = null!;
+        public static Tex2D DefaultRoughness { get; private set; } = null!;
+        private static Shader? _cineShader;
+        private static RenderTarget2D? _captureBuffer;
+        public static bool ForceNoLighting { get; set; } = false;
+
+        /// <summary>
+        /// Loads a map from the given path relative to the project/content folder.
+        /// Automatically handles VFS and physical disk fallback via ResourceManager.
+        /// </summary>
+        public static GameMap? LoadMap(string relativePath)
+        {
+            Console.WriteLine($"[GameManager] Loading map: {relativePath}");
+
+            // Ensure we handle extensions correctly
+            string mapPath = relativePath.EndsWith(".map") ? relativePath : relativePath + ".map";
+            
+            // Create a temporary map and let Load populate it.
+            var map = new GameMap(1, 1, 1);
+            
+            try
+            {
+                map.Load(mapPath, Camera);
+                CurrentMap = map;
+                Console.WriteLine($"[GameManager] Successfully loaded map: {mapPath} ({map.Width}x{map.Height})");
+                return map;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameManager] Error loading map '{mapPath}': {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Updates the current map and its objects.
+        /// </summary>
+        public static void Update(float dt)
+        {
+            float scaled = ScaledDeltaTime(dt);
+            DeltaTime = scaled;
+            Virtual3D.Scripting.ScriptManager.Instance.Update();
+            CurrentMap?.Update(scaled);
+        }
+
+        /// <summary>
+        /// Renders the current map to the screen.
+        /// </summary>
+        public static void RenderMap(Vector2 viewportSize)
+        {
+            ScreenSize = viewportSize;
+            if (CurrentMap == null || Renderer == null) return;
+
+            // 1. Ensure capture buffer is ready and correctly sized (HDR so emissive values > 1.0 survive)
+            if (_captureBuffer == null || _captureBuffer.Width != (int)viewportSize.X || _captureBuffer.Height != (int)viewportSize.Y)
+            {
+                _captureBuffer?.Dispose();
+                _captureBuffer = new RenderTarget2D((int)viewportSize.X, (int)viewportSize.Y, OpenTK.Graphics.OpenGL4.PixelInternalFormat.Rgba16f);
+            }
+
+            // 2. Capture raw scene
+            Renderer.PushRenderTarget(_captureBuffer);
+            if (!GameRenderer.IsVulkan)
+            {
+                GL.ClearColor(0, 0, 0, 1);
+                GL.Clear(ClearBufferMask.ColorBufferBit);
+            }
+
+            bool hasLights = CurrentMap.HasAnyLight();
+            if (hasLights && _cineShader != null && !ForceNoLighting)
+            {
+                CurrentMap.RenderCinematic(Renderer, Camera, viewportSize, _cineShader);
+            }
+            else
+            {
+                Renderer.Begin();
+                CurrentMap.RenderNoLighting(Renderer, Camera, viewportSize);
+                Renderer.End();
+            }
+            Renderer.PopRenderTarget();
+
+            // 3. Apply Post-Processing
+            // We resize PP buffers to match viewport
+            CurrentMap.PostProcesses.Resize((int)viewportSize.X, (int)viewportSize.Y);
+            
+            // Render from capture buffer to the current target (usually screen)
+            CurrentMap.PostProcesses.ApplyAll(Renderer, _captureBuffer, null, (maskRenderer, tag) => {
+                Vector2 viewCenter = new Vector2(viewportSize.X * 0.5f, viewportSize.Y * 0.5f);
+                if (tag == "Sprites_Full") {
+                    CurrentMap.RenderSpritesMask(maskRenderer, Camera, viewCenter, null);
+                } 
+                // Note: Selection outline is typically an editor feature, but we support FullScene here.
+            });
+        }
+    }
+}

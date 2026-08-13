@@ -1,0 +1,66 @@
+{
+  "Name": "New Cinematic",
+  "Duration": 30,
+  "AutoDuration": false,
+  "IsLooping": false,
+  "CanBeSkipped": false,
+  "PlaybackSpeed": 1,
+  "Tracks": [
+    {
+      "$type": "node3d",
+      "NodeName": "tripo_node_2c189757",
+      "ActivateCamera": false,
+      "Keyframes": [],
+      "KeyframeCount": 0,
+      "Duration": 0,
+      "Name": "3D Node: tripo_node_2c189757",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "skeletal",
+      "Keyframes": [
+        {
+          "Time": 0,
+          "Easing": 13,
+          "AnimationPath": "3D/Player/NIdle1.fbx",
+          "AnimationName": "NIdle1",
+          "Duration": 1.95,
+          "PlaybackMode": 1,
+          "PlaybackSpeed": 1,
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "NIdle1",
+          "Category": "Cinematic",
+          "StableId": "7f12cab3f5924f50aa9e89ae4aa09042",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "NodeStableId": "f94b705a73c7404c902cda9a14357a8f",
+      "NodeName": "tripo_node_2c189757",
+      "KeyframeCount": 1,
+      "Duration": 1.95,
+      "Name": "Skeletal: tripo_node_2c189757",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    }
+  ]
+}

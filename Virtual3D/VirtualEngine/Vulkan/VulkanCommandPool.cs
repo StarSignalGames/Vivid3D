@@ -1,0 +1,138 @@
+using System;
+using Silk.NET.Vulkan;
+
+namespace Virtual3D.Vulkan
+{
+    public unsafe class VulkanCommandPool : IDisposable
+    {
+        private Draw.VulkanRTContext _ctx;
+        private CommandPool _pool;
+
+        public CommandPool Handle => _pool;
+
+        public VulkanCommandPool(Draw.VulkanRTContext ctx, CommandPoolCreateFlags flags = CommandPoolCreateFlags.ResetCommandBufferBit, uint? queueFamilyIndex = null)
+        {
+            _ctx = ctx;
+
+            var poolInfo = new CommandPoolCreateInfo
+            {
+                SType = StructureType.CommandPoolCreateInfo,
+                QueueFamilyIndex = queueFamilyIndex ?? _ctx.QueueFamilyIndex,
+                Flags = flags
+            };
+
+            if (_ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out _pool) != Result.Success)
+            {
+                throw new Exception("Failed to create command pool.");
+            }
+        }
+
+        public VulkanCommandBuffer AllocateCommandBuffer(CommandBufferLevel level = CommandBufferLevel.Primary)
+        {
+            return new VulkanCommandBuffer(_ctx, this, level);
+        }
+
+        public void Dispose()
+        {
+            if (_pool.Handle != 0)
+            {
+                _ctx.Vk.DestroyCommandPool(_ctx.Device, _pool, null);
+                _pool = default;
+            }
+        }
+    }
+
+    public unsafe class VulkanCommandBuffer : IDisposable
+    {
+        private Draw.VulkanRTContext _ctx;
+        private VulkanCommandPool _pool;
+        private CommandBuffer _commandBuffer;
+        private readonly bool _ownsCommandBuffer;
+
+        public CommandBuffer Handle => _commandBuffer;
+
+        internal VulkanCommandBuffer(Draw.VulkanRTContext ctx, VulkanCommandPool pool, CommandBufferLevel level)
+        {
+            _ctx = ctx;
+            _pool = pool;
+            _ownsCommandBuffer = true;
+
+            var allocInfo = new CommandBufferAllocateInfo
+            {
+                SType = StructureType.CommandBufferAllocateInfo,
+                CommandPool = _pool.Handle,
+                Level = level,
+                CommandBufferCount = 1
+            };
+
+            if (_ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out _commandBuffer) != Result.Success)
+            {
+                throw new Exception("Failed to allocate command buffer.");
+            }
+        }
+
+        internal VulkanCommandBuffer(Draw.VulkanRTContext ctx, CommandBuffer existing)
+        {
+            _ctx = ctx;
+            _pool = null!;
+            _commandBuffer = existing;
+            _ownsCommandBuffer = false;
+        }
+
+        public void Begin(CommandBufferUsageFlags flags = CommandBufferUsageFlags.None)
+        {
+            var beginInfo = new CommandBufferBeginInfo
+            {
+                SType = StructureType.CommandBufferBeginInfo,
+                Flags = flags
+            };
+
+            if (_ctx.Vk.BeginCommandBuffer(_commandBuffer, &beginInfo) != Result.Success)
+            {
+                throw new Exception("Failed to begin recording command buffer.");
+            }
+        }
+
+        public void End()
+        {
+            if (_ctx.Vk.EndCommandBuffer(_commandBuffer) != Result.Success)
+            {
+                throw new Exception("Failed to record command buffer.");
+            }
+        }
+
+        public void SubmitAndWait()
+        {
+            End();
+            _ctx.SafeSubmit(_commandBuffer);
+            _ctx.SafeWaitIdle();
+        }
+
+        public void SubmitBarriers(
+            DependencyFlags dependencyFlags,
+            uint memoryBarrierCount, MemoryBarrier* pMemoryBarriers,
+            uint bufferMemoryBarrierCount, BufferMemoryBarrier* pBufferMemoryBarriers,
+            uint imageMemoryBarrierCount, ImageMemoryBarrier* pImageMemoryBarriers)
+        {
+            VulkanSync.SubmitBarriers(_ctx.Vk, _commandBuffer, dependencyFlags,
+                memoryBarrierCount, pMemoryBarriers,
+                bufferMemoryBarrierCount, pBufferMemoryBarriers,
+                imageMemoryBarrierCount, pImageMemoryBarriers);
+        }
+
+        public void CmdCopyBufferToImage(Silk.NET.Vulkan.Buffer srcBuffer, Image dstImage, ImageLayout dstImageLayout, uint regionCount, BufferImageCopy* pRegions)
+        {
+            _ctx.Vk.CmdCopyBufferToImage(_commandBuffer, srcBuffer, dstImage, dstImageLayout, regionCount, pRegions);
+        }
+
+        public void Dispose()
+        {
+            if (_ownsCommandBuffer && _commandBuffer.Handle != 0)
+            {
+                var cb = _commandBuffer;
+                _ctx.Vk.FreeCommandBuffers(_ctx.Device, _pool.Handle, 1, &cb);
+                _commandBuffer = default;
+            }
+        }
+    }
+}

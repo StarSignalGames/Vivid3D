@@ -1,0 +1,1628 @@
+using Virtual3D.Draw;
+using Virtual3D.Graphs;
+using Virtual3D.IO;
+using Virtual3D.UI;
+using Virtual3D.World;
+using OpenTK.Mathematics;
+using System;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using System.IO.Compression;
+using System.Diagnostics;
+using System.Linq;
+using StbImageSharp;
+
+namespace Virtual3D.Core
+{
+    public static class ResourceManager
+    {
+        private struct VfsEntry
+        {
+            public long Offset;
+            public int SizeOnDisk;
+            public int OriginalSize;
+            public byte Flags;
+            public byte[] Nonce;
+            public byte[] Tag;
+
+            public bool IsCompressed => (Flags & ContentEncryption.FlagCompressed) != 0;
+            public bool IsEncrypted => (Flags & ContentEncryption.FlagEncrypted) != 0;
+        }
+
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, VfsEntry> _vfsIndex = new System.Collections.Concurrent.ConcurrentDictionary<string, VfsEntry>(StringComparer.OrdinalIgnoreCase);
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, VfsEntry> _engineIndex = new System.Collections.Concurrent.ConcurrentDictionary<string, VfsEntry>(StringComparer.OrdinalIgnoreCase);
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _vfsCache = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, Tex2D> _texCache = new System.Collections.Concurrent.ConcurrentDictionary<string, Tex2D>(StringComparer.OrdinalIgnoreCase);
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, ImportedModel> _modelCache = new System.Collections.Concurrent.ConcurrentDictionary<string, ImportedModel>(StringComparer.OrdinalIgnoreCase);
+        private static System.Collections.Concurrent.ConcurrentDictionary<string, Font> _fontCache = new System.Collections.Concurrent.ConcurrentDictionary<string, Font>(StringComparer.OrdinalIgnoreCase);
+        private static string _vfsContentPath = "";
+        private static string _engineContentPath = "";
+        private static byte[]? _engineContentBlob;
+        private static object _cacheLock = new object();
+
+        // Cache settings
+        private static long _maxCacheBytes = 256 * 1024 * 1024; // 256MB default cache limit
+        private static long _memoryThresholdBytes = 1024 * 1024 * 1024; // 1GB threshold to trigger aggressive clearing
+
+        public static bool IsVFSLoaded => !string.IsNullOrEmpty(_vfsContentPath);
+        public static bool IsEngineVFSLoaded =>
+            _engineContentBlob != null || !string.IsNullOrEmpty(_engineContentPath);
+
+        public static void ClearModelCache()
+        {
+            _modelCache.Clear();
+        }
+
+        /// <summary>True when <paramref name="path"/> exists in engine.content (e.g. ShadersVK/foo.spv).</summary>
+        public static bool EngineFileExists(string path)
+        {
+            if (string.IsNullOrEmpty(_engineContentPath))
+                return false;
+            string normalizedPath = NormalizePath(path);
+            if (_engineIndex.ContainsKey(normalizedPath))
+                return true;
+            if (!normalizedPath.Contains('/'))
+            {
+                string searchSuffix = "/" + normalizedPath;
+                return _engineIndex.Keys.Any(k => k.EndsWith(searchSuffix, StringComparison.OrdinalIgnoreCase));
+            }
+            return false;
+        }
+
+        /// <summary>Lists paths stored in engine.content (e.g. ShadersVK/foo.frag).</summary>
+        public static IEnumerable<string> EnumerateEngineFilePaths()
+        {
+            if (string.IsNullOrEmpty(_engineContentPath))
+                yield break;
+
+            foreach (string path in _engineIndex.Keys)
+                yield return path;
+        }
+
+        /// <summary>Reads a file from engine.content only (no project disk / game data VFS).</summary>
+        public static byte[]? LoadEngineFileData(string path)
+        {
+            if (string.IsNullOrEmpty(_engineContentPath))
+                return null;
+
+            string normalizedPath = NormalizePath(path);
+            string cacheKey = "engine:" + normalizedPath;
+            if (_vfsCache.TryGetValue(cacheKey, out var cachedData))
+                return cachedData;
+
+            if (!TryReadEngineVfsEntry(normalizedPath, out var data) && !normalizedPath.Contains('/'))
+            {
+                string searchSuffix = "/" + normalizedPath;
+                var match = _engineIndex.Keys.FirstOrDefault(k => k.EndsWith(searchSuffix, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                    TryReadEngineVfsEntry(match, out data);
+            }
+
+            if (data != null)
+            {
+                _vfsCache[cacheKey] = data;
+                MaintainCacheMemory();
+            }
+
+            return data;
+        }
+
+        private static VfsEntry FromYpakEntry(YpakEntry entry) => new VfsEntry
+        {
+            Offset = entry.Offset,
+            SizeOnDisk = entry.SizeOnDisk,
+            OriginalSize = entry.OriginalSize,
+            Flags = entry.Flags,
+            Nonce = entry.Nonce,
+            Tag = entry.Tag,
+        };
+
+        private static byte[]? ReadRawVfsBytes(string contentPath, VfsEntry entry)
+        {
+            if (_engineContentBlob != null && contentPath == _engineContentPath)
+            {
+                byte[] embedded = new byte[entry.SizeOnDisk];
+                Buffer.BlockCopy(_engineContentBlob, (int)entry.Offset, embedded, 0, entry.SizeOnDisk);
+                return embedded;
+            }
+
+            using var fs = new FileStream(contentPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            fs.Seek(entry.Offset, SeekOrigin.Begin);
+            byte[] buffer = new byte[entry.SizeOnDisk];
+            int bytesRead = 0;
+            while (bytesRead < entry.SizeOnDisk)
+            {
+                int read = fs.Read(buffer, bytesRead, entry.SizeOnDisk - bytesRead);
+                if (read <= 0) break;
+                bytesRead += read;
+            }
+            return buffer;
+        }
+
+        private static byte[]? ProcessVfsPayload(byte[] buffer, VfsEntry entry, string normalizedPath, bool useEngineKey)
+        {
+            byte[]? masterKey = useEngineKey ? ContentKeyStore.GetEngineKey() : ContentKeyStore.GetProjectContentKey();
+            byte[]? decrypted = ContentEncryption.TryDecryptEntry(
+                buffer,
+                entry.Nonce,
+                entry.Tag,
+                normalizedPath,
+                masterKey,
+                entry.IsEncrypted);
+            if (decrypted == null)
+                return null;
+
+            return ContentEncryption.DecompressIfNeeded(decrypted, entry.IsCompressed, entry.OriginalSize);
+        }
+
+        private static bool TryReadEngineVfsEntry(string normalizedPath, out byte[]? data)
+        {
+            data = null;
+            if (!_engineIndex.TryGetValue(normalizedPath, out var entry))
+                return false;
+
+            try
+            {
+                byte[] buffer = ReadRawVfsBytes(_engineContentPath, entry)!;
+                data = ProcessVfsPayload(buffer, entry, normalizedPath, useEngineKey: true);
+                return data != null;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] Engine VFS Read Error for {normalizedPath}: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Initializes the Virtual File System by parsing data.index if it exists in the project path's data directory.
+        /// </summary>
+        public static void InitVFS(string projectPath)
+        {
+            Console.WriteLine($"[ResourceManager] InitVFS REQUESTED for path: '{projectPath}'");
+            _vfsIndex.Clear();
+            _vfsCache.Clear();
+            _vfsContentPath = "";
+
+            if (string.IsNullOrEmpty(projectPath)) return;
+
+            string dataDir = Path.Combine(projectPath, "data");
+            string indexPath = Path.Combine(dataDir, "data.index");
+            string contentPath = Path.Combine(dataDir, "data.content");
+
+            Console.WriteLine($"[ResourceManager] InitVFS Checking Path A: {indexPath}");
+
+            // If not in /data/, check project root directly
+            if (!File.Exists(indexPath) || !File.Exists(contentPath))
+            {
+                Console.WriteLine($"[ResourceManager] InitVFS Path A not found. Checking Path B (Project Root)");
+                indexPath = Path.Combine(projectPath, "data.index");
+                contentPath = Path.Combine(projectPath, "data.content");
+                Console.WriteLine($"[ResourceManager] InitVFS Checking Path B: {indexPath}");
+            }
+
+            if (File.Exists(indexPath) && File.Exists(contentPath))
+            {
+                Console.WriteLine($"[ResourceManager] VFS Initialization: Found packages at {contentPath}");
+                try
+                {
+                    _vfsContentPath = contentPath; // SET THE PATH
+                    using (FileStream fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read))
+                    using (BinaryReader br = new BinaryReader(fs, Encoding.UTF8))
+                    {
+                        var (version, fileCount) = YpakIndexIO.ReadHeader(br);
+
+                        for (int i = 0; i < fileCount; i++)
+                        {
+                            var ypakEntry = YpakIndexIO.ReadEntry(br, version);
+                            _vfsIndex[ypakEntry.RelativePath] = FromYpakEntry(ypakEntry);
+                        }
+
+                        _vfsContentPath = contentPath;
+                        Console.WriteLine($"[ResourceManager] VFS Initialized. Loaded {fileCount} files from index.");
+
+                        // 3. Scan for scripts/materials on disk and add them to the virtual index 
+                        // so systems like GetVfsFiles can find them even if they haven't been baked into a PAK yet.
+                        System.Threading.Tasks.Task.Run(() =>
+                        {
+                            try
+                            {
+                                Console.WriteLine($"[ResourceManager] Indexing local script files from: {projectPath}");
+                                string[] csFiles = Directory.GetFiles(projectPath, "*.cs", SearchOption.AllDirectories);
+                                int addedCount = 0;
+                                foreach (var file in csFiles)
+                                {
+                                    // Guard against project path changing while indexing in the background
+                                    if (ProjectInfo.CurrentProjectPath != projectPath)
+                                    {
+                                        Console.WriteLine($"[ResourceManager] Background script indexing cancelled: project path changed from '{projectPath}' to '{ProjectInfo.CurrentProjectPath}'");
+                                        return;
+                                    }
+
+                                    string relative = NormalizePath(file);
+                                    if (!_vfsIndex.ContainsKey(relative))
+                                    {
+                                        // Dummy entry: Size -1 signals it's a "Virtual" disk-only file for now
+                                        _vfsIndex[relative] = new VfsEntry { Offset = -1, SizeOnDisk = -1, OriginalSize = -1 };
+                                        addedCount++;
+                                    }
+                                }
+                                Console.WriteLine($"[ResourceManager] VFS Virtual Index expanded with {addedCount} local script files.");
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine($"[ResourceManager] Warning: Failed to scan project for .cs files: {ex.Message}");
+                            }
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Failed to init VFS: {ex.Message}");
+                }
+            }
+        }
+
+        public static void InitEngineVFS(string exeDir)
+        {
+            _engineIndex.Clear();
+            _engineContentPath = "";
+            _engineContentBlob = null;
+
+            string dataDir = Path.Combine(exeDir, "data");
+            string indexPath = Path.Combine(dataDir, "engine.index");
+            string contentPath = Path.Combine(dataDir, "engine.content");
+
+            if (File.Exists(indexPath) && File.Exists(contentPath))
+            {
+                try
+                {
+                    LoadEngineVfsIndexFromStream(
+                        new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read));
+                    _engineContentPath = contentPath;
+                    Console.WriteLine($"[ResourceManager] Engine VFS Initialized from disk. Loaded {_engineIndex.Count} files.");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Failed to init Engine VFS: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Loads engine.content from memory (for single-file installers with embedded engine pack).
+        /// </summary>
+        public static void InitEngineVFSFromMemory(byte[] indexBytes, byte[] contentBytes)
+        {
+            if (indexBytes == null || indexBytes.Length == 0)
+                throw new ArgumentException("Engine index bytes are empty.", nameof(indexBytes));
+            if (contentBytes == null || contentBytes.Length == 0)
+                throw new ArgumentException("Engine content bytes are empty.", nameof(contentBytes));
+
+            _engineIndex.Clear();
+            _engineContentPath = "";
+            _engineContentBlob = null;
+
+            using var indexStream = new MemoryStream(indexBytes, writable: false);
+            LoadEngineVfsIndexFromStream(indexStream);
+
+            _engineContentBlob = contentBytes;
+            _engineContentPath = ":embedded:";
+            Console.WriteLine(
+                $"[ResourceManager] Engine VFS Initialized from embedded pack. Loaded {_engineIndex.Count} files ({contentBytes.Length / (1024 * 1024)} MB).");
+        }
+
+        private static void LoadEngineVfsIndexFromStream(Stream indexStream)
+        {
+            using var br = new BinaryReader(indexStream, Encoding.UTF8, leaveOpen: true);
+            var (version, fileCount) = YpakIndexIO.ReadHeader(br);
+
+            for (int i = 0; i < fileCount; i++)
+            {
+                var ypakEntry = YpakIndexIO.ReadEntry(br, version);
+                _engineIndex[ypakEntry.RelativePath] = FromYpakEntry(ypakEntry);
+            }
+        }
+
+        /// <summary>
+        /// Roots searched for loose project files. Standalone players set CurrentProjectPath to
+        /// game/ while scenes and assets live in the parent project folder.
+        /// </summary>
+        public static IEnumerable<string> GetAssetSearchRoots()
+        {
+            if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                yield break;
+
+            yield return ProjectInfo.CurrentProjectPath;
+
+            string? parentRoot = TryGetParentProjectAssetRoot(ProjectInfo.CurrentProjectPath);
+            if (!string.IsNullOrEmpty(parentRoot))
+                yield return parentRoot;
+        }
+
+        private static string? TryGetParentProjectAssetRoot(string projectPath)
+        {
+            try
+            {
+                string trimmed = projectPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string folderName = Path.GetFileName(trimmed);
+                if (!folderName.Equals("game", StringComparison.OrdinalIgnoreCase))
+                    return null;
+
+                string? parent = Directory.GetParent(trimmed)?.FullName;
+                if (string.IsNullOrEmpty(parent))
+                    return null;
+
+                if (File.Exists(Path.Combine(parent, "project.info"))
+                    || Directory.EnumerateFiles(parent, "*.scene", SearchOption.TopDirectoryOnly).Any())
+                {
+                    return parent;
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Resolves a project-relative asset to an on-disk file, including parent-folder layouts.
+        /// </summary>
+        public static string? ResolvePhysicalAssetPath(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            string normalizedPath = NormalizePath(path);
+            if (Path.IsPathRooted(normalizedPath) && File.Exists(normalizedPath))
+                return normalizedPath;
+
+            if (VirtualInstall.IsInstallerRuntime)
+            {
+                string? installerPath = ResolveInstallerExeRelativePath(normalizedPath);
+                return !string.IsNullOrEmpty(installerPath) && File.Exists(installerPath)
+                    ? installerPath
+                    : null;
+            }
+
+            string directPath = GetPath(normalizedPath);
+            if (File.Exists(directPath))
+                return directPath;
+
+            if (!normalizedPath.Contains('/'))
+            {
+                foreach (string root in GetAssetSearchRoots())
+                {
+                    try
+                    {
+                        string[] matches = Directory.GetFiles(root, normalizedPath, SearchOption.AllDirectories);
+                        if (matches.Length > 0)
+                            return matches[0];
+                    }
+                    catch { }
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Reads a raw byte array from the VFS content file if it exists.
+        /// Falls back to physical disk if not found in VFS or VFS not initialized.
+        /// </summary>
+        public static byte[]? LoadVFileData(string path)
+        {
+            string normalizedPath = NormalizePath(path);
+
+            if (VirtualInstall.IsInstallerRuntime)
+                return LoadInstallerFileData(normalizedPath);
+            
+            // 1. Disk First (Priority for development/hot-reloading)
+            string? physicalPath = ResolvePhysicalAssetPath(normalizedPath);
+
+            if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
+            {
+                try
+                {
+                    return File.ReadAllBytes(physicalPath);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Disk Read Error for {path}: {ex.Message}");
+                }
+            }
+
+            // 2. VFS Fallback
+            if (!string.IsNullOrEmpty(_vfsContentPath))
+            {
+                // Check Cache
+                if (_vfsCache.TryGetValue(normalizedPath, out var cachedData))
+                {
+                    return cachedData;
+                }
+
+                if (_vfsIndex.TryGetValue(normalizedPath, out var entry))
+                {
+                    try
+                    {
+                        byte[] buffer = ReadRawVfsBytes(_vfsContentPath, entry)!;
+                        byte[]? data = ProcessVfsPayload(buffer, entry, normalizedPath, useEngineKey: false);
+                        if (data != null)
+                        {
+                            _vfsCache[normalizedPath] = data;
+                            MaintainCacheMemory();
+                        }
+
+                        return data;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[ResourceManager] VFS Read Error for {path}: {ex.Message}");
+                    }
+                }
+
+                // Smart resolve for simple filenames (no directory path provided)
+                if (!normalizedPath.Contains("/"))
+                {
+                    string searchSuffix = "/" + normalizedPath;
+                    // Look for ANY file in the VFS with this name in any subdirectory
+                    var match = _vfsIndex.Keys.FirstOrDefault(k => k.EndsWith(searchSuffix, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        return LoadVFileData(match);
+                    }
+                }
+            }
+
+            // 2.5 Engine VFS Fallback
+            if (!string.IsNullOrEmpty(_engineContentPath))
+            {
+                byte[]? engineData = LoadEngineFileData(normalizedPath);
+                if (engineData != null)
+                    return engineData;
+            }
+
+            return null;
+        }
+
+        private static byte[]? LoadInstallerFileData(string normalizedPath)
+        {
+            byte[]? engineData = LoadEngineFileData(normalizedPath);
+            if (engineData != null)
+                return engineData;
+
+            string? exeRelativePath = ResolveInstallerExeRelativePath(normalizedPath);
+            if (!string.IsNullOrEmpty(exeRelativePath) && File.Exists(exeRelativePath))
+            {
+                try
+                {
+                    return File.ReadAllBytes(exeRelativePath);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Installer read error for {normalizedPath}: {ex.Message}");
+                }
+            }
+
+            return null;
+        }
+
+        private static string? ResolveInstallerExeRelativePath(string normalizedPath)
+        {
+            if (string.IsNullOrEmpty(normalizedPath))
+                return null;
+
+            return Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                normalizedPath.Replace('/', Path.DirectorySeparatorChar));
+        }
+
+        private static void MaintainCacheMemory()
+        {
+            // Simple memory management
+            long currentUsage = Process.GetCurrentProcess().WorkingSet64;
+            
+            // Calculate current cache size
+            long cacheSize = 0;
+            foreach (var item in _vfsCache.Values) cacheSize += item.Length;
+
+            // If we are over our cache limit or total system pressure is high
+            // (Note: we don't have a direct "free ram" API here without extra refs, so we use a usage threshold)
+            if (cacheSize > _maxCacheBytes || currentUsage > _memoryThresholdBytes)
+            {
+                Console.WriteLine($"[ResourceManager] Memory pressure detected. Clearing caches. (Usage: {currentUsage / (1024*1024)}MB)");
+                _vfsCache.Clear();
+                _texCache.Clear();
+                _modelCache.Clear();
+                GC.Collect();
+            }
+        }
+
+        /// <summary>
+        /// Reads file as text from VFS, checking VFS first, then falling back to disk. Use for scripts.
+        /// </summary>
+        public static string? LoadVFileText(string path)
+        {
+            byte[]? data = LoadVFileData(path);
+            if (data != null)
+            {
+                return Encoding.UTF8.GetString(data);
+            }
+            return null;
+        }
+        /// <summary>
+        /// Gets the absolute path for an asset, resolving it against the current project path
+        /// if one is set; otherwise, falls back to the application base directory.
+        /// </summary>
+        public static string GetPath(string relativePath)
+        {
+            if (string.IsNullOrEmpty(relativePath)) return "";
+            
+            if (Path.IsPathRooted(relativePath))
+                return relativePath;
+
+            if (!VirtualInstall.IsInstallerRuntime && !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                string projectRelative = Path.Combine(ProjectInfo.CurrentProjectPath, relativePath);
+                if (File.Exists(projectRelative) || Directory.Exists(projectRelative))
+                {
+                    return projectRelative;
+                }
+            }
+            
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, relativePath);
+        }
+
+        /// <summary>
+        /// Normalizes a path to be relative to the project root if it is absolute.
+        /// Also replaces backslashes with forward slashes and trims leading ./ or /.
+        /// </summary>
+        public static string NormalizePath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+
+            // Replace all backslashes with forward slashes immediately
+            string normalized = path.Replace('\\', '/');
+
+            // Handle absolute paths by making them relative to the project root
+            if (Path.IsPathRooted(normalized) && !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                string projectPath = ProjectInfo.CurrentProjectPath.Replace('\\', '/');
+                if (!projectPath.EndsWith("/")) projectPath += "/";
+
+                if (normalized.StartsWith(projectPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    normalized = normalized.Substring(projectPath.Length);
+                }
+            }
+
+            // Clean up the relative path: trim leading/trailing spaces and leading standard relative markers
+            normalized = normalized.Trim();
+            
+            while (normalized.StartsWith("./")) normalized = normalized.Substring(2);
+            while (normalized.StartsWith("/")) normalized = normalized.Substring(1);
+
+            // Replace double slashes which can occur from bad joins
+            while (normalized.Contains("//")) normalized = normalized.Replace("//", "/");
+
+            return normalized;
+        }
+
+        /// <summary>
+        /// Checks if a file exists specifically in the VFS index.
+        /// </summary>
+        public static bool FileExistsInVFS(string path)
+        {
+            if (string.IsNullOrEmpty(_vfsContentPath)) return false;
+            return _vfsIndex.ContainsKey(NormalizePath(path));
+        }
+
+        public static bool VFileExists(string path)
+        {
+            if (FileExistsInVFS(path)) return true;
+            return File.Exists(GetPath(path));
+        }
+
+        /// <summary>
+        /// Loads a texture from the given path, checking VFS first, then resolving against the project directory.
+        /// Throws <see cref="ImageLoadException"/> if the source file is missing or cannot be decoded.
+        /// </summary>
+        /// <param name="forGuiPreview">
+        /// When true, returns a GUI-only cache entry (<see cref="Tex2D.IsGuiPreview"/>) so HUD/UI
+        /// loads do not mutate material textures that share the same path.
+        /// </param>
+        public static Tex2D LoadTexture(string relativePath, bool forGuiPreview = false)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath))
+                throw new ImageLoadException(relativePath, "Required image path is empty.");
+
+            string normalizedPath = NormalizePath(relativePath);
+            string cacheKey = forGuiPreview ? normalizedPath + "\0gui" : normalizedPath;
+            
+            if (_texCache.TryGetValue(cacheKey, out var cachedTex))
+            {
+                return cachedTex;
+            }
+
+            Console.WriteLine($"[ResourceManager] Requesting Texture: {relativePath} (Normalized: {normalizedPath}, GuiPreview: {forGuiPreview})");
+            ImageLoadException.ThrowIfMissing(relativePath, TextureSourceExists(normalizedPath));
+
+            Tex2D loadingTex = Tex2D.CreateLoading();
+            loadingTex.Path = normalizedPath;
+            loadingTex.IsGuiPreview = forGuiPreview;
+
+            // If it exists in VFS, we use the VFS-specific packed logic
+            if (FileExistsInVFS(normalizedPath))
+            {
+                System.Threading.Tasks.Task.Run(() => {
+                    try
+                    {
+                        byte[]? vfsData = LoadVFileData(normalizedPath);
+                        if (vfsData == null)
+                            ImageLoadException.ThrowIfMissing(relativePath, false);
+
+                        using (MemoryStream ms = new MemoryStream(vfsData))
+                        {
+                            var image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
+                            if (image == null)
+                                throw new InvalidOperationException("StbImageSharp failed to decode VFS image data.");
+
+                            loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
+                            Console.WriteLine($"[ResourceManager] Successfully background loaded VFS texture: {normalizedPath} ({image.Width}x{image.Height} decoded from raw binary)");
+                        }
+                    }
+                    catch (Exception ex) when (ex is not ImageLoadException)
+                    {
+                        ImageLoadException.ThrowOnFailure(relativePath, ex);
+                    }
+                });
+
+                _texCache[cacheKey] = loadingTex;
+                return loadingTex;
+            }
+
+            // Otherwise, load from disk as a standard encoded image (PNG/JPG/HDR),
+            // preferring a sidecar .tex RGB cache when present.
+            bool isHDR = normalizedPath.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase);
+            string diskPath = GetPath(normalizedPath);
+            System.Threading.Tasks.Task.Run(() => {
+                try
+                {
+                    if (!isHDR && TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                    {
+                        loadingTex.SetLoadingData(cacheW, cacheH, cacheRgba);
+                        Console.WriteLine($"[ResourceManager] Loaded .tex cache: {normalizedPath} ({cacheW}x{cacheH})");
+                        return;
+                    }
+
+                    byte[]? diskData = LoadVFileData(normalizedPath);
+                    if (diskData == null)
+                        ImageLoadException.ThrowIfMissing(relativePath, false);
+
+                    using (var ms = new MemoryStream(diskData))
+                    {
+                        if (isHDR)
+                        {
+                            var image = StbImageSharp.ImageResultFloat.FromStream(ms, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+                            loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
+                        }
+                        else
+                        {
+                            var image = StbImageSharp.ImageResult.FromStream(ms, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+                            loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
+                            if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
+                                TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data);
+                        }
+                        Console.WriteLine($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({loadingTex.Width}x{loadingTex.Height})");
+                    }
+                }
+                catch (Exception ex) when (ex is not ImageLoadException)
+                {
+                    ImageLoadException.ThrowOnFailure(relativePath, ex);
+                }
+            });
+            _texCache[cacheKey] = loadingTex;
+            return loadingTex;
+        }
+
+        private static bool TextureSourceExists(string normalizedPath)
+        {
+            if (FileExistsInVFS(normalizedPath))
+                return true;
+
+            if (EngineFileExists(normalizedPath))
+                return true;
+
+            if (VirtualInstall.IsInstallerRuntime)
+            {
+                string? installerPath = ResolveInstallerExeRelativePath(normalizedPath);
+                return !string.IsNullOrEmpty(installerPath) && File.Exists(installerPath);
+            }
+
+            string fullPath = GetPath(normalizedPath);
+            return File.Exists(fullPath);
+        }
+
+        /// <summary>
+        /// Loads a texture and ensures it is queued for Vulkan import/layout transition.
+        /// </summary>
+        public static Tex2D? LoadMaterialTexture(string relativePath)
+        {
+            var tex = LoadTexture(relativePath);
+            VulkanRTManager.Current?.GetOrImportTexture(tex);
+            return tex;
+        }
+
+        /// <summary>
+        /// Loads a 3D model from the given path, checking VFS first, then resolving against the project directory.
+        /// Returns null if the file does not exist.
+        /// </summary>
+        public static ImportedModel? LoadModel(string relativePath, Shader? shaderBound = null)
+        {
+            string normalizedPath = NormalizePath(relativePath);
+            if (_modelCache.TryGetValue(normalizedPath, out var cachedPrototype))
+            {
+                Console.WriteLine($"[ResourceManager] Instantiating cached model: {normalizedPath}");
+                return CloneImportedModelForPlacement(cachedPrototype);
+            }
+
+            ImportedModel? prototype = LoadModelPrototype(relativePath, normalizedPath, shaderBound);
+            if (prototype == null)
+                return null;
+
+            _modelCache[normalizedPath] = prototype;
+            return CloneImportedModelForPlacement(prototype);
+        }
+
+        private static ImportedModel? LoadModelPrototype(string relativePath, string normalizedPath, Shader? shaderBound)
+        {
+            Console.WriteLine($"[ResourceManager] Requesting Model: {relativePath} (Normalized: {normalizedPath})");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            byte[]? data = LoadVFileData(normalizedPath);
+            ImportedModel? model = null;
+
+            try
+            {
+                string ext = Path.GetExtension(normalizedPath);
+                string physicalPath = GetPath(normalizedPath);
+                string modelDir = Path.GetDirectoryName(physicalPath) ?? "";
+                string diskCachePath = physicalPath + ".lfm";
+
+                // 1. Primary Priority: Local Disk Cache (Ideal for development/iteration)
+                if (File.Exists(diskCachePath))
+                {
+                    model = NativeModelCache.Load(diskCachePath, shaderBound);
+                    if (model != null)
+                    {
+                        sw.Stop();
+                        Console.WriteLine($"[ResourceManager] Loaded from local disk cache: {normalizedPath} - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                    }
+                }
+
+                // 2. Secondary Priority: VFS/Content Package (Production path)
+                if (model == null && data != null && FileExistsInVFS(normalizedPath))
+                {
+                    using (var ms = new MemoryStream(data))
+                    {
+                        // Try high-speed Native Induction from packed content
+                        model = NativeModelCache.LoadFromStream(ms, shaderBound, normalizedPath);
+                        
+                        if (model != null)
+                        {
+                            sw.Stop();
+                            Console.WriteLine($"[ResourceManager] Loaded from content file: {normalizedPath} (Native Induction Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                        }
+                        else
+                        {
+                            // Fallback to Assimp Stream Parser (if content is raw)
+                            ms.Position = 0; 
+                            model = ModelImporter.LoadFromStream(ms, ext, modelDir, shaderBound);
+                            sw.Stop();
+                            Console.WriteLine($"[ResourceManager] Successfully loaded VFS model: {normalizedPath} (Assimp Fallback Path) - {sw.Elapsed.TotalMilliseconds:F2}ms");
+                        }
+                    }
+                }
+                else if (model == null && data == null && FileExistsInVFS(normalizedPath))
+                {
+                    Console.WriteLine($"[ResourceManager] VFS Lookup Missed for {normalizedPath}. Resource not found in content package.");
+                }
+
+                // 3. Tertiary Priority: Local Disk Source (First-time cook fallback)
+                if (model == null && File.Exists(physicalPath))
+                {
+                    model = ModelImporter.Load(physicalPath, shaderBound);
+                    if (model != null)
+                        Console.WriteLine($"[ResourceManager] Successfully loaded disk model: {normalizedPath} (First-Time Cook)");
+                }
+
+                if (model == null)
+                {
+                    bool existsOnDisk = File.Exists(physicalPath);
+                    bool existsInVfs = FileExistsInVFS(normalizedPath);
+                    Console.WriteLine($"[ResourceManager] FAILED to load model: {normalizedPath}. Disk: {existsOnDisk}, VFS: {existsInVfs}, VPath: {_vfsContentPath}");
+                }
+
+                if (model != null)
+                {
+                    SetModelPathRecursive(model.RootNode, model, normalizedPath);
+                }
+            }
+            catch (SkeletalImportException)
+            {
+                throw;
+            }
+            catch (MeshOptimizerUnavailableException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] Error loading model {normalizedPath}: {ex.Message}");
+            }
+
+            return model;
+        }
+
+        /// <summary>
+        /// Creates a new scene placement that shares GPU mesh/material assets with the cached prototype.
+        /// </summary>
+        private static ImportedModel CloneImportedModelForPlacement(ImportedModel prototype)
+        {
+            var instance = new ImportedModel
+            {
+                OwnsSharedAssets = false,
+                Skeleton = prototype.Skeleton,
+                RootNode = CloneGraphNodeHierarchy(prototype.RootNode)
+            };
+            if (prototype.Skeleton != null)
+            {
+                var boneNodes = new Dictionary<int, GraphNode>();
+                ModelImporter.LinkBoneNodes(instance.RootNode, prototype.Skeleton, boneNodes);
+                ApplyBoneNodesRecursive(instance.RootNode, boneNodes);
+                FixSkeletalModelRoots(instance.RootNode, instance.RootNode);
+            }
+            instance.Meshes.AddRange(prototype.Meshes);
+            instance.Materials.AddRange(prototype.Materials);
+            instance.LoadedTextures.AddRange(prototype.LoadedTextures);
+            instance.Animations.AddRange(prototype.Animations);
+            return instance;
+        }
+
+        private static GraphNode CloneGraphNodeHierarchy(GraphNode source)
+        {
+            var node = new GraphNode
+            {
+                Name = source.Name,
+                LocalPosition = source.LocalPosition,
+                LocalRotation = source.LocalRotation,
+                LocalScale = source.LocalScale,
+                RenderKind = source.RenderKind,
+                UseODO = source.UseODO,
+                EnvironmentMapping = source.EnvironmentMapping,
+                Interaction = source.Interaction,
+                InteractionRange = source.InteractionRange,
+                InteractionCollision = source.InteractionCollision,
+                PhysicsType = source.PhysicsType,
+                IsStatic = source.IsStatic,
+                Friction = source.Friction,
+                Restitution = source.Restitution
+            };
+
+            foreach (var comp in source.Components)
+            {
+                switch (comp)
+                {
+                    case StaticMeshComponent sm:
+                    {
+                        var clone = node.AddComponent<StaticMeshComponent>();
+                        clone.Mesh = sm.Mesh;
+                        clone.Material = sm.Material;
+                        clone.RaytracedMaterial = sm.RaytracedMaterial;
+                        clone.HasCustomMaterial = sm.HasCustomMaterial;
+                        clone.ModelPath = sm.ModelPath;
+                        clone.MeshIndex = sm.MeshIndex;
+                        clone.IsVisible = sm.IsVisible;
+                        clone.Queue = sm.Queue;
+                        break;
+                    }
+                    case SkeletalMeshComponent sk:
+                    {
+                        var clone = node.AddComponent<SkeletalMeshComponent>();
+                        clone.Mesh = sk.Mesh;
+                        clone.Material = sk.Material;
+                        clone.RaytracedMaterial = sk.RaytracedMaterial;
+                        clone.HasCustomMaterial = sk.HasCustomMaterial;
+                        clone.ModelPath = sk.ModelPath;
+                        clone.MeshIndex = sk.MeshIndex;
+                        clone.Skeleton = sk.Skeleton;
+                        clone.IsVisible = sk.IsVisible;
+                        clone.Queue = sk.Queue;
+                        break;
+                    }
+                }
+            }
+
+            foreach (var child in source.Children.OfType<GraphNode>())
+                node.AddChild(CloneGraphNodeHierarchy(child));
+
+            return node;
+        }
+
+        private static void ApplyBoneNodesRecursive(GraphNode node, Dictionary<int, GraphNode> boneNodes)
+        {
+            foreach (var comp in node.Components)
+            {
+                if (comp is SkeletalMeshComponent sk)
+                    sk.BoneNodes = boneNodes;
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                ApplyBoneNodesRecursive(child, boneNodes);
+        }
+
+        private static void FixSkeletalModelRoots(GraphNode node, GraphNode modelRoot)
+        {
+            foreach (var comp in node.Components)
+            {
+                if (comp is SkeletalMeshComponent sk)
+                    sk.ModelRoot = modelRoot;
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                FixSkeletalModelRoots(child, modelRoot);
+        }
+
+        /// <summary>
+        /// Loads a Virtual3D scene exported from Blender (.v3d).
+        /// </summary>
+        public static V3dSceneLoader.V3dLoadResult? LoadV3d(string relativePath)
+        {
+            string normalizedPath = NormalizePath(relativePath);
+            string physicalPath = GetPath(normalizedPath);
+
+            if (!File.Exists(physicalPath))
+            {
+                Console.WriteLine($"[ResourceManager] V3D file not found: {physicalPath}");
+                return null;
+            }
+
+            return V3dSceneLoader.Load(physicalPath);
+        }
+
+        private static void SetModelPathRecursive(GraphNode node, ImportedModel model, string modelPath)
+        {
+            if (node == null) return;
+            foreach (var comp in node.Components)
+            {
+                if (comp is StaticMeshComponent sm && sm.Mesh != null)
+                {
+                    sm.ModelPath = modelPath;
+                    sm.MeshIndex = model.Meshes.IndexOf(sm.Mesh);
+                }
+                else if (comp is SkeletalMeshComponent sk && sk.Mesh != null)
+                {
+                    sk.ModelPath = modelPath;
+                    sk.MeshIndex = model.Meshes.IndexOf(sk.Mesh);
+                }
+            }
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode childNode)
+                {
+                    SetModelPathRecursive(childNode, model, modelPath);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Loads a font from the given path, checking VFS first, then resolving against the project directory.
+        /// Returns null if the file does not exist.
+        /// </summary>
+        public static List<string> GetVfsFiles(string folderPath)
+        {
+            var results = new List<string>();
+            string normalizedFolder = NormalizePath(folderPath);
+            if (!normalizedFolder.EndsWith("/") && !string.IsNullOrEmpty(normalizedFolder)) 
+                normalizedFolder += "/";
+            
+            foreach (var key in _vfsIndex.Keys)
+            {
+                if (key.StartsWith(normalizedFolder, StringComparison.OrdinalIgnoreCase))
+                {
+                    results.Add(key);
+                }
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Loads a font from the given path, checking VFS first, then resolving against the project directory.
+        /// Fonts are cached by path+size — callers must not assume a fresh instance each time.
+        /// Returns null if the file does not exist.
+        /// </summary>
+        public static Font? LoadFont(string relativePath, int size)
+        {
+            string normalizedPath = NormalizePath(relativePath);
+            string cacheKey = normalizedPath + "|" + size.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (_fontCache.TryGetValue(cacheKey, out Font? cached))
+                return cached;
+
+            Font? font = null;
+            byte[]? vfsData = LoadVFileData(normalizedPath);
+            if (vfsData != null)
+            {
+                font = new Font(vfsData, size);
+            }
+            else if (VirtualInstall.IsInstallerRuntime)
+            {
+                throw new FileNotFoundException(
+                    $"Required installer font not found in embedded resources: {relativePath}");
+            }
+            else
+            {
+                string fullPath = GetPath(normalizedPath);
+                if (File.Exists(fullPath))
+                    font = new Font(fullPath, size);
+                else
+                    Console.WriteLine($"Warning: Font not found at {fullPath} or in VFS (Normalized: {normalizedPath})");
+            }
+
+            if (font != null)
+                _fontCache[cacheKey] = font;
+            return font;
+        }
+
+        /// <summary>
+        /// Loads a shader from vertex and fragment source files present in the VFS or on disk.
+        /// </summary>
+        public static Shader? LoadShader(string vertPath, string fragPath)
+        {
+            try
+            {
+                string? vSource = LoadVFileText(vertPath);
+                string? fSource = LoadVFileText(fragPath);
+
+                if (string.IsNullOrEmpty(vSource) || string.IsNullOrEmpty(fSource))
+                {
+                    Console.WriteLine($"[ResourceManager] LoadShader Error: Could not find sources for {vertPath} or {fragPath}");
+                    return null;
+                }
+
+                return new Shader(vSource, fSource, Path.GetFileNameWithoutExtension(fragPath), true);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] LoadShader Exception: {ex.Message}");
+                return null;
+            }
+        }
+
+        public static UICollection LoadUI(string path, Vector2? targetResolution = null)
+        {
+            string normalizedPath = NormalizePath(path);
+            string physicalPath = GetPath(normalizedPath);
+            string? json = null;
+
+            if (File.Exists(physicalPath))
+            {
+                try
+                {
+                    json = File.ReadAllText(physicalPath);
+                    Console.WriteLine($"[ResourceManager] Loaded UI from disk: {physicalPath}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Error reading UI from disk: {ex.Message}");
+                }
+            }
+
+            if (string.IsNullOrEmpty(json))
+            {
+                json = LoadVFileText(path);
+                if (!string.IsNullOrEmpty(json))
+                {
+                    Console.WriteLine($"[ResourceManager] Loaded UI from VFS: {path}");
+                }
+            }
+
+            if (!string.IsNullOrEmpty(json))
+            {
+                return UISerializer.LoadFromJson(json, targetResolution);
+            }
+
+            Console.WriteLine($"[ResourceManager] Warning: UI file not found: {path}");
+            return new UICollection();
+        }
+
+        /// <summary>
+        /// Loads a particle effect from a .pfx file, checking the physical disk first (for dev) and then VFS.
+        /// </summary>
+        public static ParticleEmitter? LoadParticleEffect(string path)
+        {
+            string normalizedPath = NormalizePath(path);
+            string physicalPath = GetPath(normalizedPath);
+            string? json = null;
+
+            if (File.Exists(physicalPath))
+            {
+                try
+                {
+                    json = File.ReadAllText(physicalPath);
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrEmpty(json))
+            {
+                json = LoadVFileText(normalizedPath);
+            }
+
+            if (!string.IsNullOrEmpty(json))
+            {
+                return ParticleFXSerializer.Load(json);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Loads a conversation from a .conv file, checking the physical disk first and then VFS.
+        /// </summary>
+        public static Conversation? LoadConversation(string path)
+        {
+            string normalizedPath = NormalizePath(path);
+            string physicalPath = GetPath(normalizedPath);
+            string? json = null;
+
+            if (File.Exists(physicalPath))
+            {
+                try
+                {
+                    json = File.ReadAllText(physicalPath);
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrEmpty(json))
+            {
+                json = LoadVFileText(normalizedPath);
+            }
+
+            if (!string.IsNullOrEmpty(json))
+            {
+                return Conversation.Load(json);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Loads a cinematic from a .cine file, checking the physical disk first and then VFS.
+        /// </summary>
+        public static GameCine? LoadCinematic(string path)
+        {
+            string normalizedPath = NormalizePath(path);
+            string physicalPath = GetPath(normalizedPath);
+            string? json = null;
+
+            if (File.Exists(physicalPath))
+            {
+                try { json = File.ReadAllText(physicalPath); } catch { }
+            }
+
+            if (string.IsNullOrEmpty(json))
+            {
+                json = LoadVFileText(normalizedPath);
+            }
+
+            if (!string.IsNullOrEmpty(json))
+            {
+                return GameCine.Load(json);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Loads and compiles a material from a .cs script. 
+        /// Prioritizes disk, then falls back to VFS content.
+        /// </summary>
+        public static UserMaterial? LoadMaterial(string path)
+        {
+            try
+            {
+                // 1. Get source code (Disk first via updated priority in LoadVFileText -> LoadVFileData)
+                string? source = LoadVFileText(path);
+                if (string.IsNullOrEmpty(source))
+                {
+                    Console.WriteLine($"[ResourceManager] LoadMaterial Error: Source not found for '{path}'");
+                    return null;
+                }
+
+                string normalizedPath = NormalizePath(path);
+                string className = Path.GetFileNameWithoutExtension(normalizedPath);
+
+                // 2. Resolve material type — game scripts can share the same class name (e.g. States/test1.cs
+                // vs assets/materials/test1.cs), so only accept types that are actually UserMaterial.
+                var scriptManager = Virtual3D.Scripting.ScriptManager.Instance;
+                Type? type = scriptManager.GetScriptType(className);
+                if (type != null && !typeof(UserMaterial).IsAssignableFrom(type))
+                {
+                    Console.WriteLine($"[ResourceManager] Type '{className}' exists in game scripts but is not a UserMaterial. Compiling material from '{normalizedPath}'...");
+                    type = null;
+                }
+
+                // 3. Compile from source in an isolated assembly (does not replace game-script assembly)
+                if (type == null)
+                {
+                    Console.WriteLine($"[ResourceManager] Compiling material '{className}' from '{normalizedPath}'...");
+                    type = scriptManager.CompileMaterialSource(source, className, normalizedPath);
+                }
+
+                if (type != null && typeof(UserMaterial).IsAssignableFrom(type))
+                {
+                    object? instance = null;
+                    
+                    // Check which constructor to use
+                    var ctors = type.GetConstructors();
+                    bool needsShader = ctors.Any(c => c.GetParameters().Any(p => p.ParameterType == typeof(Shader)));
+
+                    if (needsShader)
+                    {
+                        string vertPath = Path.ChangeExtension(path, ".vert");
+                        string fragPath = Path.ChangeExtension(path, ".frag");
+                        var shader = LoadShader(vertPath, fragPath);
+                        
+                        if (shader != null)
+                        {
+                            instance = Activator.CreateInstance(type, shader);
+                        }
+                        else
+                        {
+                            Console.WriteLine($"[ResourceManager] LoadMaterial Error: Required shader not found for {className}");
+                            return null;
+                        }
+                    }
+                    else
+                    {
+                        instance = Activator.CreateInstance(type);
+                    }
+
+                    if (instance != null)
+                    {
+                        var matInstance = (UserMaterial)instance;
+                        matInstance.Name = className;
+                        matInstance.FilePath = normalizedPath;
+                        PrepareUserMaterialForVulkan(matInstance);
+                        return matInstance;
+                    }
+                }
+                else
+                {
+                    Console.WriteLine($"[ResourceManager] LoadMaterial Error: '{className}' is not a valid UserMaterial type.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] LoadMaterial Exception for '{path}': {ex.Message}");
+                if (ex.InnerException != null)
+                {
+                    Console.WriteLine($"  -> Inner: {ex.InnerException.Message}");
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Strips a legacy template bug that forced custom graph albedo/emissive to white after user code ran.
+        /// </summary>
+        private static bool TryPatchLegacyResolveFrag(string fragPath)
+        {
+            string source = File.ReadAllText(fragPath);
+            const string legacyOverride = "    albedo = vec3(1.0);\n    emissive = vec3(1.0);\n";
+            if (!source.Contains(legacyOverride, StringComparison.Ordinal))
+                return false;
+
+            File.WriteAllText(fragPath, source.Replace(legacyOverride, "", StringComparison.Ordinal));
+            Console.WriteLine($"[ResourceManager] Patched legacy resolve shader: {fragPath}");
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves a custom material SPIR-V path against the project root and compiles .frag when stale or missing.
+        /// </summary>
+        public static void PrepareUserMaterialForVulkan(UserMaterial material)
+        {
+            if (!string.IsNullOrEmpty(material.VulkanResolveSpvPath))
+            {
+                string spvPath = GetPath(material.VulkanResolveSpvPath);
+                string fragPath = spvPath.EndsWith(".frag.spv", StringComparison.OrdinalIgnoreCase)
+                    ? spvPath[..^4]
+                    : Path.ChangeExtension(spvPath, ".frag");
+
+                if (File.Exists(fragPath))
+                {
+                    bool patched = TryPatchLegacyResolveFrag(fragPath);
+                    bool upgraded = MaterialCompiler.TryUpgradeResolveFragForOdo(fragPath);
+                    if (!File.Exists(spvPath) || patched || upgraded || File.GetLastWriteTimeUtc(spvPath) < File.GetLastWriteTimeUtc(fragPath))
+                    {
+                        if (VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string errors))
+                        {
+                            Console.WriteLine($"[ResourceManager] Compiled user material shader: {spvPath}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"[ResourceManager] Failed to compile user material shader '{fragPath}': {errors}");
+                        }
+                    }
+                }
+
+                material.VulkanResolveSpvPath = spvPath;
+                VulkanRasterManager.QueueUserMaterialPipelineBuildAll(material);
+            }
+
+            if (!string.IsNullOrEmpty(material.VulkanChitSpvPath))
+            {
+                string chitSpvPath = GetPath(material.VulkanChitSpvPath);
+                string rchitPath = chitSpvPath.EndsWith(".rchit.spv", StringComparison.OrdinalIgnoreCase)
+                    ? chitSpvPath[..^4]
+                    : Path.ChangeExtension(chitSpvPath, ".rchit");
+
+                if (File.Exists(rchitPath))
+                {
+                    if (!File.Exists(chitSpvPath) || File.GetLastWriteTimeUtc(chitSpvPath) < File.GetLastWriteTimeUtc(rchitPath))
+                    {
+                        if (VulkanShaderCompiler.CompileShader(rchitPath, chitSpvPath, out string errors))
+                        {
+                            Console.WriteLine($"[ResourceManager] Compiled user material chit shader: {chitSpvPath}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"[ResourceManager] Failed to compile user material chit shader '{rchitPath}': {errors}");
+                        }
+                    }
+                }
+
+                material.VulkanChitSpvPath = chitSpvPath;
+            }
+        }
+
+        /// <summary>
+        /// Queues GPU texture imports for all textures referenced by a user material. Call on the main thread before rendering.
+        /// </summary>
+        public static void EnsureUserMaterialTexturesReady(UserMaterial material)
+        {
+            var rt = VulkanRTManager.Current;
+            if (rt == null) return;
+
+            foreach (var tex in material.Textures.Values)
+            {
+                if (tex != null)
+                {
+                    rt.GetOrImportTexture(tex);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Loads blend space JSON from disk first, then content VFS.
+        /// </summary>
+        public static string? LoadBlendSpaceJson(string path)
+        {
+            string normalizedPath = NormalizePath(path);
+            string physicalPath = GetPath(normalizedPath);
+            string? json = null;
+
+            if (File.Exists(physicalPath))
+            {
+                try
+                {
+                    json = File.ReadAllText(physicalPath);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Disk read error for blend space {path}: {ex.Message}");
+                }
+            }
+
+            if (string.IsNullOrEmpty(json))
+                json = LoadVFileText(normalizedPath);
+
+            return json;
+        }
+
+        /// <summary>Relative navigation sidecar path for a scene file (e.g. maps/level.scene → maps/level.navigation).</summary>
+        public static string GetNavigationRelativePath(string sceneFilePath)
+        {
+            return NormalizePath(Path.ChangeExtension(sceneFilePath, ".navigation"));
+        }
+
+        /// <summary>
+        /// Absolute path for a navigation sidecar on disk, always beside the scene file when possible.
+        /// </summary>
+        public static string GetNavigationPhysicalPath(string sceneFilePath)
+        {
+            string relative = GetNavigationRelativePath(sceneFilePath);
+            string? sceneDir = Path.GetDirectoryName(sceneFilePath);
+            if (!string.IsNullOrEmpty(sceneDir))
+                return Path.Combine(sceneDir, Path.GetFileName(relative));
+
+            if (!string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                return Path.Combine(
+                    ProjectInfo.CurrentProjectPath,
+                    relative.Replace('/', Path.DirectorySeparatorChar));
+            }
+
+            return relative;
+        }
+
+        /// <summary>
+        /// Loads navigation JSON from local project disk first, then packed content (VFS).
+        /// </summary>
+        public static string? LoadNavigationJson(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            string normalizedPath = NormalizePath(path);
+            string? json = TryReadNavigationFromDisk(normalizedPath);
+            if (!string.IsNullOrEmpty(json))
+                return json;
+
+            if (Path.IsPathRooted(path))
+            {
+                json = TryReadNavigationFromDisk(path);
+                if (!string.IsNullOrEmpty(json))
+                    return json;
+            }
+
+            return LoadVFileText(normalizedPath);
+        }
+
+        private static string? TryReadNavigationFromDisk(string filePath)
+        {
+            string normalizedPath = NormalizePath(filePath);
+            string localPath = Path.IsPathRooted(normalizedPath)
+                ? normalizedPath
+                : !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath)
+                    ? Path.Combine(
+                        ProjectInfo.CurrentProjectPath,
+                        normalizedPath.Replace('/', Path.DirectorySeparatorChar))
+                    : normalizedPath;
+
+            if (!File.Exists(localPath))
+                return null;
+
+            try
+            {
+                return File.ReadAllText(localPath);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] Disk read error for navigation {filePath}: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Loads a .navigation sidecar and applies it to the scene graph.
+        /// </summary>
+        public static bool LoadNavigation(GameGraph graph, string path)
+        {
+            var data = NavigationSerializer.LoadFromPath(path);
+            if (data == null)
+                return false;
+
+            if (!NavigationSerializer.ApplyToGraph(graph, data))
+                return false;
+
+            OnNavigationLoaded?.Invoke(graph, data);
+            Console.WriteLine($"[ResourceManager] Loaded navigation from: {path}");
+            return true;
+        }
+
+        /// <summary>Editor hook to sync bake settings / debug overlay after navigation load.</summary>
+        public static Action<GameGraph, NavigationSerializer.NavigationData>? OnNavigationLoaded;
+
+        /// <summary>
+        /// Loads a logic graph from JSON, checking disk first (including test/graphs/ subfolder) and then VFS.
+        /// </summary>
+        public static Virtual3D.UI.EditorGraph? LoadLogicGraph(string path)
+        {
+            string? json = LoadVFileText(path);
+            
+            // Fallback: If not found, check test/graphs/ for convenience
+            if (string.IsNullOrEmpty(json) && !path.Contains("test/graphs/"))
+            {
+                json = LoadVFileText("test/graphs/" + path);
+            }
+
+            if (!string.IsNullOrEmpty(json))
+            {
+                try
+                {
+                    return Virtual3D.Graphs.LogicGraphSerializer.LoadFromJson(json);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Error parsing logic graph {path}: {ex.Message}");
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Loads a scene from a .scene file, checking the physical disk first and then VFS.
+        /// </summary>
+        public static SceneSerializer.LoadSceneResult? LoadScene(GameGraph graph, string path, IGameRenderer? renderer = null)
+        {
+            string normalizedPath = NormalizePath(path);
+            string? physicalPath = ResolvePhysicalAssetPath(normalizedPath);
+            string? json = null;
+
+            if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
+            {
+                try
+                {
+                    json = File.ReadAllText(physicalPath);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Disk Read Error for scene {path}: {ex.Message}");
+                }
+            }
+
+            if (string.IsNullOrEmpty(json))
+            {
+                json = LoadVFileText(normalizedPath);
+            }
+
+            if (!string.IsNullOrEmpty(json))
+            {
+                return SceneSerializer.LoadSceneFromJson(graph, json, renderer, path);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Finds, loads, and compiles a state dynamically.
+        /// </summary>
+        public static Virtual3D.States.State? GetState(string name)
+        {
+            // 1. Check if type is already loaded in current assemblies
+            var scriptManager = Virtual3D.Scripting.ScriptManager.Instance;
+            Type? type = scriptManager.GetScriptType(name);
+            
+            if (type == null)
+            {
+                type = Type.GetType(name) ??
+                       AppDomain.CurrentDomain.GetAssemblies()
+                       .Select(a => a.GetType(name) ?? a.GetType("Y.States." + name) ?? a.GetType("Virtual3D.States." + name))
+                       .FirstOrDefault(t => t != null);
+            }
+
+            // 2. If not found, load source using ResourceManager and compile
+            if (type == null)
+            {
+                string? source = LoadVFileText(name + ".cs");
+                if (!string.IsNullOrEmpty(source))
+                {
+                    Console.WriteLine($"[ResourceManager] State type '{name}' not found. Attempting on-the-fly compilation...");
+                    type = scriptManager.AddAndCompileSource(source, name);
+                }
+            }
+
+            if (type != null && typeof(Virtual3D.States.State).IsAssignableFrom(type))
+            {
+                return (Virtual3D.States.State?)Activator.CreateInstance(type);
+            }
+
+            Console.WriteLine($"[ResourceManager] ERROR: GetState failed to load or compile state '{name}'");
+            return null;
+        }
+    }
+}

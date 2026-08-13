@@ -1,0 +1,1781 @@
+{
+  "Version": 3,
+  "ActiveGameCameraNodeName": "Editor Camera",
+  "SceneHud": null,
+  "ConversationUI": null,
+  "StartEvent": "assets/Events/beginScene1.event",
+  "GuiTheme": "Dark",
+  "GuiFontPath": null,
+  "NavigationPath": null,
+  "EditorCameraPosition": {
+    "X": 2.206587,
+    "Y": 7.026642,
+    "Z": -18.117832
+  },
+  "EditorCameraYaw": -0.055175595,
+  "EditorCameraPitch": 0.25920132,
+  "EditorCameraSettings": {
+    "FieldOfView": 60,
+    "NearPlane": 0.1,
+    "FarPlane": 1000,
+    "AspectRatio": 2.1012359,
+    "EnableDepthOfField": false,
+    "FocusDistance": 5,
+    "FocusRange": 2.5,
+    "MaxBlurSize": 12,
+    "DoFIntensity": 1,
+    "DoFSampleCount": 32
+  },
+  "RenderSettings": {
+    "EnableVirtualShadowMaps": false,
+    "VsmPointLightsOnly": true,
+    "VsmDebugVisualize": false,
+    "VsmDebugShowAtlasDepth": false,
+    "VsmDebugShowReceiverDepth": false,
+    "EnableShadowMapCache": true,
+    "PhysicalAtlasRes": 4096,
+    "EnableAutoAtlas": true,
+    "VirtualResDirectional": 2048,
+    "VirtualResSpot": 1024,
+    "VirtualResPointFace": 512,
+    "HalfResShading": false,
+    "HalfResResolve": false,
+    "ResolveTileSkip": false,
+    "EnableCinematicSSR": false,
+    "EnableGtao": true,
+    "GtaoRadius": 1.25,
+    "GtaoIntensity": 1,
+    "GtaoQuality": 1,
+    "GpuDrivenInstances": true,
+    "EnableEditorGpuCull": false,
+    "MeshLodEnabled": false,
+    "OdoEnabled": false,
+    "OdoTargetErrorPixels": 0.5,
+    "OdoRefineHysteresisPixels": 0.125,
+    "DisableCommandCache": false,
+    "EnableVolumetricFog": false,
+    "EnableEmissiveBloom": true,
+    "EmissiveBloomIntensity": 1.35,
+    "EmissiveBloomBlurRadius": 2,
+    "EmissiveBloomBlurPasses": 2,
+    "EmissiveBloomBoost": 1.7,
+    "EmissiveBloomThreshold": 0.02,
+    "UpscaleMethod": "None",
+    "RenderScale": 1,
+    "EnvironmentType": "PbrSky",
+    "EnableIBL": true,
+    "EnvironmentColor": {
+      "X": 0.12,
+      "Y": 0.13,
+      "Z": 0.16
+    },
+    "PbrSkyTimeOfDayHours": 14,
+    "PbrSkyDayOfYear": 174,
+    "PbrSkyLatitudeDeg": 51.5,
+    "PbrSkyLongitudeDeg": 0,
+    "PbrSkyPlayRate": 0,
+    "PbrSkyStarSeed": 42.17,
+    "CloudsEnabled": true,
+    "CloudCenter": {
+      "X": 0,
+      "Y": 850,
+      "Z": 0
+    },
+    "CloudHalfExtents": {
+      "X": 2000,
+      "Y": 600,
+      "Z": 2000
+    },
+    "CloudCoverage": 0.58,
+    "CloudDensityScale": 0.06,
+    "CloudAbsorption": 0.004,
+    "CloudScattering": 0.22,
+    "CloudPhaseG": 0.55,
+    "CloudSeed": 1337,
+    "CloudWindOffset": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "CloudAnimSpeed": 400,
+    "CloudMaxSteps": 80,
+    "CloudQuality": 1,
+    "CloudShadowStrength": 1,
+    "CloudGodRayIntensity": 0,
+    "EnableEpipolarShafts": true,
+    "EpipolarShaftIntensity": 0.95,
+    "ShaftCookieContrast": 2.2,
+    "ShaftContrast": 2
+  },
+  "Roots": [
+    {
+      "Name": "InfiniteGroundNode",
+      "StableId": "9b5ab3c8a51f4d96bf46c51f2a04ee7f",
+      "Type": "InfiniteGroundNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0,
+        "Y": 1.2898993,
+        "Z": 3.301537
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "LinearVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "AngularVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        }
+      },
+      "Components": [
+        {
+          "Type": "InfiniteGround",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "AutoSize": true,
+            "Size": 4000,
+            "FadeStartHeights": 1.7,
+            "GroundHeight": 0,
+            "GroundColor": {
+              "X": 0.2,
+              "Y": 0.52,
+              "Z": 0.24,
+              "W": 1
+            },
+            "HorizonColor": {
+              "X": 0.63,
+              "Y": 0.8,
+              "Z": 0.8,
+              "W": 1
+            },
+            "BandCount": 10,
+            "BandBias": 1.3,
+            "Brightness": 0.26455027,
+            "ShadowStrength": 0.72,
+            "FollowCamera": true,
+            "Name": "GameComponent",
+            "Category": "Gameplay",
+            "StableId": "5320c963bd9a4679aacdf79b9c2950b4",
+            "IsActive": true,
+            "Position": {
+              "X": 0,
+              "Y": 0
+            },
+            "Rotation": 0,
+            "Direction": 0,
+            "Scale": 1,
+            "Z": 0,
+            "IsExpanded": true,
+            "WorldRotation": 0,
+            "WorldScale": 1,
+            "WorldPosition": {
+              "X": 0,
+              "Y": 0
+            },
+            "IsEditorTransient": false
+          }
+        }
+      ],
+      "Interactions": [],
+      "Children": []
+    },
+    {
+      "Name": "ControlTower",
+      "StableId": "81d046501bf340b19e2a1aef2305bdd7",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": -1.1280081,
+        "Y": 0.019286275,
+        "Z": 3.5452118
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_987188c4",
+          "StableId": "aa2d0bd5281f4a06bfa3c23627070b85",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -1.9723651,
+            "Y": -0.10230267,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 4,
+            "Y": 4,
+            "Z": 4
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/ControlTower.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "LandingPad",
+      "StableId": "58c843d292f34a57a4a5fa2313b0d89a",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0.20674765,
+        "Y": 0.12251794,
+        "Z": 3.6192806
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_b937346a",
+          "StableId": "1ed0f487ba8c4317a4ff501aec83ce05",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0.73180103,
+            "Y": -0.17893171,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 4,
+            "Y": 4,
+            "Z": 4
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/LandingPad.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "PlayerCraft",
+      "StableId": "3e211985ff224272a688c49451ef2154",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0.9103615,
+        "Y": 11.00859,
+        "Z": -32.668854
+      },
+      "EulerRotation": {
+        "X": -39.745483,
+        "Y": -77.12558,
+        "Z": 70.32938
+      },
+      "RotationQuat": {
+        "X": -0.5549311,
+        "Y": -0.32617667,
+        "Z": 0.2502842,
+        "W": 0.72319996
+      },
+      "LocalScale": {
+        "X": 2,
+        "Y": 2,
+        "Z": 2
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_1f7dda25",
+          "StableId": "ec5e47cbaf4b4af4b1fb81402ffed174",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -0.041,
+            "Y": 0.54416806,
+            "Z": 0.07554581
+          },
+          "EulerRotation": {
+            "X": 6.856925E-07,
+            "Y": -4.5459013,
+            "Z": -179.99998
+          },
+          "RotationQuat": {
+            "X": -0.03966007,
+            "Y": -2.994256E-09,
+            "Z": 0.99921334,
+            "W": 7.543851E-08
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/PlayerCraft.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        },
+        {
+          "Name": "nozzleFlare",
+          "StableId": "27c8aeba4ca34ea5b25f910bbb2bab74",
+          "Type": "ParticleFXNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -0.13761681,
+            "Y": 0.13016598,
+            "Z": 0.16350421
+          },
+          "EulerRotation": {
+            "X": -89.98021,
+            "Y": -180,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -3.090861E-08,
+            "Y": 0.7071069,
+            "Z": 0.70710665,
+            "W": -3.090863E-08
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {
+            "LayerDisplayNames": "Afterburner (Blue Sci-Fi)1",
+            "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+            "BlendSpaceCoord": {
+              "X": 0,
+              "Y": 0
+            },
+            "LinearVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "AngularVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            }
+          },
+          "Components": [],
+          "Interactions": [],
+          "Children": []
+        },
+        {
+          "Name": "nozzleFlare",
+          "StableId": "e102e65b329a4bfa87516b75b9cf2a76",
+          "Type": "ParticleFXNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -0.044406008,
+            "Y": 0.11467253,
+            "Z": 0.14713767
+          },
+          "EulerRotation": {
+            "X": -89.98021,
+            "Y": -180,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -3.090861E-08,
+            "Y": 0.7071069,
+            "Z": 0.70710665,
+            "W": -3.090863E-08
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {
+            "LayerDisplayNames": "Afterburner (Blue Sci-Fi)2",
+            "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+            "BlendSpaceCoord": {
+              "X": 0,
+              "Y": 0
+            },
+            "LinearVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "AngularVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            }
+          },
+          "Components": [],
+          "Interactions": [],
+          "Children": []
+        },
+        {
+          "Name": "nozzleFlare",
+          "StableId": "34a5d234e34b467cb725a30e957b3b75",
+          "Type": "ParticleFXNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0.039908525,
+            "Y": 0.12499464,
+            "Z": 0.17553453
+          },
+          "EulerRotation": {
+            "X": -89.98021,
+            "Y": -180,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -3.090861E-08,
+            "Y": 0.7071069,
+            "Z": 0.70710665,
+            "W": -3.090863E-08
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {
+            "LayerDisplayNames": "Afterburner (Blue Sci-Fi)3",
+            "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+            "BlendSpaceCoord": {
+              "X": 0,
+              "Y": 0
+            },
+            "LinearVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "AngularVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            }
+          },
+          "Components": [],
+          "Interactions": [],
+          "Children": []
+        },
+        {
+          "Name": "wingTip",
+          "StableId": "aa8968661c934e1fbe9781ea813c76f2",
+          "Type": "ParticleFXNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0.4446597,
+            "Y": 0.16264431,
+            "Z": 0.1422049
+          },
+          "EulerRotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {
+            "LayerDisplayNames": "",
+            "FxAssetPath": "assets/wingTip.particlefx.json",
+            "BlendSpaceCoord": {
+              "X": 0,
+              "Y": 0
+            },
+            "LinearVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "AngularVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            }
+          },
+          "Components": [],
+          "Interactions": [],
+          "Children": []
+        },
+        {
+          "Name": "wingTip",
+          "StableId": "7a311b2e8ebe45fd9f85a1546f638253",
+          "Type": "ParticleFXNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -0.53389955,
+            "Y": 0.1619987,
+            "Z": 0.073951885
+          },
+          "EulerRotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {
+            "LayerDisplayNames": "",
+            "FxAssetPath": "assets/wingTip.particlefx.json",
+            "BlendSpaceCoord": {
+              "X": 0,
+              "Y": 0
+            },
+            "LinearVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "AngularVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            }
+          },
+          "Components": [],
+          "Interactions": [],
+          "Children": []
+        },
+        {
+          "Name": "engine",
+          "StableId": "18edbb10bdab43eba7a667625cf81914",
+          "Type": "SoundNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -0.052093774,
+            "Y": 0.11717948,
+            "Z": 0.17969862
+          },
+          "EulerRotation": {
+            "X": 89.38261,
+            "Y": -48.032196,
+            "Z": -48.030518
+          },
+          "RotationQuat": {
+            "X": 0.70455027,
+            "Y": -0.0028412605,
+            "Z": -0.0028208664,
+            "W": 0.7096428
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {
+            "AudioPath": "assets/sounds/engine.mp3",
+            "Volume": 0,
+            "Pitch": 1,
+            "Looping": true,
+            "MaxDistance": 8,
+            "StartOnPlay": true,
+            "AffectedByTimeTracks": true,
+            "BlendSpaceCoord": {
+              "X": 0,
+              "Y": 0
+            },
+            "LinearVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "AngularVelocity": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            }
+          },
+          "Components": [],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "Point Light",
+      "StableId": "b542996c0e4b4be3892f141afdca24a1",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0.1460051,
+        "Y": 6.2793646,
+        "Z": 9.723793
+      },
+      "EulerRotation": {
+        "X": -27.67764,
+        "Y": 37.929806,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": -0.22620758,
+        "Y": 0.31555527,
+        "Z": 0.07773456,
+        "W": 0.91826594
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "GameLight3D",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "Type": "Point",
+            "Color": {
+              "X": 1,
+              "Y": 1,
+              "Z": 1
+            },
+            "Intensity": 5,
+            "Range": 0,
+            "InnerAngle": 25,
+            "OuterAngle": 35,
+            "CastShadows": true,
+            "HasSpecular": true,
+            "ShadowResolution": 2048,
+            "ShadowBias": 0.005,
+            "SourceRadius": 0,
+            "EnableVolumetric": false
+          }
+        }
+      ],
+      "Interactions": [],
+      "Children": []
+    },
+    {
+      "Name": "PlayerPilot",
+      "StableId": "207ee3abcf9d4977a2ea1f5a8deebd5b",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": -2.4581075,
+        "Y": -0.0023032427,
+        "Z": 0.7307372
+      },
+      "EulerRotation": {
+        "X": -0,
+        "Y": 75.52724,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0.61240524,
+        "Z": 0,
+        "W": 0.79054403
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_2c189757",
+          "StableId": "d393d757399546cfbd1db23d16acb183",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/PlayerPilot.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "StorageDrum1",
+      "StableId": "a571b6aff309420695ece6e12b464f7d",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 3.8323433,
+        "Y": 0,
+        "Z": 2.8977447
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_3e482b81",
+          "StableId": "573807b4e9ef40088a8a725c3b7cebf5",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0,
+            "Y": -0.10999751,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/StorageDrum1.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "StorageDrum1",
+      "StableId": "39372b1fce4b49b0a42545f2412597b1",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 5.388774,
+        "Y": 0,
+        "Z": 1.124536
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_3e482b81",
+          "StableId": "60f91289989a49419051a1d9fccc91e2",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -1.3032923,
+            "Y": 0,
+            "Z": 0.55028117
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/StorageDrum1.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "CargoTruck",
+      "StableId": "d3f20b52851d403693854bacc2a436fa",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 1.1942446,
+        "Y": 0,
+        "Z": -5.1336613
+      },
+      "EulerRotation": {
+        "X": -0,
+        "Y": 54.50094,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0.45788127,
+        "Z": 0,
+        "W": 0.8890134
+      },
+      "LocalScale": {
+        "X": 4,
+        "Y": 4,
+        "Z": 4
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_49ef99b7",
+          "StableId": "930ffb057cc446fabbf2072ab56d6b62",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/CargoTruck.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "StorageDrum2",
+      "StableId": "56cca5fd28954d2e8cee06c9452fd4d6",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": -0.83948886,
+        "Y": -4.7683716E-07,
+        "Z": 6.718268
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_f69170b8",
+          "StableId": "a956787f7bf0433f93bf9578a5f049ae",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -4.9456382E-08,
+            "Y": 0.4148702,
+            "Z": -1.23640955E-08
+          },
+          "EulerRotation": {
+            "X": -6.830188E-06,
+            "Y": 90,
+            "Z": -90
+          },
+          "RotationQuat": {
+            "X": -0.50000006,
+            "Y": 0.5,
+            "Z": -0.5,
+            "W": 0.50000006
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/StorageDrum2.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "StorageDrum2",
+      "StableId": "10cc2db489b04fa388bcd13e73e1416e",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 2.0679293,
+        "Y": 0,
+        "Z": 6.6805134
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_f69170b8",
+          "StableId": "36111ee71ed24898afe9f7a6d7b5e443",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0.79227906,
+            "Y": 0.40546724,
+            "Z": 0.28280896
+          },
+          "EulerRotation": {
+            "X": -6.830188E-06,
+            "Y": 90,
+            "Z": -90
+          },
+          "RotationQuat": {
+            "X": -0.50000006,
+            "Y": 0.5,
+            "Z": -0.5,
+            "W": 0.50000006
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/StorageDrum2.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "CargoTruck",
+      "StableId": "0023c702c4b54e74890ead84ea6c3211",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": -20.029325,
+        "Y": -4.7683716E-07,
+        "Z": -17.598768
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 4,
+        "Y": 4,
+        "Z": 4
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Interactions": [],
+      "Children": [
+        {
+          "Name": "tripo_node_49ef99b7",
+          "StableId": "f6af7f8a045f48c69c0571c1e514d422",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -90,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071068
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "Friction": 0.2,
+          "Restitution": 0.6,
+          "UseODO": false,
+          "EnvironmentMapping": true,
+          "Interaction": false,
+          "InteractionRange": 3,
+          "InteractionCollision": "Tris",
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "3D/CargoTruck.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Interactions": [],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "floorReact1",
+      "StableId": "7055834d0d54426b99f27f49a8ed36f6",
+      "Type": "ParticleFXNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 1.3006148,
+        "Y": 0.45729494,
+        "Z": 3.5895777
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "LayerDisplayNames": "New Billboard1",
+        "FxAssetPath": "assets/floorReact1.particlefx.json",
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "LinearVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "AngularVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        }
+      },
+      "Components": [],
+      "Interactions": [],
+      "Children": []
+    },
+    {
+      "Name": "floorReact2",
+      "StableId": "4d3e8dd73a254081b0a8627967e9e8a4",
+      "Type": "ParticleFXNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0.09029603,
+        "Y": 0.48780882,
+        "Z": 3.60714
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "LayerDisplayNames": "New Billboard2",
+        "FxAssetPath": "assets/floorReact1.particlefx.json",
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "LinearVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "AngularVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        }
+      },
+      "Components": [],
+      "Interactions": [],
+      "Children": []
+    },
+    {
+      "Name": "Camera 1",
+      "StableId": "d1b0c01044fe40a38988758165f3f7c8",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 2.206587,
+        "Y": 7.026642,
+        "Z": -18.117832
+      },
+      "EulerRotation": {
+        "X": 14.851141,
+        "Y": -3.1613286,
+        "Z": 8.2807446E-08
+      },
+      "RotationQuat": {
+        "X": 0.129189,
+        "Y": -0.027352966,
+        "Z": 0.003564945,
+        "W": 0.99123627
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "CameraComponent",
+          "IsEnabled": true,
+          "CameraSettings": {
+            "FieldOfView": 60,
+            "NearPlane": 0.1,
+            "FarPlane": 1000,
+            "AspectRatio": 2.1012359,
+            "EnableDepthOfField": false,
+            "FocusDistance": 5,
+            "FocusRange": 2.5,
+            "MaxBlurSize": 12,
+            "DoFIntensity": 1,
+            "DoFSampleCount": 32
+          },
+          "Properties": {}
+        }
+      ],
+      "Interactions": [],
+      "Children": []
+    }
+  ]
+}

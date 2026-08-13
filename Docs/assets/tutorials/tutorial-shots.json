@@ -1,0 +1,143 @@
+{
+  "shots": [
+    {
+      "id": "02-primitives",
+      "out": "02-primitives.png",
+      "capture": "scene-view",
+      "select": "Sphere",
+      "camera": { "eye": [5.2, 3.6, 5.8], "target": [0.6, 0.35, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [4, 1, 4] },
+        { "kind": "cube", "name": "Cube", "pos": [0, 0.5, 0], "tags": ["demo"] },
+        { "kind": "sphere", "name": "Sphere", "pos": [2.0, 0.5, -0.4] },
+        { "kind": "light", "name": "KeyLight", "pos": [2.5, 4.5, 3.0] }
+      ]
+    },
+    {
+      "id": "03-properties",
+      "out": "03-properties.png",
+      "capture": "properties",
+      "select": "Cube",
+      "camera": { "eye": [4.5, 3.0, 5.0], "target": [0, 0.5, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [3, 1, 3] },
+        { "kind": "cube", "name": "Cube", "pos": [0, 0.5, 0], "tags": ["demo"] },
+        { "kind": "light", "name": "KeyLight", "pos": [2, 4, 2] }
+      ]
+    },
+    {
+      "id": "08-transforms-lookat",
+      "out": "08-transforms-lookat.png",
+      "capture": "scene-view",
+      "select": "LookTarget",
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [4, 1, 4] },
+        { "kind": "cube", "name": "Player", "pos": [0, 0.45, 1.8], "tags": ["player"] },
+        { "kind": "marker", "name": "FacingMarker", "parent": "Player", "localPos": [0, 0.2, -0.9], "scale": [1.4, 1.4, 1.4] },
+        { "kind": "v3d", "name": "LookTarget", "path": "assets/tutorials/models/crystal.v3d", "pos": [0, 0, -2.2], "tags": ["orb"] },
+        { "kind": "light", "name": "KeyLight", "pos": [3, 4.5, 2.5] }
+      ]
+    },
+    {
+      "id": "09-hierarchy",
+      "out": "09-hierarchy.png",
+      "capture": "scene-graph",
+      "select": "Player",
+      "camera": { "eye": [5, 3.5, 5], "target": [0, 0.8, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [3, 1, 3] },
+        { "kind": "cube", "name": "Player", "pos": [0, 0.5, 0], "tags": ["player"] },
+        { "kind": "marker", "name": "Body", "parent": "Player", "localPos": [0, 0.6, 0] },
+        { "kind": "marker", "name": "WeaponSocket", "parent": "Player", "localPos": [0.45, 0.4, -0.2] },
+        { "kind": "light", "name": "KeyLight", "pos": [2, 4, 2] }
+      ]
+    },
+    {
+      "id": "11-raycast",
+      "out": "11-raycast.png",
+      "capture": "scene-view",
+      "select": "Orb",
+      "camera": { "eye": [5.8, 3.2, 3.5], "target": [0, 0.55, 0.2] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [4, 1, 4] },
+        { "kind": "cube", "name": "Player", "pos": [0, 0.45, 2.2], "tags": ["player"] },
+        { "kind": "v3d", "name": "Orb", "path": "assets/tutorials/models/crystal.v3d", "pos": [0, 0, -1.5], "tags": ["orb"] },
+        { "kind": "v3d", "name": "AimBeam", "path": "assets/tutorials/models/beam.v3d", "pos": [0, 0.65, 0.35], "scale": [1.8, 1.8, 3.6], "lookAt": [0, 0.7, -1.5] },
+        { "kind": "light", "name": "KeyLight", "pos": [2.5, 4.5, 2] }
+      ]
+    },
+    {
+      "id": "12-physics",
+      "out": "12-physics.png",
+      "capture": "scene-view",
+      "select": "Player",
+      "camera": { "eye": [5.0, 3.2, 5.2], "target": [0, 0.9, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [4, 1, 4] },
+        { "kind": "cube", "name": "Player", "pos": [0, 1.7, 0], "tags": ["player"] },
+        { "kind": "light", "name": "KeyLight", "pos": [2, 5, 3] }
+      ]
+    },
+    {
+      "id": "15-lights",
+      "out": "15-lights.png",
+      "capture": "scene-view",
+      "select": "",
+      "camera": { "eye": [3.8, 2.6, 4.4], "target": [0.5, 0.55, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [3.5, 1, 3.5] },
+        { "kind": "v3d", "name": "Crystal", "path": "assets/tutorials/models/crystal.v3d", "pos": [-0.6, 0, 0.2] },
+        { "kind": "v3d", "name": "Prism", "path": "assets/tutorials/models/prism.v3d", "pos": [1.3, 0, -0.3] },
+        { "kind": "light", "name": "KeyLight", "pos": [-1.2, 2.8, 2.2] }
+      ]
+    },
+    {
+      "id": "17-v3d-closeup",
+      "out": "17-v3d-closeup.png",
+      "capture": "scene-view",
+      "select": "",
+      "camera": { "eye": [3.6, 2.2, 3.8], "target": [0, 0.5, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "Floor", "pos": [0, 0, 0], "scale": [3, 1, 3] },
+        { "kind": "v3d", "name": "Crystal", "path": "assets/tutorials/models/crystal.v3d", "pos": [-1.4, 0, 0] },
+        { "kind": "v3d", "name": "Prism", "path": "assets/tutorials/models/prism.v3d", "pos": [0, 0, 0] },
+        { "kind": "v3d", "name": "Spike", "path": "assets/tutorials/models/hazard_spike.v3d", "pos": [1.4, 0, 0] },
+        { "kind": "light", "name": "KeyLight", "pos": [1.2, 3.6, 2.6] }
+      ]
+    },
+    {
+      "id": "22-arena-view",
+      "out": "22-arena-view.png",
+      "capture": "scene-view",
+      "select": "Player",
+      "camera": { "eye": [7.0, 5.0, 8.0], "target": [0, 0.5, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "ArenaFloor", "pos": [0, 0, 0], "scale": [5, 1, 5] },
+        { "kind": "cube", "name": "Player", "pos": [0, 0.45, 2.5], "tags": ["player"] },
+        { "kind": "v3d", "name": "CrystalA", "path": "assets/tutorials/models/crystal.v3d", "pos": [-2.2, 0, -1.0], "tags": ["orb"] },
+        { "kind": "v3d", "name": "CrystalB", "path": "assets/tutorials/models/crystal.v3d", "pos": [2.4, 0, -0.5], "tags": ["orb"] },
+        { "kind": "v3d", "name": "Prism", "path": "assets/tutorials/models/prism.v3d", "pos": [0.2, 0, -2.5], "tags": ["orb"] },
+        { "kind": "v3d", "name": "SpikeA", "path": "assets/tutorials/models/hazard_spike.v3d", "pos": [-1.2, 0, 1.0], "tags": ["hazard"] },
+        { "kind": "v3d", "name": "SpikeB", "path": "assets/tutorials/models/hazard_spike.v3d", "pos": [1.6, 0, 0.2], "tags": ["hazard"] },
+        { "kind": "light", "name": "ArenaLight", "pos": [2, 5, 3] }
+      ]
+    },
+    {
+      "id": "22-arena-overview",
+      "out": "22-arena-overview.png",
+      "capture": "overview",
+      "select": "Player",
+      "camera": { "eye": [7.0, 5.0, 8.0], "target": [0, 0.5, 0] },
+      "nodes": [
+        { "kind": "plane", "name": "ArenaFloor", "pos": [0, 0, 0], "scale": [5, 1, 5] },
+        { "kind": "cube", "name": "Player", "pos": [0, 0.45, 2.5], "tags": ["player"] },
+        { "kind": "v3d", "name": "CrystalA", "path": "assets/tutorials/models/crystal.v3d", "pos": [-2.2, 0, -1.0], "tags": ["orb"] },
+        { "kind": "v3d", "name": "CrystalB", "path": "assets/tutorials/models/crystal.v3d", "pos": [2.4, 0, -0.5], "tags": ["orb"] },
+        { "kind": "v3d", "name": "Prism", "path": "assets/tutorials/models/prism.v3d", "pos": [0.2, 0, -2.5], "tags": ["orb"] },
+        { "kind": "v3d", "name": "SpikeA", "path": "assets/tutorials/models/hazard_spike.v3d", "pos": [-1.2, 0, 1.0], "tags": ["hazard"] },
+        { "kind": "v3d", "name": "SpikeB", "path": "assets/tutorials/models/hazard_spike.v3d", "pos": [1.6, 0, 0.2], "tags": ["hazard"] },
+        { "kind": "light", "name": "ArenaLight", "pos": [2, 5, 3] }
+      ]
+    }
+  ]
+}

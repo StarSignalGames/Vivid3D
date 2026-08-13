@@ -1,0 +1,248 @@
+{
+  "Name": "New Cinematic",
+  "Duration": 30,
+  "AutoDuration": false,
+  "IsLooping": false,
+  "PlaybackSpeed": 1,
+  "Tracks": [
+    {
+      "$type": "audio",
+      "AudioPath": "C:\\GameProjects\\HWScene\\music\\bg1.mp3",
+      "IsLooping": false,
+      "MasterVolumeMultiplier": 1,
+      "AudioDuration": 191.88719,
+      "VolumeTrack": {
+        "Keyframes": [],
+        "KeyframeCount": 0,
+        "Duration": 0,
+        "Name": "Volume",
+        "IsEnabled": true,
+        "IsMuted": false,
+        "IsLocked": false
+      },
+      "TriggerTrack": {
+        "Keyframes": [
+          {
+            "Time": 0.48000002,
+            "Easing": 0,
+            "Value": "Play",
+            "Position": [
+              0,
+              0
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Z": 0,
+            "Direction": 0,
+            "Name": "Keyframe",
+            "Category": "Cinematic",
+            "IsActive": true,
+            "Children": [],
+            "IsExpanded": true,
+            "WorldRotation": 0,
+            "WorldDirection": 0,
+            "WorldScale": 1,
+            "WorldPosition": [
+              0,
+              0
+            ],
+            "IsEditorTransient": false
+          }
+        ],
+        "KeyframeCount": 1,
+        "Duration": 0.48000002,
+        "Name": "Triggers",
+        "IsEnabled": true,
+        "IsMuted": false,
+        "IsLocked": false
+      },
+      "KeyframeCount": 1,
+      "Duration": 192.36719,
+      "Name": "Audio Track",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    },
+    {
+      "$type": "node3d",
+      "NodeName": "Camera 2",
+      "ActivateCamera": true,
+      "Keyframes": [
+        {
+          "Time": 0,
+          "Easing": 0,
+          "Value": {
+            "Position": [
+              3.887691,
+              6.746538,
+              -2.0168028
+            ],
+            "EulerRotation": [
+              -2.6966786,
+              -1.7188451,
+              3.3387506E-09
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 2.99,
+          "Easing": 0,
+          "Value": {
+            "Position": [
+              2.7544305,
+              3.2607358,
+              6.7975645
+            ],
+            "EulerRotation": [
+              -9.801337,
+              102.33033,
+              1.73284E-06
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 5.49,
+          "Easing": 0,
+          "Value": {
+            "Position": [
+              -5.2590904,
+              4.1496754,
+              2.4896657
+            ],
+            "EulerRotation": [
+              -7.624094,
+              0.9168222,
+              -2.6918388E-08
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 8,
+          "Easing": 0,
+          "Value": {
+            "Position": [
+              -13.524304,
+              5.0668983,
+              7.9608006
+            ],
+            "EulerRotation": [
+              -4.8738976,
+              -71.6875,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          },
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Keyframe",
+          "Category": "Cinematic",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 4,
+      "Duration": 8,
+      "Name": "3D Node: Camera 2",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsLocked": false
+    }
+  ]
+}

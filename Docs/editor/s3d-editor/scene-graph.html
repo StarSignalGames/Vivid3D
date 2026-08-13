@@ -1,0 +1,100 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scene Graph - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>3D Scene Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="toolbar gizmo">Toolbar</a>
+  <a href="menus.html" data-search="menus file create">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace panels</h3>
+  <a href="scene-view.html" data-search="viewport camera play">Scene View</a>
+  <a href="scene-graph.html" data-search="hierarchy drop" class="active">Scene Graph</a>
+  <a href="properties.html" data-search="inspector properties">Properties</a>
+  <a href="content-browser.html" data-search="content browser assets">Content Browser</a>
+  <a href="console.html" data-search="console log">Console</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools windows</h3>
+  <a href="render-settings.html" data-search="render settings vsm">Render Settings</a>
+  <a href="lightmapper.html" data-search="lightmapper bake">Lightmapper</a>
+  <a href="csg-tools.html" data-search="csg boolean">CSG Tools</a>
+  <a href="blend-space.html" data-search="blend space animation">Blend Space</a>
+  <a href="navigation.html" data-search="navigation bake">Navigation</a>
+  <a href="terrain-tools.html" data-search="terrain brush paint">Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Create / Fun</h3>
+  <a href="create-terrain.html" data-search="flat heightmap noise terrain">Create Terrain</a>
+  <a href="internet-radio.html" data-search="internet radio">Internet Radio</a>
+  <a href="nes-player.html" data-search="nes player rom">NES Player</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+  <a href="../../api/gui/editor.html" data-search="ieditorwindow">Editor windows API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">3D Scene Editor</a><span class='sep'>/</span><span>Scene Graph</span></div></div>
+      <h1>Scene Graph</h1>
+<p class="lead">Window title <strong>Scene Graph</strong> (<code class="inline">ISceneGraph</code>). Left dock. Uses <code class="inline">IGenericTreeView&lt;GraphNode&gt;</code> with <code class="inline">SceneGraphProvider</code>.</p>
+<figure class="doc-figure"><img src="../../assets/editor/s3d-editor/panel-scene-graph.png" alt="Scene Graph" /></figure>
+
+<h2>Search</h2>
+<p>Toolbar <code class="inline">TextInput</code> placeholder <strong>Search scene nodes...</strong>. Filters by name (case-insensitive) including descendants; matching ancestors auto-expand.</p>
+
+<h2>Selection</h2>
+<p>Selecting a row sets <code class="inline">EditorGlobals.SelectedNode</code> / <code class="inline">SelectedObject</code> and clears <code class="inline">PropertyTargetPinned</code>. Tree syncs from editor selection each update. Root named Translation Gizmo is hidden.</p>
+
+<h2>Row controls</h2>
+<ul>
+  <li>Expand / collapse chevron</li>
+  <li>Right-edge toggles: <code class="inline">IsVisible</code>, <code class="inline">PhysicsEnabled</code>, <code class="inline">UpdateEnabled</code></li>
+  <li>Icons: Light, Camera (<code class="inline">SceneView</code> icon), or Node</li>
+</ul>
+
+<h2>Reparent by drag</h2>
+<p>Drag nodes after a 20px threshold. Drop on empty makes a root. Blocked for editor-transient nodes, Translation Gizmo, Editor Camera.</p>
+
+<h2>Asset drop</h2>
+<p>Yellow outline while a valid drop is over the panel. Accepted extensions:</p>
+<table class="api-table">
+  <tr><th>Type</th><th>Result</th></tr>
+  <tr><td><code>.fbx</code></td><td>Load model; spawn at camera+forward*5; select; bake.</td></tr>
+  <tr><td><code>.v3d</code></td><td>Load V3D; offset roots; select first; bake.</td></tr>
+  <tr><td><code>.cs</code></td><td>Create GraphNode from script, or add component to hovered node (<code class="inline">GameNodeDropHelper</code>).</td></tr>
+  <tr><td>Particle FX</td><td>Create <code class="inline">ParticleFXNode</code>, bind particles, select, bake.</td></tr>
+  <tr><td><code>.pk3</code></td><td>Unzip first <code>.bsp</code> via <code class="inline">BSPLoader</code>; write entity dump text.</td></tr>
+</table>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

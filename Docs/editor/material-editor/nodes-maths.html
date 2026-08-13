@@ -1,0 +1,732 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Maths nodes - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+<nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>Material Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="compile clean export">Toolbar</a>
+  <a href="menus.html" data-search="file edit new material">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace</h3>
+  <a href="graph.html" data-search="graph wires pan">Material Graph</a>
+  <a href="nodes.html" data-search="node palette categories" class="active">Nodes</a>
+  <a href="preview.html" data-search="preview sphere cube">Preview</a>
+  <a href="properties.html" data-search="properties inspector">Properties</a>
+  <a href="variables.html" data-search="variables uniforms">Variables</a>
+  <a href="content-browser.html" data-search="content browser">Content Browser</a>
+</nav>
+<nav class="nav-section">
+  <h3>Node categories</h3>
+  <a href="nodes-constants.html" data-search="Constants nodes">Constants (23)</a>
+  <a href="nodes-creative.html" data-search="Creative nodes">Creative (10)</a>
+  <a href="nodes-maths.html" data-search="Maths nodes" class="active">Maths (47)</a>
+  <a href="nodes-noise.html" data-search="Noise nodes">Noise (3)</a>
+  <a href="nodes-output.html" data-search="Output nodes">Output (4)</a>
+  <a href="nodes-textures.html" data-search="Textures nodes">Textures (9)</a>
+  <a href="nodes-uv.html" data-search="UV nodes">UV (5)</a>
+  <a href="nodes-variables.html" data-search="Variables nodes">Variables (1)</a>
+</nav>
+<nav class="nav-section">
+  <h3>Pipeline</h3>
+  <a href="compile-export.html" data-search="compile export shader">Compile and Export</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../s3d-editor/index.html" data-search="s3d">3D Scene Editor</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+</nav>
+
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">Material Editor</a><span class='sep'>/</span><a href='nodes.html'>Nodes</a><span class='sep'>/</span><span>Maths</span></div></div>
+<h1>Maths nodes</h1>
+<p class="lead">47 unique node type(s) in category <strong>Maths</strong>. Pins and properties are read from constructed node instances during docs capture.</p>
+<p><a href="nodes.html">All node categories</a></p>
+<h2 id="node-abs-node">Absolute</h2>
+<p><code class="inline">AbsNode</code> -- Returns the absolute (positive) value of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-abs-node.png" alt="Absolute node" /><figcaption>Absolute node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-add-node">Add</h2>
+<p><code class="inline">AddNode</code> -- Adds two inputs together.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-add-node.png" alt="Add node" /><figcaption>Add node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-append-vector-node">Append Vector</h2>
+<p><code class="inline">AppendVectorNode</code> -- Combines multiple inputs into a larger vector.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-append-vector-node.png" alt="Append Vector node" /><figcaption>Append Vector node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Float</code></td><td>Input. First operand. Type: Float (scalar).</td></tr>
+<tr><td>B</td><td><code>Vec3</code></td><td>Input. Second operand. Type: Vector3.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec4</code></td><td>Output. Node result. Type: Vector4.</td></tr>
+</table>
+
+<h2 id="node-arccosine-node">Arccosine</h2>
+<p><code class="inline">ArccosineNode</code> -- Returns the arccosine (inverse of cosine) of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-arccosine-node.png" alt="Arccosine node" /><figcaption>Arccosine node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-arcsine-node">Arcsine</h2>
+<p><code class="inline">ArcsineNode</code> -- Returns the arcsine (inverse of sine) of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-arcsine-node.png" alt="Arcsine node" /><figcaption>Arcsine node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-arctangent-node">Arctangent</h2>
+<p><code class="inline">ArctangentNode</code> -- Returns the arctangent (inverse of tangent) of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-arctangent-node.png" alt="Arctangent node" /><figcaption>Arctangent node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-arctangent2-node">Arctangent2</h2>
+<p><code class="inline">Arctangent2Node</code> -- Returns the arctangent of Y/X, handling all quadrants correctly.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-arctangent2-node.png" alt="Arctangent2 node" /><figcaption>Arctangent2 node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Y</td><td><code>Wildcard</code></td><td>Input. Y component. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>X</td><td><code>Wildcard</code></td><td>Input. X component. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-ceil-node">Ceiling</h2>
+<p><code class="inline">CeilNode</code> -- Returns the smallest integer value that is greater than or equal to the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-ceil-node.png" alt="Ceiling node" /><figcaption>Ceiling node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-clamp-node">Clamp</h2>
+<p><code class="inline">ClampNode</code> -- Restricts the input value to the [Min, Max] range.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-clamp-node.png" alt="Clamp node" /><figcaption>Clamp node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire. Default shown: In.</td></tr>
+<tr><td>Min</td><td><code>Wildcard</code></td><td>Input. Minimum bound. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>Max</td><td><code>Wildcard</code></td><td>Input. Maximum bound. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-component-mask-node">Component Mask</h2>
+<p><code class="inline">ComponentMaskNode</code> -- Selects specific components (R, G, B, A) from the input vector.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-component-mask-node.png" alt="Component Mask node" /><figcaption>Component Mask node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Vec4</code></td><td>Input. Primary value to process. Type: Vector4.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec4</code></td><td>Output. Node result. Type: Vector4.</td></tr>
+</table>
+
+<h3>Properties</h3>
+<table class="api-table"><tr><th>Property</th><th>Type</th><th>Description</th></tr>
+<tr><td>R</td><td><code>bool</code></td><td>Include the red (X) component in the masked output.</td></tr>
+<tr><td>G</td><td><code>bool</code></td><td>Include the green (Y) component in the masked output.</td></tr>
+<tr><td>B</td><td><code>bool</code></td><td>Include the blue (Z) component in the masked output.</td></tr>
+<tr><td>A</td><td><code>bool</code></td><td>Include the alpha (W) component in the masked output.</td></tr>
+</table>
+<h2 id="node-cosine-node">Cosine</h2>
+<p><code class="inline">CosineNode</code> -- Returns the cosine of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-cosine-node.png" alt="Cosine node" /><figcaption>Cosine node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-cross-product-node">Cross Product</h2>
+<p><code class="inline">CrossProductNode</code> -- Calculates the cross product of two 3D vectors, returning a vector perpendicular to both.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-cross-product-node.png" alt="Cross Product node" /><figcaption>Cross Product node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Vec3</code></td><td>Input. First operand. Type: Vector3.</td></tr>
+<tr><td>B</td><td><code>Vec3</code></td><td>Input. Second operand. Type: Vector3.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec3</code></td><td>Output. Node result. Type: Vector3.</td></tr>
+</table>
+
+<h2 id="node-distance-node">Distance</h2>
+<p><code class="inline">DistanceNode</code> -- Calculates the distance between two points.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-distance-node.png" alt="Distance node" /><figcaption>Distance node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Float</code></td><td>Output. Node result. Type: Float (scalar).</td></tr>
+</table>
+
+<h2 id="node-divide-node">Divide</h2>
+<p><code class="inline">DivideNode</code> -- Divides the first input by the second.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-divide-node.png" alt="Divide node" /><figcaption>Divide node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-dot-product-node">Dot Product</h2>
+<p><code class="inline">DotProductNode</code> -- Calculates the dot product of two vectors, representing the cosine of the angle between them.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-dot-product-node.png" alt="Dot Product node" /><figcaption>Dot Product node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Float</code></td><td>Output. Node result. Type: Float (scalar).</td></tr>
+</table>
+
+<h2 id="node-exp-node">Exponential</h2>
+<p><code class="inline">ExpNode</code> -- Returns e raised to the power of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-exp-node.png" alt="Exponential node" /><figcaption>Exponential node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-floor-node">Floor</h2>
+<p><code class="inline">FloorNode</code> -- Returns the largest integer value that is less than or equal to the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-floor-node.png" alt="Floor node" /><figcaption>Floor node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-frac-node">Fraction</h2>
+<p><code class="inline">FracNode</code> -- Returns the fractional part of the input (v - floor(v)).</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-frac-node.png" alt="Fraction node" /><figcaption>Fraction node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-inverse-lerp-node">Inverse Lerp</h2>
+<p><code class="inline">InverseLerpNode</code> -- Calculates the linear parameter T that produces the input value within the [A, B] range.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-inverse-lerp-node.png" alt="Inverse Lerp node" /><figcaption>Inverse Lerp node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire. Default shown: In.</td></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-inv-sqrt-node">Inverse Square Root</h2>
+<p><code class="inline">InvSqrtNode</code> -- Returns one over the square root of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-inv-sqrt-node.png" alt="Inverse Square Root node" /><figcaption>Inverse Square Root node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-length-node">Length</h2>
+<p><code class="inline">LengthNode</code> -- Calculates the magnitude (length) of the input vector.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-length-node.png" alt="Length node" /><figcaption>Length node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Float</code></td><td>Output. Node result. Type: Float (scalar).</td></tr>
+</table>
+
+<h2 id="node-lerp-node">Lerp</h2>
+<p><code class="inline">LerpNode</code> -- Linearly interpolates between A and B based on T (0-1).</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-lerp-node.png" alt="Lerp node" /><figcaption>Lerp node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+<tr><td>T</td><td><code>Wildcard</code></td><td>Input. Interpolation factor (typically 0-1). Type is Wildcard and adapts to the connected wire. Default shown: 0.5.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-log-node">Log</h2>
+<p><code class="inline">LogNode</code> -- Returns the natural logarithm of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-log-node.png" alt="Log node" /><figcaption>Log node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-make-vec2-node">Make Vec2</h2>
+<p><code class="inline">MakeVec2Node</code> -- Creates a Vector2 from two float inputs.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-make-vec2-node.png" alt="Make Vec2 node" /><figcaption>Make Vec2 node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>X</td><td><code>Float</code></td><td>Input. X component. Type: Float (scalar).</td></tr>
+<tr><td>Y</td><td><code>Float</code></td><td>Input. Y component. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec2</code></td><td>Output. Node result. Type: Vector2.</td></tr>
+</table>
+
+<h2 id="node-make-vec3-node">Make Vec3</h2>
+<p><code class="inline">MakeVec3Node</code> -- Creates a Vector3 from three float inputs.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-make-vec3-node.png" alt="Make Vec3 node" /><figcaption>Make Vec3 node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>X</td><td><code>Float</code></td><td>Input. X component. Type: Float (scalar).</td></tr>
+<tr><td>Y</td><td><code>Float</code></td><td>Input. Y component. Type: Float (scalar).</td></tr>
+<tr><td>Z</td><td><code>Float</code></td><td>Input. Z component. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec3</code></td><td>Output. Node result. Type: Vector3.</td></tr>
+</table>
+
+<h2 id="node-make-vec4-node">Make Vec4</h2>
+<p><code class="inline">MakeVec4Node</code> -- Creates a Vector4 from four float inputs.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-make-vec4-node.png" alt="Make Vec4 node" /><figcaption>Make Vec4 node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>X</td><td><code>Float</code></td><td>Input. X component. Type: Float (scalar).</td></tr>
+<tr><td>Y</td><td><code>Float</code></td><td>Input. Y component. Type: Float (scalar).</td></tr>
+<tr><td>Z</td><td><code>Float</code></td><td>Input. Z component. Type: Float (scalar).</td></tr>
+<tr><td>W</td><td><code>Float</code></td><td>Input. W component. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec4</code></td><td>Output. Node result. Type: Vector4.</td></tr>
+</table>
+
+<h2 id="node-max-node">Maximum</h2>
+<p><code class="inline">MaxNode</code> -- Returns the larger of the two inputs.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-max-node.png" alt="Maximum node" /><figcaption>Maximum node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-min-node">Minimum</h2>
+<p><code class="inline">MinNode</code> -- Returns the smaller of the two inputs.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-min-node.png" alt="Minimum node" /><figcaption>Minimum node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-modulo-node">Modulo</h2>
+<p><code class="inline">ModuloNode</code> -- Returns the remainder of the division between two vectors.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-modulo-node.png" alt="Modulo node" /><figcaption>Modulo node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Vec4</code></td><td>Input. First operand. Type: Vector4.</td></tr>
+<tr><td>B</td><td><code>Vec4</code></td><td>Input. Second operand. Type: Vector4.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Vec4</code></td><td>Output. Node result. Type: Vector4.</td></tr>
+</table>
+
+<h2 id="node-multiply-node">Multiply</h2>
+<p><code class="inline">MultiplyNode</code> -- Multiplies two inputs together.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-multiply-node.png" alt="Multiply node" /><figcaption>Multiply node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-normalize-node">Normalize</h2>
+<p><code class="inline">NormalizeNode</code> -- Returns a vector with the same direction as the input but with a length of 1.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-normalize-node.png" alt="Normalize node" /><figcaption>Normalize node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-power-node">Power</h2>
+<p><code class="inline">PowerNode</code> -- Returns the product of the base raised to the exponent.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-power-node.png" alt="Power node" /><figcaption>Power node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Base</td><td><code>Wildcard</code></td><td>Input. Base of a power / exponential expression. Type is Wildcard and adapts to the connected wire. Default shown: Base.</td></tr>
+<tr><td>Exp</td><td><code>Wildcard</code></td><td>Input. Exponent. Type is Wildcard and adapts to the connected wire. Default shown: 2.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-reflect-node">Reflect</h2>
+<p><code class="inline">ReflectNode</code> -- Reflects an incident vector against a surface normal.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-reflect-node.png" alt="Reflect node" /><figcaption>Reflect node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>Normal</td><td><code>Wildcard</code></td><td>Input. Tangent-space or world-space normal vector used for lighting. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-refract-node">Refract</h2>
+<p><code class="inline">RefractNode</code> -- Calculates the refraction vector for an incident vector, a surface normal, and a ratio of indices of refraction (Eta).</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-refract-node.png" alt="Refract node" /><figcaption>Refract node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>Normal</td><td><code>Wildcard</code></td><td>Input. Tangent-space or world-space normal vector used for lighting. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>Eta</td><td><code>Float</code></td><td>Input. Index-of-refraction ratio for refraction. Type: Float (scalar).</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-remap-node">Remap</h2>
+<p><code class="inline">RemapNode</code> -- Maps an input value from an old range [InMin, InMax] to a new range [OutMin, OutMax].</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-remap-node.png" alt="Remap node" /><figcaption>Remap node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire. Default shown: In.</td></tr>
+<tr><td>InMin</td><td><code>Wildcard</code></td><td>Input. Lower bound of the input range for remap. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>InMax</td><td><code>Wildcard</code></td><td>Input. Upper bound of the input range for remap. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+<tr><td>OutMin</td><td><code>Wildcard</code></td><td>Input. Lower bound of the output range for remap. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>OutMax</td><td><code>Wildcard</code></td><td>Input. Upper bound of the output range for remap. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-round-node">Round</h2>
+<p><code class="inline">RoundNode</code> -- Returns the integer value closest to the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-round-node.png" alt="Round node" /><figcaption>Round node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-saturate-node">Saturate</h2>
+<p><code class="inline">SaturateNode</code> -- Clamps the input value to the [0.0, 1.0] range.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-saturate-node.png" alt="Saturate node" /><figcaption>Saturate node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-sign-node">Sign</h2>
+<p><code class="inline">SignNode</code> -- Returns -1.0 if the input is negative, 0.0 if zero, and 1.0 if positive.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-sign-node.png" alt="Sign node" /><figcaption>Sign node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-sine-node">Sine</h2>
+<p><code class="inline">SineNode</code> -- Returns the sine of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-sine-node.png" alt="Sine node" /><figcaption>Sine node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-smooth-step-node">Smooth Step</h2>
+<p><code class="inline">SmoothStepNode</code> -- Returns a smooth Hermite interpolation between 0.0 and 1.0 if the input is in the range [Edge0, Edge1].</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-smooth-step-node.png" alt="Smooth Step node" /><figcaption>Smooth Step node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Edge0</td><td><code>Wildcard</code></td><td>Input. Lower edge of a smooth step. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>Edge1</td><td><code>Wildcard</code></td><td>Input. Upper edge of a smooth step. Type is Wildcard and adapts to the connected wire. Default shown: 1.0.</td></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire. Default shown: In.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-split-node">Split</h2>
+<p><code class="inline">SplitNode</code> -- Breaks a vector into its individual components.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-split-node.png" alt="Split node" /><figcaption>Split node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>R</td><td><code>Float</code></td><td>Output. Red channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>G</td><td><code>Float</code></td><td>Output. Green channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>B</td><td><code>Float</code></td><td>Output. Blue channel extracted from the input. Type: Float (scalar).</td></tr>
+<tr><td>A</td><td><code>Float</code></td><td>Output. Result channel A / first component path. Type: Float (scalar).</td></tr>
+</table>
+
+<h2 id="node-sqrt-node">Square Root</h2>
+<p><code class="inline">SqrtNode</code> -- Returns the square root of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-sqrt-node.png" alt="Square Root node" /><figcaption>Square Root node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-step-node">Step</h2>
+<p><code class="inline">StepNode</code> -- Returns 0.0 if the input is less than the edge, and 1.0 otherwise.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-step-node.png" alt="Step node" /><figcaption>Step node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Edge</td><td><code>Wildcard</code></td><td>Input. Threshold edge for step functions. Type is Wildcard and adapts to the connected wire. Default shown: 0.5.</td></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire. Default shown: In.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-subtract-node">Subtract</h2>
+<p><code class="inline">SubtractNode</code> -- Subtracts the second input from the first.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-subtract-node.png" alt="Subtract node" /><figcaption>Subtract node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>A</td><td><code>Wildcard</code></td><td>Input. First operand. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+<tr><td>B</td><td><code>Wildcard</code></td><td>Input. Second operand. Type is Wildcard and adapts to the connected wire. Default shown: 0.0.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-tangent-node">Tangent</h2>
+<p><code class="inline">TangentNode</code> -- Returns the tangent of the input.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-tangent-node.png" alt="Tangent node" /><figcaption>Tangent node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-transform-node">Transform</h2>
+<p><code class="inline">TransformNode</code> -- Transforms a vector by a 4x4 matrix (e.g., from local space to world space).</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-transform-node.png" alt="Transform node" /><figcaption>Transform node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Vec</td><td><code>Wildcard</code></td><td>Input. Vector to transform. Type is Wildcard and adapts to the connected wire.</td></tr>
+<tr><td>Matrix</td><td><code>Mat4</code></td><td>Input. Transform matrix applied to the vector. Type: Matrix4.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h2 id="node-trunc-node">Truncate</h2>
+<p><code class="inline">TruncNode</code> -- Returns the integer part of the input, discarding the fractional part.</p>
+<figure class="doc-figure tight"><img src="../../assets/editor/material-editor/nodes/node-trunc-node.png" alt="Truncate node" /><figcaption>Truncate node UI.</figcaption></figure>
+<h3>Inputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>In</td><td><code>Wildcard</code></td><td>Input. Primary value to process. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+<h3>Outputs</h3>
+<table class="api-table"><tr><th>Pin</th><th>Type</th><th>Description</th></tr>
+<tr><td>Out</td><td><code>Wildcard</code></td><td>Output. Node result. Type is Wildcard and adapts to the connected wire.</td></tr>
+</table>
+
+
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

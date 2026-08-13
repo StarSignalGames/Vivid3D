@@ -1,0 +1,230 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Material - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material" class="active">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>Material</span></div>
+      </div>
+      <h1>Material</h1>
+<p class="lead">Abstract material base with apply/bind hooks. Namespace: <code class="inline">Virtual3D.Draw</code>.</p>
+
+
+<p><strong>11</strong> members.</p>
+<div class="toc-api">  <a href="#sec-identity-and-tags">Identity and tags</a>
+  <a href="#sec-other">Other</a></div>
+<h2 id="sec-identity-and-tags">Identity and tags</h2>
+<ul class="toc">
+  <li><a href="#Material.Name"><code>Name</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="Material.Name">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.Name">Name</a></h3>
+  <code class="member-sig">string Name { get; set; }</code>
+  <p>Material name.</p>
+
+</div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#Material.Shader"><code>Shader</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Material.FilePath"><code>FilePath</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Material.IsPostProcess"><code>IsPostProcess</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Material.MaterialId"><code>MaterialId</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Material.Pipeline"><code>Pipeline</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Material.PipelineLayout"><code>PipelineLayout</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#Material.Apply"><code>Apply</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Material.ApplyBase"><code>ApplyBase</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Material.ApplyInstance"><code>ApplyInstance</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#Material.Bind"><code>Bind</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="Material.Shader">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.Shader">Shader</a></h3>
+  <code class="member-sig">Shader? Shader { get; set; }</code>
+  <p>Bound GL shader.</p>
+
+</div>
+<div class="member" id="Material.FilePath">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.FilePath">FilePath</a></h3>
+  <code class="member-sig">string? FilePath { get; set; }</code>
+  <p>Source file path.</p>
+
+</div>
+<div class="member" id="Material.IsPostProcess">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.IsPostProcess">IsPostProcess</a></h3>
+  <code class="member-sig">bool IsPostProcess { get; set; }</code>
+  <p>Post-process material flag.</p>
+
+</div>
+<div class="member" id="Material.MaterialId">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.MaterialId">MaterialId</a></h3>
+  <code class="member-sig">uint MaterialId { get; }</code>
+  <p>Unique material id.</p>
+
+</div>
+<div class="member" id="Material.Pipeline">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.Pipeline">Pipeline</a></h3>
+  <code class="member-sig">Pipeline Pipeline { get; }</code>
+  <p>Vulkan pipeline.</p>
+
+</div>
+<div class="member" id="Material.PipelineLayout">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#Material.PipelineLayout">PipelineLayout</a></h3>
+  <code class="member-sig">PipelineLayout PipelineLayout { get; }</code>
+  <p>Vulkan pipeline layout.</p>
+
+</div>
+<div class="member" id="Material.Apply">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Material.Apply">Apply</a></h3>
+  <code class="member-sig">abstract void Apply(Matrix4 model, Matrix4 view, Matrix4 projection, Matrix4 prevModel)</code>
+  <p>Bind per-draw state.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>model</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The model.</td></tr>
+  <tr><td><code>view</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The view.</td></tr>
+  <tr><td><code>projection</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The projection.</td></tr>
+  <tr><td><code>prevModel</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The prev model.</td></tr>
+</table>
+</div>
+<div class="member" id="Material.ApplyBase">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Material.ApplyBase">ApplyBase</a></h3>
+  <code class="member-sig">void ApplyBase(Matrix4 view, Matrix4 projection, Vector2 currentJitter, Vector2 prevJitter)</code>
+  <p>Shared uniforms.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>view</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The view.</td></tr>
+  <tr><td><code>projection</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The projection.</td></tr>
+  <tr><td><code>currentJitter</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>The current jitter.</td></tr>
+  <tr><td><code>prevJitter</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>The prev jitter.</td></tr>
+</table>
+</div>
+<div class="member" id="Material.ApplyInstance">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Material.ApplyInstance">ApplyInstance</a></h3>
+  <code class="member-sig">void ApplyInstance(Matrix4 model, Matrix4 prevModel)</code>
+  <p>Per-instance uniforms.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>model</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The model.</td></tr>
+  <tr><td><code>prevModel</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>The prev model.</td></tr>
+</table>
+</div>
+<div class="member" id="Material.Bind">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#Material.Bind">Bind</a></h3>
+  <code class="member-sig">void Bind(CommandBuffer cmdBuffer)</code>
+  <p>Vulkan bind hook.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>cmdBuffer</code></td><td><code>CommandBuffer</code></td><td><code>--</code></td><td>The cmd buffer.</td></tr>
+</table>
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

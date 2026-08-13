@@ -1,0 +1,1308 @@
+Booting Virtual3D - PreAlpha...
+[VirtualInstall] InstallPath=C:\Program Files\Star Signal Games\Virtual3D\ (from V3D_Path)
+[VirtualInstall] RuntimeMode=Development
+[ContentSystem] Updated file detected: ShadersVK/bloom_blur.comp.spv. Rebuilding...
+[ShaderCompiler] Using glslangValidator: C:\VulkanSDK\1.4.350.0\Bin\glslangValidator.exe
+[ShaderCompiler] Compiling splash/UI shaders synchronously...
+[ShaderCompiler] Checking for engine shader updates in C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK...
+[ShaderCompiler] Compiling deferred_geom.frag -> deferred_geom.frag.spv...
+[ShaderCompiler] FAILED to compile deferred_geom.frag:
+C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_geom.frag
+ERROR: C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_geom.frag:6: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling deferred_geom.vert -> deferred_geom.vert.spv...
+[ShaderCompiler] FAILED to compile deferred_geom.vert:
+C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_geom.vert
+ERROR: C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_geom.vert:12: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking vertex stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling deferred_light.frag -> deferred_light.frag.spv...
+[ShaderCompiler] FAILED to compile deferred_light.frag:
+C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_light.frag
+ERROR: C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_light.frag:5: 'binding' : sampler/texture/image requires layout(binding=X) 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling deferred_light.vert -> deferred_light.vert.spv...
+[ShaderCompiler] FAILED to compile deferred_light.vert:
+C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_light.vert
+ERROR: C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_light.vert:2: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking vertex stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling depth_pyramid.frag -> depth_pyramid.frag.spv...
+[ShaderCompiler] FAILED to compile depth_pyramid.frag:
+C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\depth_pyramid.frag
+ERROR: C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\depth_pyramid.frag:2: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ContentSystem] WARNING: Missing SPIR-V for C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_geom.frag; shader may be unused or compile failed.
+[ContentSystem] WARNING: Missing SPIR-V for C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_geom.vert; shader may be unused or compile failed.
+[ContentSystem] WARNING: Missing SPIR-V for C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_light.frag; shader may be unused or compile failed.
+[ContentSystem] WARNING: Missing SPIR-V for C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\deferred_light.vert; shader may be unused or compile failed.
+[ContentSystem] WARNING: Missing SPIR-V for C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ShadersVK\depth_pyramid.frag; shader may be unused or compile failed.
+[ContentSystem] engine.content rebuild completed successfully.
+[ResourceManager] Engine VFS Initialized from disk. Loaded 306 files.
+[GameAudio] OpenAL EFX (Effects Extension) supported and initialized.
+[GameAudio] Bespoke OpenAL system initialized successfully.
+[System] Window Loaded. Initializing Vulkan...
+[Vulkan] VRS Supported. Texel size: 8x8
+[Vulkan] VK_EXT_extended_dynamic_state3 enabled.
+[Vulkan] VK_EXT_extended_dynamic_state2 enabled (logic op not supported on this GPU).
+[Vulkan] VK_EXT_mesh_shader enabled (mesh+task).
+[Vulkan] Swapchain present mode: PresentModeImmediateKhr (mailbox=False, immediate=True)
+[LightWindow] Graphics backend: Vulkan
+[Splash] Starting Splash Screen...
+[Splash] Loading image: C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\editor/splash.png
+[AsyncLoad] Spawning background thread to initialize VFS and compile shaders...
+[AsyncLoad] Loading editor config in background...
+[ResourceManager] InitVFS REQUESTED for path: 'C:\GameProjects\StarWingScene'
+[ResourceManager] InitVFS Checking Path A: C:\GameProjects\StarWingScene\data\data.index
+[ResourceManager] InitVFS Path A not found. Checking Path B (Project Root)
+[ResourceManager] InitVFS Checking Path B: C:\GameProjects\StarWingScene\data.index
+[ResourceManager] InitVFS REQUESTED for path: 'C:\GameProjects\StarWingScene'
+[ResourceManager] InitVFS Checking Path A: C:\GameProjects\StarWingScene\data\data.index
+[ResourceManager] InitVFS Path A not found. Checking Path B (Project Root)
+[ResourceManager] InitVFS Checking Path B: C:\GameProjects\StarWingScene\data.index
+[AsyncLoad] Compiling other shaders in background...
+[ShaderCompiler] Compiling deferred_geom.frag -> deferred_geom.frag.spv...
+[Vulkan] Swapchain present mode: PresentModeImmediateKhr (mailbox=False, immediate=True)
+[ShaderCompiler] FAILED to compile deferred_geom.frag:
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.frag
+ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.frag:6: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling deferred_geom.vert -> deferred_geom.vert.spv...
+[Diag] Present: lockWait=0.00ms queuePresentCall=2.88ms
+[ShaderCompiler] FAILED to compile deferred_geom.vert:
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.vert
+ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.vert:12: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking vertex stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling deferred_light.frag -> deferred_light.frag.spv...
+[ShaderCompiler] FAILED to compile deferred_light.frag:
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.frag
+ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.frag:5: 'binding' : sampler/texture/image requires layout(binding=X) 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling deferred_light.vert -> deferred_light.vert.spv...
+[ShaderCompiler] FAILED to compile deferred_light.vert:
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.vert
+ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.vert:2: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking vertex stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Compiling depth_pyramid.frag -> depth_pyramid.frag.spv...
+[ShaderCompiler] FAILED to compile depth_pyramid.frag:
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\depth_pyramid.frag
+ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\depth_pyramid.frag:2: 'location' : SPIR-V requires location for user input/output 
+ERROR: 1 compilation errors.  No code generated.
+
+
+ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
+
+
+[ShaderCompiler] Checking for editor shader updates in C:\GameProjects\Virtual3D\Virtual3D\ShadersVK...
+[ShaderCompiler] All editor shaders are up to date.
+
+[Profiler] Console baseline reporting enabled (file logs off).
+[Profiler] GPU timings are from the previous submitted frame (1-frame latency).
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:36.766
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 342 sampled over 1s | Avg frame: 0.722ms (1384.9 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.034ms (  4.7%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.001ms (  0.1%)
+Window: Clear/Transition        :    0.313ms ( 43.3%)
+Window: Final Transition        :    0.115ms ( 15.9%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: Total Render            :    0.840ms (116.4%)
+Window: Total Update            :    0.014ms (  1.9%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.118ms ( 16.4%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.435ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.722ms
+====================================
+
+[AsyncLoad] Background shader compilation finished. Initializing audio and editor main state on main thread...
+[LogicLibraryManager] Initializing Logic Function Libraries...
+[LogicLibraryManager] Initialization complete. Total Functions Registered: 0
+[ResourceManager] InitVFS REQUESTED for path: 'C:\GameProjects\StarWingScene'
+[ResourceManager] InitVFS Checking Path A: C:\GameProjects\StarWingScene\data\data.index
+[ResourceManager] InitVFS Path A not found. Checking Path B (Project Root)
+[ResourceManager] InitVFS Checking Path B: C:\GameProjects\StarWingScene\data.index
+[VSProjectGenerator] Generated StarWingScene.sln / StarWingScene.csproj (5 states, 2 components, 6 nodes, 0 materials)
+[Splash] EndSplash requested.
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:37.763
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1257 sampled over 1s | Avg frame: 0.784ms (1275.2 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.031ms (  4.0%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.001ms (  0.1%)
+Window: Clear/Transition        :    0.208ms ( 26.5%)
+Window: Final Transition        :    0.117ms ( 14.9%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: Total Render            :    0.564ms ( 71.9%)
+Window: Total Update            :    0.011ms (  1.3%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.105ms ( 13.4%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.036ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.784ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:38.763
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1872 sampled over 1s | Avg frame: 0.533ms (1877.5 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.040ms (  7.6%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.1%)
+Window: Clear/Transition        :    0.185ms ( 34.8%)
+Window: Final Transition        :    0.096ms ( 18.0%)
+Window: Present Pacing          :    0.000ms (  0.1%)
+Window: Total Render            :    0.477ms ( 89.5%)
+Window: Total Update            :    0.004ms (  0.8%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.087ms ( 16.4%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.891ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.533ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:39.763
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1836 sampled over 1s | Avg frame: 0.543ms (1840.2 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.041ms (  7.5%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.1%)
+Window: Clear/Transition        :    0.191ms ( 35.2%)
+Window: Final Transition        :    0.095ms ( 17.5%)
+Window: Present Pacing          :    0.000ms (  0.1%)
+Window: Total Render            :    0.486ms ( 89.4%)
+Window: Total Update            :    0.004ms (  0.7%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.088ms ( 16.3%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.906ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.543ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:40.763
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1832 sampled over 1s | Avg frame: 0.545ms (1836.2 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.044ms (  8.1%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.1%)
+Window: Clear/Transition        :    0.188ms ( 34.5%)
+Window: Final Transition        :    0.099ms ( 18.2%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: Total Render            :    0.489ms ( 89.7%)
+Window: Total Update            :    0.003ms (  0.6%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.088ms ( 16.2%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.912ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.545ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:41.764
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1786 sampled over 1s | Avg frame: 0.556ms (1800.2 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.044ms (  7.9%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.001ms (  0.1%)
+Window: Clear/Transition        :    0.190ms ( 34.2%)
+Window: Final Transition        :    0.103ms ( 18.5%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: Total Render            :    0.498ms ( 89.6%)
+Window: Total Update            :    0.003ms (  0.6%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.090ms ( 16.2%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.928ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.556ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:42.764
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1833 sampled over 1s | Avg frame: 0.545ms (1835.3 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.042ms (  7.6%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.1%)
+Window: Clear/Transition        :    0.187ms ( 34.3%)
+Window: Final Transition        :    0.099ms ( 18.1%)
+Window: Present Pacing          :    0.001ms (  0.2%)
+Window: Total Render            :    0.488ms ( 89.5%)
+Window: Total Update            :    0.004ms (  0.8%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.091ms ( 16.7%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.912ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.545ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:43.764
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1842 sampled over 1s | Avg frame: 0.542ms (1844.9 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.049ms (  9.1%)
+Window: Base Render             :    0.000ms (  0.1%)
+Window: Base Update             :    0.000ms (  0.1%)
+Window: Clear/Transition        :    0.184ms ( 34.0%)
+Window: Final Transition        :    0.098ms ( 18.1%)
+Window: Present Pacing          :    0.000ms (  0.1%)
+Window: Total Render            :    0.491ms ( 90.6%)
+Window: Total Update            :    0.003ms (  0.6%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.088ms ( 16.2%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.915ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.542ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:44.764
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1827 sampled over 1s | Avg frame: 0.547ms (1828.8 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.043ms (  7.9%)
+Window: Base Render             :    0.001ms (  0.1%)
+Window: Base Update             :    0.001ms (  0.1%)
+Window: Clear/Transition        :    0.190ms ( 34.8%)
+Window: Final Transition        :    0.102ms ( 18.6%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: Total Render            :    0.493ms ( 90.1%)
+Window: Total Update            :    0.004ms (  0.7%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.087ms ( 15.9%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.920ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.547ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:45.764
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1812 sampled over 1s | Avg frame: 0.551ms (1814.4 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.045ms (  8.1%)
+Window: Base Render             :    0.000ms (  0.1%)
+Window: Base Update             :    0.000ms (  0.1%)
+Window: Clear/Transition        :    0.189ms ( 34.2%)
+Window: Final Transition        :    0.100ms ( 18.1%)
+Window: Present Pacing          :    0.000ms (  0.1%)
+Window: Total Render            :    0.498ms ( 90.4%)
+Window: Total Update            :    0.004ms (  0.7%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.094ms ( 17.0%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.930ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.551ms
+====================================
+
+[Splash] Ending Splash Screen and maximizing window...
+[Vulkan] Swapchain present mode: PresentModeImmediateKhr (mailbox=False, immediate=True)
+[Vulkan] Swapchain present mode: PresentModeImmediateKhr (mailbox=False, immediate=True)
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:46.765
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1372 sampled over 1s | Avg frame: 0.728ms (1372.7 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.047ms (  6.4%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.175ms ( 24.0%)
+Window: Final Transition        :    0.092ms ( 12.6%)
+Window: Present Pacing          :    0.000ms (  0.1%)
+Window: State Update            :    0.166ms ( 22.8%)
+Window: Total Render            :    0.552ms ( 75.8%)
+Window: Total Update            :    0.080ms ( 11.0%)
+Window: UI/FPS                  :    0.003ms (  0.5%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.092ms ( 12.6%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.208ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.728ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:47.765
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1134 sampled over 1s | Avg frame: 0.880ms (1136.0 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.036ms (  4.1%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.069ms (  7.8%)
+Window: Final Transition        :    0.022ms (  2.5%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.053ms (  6.0%)
+Window: Total Render            :    0.784ms ( 89.0%)
+Window: Total Update            :    0.064ms (  7.3%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.101ms ( 11.5%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.131ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.880ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:48.765
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1216 sampled over 1s | Avg frame: 0.821ms (1217.8 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.036ms (  4.4%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.061ms (  7.4%)
+Window: Final Transition        :    0.021ms (  2.6%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.046ms (  5.6%)
+Window: Total Render            :    0.742ms ( 90.4%)
+Window: Total Update            :    0.057ms (  7.0%)
+Window: UI/FPS                  :    0.002ms (  0.3%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.107ms ( 13.1%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.073ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.821ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:49.765
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1288 sampled over 1s | Avg frame: 0.775ms (1290.2 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.034ms (  4.4%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.051ms (  6.6%)
+Window: Final Transition        :    0.017ms (  2.3%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.036ms (  4.6%)
+Window: Total Render            :    0.710ms ( 91.6%)
+Window: Total Update            :    0.048ms (  6.2%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.090ms ( 11.7%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.989ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.775ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:50.765
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1290 sampled over 1s | Avg frame: 0.774ms (1291.6 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.030ms (  3.9%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.046ms (  6.0%)
+Window: Final Transition        :    0.018ms (  2.3%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.036ms (  4.6%)
+Window: Total Render            :    0.711ms ( 91.8%)
+Window: Total Update            :    0.047ms (  6.1%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.093ms ( 12.1%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.984ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.774ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:51.766
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1263 sampled over 1s | Avg frame: 0.791ms (1264.9 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.032ms (  4.0%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.050ms (  6.3%)
+Window: Final Transition        :    0.020ms (  2.6%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.042ms (  5.3%)
+Window: Total Render            :    0.718ms ( 90.8%)
+Window: Total Update            :    0.054ms (  6.8%)
+Window: UI/FPS                  :    0.003ms (  0.4%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.104ms ( 13.1%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.023ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.791ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:52.766
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1280 sampled over 1s | Avg frame: 0.780ms (1282.3 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.032ms (  4.2%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.001ms (  0.1%)
+Window: Clear/Transition        :    0.050ms (  6.4%)
+Window: Final Transition        :    0.017ms (  2.2%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.037ms (  4.8%)
+Window: Total Render            :    0.716ms ( 91.8%)
+Window: Total Update            :    0.049ms (  6.2%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.092ms ( 11.8%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.996ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.780ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:53.767
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1288 sampled over 1s | Avg frame: 0.775ms (1289.8 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.029ms (  3.7%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.051ms (  6.6%)
+Window: Final Transition        :    0.018ms (  2.3%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.035ms (  4.5%)
+Window: Total Render            :    0.713ms ( 92.0%)
+Window: Total Update            :    0.045ms (  5.8%)
+Window: UI/FPS                  :    0.003ms (  0.4%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.091ms ( 11.8%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.985ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.775ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:54.768
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1398 sampled over 1s | Avg frame: 0.714ms (1401.4 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.028ms (  3.9%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.047ms (  6.6%)
+Window: Final Transition        :    0.016ms (  2.2%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.036ms (  5.0%)
+Window: Total Render            :    0.651ms ( 91.2%)
+Window: Total Update            :    0.046ms (  6.4%)
+Window: UI/FPS                  :    0.002ms (  0.3%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.079ms ( 11.0%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.903ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.714ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:55.768
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1403 sampled over 1s | Avg frame: 0.712ms (1404.4 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.030ms (  4.2%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.047ms (  6.6%)
+Window: Final Transition        :    0.016ms (  2.2%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.035ms (  4.9%)
+Window: Total Render            :    0.652ms ( 91.5%)
+Window: Total Update            :    0.046ms (  6.4%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.079ms ( 11.1%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.906ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.712ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:56.768
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1260 sampled over 1s | Avg frame: 0.787ms (1269.9 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.033ms (  4.2%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.057ms (  7.2%)
+Window: Final Transition        :    0.017ms (  2.2%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.041ms (  5.2%)
+Window: Total Render            :    0.711ms ( 90.3%)
+Window: Total Update            :    0.054ms (  6.9%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.104ms ( 13.2%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.019ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.787ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:57.769
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1254 sampled over 1s | Avg frame: 0.797ms (1254.8 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.033ms (  4.2%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.059ms (  7.4%)
+Window: Final Transition        :    0.019ms (  2.4%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.038ms (  4.8%)
+Window: Total Render            :    0.730ms ( 91.7%)
+Window: Total Update            :    0.048ms (  6.0%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.099ms ( 12.5%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    1.030ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.797ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:58.769
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1286 sampled over 1s | Avg frame: 0.777ms (1287.5 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.032ms (  4.1%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.049ms (  6.3%)
+Window: Final Transition        :    0.017ms (  2.2%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.036ms (  4.6%)
+Window: Total Render            :    0.712ms ( 91.7%)
+Window: Total Update            :    0.048ms (  6.2%)
+Window: UI/FPS                  :    0.002ms (  0.2%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.094ms ( 12.1%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.990ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.777ms
+====================================
+
+========== PHASE 0 BASELINE ==========
+TIMESTAMP: 2026-08-11 14:40:59.770
+CONFIG: FileLogs=off ConsoleProf=on
+NOTE: No 3D render this second - open Scene View with a scene loaded. Values marked * are from the last render.
+SCENE:
+ODO:
+FRAMES: 1286 sampled over 1s | Avg frame: 0.776ms (1288.0 FPS)
+
+--- CPU MAIN THREAD (ms/frame) ---
+Window: Acquire Image           :    0.031ms (  4.0%)
+Window: Base Render             :    0.000ms (  0.0%)
+Window: Base Update             :    0.000ms (  0.0%)
+Window: Clear/Transition        :    0.050ms (  6.4%)
+Window: Final Transition        :    0.019ms (  2.4%)
+Window: Present Pacing          :    0.000ms (  0.0%)
+Window: State Update            :    0.034ms (  4.4%)
+Window: Total Render            :    0.712ms ( 91.7%)
+Window: Total Update            :    0.045ms (  5.8%)
+Window: UI/FPS                  :    0.002ms (  0.3%)
+
+--- CPU RENDER THREAD (ms/frame) ---
+(no samples)
+
+--- CPU CB RECORD (ms/frame, not GPU) ---
+(no samples)
+
+--- GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- ODO CPU / RECORD (ms/frame) ---
+(no samples)
+
+--- ODO GPU EXECUTION (ms/frame, prev frame) ---
+(no samples)
+
+--- VK: VSM (per frame avg) ---
+(no samples)
+(no VSM samples this second - Scene View must be visible and rendering)
+
+--- OTHER (present, upscaling, misc) ---
+Swap Buffers                    :    0.093ms ( 11.9%)
+
+--- SUMMARY ---
+Accounted CPU+Window            :    0.986ms
+Unprofiled / overlap            :    0.000ms
+TOTAL FRAME TIME                :    0.776ms
+====================================
+

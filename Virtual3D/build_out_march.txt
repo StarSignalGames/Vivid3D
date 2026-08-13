@@ -1,0 +1,2 @@
+C:\VulkanSDK\1.4.350.0\Bin\glslangValidator.exe: Error: To generate SPIR-V, also specify client semantics. See -G and -V. (use -h for usage)
+EXIT=0 

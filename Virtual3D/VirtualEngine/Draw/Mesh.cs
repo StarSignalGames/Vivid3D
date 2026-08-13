@@ -1,0 +1,437 @@
+using OpenTK.Graphics.OpenGL4;
+using OpenTK.Mathematics;
+using System;
+using System.Runtime.InteropServices;
+
+namespace Virtual3D.Draw
+{
+    public class Mesh : IDisposable
+    {
+        private static int _nextMeshId = 1;
+        public int MeshId { get; private set; }
+        private int _vao;
+        private int _vbo;
+        private int _ebo;
+        private int _instanceVbo;
+        private int _indexCount;
+        // Dedicated VAO for Visibility Pass - only float attribs, no integer bone indices
+        private int _visVao;
+        private int _visInstanceVbo;
+        public Vertex[] Vertices { get; private set; }
+        public uint[] Indices { get; private set; }
+        public Virtual3D.Core.MeshBVH? BVH { get; private set; }
+        public Virtual3D.Core.MeshBVH.GPUBVHNode[]? FlatBVH { get; private set; }
+        public int[]? TriIndices { get; private set; }
+
+        public Virtual3D.Core.BoundingBox LocalAABB { get; private set; }
+
+        /// <summary>Generated LOD chain for static meshes (LOD0 is this mesh).</summary>
+        public MeshLodGroup? LodGroup { get; set; }
+
+        /// <summary>
+        /// Optional ODO ("changlings") payload built from the LOD chain.
+        /// Phase 1 uses this only for raster continuous LOD on static meshes.
+        /// </summary>
+        public OdoAsset? OdoAsset { get; set; }
+
+        /// <summary>
+        /// Diagnostic status describing the most recent ODO cook/build outcome for this mesh.
+        /// Used to explain why a renderable is excluded from ODO at runtime.
+        /// </summary>
+        public string OdoBuildStatus { get; set; } = "uninitialized";
+
+        /// <summary>Editor overlays (viewport grid, etc.) must not cast or register for shadow maps.</summary>
+        public bool ExcludeFromShadows { get; set; }
+
+        /// <summary>Flag to indicate if this is a temporary interactive mesh that should be disposed after use.</summary>
+        public bool IsInteractive { get; set; }
+
+        public bool IsSkeletal
+        {
+            get
+            {
+                if (Vertices == null) return false;
+                for (int i = 0; i < Vertices.Length; i++)
+                {
+                    var w = Vertices[i].BoneWeights;
+                    if (w.X + w.Y + w.Z + w.W > 0.0f) return true;
+                }
+                return false;
+            }
+        }
+
+        public int VertexCount => Vertices?.Length ?? 0;
+        public int IndexCount => Indices?.Length ?? 0;
+        public int TriangleCount => (Indices?.Length ?? 0) / 3;
+        public Vector3 AABBMin => LocalAABB.Min;
+        public Vector3 AABBMax => LocalAABB.Max;
+
+        public Mesh(Vertex[] vertices, uint[] indices)
+        {
+            MeshId = _nextMeshId++;
+            Vertices = vertices;
+            Indices = indices;
+            _indexCount = indices.Length;
+
+            // Calculate Bounding Box
+            Vector3 min = vertices.Length > 0 ? vertices[0].Position : Vector3.Zero;
+            Vector3 max = vertices.Length > 0 ? vertices[0].Position : Vector3.Zero;
+            foreach (var v in vertices)
+            {
+                min = Vector3.ComponentMin(min, v.Position);
+                max = Vector3.ComponentMax(max, v.Position);
+            }
+            LocalAABB = new Virtual3D.Core.BoundingBox(min, max);
+
+            if (!Renderer.IsVulkan)
+            {
+                // VAO
+                _vao = GL.GenVertexArray();
+                GL.BindVertexArray(_vao);
+
+                // VBO
+                _vbo = GL.GenBuffer();
+                GL.BindBuffer(BufferTarget.ArrayBuffer, _vbo);
+                GL.BufferData(BufferTarget.ArrayBuffer, vertices.Length * Vertex.SizeInBytes, vertices, BufferUsageHint.StaticDraw);
+
+                // EBO
+                _ebo = GL.GenBuffer();
+                GL.BindBuffer(BufferTarget.ElementArrayBuffer, _ebo);
+                GL.BufferData(BufferTarget.ElementArrayBuffer, indices.Length * sizeof(uint), indices, BufferUsageHint.StaticDraw);
+
+                // Attributes
+                int stride = Vertex.SizeInBytes;
+
+                // Position
+                GL.EnableVertexAttribArray(0);
+                GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, stride, 0);
+
+                // Normal (Packed in 10-10-10-2)
+                GL.EnableVertexAttribArray(1);
+                GL.VertexAttribPointer(1, 4, VertexAttribPointerType.UnsignedInt2101010Rev, true, stride, 12);
+
+                // UV
+                GL.EnableVertexAttribArray(2);
+                GL.VertexAttribPointer(2, 2, VertexAttribPointerType.Float, false, stride, 16);
+
+                // Tangent (Packed in 10-10-10-2)
+                GL.EnableVertexAttribArray(3);
+                GL.VertexAttribPointer(3, 4, VertexAttribPointerType.UnsignedInt2101010Rev, true, stride, 24);
+
+                // Color (Packed RGBA8)
+                GL.EnableVertexAttribArray(4);
+                GL.VertexAttribPointer(4, 4, VertexAttribPointerType.UnsignedByte, true, stride, 28);
+
+                // Bone Indices
+                GL.EnableVertexAttribArray(5);
+                GL.VertexAttribIPointer(5, 4, VertexAttribIntegerType.Int, stride, 32);
+
+                // Bone Weights
+                GL.EnableVertexAttribArray(6);
+                GL.VertexAttribPointer(6, 4, VertexAttribPointerType.Float, false, stride, 48);
+
+                // Instance VBO (Matrix4 = 64 bytes, 2 of them = 128 bytes per instance)
+                _instanceVbo = GL.GenBuffer();
+                GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVbo);
+                // We just allocate it now, we will fill it dynamically in DrawInstanced
+                // 7-10: aInstanceModel (mat4)
+                for (int i = 0; i < 4; i++) {
+                    GL.EnableVertexAttribArray(7 + i);
+                    GL.VertexAttribPointer(7 + i, 4, VertexAttribPointerType.Float, false, 128, i * 16);
+                    GL.VertexAttribDivisor(7 + i, 1);
+                }
+                // 11-14: aInstancePrevModel (mat4)
+                for (int i = 0; i < 4; i++) {
+                    GL.EnableVertexAttribArray(11 + i);
+                    GL.VertexAttribPointer(11 + i, 4, VertexAttribPointerType.Float, false, 128, 64 + i * 16);
+                    GL.VertexAttribDivisor(11 + i, 1);
+                }
+
+                // Unbind
+                GL.BindVertexArray(0);
+            }
+        }
+
+        public void SetPrebuiltBVH(Virtual3D.Core.MeshBVH.GPUBVHNode[] nodes, int[] triIndices)
+        {
+            FlatBVH = nodes;
+            TriIndices = triIndices;
+            
+            // We don't have the original recursive tree, but the engine only uses the FlatBVH for GPU/Picking
+            // and the TriIndices for lookup. We can mark BVH as 'loaded' by creating a shell if needed,
+            // but for now, the flat data is sufficient for rendering and picking.
+        }
+
+        public void EnsureBVH()
+        {
+            if (BVH != null || FlatBVH != null) return;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int triCount = Indices.Length / 3;
+
+            // Modern engine settings: Use hierarchical BVH for > 2,000 tris. 
+            // This ensures O(log N) performance for high-poly models, while
+            // keeping small meshes in a simple 'Flat' (Brute Force) single-node leaf.
+            bool useHierarchy = triCount >= 2000;
+
+            BVH = new Virtual3D.Core.MeshBVH(Vertices, Indices, useHierarchy);
+            FlatBVH = BVH.Flatten();
+            TriIndices = BVH.GetTriIndices();
+            sw.Stop();
+            
+            int nodeCount = BVH.GetNodeCount();
+            int leafCount = BVH.GetLeafCount();
+            double avg = leafCount > 0 ? (triCount / (double)leafCount) : 0;
+
+            Console.WriteLine($"[BLAS] Built {(useHierarchy ? "Hierarchical" : "Flat")} BVH for Mesh {MeshId} in {sw.Elapsed.TotalMilliseconds:F4}ms");
+            Console.WriteLine($"       Tris: {triCount}, Nodes: {nodeCount}, Avg Tris/Leaf: {avg:F1}");
+        }
+
+        public PrimitiveType PrimitiveType { get; set; } = PrimitiveType.Triangles;
+
+        public void Draw()
+        {
+            GL.BindVertexArray(_vao);
+            GL.DrawElements(PrimitiveType, _indexCount, DrawElementsType.UnsignedInt, 0);
+            GL.BindVertexArray(0);
+        }
+
+        public void DrawInstanced(Matrix4[] models, Matrix4[] prevModels, int count)
+        {
+            if (count == 0) return;
+            
+            // Interleave models and prevModels into a single float array for fast upload
+            // Each instance takes 32 floats (2 * mat4)
+            float[] instanceData = new float[count * 32];
+            for (int i = 0; i < count; i++)
+            {
+                int offset = i * 32;
+                
+                // Model matrix
+                instanceData[offset + 0] = models[i].M11; instanceData[offset + 1] = models[i].M12; instanceData[offset + 2] = models[i].M13; instanceData[offset + 3] = models[i].M14;
+                instanceData[offset + 4] = models[i].M21; instanceData[offset + 5] = models[i].M22; instanceData[offset + 6] = models[i].M23; instanceData[offset + 7] = models[i].M24;
+                instanceData[offset + 8] = models[i].M31; instanceData[offset + 9] = models[i].M32; instanceData[offset + 10] = models[i].M33; instanceData[offset + 11] = models[i].M34;
+                instanceData[offset + 12] = models[i].M41; instanceData[offset + 13] = models[i].M42; instanceData[offset + 14] = models[i].M43; instanceData[offset + 15] = models[i].M44;
+
+                // PrevModel matrix
+                instanceData[offset + 16] = prevModels[i].M11; instanceData[offset + 17] = prevModels[i].M12; instanceData[offset + 18] = prevModels[i].M13; instanceData[offset + 19] = prevModels[i].M14;
+                instanceData[offset + 20] = prevModels[i].M21; instanceData[offset + 21] = prevModels[i].M22; instanceData[offset + 22] = prevModels[i].M23; instanceData[offset + 23] = prevModels[i].M24;
+                instanceData[offset + 24] = prevModels[i].M31; instanceData[offset + 25] = prevModels[i].M32; instanceData[offset + 26] = prevModels[i].M33; instanceData[offset + 27] = prevModels[i].M34;
+                instanceData[offset + 28] = prevModels[i].M41; instanceData[offset + 29] = prevModels[i].M42; instanceData[offset + 30] = prevModels[i].M43; instanceData[offset + 31] = prevModels[i].M44;
+            }
+
+            GL.BindVertexArray(_vao);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, instanceData.Length * sizeof(float), instanceData, BufferUsageHint.StreamDraw);
+
+            // Re-set pointers for instance attributes to be safe with some drivers (mat4 + mat4 = 8 slots)
+            for (int i = 0; i < 8; i++) {
+                GL.EnableVertexAttribArray(7 + i);
+                GL.VertexAttribPointer(7 + i, 4, VertexAttribPointerType.Float, false, 128, i * 16);
+                GL.VertexAttribDivisor(7 + i, 1);
+            }
+
+            GL.DrawElementsInstanced(PrimitiveType, _indexCount, DrawElementsType.UnsignedInt, (IntPtr)0, count);
+            GL.BindVertexArray(0);
+        }
+
+        /// <summary>
+        /// Draw instanced using a dedicated vis-pass VAO that contains only float attributes.
+        /// Required for AMD hardware: having VertexAttribIPointer (bone indices at loc 5) enabled
+        /// in the main VAO causes GL_INVALID_OPERATION when drawing to an integer-format FBO (R32UI).
+        /// </summary>
+        public void DrawInstancedVisibility(Matrix4[] models, int count)
+        {
+            if (count == 0) return;
+
+            // Lazy-create a minimal VAO: position (loc 0) + instance model matrix (loc 7-10) only
+            if (_visVao == 0)
+            {
+                _visVao = GL.GenVertexArray();
+                GL.BindVertexArray(_visVao);
+
+                // Reuse the existing VBO and EBO
+                GL.BindBuffer(BufferTarget.ArrayBuffer, _vbo);
+                GL.BindBuffer(BufferTarget.ElementArrayBuffer, _ebo);
+
+                int stride = Vertex.SizeInBytes;
+                // Position only (loc 0)
+                GL.EnableVertexAttribArray(0);
+                GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, stride, 0);
+
+                // Instance VBO for model matrix (mat4 = 4x vec4, locs 7-10)
+                _visInstanceVbo = GL.GenBuffer();
+                GL.BindBuffer(BufferTarget.ArrayBuffer, _visInstanceVbo);
+                for (int i = 0; i < 4; i++) {
+                    GL.EnableVertexAttribArray(7 + i);
+                    GL.VertexAttribPointer(7 + i, 4, VertexAttribPointerType.Float, false, 64, i * 16);
+                    GL.VertexAttribDivisor(7 + i, 1);
+                }
+
+                GL.BindVertexArray(0);
+            }
+
+            // Upload model matrices (16 floats each)
+            float[] instanceData = new float[count * 16];
+            for (int i = 0; i < count; i++)
+            {
+                int o = i * 16;
+                instanceData[o+ 0]=models[i].M11; instanceData[o+ 1]=models[i].M12; instanceData[o+ 2]=models[i].M13; instanceData[o+ 3]=models[i].M14;
+                instanceData[o+ 4]=models[i].M21; instanceData[o+ 5]=models[i].M22; instanceData[o+ 6]=models[i].M23; instanceData[o+ 7]=models[i].M24;
+                instanceData[o+ 8]=models[i].M31; instanceData[o+ 9]=models[i].M32; instanceData[o+10]=models[i].M33; instanceData[o+11]=models[i].M34;
+                instanceData[o+12]=models[i].M41; instanceData[o+13]=models[i].M42; instanceData[o+14]=models[i].M43; instanceData[o+15]=models[i].M44;
+            }
+
+            GL.BindVertexArray(_visVao);
+            
+            // Explicitly ensure EBO and VBO are bound. Core profile DrawElements will throw InvalidOperation if EBO is missing.
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _vbo);
+            GL.BindBuffer(BufferTarget.ElementArrayBuffer, _ebo);
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, _visInstanceVbo);
+            GL.BufferData(BufferTarget.ArrayBuffer, instanceData.Length * sizeof(float), instanceData, BufferUsageHint.StreamDraw);
+            
+            GL.DrawElementsInstanced(PrimitiveType, _indexCount, DrawElementsType.UnsignedInt, (IntPtr)0, count);
+            GL.BindVertexArray(0);
+        }
+
+        public void Dispose()
+        {
+            OdoAsset?.DisposeOwnedMeshes(this);
+            OdoAsset = null;
+
+            if (!Renderer.IsVulkan)
+            {
+                GL.DeleteBuffer(_vbo);
+                GL.DeleteBuffer(_ebo);
+                GL.DeleteBuffer(_instanceVbo);
+                GL.DeleteVertexArray(_vao);
+                if (_visVao != 0) { GL.DeleteVertexArray(_visVao); GL.DeleteBuffer(_visInstanceVbo); }
+            }
+        }
+
+        // -----------------------------------------------------------------------
+        // Icosphere factory for light volumes
+        // Produces a unit sphere (radius = 1) centered at the origin.
+        // Scale it to the light's Range in the vertex shader.
+        // subdivisions=2 gives 320 triangles — plenty of curvature for culling.
+        // -----------------------------------------------------------------------
+        public static Mesh CreateIcoSphere(int subdivisions = 2)
+        {
+            // Golden ratio
+            float phi = (1f + MathF.Sqrt(5f)) / 2f;
+
+            // 12 vertices of a unit icosahedron
+            var positions = new System.Collections.Generic.List<Vector3>
+            {
+                Vector3.Normalize(new Vector3(-1,  phi,  0)),
+                Vector3.Normalize(new Vector3( 1,  phi,  0)),
+                Vector3.Normalize(new Vector3(-1, -phi,  0)),
+                Vector3.Normalize(new Vector3( 1, -phi,  0)),
+                Vector3.Normalize(new Vector3( 0, -1,  phi)),
+                Vector3.Normalize(new Vector3( 0,  1,  phi)),
+                Vector3.Normalize(new Vector3( 0, -1, -phi)),
+                Vector3.Normalize(new Vector3( 0,  1, -phi)),
+                Vector3.Normalize(new Vector3( phi,  0, -1)),
+                Vector3.Normalize(new Vector3( phi,  0,  1)),
+                Vector3.Normalize(new Vector3(-phi,  0, -1)),
+                Vector3.Normalize(new Vector3(-phi,  0,  1)),
+            };
+
+            // 20 faces of the icosahedron
+            var indices = new System.Collections.Generic.List<int>
+            {
+                0,11, 5,  0, 5, 1,  0, 1, 7,  0, 7,10,  0,10,11,
+                1, 5, 9,  5,11, 4, 11,10, 2, 10, 7, 6,  7, 1, 8,
+                3, 9, 4,  3, 4, 2,  3, 2, 6,  3, 6, 8,  3, 8, 9,
+                4, 9, 5,  2, 4,11,  6, 2,10,  8, 6, 7,  9, 8, 1,
+            };
+
+            // Subdivide
+            var midCache = new System.Collections.Generic.Dictionary<long, int>();
+            int GetMid(int a, int b)
+            {
+                long key = (long)Math.Min(a, b) << 32 | (uint)Math.Max(a, b);
+                if (midCache.TryGetValue(key, out int idx)) return idx;
+                var mid = Vector3.Normalize((positions[a] + positions[b]) * 0.5f);
+                positions.Add(mid);
+                midCache[key] = positions.Count - 1;
+                return positions.Count - 1;
+            }
+
+            for (int s = 0; s < subdivisions; s++)
+            {
+                var next = new System.Collections.Generic.List<int>(indices.Count * 4);
+                for (int i = 0; i < indices.Count; i += 3)
+                {
+                    int v0 = indices[i], v1 = indices[i + 1], v2 = indices[i + 2];
+                    int m01 = GetMid(v0, v1), m12 = GetMid(v1, v2), m20 = GetMid(v2, v0);
+                    next.AddRange(new[] { v0, m01, m20,  v1, m12, m01,  v2, m20, m12,  m01, m12, m20 });
+                }
+                indices = next;
+                midCache.Clear();
+            }
+
+            // Convert to Vertex[] (normals = position on unit sphere; UVs not needed for light volumes)
+            var verts = new Vertex[positions.Count];
+            for (int i = 0; i < positions.Count; i++)
+            {
+                Vector3 p = positions[i];
+                verts[i] = new Vertex(p, p, new Vector2(0, 0), Vector3.UnitX, Vector4.One);
+            }
+
+            var uints = new uint[indices.Count];
+            for (int i = 0; i < indices.Count; i++) uints[i] = (uint)indices[i];
+
+            return new Mesh(verts, uints);
+        }
+        public static Mesh CreateCube()
+        {
+            var vertices = new Vertex[]
+            {
+                // Front face
+                new Vertex(new Vector3(-0.5f, -0.5f,  0.5f), Vector3.UnitZ, new Vector2(0, 0), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f, -0.5f,  0.5f), Vector3.UnitZ, new Vector2(1, 0), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f,  0.5f,  0.5f), Vector3.UnitZ, new Vector2(1, 1), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3(-0.5f,  0.5f,  0.5f), Vector3.UnitZ, new Vector2(0, 1), Vector3.UnitX, Vector4.One),
+                // Back face
+                new Vertex(new Vector3(-0.5f, -0.5f, -0.5f), -Vector3.UnitZ, new Vector2(1, 0), -Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3(-0.5f,  0.5f, -0.5f), -Vector3.UnitZ, new Vector2(1, 1), -Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f,  0.5f, -0.5f), -Vector3.UnitZ, new Vector2(0, 1), -Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f, -0.5f, -0.5f), -Vector3.UnitZ, new Vector2(0, 0), -Vector3.UnitX, Vector4.One),
+                // Top face
+                new Vertex(new Vector3(-0.5f,  0.5f, -0.5f), Vector3.UnitY, new Vector2(0, 1), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3(-0.5f,  0.5f,  0.5f), Vector3.UnitY, new Vector2(0, 0), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f,  0.5f,  0.5f), Vector3.UnitY, new Vector2(1, 0), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f,  0.5f, -0.5f), Vector3.UnitY, new Vector2(1, 1), Vector3.UnitX, Vector4.One),
+                // Bottom face
+                new Vertex(new Vector3(-0.5f, -0.5f, -0.5f), -Vector3.UnitY, new Vector2(1, 1), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f, -0.5f, -0.5f), -Vector3.UnitY, new Vector2(0, 1), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3( 0.5f, -0.5f,  0.5f), -Vector3.UnitY, new Vector2(0, 0), Vector3.UnitX, Vector4.One),
+                new Vertex(new Vector3(-0.5f, -0.5f,  0.5f), -Vector3.UnitY, new Vector2(1, 0), Vector3.UnitX, Vector4.One),
+                // Right face
+                new Vertex(new Vector3( 0.5f, -0.5f, -0.5f), Vector3.UnitX, new Vector2(1, 0), -Vector3.UnitZ, Vector4.One),
+                new Vertex(new Vector3( 0.5f,  0.5f, -0.5f), Vector3.UnitX, new Vector2(1, 1), -Vector3.UnitZ, Vector4.One),
+                new Vertex(new Vector3( 0.5f,  0.5f,  0.5f), Vector3.UnitX, new Vector2(0, 1), -Vector3.UnitZ, Vector4.One),
+                new Vertex(new Vector3( 0.5f, -0.5f,  0.5f), Vector3.UnitX, new Vector2(0, 0), -Vector3.UnitZ, Vector4.One),
+                // Left face
+                new Vertex(new Vector3(-0.5f, -0.5f, -0.5f), -Vector3.UnitX, new Vector2(0, 0), Vector3.UnitZ, Vector4.One),
+                new Vertex(new Vector3(-0.5f, -0.5f,  0.5f), -Vector3.UnitX, new Vector2(1, 0), Vector3.UnitZ, Vector4.One),
+                new Vertex(new Vector3(-0.5f,  0.5f,  0.5f), -Vector3.UnitX, new Vector2(1, 1), Vector3.UnitZ, Vector4.One),
+                new Vertex(new Vector3(-0.5f,  0.5f, -0.5f), -Vector3.UnitX, new Vector2(0, 1), Vector3.UnitZ, Vector4.One),
+            };
+
+            var indices = new uint[]
+            {
+                0, 1, 2, 2, 3, 0,
+                4, 5, 6, 6, 7, 4,
+                8, 9, 10, 10, 11, 8,
+                12, 13, 14, 14, 15, 12,
+                16, 17, 18, 18, 19, 16,
+                20, 21, 22, 22, 23, 20
+            };
+
+            return new Mesh(vertices, indices);
+        }
+    }
+}

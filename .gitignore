@@ -1,0 +1,121 @@
+# ==========================================
+# .NET 10.0 / C# Standard .gitignore
+# ==========================================
+
+# --- Build results & Compiled code ---
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Ll]og/
+[Ll]ogs/
+publish/
+*.[Dd]ll
+*.[Ee]xe
+*.[Pp]db
+
+# --- Visual Studio ---
+.vs/
+*.user
+*.userosscache
+*.sln.docstates
+*.suo
+*.rsuser
+
+# --- JetBrains Rider ---
+.idea/
+*.sln.iml
+_ReSharper*/
+*.[Rr]e[Ss]harper
+
+# --- Visual Studio Code ---
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# --- NuGet Packages ---
+*.nupkg
+*.snupkg
+packages/
+project.lock.json
+project.assets.json
+
+# --- Test Results ---
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.[Cc]overage
+*.[Cc]overagexml
+CoverageReport/
+
+# --- OS-Specific Files ---
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# --- User-Specific or Local Configuration ---
+appsettings.Development.json
+appsettings.local.json
+.env
+
+# ==========================================
+# Explicitly Tracked Assets / Media / Shaders
+# ==========================================
+# The "!" operator ensures these files are NOT ignored 
+# and will be committed to your repository.
+
+# --- Images ---
+!*.png
+!*.jpg
+!*.jpeg
+!*.gif
+!*.bmp
+!*.tga
+!*.tiff
+
+# --- Audio / Music ---
+!*.mp3
+!*.wav
+!*.ogg
+!*.flac
+
+# --- Shaders ---
+!*.glsl
+!*.hlsl
+!*.cginc
+!*.shader
+!*.fx
+!*.vert
+!*.frag
+YGame/Assets/Weapons/Rifle/futuristic+assault+rifle+3d+model.fbx
+*.fbx
+Assets/Objects/misc/ComputerDesk/Computer_Desk3.blend@
+YProject/maps/rt2.tiles
+YProject/test/cache/test_env.bin
+YProject/test/video1.mp4
+Design/VirtualWar-20260517T144108Z-3-001.zip
+Design/Virtual3D-20260517T144131Z-3-001.zip
+YGame/LightFolds/Native/third_party/meshoptimizer/
+YGame/rust/VirtualRust/
+VirtualWar/data/data.content
+VirtualWar/Test/level1.fbx.lfm
+Virtual3D/VirtualEngine/Native/third_party/meshoptimizer/
+Virtual3D/rust/VirtualRust/
+Virtual3D/AppInstaller/payload/Virtual3DAppInstaller.zip
+Virtual3D/VirtualEngine/data/engine.index
+Virtual3D/VirtualEngine/data/engine.content
+Virtual3D/VirtualEngine/data/engine.index
+Virtual3D/VirtualEngine/data/engine.content
+Virtual3D/VirtualEngine/data/engine.content

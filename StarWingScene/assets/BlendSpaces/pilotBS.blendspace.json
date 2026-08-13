@@ -1,0 +1,55 @@
+{
+  "Version": 1,
+  "MeshPath": "3D/Player/Walk1.fbx",
+  "PreviewBlendX": 0,
+  "PreviewBlendY": -0.29391307,
+  "Animations": [
+    {
+      "Name": "Walk1",
+      "SourcePath": "3D/Player/Walk1.fbx"
+    },
+    {
+      "Name": "WalkLeft",
+      "SourcePath": "3D/Player/WalkLeft.fbx"
+    },
+    {
+      "Name": "WalkRight",
+      "SourcePath": "3D/Player/WalkRight.fbx"
+    },
+    {
+      "Name": "WalkBack",
+      "SourcePath": "3D/Player/WalkBack.fbx"
+    },
+    {
+      "Name": "NIdle1",
+      "SourcePath": "3D/Player/NIdle1.fbx"
+    }
+  ],
+  "Points": [
+    {
+      "AnimName": "Walk1",
+      "X": 0.01,
+      "Y": -0.93
+    },
+    {
+      "AnimName": "WalkLeft",
+      "X": -0.93,
+      "Y": 0
+    },
+    {
+      "AnimName": "WalkRight",
+      "X": 0.92,
+      "Y": -0.01
+    },
+    {
+      "AnimName": "WalkBack",
+      "X": 0,
+      "Y": 0.94
+    },
+    {
+      "AnimName": "NIdle1",
+      "X": -0,
+      "Y": -0.01
+    }
+  ]
+}

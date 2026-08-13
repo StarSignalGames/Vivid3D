@@ -1,0 +1,35 @@
+{
+  "EventID": "new_event2",
+  "Description": "",
+  "Actions": [
+    {
+      "Name": "PlayMusic",
+      "Type": 0,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": "music\\bg1.mp3",
+      "Volume": 0.5,
+      "CinematicPath": null,
+      "VariableName": null,
+      "VariableValue": null,
+      "ScriptName": null,
+      "ScriptParams": null,
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    }
+  ]
+}

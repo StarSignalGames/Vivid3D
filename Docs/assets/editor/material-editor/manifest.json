@@ -1,0 +1,916 @@
+[
+  {
+    "id": "overview",
+    "file": "overview.png",
+    "width": 1600,
+    "height": 900,
+    "source": "GameUI"
+  },
+  {
+    "id": "menu-bar",
+    "file": "menu-bar.png",
+    "width": 1600,
+    "height": 24,
+    "source": "IMainMenu"
+  },
+  {
+    "id": "toolbar",
+    "file": "toolbar.png",
+    "width": 1600,
+    "height": 36,
+    "source": "IToolBar"
+  },
+  {
+    "id": "panel-preview",
+    "file": "panel-preview.png",
+    "width": 250,
+    "height": 215,
+    "source": "IMaterialPreview"
+  },
+  {
+    "id": "panel-properties",
+    "file": "panel-properties.png",
+    "width": 250,
+    "height": 330,
+    "source": "IProperties"
+  },
+  {
+    "id": "panel-graph",
+    "file": "panel-graph.png",
+    "width": 1344,
+    "height": 579,
+    "source": "IMaterialGraph"
+  },
+  {
+    "id": "panel-content",
+    "file": "panel-content.png",
+    "width": 1600,
+    "height": 200,
+    "source": "IContent"
+  },
+  {
+    "id": "panel-content-toolbar",
+    "file": "panel-content-toolbar.png",
+    "width": 1598,
+    "height": 42,
+    "source": "IToolBar"
+  },
+  {
+    "id": "panel-variables",
+    "file": "panel-variables.png",
+    "width": 250,
+    "height": 330,
+    "source": "IMaterialVars"
+  },
+  {
+    "id": "dialog-new-material",
+    "file": "dialog-new-material.png",
+    "width": 300,
+    "height": 260,
+    "source": "INewMaterialDialog"
+  },
+  {
+    "id": "overlay-node-selector",
+    "file": "overlay-node-selector.png",
+    "width": 250,
+    "height": 281,
+    "source": "IMaterialNodeSelector"
+  },
+  {
+    "id": "icon-compile",
+    "file": "icon-compile.png",
+    "width": 32,
+    "height": 32,
+    "source": "ProceduralIcons"
+  },
+  {
+    "id": "icon-clean",
+    "file": "icon-clean.png",
+    "width": 32,
+    "height": 32,
+    "source": "ProceduralIcons"
+  },
+  {
+    "id": "icon-export",
+    "file": "icon-export.png",
+    "width": 32,
+    "height": 32,
+    "source": "ProceduralIcons"
+  },
+  {
+    "id": "node-camera-position-node",
+    "file": "nodes/node-camera-position-node.png",
+    "width": 176,
+    "height": 69,
+    "source": "CameraPositionNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-color-constant-node",
+    "file": "nodes/node-color-constant-node.png",
+    "width": 166,
+    "height": 175,
+    "source": "ColorConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-cos-time-node",
+    "file": "nodes/node-cos-time-node.png",
+    "width": 140,
+    "height": 69,
+    "source": "CosTimeNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-delta-time-node",
+    "file": "nodes/node-delta-time-node.png",
+    "width": 140,
+    "height": 69,
+    "source": "DeltaTimeNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-enode",
+    "file": "nodes/node-enode.png",
+    "width": 140,
+    "height": 69,
+    "source": "ENode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-float-constant-node",
+    "file": "nodes/node-float-constant-node.png",
+    "width": 163,
+    "height": 97,
+    "source": "FloatConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-matrix3-constant-node",
+    "file": "nodes/node-matrix3-constant-node.png",
+    "width": 203,
+    "height": 147,
+    "source": "Matrix3ConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-matrix4-constant-node",
+    "file": "nodes/node-matrix4-constant-node.png",
+    "width": 203,
+    "height": 163,
+    "source": "Matrix4ConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-object-position-node",
+    "file": "nodes/node-object-position-node.png",
+    "width": 167,
+    "height": 69,
+    "source": "ObjectPositionNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-pi-node",
+    "file": "nodes/node-pi-node.png",
+    "width": 140,
+    "height": 69,
+    "source": "PiNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-screen-position-node",
+    "file": "nodes/node-screen-position-node.png",
+    "width": 171,
+    "height": 69,
+    "source": "ScreenPositionNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-sin-time-node",
+    "file": "nodes/node-sin-time-node.png",
+    "width": 140,
+    "height": 69,
+    "source": "SinTimeNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-surface-bitangent-node",
+    "file": "nodes/node-surface-bitangent-node.png",
+    "width": 186,
+    "height": 69,
+    "source": "SurfaceBitangentNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-surface-normal-node",
+    "file": "nodes/node-surface-normal-node.png",
+    "width": 170,
+    "height": 69,
+    "source": "SurfaceNormalNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-surface-tangent-node",
+    "file": "nodes/node-surface-tangent-node.png",
+    "width": 178,
+    "height": 69,
+    "source": "SurfaceTangentNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-tau-node",
+    "file": "nodes/node-tau-node.png",
+    "width": 140,
+    "height": 69,
+    "source": "TauNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-time-node",
+    "file": "nodes/node-time-node.png",
+    "width": 140,
+    "height": 69,
+    "source": "TimeNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-vector2-constant-node",
+    "file": "nodes/node-vector2-constant-node.png",
+    "width": 184,
+    "height": 125,
+    "source": "Vector2ConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-vector3-constant-node",
+    "file": "nodes/node-vector3-constant-node.png",
+    "width": 184,
+    "height": 150,
+    "source": "Vector3ConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-vector4-constant-node",
+    "file": "nodes/node-vector4-constant-node.png",
+    "width": 184,
+    "height": 175,
+    "source": "Vector4ConstantNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-vertex-color-node",
+    "file": "nodes/node-vertex-color-node.png",
+    "width": 149,
+    "height": 69,
+    "source": "VertexColorNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-view-direction-node",
+    "file": "nodes/node-view-direction-node.png",
+    "width": 163,
+    "height": 69,
+    "source": "ViewDirectionNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-world-position-node",
+    "file": "nodes/node-world-position-node.png",
+    "width": 163,
+    "height": 69,
+    "source": "WorldPositionNode",
+    "category": "Constants"
+  },
+  {
+    "id": "node-distance-fade-node",
+    "file": "nodes/node-distance-fade-node.png",
+    "width": 363,
+    "height": 89,
+    "source": "DistanceFadeNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-gaussian-blur-node",
+    "file": "nodes/node-gaussian-blur-node.png",
+    "width": 362,
+    "height": 109,
+    "source": "GaussianBlurNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-hsvnode",
+    "file": "nodes/node-hsvnode.png",
+    "width": 352,
+    "height": 129,
+    "source": "HSVNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-mat-cap-node",
+    "file": "nodes/node-mat-cap-node.png",
+    "width": 362,
+    "height": 89,
+    "source": "MatCapNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-normal-from-height-node",
+    "file": "nodes/node-normal-from-height-node.png",
+    "width": 406,
+    "height": 89,
+    "source": "NormalFromHeightNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-ordered-dither-node",
+    "file": "nodes/node-ordered-dither-node.png",
+    "width": 330,
+    "height": 69,
+    "source": "OrderedDitherNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-posterize-node",
+    "file": "nodes/node-posterize-node.png",
+    "width": 395,
+    "height": 89,
+    "source": "PosterizeNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-static-switch-node",
+    "file": "nodes/node-static-switch-node.png",
+    "width": 452,
+    "height": 109,
+    "source": "StaticSwitchNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-threshold-node",
+    "file": "nodes/node-threshold-node.png",
+    "width": 431,
+    "height": 89,
+    "source": "ThresholdNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-uvdistortion-node",
+    "file": "nodes/node-uvdistortion-node.png",
+    "width": 401,
+    "height": 109,
+    "source": "UVDistortionNode",
+    "category": "Creative"
+  },
+  {
+    "id": "node-abs-node",
+    "file": "nodes/node-abs-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "AbsNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-add-node",
+    "file": "nodes/node-add-node.png",
+    "width": 238,
+    "height": 89,
+    "source": "AddNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-append-vector-node",
+    "file": "nodes/node-append-vector-node.png",
+    "width": 258,
+    "height": 89,
+    "source": "AppendVectorNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-arccosine-node",
+    "file": "nodes/node-arccosine-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "ArccosineNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-arcsine-node",
+    "file": "nodes/node-arcsine-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "ArcsineNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-arctangent-node",
+    "file": "nodes/node-arctangent-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "ArctangentNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-arctangent2-node",
+    "file": "nodes/node-arctangent2-node.png",
+    "width": 209,
+    "height": 89,
+    "source": "Arctangent2Node",
+    "category": "Maths"
+  },
+  {
+    "id": "node-ceil-node",
+    "file": "nodes/node-ceil-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "CeilNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-clamp-node",
+    "file": "nodes/node-clamp-node.png",
+    "width": 251,
+    "height": 109,
+    "source": "ClampNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-component-mask-node",
+    "file": "nodes/node-component-mask-node.png",
+    "width": 269,
+    "height": 69,
+    "source": "ComponentMaskNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-cosine-node",
+    "file": "nodes/node-cosine-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "CosineNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-cross-product-node",
+    "file": "nodes/node-cross-product-node.png",
+    "width": 258,
+    "height": 89,
+    "source": "CrossProductNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-distance-node",
+    "file": "nodes/node-distance-node.png",
+    "width": 187,
+    "height": 89,
+    "source": "DistanceNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-divide-node",
+    "file": "nodes/node-divide-node.png",
+    "width": 236,
+    "height": 89,
+    "source": "DivideNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-dot-product-node",
+    "file": "nodes/node-dot-product-node.png",
+    "width": 187,
+    "height": 89,
+    "source": "DotProductNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-exp-node",
+    "file": "nodes/node-exp-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "ExpNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-floor-node",
+    "file": "nodes/node-floor-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "FloorNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-frac-node",
+    "file": "nodes/node-frac-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "FracNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-inverse-lerp-node",
+    "file": "nodes/node-inverse-lerp-node.png",
+    "width": 238,
+    "height": 109,
+    "source": "InverseLerpNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-inv-sqrt-node",
+    "file": "nodes/node-inv-sqrt-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "InvSqrtNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-length-node",
+    "file": "nodes/node-length-node.png",
+    "width": 189,
+    "height": 69,
+    "source": "LengthNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-lerp-node",
+    "file": "nodes/node-lerp-node.png",
+    "width": 238,
+    "height": 109,
+    "source": "LerpNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-log-node",
+    "file": "nodes/node-log-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "LogNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-make-vec2-node",
+    "file": "nodes/node-make-vec2-node.png",
+    "width": 256,
+    "height": 89,
+    "source": "MakeVec2Node",
+    "category": "Maths"
+  },
+  {
+    "id": "node-make-vec3-node",
+    "file": "nodes/node-make-vec3-node.png",
+    "width": 256,
+    "height": 109,
+    "source": "MakeVec3Node",
+    "category": "Maths"
+  },
+  {
+    "id": "node-make-vec4-node",
+    "file": "nodes/node-make-vec4-node.png",
+    "width": 261,
+    "height": 129,
+    "source": "MakeVec4Node",
+    "category": "Maths"
+  },
+  {
+    "id": "node-max-node",
+    "file": "nodes/node-max-node.png",
+    "width": 209,
+    "height": 89,
+    "source": "MaxNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-min-node",
+    "file": "nodes/node-min-node.png",
+    "width": 209,
+    "height": 89,
+    "source": "MinNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-modulo-node",
+    "file": "nodes/node-modulo-node.png",
+    "width": 259,
+    "height": 89,
+    "source": "ModuloNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-multiply-node",
+    "file": "nodes/node-multiply-node.png",
+    "width": 236,
+    "height": 89,
+    "source": "MultiplyNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-normalize-node",
+    "file": "nodes/node-normalize-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "NormalizeNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-power-node",
+    "file": "nodes/node-power-node.png",
+    "width": 266,
+    "height": 89,
+    "source": "PowerNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-reflect-node",
+    "file": "nodes/node-reflect-node.png",
+    "width": 240,
+    "height": 89,
+    "source": "ReflectNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-refract-node",
+    "file": "nodes/node-refract-node.png",
+    "width": 366,
+    "height": 109,
+    "source": "RefractNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-remap-node",
+    "file": "nodes/node-remap-node.png",
+    "width": 270,
+    "height": 149,
+    "source": "RemapNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-round-node",
+    "file": "nodes/node-round-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "RoundNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-saturate-node",
+    "file": "nodes/node-saturate-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "SaturateNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-sign-node",
+    "file": "nodes/node-sign-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "SignNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-sine-node",
+    "file": "nodes/node-sine-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "SineNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-smooth-step-node",
+    "file": "nodes/node-smooth-step-node.png",
+    "width": 265,
+    "height": 109,
+    "source": "SmoothStepNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-split-node",
+    "file": "nodes/node-split-node.png",
+    "width": 178,
+    "height": 129,
+    "source": "SplitNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-sqrt-node",
+    "file": "nodes/node-sqrt-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "SqrtNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-step-node",
+    "file": "nodes/node-step-node.png",
+    "width": 258,
+    "height": 89,
+    "source": "StepNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-subtract-node",
+    "file": "nodes/node-subtract-node.png",
+    "width": 238,
+    "height": 89,
+    "source": "SubtractNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-tangent-node",
+    "file": "nodes/node-tangent-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "TangentNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-transform-node",
+    "file": "nodes/node-transform-node.png",
+    "width": 222,
+    "height": 89,
+    "source": "TransformNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-trunc-node",
+    "file": "nodes/node-trunc-node.png",
+    "width": 211,
+    "height": 69,
+    "source": "TruncNode",
+    "category": "Maths"
+  },
+  {
+    "id": "node-gradient-noise-node",
+    "file": "nodes/node-gradient-noise-node.png",
+    "width": 360,
+    "height": 89,
+    "source": "GradientNoiseNode",
+    "category": "Noise"
+  },
+  {
+    "id": "node-voronoi-noise-node",
+    "file": "nodes/node-voronoi-noise-node.png",
+    "width": 374,
+    "height": 89,
+    "source": "VoronoiNoiseNode",
+    "category": "Noise"
+  },
+  {
+    "id": "node-white-noise-node",
+    "file": "nodes/node-white-noise-node.png",
+    "width": 330,
+    "height": 69,
+    "source": "WhiteNoiseNode",
+    "category": "Noise"
+  },
+  {
+    "id": "node-material-output-node",
+    "file": "nodes/node-material-output-node.png",
+    "width": 175,
+    "height": 209,
+    "source": "MaterialOutputNode",
+    "category": "Output"
+  },
+  {
+    "id": "node-material-output-post-process",
+    "file": "nodes/node-material-output-post-process.png",
+    "width": 279,
+    "height": 69,
+    "source": "MaterialOutputPostProcess",
+    "category": "Output"
+  },
+  {
+    "id": "node-material-output-raytracer",
+    "file": "nodes/node-material-output-raytracer.png",
+    "width": 252,
+    "height": 189,
+    "source": "MaterialOutputRaytracer",
+    "category": "Output"
+  },
+  {
+    "id": "node-material-output-simple",
+    "file": "nodes/node-material-output-simple.png",
+    "width": 232,
+    "height": 69,
+    "source": "MaterialOutputSimple",
+    "category": "Output"
+  },
+  {
+    "id": "node-cube-map-sample-node",
+    "file": "nodes/node-cube-map-sample-node.png",
+    "width": 383,
+    "height": 89,
+    "source": "CubeMapSampleNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-normal-map-node",
+    "file": "nodes/node-normal-map-node.png",
+    "width": 192,
+    "height": 108,
+    "source": "NormalMapNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-parallax-mapping-node",
+    "file": "nodes/node-parallax-mapping-node.png",
+    "width": 384,
+    "height": 129,
+    "source": "ParallaxMappingNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-scene-color-node",
+    "file": "nodes/node-scene-color-node.png",
+    "width": 147,
+    "height": 69,
+    "source": "SceneColorNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-scene-texture-node",
+    "file": "nodes/node-scene-texture-node.png",
+    "width": 178,
+    "height": 69,
+    "source": "SceneTextureNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-texture-asset-node",
+    "file": "nodes/node-texture-asset-node.png",
+    "width": 187,
+    "height": 69,
+    "source": "TextureAssetNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-texture2-dnode",
+    "file": "nodes/node-texture2-dnode.png",
+    "width": 185,
+    "height": 144,
+    "source": "Texture2DNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-texture-sample-node",
+    "file": "nodes/node-texture-sample-node.png",
+    "width": 380,
+    "height": 169,
+    "source": "TextureSampleNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-triplanar-mapping-node",
+    "file": "nodes/node-triplanar-mapping-node.png",
+    "width": 362,
+    "height": 149,
+    "source": "TriplanarMappingNode",
+    "category": "Textures"
+  },
+  {
+    "id": "node-flipbook-node",
+    "file": "nodes/node-flipbook-node.png",
+    "width": 346,
+    "height": 129,
+    "source": "FlipbookNode",
+    "category": "UV"
+  },
+  {
+    "id": "node-panner-node",
+    "file": "nodes/node-panner-node.png",
+    "width": 373,
+    "height": 109,
+    "source": "PannerNode",
+    "category": "UV"
+  },
+  {
+    "id": "node-rotator-node",
+    "file": "nodes/node-rotator-node.png",
+    "width": 386,
+    "height": 109,
+    "source": "RotatorNode",
+    "category": "UV"
+  },
+  {
+    "id": "node-screen-uvnode",
+    "file": "nodes/node-screen-uvnode.png",
+    "width": 140,
+    "height": 69,
+    "source": "ScreenUVNode",
+    "category": "UV"
+  },
+  {
+    "id": "node-tiling-and-offset-node",
+    "file": "nodes/node-tiling-and-offset-node.png",
+    "width": 371,
+    "height": 109,
+    "source": "TilingAndOffsetNode",
+    "category": "UV"
+  },
+  {
+    "id": "node-material-get-variable-node",
+    "file": "nodes/node-material-get-variable-node.png",
+    "width": 150,
+    "height": 69,
+    "source": "MaterialGetVariableNode",
+    "category": "Variables"
+  }
+]

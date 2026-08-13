@@ -1,0 +1,95 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Material Editor - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>Material Editor</h3>
+  <a href="index.html" data-search="overview" class="active">Overview</a>
+  <a href="toolbar.html" data-search="compile clean export">Toolbar</a>
+  <a href="menus.html" data-search="file edit new material">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace</h3>
+  <a href="graph.html" data-search="graph wires pan">Material Graph</a>
+  <a href="nodes.html" data-search="node palette categories">Nodes</a>
+  <a href="preview.html" data-search="preview sphere cube">Preview</a>
+  <a href="properties.html" data-search="properties inspector">Properties</a>
+  <a href="variables.html" data-search="variables uniforms">Variables</a>
+  <a href="content-browser.html" data-search="content browser">Content Browser</a>
+</nav>
+<nav class="nav-section">
+  <h3>Pipeline</h3>
+  <a href="compile-export.html" data-search="compile export shader">Compile and Export</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../s3d-editor/index.html" data-search="s3d">3D Scene Editor</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">Material Editor</a></div></div>
+      <h1>Material Editor</h1>
+<p class="lead"><code class="inline">SMaterialEditor</code> authors shader graphs: docked preview, properties/variables, node graph, and content browser. Open from the Editor Hub card or command palette <strong>Workspace: Go to Material Editor</strong>.</p>
+<figure class="doc-figure">
+  <img src="../../assets/editor/material-editor/overview.png" alt="Material Editor overview" width="1600" height="900" />
+  <figcaption>Default dock layout (preview + properties/variables, graph, content browser).</figcaption>
+</figure>
+<h2>Layout</h2>
+<div class="layout-map">
+  <div><strong>Menu</strong> -- File, Edit (24px)</div>
+  <div><strong>Toolbar</strong> -- Compile, Auto-Clean, Export (36px)</div>
+  <div><strong>Left top</strong> -- Material Preview (~40% of sidebar height)</div>
+  <div><strong>Left bottom</strong> -- Properties | Variables tabs</div>
+  <div><strong>Center</strong> -- Material Graph</div>
+  <div><strong>Bottom</strong> -- Content Browser (~250px)</div>
+</div>
+<h2>Material types (File - New)</h2>
+<p>Each type seeds a graph with one output node at (400, 300):</p>
+<table class="api-table">
+  <tr><th>Dialog option</th><th>Output node</th></tr>
+  <tr><td>Simple (Unlit)</td><td><code>MaterialOutputSimple</code></td></tr>
+  <tr><td>Complex (PBR)</td><td><code>MaterialOutputNode</code></td></tr>
+  <tr><td>Post-Process Pass</td><td><code>MaterialOutputPostProcess</code></td></tr>
+  <tr><td>PBR (Raytracer)</td><td><code>MaterialOutputRaytracer</code></td></tr>
+</table>
+<h2>Pages</h2>
+<div class="card-grid">
+  <a class="card" href="toolbar.html"><h3>Toolbar</h3><p>Compile, clean, export.</p><div class="meta">chrome</div></a>
+  <a class="card" href="menus.html"><h3>Menus</h3><p>New, load, save, back.</p><div class="meta">chrome</div></a>
+  <a class="card" href="graph.html"><h3>Material Graph</h3><p>Wire, pan, select, delete.</p><div class="meta">panel</div></a>
+  <a class="card" href="nodes.html"><h3>Nodes</h3><p>Palette categories.</p><div class="meta">palette</div></a>
+  <a class="card" href="preview.html"><h3>Preview</h3><p>Orbit, model, apply.</p><div class="meta">panel</div></a>
+  <a class="card" href="properties.html"><h3>Properties</h3><p>Selected node fields.</p><div class="meta">panel</div></a>
+  <a class="card" href="variables.html"><h3>Variables</h3><p>Graph uniforms.</p><div class="meta">panel</div></a>
+  <a class="card" href="content-browser.html"><h3>Content Browser</h3><p>Assets and PNG drop.</p><div class="meta">panel</div></a>
+  <a class="card" href="compile-export.html"><h3>Compile and Export</h3><p>Shaders and UserMaterial.</p><div class="meta">pipeline</div></a>
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

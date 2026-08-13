@@ -1,0 +1,133 @@
+using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
+
+using System.ComponentModel;
+
+namespace Virtual3D.UI
+{
+    public enum VAlignment { Top, Center, Bottom }
+
+    public class IVBox : UIControl
+    {
+        public IVBox()
+        {
+            CanBeEdited = true;
+            AcceptsChildren = true;
+        }
+
+        [ShowInEditor]
+        [Category("Layout")]
+        public float Spacing { get; set; } = 5.0f;
+
+        public override Vector2 DefaultSize => new Vector2(100, 100);
+
+        [ShowInEditor]
+        [Category("Layout")]
+        [Description("Left, Top, Right, Bottom padding.")]
+        public Vector4 Padding { get; set; } = Vector4.Zero;
+
+        [ShowInEditor]
+        [Category("Layout")]
+        public float Interval { get; set; } = 0.0f;
+
+        [ShowInEditor]
+        [Category("Layout")]
+        public bool AutoSizeChildren { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("Layout")]
+        public bool StretchWidth { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("Layout")]
+        public VAlignment VerticalAlignment { get; set; } = VAlignment.Top;
+
+        [ShowInEditor]
+        [Category("Layout")]
+        public UIAlignment HorizontalAlignment { get; set; } = UIAlignment.Left;
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            RecalculateLayout();
+        }
+
+        protected override void OnResize(Vector2 oldSize, Vector2 newSize)
+        {
+            base.OnResize(oldSize, newSize);
+            RecalculateLayout();
+        }
+
+        public override float GetContentHeight()
+        {
+            if (Children.Count == 0) return Padding.Y + Padding.W;
+            
+            float h = Padding.Y;
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                var child = children[i];
+                if (child.IsVisible) h += child.Size.Y + Interval;
+            }
+            return h - Interval + Padding.W;
+        }
+
+        public void RecalculateLayout()
+        {
+            if (Children.Count == 0) return;
+
+            if (AutoSizeChildren)
+            {
+                float availableHeight = Size.Y - Padding.Y - Padding.W - (Children.Count - 1) * Interval;
+                if (availableHeight < 0) availableHeight = 0;
+
+                float childHeight = availableHeight / Children.Count;
+                float currentY = Padding.Y;
+
+                foreach (var child in Children)
+                {
+                    child.Position = new Vector2(Padding.X, currentY);
+                    float childWidth = StretchWidth ? (Size.X - Padding.X - Padding.Z) : child.Size.X;
+                    child.Size = new Vector2(childWidth, childHeight);
+                    currentY += childHeight + Interval;
+                }
+            }
+            else
+            {
+                float currentY = Padding.Y;
+
+                // Handle Vertical Centering/Bottom
+                float totalChildrenHeight = 0;
+                foreach (var child in Children)
+                {
+                    totalChildrenHeight += child.Size.Y;
+                }
+                totalChildrenHeight += (Children.Count - 1) * Interval;
+
+                if (VerticalAlignment == VAlignment.Center)
+                {
+                    currentY = Padding.Y + (Size.Y - Padding.Y - Padding.W - totalChildrenHeight) / 2.0f;
+                }
+                else if (VerticalAlignment == VAlignment.Bottom)
+                {
+                    currentY = Size.Y - Padding.W - totalChildrenHeight;
+                }
+
+                foreach (var child in Children)
+                {
+                    float currentX = Padding.X;
+                    if (HorizontalAlignment == UIAlignment.Center)
+                        currentX = Padding.X + (Size.X - Padding.X - Padding.Z - child.Size.X) * 0.5f;
+                    else if (HorizontalAlignment == UIAlignment.Right)
+                        currentX = Size.X - Padding.Z - child.Size.X;
+
+                    child.Position = new Vector2(currentX, currentY);
+                    if (StretchWidth) 
+                        child.Size = new Vector2(Size.X - Padding.X - Padding.Z, child.Size.Y);
+                    
+                    currentY += child.Size.Y + Interval;
+                }
+            }
+        }
+    }
+}

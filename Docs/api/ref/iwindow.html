@@ -1,0 +1,686 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IWindow - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow" class="active">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>IWindow</span></div>
+      </div>
+      <h1>IWindow</h1>
+<p class="lead">Tool window chrome, docking, and content root for editor and game UI. Namespace: <code class="inline">Virtual3D.UI</code>.</p>
+<div class="inherits"><strong>Inherits:</strong> <code class="inline">UIControl</code></div>
+
+<p><strong>61</strong> members.</p>
+<div class="toc-api">  <a href="#sec-hierarchy-and-lookup">Hierarchy and lookup</a>
+  <a href="#sec-other">Other</a></div>
+<h2 id="sec-hierarchy-and-lookup">Hierarchy and lookup</h2>
+<ul class="toc">
+  <li><a href="#IWindow.AddChild"><code>AddChild</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.AddChild-2"><code>AddChild</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="IWindow.AddChild">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.AddChild">AddChild</a></h3>
+  <code class="member-sig">void AddChild(GameObject child, bool preserveWorldTransform = false)</code>
+  <p>Non-internal children go to content root.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>GameObject</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+  <tr><td><code>preserveWorldTransform</code></td><td><code>bool</code></td><td><code>false</code></td><td>When true, keep world transform after reparent.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.AddChild-2">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.AddChild-2">AddChild</a></h3>
+  <code class="member-sig">void AddChild(UIControl child)</code>
+  <p>Add UI child.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>UIControl</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+</table>
+</div>
+<h2 id="sec-other">Other</h2>
+<ul class="toc">
+  <li><a href="#IWindow.DefaultSize"><code>DefaultSize</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.Title"><code>Title</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsDraggable"><code>IsDraggable</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsResizable"><code>IsResizable</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ShowTitleBar"><code>ShowTitleBar</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.TitleBarHeight"><code>TitleBarHeight</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.Icon"><code>Icon</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.DragsOSWindow"><code>DragsOSWindow</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.CanBeOSWindow"><code>CanBeOSWindow</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.NoDockingAllowed"><code>NoDockingAllowed</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.NoResizing"><code>NoResizing</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.StayOnTop"><code>StayOnTop</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.SmartResize"><code>SmartResize</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsResizing"><code>IsResizing</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ShowCloseButton"><code>ShowCloseButton</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ShowMaximizeButton"><code>ShowMaximizeButton</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ShowMinimizeButton"><code>ShowMinimizeButton</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ShowShadow"><code>ShowShadow</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.GlassTitleBar"><code>GlassTitleBar</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.GlassContent"><code>GlassContent</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.FooterHeight"><code>FooterHeight</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.EnableScrollbar"><code>EnableScrollbar</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.DisableScrollbar"><code>DisableScrollbar</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.BackgroundColorTop"><code>BackgroundColorTop</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.BackgroundColorBottom"><code>BackgroundColorBottom</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.BackgroundColor"><code>BackgroundColor</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.TitleBarColorTop"><code>TitleBarColorTop</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.TitleBarColorBottom"><code>TitleBarColorBottom</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.TitleBarColor"><code>TitleBarColor</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.BorderColor"><code>BorderColor</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.OnClose"><code>OnClose</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.MainMenu"><code>MainMenu</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ToolBar"><code>ToolBar</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.PersistInLayout"><code>PersistInLayout</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.LayoutRestorePath"><code>LayoutRestorePath</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.DockedEntries"><code>DockedEntries</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.ActiveDockIndex"><code>ActiveDockIndex</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsDockedGuest"><code>IsDockedGuest</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsDocked"><code>IsDocked</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsExternalFloating"><code>IsExternalFloating</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.IsTabbed"><code>IsTabbed</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.SizeExcludesTitleBar"><code>SizeExcludesTitleBar</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.TabHeight"><code>TabHeight</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#IWindow.GetActiveResizeEdges"><code>GetActiveResizeEdges</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.ApplyExternalFloatingSize"><code>ApplyExternalFloatingSize</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.GetExternalFloatingSize"><code>GetExternalFloatingSize</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.GetSmartContentSize"><code>GetSmartContentSize</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.PrepareForDocsCapture"><code>PrepareForDocsCapture</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.GetResizeEdgesAt"><code>GetResizeEdgesAt</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.RebuildTitle"><code>RebuildTitle</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.GetContentOffset"><code>GetContentOffset</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.Dock"><code>Dock</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.AddDocked"><code>AddDocked</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.UndockFromDockSystem"><code>UndockFromDockSystem</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.UndockTab"><code>UndockTab</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.StartDraggingExternal"><code>StartDraggingExternal</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.TryDropOnTarget"><code>TryDropOnTarget</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#IWindow.CreateSplitLayout"><code>CreateSplitLayout</code></a> <span class="member-kind">protected</span></li>
+  <li><a href="#IWindow.AddLabeledSlider"><code>AddLabeledSlider</code></a> <span class="member-kind">protected</span></li>
+</ul>
+<div class="member" id="IWindow.DefaultSize">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.DefaultSize">DefaultSize</a></h3>
+  <code class="member-sig">Vector2 DefaultSize { get; }</code>
+  <p>Default (400, 300).</p>
+
+</div>
+<div class="member" id="IWindow.Title">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.Title">Title</a></h3>
+  <code class="member-sig">string Title { get; set; }</code>
+  <p>Window title.</p>
+
+</div>
+<div class="member" id="IWindow.IsDraggable">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsDraggable">IsDraggable</a></h3>
+  <code class="member-sig">bool IsDraggable { get; set; }</code>
+  <p>Title-bar drag.</p>
+
+</div>
+<div class="member" id="IWindow.IsResizable">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsResizable">IsResizable</a></h3>
+  <code class="member-sig">bool IsResizable { get; set; }</code>
+  <p>Edge resize enabled.</p>
+
+</div>
+<div class="member" id="IWindow.ShowTitleBar">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ShowTitleBar">ShowTitleBar</a></h3>
+  <code class="member-sig">bool ShowTitleBar { get; set; }</code>
+  <p>Title bar visibility.</p>
+
+</div>
+<div class="member" id="IWindow.TitleBarHeight">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.TitleBarHeight">TitleBarHeight</a></h3>
+  <code class="member-sig">float TitleBarHeight { get; set; }</code>
+  <p>Title bar height (30).</p>
+
+</div>
+<div class="member" id="IWindow.Icon">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.Icon">Icon</a></h3>
+  <code class="member-sig">Tex2D? Icon { get; set; }</code>
+  <p>Title-bar icon.</p>
+
+</div>
+<div class="member" id="IWindow.DragsOSWindow">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.DragsOSWindow">DragsOSWindow</a></h3>
+  <code class="member-sig">bool DragsOSWindow { get; set; }</code>
+  <p>Drag moves OS host.</p>
+
+</div>
+<div class="member" id="IWindow.CanBeOSWindow">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.CanBeOSWindow">CanBeOSWindow</a></h3>
+  <code class="member-sig">bool CanBeOSWindow { get; set; }</code>
+  <p>Allowed to float as OS window.</p>
+
+</div>
+<div class="member" id="IWindow.NoDockingAllowed">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.NoDockingAllowed">NoDockingAllowed</a></h3>
+  <code class="member-sig">bool NoDockingAllowed { get; set; }</code>
+  <p>Disable dock/tab merge.</p>
+
+</div>
+<div class="member" id="IWindow.NoResizing">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.NoResizing">NoResizing</a></h3>
+  <code class="member-sig">bool NoResizing { get; set; }</code>
+  <p>Disable edge grips.</p>
+
+</div>
+<div class="member" id="IWindow.StayOnTop">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.StayOnTop">StayOnTop</a></h3>
+  <code class="member-sig">bool StayOnTop { get; set; }</code>
+  <p>OS floating stay-on-top.</p>
+
+</div>
+<div class="member" id="IWindow.SmartResize">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.SmartResize">SmartResize</a></h3>
+  <code class="member-sig">bool SmartResize { get; set; }</code>
+  <p>One-shot smart size on undock.</p>
+
+</div>
+<div class="member" id="IWindow.IsResizing">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsResizing">IsResizing</a></h3>
+  <code class="member-sig">bool IsResizing { get; }</code>
+  <p>Currently resizing.</p>
+
+</div>
+<div class="member" id="IWindow.ShowCloseButton">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ShowCloseButton">ShowCloseButton</a></h3>
+  <code class="member-sig">bool ShowCloseButton { get; set; }</code>
+  <p>Close chrome button.</p>
+
+</div>
+<div class="member" id="IWindow.ShowMaximizeButton">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ShowMaximizeButton">ShowMaximizeButton</a></h3>
+  <code class="member-sig">bool ShowMaximizeButton { get; set; }</code>
+  <p>Maximize chrome button.</p>
+
+</div>
+<div class="member" id="IWindow.ShowMinimizeButton">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ShowMinimizeButton">ShowMinimizeButton</a></h3>
+  <code class="member-sig">bool ShowMinimizeButton { get; set; }</code>
+  <p>Minimize chrome button.</p>
+
+</div>
+<div class="member" id="IWindow.ShowShadow">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ShowShadow">ShowShadow</a></h3>
+  <code class="member-sig">bool ShowShadow { get; set; }</code>
+  <p>Draw drop shadow.</p>
+
+</div>
+<div class="member" id="IWindow.GlassTitleBar">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.GlassTitleBar">GlassTitleBar</a></h3>
+  <code class="member-sig">bool GlassTitleBar { get; set; }</code>
+  <p>Glass title style flag.</p>
+
+</div>
+<div class="member" id="IWindow.GlassContent">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.GlassContent">GlassContent</a></h3>
+  <code class="member-sig">bool GlassContent { get; set; }</code>
+  <p>Glass content style flag.</p>
+
+</div>
+<div class="member" id="IWindow.FooterHeight">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.FooterHeight">FooterHeight</a></h3>
+  <code class="member-sig">float FooterHeight { get; set; }</code>
+  <p>Reserved footer height.</p>
+
+</div>
+<div class="member" id="IWindow.EnableScrollbar">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.EnableScrollbar">EnableScrollbar</a></h3>
+  <code class="member-sig">bool EnableScrollbar { get; set; }</code>
+  <p>ScrollContainer.AllowScrolling.</p>
+
+</div>
+<div class="member" id="IWindow.DisableScrollbar">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.DisableScrollbar">DisableScrollbar</a></h3>
+  <code class="member-sig">bool DisableScrollbar { get; set; }</code>
+  <p>ForceDisableScrollbar.</p>
+
+</div>
+<div class="member" id="IWindow.BackgroundColorTop">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.BackgroundColorTop">BackgroundColorTop</a></h3>
+  <code class="member-sig">Vector4 BackgroundColorTop { get; set; }</code>
+  <p>BG gradient top.</p>
+
+</div>
+<div class="member" id="IWindow.BackgroundColorBottom">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.BackgroundColorBottom">BackgroundColorBottom</a></h3>
+  <code class="member-sig">Vector4 BackgroundColorBottom { get; set; }</code>
+  <p>BG gradient bottom.</p>
+
+</div>
+<div class="member" id="IWindow.BackgroundColor">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.BackgroundColor">BackgroundColor</a></h3>
+  <code class="member-sig">Vector4 BackgroundColor { get; set; }</code>
+  <p>Sets top/bottom from solid.</p>
+
+</div>
+<div class="member" id="IWindow.TitleBarColorTop">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.TitleBarColorTop">TitleBarColorTop</a></h3>
+  <code class="member-sig">Vector4 TitleBarColorTop { get; set; }</code>
+  <p>Title gradient top.</p>
+
+</div>
+<div class="member" id="IWindow.TitleBarColorBottom">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.TitleBarColorBottom">TitleBarColorBottom</a></h3>
+  <code class="member-sig">Vector4 TitleBarColorBottom { get; set; }</code>
+  <p>Title gradient bottom.</p>
+
+</div>
+<div class="member" id="IWindow.TitleBarColor">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.TitleBarColor">TitleBarColor</a></h3>
+  <code class="member-sig">Vector4 TitleBarColor { get; set; }</code>
+  <p>Sets title gradient from solid.</p>
+
+</div>
+<div class="member" id="IWindow.BorderColor">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.BorderColor">BorderColor</a></h3>
+  <code class="member-sig">Vector4 BorderColor { get; set; }</code>
+  <p>Window border color.</p>
+
+</div>
+<div class="member" id="IWindow.OnClose">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.OnClose">OnClose</a></h3>
+  <code class="member-sig">Action? OnClose { get; set; }</code>
+  <p>Close callback.</p>
+
+</div>
+<div class="member" id="IWindow.MainMenu">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.MainMenu">MainMenu</a></h3>
+  <code class="member-sig">IMainMenu? MainMenu { get; set; }</code>
+  <p>Optional main menu chrome.</p>
+
+</div>
+<div class="member" id="IWindow.ToolBar">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ToolBar">ToolBar</a></h3>
+  <code class="member-sig">IToolBar? ToolBar { get; set; }</code>
+  <p>Optional toolbar chrome.</p>
+
+</div>
+<div class="member" id="IWindow.PersistInLayout">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.PersistInLayout">PersistInLayout</a></h3>
+  <code class="member-sig">bool PersistInLayout { get; }</code>
+  <p>Include in dock layout save.</p>
+
+</div>
+<div class="member" id="IWindow.LayoutRestorePath">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.LayoutRestorePath">LayoutRestorePath</a></h3>
+  <code class="member-sig">string? LayoutRestorePath { get; }</code>
+  <p>Document restore path.</p>
+
+</div>
+<div class="member" id="IWindow.DockedEntries">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.DockedEntries">DockedEntries</a></h3>
+  <code class="member-sig">List&lt;IWindow&gt; DockedEntries { get; }</code>
+  <p>Tab-docked guest windows.</p>
+
+</div>
+<div class="member" id="IWindow.ActiveDockIndex">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.ActiveDockIndex">ActiveDockIndex</a></h3>
+  <code class="member-sig">int ActiveDockIndex { get; set; }</code>
+  <p>Active tab (-1 = host).</p>
+
+</div>
+<div class="member" id="IWindow.IsDockedGuest">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsDockedGuest">IsDockedGuest</a></h3>
+  <code class="member-sig">bool IsDockedGuest { get; }</code>
+  <p>Parent is IWindow.</p>
+
+</div>
+<div class="member" id="IWindow.IsDocked">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsDocked">IsDocked</a></h3>
+  <code class="member-sig">bool IsDocked { get; }</code>
+  <p>In dock/splitter/tab group.</p>
+
+</div>
+<div class="member" id="IWindow.IsExternalFloating">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsExternalFloating">IsExternalFloating</a></h3>
+  <code class="member-sig">bool IsExternalFloating { get; }</code>
+  <p>Hosted in OS floating window.</p>
+
+</div>
+<div class="member" id="IWindow.IsTabbed">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.IsTabbed">IsTabbed</a></h3>
+  <code class="member-sig">bool IsTabbed { get; set; }</code>
+  <p>Tabbed guest state.</p>
+
+</div>
+<div class="member" id="IWindow.SizeExcludesTitleBar">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.SizeExcludesTitleBar">SizeExcludesTitleBar</a></h3>
+  <code class="member-sig">bool SizeExcludesTitleBar { get; set; }</code>
+  <p>Content-only size while docked.</p>
+
+</div>
+<div class="member" id="IWindow.TabHeight">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#IWindow.TabHeight">TabHeight</a></h3>
+  <code class="member-sig">float TabHeight { get; }</code>
+  <p>Tab strip height (30).</p>
+
+</div>
+<div class="member" id="IWindow.GetActiveResizeEdges">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.GetActiveResizeEdges">GetActiveResizeEdges</a></h3>
+  <code class="member-sig">WindowResizeEdges GetActiveResizeEdges()</code>
+  <p>Active resize edges or None.</p>
+
+</div>
+<div class="member" id="IWindow.ApplyExternalFloatingSize">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.ApplyExternalFloatingSize">ApplyExternalFloatingSize</a></h3>
+  <code class="member-sig">void ApplyExternalFloatingSize()</code>
+  <p>Add title bar into Size.</p>
+
+</div>
+<div class="member" id="IWindow.GetExternalFloatingSize">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.GetExternalFloatingSize">GetExternalFloatingSize</a></h3>
+  <code class="member-sig">Vector2 GetExternalFloatingSize()</code>
+  <p>OS client size.</p>
+
+</div>
+<div class="member" id="IWindow.GetSmartContentSize">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.GetSmartContentSize">GetSmartContentSize</a></h3>
+  <code class="member-sig">Vector2? GetSmartContentSize()</code>
+  <p>Optional smart undock size.</p>
+
+</div>
+<div class="member" id="IWindow.PrepareForDocsCapture">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.PrepareForDocsCapture">PrepareForDocsCapture</a></h3>
+  <code class="member-sig">void PrepareForDocsCapture(float maxHeight = 1400)</code>
+  <p>Expand for screenshots.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>maxHeight</code></td><td><code>float</code></td><td><code>1400</code></td><td>Optional; defaults to 1400.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.GetResizeEdgesAt">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.GetResizeEdgesAt">GetResizeEdgesAt</a></h3>
+  <code class="member-sig">WindowResizeEdges GetResizeEdgesAt(Vector2 localMouse)</code>
+  <p>Hit-test grips.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>localMouse</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>The local mouse.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.RebuildTitle">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.RebuildTitle">RebuildTitle</a></h3>
+  <code class="member-sig">void RebuildTitle()</code>
+  <p>Title from host/active tab.</p>
+
+</div>
+<div class="member" id="IWindow.GetContentOffset">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.GetContentOffset">GetContentOffset</a></h3>
+  <code class="member-sig">float GetContentOffset()</code>
+  <p>Y offset below chrome.</p>
+
+</div>
+<div class="member" id="IWindow.Dock">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.Dock">Dock</a></h3>
+  <code class="member-sig">void Dock(IWindow win)</code>
+  <p>Tab-merge window.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>win</code></td><td><code>IWindow</code></td><td><code>--</code></td><td>The win.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.AddDocked">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.AddDocked">AddDocked</a></h3>
+  <code class="member-sig">void AddDocked(IWindow window)</code>
+  <p>Alias Dock.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>window</code></td><td><code>IWindow</code></td><td><code>--</code></td><td>The window.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.UndockFromDockSystem">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.UndockFromDockSystem">UndockFromDockSystem</a></h3>
+  <code class="member-sig">void UndockFromDockSystem()</code>
+  <p>Pull out of WindowDockManager.</p>
+
+</div>
+<div class="member" id="IWindow.UndockTab">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.UndockTab">UndockTab</a></h3>
+  <code class="member-sig">void UndockTab(int index)</code>
+  <p>Undock guest or host.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>index</code></td><td><code>int</code></td><td><code>--</code></td><td>The index.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.StartDraggingExternal">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.StartDraggingExternal">StartDraggingExternal</a></h3>
+  <code class="member-sig">void StartDraggingExternal(Vector2 dragOffset)</code>
+  <p>Begin external drag.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dragOffset</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>The drag offset.</td></tr>
+</table>
+</div>
+<div class="member" id="IWindow.TryDropOnTarget">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#IWindow.TryDropOnTarget">TryDropOnTarget</a></h3>
+  <code class="member-sig">void TryDropOnTarget()</code>
+  <p>Drop into dock or tab bar.</p>
+
+</div>
+<div class="member" id="IWindow.CreateSplitLayout">
+  <div class="member-kind">protected</div>
+  
+  <h3><a href="#IWindow.CreateSplitLayout">CreateSplitLayout</a></h3>
+  <code class="member-sig">protected SplitLayout CreateSplitLayout(...)</code>
+  <p>Protected helper: sidebar/main/status split layout.</p>
+
+</div>
+<div class="member" id="IWindow.AddLabeledSlider">
+  <div class="member-kind">protected</div>
+  
+  <h3><a href="#IWindow.AddLabeledSlider">AddLabeledSlider</a></h3>
+  <code class="member-sig">protected SliderRow AddLabeledSlider(...)</code>
+  <p>Protected helper: slider plus value label row.</p>
+
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

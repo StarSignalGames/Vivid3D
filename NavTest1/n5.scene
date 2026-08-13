@@ -1,0 +1,363 @@
+{
+  "Version": 2,
+  "ActiveGameCameraNodeName": "Camera 1",
+  "NavigationPath": "n5.navigation",
+  "EditorCameraPosition": {
+    "X": 27.404827,
+    "Y": 33.580456,
+    "Z": -61.458233
+  },
+  "EditorCameraYaw": 2.9299982,
+  "EditorCameraPitch": -0.64706767,
+  "EditorCameraSettings": {
+    "FieldOfView": 60,
+    "NearPlane": 0.1,
+    "FarPlane": 1000,
+    "AspectRatio": 2.147317,
+    "EnableDepthOfField": false,
+    "FocusDistance": 5,
+    "FocusRange": 2.5,
+    "MaxBlurSize": 12,
+    "DoFIntensity": 1,
+    "DoFSampleCount": 32
+  },
+  "Roots": [
+    {
+      "Name": "Nav1",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 14.2658,
+        "Y": 18.647469,
+        "Z": -27.645164
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [],
+      "Children": [
+        {
+          "Name": "Cube",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "EulerRotation": {
+            "X": -89.98021,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": -0.7071068,
+            "Y": 0,
+            "Z": 0,
+            "W": 0.7071067
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "StaticMeshComponent",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "ModelPath": "maps/Nav1.fbx",
+                "MeshIndex": 0,
+                "HasCustomMaterial": false
+              }
+            }
+          ],
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Name": "Point Light",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 27.436758,
+        "Y": 37.789352,
+        "Z": -49.504555
+      },
+      "EulerRotation": {
+        "X": -37.18875,
+        "Y": 155.6153,
+        "Z": -2.893608E-05
+      },
+      "RotationQuat": {
+        "X": -0.06734297,
+        "Y": 0.9264213,
+        "Z": 0.31167397,
+        "W": 0.20017
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "GameLight3D",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "Type": "Point",
+            "Color": {
+              "X": 1,
+              "Y": 1,
+              "Z": 1
+            },
+            "Intensity": 15.972826,
+            "Range": 187.28261,
+            "InnerAngle": 25,
+            "OuterAngle": 35,
+            "CastShadows": true,
+            "ShadowResolution": 2048,
+            "ShadowBias": 0.005,
+            "EnableVolumetric": false
+          }
+        }
+      ],
+      "Children": []
+    },
+    {
+      "Name": "Point Light",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 5.3106837,
+        "Y": 34.872322,
+        "Z": -15.234214
+      },
+      "EulerRotation": {
+        "X": -12.207827,
+        "Y": -87.27204,
+        "Z": -4.804396E-06
+      },
+      "RotationQuat": {
+        "X": -0.076956496,
+        "Y": -0.6861625,
+        "Z": -0.07337706,
+        "W": 0.71963507
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "GameLight3D",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "Type": "Point",
+            "Color": {
+              "X": 1,
+              "Y": 1.5,
+              "Z": 1.5
+            },
+            "Intensity": 15.456522,
+            "Range": 147.17392,
+            "InnerAngle": 25,
+            "OuterAngle": 35,
+            "CastShadows": true,
+            "ShadowResolution": 2048,
+            "ShadowBias": 0.005,
+            "EnableVolumetric": false
+          }
+        }
+      ],
+      "Children": []
+    },
+    {
+      "Name": "Camera 1",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 24.228527,
+        "Y": 32.463642,
+        "Z": -60.286663
+      },
+      "EulerRotation": {
+        "X": -38.56395,
+        "Y": 163.0638,
+        "Z": 2.7843542E-05
+      },
+      "RotationQuat": {
+        "X": -0.048627146,
+        "Y": 0.9336145,
+        "Z": 0.32661748,
+        "W": 0.13899797
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "CameraComponent",
+          "IsEnabled": true,
+          "CameraSettings": {
+            "FieldOfView": 60,
+            "NearPlane": 0.1,
+            "FarPlane": 1000,
+            "AspectRatio": 2.147317,
+            "EnableDepthOfField": false,
+            "FocusDistance": 5,
+            "FocusRange": 2.5,
+            "MaxBlurSize": 12,
+            "DoFIntensity": 1,
+            "DoFSampleCount": 32
+          },
+          "Properties": {}
+        }
+      ],
+      "Children": []
+    },
+    {
+      "Name": "TestAgent",
+      "Type": "TestAgent",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 35.085976,
+        "Y": 18.366379,
+        "Z": -48.69337
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "CollisionLayer": 1,
+      "Properties": {
+        "MoveSpeed": 5,
+        "AgentRadius": 0.75,
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "SkeletalMeshPath": "char/basec1.fbx",
+        "BlendSpacePath": "assets/BlendSpaces/bs1.blendspace.json"
+      },
+      "Components": [],
+      "Children": [
+        {
+          "Name": "Point Light",
+          "Type": "GraphNode",
+          "IsActive": true,
+          "LocalPosition": {
+            "X": -0.081962585,
+            "Y": 0.3052373,
+            "Z": 0.009403691
+          },
+          "EulerRotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "RotationQuat": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "LocalScale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "RenderKind": "Rasterizer",
+          "PhysicsType": "None",
+          "IsStatic": false,
+          "CollisionLayer": 1,
+          "Properties": {},
+          "Components": [
+            {
+              "Type": "GameLight3D",
+              "IsEnabled": true,
+              "CameraSettings": null,
+              "Properties": {
+                "Type": "Point",
+                "Color": {
+                  "X": 1,
+                  "Y": 0,
+                  "Z": 0
+                },
+                "Intensity": 39.569893,
+                "Range": 4.1397853,
+                "InnerAngle": 25,
+                "OuterAngle": 35,
+                "CastShadows": false,
+                "ShadowResolution": 2048,
+                "ShadowBias": 0.005,
+                "EnableVolumetric": false
+              }
+            }
+          ],
+          "Children": []
+        }
+      ]
+    }
+  ]
+}

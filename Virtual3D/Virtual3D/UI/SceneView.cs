@@ -1,0 +1,3325 @@
+using Virtual3D.UI;
+using Virtual3D.World;
+using Virtual3D.Draw;
+using Virtual3D.Draw.Particles;
+using Virtual3D.Core;
+using Virtual3D.Input;
+using VirtualEditor.Gizmos;
+using VirtualEditor.Navigation;
+using VirtualEditor.Rendering;
+using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using System;
+using VirtualEditor.States;
+using VirtualEditor.Docs;
+using Font = Virtual3D.Draw.Font;
+using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
+
+namespace VirtualEditor.UI
+{
+    public class SceneView : IWindow, IDisposable
+    {
+        private float _cameraPitch
+        {
+            get => EditorGlobals.EditorCameraPitch;
+            set => EditorGlobals.EditorCameraPitch = value;
+        }
+        private float _cameraYaw
+        {
+            get => EditorGlobals.EditorCameraYaw;
+            set => EditorGlobals.EditorCameraYaw = value;
+        }
+        private IBLTask? _iblTask;
+        private float _totalTime = 0.0f;
+        private bool _isDropTarget;
+        private EditorSelectionOutline? _selectionOutline;
+        private VulkanRTManager? _rt;
+        private Virtual3D.Graphics.DX12.RenderContextDX12? _dxCtx;
+        private TerrainBrushGizmo? _terrainBrushGizmo;
+        private bool _isBrushPainting;  // true while LMB held in terrain mode
+        private bool _gizmoDragPausedOutside;
+        private bool _defer3dAfterPresent;
+        private bool _useDx12Deferred;
+        private CameraComponent? _deferred3dCamera;
+
+        // Infinite mouse while gizmo-dragging / orbiting (screen-edge wrap + virtual cursor)
+        private bool _captureMouseActive;
+        private Vector2 _captureLastScreenPos;
+        private Vector2 _captureVirtualMouse;
+        private bool _captureVirtualMouseValid;
+        private const float CaptureRayNdcClamp = 3.0f;
+
+        // Smooth double-click / tree frame camera tween
+        private bool _frameAnimActive;
+        private float _frameAnimElapsed;
+        private const float FrameAnimDuration = 0.28f;
+        private Vector3 _frameStartPos;
+        private Vector3 _frameEndPos;
+        private float _frameStartPitch;
+        private float _frameEndPitch;
+        private float _frameStartYaw;
+        private float _frameEndYaw;
+
+        // Ctrl+RMB orbit around selection
+        private enum OrbitCamState { Idle, Approaching, Orbiting }
+        private OrbitCamState _orbitCamState = OrbitCamState.Idle;
+        private GraphNode? _orbitTarget;
+        private Vector3 _orbitPivot;
+        private float _orbitRadius;
+        private const float OrbitAlignDotMin = 0.9397f; // cos(20°)
+        private const float OrbitFarDistanceFactor = 1.3f;
+        private const float OrbitMouseSensitivity = 0.002f;
+
+        private const float IconDisplaySize = 80f;
+        private const float IconPickRadius = 128f * 0.7f; // 70% of prior 128 px radius (~90 px, ~180 px diameter)
+        private const float AxisProbeMaxDistance = 100f;
+        private const float AxisProbeLineThickness = 2.5f;
+        private const float AxisProbeOriginEpsSq = 1e-6f;
+        private static readonly Vector4 AxisProbeColorX = new(1.0f, 0.2f, 0.2f, 1.0f);
+        private static readonly Vector4 AxisProbeColorY = new(0.2f, 1.0f, 0.2f, 1.0f);
+        private static readonly Vector4 AxisProbeColorZ = new(0.2f, 0.45f, 1.0f, 1.0f);
+        private static readonly Vector3[] AxisProbeDirections =
+        {
+            Vector3.UnitX, -Vector3.UnitX,
+            Vector3.UnitY, -Vector3.UnitY,
+            Vector3.UnitZ, -Vector3.UnitZ,
+        };
+        private static readonly Vector4[] AxisProbeColors =
+        {
+            AxisProbeColorX, AxisProbeColorX,
+            AxisProbeColorY, AxisProbeColorY,
+            AxisProbeColorZ, AxisProbeColorZ,
+        };
+        private GraphNode? _axisProbeCacheNode;
+        private Vector3 _axisProbeCacheOrigin;
+        private readonly bool[] _axisProbeHasHit = new bool[6];
+        private readonly Vector3[] _axisProbeEnds = new Vector3[6];
+        private readonly Vector3[] _axisProbeStarts = new Vector3[6];
+        private readonly Vector3[] _axisProbeFarPoints = new Vector3[6];
+        private readonly List<GraphNode> _axisProbeIgnore = new();
+        private readonly List<TerrainData> _axisProbeTerrains = new();
+
+        public IGameRenderer? GameRenderer { get; private set; }
+        public GraphNode? EditorCameraNode { get; private set; }
+        public CameraComponent? EditorCamera { get; private set; }
+        private GameGraph? _deferredBakeGraph;
+
+        public SceneView()
+        {
+            Title = "3D Scene View";
+            BackgroundColor = new Vector4(0.05f, 0.05f, 0.05f, 1.0f);
+            EnableScrollbar = false;
+
+            // Replace inherited _scrollContainer with a custom one that doesn't intercept input unless a child is hit
+            base.RemoveChild(this._scrollContainer);
+            this._scrollContainer = new OverlayContainer { ClipsContent = false, IsInternal = true, CanBeEdited = false };
+            this._scrollContainer.SetContent(this._contentRoot);
+            base.AddChild(this._scrollContainer);
+
+            // Ensure scroll container is visible and enabled to act as an overlay layer
+            this._scrollContainer.IsEnabled = true;
+            this._scrollContainer.IsVisible = true;
+
+            LightWindow.AfterSwapchainPresent += PumpDeferred3dAfterPresent;
+        }
+
+        private class OverlayContainer : IScrollContainer
+        {
+            public override bool ProcessInput(bool inputConsumed = false)
+            {
+                // We want to process input for children (overlays), but we don't want to BE the consumption point
+                // if only the container itself is hit (which covers the entire viewport).
+                
+                bool anyChildConsumed = false;
+                
+                // Process children in reverse order (top-most first)
+                for (int i = base.Children.Count - 1; i >= 0; i--)
+                {
+                    if (base.Children[i] is UIControl uiChild)
+                    {
+                        // Special handling for ContentRoot: 
+                        // It should NOT automatically consume input unless one of ITS children did.
+                        if (uiChild == Content)
+                        {
+                            // Manually process ContentRoot's children to see if they consume it
+                            // Passing the existing 'inputConsumed || anyChildConsumed' down
+                            for (int j = uiChild.Children.Count - 1; j >= 0; j--)
+                            {
+                                if (uiChild.Children[j].ProcessInput(inputConsumed || anyChildConsumed))
+                                {
+                                    anyChildConsumed = true;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // Standard children (like scrollbars) handle their own consumption
+                            if (uiChild.ProcessInput(inputConsumed || anyChildConsumed))
+                            {
+                                anyChildConsumed = true;
+                            }
+                        }
+                    }
+                }
+
+                // We return true ONLY if a child (overlay or scrollbar) consumed it. 
+                // This allows SceneView's base logic (in IWindow/UIControl) to receive 
+                // the event if NO overlay was hit.
+                return anyChildConsumed;
+            }
+        }
+
+        /// <summary>Sync scene graph → ECS each frame. Called from S3DEditor update (play and stopped).</summary>
+        public void SyncSceneToRenderer()
+        {
+            if (GameRenderer == null || EditorGlobals.CurrentGraph == null)
+                return;
+
+            GameRenderer.SyncFromGraph(EditorGlobals.CurrentGraph);
+        }
+
+        /// <summary>Queue a GPU bake for the next scene-view render (after any in-flight frame has finished).</summary>
+        private void RequestDeferredBake(GameGraph graph)
+        {
+            _deferredBakeGraph = graph;
+        }
+
+        private Vector3 ResolveDropSpawnPosition()
+        {
+            Vector3 spawnPos = Vector3.Zero;
+            if (EditorCamera == null)
+                return spawnPos;
+
+            Vector2 viewportSize = Size;
+            float titleHeight = 0;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+            {
+                titleHeight = TitleBarHeight;
+                viewportSize.Y -= TitleBarHeight;
+            }
+            float localMouseX = LocalMouseHit.X;
+            float localMouseY = LocalMouseHit.Y - titleHeight;
+
+            EditorCamera.ApplyToRenderer();
+            var pickHit = EditorGlobals.CurrentGraph?.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
+            if (pickHit is { Hit: true })
+                return pickHit.Position;
+            if (EditorCameraNode != null)
+                return EditorCameraNode.WorldPosition + EditorCameraNode.Forward * 5f;
+            return spawnPos;
+        }
+
+        private ParticleSystemManager? TryGetParticleSystem()
+        {
+            try
+            {
+                var legacy = GameRendererRust.ResolveLegacy(GameRenderer);
+                return legacy?.RasterManager?.ParticleSystem;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneView] Particle system resolve failed: {ex.Message}");
+                return null;
+            }
+        }
+
+        private void TryDropParticleFx(string filePath)
+        {
+            if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(filePath))
+                return;
+
+            Console.WriteLine($"[SceneView] Spawning ParticleFXNode from: {filePath}");
+            var node = new ParticleFXNode
+            {
+                Name = ParticleFXNode.SuggestNodeName(filePath),
+                LocalPosition = ResolveDropSpawnPosition(),
+                FxAssetPath = ResourceManager.NormalizePath(filePath)
+            };
+            node.BindParticleSystem(TryGetParticleSystem());
+
+            EditorGlobals.CurrentGraph.AddRoot(node);
+            EditorGlobals.SelectedNode = node;
+            EditorGlobals.SelectedObject = node;
+            RequestDeferredBake(EditorGlobals.CurrentGraph);
+            Console.WriteLine($"[SceneView] ParticleFXNode '{node.Name}' at {node.LocalPosition} ({node.Effects.Count} FX layer(s))");
+        }
+
+        private void TryDropSound(string filePath)
+        {
+            if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(filePath))
+                return;
+
+            Console.WriteLine($"[SceneView] Spawning SoundNode from: {filePath}");
+            var node = new SoundNode
+            {
+                Name = SoundNode.SuggestNodeName(filePath),
+                LocalPosition = ResolveDropSpawnPosition(),
+                AudioPath = ResourceManager.NormalizePath(filePath)
+            };
+
+            EditorGlobals.CurrentGraph.AddRoot(node);
+            EditorGlobals.SelectedNode = node;
+            EditorGlobals.SelectedObject = node;
+            RequestDeferredBake(EditorGlobals.CurrentGraph);
+            Console.WriteLine($"[SceneView] SoundNode '{node.Name}' at {node.LocalPosition}");
+        }
+
+        private void TryDropSavedNode(string filePath)
+        {
+            if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(filePath))
+                return;
+
+            Console.WriteLine($"[SceneView] Loading .node: {filePath}");
+            var node = SceneSerializer.LoadNodeFromFile(filePath);
+            if (node == null)
+            {
+                Console.WriteLine($"[SceneView] Failed to load .node: {filePath}");
+                return;
+            }
+
+            node.LocalPosition = ResolveDropSpawnPosition();
+            EditorGlobals.CurrentGraph.AddRoot(node);
+            EditorGlobals.SelectedNode = node;
+            EditorGlobals.SelectedObject = node;
+            RequestDeferredBake(EditorGlobals.CurrentGraph);
+
+            // Bake creates the particle system; bind FX on next frame via deferred bake callback path.
+            // Also bind immediately if a system already exists.
+            ParticleFXNode.BindAllInGraph(EditorGlobals.CurrentGraph, TryGetParticleSystem());
+            Console.WriteLine($"[SceneView] Instantiated node '{node.Name}' from {filePath}");
+        }
+
+        private void FlushDeferredBake()
+        {
+            if (_deferredBakeGraph == null || GameRenderer == null)
+                return;
+
+            var graph = _deferredBakeGraph;
+            _deferredBakeGraph = null;
+            GameRenderer.InvalidateCache();
+            GameRenderer.Bake(graph);
+            ParticleFXNode.BindAllInGraph(graph, TryGetParticleSystem());
+        }
+
+        /// <summary>
+        /// Resolve HDR for IBL. Prefers <see cref="Virtual3D.Draw.GameRenderer.EnvironmentHdrPath"/> when set;
+        /// otherwise falls back to project <c>test/test5.hdr</c> / <c>test/test.hdr</c>.
+        /// </summary>
+        private static string? ResolveHdrPath()
+        {
+            string authored = Virtual3D.Draw.GameRenderer.EnvironmentHdrPath ?? "";
+            if (!string.IsNullOrWhiteSpace(authored))
+            {
+                string normalized = ResourceManager.NormalizePath(authored);
+                string? physical = ResourceManager.ResolvePhysicalAssetPath(normalized);
+                if (!string.IsNullOrEmpty(physical) && System.IO.File.Exists(physical))
+                    return physical;
+                if (System.IO.File.Exists(authored))
+                    return authored;
+                if (System.IO.File.Exists(normalized))
+                    return normalized;
+            }
+
+            string[] roots =
+            {
+                GameManager.ProjectPath ?? "",
+                ProjectInfo.CurrentProjectPath ?? "",
+                @"c:\gameprojects\yproject",
+            };
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                string candidate = System.IO.Path.Combine(root, "test", "test5.hdr");
+                if (System.IO.File.Exists(candidate))
+                    return candidate;
+                candidate = System.IO.Path.Combine(root, "test", "test.hdr");
+                if (System.IO.File.Exists(candidate))
+                    return candidate;
+            }
+            return null;
+        }
+
+        /// <summary>Discard the current IBL bake so the next update picks up <see cref="Virtual3D.Draw.GameRenderer.EnvironmentHdrPath"/>.</summary>
+        public void RequestEnvironmentHdrReload()
+        {
+            try { _iblTask?.Dispose(); }
+            catch { /* best effort */ }
+            _iblTask = null;
+            _iblResolvedPath = null;
+            _loggedMissingHdr = false;
+            _hdrLoadFailed = false;
+        }
+
+        /// <summary>
+        /// After a scene load: restart IBL when the authored HDR path differs from the
+        /// current bake (so we do not show the previous scene's environment).
+        /// </summary>
+        public void NotifySceneEnvironmentChanged()
+        {
+            string? desired = ResolveHdrPath();
+            if (_iblTask != null
+                && _iblTask.State == IBLState.Finished
+                && desired != null
+                && string.Equals(_iblResolvedPath, desired, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            RequestEnvironmentHdrReload();
+        }
+
+        /// <summary>
+        /// True when CubeMap + an authored scene HDR path is set and the IBL bake
+        /// (env + irradiance) is not finished yet — SceneView should not draw the 3D scene.
+        /// </summary>
+        public bool IsWaitingForAuthoredHdrIbl
+        {
+            get
+            {
+                if (Virtual3D.Draw.GameRenderer.UsesPbrSky)
+                    return false;
+                if (string.IsNullOrWhiteSpace(Virtual3D.Draw.GameRenderer.EnvironmentHdrPath))
+                    return false;
+                if (_hdrLoadFailed)
+                    return false;
+                if (_iblTask == null)
+                    return true;
+                if (_iblTask.HasFailed)
+                    return false;
+                if (_iblTask.State != IBLState.Finished)
+                    return true;
+                bool hasEnv = _iblTask.EnvMap != null || _iblTask.EnvMapHal != null;
+                bool hasIrr = _iblTask.IrradianceMap != null || _iblTask.IrradianceMapHal != null;
+                return !(hasEnv && hasIrr);
+            }
+        }
+
+        private void EnsureIblTask(bool useDx12)
+        {
+            string? hdrPath = ResolveHdrPath();
+            if (hdrPath == null)
+            {
+                if (_iblTask != null)
+                    RequestEnvironmentHdrReload();
+
+                if (!_loggedMissingHdr)
+                {
+                    _loggedMissingHdr = true;
+                    Console.WriteLine(
+                        $"[SceneView] No HDR found for IBL (EnvironmentHdrPath='{Virtual3D.Draw.GameRenderer.EnvironmentHdrPath}', " +
+                        $"GameManager.ProjectPath='{GameManager.ProjectPath}', " +
+                        $"ProjectInfo='{ProjectInfo.CurrentProjectPath}'). Skybox/IBL will stay empty until one is available.");
+                }
+                return;
+            }
+
+            if (_iblTask != null
+                && string.Equals(_iblResolvedPath, hdrPath, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try { _iblTask?.Dispose(); }
+            catch { /* best effort */ }
+            _iblTask = null;
+
+            _loggedMissingHdr = false;
+            _hdrLoadFailed = false;
+            _iblResolvedPath = hdrPath;
+            _iblTask = useDx12
+                ? IBLProcessorDX12.CreateTask(hdrPath)
+                : IBLProcessor.CreateTask(hdrPath);
+            Console.WriteLine($"[SceneView] IBL task started ({(useDx12 ? "DX12" : "VK")}): {hdrPath}");
+            Virtual3D.Draw.GameRenderer.InvalidateAllCaches();
+        }
+
+        private bool _loggedMissingHdr;
+        private bool _hdrLoadFailed;
+        private bool _wasPbrSkyOwnsIbl;
+        private string? _iblResolvedPath;
+        private GameUI? _playHudUi;
+        private HudBase? _activeHud;
+        private Vector2 _playHudViewportSize;
+
+        public void OnEditorPlayStarted()
+        {
+            // Let Start Event cinematics activate/restore EditorGlobals.ActiveGameCamera.
+            CinePlaybackContext.HostGetActiveCamera3D = () => EditorGlobals.ActiveGameCamera;
+            CinePlaybackContext.HostSetActiveCamera3D = cam => EditorGlobals.ActiveGameCamera = cam;
+
+            // Hard-forbid this orbit camera as the 3D audio listener while Playing.
+            Virtual3D.Audio.GameAudio.ForbiddenEditorListenerCamera = EditorCamera;
+
+            GameInput.SetMouseMode(MouseMode.Game, OwnerUI?.Host ?? GameManager.StateHost);
+            EditorGlobals.CurrentGizmo?.CancelDrag();
+            EditorGlobals.CurrentGraph?.GizmoRoots.Clear();
+            GameRenderer?.InvalidateCache();
+            SyncSceneToRenderer();
+            UpdatePlayInputContext();
+            StartPlayHud();
+        }
+
+        /// <summary>Rebind all scene <see cref="ParticleFXNode"/>s before graph Play/OnInit.</summary>
+        public void BindParticleFxForPlay() => BindAllParticleFxNodes();
+
+        private void BindAllParticleFxNodes()
+        {
+            if (EditorGlobals.CurrentGraph == null)
+                return;
+            var particles = TryGetParticleSystem();
+            if (particles == null)
+                return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is ParticleFXNode pfx)
+                {
+                    pfx.PrepareForScenePlay();
+                    pfx.BindParticleSystem(particles);
+                }
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+                Walk(root);
+        }
+
+        public void OnEditorPlayStopped()
+        {
+            CinePlaybackContext.HostGetActiveCamera3D = null;
+            CinePlaybackContext.HostSetActiveCamera3D = null;
+            Virtual3D.Audio.GameAudio.ForbiddenEditorListenerCamera = null;
+
+            CineAudioTrack.StopAllActive();
+            StopPlayHud();
+            GameInput.MouseMode = MouseMode.GUI;
+            GameInput.SyncHostCursor(OwnerUI?.Host);
+            EditorGlobals.CurrentGizmo?.CancelDrag();
+            EditorGlobals.CurrentGraph?.GizmoRoots.Clear();
+            GameRenderer?.InvalidateCache();
+            if (EditorGlobals.CurrentGraph != null && GameRenderer != null)
+            {
+                GameRenderer.Bake(EditorGlobals.CurrentGraph);
+                // Bake can recreate the particle system — rebind so scene FX render again.
+                BindAllParticleFxNodes();
+            }
+        }
+
+        private Vector2 GetPlayViewportSize()
+        {
+            Vector2 viewportSize = Size;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                viewportSize.Y -= TitleBarHeight;
+            return viewportSize;
+        }
+
+        private float GetPlayTitleHeight() =>
+            (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+
+        private void StartPlayHud()
+        {
+            StopPlayHud();
+
+            Vector2 viewportSize = GetPlayViewportSize();
+            if (viewportSize.X < 1f || viewportSize.Y < 1f)
+                return;
+
+            _playHudViewportSize = viewportSize;
+            Console.WriteLine($"[SceneView] Starting play HUD for viewport {viewportSize}");
+
+            _playHudUi = new GameUI
+            {
+                Host = OwnerUI?.Host,
+                HandleGlobalDragEnd = false,
+                HandleInputInUpdate = true,
+                AllowInputDuringPlay = true,
+                UseGameChrome = true,
+                ScreenOffset = GetAbsolutePosition() + new Vector2(0f, GetPlayTitleHeight()),
+                FadeOverlaySize = viewportSize
+            };
+
+            // Always keep a play surface so Fade In/Out cover the scene viewport, not the editor.
+            GameManager.PlayUI = _playHudUi;
+
+            // Apply GUI font/theme even when no HudBase script is assigned (needed for DisplayText).
+            SceneGuiSettings.Apply(EditorGlobals.CurrentGraph);
+            _activeHud = SceneHudRuntime.TryStart(EditorGlobals.CurrentGraph, _playHudUi, viewportSize);
+        }
+
+        private void StopPlayHud()
+        {
+            if (ReferenceEquals(GameManager.PlayUI, _playHudUi))
+                GameManager.PlayUI = null;
+
+            _playHudUi?.ResetFade();
+            GameDisplayText.Clear();
+            SceneGuiSettings.Clear();
+            SceneHudRuntime.Stop(ref _activeHud);
+            _playHudUi = null;
+            _playHudViewportSize = Vector2.Zero;
+        }
+
+        private void UpdatePlayHud(float dt)
+        {
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing || _playHudUi == null)
+                return;
+
+            // Open Scene restarts HUD via SceneHudRuntime — keep SceneView's handle in sync.
+            if (!ReferenceEquals(_activeHud, SceneHudRuntime.Current))
+                _activeHud = SceneHudRuntime.Current;
+
+            // If the play surface resized (e.g. Full play chrome, window resize), reload HUD scaled to the new size.
+            Vector2 viewportSize = GetPlayViewportSize();
+            if (_activeHud != null
+                && viewportSize.X >= 1f && viewportSize.Y >= 1f
+                && (MathF.Abs(viewportSize.X - _playHudViewportSize.X) > 1f
+                    || MathF.Abs(viewportSize.Y - _playHudViewportSize.Y) > 1f))
+            {
+                Console.WriteLine($"[SceneView] Play viewport changed {_playHudViewportSize} → {viewportSize}; reloading HUD");
+                StartPlayHud();
+                if (_playHudUi == null)
+                    return;
+            }
+            else if (viewportSize.X >= 1f && viewportSize.Y >= 1f)
+            {
+                _playHudViewportSize = viewportSize;
+                _playHudUi.FadeOverlaySize = viewportSize;
+            }
+
+            _playHudUi.Host = OwnerUI?.Host;
+            _playHudUi.ScreenOffset = GetAbsolutePosition() + new Vector2(0f, GetPlayTitleHeight());
+            GameManager.PlayUI = _playHudUi;
+            if (_activeHud != null)
+                _activeHud.TargetResolution = viewportSize;
+            _activeHud?.UpdateFrame(dt);
+            ConversationRuntime.Update(dt);
+            _playHudUi.Update(new FrameEventArgs(dt));
+        }
+
+        private void RenderPlayHud(Draw2D renderer)
+        {
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing || _playHudUi == null)
+                return;
+
+            float titleHeight = GetPlayTitleHeight();
+            renderer.PushTransform(Matrix4.CreateTranslation(0f, titleHeight, 0f));
+            _playHudUi.Render(renderer, includePlayOverlays: false);
+            _activeHud?.DrawFrame(renderer);
+            // Fade after HUD so Fade Out covers crosshair / HUD chrome too.
+            _playHudUi.RenderPlayOverlays(renderer);
+            renderer.PopTransform();
+        }
+
+        private Mesh CreateFallbackCube()
+        {
+            float s = 0.5f;
+            Vertex[] vertices = new Vertex[]
+            {
+                // Front
+                new Vertex(new Vector3(-s, -s,  s), new Vector3(0, 0, 1), new Vector2(0,0), Vector3.UnitX, new Vector4(1,0,0,1)),
+                new Vertex(new Vector3( s, -s,  s), new Vector3(0, 0, 1), new Vector2(1,0), Vector3.UnitX, new Vector4(0,1,0,1)),
+                new Vertex(new Vector3( s,  s,  s), new Vector3(0, 0, 1), new Vector2(1,1), Vector3.UnitX, new Vector4(0,0,1,1)),
+                new Vertex(new Vector3(-s,  s,  s), new Vector3(0, 0, 1), new Vector2(0,1), Vector3.UnitX, new Vector4(1,1,0,1)),
+                // Back
+                new Vertex(new Vector3(-s, -s, -s), new Vector3(0, 0, -1), new Vector2(1,0), -Vector3.UnitX, new Vector4(1,0,1,1)),
+                new Vertex(new Vector3( s, -s, -s), new Vector3(0, 0, -1), new Vector2(0,0), -Vector3.UnitX, new Vector4(0,1,1,1)),
+                new Vertex(new Vector3( s,  s, -s), new Vector3(0, 0, -1), new Vector2(0,1), -Vector3.UnitX, new Vector4(1,1,1,1)),
+                new Vertex(new Vector3(-s,  s, -s), new Vector3(0, 0, -1), new Vector2(1,1), -Vector3.UnitX, new Vector4(0,0,0,1)),
+                // Top
+                new Vertex(new Vector3(-s,  s,  s), new Vector3(0, 1, 0), new Vector2(0,0), Vector3.UnitX, new Vector4(0.8f,0.8f,0.8f,1)),
+                new Vertex(new Vector3( s,  s,  s), new Vector3(0, 1, 0), new Vector2(1,0), Vector3.UnitX, new Vector4(0.8f,0.8f,0.8f,1)),
+                new Vertex(new Vector3( s,  s, -s), new Vector3(0, 1, 0), new Vector2(1,1), Vector3.UnitX, new Vector4(0.8f,0.8f,0.8f,1)),
+                new Vertex(new Vector3(-s,  s, -s), new Vector3(0, 1, 0), new Vector2(0,1), Vector3.UnitX, new Vector4(0.8f,0.8f,0.8f,1)),
+                // Bottom
+                new Vertex(new Vector3(-s, -s,  s), new Vector3(0, -1, 0), new Vector2(0,1), Vector3.UnitX, new Vector4(0.5f,0.5f,0.5f,1)),
+                new Vertex(new Vector3( s, -s,  s), new Vector3(0, -1, 0), new Vector2(1,1), Vector3.UnitX, new Vector4(0.5f,0.5f,0.5f,1)),
+                new Vertex(new Vector3( s, -s, -s), new Vector3(0, -1, 0), new Vector2(1,0), Vector3.UnitX, new Vector4(0.5f,0.5f,0.5f,1)),
+                new Vertex(new Vector3(-s, -s, -s), new Vector3(0, -1, 0), new Vector2(0,0), Vector3.UnitX, new Vector4(0.5f,0.5f,0.5f,1)),
+                // Left
+                new Vertex(new Vector3(-s, -s, -s), new Vector3(-1, 0, 0), new Vector2(0,0), Vector3.UnitZ, new Vector4(0.6f,0.6f,0.9f,1)),
+                new Vertex(new Vector3(-s, -s,  s), new Vector3(-1, 0, 0), new Vector2(1,0), Vector3.UnitZ, new Vector4(0.6f,0.6f,0.9f,1)),
+                new Vertex(new Vector3(-s,  s,  s), new Vector3(-1, 0, 0), new Vector2(1,1), Vector3.UnitZ, new Vector4(0.6f,0.6f,0.9f,1)),
+                new Vertex(new Vector3(-s,  s, -s), new Vector3(-1, 0, 0), new Vector2(0,1), Vector3.UnitZ, new Vector4(0.6f,0.6f,0.9f,1)),
+                // Right
+                new Vertex(new Vector3( s, -s, -s), new Vector3(1, 0, 0), new Vector2(0,0), -Vector3.UnitZ, new Vector4(0.9f,0.6f,0.6f,1)),
+                new Vertex(new Vector3( s, -s,  s), new Vector3(1, 0, 0), new Vector2(1,0), -Vector3.UnitZ, new Vector4(0.9f,0.6f,0.6f,1)),
+                new Vertex(new Vector3( s,  s,  s), new Vector3(1, 0, 0), new Vector2(1,1), -Vector3.UnitZ, new Vector4(0.9f,0.6f,0.6f,1)),
+                new Vertex(new Vector3( s,  s, -s), new Vector3(1, 0, 0), new Vector2(0,1), -Vector3.UnitZ, new Vector4(0.9f,0.6f,0.6f,1)),
+            };
+
+            uint[] indices = new uint[]
+            {
+                0, 1, 2,  0, 2, 3,
+                4, 6, 5,  4, 7, 6,
+                8, 9, 10,  8, 10, 11,
+                12, 14, 13, 12, 15, 14,
+                16, 17, 18, 16, 18, 19,
+                20, 22, 21, 20, 23, 22
+            };
+
+            return new Mesh(vertices, indices);
+        }
+
+        private void InitRendering(int width, int height)
+        {
+            bool useDx12 = Virtual3D.Graphics.Graphics.IsInitialized
+                && Virtual3D.Graphics.Graphics.Backend == Virtual3D.Graphics.GraphicsBackend.DX12;
+            bool firstInit = EditorCameraNode == null;
+
+            if (useDx12)
+            {
+                Console.WriteLine("[SceneView] Initializing DX12 scene rendering.");
+                GameRenderer = CreateSceneRenderer();
+                // Create the DX12 render context BEFORE IBL bake. If IBL init/bake throws,
+                // we still have a live viewport instead of a permanent black "uninitialized" screen.
+                if (GameRenderer is GameRenderer csharpRendererEarly)
+                    _dxCtx = csharpRendererEarly.EnsureDx12Context((uint)width, (uint)height);
+                try
+                {
+                    IBLProcessorDX12.Init(Virtual3D.Graphics.Graphics.API);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneView] IBLProcessorDX12.Init failed (viewport still live): {ex.Message}");
+                }
+            }
+            else if (_rt == null)
+            {
+                var ctx = Virtual3D.Vulkan.VulkanEngine.Context;
+                _rt = new VulkanRTManager(ctx, width, height);
+                if (firstInit)
+                    IBLProcessor.Init(ctx);
+                GameRenderer = CreateSceneRenderer();
+            }
+            else
+            {
+                GameRenderer = CreateSceneRenderer();
+            }
+
+            Console.WriteLine($"[SceneView] Active renderer backend: {GameRenderer.BackendName} (IsRustBackend={GameRenderer.IsRustBackend}, Graphics={Virtual3D.Graphics.Graphics.Backend})");
+            GameRenderer.InstancePostProcesses.Add(new CinematicSSR
+            {
+                Enabled = !useDx12 && Virtual3D.Draw.GameRenderer.EnableCinematicSSR,
+                DebugMode = 0
+            });
+            if (useDx12)
+            {
+                // GTAO/SSR are not parity-ready on DX12 — they only add noise/corruption over IBL.
+                Virtual3D.Draw.GameRenderer.EnableGtao = false;
+                Virtual3D.Draw.GameRenderer.EnableCinematicSSR = false;
+                if (GameRenderer is GameRenderer csharpRenderer)
+                    _dxCtx = csharpRenderer.EnsureDx12Context((uint)width, (uint)height);
+            }
+            // Vulkan: leave EnableGtao at the user's render-settings value. Forcing it on
+            // made every empty SceneView frame pay a full-screen AO dispatch + deferred
+            // lighting, which GPU-synced the editor UI to ~60 FPS.
+
+            // 3D Rendering Initialization
+            Renderer.Initialize(width, height);
+
+            // Mid-play OpenScene applies HdrPath via SceneSerializer — restart IBL when it changes.
+            Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
+            Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied += NotifySceneEnvironmentChanged;
+
+            // Add standard Post Processes
+            var mblur = new CinematicMotionBlur
+            {
+                Enabled = true,
+                ShutterAngle = 0.5f,
+                SampleCount = 72,
+                Strength = 50,
+                DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
+            };
+   //         GameRenderer.InstancePostProcesses.Add(mblur);
+
+            if (EditorGlobals.CurrentGraph == null)
+            {
+                EditorGlobals.CurrentGraph = new GameGraph();
+            }
+            // OpenCL static mesh picking (cached mesh buffers). Skeletal selection uses CPU posed triangles.
+            EditorGlobals.CurrentGraph.PickingMode = PickingType.GPU;
+            EditorGlobals.CurrentGraph.PreloadGpuPickMeshes();
+
+            if (firstInit)
+            {
+                // Camera setup
+                EditorCameraNode = new GraphNode { Name = "Editor Camera" };
+                EditorCameraNode.LocalPosition = new Vector3(0, 3, 8);
+                float pitch = MathHelper.DegreesToRadians(-20);
+                EditorCameraNode.LocalRotation = Matrix4.CreateRotationX(pitch);
+                EditorCamera = EditorCameraNode.AddComponent<CameraComponent>();
+                EditorCamera.AspectRatio = (float)width / height;
+                EditorGlobals.CurrentGraph.AddRoot(EditorCameraNode);
+
+                // Track the editor camera in EditorGlobals
+                EditorGlobals.EditorCamera = EditorCamera;
+
+                // Upload scene-graph icons now while GPU memory is still free
+                ProceduralIcons.PrewarmSceneGraphIcons();
+
+                // Default Fallback Cube Setup
+                var fallbackMaterial = new MaterialPBR { AlbedoColor = Vector4.One, Roughness = 0.5f, Metallic = 0.0f };
+                var cubeMesh = CreateFallbackCube();
+                var cubeNode = new GraphNode { Name = "Fallback Cube" };
+                var meshComp = cubeNode.AddComponent<StaticMeshComponent>();
+                meshComp.Mesh = cubeMesh;
+                meshComp.Material = fallbackMaterial;
+             //   EditorGlobals.CurrentGraph.AddRoot(cubeNode);
+
+                // Environment IBL Setup — keep intensity on so metals get fill while probes bake
+                Renderer.AmbientColor = new Vector3(0.12f, 0.13f, 0.16f);
+                // Sun HDRIs can carry thousands of nits in a single texel. A restrained
+                // indirect-light default keeps metals readable without turning every panel
+                // into a clipped white reflection; the skybox remains independently visible.
+                Renderer.EnvironmentIntensity = 0.35f;
+                EnsureIblTask(useDx12);
+
+                // Initialize translate gizmo
+                EditorGlobals.CurrentGizmo = new TranslateGizmo();
+                Virtual3D.Draw.VulkanRasterManager.GetGizmoRoots = () =>
+                {
+                    if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                        return null;
+                    return EditorGlobals.CurrentGraph?.GizmoRoots;
+                };
+                Virtual3D.Draw.VulkanRasterManager.GetParticleCollisionGraph = () =>
+                    EditorGlobals.CurrentGraph ?? CurrentScene.Graph;
+                Virtual3D.Draw.GameRenderer.GetEditorStateKeys = () => (
+                    EditorGlobals.SelectedNode,
+                    EditorGlobals.SelectedNode?.WorldPosition ?? Vector3.Zero,
+                    (int)EditorGlobals.EditMode,
+                    (int)EditorGlobals.SpaceMode
+                );
+            }
+            else if (EditorCamera != null)
+            {
+                EditorCamera.AspectRatio = (float)width / height;
+            }
+
+            GameRenderer.Bake(EditorGlobals.CurrentGraph);
+
+            // Wait for textures to finish background loading
+            VulkanRTManager.Current?.WaitForTexturesECS(GameRenderer.World);
+        }
+
+        private static IGameRenderer CreateSceneRenderer()
+        {
+            // HAL backends (Vulkan C# / DX12) — GameRenderer owns the frame. Rust is not used.
+            var backend = Virtual3D.Graphics.Graphics.IsInitialized
+                ? Virtual3D.Graphics.Graphics.Backend.ToString()
+                : "uninitialized";
+            Console.WriteLine($"[SceneView] Using C# GameRenderer ({backend}).");
+            return new GameRenderer();
+        }
+
+        private GameRenderer? LegacyGameRenderer => GameRendererRust.ResolveLegacy(GameRenderer);
+        private bool _wasHiddenFromRender;
+
+        /// <summary>
+        /// Drop SceneView's GameRenderer / VulkanRTManager while keeping camera/editor state.
+        /// Tool previews and SceneView cannot both own a deferred stack on the shared device —
+        /// leaving SceneView GPU alive after a tab switch permanently tanks FPS (~4).
+        /// </summary>
+        public void ReleaseGpuResources()
+        {
+            try
+            {
+                GameRenderer?.Wait();
+                if (LegacyGameRenderer != null)
+                {
+                    try { LegacyGameRenderer.WaitForGpuFrameComplete(); } catch { }
+                }
+            }
+            catch { }
+
+            try { GameRenderer?.Dispose(); }
+            catch (Exception ex) { Console.WriteLine($"[SceneView] GameRenderer dispose: {ex.Message}"); }
+            GameRenderer = null;
+
+            if (_rt != null)
+            {
+                if (VulkanRTManager.Current == _rt)
+                    VulkanRTManager.Current = null;
+                try { _rt.Dispose(); }
+                catch (Exception ex) { Console.WriteLine($"[SceneView] RT dispose: {ex.Message}"); }
+                _rt = null;
+            }
+
+            try { _dxCtx?.Dispose(); } catch { }
+            _dxCtx = null;
+
+            try
+            {
+                Virtual3D.Vulkan.VulkanEngine.Context?.FrameSync.ResetSlotBookkeeping();
+            }
+            catch { }
+
+            Console.WriteLine("[SceneView] Released GPU resources (tab hidden / mutual exclusion).");
+        }
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            if (!IsVisibleInHierarchy)
+            {
+                if (!_wasHiddenFromRender)
+                {
+                    _wasHiddenFromRender = true;
+                    // Keep GPU during play — only tear down when switching editor tabs.
+                    if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                        && (GameRenderer != null || _rt != null || _dxCtx != null))
+                        ReleaseGpuResources();
+                }
+                return;
+            }
+
+            base.OnUpdate(args);
+            float dt = (float)args.Time;
+            _totalTime += dt;
+
+            // GameRenderer is created lazily on first OnRender — skip until then.
+            if (GameRenderer == null)
+                return;
+
+            foreach (var postProcess in GameRenderer.InstancePostProcesses)
+            {
+                if (postProcess is CinematicSSR ssr)
+                    ssr.Enabled = Virtual3D.Draw.GameRenderer.EnableCinematicSSR;
+            }
+
+            if (GameInput.IsKeyPressed(Keys.F10))
+            {
+                Virtual3D.Draw.GameRenderer.OdoDebugWireframe = !Virtual3D.Draw.GameRenderer.OdoDebugWireframe;
+                Console.WriteLine($"[SceneView] ODO wireframe debug {(Virtual3D.Draw.GameRenderer.OdoDebugWireframe ? "enabled" : "disabled")} (F10).");
+            }
+
+            UpdatePlayInputContext();
+
+            // Always keep CurrentScene viewport in sync so center-pick works in edit + play.
+            {
+                Vector2 vp = Size;
+                float th = 0f;
+                if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                    th = TitleBarHeight;
+                vp.Y -= th;
+                if (vp.X >= 1f && vp.Y >= 1f)
+                    CurrentScene.ViewportSize = vp;
+            }
+
+            var sceneCam = GetActiveCamera();
+            if (sceneCam != null)
+                CurrentScene.SetActiveCamera(sceneCam);
+            NodeInteractionSystem.UpdateCenterPick();
+
+            // IBL task is created at init, but ProjectPath may still be empty on the first
+            // SceneView frame — retry until the HDR is found so we don't stay on white stubs.
+            // Always re-check: mid-play OpenScene updates EnvironmentHdrPath without disposing
+            // a Finished bake from the previous scene (EnsureIblTask recreates on path change).
+            bool useDx12IblEarly = Virtual3D.Graphics.Graphics.IsInitialized
+                && Virtual3D.Graphics.Graphics.Backend == Virtual3D.Graphics.GraphicsBackend.DX12;
+            EnsureIblTask(useDx12IblEarly);
+
+            if (_iblTask != null)
+            {
+                bool useDx12Ibl = useDx12IblEarly;
+                // PBR Sky owns env/irr/pref probes — never stomp with the HDR studio IBL.
+                // BRDF LUT is env-independent and may still come from the HDR bake.
+                bool pbrSkyOwnsIbl = Renderer.UsesPbrSky;
+                bool leavingPbrSky = _wasPbrSkyOwnsIbl && !pbrSkyOwnsIbl;
+                bool wasFinished = _iblTask.State == IBLState.Finished;
+                // DX12: always tick Update — Finished tasks may still need a soft-mip rebake
+                // (SceneView used to skip Update once Finished, so epoch rebakes never ran).
+                // Skip entirely under PBR sky so HDR bake cannot fight the procedural probes.
+                if (!pbrSkyOwnsIbl && (useDx12Ibl || !wasFinished))
+                {
+                    try
+                    {
+                        if (useDx12Ibl)
+                            IBLProcessorDX12.Update(_iblTask);
+                        else
+                            IBLProcessor.Update(_iblTask);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneView] IBL Update failed (state={_iblTask.State}): {ex.Message}");
+                        _hdrLoadFailed = true;
+                    }
+
+                    if (_iblTask.HasFailed)
+                        _hdrLoadFailed = true;
+                }
+                bool justFinished = !wasFinished && _iblTask.State == IBLState.Finished;
+
+                if (!pbrSkyOwnsIbl)
+                {
+                    // Progressive bind: use env cube as soon as it exists so metals aren't black mid-bake
+                    if (_iblTask.EnvMapHal != null && Renderer.EnvironmentMap?.HalTexture != _iblTask.EnvMapHal)
+                        Renderer.EnvironmentMap = TexCube.FromHal(_iblTask.EnvMapHal);
+                    else if (_iblTask.EnvMap != null && Renderer.EnvironmentMap?.VulkanTexture != _iblTask.EnvMap)
+                        Renderer.EnvironmentMap = _iblTask.EnvMap;
+
+                    if (_iblTask.IrradianceMapHal != null && Renderer.IrradianceMap?.HalTexture != _iblTask.IrradianceMapHal)
+                        Renderer.IrradianceMap = TexCube.FromHal(_iblTask.IrradianceMapHal);
+                    else if (_iblTask.IrradianceMap != null && Renderer.IrradianceMap?.VulkanTexture != _iblTask.IrradianceMap)
+                        Renderer.IrradianceMap = _iblTask.IrradianceMap;
+
+                    if (_iblTask.PrefilterMapHal != null && Renderer.PrefilterMap?.HalTexture != _iblTask.PrefilterMapHal)
+                        Renderer.PrefilterMap = TexCube.FromHal(_iblTask.PrefilterMapHal);
+                    else if (_iblTask.PrefilterMap != null && Renderer.PrefilterMap?.VulkanTexture != _iblTask.PrefilterMap)
+                        Renderer.PrefilterMap = _iblTask.PrefilterMap;
+
+                    Renderer.EnvironmentIntensity = 0.35f;
+                }
+
+                // After PBR→CubeMap, HDR probes are restored above — invalidate so dual-buffered
+                // skybox/IBL descriptors cannot keep alternating the clear-sky cube with HDR.
+                if (leavingPbrSky)
+                    Virtual3D.Draw.GameRenderer.InvalidateAllCaches();
+
+                _wasPbrSkyOwnsIbl = pbrSkyOwnsIbl;
+
+                if (_iblTask.BrdfLUTHal != null && Renderer.BrdfLUT?.HalTexture != _iblTask.BrdfLUTHal)
+                    Renderer.BrdfLUT = Tex2D.FromHal(_iblTask.BrdfLUTHal);
+                else if (_iblTask.BrdfLUT != null && Renderer.BrdfLUT?.VulkanTexture != _iblTask.BrdfLUT)
+                    Renderer.BrdfLUT = _iblTask.BrdfLUT;
+
+                if (justFinished && !pbrSkyOwnsIbl)
+                {
+                    // Keep the restrained editor default (see init comment). Bumping to 1.0
+                    // after bake blew out VK IBL/sky contributions vs prior revisions.
+                    Renderer.EnvironmentIntensity = 0.35f;
+                    GameRenderer?.InvalidateCache();
+                    Console.WriteLine("[SceneView] IBL Task Completed Successfully.");
+                }
+            }
+
+            if (EditorCameraNode != null && ProjectInfo.CurrentRunMode != RunMode.Playing)
+            {
+                var camNode = EditorCameraNode;
+                bool ctrlHeld = GameInput.IsKeyDown(Keys.LeftControl);
+                bool userLook = GameInput.IsButtonDown((int)MouseButton.Right);
+                bool userFly = false;
+                GraphNode? selected = EditorGlobals.SelectedNode;
+                bool wantOrbit = ctrlHeld && userLook && selected != null;
+
+                // Don't fly the camera while typing in a properties text/number field.
+                if (!GameUI.FocusedControlIsTextInput())
+                {
+                    float moveSpeed = GameInput.IsKeyDown(Keys.LeftShift) || GameInput.IsKeyDown(Keys.RightShift) ? 25.0f : 10.0f;
+                    Vector3 moveDir = Vector3.Zero;
+                    if (GameInput.IsKeyDown(Keys.W)) moveDir += new Vector3(0, 0, -1);
+                    if (GameInput.IsKeyDown(Keys.S)) moveDir += new Vector3(0, 0, 1);
+                    if (GameInput.IsKeyDown(Keys.A)) moveDir += new Vector3(-1, 0, 0);
+                    if (GameInput.IsKeyDown(Keys.D)) moveDir += new Vector3(1, 0, 0);
+                    if (GameInput.IsKeyDown(Keys.E)) moveDir += new Vector3(0, 1, 0);
+                    if (GameInput.IsKeyDown(Keys.Q)) moveDir += new Vector3(0, -1, 0);
+
+                    if (moveDir.LengthSquared > 0)
+                    {
+                        userFly = true;
+                        CancelOrbitCamera();
+                        CancelFrameCameraAnimation();
+                        moveDir.Normalize();
+                        camNode.Move(moveDir * moveSpeed * dt, TransformSpace.Local);
+                    }
+                }
+
+                // Ctrl+RMB orbit is handled in UpdateCapturedPointerInteractions (screen wrap / off-view).
+                if (!wantOrbit && !userFly)
+                {
+                    if (_orbitCamState != OrbitCamState.Idle)
+                        CancelOrbitCamera();
+
+                    if (userLook)
+                    {
+                        CancelFrameCameraAnimation();
+                        _cameraYaw -= GameInput.MouseDeltaX * OrbitMouseSensitivity;
+                        _cameraPitch -= GameInput.MouseDeltaY * OrbitMouseSensitivity;
+                        _cameraPitch = MathHelper.Clamp(_cameraPitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
+
+                        camNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
+                    }
+
+                    if (!userLook)
+                        UpdateFrameCameraAnimation(dt);
+                }
+                else if (wantOrbit && userFly)
+                {
+                    // Flight already cancelled orbit above.
+                }
+                else if (!wantOrbit && _orbitCamState != OrbitCamState.Idle)
+                {
+                    CancelOrbitCamera();
+                }
+            }
+            else
+            {
+                CancelOrbitCamera();
+                CancelFrameCameraAnimation();
+            }
+
+            UpdateCapturedPointerInteractions(dt);
+
+            if (GameRenderer != null)
+            {
+                GameRenderer.Update(dt);
+            }
+
+            UpdatePlayHud(dt);
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            // Draw window frame, title bar, etc.
+            base.OnRender(renderer, font);
+
+            Vector2 viewportSize = Size;
+            float titleHeight = 0;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+            {
+                titleHeight = TitleBarHeight;
+                viewportSize.Y -= TitleBarHeight;
+            }
+            if (viewportSize.X <= 0 || viewportSize.Y <= 0) return;
+
+            if (GameRenderer == null)
+            {
+                // Only tear down hidden tool previews — keep a visible Blend Space preview alive.
+                I3DPreview.ReleaseHiddenGpuResources();
+                try { Virtual3D.Vulkan.VulkanEngine.Context?.FrameSync.ResetSlotBookkeeping(); } catch { }
+                InitRendering((int)viewportSize.X, (int)viewportSize.Y);
+            }
+
+            bool useDx12 = Virtual3D.Graphics.Graphics.IsInitialized
+                && Virtual3D.Graphics.Graphics.Backend == Virtual3D.Graphics.GraphicsBackend.DX12;
+            var rt = _rt;
+            if (!useDx12 && rt != null)
+            {
+                VulkanRTManager.Current = rt;
+                var sceneRm = VulkanRasterManager.FindForRt(rt);
+                if (sceneRm != null)
+                    VulkanRasterManager.PromoteInstance(sceneRm);
+
+                if (_wasHiddenFromRender)
+                {
+                    I3DPreview.ReleaseHiddenGpuResources();
+                    try { rt.Context.FrameSync.ResetSlotBookkeeping(); } catch { }
+                    _wasHiddenFromRender = false;
+                }
+
+                rt.Resize((int)viewportSize.X, (int)viewportSize.Y);
+            }
+            else if (useDx12 && GameRenderer is GameRenderer csharpForResize)
+            {
+                try
+                {
+                    _dxCtx = csharpForResize.EnsureDx12Context((uint)viewportSize.X, (uint)viewportSize.Y);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneView] EnsureDx12Context failed: {ex.Message}");
+                }
+            }
+
+            // Ensure the camera is registered to the active scene graph
+            if (EditorGlobals.CurrentGraph != null && EditorCameraNode != null && !EditorGlobals.CurrentGraph.Roots.Contains(EditorCameraNode))
+            {
+                EditorGlobals.CurrentGraph.AddRoot(EditorCameraNode);
+            }
+
+            var activeCam = GetActiveCamera();
+            bool canRender = EditorGlobals.CurrentGraph != null && activeCam != null && GameRenderer != null
+                && (useDx12 ? _dxCtx != null : rt != null);
+            bool waitingHdr = IsWaitingForAuthoredHdrIbl;
+            if (canRender && waitingHdr)
+            {
+                // Keep ticking IBL in OnUpdate; hold the viewport until env+irradiance exist.
+                Vector2 origin = new Vector2(0, titleHeight);
+                renderer.DrawRect(origin, viewportSize, new Vector4(0.04f, 0.045f, 0.06f, 1f), null);
+                if (font != null)
+                {
+                    string msg = "Loading HDR environment…";
+                    string sub = System.IO.Path.GetFileName(Virtual3D.Draw.GameRenderer.EnvironmentHdrPath);
+                    if (string.IsNullOrWhiteSpace(sub)) sub = Virtual3D.Draw.GameRenderer.EnvironmentHdrPath;
+                    Vector2 m = font.MeasureString(msg, 0.85f);
+                    font.DrawString(renderer, msg,
+                        origin + new Vector2((viewportSize.X - m.X) * 0.5f, viewportSize.Y * 0.5f - 14f),
+                        0.85f, Vector4.One);
+                    if (!string.IsNullOrWhiteSpace(sub))
+                    {
+                        Vector2 m2 = font.MeasureString(sub, 0.65f);
+                        font.DrawString(renderer, sub,
+                            origin + new Vector2((viewportSize.X - m2.X) * 0.5f, viewportSize.Y * 0.5f + 8f),
+                            0.65f, new Vector4(0.7f, 0.75f, 0.85f, 1f));
+                    }
+                }
+                return;
+            }
+
+            if (canRender)
+            {
+                Virtual3D.Core.Profiler.SetContext("SceneView", "active");
+                // Sync camera aspect ratio
+                activeCam!.AspectRatio = viewportSize.X / viewportSize.Y;
+
+                // Update frustum meshes
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                    UpdateCameraFrustums();
+                else
+                    EditorGlobals.CurrentGraph!.GizmoRoots.Clear();
+
+                // Sync active gizmo
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                    UpdateActiveGizmo();
+
+                // Update gizmo transforms + register RootNode in GizmoRoots.
+                // Mesh draw is in VulkanRasterManager / RasterManagerDX12 after tonemap.
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                {
+                    var gizmoRenderer = LegacyGameRenderer ?? (GameRenderer as GameRenderer);
+                    if (gizmoRenderer != null && activeCam != null)
+                    {
+                        EditorGlobals.CurrentGizmo?.Render(gizmoRenderer, activeCam);
+
+                        if (EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
+                        {
+                            _terrainBrushGizmo ??= new TerrainBrushGizmo();
+                            _terrainBrushGizmo.Render(gizmoRenderer, activeCam);
+                        }
+                        else if (_terrainBrushGizmo != null)
+                        {
+                            _terrainBrushGizmo.Remove();
+                        }
+                    }
+                }
+
+                // Always render through GameRenderer — play and stopped modes
+                FlushDeferredBake();
+                if (GameRenderer is GameRendererRust rustBackend)
+                    GameRendererRust.BindCurrent(rustBackend);
+
+                // Blit last SDR during UI. Kick Vulkan 3D after swapchain present so
+                // Content Browser / Scene Graph 2D cannot push 3D onto the graphics
+                // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
+                if (ProjectInfo.Mode == EngineMode.Editor)
+                {
+                    _defer3dAfterPresent = true;
+                    _useDx12Deferred = useDx12;
+                    _deferred3dCamera = activeCam;
+                }
+                else
+                {
+                    if (useDx12 && _dxCtx != null)
+                        GameRenderer!.Render(_dxCtx, activeCam, EditorGlobals.CurrentGraph!);
+                    else
+                        GameRenderer!.Render(rt!, activeCam, EditorGlobals.CurrentGraph!);
+                    GameRenderer.Wait();
+                    TryApplySelectionOutline(useDx12, rt, activeCam);
+                }
+
+                Tex2D? sdrTex = useDx12 ? _dxCtx?.SdrOutputTex : rt?.SdrOutputTex;
+                if (sdrTex != null)
+                {
+                    renderer.DrawRect(
+                        new Vector2(0, titleHeight),
+                        viewportSize,
+                        Vector4.One,
+                        sdrTex,
+                        new Vector2(0, 0),
+                        new Vector2(1, 1)
+                    );
+                }
+
+                DebugDraw.RenderOverlay(renderer, activeCam, viewportSize);
+
+                NodeInteractionSystem.DrawPrompt(renderer, font, activeCam, viewportSize, titleHeight);
+
+                // Render 2D overlays for Cameras & Lights
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                {
+                    // Draw camera icons
+                    var cameras = new List<CameraComponent>();
+                    FindCamerasInGraph(EditorGlobals.CurrentGraph, cameras);
+                    foreach (var cam in cameras)
+                    {
+                        if (cam.Owner == null) continue;
+                        Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
+                        if (screenPos == Vector2.Zero) continue;
+
+                        Vector2 iconHalf = new Vector2(IconDisplaySize * 0.5f);
+                        Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - iconHalf;
+                        Vector4 tint = (EditorGlobals.SelectedNode == cam.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+
+                        renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Camera128, Vector2.Zero, Vector2.One);
+                    }
+
+                    // Draw light icons
+                    var lights = new List<GameLight3D>();
+                    FindLightsInGraph(EditorGlobals.CurrentGraph, lights);
+                    foreach (var light in lights)
+                    {
+                        if (light.Owner == null) continue;
+                        Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
+                        if (screenPos == Vector2.Zero) continue;
+
+                        Vector2 iconHalf = new Vector2(IconDisplaySize * 0.5f);
+                        Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - iconHalf;
+                        Vector4 tint = (EditorGlobals.SelectedNode == light.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+
+                        renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Light128, Vector2.Zero, Vector2.One);
+                    }
+
+                    // Draw sound icons
+                    var sounds = new List<SoundNode>();
+                    FindSoundNodesInGraph(EditorGlobals.CurrentGraph, sounds);
+                    foreach (var sound in sounds)
+                    {
+                        Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
+                        if (screenPos == Vector2.Zero) continue;
+
+                        Vector2 iconHalf = new Vector2(IconDisplaySize * 0.5f);
+                        Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - iconHalf;
+                        Vector4 tint = (EditorGlobals.SelectedNode == sound) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+
+                        renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Audio128, Vector2.Zero, Vector2.One);
+                    }
+
+                    DrawSelectedLightCameraAxisProbes(renderer, activeCam, viewportSize, titleHeight);
+                    DrawTranslateDragAxisProbes(renderer, activeCam, viewportSize, titleHeight);
+
+                    NavigationEditor.RenderInfluenceOverlay(
+                        renderer,
+                        font,
+                        EditorGlobals.CurrentGraph,
+                        activeCam,
+                        viewportSize,
+                        titleHeight);
+
+                    NavigationEditor.RenderNavPathOverlay(
+                        renderer,
+                        font,
+                        EditorGlobals.CurrentGraph,
+                        activeCam,
+                        viewportSize,
+                        titleHeight);
+
+                    if (EditorGlobals.CurrentGizmo != null
+                        && EditorGlobals.CurrentGizmo.IsDragging
+                        && EditorGlobals.CurrentGizmo.DragVisual.IsActive)
+                    {
+                        GizmoOverlayRenderer.Draw(renderer, font, activeCam, viewportSize, titleHeight, EditorGlobals.CurrentGizmo.DragVisual);
+                    }
+                }
+
+                if (_isDropTarget)
+                {
+                    renderer.DrawRectOutline(new Vector2(0, titleHeight), viewportSize, new Vector4(1, 1, 0, 1), 3.0f);
+                }
+            }
+            else
+            {
+                string reason;
+                if (useDx12)
+                {
+                    reason = _dxCtx == null ? "no-dx12-ctx"
+                        : EditorGlobals.CurrentGraph == null ? "no-scene"
+                        : activeCam == null ? "no-camera"
+                        : GameRenderer == null ? "no-renderer"
+                        : "unknown";
+                }
+                else
+                {
+                    reason = rt == null ? "no-rt"
+                        : EditorGlobals.CurrentGraph == null ? "no-scene"
+                        : activeCam == null ? "no-camera"
+                        : GameRenderer == null ? "no-renderer"
+                        : "unknown";
+                }
+                Virtual3D.Core.Profiler.SetContext("SceneView", reason);
+                renderer.DrawRect(new Vector2(0, titleHeight), viewportSize, new Vector4(0.08f, 0.08f, 0.09f, 1.0f), null);
+                string msg = useDx12
+                    ? $"DX12 scene context unavailable ({reason})"
+                    : "Vulkan RT Context Uninitialized";
+                font?.DrawString(renderer, msg, new Vector2(20, titleHeight + 20), 0.8f, new Vector4(0.6f, 0.6f, 0.6f, 1.0f));
+            }
+
+            RenderPlayHud(renderer);
+
+            // Cinematic narration / subtitle bar (same overlay as 2D IViewport).
+            // Text is set by CineNarrationTrack → GameManager.ActiveNarrationText.
+            if (!string.IsNullOrEmpty(GameManager.ActiveNarrationText))
+            {
+                renderer.Flush();
+                renderer.PushScissor(Vector2.Zero, Size);
+                GameMap.RenderNarration(renderer, Size);
+                renderer.PopScissor();
+            }
+        }
+
+        internal void UpdatePlayInputContext()
+        {
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+            {
+                GameInput.PlayViewportSize = Vector2.Zero;
+                GameInput.SyncHostCursor(OwnerUI?.Host);
+                return;
+            }
+
+            Vector2 viewportSize = Size;
+            float titleHeight = 0f;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                titleHeight = TitleBarHeight;
+            viewportSize.Y -= titleHeight;
+
+            GameInput.PlayViewportSize = viewportSize;
+            CurrentScene.ViewportSize = viewportSize;
+
+            if (GameInput.MouseMode == MouseMode.Game)
+            {
+                // Locked look: report viewport centre so picks/aim stay consistent with grab.
+                // Do NOT warp host.MousePosition each frame — that cancels OpenTK Grabbed deltas
+                // and breaks FPS look after returning from GUI (e.g. conversations).
+                GameInput.PlayMousePosition = viewportSize * 0.5f;
+            }
+            else
+            {
+                Vector2 absPos = GetAbsolutePosition();
+                float localX = GameInput.MouseX - absPos.X;
+                float localY = GameInput.MouseY - absPos.Y - titleHeight;
+                GameInput.PlayMousePosition = new Vector2(localX, localY);
+            }
+
+            GameInput.SyncHostCursor(OwnerUI?.Host);
+        }
+
+        /// <summary>
+        /// True when <paramref name="cam"/> still belongs to a root in the live scene graph.
+        /// <see cref="GameGraph.Roots"/>.<c>Clear()</c> during OpenScene does not null
+        /// <see cref="GraphNode.Graph"/>, so Graph equality alone cannot detect dead cameras.
+        /// </summary>
+        private bool IsLiveSceneCamera(CameraComponent? cam)
+        {
+            if (cam?.Owner == null || CurrentScene.Graph == null)
+                return false;
+
+            GraphNode node = cam.Owner;
+            while (node.Parent is GraphNode parent)
+                node = parent;
+
+            return CurrentScene.Graph.Roots.Contains(node)
+                && !string.Equals(node.Name, "Editor Camera", StringComparison.Ordinal)
+                && !ReferenceEquals(cam, EditorCamera);
+        }
+
+        private CameraComponent? GetActiveCamera()
+        {
+            // Play / Paused: never the SceneView orbit / "Editor Camera".
+            if (ProjectInfo.IsPlaySession)
+            {
+                if (GameCine.IsAnyPlaying)
+                {
+                    if (GameManager.ActiveCinematic?.PlaybackContext is CinePlaybackContext ctx &&
+                        IsLiveSceneCamera(ctx.ActiveCamera3DOverride))
+                        return ctx.ActiveCamera3DOverride;
+
+                    if (IsLiveSceneCamera(CurrentScene.ActiveCamera))
+                        return CurrentScene.ActiveCamera;
+                }
+
+                if (IsLiveSceneCamera(EditorGlobals.ActiveGameCamera))
+                    return EditorGlobals.ActiveGameCamera;
+
+                if (IsLiveSceneCamera(CurrentScene.ActiveCamera))
+                {
+                    // Heal stale host selection after mid-play scene change.
+                    EditorGlobals.ActiveGameCamera = CurrentScene.ActiveCamera;
+                    return CurrentScene.ActiveCamera;
+                }
+
+                throw new InvalidOperationException(
+                    "[SceneView] FATAL: Play mode has no game/cinematic camera; refusing Editor Camera as view/listener.");
+            }
+
+            // Cine editor Preview Camera snaps the SceneView editor camera.
+            if (EditorGlobals.CinematicPreviewCameraActive && EditorCamera != null)
+                return EditorCamera;
+
+            if (GameCine.IsAnyPlaying && CurrentScene.ActiveCamera != null)
+                return CurrentScene.ActiveCamera;
+
+            return EditorCamera;
+        }
+
+        private List<GraphNode> _cameraFrustumNodes = new List<GraphNode>();
+
+        private void UpdateCameraFrustums()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            // Remove existing frustum nodes from GizmoRoots
+            foreach (var node in _cameraFrustumNodes)
+            {
+                EditorGlobals.CurrentGraph.GizmoRoots.Remove(node);
+            }
+            _cameraFrustumNodes.Clear();
+
+            // Only show frustums if not playing
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing) return;
+
+            // Find all cameras in the graph and create frustum meshes
+            var cameras = new List<CameraComponent>();
+            FindCamerasInGraph(EditorGlobals.CurrentGraph, cameras);
+
+            foreach (var cam in cameras)
+            {
+                // Only draw frustum debug lines for the selected camera.
+                if (EditorGlobals.SelectedNode == null || cam.Owner != EditorGlobals.SelectedNode)
+                    continue;
+
+                // Create a transient node for the frustum representation
+                var frustumNode = new GraphNode
+                {
+                    Name = $"Frustum_{cam.Owner?.Name ?? "Cam"}",
+                    LocalPosition = cam.Owner?.WorldPosition ?? Vector3.Zero,
+                    LocalRotation = cam.Owner?.WorldRotation ?? Matrix4.Identity,
+                    IsEditorTransient = true
+                };
+
+                var meshComp = frustumNode.AddComponent<StaticMeshComponent>();
+                meshComp.Mesh = CreateFrustumMesh(cam);
+                meshComp.Material = new MaterialPBR
+                {
+                    AlbedoColor = new Vector4(0.2f, 0.8f, 0.2f, 1.0f),
+                    Roughness = 0.5f,
+                    Metallic = 0.0f
+                };
+
+                // Sync world transform
+                frustumNode.UpdateWorldTransform(Matrix4.Identity);
+
+                _cameraFrustumNodes.Add(frustumNode);
+                EditorGlobals.CurrentGraph.GizmoRoots.Add(frustumNode);
+            }
+        }
+
+        private void FindCamerasInGraph(GameGraph graph, List<CameraComponent> list)
+        {
+            foreach (var root in graph.Roots)
+            {
+                if (root.Name == "Editor Camera" || root.IsEditorTransient) continue;
+                FindCamerasInNode(root, list);
+            }
+        }
+
+        private void FindCamerasInNode(GraphNode node, List<CameraComponent> list)
+        {
+            var cam = node.GetComponent<CameraComponent>();
+            if (cam != null)
+            {
+                list.Add(cam);
+            }
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                FindCamerasInNode(child, list);
+            }
+        }
+
+        private static Mesh CreateFrustumMesh(CameraComponent cam)
+        {
+            var vertices = new List<Vertex>();
+            var indices = new List<uint>();
+
+            float fovRad = MathHelper.DegreesToRadians(cam.FieldOfView);
+            float nearHeight = 2.0f * cam.NearPlane * (float)Math.Tan(fovRad * 0.5f);
+            float nearWidth = nearHeight * cam.AspectRatio;
+            float nhh = nearHeight * 0.5f;
+            float nwh = nearWidth * 0.5f;
+
+            Vector3 nTR = new Vector3(nwh, nhh, -cam.NearPlane);
+            Vector3 nTL = new Vector3(-nwh, nhh, -cam.NearPlane);
+            Vector3 nBR = new Vector3(nwh, -nhh, -cam.NearPlane);
+            Vector3 nBL = new Vector3(-nwh, -nhh, -cam.NearPlane);
+
+            float farDist = cam.FarPlane;
+            float farHeight = 2.0f * farDist * (float)Math.Tan(fovRad * 0.5f);
+            float farWidth = farHeight * cam.AspectRatio;
+            float fhh = farHeight * 0.5f;
+            float fwh = farWidth * 0.5f;
+
+            Vector3 fTR = new Vector3(fwh, fhh, -farDist);
+            Vector3 fTL = new Vector3(-fwh, fhh, -farDist);
+            Vector3 fBR = new Vector3(fwh, -fhh, -farDist);
+            Vector3 fBL = new Vector3(-fwh, -fhh, -farDist);
+
+            float thickness = 0.02f;
+            Vector4 color = new Vector4(0.2f, 0.8f, 0.2f, 1.0f); // Green for frustum
+            Vector4 dirColor = new Vector4(0.2f, 0.6f, 1.0f, 1.0f); // Cyan/Blue for direction
+
+            // Near rectangle
+            AddLine(vertices, indices, nTR, nTL, thickness, color);
+            AddLine(vertices, indices, nTL, nBL, thickness, color);
+            AddLine(vertices, indices, nBL, nBR, thickness, color);
+            AddLine(vertices, indices, nBR, nTR, thickness, color);
+
+            // Far rectangle
+            AddLine(vertices, indices, fTR, fTL, thickness, color);
+            AddLine(vertices, indices, fTL, fBL, thickness, color);
+            AddLine(vertices, indices, fBL, fBR, thickness, color);
+            AddLine(vertices, indices, fBR, fTR, thickness, color);
+
+            // Sides
+            AddLine(vertices, indices, nTR, fTR, thickness, color);
+            AddLine(vertices, indices, nTL, fTL, thickness, color);
+            AddLine(vertices, indices, nBR, fBR, thickness, color);
+            AddLine(vertices, indices, nBL, fBL, thickness, color);
+
+            // Apex to near plane
+            AddLine(vertices, indices, Vector3.Zero, nTR, thickness, color);
+            AddLine(vertices, indices, Vector3.Zero, nTL, thickness, color);
+            AddLine(vertices, indices, Vector3.Zero, nBR, thickness, color);
+            AddLine(vertices, indices, Vector3.Zero, nBL, thickness, color);
+
+            // Direction vector
+            Vector3 dirEnd = new Vector3(0, 0, -cam.NearPlane - 2.0f);
+            AddLine(vertices, indices, Vector3.Zero, dirEnd, thickness * 2.0f, dirColor);
+
+            return new Mesh(vertices.ToArray(), indices.ToArray());
+        }
+
+        private static void AddLine(List<Vertex> vertices, List<uint> indices, Vector3 start, Vector3 end, float thickness, Vector4 color)
+        {
+            Vector3 dir = end - start;
+            float length = dir.Length;
+            if (length < 0.0001f) return;
+
+            Vector3 u = Vector3.Cross(dir, Vector3.UnitY);
+            if (u.LengthSquared < 0.0001f)
+            {
+                u = Vector3.Cross(dir, Vector3.UnitX);
+            }
+            u.Normalize();
+            Vector3 v = Vector3.Cross(dir, u);
+            v.Normalize();
+
+            float halfThick = thickness * 0.5f;
+            Vector3 offsetU = u * halfThick;
+            Vector3 offsetV = v * halfThick;
+
+            uint baseIndex = (uint)vertices.Count;
+
+            vertices.Add(new Vertex(start - offsetU - offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+            vertices.Add(new Vertex(start + offsetU - offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+            vertices.Add(new Vertex(start + offsetU + offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+            vertices.Add(new Vertex(start - offsetU + offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+
+            vertices.Add(new Vertex(end - offsetU - offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+            vertices.Add(new Vertex(end + offsetU - offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+            vertices.Add(new Vertex(end + offsetU + offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+            vertices.Add(new Vertex(end - offsetU + offsetV, Vector3.UnitY, Vector2.Zero, Vector3.UnitX, color));
+
+            uint[] boxIndices = new uint[]
+            {
+                0, 1, 2, 2, 3, 0, // Front
+                4, 5, 6, 6, 7, 4, // Back
+                3, 2, 6, 6, 5, 3, // Top
+                0, 4, 7, 7, 1, 0, // Bottom
+                1, 7, 6, 6, 2, 1, // Right
+                4, 0, 3, 3, 5, 4  // Left
+            };
+
+            foreach (var idx in boxIndices)
+            {
+                indices.Add(baseIndex + idx);
+            }
+        }
+
+        public override void OnMouseDown(MouseButton button)
+        {
+            base.OnMouseDown(button);
+            // Match IRaycastViewport: scene clicks commit/deactivate property text fields.
+            // (Non-focusable clicks also clear focus in UIControl.ProcessInput.)
+            if (OwnerUI != null) GameUI.FocusedControl = null;
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing) return;
+
+            // ── Terrain editing mode ───────────────────────────────────────────
+            if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
+            {
+                var terrain = EditorGlobals.ActiveTerrain;
+                if (terrain != null && EditorCamera != null)
+                {
+                    _isBrushPainting = true;
+                    ApplyTerrainBrushAtMouse(terrain);
+                }
+                return;
+            }
+
+            Console.WriteLine($"[SceneView] OnMouseDown: button={button}, OwnerUI={(OwnerUI != null ? "Not Null" : "Null")}, CurrentGraph={(EditorGlobals.CurrentGraph != null ? "Not Null" : "Null")}, Camera={(EditorCamera != null ? "Not Null" : "Null")}");
+            if (button == MouseButton.Left && OwnerUI != null)
+            {
+                if (EditorGlobals.CurrentGraph != null && EditorCamera != null)
+                {
+                    // Compute viewport size and title height offset
+                    Vector2 viewportSize = Size;
+                    float titleHeight = 0;
+                    if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                    {
+                        titleHeight = TitleBarHeight;
+                        viewportSize.Y -= TitleBarHeight;
+                    }
+
+                    // Find viewport-relative local coordinates from UI framework
+                    float localMouseX = LocalMouseHit.X;
+                    float localMouseY = LocalMouseHit.Y - titleHeight;
+                    Console.WriteLine($"[SceneView] Click coords: X={localMouseX}, Y={localMouseY}, Viewport={viewportSize}, TitleHeight={titleHeight}, LocalMouseHit={LocalMouseHit}");
+
+                    // Only pick if inside the actual 3D viewport bounds
+                    if (localMouseX >= 0 && localMouseX <= viewportSize.X && localMouseY >= 0 && localMouseY <= viewportSize.Y)
+                    {
+                        Console.WriteLine($"[SceneView] Inside bounds check passed. Executing raycast...");
+                        EditorCamera.ApplyToRenderer();
+
+                        var activeCam = GetActiveCamera();
+                        Vector2 viewportMouse = new Vector2(localMouseX, localMouseY);
+
+                        GraphNode? iconTarget = activeCam != null
+                            ? FindIconHoverTarget(localMouseX, localMouseY, activeCam, viewportSize)
+                            : null;
+
+                        // 1. Gizmo handles beat light icons and meshes.
+                        if (EditorGlobals.CurrentGizmo != null
+                            && EditorGlobals.CurrentGizmo.OnMouseDown(button, viewportMouse, EditorCamera, viewportSize))
+                        {
+                            return;
+                        }
+
+                        // 2. Light / camera billboard icons beat meshes underneath (unless a gizmo handle was hit above).
+                        if (iconTarget != null)
+                        {
+                            CommitIconSelection(iconTarget);
+                            Console.WriteLine($"[SceneView] Selected {iconTarget.Name} via 2D Icon click");
+                            return;
+                        }
+
+                        // 3. 3D mesh pick for scene nodes (no icon overlap).
+                        var sceneHit = EditorGlobals.CurrentGraph.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
+                        if (sceneHit.Hit && sceneHit.HitNode != null)
+                        {
+                            if (IsGizmoPickNode(sceneHit.HitNode))
+                                return;
+
+                            if (sceneHit.HitNode.Name == "Editor Camera")
+                            {
+                                EditorGlobals.ClearSelection();
+                                Console.WriteLine("[SceneView] Clicked Editor Camera, deselecting.");
+                                return;
+                            }
+
+                            if (!IsLightOrCameraNode(sceneHit.HitNode))
+                            {
+                                ApplySelectionFromSceneHit(sceneHit);
+                                Console.WriteLine($"[SceneView] Picked Object: {sceneHit.HitNode.Name}");
+                                return;
+                            }
+                        }
+
+                        if (activeCam != null && TryCommitLightCameraGizmoClick(localMouseX, localMouseY, activeCam, viewportSize))
+                            return;
+
+                        if (!sceneHit.Hit || sceneHit.HitNode == null)
+                        {
+                            EditorGlobals.ClearSelection();
+                            Console.WriteLine("[SceneView] Clicked empty space, deselecting.");
+                        }
+                    }
+                }
+            }
+        }
+
+        public override void OnDoubleClick(MouseButton button)
+        {
+            base.OnDoubleClick(button);
+            if (button != MouseButton.Left)
+                return;
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return;
+            if (EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
+                return;
+            if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
+                return;
+
+            if (!TryGetViewportMouse(out Vector2 localMouse, out Vector2 viewportSize))
+                return;
+
+            EditorCamera.ApplyToRenderer();
+            var activeCam = GetActiveCamera();
+            GraphNode? iconTarget = activeCam != null
+                ? FindIconHoverTarget(localMouse.X, localMouse.Y, activeCam, viewportSize)
+                : null;
+            if (iconTarget != null)
+            {
+                CommitIconSelection(iconTarget);
+                GlobalWindows.Properties?.ForceRefresh();
+                FrameOnNode(iconTarget);
+                return;
+            }
+
+            var sceneHit = EditorGlobals.CurrentGraph.MousePick(
+                localMouse.X, localMouse.Y, EditorCamera, viewportSize, onlyGizmos: false);
+            if (!sceneHit.Hit || sceneHit.HitNode == null)
+                return;
+            if (IsGizmoPickNode(sceneHit.HitNode))
+                return;
+            if (sceneHit.HitNode.Name == "Editor Camera")
+                return;
+
+            ApplySelectionFromSceneHit(sceneHit);
+            GlobalWindows.Properties?.ForceRefresh();
+            FrameOnNode(sceneHit.HitNode);
+        }
+
+        public override void OnMouseMove(Vector2 position)
+        {
+            base.OnMouseMove(position);
+
+            // ── Terrain mode: keep brush gizmo centred on mouse ────────────────
+            if (EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
+            {
+                var terrain = EditorGlobals.ActiveTerrain;
+                if (terrain != null && EditorCamera != null)
+                {
+                    Vector3 hit = GetTerrainMouseHit(terrain);
+                    if (_terrainBrushGizmo != null)
+                        _terrainBrushGizmo.Center = hit;
+
+                    if (_isBrushPainting && GameInput.IsButtonDown((int)MouseButton.Left))
+                        ApplyTerrainBrushAtMouse(terrain);
+                }
+                return;
+            }
+
+            if (EditorGlobals.CurrentGizmo != null && EditorCamera != null)
+            {
+                var gizmo = EditorGlobals.CurrentGizmo;
+                // Drag / orbit capture is driven from OnUpdate so it keeps working off-viewport.
+                // Here only handle hover feedback while not dragging.
+                if (!gizmo.IsDragging && GameInput.IsButtonDown((int)MouseButton.Left)
+                    && TryGetViewportMouse(out Vector2 localMouse, out Vector2 viewportSize))
+                {
+                    Vector2 delta = new Vector2(GameInput.MouseDeltaX, GameInput.MouseDeltaY);
+                    gizmo.OnMouseMove(localMouse, delta, EditorCamera, viewportSize);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gizmo axis drag and Ctrl+RMB orbit: keep receiving motion outside the SceneView,
+        /// and wrap the OS cursor at monitor edges without applying the teleport as input.
+        /// </summary>
+        private void UpdateCapturedPointerInteractions(float dt)
+        {
+            bool gizmoDragging = EditorGlobals.CurrentGizmo != null
+                && EditorGlobals.CurrentGizmo.IsDragging
+                && GameInput.IsButtonDown((int)MouseButton.Left);
+
+            bool wantOrbit = EditorCameraNode != null
+                && ProjectInfo.CurrentRunMode != RunMode.Playing
+                && GameInput.IsKeyDown(Keys.LeftControl)
+                && GameInput.IsButtonDown((int)MouseButton.Right)
+                && EditorGlobals.SelectedNode != null;
+
+            if (!gizmoDragging && !wantOrbit)
+            {
+                // LMB released outside the view — still commit an in-flight gizmo drag.
+                if (EditorGlobals.CurrentGizmo != null
+                    && EditorGlobals.CurrentGizmo.IsDragging
+                    && !GameInput.IsButtonDown((int)MouseButton.Left))
+                {
+                    EditorGlobals.CurrentGizmo.OnMouseUp(MouseButton.Left);
+                }
+
+                EndPointerCapture();
+                _gizmoDragPausedOutside = false;
+                return;
+            }
+
+            Vector2 screenDelta = BeginOrSamplePointerCapture(out _);
+
+            if (wantOrbit && EditorGlobals.SelectedNode != null)
+                UpdateSelectionOrbitCamera(EditorGlobals.SelectedNode, dt, screenDelta);
+
+            if (gizmoDragging && EditorCamera != null && EditorGlobals.CurrentGizmo != null)
+            {
+                GetViewportMetrics(out Vector2 viewportSize, out _);
+                if (!_captureVirtualMouseValid)
+                {
+                    if (TryGetViewportMouse(out Vector2 localMouse, out _))
+                        _captureVirtualMouse = localMouse;
+                    else
+                        _captureVirtualMouse = viewportSize * 0.5f;
+                    _captureVirtualMouseValid = true;
+                }
+
+                // Only accumulate real motion — wrap teleports never enter screenDelta.
+                _captureVirtualMouse += screenDelta;
+
+                float prevClamp = GizmoDragMath.RayNdcClamp;
+                GizmoDragMath.RayNdcClamp = CaptureRayNdcClamp;
+                try
+                {
+                    // Soft-recenter when the virtual cursor is far outside so translate rays stay stable.
+                    if (IsVirtualMouseFarOutside(viewportSize, _captureVirtualMouse))
+                    {
+                        Vector2 recentered = ClampToViewport(viewportSize, _captureVirtualMouse);
+                        EditorGlobals.CurrentGizmo.ReanchorDrag(recentered, EditorCamera, viewportSize);
+                        _captureVirtualMouse = recentered;
+                    }
+
+                    EditorGlobals.CurrentGizmo.OnMouseMove(
+                        _captureVirtualMouse, screenDelta, EditorCamera, viewportSize);
+                }
+                finally
+                {
+                    GizmoDragMath.RayNdcClamp = prevClamp;
+                }
+            }
+        }
+
+        private Vector2 BeginOrSamplePointerCapture(out bool wrapped)
+        {
+            Vector2 screen = UiCoordinates.GetCursorScreenPosition();
+            Vector2 delta = Vector2.Zero;
+            if (_captureMouseActive)
+                delta = screen - _captureLastScreenPos;
+            else
+                _captureMouseActive = true;
+
+            _captureLastScreenPos = screen;
+            wrapped = UiCoordinates.TryWrapCursorAtMonitorEdges(delta);
+            if (wrapped)
+            {
+                // Discard the teleport; keep tracking from the post-wrap position.
+                // Real movement in `delta` still applies — only the SetCursorPos jump is ignored.
+                _captureLastScreenPos = UiCoordinates.GetCursorScreenPosition();
+            }
+
+            return delta;
+        }
+
+        private void EndPointerCapture()
+        {
+            _captureMouseActive = false;
+            _captureVirtualMouseValid = false;
+            GizmoDragMath.RayNdcClamp = 1.05f;
+        }
+
+        private void GetViewportMetrics(out Vector2 viewportSize, out float titleHeight)
+        {
+            viewportSize = Size;
+            titleHeight = 0f;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+            {
+                titleHeight = TitleBarHeight;
+                viewportSize.Y -= TitleBarHeight;
+            }
+        }
+
+        private static Vector2 ClampToViewport(Vector2 viewportSize, Vector2 mouse)
+        {
+            return new Vector2(
+                Math.Clamp(mouse.X, 0f, Math.Max(viewportSize.X, 1f)),
+                Math.Clamp(mouse.Y, 0f, Math.Max(viewportSize.Y, 1f)));
+        }
+
+        private static bool IsVirtualMouseFarOutside(Vector2 viewportSize, Vector2 mouse)
+        {
+            float slackX = Math.Max(viewportSize.X, 1f);
+            float slackY = Math.Max(viewportSize.Y, 1f);
+            return mouse.X < -slackX || mouse.X > viewportSize.X + slackX
+                || mouse.Y < -slackY || mouse.Y > viewportSize.Y + slackY;
+        }
+
+        /// <summary>
+        /// Viewport-local mouse (title bar excluded). False when the cursor is outside the 3D view.
+        /// </summary>
+        private bool TryGetViewportMouse(out Vector2 localMouse, out Vector2 viewportSize)
+        {
+            viewportSize = Size;
+            float titleHeight = 0;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+            {
+                titleHeight = TitleBarHeight;
+                viewportSize.Y -= TitleBarHeight;
+            }
+
+            float localMouseX = LocalMouseHit.X;
+            float localMouseY = LocalMouseHit.Y - titleHeight;
+            localMouse = new Vector2(localMouseX, localMouseY);
+
+            return localMouseX >= 0f && localMouseX <= viewportSize.X
+                && localMouseY >= 0f && localMouseY <= viewportSize.Y
+                && viewportSize.X > 1f && viewportSize.Y > 1f;
+        }
+
+        public override void OnMouseUp(MouseButton button)
+        {
+            base.OnMouseUp(button);
+            _isBrushPainting = false;
+            _gizmoDragPausedOutside = false;
+            if (EditorGlobals.CurrentGizmo != null)
+            {
+                EditorGlobals.CurrentGizmo.OnMouseUp(button);
+            }
+        }
+
+        // ── Terrain brush helpers ─────────────────────────────────────────────
+
+        private Vector3 GetTerrainMouseHit(TerrainData terrain)
+        {
+            float titleHeight = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+            float mx = LocalMouseHit.X;
+            float my = LocalMouseHit.Y - titleHeight;
+            Vector2 viewportSize = new Vector2(Size.X, Size.Y - titleHeight);
+
+            if (EditorCamera == null) return terrain.CentrePosition;
+
+            var (rayOrigin, rayDir) = BuildMouseRay(mx, my, viewportSize, EditorCamera);
+
+            if (terrain.RayIntersect(rayOrigin, rayDir, out Vector3 hit))
+                return hit;
+
+            // Fall back: project onto flat terrain plane
+            float terrainY = terrain.CentrePosition.Y + terrain.LocalPosition.Y;
+            if (MathF.Abs(rayDir.Y) > 1e-4f)
+            {
+                float t = (terrainY - rayOrigin.Y) / rayDir.Y;
+                if (t > 0f) return rayOrigin + rayDir * t;
+            }
+            return terrain.CentrePosition;
+        }
+
+        private void ApplyTerrainBrushAtMouse(TerrainData terrain)
+        {
+            Vector3 hit = GetTerrainMouseHit(terrain);
+            float radius   = EditorGlobals.TerrainBrushRadius;
+            float strength = EditorGlobals.TerrainBrushStrength;
+
+            if (EditorGlobals.TerrainBrushMode == TerrainEditMode.Sculpt)
+                terrain.Sculpt(hit.X, hit.Z, strength, radius);
+            else
+                terrain.Paint(hit.X, hit.Z, EditorGlobals.TerrainActivePaintLayer, strength, radius);
+
+            if (_terrainBrushGizmo != null)
+                _terrainBrushGizmo.Center = hit;
+        }
+
+        private static (Vector3 origin, Vector3 dir) BuildMouseRay(float mx, float my, Vector2 viewportSize, CameraComponent camera)
+        {
+            float ndcX =  (2f * mx) / viewportSize.X - 1f;
+            float ndcY = -(2f * my) / viewportSize.Y + 1f;
+
+            Matrix4 view = camera.GetViewMatrix();
+            Matrix4 proj = camera.GetProjectionMatrix();
+            Matrix4 invVP = Matrix4.Invert(view * proj);
+
+            Vector4 nearW = new Vector4(ndcX, ndcY, -1f, 1f) * invVP;
+            Vector4 farW  = new Vector4(ndcX, ndcY,  1f, 1f) * invVP;
+
+            Vector3 near3 = nearW.Xyz / nearW.W;
+            Vector3 far3  = farW.Xyz  / farW.W;
+            return (near3, (far3 - near3).Normalized());
+        }
+
+        public override void OnDragEnter(object data)
+        {
+            base.OnDragEnter(data);
+            if (data is Virtual3D.UI.DragContent dragContent)
+            {
+                if (dragContent.Extension == ".fbx" || dragContent.Extension == ".v3d" || dragContent.Extension == ".cs" || dragContent.Extension == ".pk3"
+                    || dragContent.Extension == ".node"
+                    || ParticleFXNode.IsParticleFxPath(dragContent.FilePath)
+                    || string.Equals(dragContent.Extension, ".particlefx.json", StringComparison.OrdinalIgnoreCase)
+                    || SoundNode.IsAudioPath(dragContent.FilePath)
+                    || dragContent.Extension == ".wav" || dragContent.Extension == ".mp3")
+                {
+                    _isDropTarget = true;
+                }
+            }
+        }
+
+        public override void OnDragLeave(object data)
+        {
+            base.OnDragLeave(data);
+            _isDropTarget = false;
+        }
+
+        public override void OnDrop(object data)
+        {
+            base.OnDrop(data);
+            _isDropTarget = false;
+
+            if (data is Virtual3D.UI.DragContent dragContent && EditorGlobals.CurrentGraph != null)
+            {
+                if (dragContent.Extension == ".fbx")
+                {
+                    Console.WriteLine($"[SceneView] Loading model: {dragContent.FilePath}");
+                    var model = ResourceManager.LoadModel(dragContent.FilePath);
+                    if (model != null && model.RootNode != null)
+                    {
+                        Console.WriteLine($"[SceneView] Loaded model successfully: {dragContent.FilePath}");
+                        string nameNoExt = System.IO.Path.GetFileNameWithoutExtension(dragContent.FilePath);
+                        model.RootNode.Name = nameNoExt;
+
+                        Vector3 spawnPos = Vector3.Zero;
+                        if (EditorCamera != null)
+                        {
+                            Vector2 viewportSize = Size;
+                            float titleHeight = 0;
+                            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                            {
+                                titleHeight = TitleBarHeight;
+                                viewportSize.Y -= TitleBarHeight;
+                            }
+                            float localMouseX = LocalMouseHit.X;
+                            float localMouseY = LocalMouseHit.Y - titleHeight;
+                            
+                            EditorCamera.ApplyToRenderer();
+                            var pickHit = EditorGlobals.CurrentGraph.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
+                            if (pickHit.Hit)
+                            {
+                                spawnPos = pickHit.Position;
+                            }
+                            else if (EditorCameraNode != null)
+                            {
+                                spawnPos = EditorCameraNode.WorldPosition + EditorCameraNode.Forward * 5f;
+                            }
+                        }
+                        model.RootNode.LocalPosition = spawnPos;
+                        model.RootNode.EnvironmentMapping = true;
+                        if (string.IsNullOrWhiteSpace(model.RootNode.Name) ||
+                            model.RootNode.Name.StartsWith("tripo_", StringComparison.OrdinalIgnoreCase) ||
+                            model.RootNode.Name.StartsWith("RootNode", StringComparison.OrdinalIgnoreCase))
+                        {
+                            model.RootNode.Name = System.IO.Path.GetFileNameWithoutExtension(dragContent.FilePath);
+                        }
+
+                        EditorGlobals.CurrentGraph.AddRoot(model.RootNode);
+                        EditorGlobals.SelectedNode = model.RootNode;
+                        EditorGlobals.SelectedObject = model.RootNode;
+
+                        RequestDeferredBake(EditorGlobals.CurrentGraph);
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[SceneView] Failed to load model: {dragContent.FilePath}");
+                    }
+                }
+                else if (dragContent.Extension == ".v3d")
+                {
+                    Console.WriteLine($"[SceneView] Loading V3D scene: {dragContent.FilePath}");
+                    var scene = ResourceManager.LoadV3d(dragContent.FilePath);
+                    if (scene != null && scene.Roots.Count > 0)
+                    {
+                        Vector3 spawnPos = Vector3.Zero;
+                        if (EditorCamera != null)
+                        {
+                            Vector2 viewportSize = Size;
+                            float titleHeight = 0;
+                            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                            {
+                                titleHeight = TitleBarHeight;
+                                viewportSize.Y -= TitleBarHeight;
+                            }
+                            float localMouseX = LocalMouseHit.X;
+                            float localMouseY = LocalMouseHit.Y - titleHeight;
+
+                            EditorCamera.ApplyToRenderer();
+                            var pickHit = EditorGlobals.CurrentGraph.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
+                            if (pickHit.Hit)
+                            {
+                                spawnPos = pickHit.Position;
+                            }
+                            else if (EditorCameraNode != null)
+                            {
+                                spawnPos = EditorCameraNode.WorldPosition + EditorCameraNode.Forward * 5f;
+                            }
+                        }
+
+                        GraphNode? firstRoot = null;
+                        foreach (var root in scene.Roots)
+                        {
+                            root.LocalPosition += spawnPos;
+                            root.EnvironmentMapping = true;
+                            EditorGlobals.CurrentGraph.AddRoot(root);
+                            firstRoot ??= root;
+                        }
+
+                        EditorGlobals.SelectedNode = firstRoot;
+                        EditorGlobals.SelectedObject = firstRoot;
+
+                        RequestDeferredBake(EditorGlobals.CurrentGraph);
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[SceneView] Failed to load V3D scene: {dragContent.FilePath}");
+                    }
+                }
+                else if (dragContent.Extension == ".cs")
+                {
+                    Vector3 spawnPos = Vector3.Zero;
+                    if (EditorCamera != null)
+                    {
+                        Vector2 viewportSize = Size;
+                        float titleHeight = 0;
+                        if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                        {
+                            titleHeight = TitleBarHeight;
+                            viewportSize.Y -= TitleBarHeight;
+                        }
+                        float localMouseX = LocalMouseHit.X;
+                        float localMouseY = LocalMouseHit.Y - titleHeight;
+
+                        EditorCamera.ApplyToRenderer();
+                        var pickHit = EditorGlobals.CurrentGraph.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
+                        if (pickHit.Hit)
+                            spawnPos = pickHit.Position;
+                        else if (EditorCameraNode != null)
+                            spawnPos = EditorCameraNode.WorldPosition + EditorCameraNode.Forward * 5f;
+                    }
+
+                    var result = GameNodeDropHelper.TryCreateGraphNodeFromScript(dragContent.FilePath);
+                    if (!result.Success)
+                    {
+                        GameNodeDropHelper.ShowError(OwnerUI, result.Error);
+                        return;
+                    }
+
+                    var nodeInstance = result.Node!;
+                    nodeInstance.LocalPosition = spawnPos;
+
+                    EditorGlobals.CurrentGraph.AddRoot(nodeInstance);
+                    EditorGlobals.SelectedNode = nodeInstance;
+                    EditorGlobals.SelectedObject = nodeInstance;
+
+                    RequestDeferredBake(EditorGlobals.CurrentGraph);
+                    Console.WriteLine($"[SceneView] Successfully dropped GameNode script: {nodeInstance.Name} at {spawnPos}");
+                }
+                else if (dragContent.Extension == ".node")
+                {
+                    TryDropSavedNode(dragContent.FilePath);
+                }
+                else if (ParticleFXNode.IsParticleFxPath(dragContent.FilePath)
+                    || string.Equals(dragContent.Extension, ".particlefx.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDropParticleFx(dragContent.FilePath);
+                }
+                else if (SoundNode.IsAudioPath(dragContent.FilePath)
+                    || dragContent.Extension == ".wav" || dragContent.Extension == ".mp3")
+                {
+                    TryDropSound(dragContent.FilePath);
+                }
+                else if (dragContent.Extension == ".pk3")
+                {
+                    Console.WriteLine($"[SceneView] Loading map archive: {dragContent.FilePath}");
+                    try
+                    {
+                        using (var zipFile = new ICSharpCode.SharpZipLib.Zip.ZipFile(dragContent.FilePath))
+                        {
+                            ICSharpCode.SharpZipLib.Zip.ZipEntry? bspEntry = null;
+                            foreach (ICSharpCode.SharpZipLib.Zip.ZipEntry entry in zipFile)
+                            {
+                                if (entry.IsFile && entry.Name.EndsWith(".bsp", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    bspEntry = entry;
+                                    break;
+                                }
+                            }
+
+                            if (bspEntry != null)
+                            {
+                                Console.WriteLine($"[SceneView] Found BSP map: {bspEntry.Name}");
+                                byte[] bspData;
+                                using (var bspStream = zipFile.GetInputStream(bspEntry))
+                                using (var ms = new MemoryStream())
+                                {
+                                    bspStream.CopyTo(ms);
+                                    bspData = ms.ToArray();
+                                }
+
+                                Func<string, byte[]?> getFileBytes = (path) =>
+                                {
+                                    foreach (ICSharpCode.SharpZipLib.Zip.ZipEntry entry in zipFile)
+                                    {
+                                        if (entry.IsFile && string.Equals(entry.Name, path, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            using (var s = zipFile.GetInputStream(entry))
+                                            using (var ms = new MemoryStream())
+                                            {
+                                                s.CopyTo(ms);
+                                                return ms.ToArray();
+                                            }
+                                        }
+                                    }
+                                    return null;
+                                };
+
+                                var mapNode = Virtual3D.IO.BSPLoader.LoadMap(bspData, getFileBytes, out var failedTextures, out var entityString);
+                                mapNode.Name = System.IO.Path.GetFileNameWithoutExtension(dragContent.FilePath);
+
+                                // Generate a file in the project root, <mapname>.txt containing every entity and its parameters/values
+                                try
+                                {
+                                    string projectRoot = Directory.GetCurrentDirectory();
+                                    while (projectRoot != null && !File.Exists(Path.Combine(projectRoot, "YGame.slnx")) && Directory.GetParent(projectRoot) != null)
+                                    {
+                                        projectRoot = Directory.GetParent(projectRoot).FullName;
+                                    }
+                                    if (string.IsNullOrEmpty(projectRoot) || !File.Exists(Path.Combine(projectRoot, "YGame.slnx")))
+                                    {
+                                        projectRoot = Directory.GetCurrentDirectory();
+                                    }
+                                    string outputFilePath = Path.Combine(projectRoot, $"{mapNode.Name}.txt");
+                                    File.WriteAllText(outputFilePath, entityString);
+                                    Console.WriteLine($"[SceneView] Generated entity export file: {outputFilePath}");
+                                }
+                                catch (Exception fileEx)
+                                {
+                                    Console.WriteLine($"[SceneView] Failed to write entity log: {fileEx.Message}");
+                                }
+
+                                EditorGlobals.CurrentGraph.AddRoot(mapNode);
+                                EditorGlobals.SelectedNode = mapNode;
+                                EditorGlobals.SelectedObject = mapNode;
+
+                                RequestDeferredBake(EditorGlobals.CurrentGraph);
+                                Console.WriteLine($"[SceneView] Successfully loaded BSP Map: {mapNode.Name}");
+
+                                if (failedTextures.Count > 0)
+                                {
+                                    string errMsg = "Failed to load the following textures from PK3:\n\n" + string.Join("\n", failedTextures.Take(25));
+                                    if (failedTextures.Count > 25) errMsg += $"\n... and {failedTextures.Count - 25} more.";
+                                    Virtual3D.UI.IMessageBox.Show(OwnerUI, "Texture Load Failures", errMsg);
+                                }
+                            }
+                            else
+                            {
+                                Console.WriteLine("[SceneView] No .bsp file found in the archive.");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneView] Error loading pk3 file: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        private void CollectSelectableNodes(System.Collections.Generic.IEnumerable<GraphNode> currentNodes, System.Collections.Generic.List<GraphNode> list)
+        {
+            foreach (var node in currentNodes)
+            {
+                if (node.Name != "Editor Camera" && 
+                    node.Name != "Translation Gizmo" && node.Name != "Gizmo_X" && node.Name != "Gizmo_Y" && node.Name != "Gizmo_Z" &&
+                    node.Name != "Rotation Gizmo" && node.Name != "Gizmo_RotX" && node.Name != "Gizmo_RotY" && node.Name != "Gizmo_RotZ" &&
+                    node.Name != "Omni Gizmo")
+                {
+                    list.Add(node);
+                }
+                CollectSelectableNodes(node.Children.OfType<GraphNode>(), list);
+            }
+        }
+
+        private void UpdateActiveGizmo()
+        {
+            if (EditorGlobals.EditMode == ObjectEditMode.Omni)
+            {
+                if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is OmniGizmo))
+                {
+                    if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    {
+                        EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                    }
+                    EditorGlobals.CurrentGizmo = new OmniGizmo();
+                }
+            }
+            else if (EditorGlobals.EditMode == ObjectEditMode.Translate)
+            {
+                if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is TranslateGizmo))
+                {
+                    if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    {
+                        EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                    }
+                    EditorGlobals.CurrentGizmo = new TranslateGizmo();
+                }
+            }
+            else if (EditorGlobals.EditMode == ObjectEditMode.Rotate)
+            {
+                if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is RotateGizmo))
+                {
+                    if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    {
+                        EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                    }
+                    EditorGlobals.CurrentGizmo = new RotateGizmo();
+                }
+            }
+            else
+            {
+                if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
+                {
+                    EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                }
+                EditorGlobals.CurrentGizmo = null;
+            }
+        }
+
+        private void CommitIconSelection(GraphNode node)
+        {
+            EditorGlobals.PropertyTargetPinned = false;
+            EditorGlobals.SelectedNode = node;
+            EditorGlobals.SelectedObject = node;
+        }
+
+        private static bool IsGizmoAxisNode(GraphNode node)
+        {
+            return node.Name is "Gizmo_X" or "Gizmo_Y" or "Gizmo_Z"
+                or "Gizmo_XY" or "Gizmo_YZ" or "Gizmo_XZ"
+                or "Gizmo_RotX" or "Gizmo_RotY" or "Gizmo_RotZ"
+                or "Gizmo_Center";
+        }
+
+        private static bool IsGizmoPickNode(GraphNode node)
+        {
+            if (IsGizmoAxisNode(node)) return true;
+            return node.Name is "Translation Gizmo" or "Rotation Gizmo";
+        }
+
+        private static bool IsLightOrCameraNode(GraphNode node)
+        {
+            if (node.Name == "Editor Camera") return true;
+            if (node is SoundNode) return true;
+            if (node.GetComponent<GameLight3D>() != null) return true;
+            if (node.GetComponent<CameraComponent>() != null) return true;
+            return false;
+        }
+
+        private void ApplySelectionFromSceneHit(RayCastHit sceneHit)
+        {
+            var hitNode = sceneHit.HitNode!;
+            if (EditorGlobals.CurrentSelectMode == SelectMode.Node)
+            {
+                EditorGlobals.SetSelection(hitNode, hitNode, pinPropertyTarget: false);
+            }
+            else if (EditorGlobals.CurrentSelectMode == SelectMode.Mesh)
+            {
+                NodeComponent? comp = null;
+                if (sceneHit.HitComponent is StaticMeshComponent || sceneHit.HitComponent is SkeletalMeshComponent)
+                    comp = sceneHit.HitComponent;
+                else
+                {
+                    comp = hitNode.GetComponent<StaticMeshComponent>() as NodeComponent
+                        ?? hitNode.GetComponent<SkeletalMeshComponent>() as NodeComponent;
+                }
+
+                if (comp != null)
+                    EditorGlobals.SetSelection(hitNode, comp, pinPropertyTarget: true);
+            }
+            else if (EditorGlobals.CurrentSelectMode == SelectMode.Material)
+            {
+                object? mat = null;
+                if (sceneHit.HitComponent is StaticMeshComponent smc) mat = smc.Material;
+                else if (sceneHit.HitComponent is SkeletalMeshComponent skmc) mat = skmc.Material;
+
+                if (mat == null)
+                {
+                    var sm = hitNode.GetComponent<StaticMeshComponent>();
+                    if (sm != null) mat = sm.Material;
+                    else
+                    {
+                        var skm = hitNode.GetComponent<SkeletalMeshComponent>();
+                        if (skm != null) mat = skm.Material;
+                    }
+                }
+
+                if (mat != null)
+                    EditorGlobals.SetSelection(hitNode, mat, pinPropertyTarget: true);
+            }
+        }
+
+        private bool IsOverSelectedNodeGizmo(
+            float localMouseX,
+            float localMouseY,
+            Vector2 viewportSize,
+            GraphNode node,
+            CameraComponent camera)
+        {
+            EditorCamera!.ApplyToRenderer();
+            var hit = EditorGlobals.CurrentGraph!.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: true);
+            if (hit.Hit && hit.HitNode != null && IsGizmoPickNode(hit.HitNode))
+                return true;
+
+            if (!TryGetGizmoScreenMetrics(node, camera, viewportSize, out Vector2 center, out float screenRadius))
+                return false;
+
+            float dx = localMouseX - center.X;
+            float dy = localMouseY - center.Y;
+            return (dx * dx + dy * dy) <= screenRadius * screenRadius;
+        }
+
+        private bool TryCommitLightCameraGizmoClick(float localMouseX, float localMouseY, CameraComponent activeCam, Vector2 viewportSize)
+        {
+            GraphNode? target = EditorGlobals.SelectedNode;
+            if (target == null || !IsLightOrCameraNode(target))
+                return false;
+
+            if (!IsOverSelectedNodeGizmo(localMouseX, localMouseY, viewportSize, target, activeCam))
+                return false;
+
+            EditorGlobals.PropertyTargetPinned = false;
+            EditorGlobals.SelectedNode = target;
+            EditorGlobals.SelectedObject = target;
+            Console.WriteLine($"[SceneView] Selected {target.Name} via gizmo click.");
+            return true;
+        }
+
+        private GraphNode? FindIconHoverTarget(float localMouseX, float localMouseY, CameraComponent activeCam, Vector2 viewportSize)
+        {
+            GraphNode? bestNode = null;
+            float bestDistSq = IconPickRadius * IconPickRadius;
+
+            var lights = new List<GameLight3D>();
+            FindLightsInGraph(EditorGlobals.CurrentGraph!, lights);
+            foreach (var light in lights)
+            {
+                if (light.Owner == null) continue;
+                Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
+                if (screenPos == Vector2.Zero) continue;
+
+                float dx = localMouseX - screenPos.X;
+                float dy = localMouseY - screenPos.Y;
+                float distSq = dx * dx + dy * dy;
+                if (distSq <= bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestNode = light.Owner;
+                }
+            }
+
+            var cameras = new List<CameraComponent>();
+            FindCamerasInGraph(EditorGlobals.CurrentGraph!, cameras);
+            foreach (var cam in cameras)
+            {
+                if (cam.Owner == null) continue;
+                Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
+                if (screenPos == Vector2.Zero) continue;
+
+                float dx = localMouseX - screenPos.X;
+                float dy = localMouseY - screenPos.Y;
+                float distSq = dx * dx + dy * dy;
+                if (distSq <= bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestNode = cam.Owner;
+                }
+            }
+
+            var sounds = new List<SoundNode>();
+            FindSoundNodesInGraph(EditorGlobals.CurrentGraph!, sounds);
+            foreach (var sound in sounds)
+            {
+                Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
+                if (screenPos == Vector2.Zero) continue;
+
+                float dx = localMouseX - screenPos.X;
+                float dy = localMouseY - screenPos.Y;
+                float distSq = dx * dx + dy * dy;
+                if (distSq <= bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestNode = sound;
+                }
+            }
+
+            return bestNode;
+        }
+
+        private bool TryGetGizmoScreenMetrics(
+            GraphNode node,
+            CameraComponent camera,
+            Vector2 viewportSize,
+            out Vector2 center,
+            out float screenRadius)
+        {
+            center = ProjectToScreen(node.WorldPosition, camera, viewportSize);
+            screenRadius = 0f;
+            if (center == Vector2.Zero)
+                return false;
+
+            Vector3 camPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
+            float distance = (node.WorldPosition - camPos).Length;
+            float worldExtent = distance * 0.264f * 1.1f;
+
+            Vector3 right = EditorCameraNode?.WorldMatrix.Row0.Xyz.Normalized() ?? Vector3.UnitX;
+            Vector3 worldOffset = node.WorldPosition + right * worldExtent;
+            Vector2 edge = ProjectToScreen(worldOffset, camera, viewportSize);
+            screenRadius = edge != Vector2.Zero ? (edge - center).Length : 0f;
+            screenRadius = Math.Max(screenRadius, 32f);
+            return true;
+        }
+
+        private void DrawSelectedLightCameraAxisProbes(Draw2D renderer, CameraComponent activeCam, Vector2 viewportSize, float titleHeight)
+        {
+            var selected = EditorGlobals.SelectedNode;
+            if (selected == null || !IsLightOrCameraNode(selected) || EditorGlobals.CurrentGraph == null)
+                return;
+
+            if (selected.Name == "Editor Camera")
+                return;
+
+            DrawAxisProbesAt(renderer, activeCam, viewportSize, titleHeight, selected.WorldPosition, selected);
+        }
+
+        private void DrawTranslateDragAxisProbes(Draw2D renderer, CameraComponent activeCam, Vector2 viewportSize, float titleHeight)
+        {
+            var gizmo = EditorGlobals.CurrentGizmo;
+            if (gizmo == null || !gizmo.IsDragging || gizmo.DragVisual.Kind != GizmoDragKind.Translate)
+                return;
+
+            var selected = EditorGlobals.SelectedNode;
+            if (selected == null || EditorGlobals.CurrentGraph == null)
+                return;
+
+            DrawAxisProbesAt(renderer, activeCam, viewportSize, titleHeight, selected.WorldPosition, selected);
+        }
+
+        private void DrawAxisProbesAt(
+            Draw2D renderer,
+            CameraComponent activeCam,
+            Vector2 viewportSize,
+            float titleHeight,
+            Vector3 origin,
+            GraphNode excludeNode)
+        {
+            ResolveAxisProbeHits(EditorGlobals.CurrentGraph!, origin, excludeNode);
+            for (int i = 0; i < AxisProbeDirections.Length; i++)
+            {
+                if (!_axisProbeHasHit[i])
+                    continue;
+                DrawAxisProbeSegment(renderer, activeCam, viewportSize, titleHeight, origin, _axisProbeEnds[i], AxisProbeColors[i]);
+            }
+        }
+
+        private void ResolveAxisProbeHits(GameGraph graph, Vector3 origin, GraphNode selectedNode)
+        {
+            if (_axisProbeCacheNode == selectedNode
+                && (_axisProbeCacheOrigin - origin).LengthSquared < AxisProbeOriginEpsSq)
+                return;
+
+            _axisProbeCacheNode = selectedNode;
+            _axisProbeCacheOrigin = origin;
+            Array.Clear(_axisProbeHasHit, 0, _axisProbeHasHit.Length);
+
+            CollectTerrainNodes(graph, _axisProbeTerrains);
+
+            _axisProbeIgnore.Clear();
+            _axisProbeIgnore.Add(selectedNode);
+            for (int t = 0; t < _axisProbeTerrains.Count; t++)
+                _axisProbeIgnore.Add(_axisProbeTerrains[t]);
+
+            for (int i = 0; i < AxisProbeDirections.Length; i++)
+            {
+                _axisProbeStarts[i] = origin;
+                _axisProbeFarPoints[i] = origin + AxisProbeDirections[i] * AxisProbeMaxDistance;
+            }
+
+            // Meshes only (terrain is ignored). Heightfield handles the floor line.
+            RayCastHit[] meshHits = graph.RayCastBatch(_axisProbeStarts, _axisProbeFarPoints, _axisProbeIgnore, ignoreSubtrees: true);
+            for (int i = 0; i < meshHits.Length && i < _axisProbeHasHit.Length; i++)
+            {
+                if (!meshHits[i].Hit || !IsValidAxisProbeHit(meshHits[i], selectedNode))
+                    continue;
+                _axisProbeHasHit[i] = true;
+                _axisProbeEnds[i] = meshHits[i].Position;
+            }
+
+            MergeTerrainAxisProbes(origin, selectedNode);
+        }
+
+        private void MergeTerrainAxisProbes(Vector3 origin, GraphNode selectedNode)
+        {
+            const int downIndex = 3; // -Y
+            for (int t = 0; t < _axisProbeTerrains.Count; t++)
+            {
+                TerrainData terrain = _axisProbeTerrains[t];
+                if (terrain == selectedNode || !terrain.IsActive)
+                    continue;
+
+                if (terrain.TryGetHeightAtWorld(origin.X, origin.Z, out float floorY))
+                {
+                    float drop = origin.Y - floorY;
+                    if (drop > 0.05f && drop <= AxisProbeMaxDistance)
+                        ConsiderAxisProbeHit(downIndex, new Vector3(origin.X, floorY, origin.Z), origin);
+                }
+
+                for (int i = 0; i < AxisProbeDirections.Length; i++)
+                {
+                    if (i == downIndex)
+                        continue;
+                    if (!terrain.RayIntersect(origin, AxisProbeDirections[i], out Vector3 hitPoint, steps: 64, maxDist: AxisProbeMaxDistance))
+                        continue;
+                    float dist = (hitPoint - origin).Length;
+                    if (dist <= 0.05f)
+                        continue;
+                    ConsiderAxisProbeHit(i, hitPoint, origin);
+                }
+            }
+        }
+
+        private void ConsiderAxisProbeHit(int index, Vector3 hitPosition, Vector3 origin)
+        {
+            float dist = (hitPosition - origin).Length;
+            if (dist <= 0.05f || dist > AxisProbeMaxDistance)
+                return;
+
+            if (_axisProbeHasHit[index])
+            {
+                float existing = (_axisProbeEnds[index] - origin).Length;
+                if (dist >= existing)
+                    return;
+            }
+
+            _axisProbeHasHit[index] = true;
+            _axisProbeEnds[index] = hitPosition;
+        }
+
+        private static void CollectTerrainNodes(GameGraph graph, List<TerrainData> terrains)
+        {
+            terrains.Clear();
+            foreach (var root in graph.Roots)
+                CollectTerrainNodes(root, terrains);
+        }
+
+        private static void CollectTerrainNodes(GraphNode node, List<TerrainData> terrains)
+        {
+            if (node is TerrainData terrain)
+                terrains.Add(terrain);
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    CollectTerrainNodes(gn, terrains);
+            }
+        }
+
+        private void DrawAxisProbeSegment(
+            Draw2D renderer,
+            CameraComponent activeCam,
+            Vector2 viewportSize,
+            float titleHeight,
+            Vector3 origin,
+            Vector3 end,
+            Vector4 color)
+        {
+            Matrix4 view = activeCam.GetViewMatrix();
+            Matrix4 proj = activeCam.GetProjectionMatrix();
+            Vector4 clipStart = new Vector4(origin, 1.0f) * view * proj;
+            Vector4 clipEnd = new Vector4(end, 1.0f) * view * proj;
+
+            if (!ClipHomogeneousSegmentToNearPlane(ref clipStart, ref clipEnd))
+                return;
+
+            Vector2 screenStart = ClipSpaceToScreen(clipStart, viewportSize);
+            Vector2 screenEnd = ClipSpaceToScreen(clipEnd, viewportSize);
+            screenStart.Y += titleHeight;
+            screenEnd.Y += titleHeight;
+
+            var clipMin = new Vector2(0f, titleHeight);
+            var clipMax = new Vector2(viewportSize.X, titleHeight + viewportSize.Y);
+            if (!ClipLineToRect(ref screenStart, ref screenEnd, clipMin, clipMax))
+                return;
+
+            if ((screenEnd - screenStart).LengthSquared < 0.25f)
+                return;
+
+            renderer.DrawLine(screenStart, screenEnd, color, AxisProbeLineThickness);
+        }
+
+        private static Vector2 ClipSpaceToScreen(Vector4 clip, Vector2 viewportSize)
+        {
+            Vector3 ndc = clip.Xyz / clip.W;
+            return new Vector2(
+                (ndc.X + 1.0f) * 0.5f * viewportSize.X,
+                (1.0f - ndc.Y) * 0.5f * viewportSize.Y);
+        }
+
+        private static bool ClipHomogeneousSegmentToNearPlane(ref Vector4 a, ref Vector4 b, float minW = 1e-4f)
+        {
+            if (a.W >= minW && b.W >= minW)
+                return true;
+            if (a.W < minW && b.W < minW)
+                return false;
+
+            float t = (minW - a.W) / (b.W - a.W);
+            Vector4 clipped = a + (b - a) * t;
+            if (a.W < minW)
+                a = clipped;
+            else
+                b = clipped;
+            return true;
+        }
+
+        private static bool ClipLineToRect(ref Vector2 p0, ref Vector2 p1, Vector2 min, Vector2 max)
+        {
+            const int Inside = 0, Left = 1, Right = 2, Bottom = 4, Top = 8;
+
+            static int OutCode(Vector2 p, Vector2 rectMin, Vector2 rectMax)
+            {
+                int code = Inside;
+                if (p.X < rectMin.X) code |= Left;
+                else if (p.X > rectMax.X) code |= Right;
+                if (p.Y < rectMin.Y) code |= Bottom;
+                else if (p.Y > rectMax.Y) code |= Top;
+                return code;
+            }
+
+            int code0 = OutCode(p0, min, max);
+            int code1 = OutCode(p1, min, max);
+
+            while (true)
+            {
+                if ((code0 | code1) == 0)
+                    return true;
+                if ((code0 & code1) != 0)
+                    return false;
+
+                int outCodeOut = code0 != 0 ? code0 : code1;
+                Vector2 p = Vector2.Zero;
+                float dx = p1.X - p0.X;
+                float dy = p1.Y - p0.Y;
+
+                if ((outCodeOut & Top) != 0)
+                {
+                    if (Math.Abs(dy) < 1e-8f) return false;
+                    p.X = p0.X + dx * (max.Y - p0.Y) / dy;
+                    p.Y = max.Y;
+                }
+                else if ((outCodeOut & Bottom) != 0)
+                {
+                    if (Math.Abs(dy) < 1e-8f) return false;
+                    p.X = p0.X + dx * (min.Y - p0.Y) / dy;
+                    p.Y = min.Y;
+                }
+                else if ((outCodeOut & Right) != 0)
+                {
+                    if (Math.Abs(dx) < 1e-8f) return false;
+                    p.Y = p0.Y + dy * (max.X - p0.X) / dx;
+                    p.X = max.X;
+                }
+                else if ((outCodeOut & Left) != 0)
+                {
+                    if (Math.Abs(dx) < 1e-8f) return false;
+                    p.Y = p0.Y + dy * (min.X - p0.X) / dx;
+                    p.X = min.X;
+                }
+
+                if (outCodeOut == code0)
+                {
+                    p0 = p;
+                    code0 = OutCode(p0, min, max);
+                }
+                else
+                {
+                    p1 = p;
+                    code1 = OutCode(p1, min, max);
+                }
+            }
+        }
+
+        private static bool IsValidAxisProbeHit(RayCastHit hit, GraphNode selectedNode)
+        {
+            if (hit.HitNode == null)
+                return false;
+
+            if (hit.HitNode == selectedNode)
+                return false;
+
+            if (hit.HitNode.IsEditorTransient)
+                return false;
+
+            if (IsGizmoPickNode(hit.HitNode) || hit.HitNode.Name.StartsWith("Frustum_", StringComparison.Ordinal))
+                return false;
+
+            return hit.Distance > 0.05f;
+        }
+
+        private Vector2 ProjectToScreen(Vector3 worldPos, CameraComponent camera, Vector2 viewportSize)
+        {
+            Matrix4 view = camera.GetViewMatrix();
+            Matrix4 proj = camera.GetProjectionMatrix();
+            Vector4 clip = new Vector4(worldPos, 1.0f) * view * proj;
+            if (clip.W <= 0f) return Vector2.Zero;
+            Vector3 ndc = clip.Xyz / clip.W;
+            return new Vector2(
+                (ndc.X + 1.0f) * 0.5f * viewportSize.X,
+                (1.0f - ndc.Y) * 0.5f * viewportSize.Y
+            );
+        }
+
+        private void FindLightsInGraph(GameGraph graph, List<GameLight3D> list)
+        {
+            foreach (var root in graph.Roots)
+            {
+                if (root.IsEditorTransient) continue;
+                FindLightsInNode(root, list);
+            }
+        }
+
+        private void FindLightsInNode(GraphNode node, List<GameLight3D> list)
+        {
+            var light = node.GetComponent<GameLight3D>();
+            if (light != null)
+            {
+                list.Add(light);
+            }
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                FindLightsInNode(child, list);
+            }
+        }
+
+        private void FindSoundNodesInGraph(GameGraph graph, List<SoundNode> list)
+        {
+            foreach (var root in graph.Roots)
+            {
+                if (root.IsEditorTransient) continue;
+                FindSoundNodesInNode(root, list);
+            }
+        }
+
+        private void FindSoundNodesInNode(GraphNode node, List<SoundNode> list)
+        {
+            if (node is SoundNode sound)
+                list.Add(sound);
+            foreach (var child in node.Children.OfType<GraphNode>())
+                FindSoundNodesInNode(child, list);
+        }
+
+        /// <summary>
+        /// Smoothly move the editor camera so <paramref name="node"/> (and mesh-bearing descendants)
+        /// fill the view, looking along the current view direction toward the bounds center.
+        /// </summary>
+        public void FrameOnNode(GraphNode node)
+        {
+            if (node == null || EditorCameraNode == null || EditorCamera == null)
+                return;
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return;
+
+            // Frame tween owns the camera; drop any Ctrl+RMB orbit session.
+            if (_orbitCamState != OrbitCamState.Idle)
+            {
+                _orbitCamState = OrbitCamState.Idle;
+                _orbitTarget = null;
+                _orbitRadius = 0f;
+            }
+
+            if (!TryComputeFramePose(node, out Vector3 endPos, out float endPitch, out float endYaw))
+                return;
+
+            BeginFrameCameraAnimation(endPos, endPitch, endYaw);
+        }
+
+        private void UpdateSelectionOrbitCamera(GraphNode selected, float dt, Vector2 mouseDelta)
+        {
+            if (EditorCameraNode == null || EditorCamera == null)
+                return;
+
+            if (_orbitCamState == OrbitCamState.Idle || !ReferenceEquals(_orbitTarget, selected))
+            {
+                if (!TryGetNodeFocus(selected, out Vector3 pivot, out float idealDistance))
+                    return;
+
+                _orbitTarget = selected;
+                _orbitPivot = pivot;
+
+                if (NeedsOrbitApproach(pivot, idealDistance))
+                {
+                    _orbitCamState = OrbitCamState.Approaching;
+                    if (TryComputeFramePose(selected, out Vector3 endPos, out float endPitch, out float endYaw))
+                        BeginFrameCameraAnimation(endPos, endPitch, endYaw);
+                    else
+                        EnterOrbitAround(pivot);
+                }
+                else
+                {
+                    EnterOrbitAround(pivot);
+                }
+            }
+
+            if (_orbitCamState == OrbitCamState.Approaching)
+            {
+                UpdateFrameCameraAnimation(dt);
+                if (!_frameAnimActive)
+                {
+                    if (TryGetNodeFocus(selected, out Vector3 pivot, out _))
+                        EnterOrbitAround(pivot);
+                    else
+                        CancelOrbitCamera();
+                }
+                return;
+            }
+
+            if (_orbitCamState != OrbitCamState.Orbiting)
+                return;
+
+            // Keep pivot locked to the selection's current focus while orbiting.
+            if (TryGetNodeFocus(selected, out Vector3 livePivot, out _))
+                _orbitPivot = livePivot;
+
+            _cameraYaw -= mouseDelta.X * OrbitMouseSensitivity;
+            _cameraPitch -= mouseDelta.Y * OrbitMouseSensitivity;
+            _cameraPitch = MathHelper.Clamp(_cameraPitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
+
+            ApplyOrbitCameraPose();
+        }
+
+        private void EnterOrbitAround(Vector3 pivot)
+        {
+            if (EditorCameraNode == null)
+                return;
+
+            _orbitPivot = pivot;
+            Vector3 camPos = EditorCameraNode.WorldPosition;
+            float radius = (camPos - pivot).Length;
+            if (radius < 1e-3f)
+                radius = Math.Max(EditorCamera?.NearPlane * 8f ?? 1f, 1f);
+
+            _orbitRadius = radius;
+
+            // Lock look-at so the orbit sphere stays centered on the pivot.
+            Vector3 look = pivot - camPos;
+            if (look.LengthSquared > 1e-8f)
+            {
+                look.Normalize();
+                float pitch = MathF.Asin(Math.Clamp(look.Y, -1f, 1f));
+                float yaw = MathF.Atan2(-look.X, -look.Z);
+                _cameraPitch = MathHelper.Clamp(pitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
+                _cameraYaw = yaw;
+            }
+
+            _orbitCamState = OrbitCamState.Orbiting;
+            CancelFrameCameraAnimation();
+            ApplyOrbitCameraPose();
+        }
+
+        private void ApplyOrbitCameraPose()
+        {
+            if (EditorCameraNode == null)
+                return;
+
+            EditorCameraNode.LocalRotation =
+                Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
+            EditorCameraNode.UpdateWorldTransform(
+                EditorCameraNode.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+
+            Vector3 forward = EditorCameraNode.Forward;
+            if (forward.LengthSquared < 1e-8f)
+                forward = -Vector3.UnitZ;
+            else
+                forward.Normalize();
+
+            EditorCameraNode.LocalPosition = _orbitPivot - forward * _orbitRadius;
+            EditorCameraNode.UpdateWorldTransform(
+                EditorCameraNode.Parent is GraphNode parent ? parent.WorldMatrix : Matrix4.Identity);
+        }
+
+        private void CancelOrbitCamera()
+        {
+            if (_orbitCamState == OrbitCamState.Approaching)
+                CancelFrameCameraAnimation();
+
+            _orbitCamState = OrbitCamState.Idle;
+            _orbitTarget = null;
+            _orbitRadius = 0f;
+        }
+
+        private bool NeedsOrbitApproach(Vector3 pivot, float idealDistance)
+        {
+            if (EditorCameraNode == null)
+                return true;
+
+            Vector3 camPos = EditorCameraNode.WorldPosition;
+            float dist = (camPos - pivot).Length;
+            if (dist > idealDistance * OrbitFarDistanceFactor)
+                return true;
+
+            Vector3 toPivot = pivot - camPos;
+            if (toPivot.LengthSquared < 1e-8f)
+                return false;
+
+            toPivot.Normalize();
+            Vector3 forward = EditorCameraNode.Forward;
+            if (forward.LengthSquared < 1e-8f)
+                return true;
+            forward.Normalize();
+
+            return Vector3.Dot(forward, toPivot) < OrbitAlignDotMin;
+        }
+
+        private bool TryGetNodeFocus(GraphNode node, out Vector3 center, out float idealDistance)
+        {
+            center = default;
+            idealDistance = 1f;
+            if (node == null || EditorCamera == null)
+                return false;
+
+            EnsureNodeWorldTransforms(node);
+
+            if (!TryCollectMeshWorldBounds(node, out BoundingBox bounds))
+            {
+                Vector3 pos = node.WorldPosition;
+                float pad = 0.5f;
+                bounds = new BoundingBox(pos - new Vector3(pad), pos + new Vector3(pad));
+            }
+
+            center = (bounds.Min + bounds.Max) * 0.5f;
+            Vector3 half = (bounds.Max - bounds.Min) * 0.5f;
+            float radius = half.Length;
+            if (radius < 1e-3f)
+                radius = 0.5f;
+
+            float fovY = MathHelper.DegreesToRadians(Math.Clamp(EditorCamera.FieldOfView, 10f, 120f));
+            float aspect = Math.Max(EditorCamera.AspectRatio, 0.1f);
+            float halfFovY = fovY * 0.5f;
+            float halfFovX = MathF.Atan(MathF.Tan(halfFovY) * aspect);
+            float fitFov = MathF.Min(halfFovX, halfFovY);
+            idealDistance = radius / MathF.Max(MathF.Sin(fitFov), 1e-4f);
+            idealDistance *= 1.2f;
+            idealDistance = Math.Max(idealDistance, EditorCamera.NearPlane * 8f);
+            return true;
+        }
+
+        private bool TryComputeFramePose(GraphNode node, out Vector3 endPos, out float endPitch, out float endYaw)
+        {
+            endPos = default;
+            endPitch = _cameraPitch;
+            endYaw = _cameraYaw;
+            if (EditorCameraNode == null || !TryGetNodeFocus(node, out Vector3 center, out float distance))
+                return false;
+
+            Vector3 forward = EditorCameraNode.Forward;
+            if (forward.LengthSquared < 1e-8f)
+                forward = -Vector3.UnitZ;
+            else
+                forward.Normalize();
+
+            endPos = center - forward * distance;
+
+            Vector3 look = center - endPos;
+            if (look.LengthSquared > 1e-8f)
+            {
+                look.Normalize();
+                float pitch = MathF.Asin(Math.Clamp(look.Y, -1f, 1f));
+                float yaw = MathF.Atan2(-look.X, -look.Z);
+                endPitch = MathHelper.Clamp(pitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
+                endYaw = yaw;
+            }
+
+            return true;
+        }
+
+        private void EnsureNodeWorldTransforms(GraphNode node)
+        {
+            if (EditorGlobals.CurrentGraph != null)
+            {
+                foreach (var root in EditorGlobals.CurrentGraph.Roots)
+                    root.UpdateWorldTransform(Matrix4.Identity);
+            }
+            else
+            {
+                GraphNode root = node;
+                while (root.Parent is GraphNode parent)
+                    root = parent;
+                root.UpdateWorldTransform(Matrix4.Identity);
+            }
+        }
+
+        private void BeginFrameCameraAnimation(Vector3 endPos, float endPitch, float endYaw)
+        {
+            if (EditorCameraNode == null)
+                return;
+
+            _frameStartPos = EditorCameraNode.LocalPosition;
+            _frameStartPitch = _cameraPitch;
+            _frameStartYaw = _cameraYaw;
+            _frameEndPos = endPos;
+            _frameEndPitch = endPitch;
+            _frameEndYaw = UnwrapAngleToward(_frameStartYaw, endYaw);
+            _frameAnimElapsed = 0f;
+            _frameAnimActive = true;
+
+            // Apply first sample immediately so a zero-dt frame still shows motion start.
+            ApplyFrameCameraPose(0f);
+        }
+
+        private void CancelFrameCameraAnimation()
+        {
+            _frameAnimActive = false;
+            _frameAnimElapsed = 0f;
+        }
+
+        private void UpdateFrameCameraAnimation(float dt)
+        {
+            if (!_frameAnimActive || EditorCameraNode == null)
+                return;
+
+            _frameAnimElapsed += Math.Max(dt, 0f);
+            float u = Math.Clamp(_frameAnimElapsed / FrameAnimDuration, 0f, 1f);
+            // Ease-out cubic: fast start, settles cleanly on the framed pose.
+            float t = 1f - MathF.Pow(1f - u, 3f);
+            ApplyFrameCameraPose(t);
+
+            if (u >= 1f)
+            {
+                _cameraPitch = _frameEndPitch;
+                _cameraYaw = _frameEndYaw;
+                CancelFrameCameraAnimation();
+            }
+        }
+
+        private void ApplyFrameCameraPose(float t)
+        {
+            if (EditorCameraNode == null)
+                return;
+
+            Vector3 pos = Vector3.Lerp(_frameStartPos, _frameEndPos, t);
+            float pitch = _frameStartPitch + (_frameEndPitch - _frameStartPitch) * t;
+            float yaw = _frameStartYaw + (_frameEndYaw - _frameStartYaw) * t;
+
+            _cameraPitch = pitch;
+            _cameraYaw = yaw;
+            EditorCameraNode.LocalPosition = pos;
+            EditorCameraNode.LocalRotation =
+                Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
+            EditorCameraNode.UpdateWorldTransform(
+                EditorCameraNode.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+        }
+
+        /// <summary>Adjust <paramref name="to"/> by ±2π so lerp takes the short arc from <paramref name="from"/>.</summary>
+        private static float UnwrapAngleToward(float from, float to)
+        {
+            float delta = to - from;
+            while (delta > MathF.PI) delta -= MathHelper.TwoPi;
+            while (delta < -MathF.PI) delta += MathHelper.TwoPi;
+            return from + delta;
+        }
+
+        private static bool TryCollectMeshWorldBounds(GraphNode node, out BoundingBox bounds)
+        {
+            bounds = default;
+            bool any = false;
+            CollectMeshWorldBoundsRecursive(node, ref bounds, ref any);
+            return any;
+        }
+
+        private static void CollectMeshWorldBoundsRecursive(GraphNode node, ref BoundingBox bounds, ref bool any)
+        {
+            foreach (var comp in node.Components)
+            {
+                Mesh? mesh = comp switch
+                {
+                    StaticMeshComponent sm => sm.Mesh,
+                    SkeletalMeshComponent sk => sk.Mesh,
+                    _ => null
+                };
+                if (mesh == null)
+                    continue;
+
+                Matrix4 world = comp.Owner?.WorldMatrix ?? node.WorldMatrix;
+                BoundingBox worldBox = mesh.LocalAABB.Transform(world);
+                if (!any)
+                {
+                    bounds = worldBox;
+                    any = true;
+                }
+                else
+                {
+                    bounds.Merge(worldBox);
+                }
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                CollectMeshWorldBoundsRecursive(child, ref bounds, ref any);
+        }
+
+        private void PumpDeferred3dAfterPresent()
+        {
+            if (!_defer3dAfterPresent)
+                return;
+            _defer3dAfterPresent = false;
+            if (GameRenderer == null || EditorGlobals.CurrentGraph == null)
+                return;
+            var cam = _deferred3dCamera ?? GetActiveCamera();
+            if (cam == null)
+                return;
+            if (GameRenderer is GameRenderer csharp && csharp.IsRenderTaskInFlight)
+                return;
+
+            if (GameRenderer is GameRendererRust rustBackend)
+                GameRendererRust.BindCurrent(rustBackend);
+
+            try
+            {
+                if (_useDx12Deferred && _dxCtx != null)
+                    GameRenderer.Render(_dxCtx, cam, EditorGlobals.CurrentGraph);
+                else if (_rt != null)
+                    GameRenderer.Render(_rt, cam, EditorGlobals.CurrentGraph);
+                TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneView] Deferred 3D: {ex.Message}");
+            }
+        }
+
+        private void TryApplySelectionOutline(bool useDx12, VulkanRTManager? rt, CameraComponent activeCam)
+        {
+            if (useDx12 || rt == null || ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return;
+            _selectionOutline ??= new EditorSelectionOutline();
+            Span<int> outlineEntities = stackalloc int[EditorSelectionOutline.MaxOutlineEntities];
+            int outlineCount = EditorSelectionOutline.ResolveOutlineEntityIds(outlineEntities);
+            if (outlineCount > 0)
+                _selectionOutline.Apply(rt, activeCam, outlineEntities.Slice(0, outlineCount));
+        }
+
+        public void Dispose()
+        {
+            Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
+            LightWindow.AfterSwapchainPresent -= PumpDeferred3dAfterPresent;
+            _selectionOutline?.Dispose();
+            _selectionOutline = null;
+
+            try
+            {
+                GameRenderer?.Wait();
+                if (LegacyGameRenderer != null)
+                {
+                    try { LegacyGameRenderer.WaitForGpuFrameComplete(); } catch { }
+                }
+            }
+            catch { }
+
+            GameRenderer?.Dispose();
+            GameRenderer = null;
+
+            if (_rt != null)
+            {
+                if (VulkanRTManager.Current == _rt)
+                    VulkanRTManager.Current = null;
+                _rt.Dispose();
+                _rt = null;
+            }
+
+            _dxCtx?.Dispose();
+            _dxCtx = null;
+        }
+    }
+}

@@ -1,0 +1,76 @@
+{
+  "EventID": "new_event",
+  "Description": "",
+  "Actions": [
+    {
+      "Name": "PlaySound",
+      "Type": 16,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": null,
+      "Volume": 0.5,
+      "CinematicPath": null,
+      "VariableName": null,
+      "VariableValue": null,
+      "ScriptName": "PlaySound",
+      "ScriptParams": null,
+      "CustomEventClass": "PlaySound",
+      "CustomProperties": {
+        "FileName": "assets\\Voices\\1_Narrate\\4_ThisWorld.mp3",
+        "Volume": 1,
+        "WaitUntilComplete": false
+      },
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    },
+    {
+      "Name": "PlaySound",
+      "Type": 16,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": null,
+      "Volume": 0.5,
+      "CinematicPath": null,
+      "VariableName": null,
+      "VariableValue": null,
+      "ScriptName": "PlaySound",
+      "ScriptParams": null,
+      "CustomEventClass": "PlaySound",
+      "CustomProperties": {
+        "FileName": "assets\\Voices\\1_Narrate\\3_Expendable.mp3",
+        "Volume": 1,
+        "WaitUntilComplete": true
+      },
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    }
+  ]
+}

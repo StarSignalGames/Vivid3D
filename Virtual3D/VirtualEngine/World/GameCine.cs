@@ -1,0 +1,487 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using OpenTK.Mathematics;
+using Virtual3D.Core;
+
+namespace Virtual3D.World
+{
+    /// <summary>
+    /// Playback state of a cinematic.
+    /// </summary>
+    public enum CinePlaybackState
+    {
+        Stopped,
+        Playing,
+        Paused
+    }
+
+    /// <summary>
+    /// Represents a single cinematic — a timeline of tracks that control visuals,
+    /// sound, camera, and game events. Supports both 2D cinematics (images/music/sounds)
+    /// and in-game cinematics (maps and GameSprite).
+    /// </summary>
+    public class GameCine
+    {
+        public static int ActivePlaybackCount { get; private set; }
+        public static bool IsAnyPlaying => ActivePlaybackCount > 0;
+
+        /// <summary>Unique identifier for this cinematic.</summary>
+        public string Name { get; set; } = "New Cinematic";
+
+        /// <summary>Total duration in seconds. Auto-calculated from tracks if AutoDuration is true.</summary>
+        public float Duration { get; set; } = 30f;
+
+        /// <summary>If true, Duration is automatically set to the longest track.</summary>
+        public bool AutoDuration { get; set; } = true;
+
+        /// <summary>Whether the cinematic loops back to the start on completion.</summary>
+        public bool IsLooping { get; set; } = false;
+
+        /// <summary>
+        /// When true, Left Mouse or Space during play jumps to the end (final track state),
+        /// then stops — matching natural completion (audio/narration teardown).
+        /// </summary>
+        public bool CanBeSkipped { get; set; } = false;
+
+        /// <summary>Playback speed multiplier (1.0 = normal).</summary>
+        public float PlaybackSpeed { get; set; } = 1.0f;
+
+        /// <summary>All tracks in this cinematic.</summary>
+        public List<CineTrackBase> Tracks { get; set; } = new List<CineTrackBase>();
+
+        // ── Runtime State ──────────────────────────────
+
+        /// <summary>Current playback position in seconds.</summary>
+        [JsonIgnore]
+        public float CurrentTime { get; private set; } = 0f;
+
+        /// <summary>Current playback state.</summary>
+        [JsonIgnore]
+        public CinePlaybackState State { get; private set; } = CinePlaybackState.Stopped;
+
+        /// <summary>Optional context (e.g. GameMap) used during playback to find objects.</summary>
+        [JsonIgnore]
+        public object? PlaybackContext { get; set; }
+
+        /// <summary>Fired when the cinematic completes (not called if looping).</summary>
+        [JsonIgnore]
+        public Action? OnCompleted { get; set; }
+
+        /// <summary>Fired every frame during playback with the current time.</summary>
+        [JsonIgnore]
+        public Action<float>? OnTimeChanged { get; set; }
+
+        /// <summary>
+        /// True while <see cref="Seek"/> re-applies tracks. One-shot tracks (scripts, game events)
+        /// must not spawn side effects during scrub.
+        /// </summary>
+        [JsonIgnore]
+        public static bool SuppressOneShotEvents { get; private set; }
+
+        /// <summary>
+        /// True while <see cref="FinishPlayback"/> is tearing down after applying the end time.
+        /// Continuous tracks (3D nodes, etc.) should keep their final evaluated state instead of
+        /// restoring the pre-cine snapshot.
+        /// </summary>
+        [JsonIgnore]
+        public static bool CommittingFinalState { get; private set; }
+
+        // ── Playback Controls ──────────────────────────
+
+        /// <summary>Start or resume playback from the current position.</summary>
+        public void Play()
+        {
+            bool wasStopped = State == CinePlaybackState.Stopped;
+            bool resuming = State == CinePlaybackState.Paused;
+
+            if (wasStopped)
+            {
+                // Previous cine may have left music running (StopAtEndOfCine = false) — end it now.
+                CineAudioTrack.StopPersistedMusic();
+
+                ActivePlaybackCount++;
+                CurrentTime = 0f;
+                ResetEventTracks();
+                foreach (var track in Tracks) track.OnPlaybackStart(PlaybackContext);
+            }
+
+            State = CinePlaybackState.Playing;
+            if (resuming)
+            {
+                foreach (var track in Tracks)
+                    track.Resume();
+            }
+        }
+
+        /// <summary>Pause playback at the current position.</summary>
+        public void Pause()
+        {
+            if (State == CinePlaybackState.Playing)
+            {
+                // Keep ActivePlaybackCount so IsAnyPlaying stays true while frozen
+                // (camera / listener / HUD still treat the cinematic as active).
+                State = CinePlaybackState.Paused;
+                foreach (var track in Tracks) track.Pause();
+            }
+        }
+
+        /// <summary>Stop playback and reset to the beginning.</summary>
+        public void Stop()
+        {
+            if (State == CinePlaybackState.Playing || State == CinePlaybackState.Paused)
+            {
+                ActivePlaybackCount--;
+            }
+            State = CinePlaybackState.Stopped;
+            CurrentTime = 0f;
+            foreach (var track in Tracks) track.OnPlaybackStop(PlaybackContext);
+            foreach (var track in Tracks) track.Stop();
+            ResetEventTracks();
+            GameManager.ResetTimeScale();
+
+            // Narration VO always ends with the cinematic; music tracks honor StopAtEndOfCine
+            // (false → music keeps playing until the next cinematic starts, another music
+            // track Plays, or StopAllActive / leave play mode).
+            GameManager.ActiveNarrationText = null;
+            GameManager.ActiveNarrationProgress = 0f;
+
+            if (ReferenceEquals(GameManager.ActiveCinematic, this))
+            {
+                GameManager.ActiveCinematic = null;
+                GameManager.ActiveCinematicContext = null;
+            }
+
+            // Failsafe: restore host camera if a track activated one but nothing cleared the stash.
+            if (PlaybackContext is CinePlaybackContext ctx && ctx.Camera3DStashed)
+                ctx.RestoreHostCamera(ctx.SavedActiveCamera3D);
+        }
+
+        /// <summary>Jump to a specific time without changing the playback state.</summary>
+        /// <param name="applyTracks">
+        /// When false, only the playhead time moves (editor Edit Mode scrubbing).
+        /// When true (default), tracks are re-applied at the new time.
+        /// </param>
+        public void Seek(float time, object? context = null, bool applyTracks = true)
+        {
+            CurrentTime = Math.Clamp(time, 0f, GetEffectiveDuration());
+            if (applyTracks)
+            {
+                SuppressOneShotEvents = true;
+                try
+                {
+                    ResetEventTracks();
+
+                    // Use provided context or fall back to the stored PlaybackContext
+                    object? effectiveContext = context ?? PlaybackContext;
+                    ApplyAllTracks(CurrentTime, effectiveContext);
+                }
+                finally
+                {
+                    SuppressOneShotEvents = false;
+                }
+            }
+
+            OnTimeChanged?.Invoke(CurrentTime);
+        }
+
+        /// <summary>
+        /// Skip to the playback end: apply the final moment (continuous tracks + remaining one-shots),
+        /// then stop. Same path as natural completion.
+        /// </summary>
+        public void SkipToEnd()
+        {
+            if (State != CinePlaybackState.Playing && State != CinePlaybackState.Paused)
+                return;
+
+            FinishPlayback(PlaybackContext);
+        }
+
+        /// <summary>True when Left Mouse or Space was pressed this frame (skip input).</summary>
+        public static bool WantsSkipInput()
+        {
+            return Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space)
+                || Virtual3D.Input.GameInput.IsButtonPressed((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
+        }
+
+        /// <summary>
+        /// Apply end time (fires remaining event/script keyframes, snaps continuous tracks),
+        /// then stop. Continuous animated state is kept; camera/narration/time-scale tear down as usual.
+        /// </summary>
+        private void FinishPlayback(object? context)
+        {
+            object? effectiveContext = context ?? PlaybackContext;
+            CurrentTime = GetPlaybackEndTime();
+
+            CommittingFinalState = true;
+            try
+            {
+                ApplyAllTracks(CurrentTime, effectiveContext);
+                Stop();
+            }
+            finally
+            {
+                CommittingFinalState = false;
+            }
+
+            OnCompleted?.Invoke();
+        }
+
+        /// <summary>Get the effective duration (auto-calculated or manual).</summary>
+        public float GetEffectiveDuration()
+        {
+            if (!AutoDuration) return Duration;
+
+            float maxDuration = 0.1f; // Sensible floor for empty timelines
+            foreach (var track in Tracks)
+            {
+                if (track.Duration > maxDuration)
+                    maxDuration = track.Duration;
+            }
+            return maxDuration;
+        }
+
+        /// <summary>
+        /// Playback end time: latest keyframe across enabled unmuted tracks.
+        /// Does not wait on audio clip tails — those can outlive the cinematic.
+        /// </summary>
+        public float GetPlaybackEndTime()
+        {
+            float max = 0f;
+            foreach (var track in Tracks)
+            {
+                if (!track.IsEnabled || track.IsMuted)
+                    continue;
+                float t = track.GetLastKeyframeTime();
+                if (t > max)
+                    max = t;
+            }
+
+            if (max > 0f)
+                return max;
+
+            // Empty / all-muted: fall back to workspace duration so Play still completes.
+            return Math.Max(0.1f, Duration);
+        }
+
+        // ── Update Loop ────────────────────────────────
+
+        /// <summary>
+        /// Advance playback by deltaTime seconds. Call this every frame.
+        /// </summary>
+        public void Update(float deltaTime, object? context = null)
+        {
+            if (State != CinePlaybackState.Playing) return;
+
+            // Use provided context or fall back to stored one
+            object? effectiveContext = context ?? PlaybackContext;
+            if (effectiveContext != null)
+                PlaybackContext = effectiveContext;
+
+            CurrentTime += deltaTime * PlaybackSpeed;
+            float endTime = GetPlaybackEndTime();
+
+            if (CurrentTime >= endTime)
+            {
+                if (IsLooping)
+                {
+                    CurrentTime = 0f;
+                    ResetEventTracks();
+                }
+                else
+                {
+                    // Hit the last keyframe/content once, then restore pre-cine state.
+                    FinishPlayback(effectiveContext);
+                    return;
+                }
+            }
+
+            ApplyAllTracks(CurrentTime, effectiveContext);
+            OnTimeChanged?.Invoke(CurrentTime);
+        }
+
+        // ── Track Management ───────────────────────────
+
+        /// <summary>Add a track to this cinematic.</summary>
+        public void AddTrack(CineTrackBase track)
+        {
+            Tracks.Add(track);
+        }
+
+        /// <summary>Remove a track by reference.</summary>
+        public bool RemoveTrack(CineTrackBase track)
+        {
+            return Tracks.Remove(track);
+        }
+
+        /// <summary>Remove a track by index.</summary>
+        public void RemoveTrackAt(int index)
+        {
+            if (index >= 0 && index < Tracks.Count)
+                Tracks.RemoveAt(index);
+        }
+
+        /// <summary>Move a track up in the list (lower index = rendered first).</summary>
+        public void MoveTrackUp(int index)
+        {
+            if (index > 0 && index < Tracks.Count)
+            {
+                var track = Tracks[index];
+                Tracks.RemoveAt(index);
+                Tracks.Insert(index - 1, track);
+            }
+        }
+
+        /// <summary>Move a track down in the list.</summary>
+        public void MoveTrackDown(int index)
+        {
+            if (index >= 0 && index < Tracks.Count - 1)
+            {
+                var track = Tracks[index];
+                Tracks.RemoveAt(index);
+                Tracks.Insert(index + 1, track);
+            }
+        }
+
+        /// <summary>Find a track by name.</summary>
+        public CineTrackBase? FindTrack(string name)
+        {
+            foreach (var track in Tracks)
+            {
+                if (track.Name == name) return track;
+            }
+            return null;
+        }
+
+        // ── Internal ───────────────────────────────────
+
+        private void ApplyAllTracks(float time, object? context = null)
+        {
+            // Always provide the cinematic as a fallback context so tracks can check the State
+            object? effectiveContext = context ?? this;
+
+            // Aggregate time-scale windows across all time tracks (latest start wins).
+            if (State == CinePlaybackState.Playing)
+            {
+                float scale = 1f;
+                float bestStart = float.NegativeInfinity;
+                bool hasTimeTrack = false;
+                foreach (var track in Tracks)
+                {
+                    if (track is not CineTimeTrack timeTrack) continue;
+                    hasTimeTrack = true;
+                    if (!timeTrack.IsEnabled || timeTrack.IsMuted) continue;
+                    var active = timeTrack.FindActiveKeyframe(time);
+                    if (active == null) continue;
+                    if (active.Time >= bestStart)
+                    {
+                        bestStart = active.Time;
+                        scale = active.TimeFactor;
+                    }
+                }
+                if (hasTimeTrack)
+                    GameManager.TimeScale = scale;
+            }
+
+            foreach (var track in Tracks)
+            {
+                if (track.IsEnabled && !track.IsMuted)
+                {
+                    track.Apply(time, effectiveContext);
+                }
+            }
+
+            // Register as the active cinematic so distance attenuation can follow this camera track.
+            GameManager.ActiveCinematic = this;
+            if (effectiveContext is CinePlaybackContext playbackCtx)
+                GameManager.ActiveCinematicContext = playbackCtx;
+
+            // Listener is synced once per frame after EventRunner (GameAudio.SyncListenerForFrame).
+            // Still refresh here so scrubbing / Apply without a full graph tick hears the new pose.
+            Virtual3D.Audio.GameAudio.SyncListenerForFrame();
+        }
+
+        private void ResetEventTracks()
+        {
+            foreach (var track in Tracks)
+            {
+                if (track is CineEventTrack eventTrack)
+                    eventTrack.ResetPlayback();
+                else if (track is CineParticleTrack particleTrack)
+                    particleTrack.TriggerTrack.ResetPlayback();
+                else if (track is CineAudioTrack audioTrack)
+                    audioTrack.TriggerTrack.ResetPlayback();
+            }
+        }
+
+        // ── Serialization ──────────────────────────────
+
+        public static JsonSerializerOptions CreateJsonOptions(bool writing = true)
+        {
+            var options = new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+                PropertyNameCaseInsensitive = true
+            };
+            options.Converters.Add(new Virtual3D.Core.Vector2Converter());
+            options.Converters.Add(new Virtual3D.Core.Vector3Converter());
+            options.Converters.Add(new Virtual3D.Core.Vector4Converter());
+            options.Converters.Add(new CineAudioTriggerTrackJsonConverter());
+            return options;
+        }
+
+        /// <summary>Save the cinematic to a JSON file.</summary>
+        public void Save(string path)
+        {
+            string json = JsonSerializer.Serialize(this, CreateJsonOptions());
+            File.WriteAllText(path, json);
+        }
+
+        /// <summary>Load a cinematic from a JSON string.</summary>
+        public static GameCine? Load(string json)
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<GameCine>(json, CreateJsonOptions());
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameCine] Failed to load cinematic: {ex.Message}");
+                if (ex.InnerException != null)
+                    Console.WriteLine($"[GameCine] Inner: {ex.InnerException.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Validates that all objects referenced by tracks in this cinematic exist in the given map.
+        /// Returns true if valid, or the name of the first missing object if invalid.
+        /// </summary>
+        public (bool isValid, string? missingObject) ValidateObjects(GameMap map)
+        {
+            foreach (var track in Tracks)
+            {
+                if (track is CineSpriteTrack spriteTrack)
+                {
+                    var sprite = map.FindObject<GameSprite>(spriteTrack.SpriteName);
+                    if (sprite == null)
+                    {
+                        return (false, spriteTrack.SpriteName);
+                    }
+                }
+            }
+            return (true, null);
+        }
+
+        /// <summary>Load a cinematic from a file path.</summary>
+        public static GameCine? LoadFromFile(string path)
+        {
+            if (!File.Exists(path)) return null;
+            string json = File.ReadAllText(path);
+            return Load(json);
+        }
+    }
+}

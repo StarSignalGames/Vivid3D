@@ -1,0 +1,85 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GUI - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>GUI</h3>
+  <a href="index.html" data-search="gui ui overview" class="active">GUI overview</a>
+  <a href="core.html" data-search="uicontrol gameui">UIControl and GameUI</a>
+  <a href="widgets.html" data-search="button label input slider">Widgets</a>
+  <a href="layout.html" data-search="vbox hbox splitter dock">Layout and docking</a>
+  <a href="theming.html" data-search="theme font icon draw2d">Theming and drawing</a>
+  <a href="game.html" data-search="hud menu game ui">In-game UI</a>
+  <a href="editor.html" data-search="ieditorwindow tool window">Editor windows</a>
+</nav>
+<nav class="nav-section">
+  <h3>Gameplay API</h3>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../ref/index.html" data-search="member reference">Member reference</a>
+  <a href="../gamenode.html" data-search="gamenode ref">GameNode ref</a>
+  <a href="../ref/graphnode.html" data-search="graphnode ref">GraphNode ref</a>
+  <a href="../ref/ieditorwindow.html" data-search="ieditorwindow">IEditorWindow ref</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/gui-designer.html" data-search="gui designer">GUI Designer</a>
+  <a href="../../editor/index.html" data-search="editor tools">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><span>GUI</span></div>
+      </div>
+      <h1>GUI system</h1>
+<p class="lead">Immediate retained UI under <code class="inline">Virtual3D.UI</code>. The same control tree runs in-game HUDs/menus and VirtualEditor tool windows.</p>
+
+<pre><code>State
+  GameUI   (Roots / EditorRoots / Overlays / Dock / MainMenu / ToolBar)
+    UIControl hierarchy
+      IWindow / widgets / layouts
+        Draw2D + Font (OnRender)</code></pre>
+
+<div class="card-grid">
+  <a class="card" href="core.html"><h3>UIControl and GameUI</h3><p>Base control, layers, input, focus, drag.</p><div class="meta">core</div></a>
+  <a class="card" href="widgets.html"><h3>Widgets</h3><p>Buttons, inputs, lists, menus, dialogs.</p><div class="meta">controls</div></a>
+  <a class="card" href="layout.html"><h3>Layout and docking</h3><p>VBox, HBox, scroll, splitter, dock manager.</p><div class="meta">layout</div></a>
+  <a class="card" href="theming.html"><h3>Theming and drawing</h3><p>UITheme, fonts, icons, Draw2D.</p><div class="meta">theme</div></a>
+  <a class="card" href="game.html"><h3>In-game UI</h3><p>HUD and menus from GameState.</p><div class="meta">game</div></a>
+  <a class="card" href="editor.html"><h3>Editor windows</h3><p>IWindow, IEditorWindow, S3DEditor panels.</p><div class="meta">editor</div></a>
+</div>
+
+<div class="callout">
+  <strong>Note:</strong> Classes named <code class="inline">IWindow</code>, <code class="inline">IButton</code>, <code class="inline">IVBox</code>, etc. are concrete types, not C# interfaces.
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

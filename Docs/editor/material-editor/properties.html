@@ -1,0 +1,81 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Properties - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>Material Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="compile clean export">Toolbar</a>
+  <a href="menus.html" data-search="file edit new material">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace</h3>
+  <a href="graph.html" data-search="graph wires pan">Material Graph</a>
+  <a href="nodes.html" data-search="node palette categories">Nodes</a>
+  <a href="preview.html" data-search="preview sphere cube">Preview</a>
+  <a href="properties.html" data-search="properties inspector" class="active">Properties</a>
+  <a href="variables.html" data-search="variables uniforms">Variables</a>
+  <a href="content-browser.html" data-search="content browser">Content Browser</a>
+</nav>
+<nav class="nav-section">
+  <h3>Pipeline</h3>
+  <a href="compile-export.html" data-search="compile export shader">Compile and Export</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../s3d-editor/index.html" data-search="s3d">3D Scene Editor</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">Material Editor</a><span class='sep'>/</span><span>Properties</span></div></div>
+      <h1>Properties</h1>
+<p class="lead">Shared <code class="inline">IProperties</code> / <code class="inline">IPropertiesEditor</code>. Target is the single selected graph node (<code class="inline">EditorGlobals.PropertyTarget</code>).</p>
+<figure class="doc-figure"><img src="../../assets/editor/material-editor/panel-properties.png" alt="Properties" /></figure>
+
+<h2>What appears</h2>
+<ul>
+  <li>Public readable instance properties except <code>Browsable(false)</code> / <code>HideInEditor</code></li>
+  <li>Grouped by <code>[Category]</code> (e.g. Value, Sampling, Mask)</li>
+  <li>Search bar filters property names</li>
+</ul>
+
+<h2>Also edited on the node</h2>
+<p>Many nodes expose inline controls (constant values, texture thumbnails, unconnected pin literals) via <code class="inline">CreateInlineControls</code> on <code class="inline">INodeControl</code>.</p>
+
+<h2>Examples</h2>
+<table class="api-table">
+  <tr><th>Node</th><th>Notable properties</th></tr>
+  <tr><td><code>Texture2DNode</code></td><td><code>IsSRGB</code>, texture path</td></tr>
+  <tr><td><code>NormalMapNode</code></td><td><code>FlipY</code></td></tr>
+  <tr><td><code>MaterialOutputNode</code></td><td><code>DiscardThreshold</code>, <code>FlipNormalY</code></td></tr>
+  <tr><td><code>ComponentMaskNode</code></td><td>R / G / B / A toggles</td></tr>
+</table>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

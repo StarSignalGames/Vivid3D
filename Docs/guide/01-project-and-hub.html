@@ -1,0 +1,91 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Project and Hub - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="guide overview">Guide overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>General Guide</h3>
+  <a href="01-project-and-hub.html" data-search="project hub" class="active">1. Project and Hub</a>
+  <a href="02-first-scene.html" data-search="scene editor cube">2. First scene</a>
+  <a href="03-gameplay-scripts.html" data-search="gamenode script attributes">3. Gameplay scripts</a>
+  <a href="04-transforms-and-motion.html" data-search="transforms motion physics">4. Transforms and motion</a>
+  <a href="05-raycasts-and-queries.html" data-search="raycast pick query">5. Raycasts and queries</a>
+  <a href="06-hierarchy-tags-spawn.html" data-search="hierarchy tags spawn components">6. Hierarchy, tags, spawn</a>
+  <a href="07-materials-and-fx.html" data-search="material particle fx">7. Materials and FX</a>
+  <a href="08-menus-and-ui.html" data-search="gui state menu">8. Menus and UI</a>
+  <a href="09-play-debug-iterate.html" data-search="play debug package">9. Play, debug, iterate</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../gems/index.html" data-search="gems">Gems</a>
+  <a href="../api/gamenode.html" data-search="gamenode api">GameNode API</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+  <a href="../api/index.html" data-search="api">C# API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Guide</a><span class='sep'>/</span><span>Project and Hub</span></div></div>
+      <h1>1. Project and Hub</h1>
+<p class="lead">A Virtual3D project is a self-contained folder. Select its root once, then use the Hub as a task launcher instead of treating one editor as the whole engine.</p>
+
+<h2>What project.info means</h2>
+<p><code class="inline">project.info</code> marks the project root. Tools use that root to resolve relative scene, model, texture, audio, UI, script, and build paths. Select the folder containing the file, not an asset subfolder. Keeping every shipping resource below that root makes editor paths and packaged paths agree.</p>
+<ol>
+  <li>Start <strong>VirtualEditor</strong> and choose <strong>Select Project</strong>.</li>
+  <li>Pick the project root and verify the displayed path before editing.</li>
+  <li>If content appears missing, first check that the selected root is correct and that project.info is present.</li>
+  <li>Use stable, project-relative paths in scripts; avoid machine-specific absolute paths.</li>
+</ol>
+<figure class="doc-figure">
+  <img src="../assets/editor/editor-hub/overview.png" alt="Editor Hub with a project selected" />
+  <figcaption>The Hub after selecting a project root. Search, category filters, and pinned cards reduce workspace switching time.</figcaption>
+</figure>
+
+<h2>Choose a workspace by job</h2>
+<table class="api-table">
+  <tr><th>Job</th><th>Hub category and workspace</th><th>Use it when</th></tr>
+  <tr><td>Compose a level</td><td>Scene - <a href="../editor/s3d-editor/index.html">3D Scene Editor</a></td><td>You need hierarchy, transforms, lighting, physics, or play mode.</td></tr>
+  <tr><td>Author a surface</td><td>Shading - <a href="../editor/material-editor/index.html">Material Editor</a></td><td>You need a reusable shader graph and live preview.</td></tr>
+  <tr><td>Author particles</td><td>Shading - <a href="../editor/s3d-particle-fx.html">Particle FX</a></td><td>You need impact, smoke, trail, or ambient effects.</td></tr>
+  <tr><td>Build menus or HUD</td><td>UI - <a href="../editor/gui-designer.html">GUI Designer</a></td><td>You need a saved layout and named controls.</td></tr>
+  <tr><td>Write gameplay</td><td>Development - Code Editor</td><td>You need C# GameNode or State classes.</td></tr>
+  <tr><td>Configure and package</td><td>Project - <a href="../editor/project-manager.html">Project Manager</a></td><td>You are setting project metadata or preparing a build.</td></tr>
+</table>
+<figure class="doc-figure"><img src="../assets/editor/editor-hub/category-scene.png" alt="Hub Scene category" /><figcaption>Scene category: level composition and world-oriented tools.</figcaption></figure>
+<figure class="doc-figure"><img src="../assets/editor/editor-hub/category-shading.png" alt="Hub Shading category" /><figcaption>Shading category: materials, particles, and post-processing.</figcaption></figure>
+<figure class="doc-figure"><img src="../assets/editor/editor-hub/category-ui.png" alt="Hub UI category" /><figcaption>UI category: visual layouts and supporting logic tools.</figcaption></figure>
+
+<h2>Practical project habits</h2>
+<ul>
+  <li>Save scenes and generated assets under clear folders such as <code class="inline">scenes</code>, <code class="inline">materials</code>, <code class="inline">fx</code>, and <code class="inline">ui</code>.</li>
+  <li>Use names that describe gameplay purpose: <code class="inline">door_security</code> is easier to query than <code class="inline">Cube17</code>.</li>
+  <li>Pin the Scene Editor, Code Editor, and Project Manager while building a vertical slice.</li>
+  <li>Switch to a dedicated authoring tool for assets; return to Scene Editor to integrate and test them.</li>
+</ul>
+<p>Next: <a href="02-first-scene.html">2. First scene</a>.</p>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,1000 @@
+using Virtual3D.Core;
+using Virtual3D.Draw;
+using OpenTK.Mathematics;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Virtual3D.Graphs;
+using Virtual3D.UI;
+using JoltPhysicsSharp;
+using System.ComponentModel;
+
+namespace Virtual3D.World
+{
+    public enum RenderKind
+    {
+        Rasterizer,
+        Raytraced,
+        RasterizerRT
+    }
+
+    public enum TransformSpace
+    {
+        World,
+        Local
+    }
+
+    public enum PhysicsType
+    {
+        Cube,
+        Sphere,
+        Capsule,
+        TriMesh,
+        Convex,
+        /// <summary>Jolt height-field collider. Built from <see cref="TerrainData"/> on Play (always static).</summary>
+        Terrain,
+        None
+    }
+
+    /// <summary>
+    /// Collision shape used for Use / RMB interaction targeting (not physics).
+    /// </summary>
+    public enum InteractionCollisionType
+    {
+        /// <summary>World-axis AABB of the node's mesh bounds.</summary>
+        Cube,
+        /// <summary>Triangle mesh pick (default / previous behavior).</summary>
+        Tris,
+        /// <summary>Convex hull of the node's mesh vertices.</summary>
+        Convex
+    }
+
+    public class GraphNode : GameObject
+    {
+        private Vector3 _localPosition = Vector3.Zero;
+        private Matrix4 _localRotation = Matrix4.Identity;
+        private Vector3 _localScale = Vector3.One;
+        private Matrix4 _localMatrix = Matrix4.Identity;
+        private bool _localMatrixDirty = true;
+        private int _renderableCount = 0;
+
+        private Vector3 _eulerRotation = Vector3.Zero;
+
+        private Vector3 ExtractEulerAngles(Matrix4 matrix)
+        {
+            float pitch = (float)Math.Asin(-Math.Clamp(matrix.M32, -1f, 1f));
+            float yaw = 0f;
+            float roll = 0f;
+
+            if (Math.Abs(matrix.M32) < 0.99999f)
+            {
+                yaw = (float)Math.Atan2(matrix.M31, matrix.M33);
+                roll = (float)Math.Atan2(matrix.M12, matrix.M22);
+            }
+            else
+            {
+                yaw = (float)Math.Atan2(-matrix.M13, matrix.M11);
+                roll = 0f;
+            }
+
+            return new Vector3(
+                MathHelper.RadiansToDegrees(pitch),
+                MathHelper.RadiansToDegrees(yaw),
+                MathHelper.RadiansToDegrees(roll)
+            );
+        }
+
+        private RenderKind _renderKind = RenderKind.Rasterizer;
+        private bool _useODO;
+        private bool _environmentMapping = true;
+        private bool _castShadows = true;
+        private bool _interaction;
+
+        [ShowInEditor]
+        [Category("Rendering")]
+        public RenderKind RenderKind
+        {
+            get => _renderKind;
+            set
+            {
+                if (_renderKind != value)
+                {
+                    _renderKind = value;
+                    foreach (var child in Children.OfType<GraphNode>())
+                    {
+                        child.RenderKind = value;
+                    }
+                    if (Graph != null)
+                    {
+                        Graph.IsDirty = true;
+                        GameRenderer.InvalidateAllCaches();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// When true, this node may use the ODO continuous cluster LOD path (if scene ODO is enabled).
+        /// Off by default — imported models and new nodes start without ODO.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Rendering")]
+        public bool UseODO
+        {
+            get => _useODO;
+            set
+            {
+                if (_useODO != value)
+                {
+                    _useODO = value;
+                    foreach (var child in Children.OfType<GraphNode>())
+                    {
+                        child.UseODO = value;
+                    }
+                    if (Graph != null)
+                    {
+                        Graph.IsDirty = true;
+                        GameRenderer.InvalidateAllCaches();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// When true, PBR shading includes split-sum IBL (irradiance + specular env).
+        /// On by default — matches Sketchfab-style HDR environment fill lighting.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Rendering")]
+        public bool EnvironmentMapping
+        {
+            get => _environmentMapping;
+            set
+            {
+                if (_environmentMapping != value)
+                {
+                    _environmentMapping = value;
+                    foreach (var child in Children.OfType<GraphNode>())
+                    {
+                        child.EnvironmentMapping = value;
+                    }
+                    if (Graph != null)
+                    {
+                        Graph.IsDirty = true;
+                        GameRenderer.InvalidateAllCaches();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// When false, meshes on this node (deferred PBR or MaterialForward) are skipped by
+        /// point / directional / spot shadow casters.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Rendering")]
+        [Description("When false, this node's meshes do not cast shadows for point, directional, or spot lights.")]
+        public bool CastShadows
+        {
+            get => _castShadows;
+            set
+            {
+                if (_castShadows != value)
+                {
+                    _castShadows = value;
+                    foreach (var child in Children.OfType<GraphNode>())
+                        child.CastShadows = value;
+                    if (Graph != null)
+                    {
+                        Graph.IsDirty = true;
+                        GameRenderer.InvalidateAllCaches();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// When true, this node can be targeted by center-screen interaction prompts
+        /// (Use key / RMB) and shows a "Use:" label when under the crosshair.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("When enabled, this node participates in Use/interact prompts when under the view center.")]
+        public bool Interaction
+        {
+            get => _interaction;
+            set => _interaction = value;
+        }
+
+        /// <summary>
+        /// Max distance from the active camera to the aim hit point for interaction prompts / RMB Clicked().
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("Maximum camera distance (world units) at which this node can be interacted with.")]
+        [Range(0.1f, 100.0f)]
+        public float InteractionRange { get; set; } = 3.0f;
+
+        /// <summary>
+        /// Shape used when aiming Use / RMB at this interactable: cube bounds, triangle mesh, or convex hull.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("Collision used for Use/interact aim: Cube (bounds), Tris (mesh), or Convex (hull).")]
+        public InteractionCollisionType InteractionCollision { get; set; } = InteractionCollisionType.Tris;
+
+        /// <summary>Cached local-space convex hull faces for <see cref="InteractionCollisionType.Convex"/> picking.</summary>
+        internal Vector3[]? InteractionHullLocalFaces;
+        internal int InteractionHullMeshVertexCount = -1;
+
+        [ShowInEditor]
+        [Category("Physics")]
+        [Description("Collider kind. Terrain uses a Jolt height field built from the heightmap on Play.")]
+        public PhysicsType PhysicsType { get; set; } = PhysicsType.None;
+
+        [ShowInEditor]
+        [Category("Physics")]
+        public bool IsStatic { get; set; } = false;
+
+        /// <summary>Capsule radius used when <see cref="PhysicsType"/> is <see cref="PhysicsType.Capsule"/> (meters, times local scale).</summary>
+        [ShowInEditor]
+        [Category("Physics")]
+        [Description("Capsule radius for character / capsule colliders.")]
+        public float CapsuleRadius { get; set; } = 0.35f;
+
+        /// <summary>Cylinder height between capsule hemispheres (excludes caps).</summary>
+        [ShowInEditor]
+        [Category("Physics")]
+        [Description("Capsule cylinder height (excluding hemisphere caps).")]
+        public float CapsuleCylinderHeight { get; set; } = 1.1f;
+
+        [ShowInEditor]
+        [Category("Physics")]
+        [Description("Friction against other surfaces.")]
+        [Range(0.0f, 1.0f)]
+        public float Friction { get; set; } = 0.2f;
+
+        [ShowInEditor]
+        [Category("Physics")]
+        [Description("How much energy is retained in a bounce (0 = dead stop, 1 = fully elastic).")]
+        [Range(0.0f, 1.0f)]
+        public float Restitution { get; set; } = 0.6f;
+
+        /// <summary>
+        /// When true, the Jolt body may only translate (no simulated rotation).
+        /// Used by character controllers that drive yaw manually.
+        /// </summary>
+        [Browsable(false)]
+        public bool FreezePhysicsRotation { get; set; } = false;
+        
+        [Browsable(false)]
+        public BodyID? PhysicsBodyID { get; set; }
+
+        [Browsable(false)]
+        public ushort CollisionLayer { get; set; } = 1;
+
+        private bool _isVisible = true;
+
+        [ShowInEditor]
+        [Category("General")]
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set
+            {
+                if (_isVisible == value) return;
+                _isVisible = value;
+                NotifySceneGraphStateChanged(this);
+            }
+        }
+
+        /// <summary>
+        /// Scene-graph active flag. Setting this marks the graph structure dirty so renderables
+        /// and ECS entities resync (same as <see cref="NotifySceneGraphStateChanged"/>).
+        /// </summary>
+        [ShowInEditor]
+        [Category("General")]
+        [Description("Whether this object is currently active and processing updates/rendering.")]
+        public new bool IsActive
+        {
+            get => base.IsActive;
+            set
+            {
+                if (base.IsActive == value) return;
+                base.IsActive = value;
+                NotifySceneGraphStateChanged(this);
+            }
+        }
+
+        /// <summary>
+        /// True when <paramref name="node"/> and every GraphNode ancestor are
+        /// <see cref="IsActive"/> and <see cref="IsVisible"/>.
+        /// Used by render/light/particle paths so hiding a parent silences the whole subtree.
+        /// </summary>
+        public static bool IsEffectivelyVisible(GraphNode? node)
+        {
+            GraphNode? n = node;
+            while (n != null)
+            {
+                if (!n.IsActive || !n.IsVisible)
+                    return false;
+                n = n.Parent as GraphNode;
+            }
+            return node != null;
+        }
+
+        /// <summary>
+        /// Call after toggling active/visible state so AllRenderables, BVH, and ECS resync.
+        /// </summary>
+        public static void NotifySceneGraphStateChanged(GraphNode node)
+        {
+            if (node == null) return;
+
+            ParticleFXNode.NotifyVisibilityChanged(node);
+
+            var graph = node.Graph;
+            if (graph != null)
+            {
+                graph.StructureDirty = true;
+                graph.IsDirty = true;
+                graph.InvalidateBVH();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("General")]
+        public bool PhysicsEnabled { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("General")]
+        public bool UpdateEnabled { get; set; } = true;
+
+        private HashSet<string>? _gameplayTags;
+
+        /// <summary>Gameplay tags for FindNodesWithTag / HasTag queries.</summary>
+        public IReadOnlyCollection<string> GameplayTags =>
+            (IReadOnlyCollection<string>?)_gameplayTags ?? Array.Empty<string>();
+
+        public void AddTag(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return;
+            _gameplayTags ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _gameplayTags.Add(tag.Trim());
+        }
+
+        public void RemoveTag(string tag) => _gameplayTags?.Remove(tag);
+
+        public bool HasTag(string tag) =>
+            !string.IsNullOrWhiteSpace(tag) && _gameplayTags != null && _gameplayTags.Contains(tag);
+
+        public void ClearTags() => _gameplayTags?.Clear();
+
+        public virtual void OnCollisionEntered(GraphNode other) {}
+
+        [Browsable(false)]
+        public bool IsArmatureNode { get; set; } = false;
+
+        [Browsable(false)]
+        public Matrix4 OffsetRotationMatrix { get; set; } = Matrix4.Identity;
+
+        [Browsable(false)]
+        public bool BVHDirty { get; private set; } = true;
+
+        [Browsable(false)]
+        public GameGraph? Graph { get; internal set; }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        public Vector3 LocalPosition { get => _localPosition; set { if (_localPosition != value) { _localPosition = value; _localMatrixDirty = true; HasMoved = true; } } }
+        
+        [Browsable(false)]
+        public Matrix4 LocalRotation 
+        { 
+            get => IsArmatureNode ? OffsetRotationMatrix : _localRotation; 
+            set 
+            { 
+                if (IsArmatureNode)
+                {
+                    if (OffsetRotationMatrix != value)
+                    {
+                        OffsetRotationMatrix = value;
+                        _localMatrixDirty = true;
+                        HasMoved = true;
+                        _eulerRotation = ExtractEulerAngles(value);
+                    }
+                }
+                else
+                {
+                    if (_localRotation != value) 
+                    { 
+                        _localRotation = value; 
+                        _localMatrixDirty = true; 
+                        HasMoved = true; 
+                        _eulerRotation = ExtractEulerAngles(value);
+                    }
+                }
+            } 
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("Local rotation in Euler angles (degrees).")]
+        public Vector3 EulerRotation
+        {
+            get => _eulerRotation;
+            set
+            {
+                if (_eulerRotation != value)
+                {
+                    _eulerRotation = value;
+                    float pitch = MathHelper.DegreesToRadians(value.X);
+                    float yaw = MathHelper.DegreesToRadians(value.Y);
+                    float roll = MathHelper.DegreesToRadians(value.Z);
+                    Matrix4 newRot = Matrix4.CreateRotationX(pitch) * Matrix4.CreateRotationY(yaw) * Matrix4.CreateRotationZ(roll);
+                    if (IsArmatureNode)
+                    {
+                        OffsetRotationMatrix = newRot;
+                    }
+                    else
+                    {
+                        _localRotation = newRot;
+                    }
+                    _localMatrixDirty = true;
+                    HasMoved = true;
+                }
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Transform")]
+        public Vector3 LocalScale
+        {
+            get => _localScale;
+            set
+            {
+                Vector3 sanitized = SanitizeScale(value);
+                if (_localScale != sanitized)
+                {
+                    _localScale = sanitized;
+                    _localMatrixDirty = true;
+                    HasMoved = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Near-zero scale (common while typing "0.2" in the properties panel) makes
+        /// WorldMatrix singular and crashes skeletal skinning via <c>Inverted()</c>.
+        /// </summary>
+        private const float MinScaleComponent = 1e-4f;
+
+        private static Vector3 SanitizeScale(Vector3 scale)
+        {
+            return new Vector3(
+                SanitizeScaleComponent(scale.X),
+                SanitizeScaleComponent(scale.Y),
+                SanitizeScaleComponent(scale.Z));
+        }
+
+        private static float SanitizeScaleComponent(float v)
+        {
+            if (float.IsNaN(v) || float.IsInfinity(v))
+                return 1f;
+            if (Math.Abs(v) < MinScaleComponent)
+                return v < 0f ? -MinScaleComponent : MinScaleComponent;
+            return v;
+        }
+        
+        public void SetLocalRotationFromAnimation(Matrix4 value)
+        {
+            if (_localRotation != value)
+            {
+                _localRotation = value;
+                _localMatrixDirty = true;
+                HasMoved = true;
+                if (!IsArmatureNode)
+                {
+                    _eulerRotation = ExtractEulerAngles(value);
+                }
+            }
+        }
+
+        [Browsable(false)]
+        public EditorGraph? LogicGraph { get; set; }
+        private LogicContext? _logicContext;
+
+        [Browsable(false)]
+        public bool IsPlaying { get; private set; }
+
+        public void Move(Vector3 delta, TransformSpace space = TransformSpace.Local)
+        {
+            if (space == TransformSpace.Local)
+            {
+                LocalPosition += Vector3.TransformVector(delta, LocalRotation);
+            }
+            else
+            {
+                LocalPosition += delta;
+            }
+        }
+
+        [Browsable(false)]
+        public Matrix4 LocalMatrix
+        {
+            get
+            {
+                if (_localMatrixDirty)
+                {
+                    Matrix4 rotation = IsArmatureNode 
+                        ? (_localRotation * OffsetRotationMatrix) 
+                        : _localRotation;
+                    _localMatrix = Matrix4.CreateScale(_localScale) * rotation * Matrix4.CreateTranslation(_localPosition);
+                    _localMatrixDirty = false;
+                }
+                return _localMatrix;
+            }
+        }
+
+        private Matrix4 _worldMatrix = Matrix4.Identity;
+
+        [Browsable(false)]
+        public Matrix4 WorldMatrix => _worldMatrix;
+
+        [Browsable(false)]
+        public Matrix4 PrevWorldMatrix { get; private set; } = Matrix4.Identity;
+
+        private long _lastSyncFrame = -1;
+
+        [Browsable(false)]
+        public bool HasMoved { get; set; } = true;
+
+        public void UpdateWorldTransform(Matrix4 parentMatrix)
+        {
+            // Only update PrevWorldMatrix once per frame to prevent corruption from multiple passes
+            if (_lastSyncFrame != Renderer.FrameCount)
+            {
+                PrevWorldMatrix = _worldMatrix;
+                _lastSyncFrame = Renderer.FrameCount;
+            }
+
+            Matrix4 oldMatrix = _worldMatrix;
+            _worldMatrix = LocalMatrix * parentMatrix;
+            bool matrixChanged = _worldMatrix != oldMatrix;
+
+            if (matrixChanged)
+            {
+                HasMoved = true;
+                if (_renderableCount > 0) BVHDirty = true;
+            }
+
+            foreach (var child in Children)
+            {
+                if (child is GraphNode childNode)
+                {
+                    childNode.UpdateWorldTransform(_worldMatrix);
+                    if (childNode.HasMoved) HasMoved = true;
+                    if (childNode.BVHDirty) BVHDirty = true;
+                }
+            }
+
+            // Particle FX (and similar) keep a separate GPU emitter pose — sync when this
+            // node's world matrix actually changed (parent craft move/rotate, reparent, etc.).
+            if (matrixChanged)
+                OnWorldMatrixUpdated();
+        }
+
+        /// <summary>
+        /// Called at the end of <see cref="UpdateWorldTransform"/> when this node's world
+        /// matrix changed. Override to keep non-mesh systems (GPU particles, etc.) aligned.
+        /// </summary>
+        protected virtual void OnWorldMatrixUpdated() { }
+
+        public void ClearMovedFlag()
+        {
+            HasMoved = false;
+            BVHDirty = false;
+            foreach (var child in Children)
+            {
+                if (child is GraphNode childNode) childNode.ClearMovedFlag();
+            }
+        }
+
+        private void UpdateRenderableCount(int delta)
+        {
+            if (delta == 0) return;
+            _renderableCount += delta;
+            BVHDirty = true; // Structure changed, rebuild BVH
+            if (Parent is GraphNode parentNode) parentNode.UpdateRenderableCount(delta);
+            
+            if (Graph != null)
+            {
+                Graph.StructureDirty = true;
+                Graph.IsDirty = true;
+            }
+        }
+
+        private bool IsRenderable(NodeComponent comp) => comp is StaticMeshComponent || comp is SkeletalMeshComponent;
+
+        private void DetachChild(GraphNode childNode)
+        {
+            if (childNode.Parent != this)
+                return;
+
+            int childRenderables = childNode._renderableCount;
+            childNode.Parent = null;
+            Children.Remove(childNode);
+            if (childRenderables > 0)
+                UpdateRenderableCount(-childRenderables);
+        }
+
+        private static void ApplyWorldTransformToLocal(GraphNode node, Vector3 worldPosition, Quaternion worldRotation, Matrix4 parentWorldMatrix)
+        {
+            Matrix4 newWorld = Matrix4.CreateScale(node.LocalScale)
+                * Matrix4.CreateFromQuaternion(worldRotation)
+                * Matrix4.CreateTranslation(worldPosition);
+            Matrix4 newLocal = newWorld * Matrix4.Invert(parentWorldMatrix);
+            node.LocalPosition = newLocal.ExtractTranslation();
+            node.LocalRotation = Matrix4.CreateFromQuaternion(newLocal.ExtractRotation());
+        }
+
+        private void AttachGraphNodeChildPreserveWorld(GraphNode childNode)
+        {
+            int childRenderables = childNode._renderableCount;
+
+            Matrix4 captureParentWorld = childNode.Parent is GraphNode oldParent
+                ? oldParent.WorldMatrix
+                : Matrix4.Identity;
+            childNode.UpdateWorldTransform(captureParentWorld);
+            Vector3 worldPos = childNode.WorldMatrix.ExtractTranslation();
+            Quaternion worldRot = childNode.WorldMatrix.ExtractRotation();
+
+            if (childNode.Parent is GraphNode oldParentNode)
+                oldParentNode.DetachChild(childNode);
+            else if (childNode.Parent != null)
+            {
+                childNode.Parent.Children.Remove(childNode);
+                childNode.Parent = null;
+            }
+
+            childNode.Parent = this;
+            Children.Add(childNode);
+
+            UpdateWorldTransform(Parent is GraphNode parentNode ? parentNode.WorldMatrix : Matrix4.Identity);
+            ApplyWorldTransformToLocal(childNode, worldPos, worldRot, WorldMatrix);
+            childNode.UpdateWorldTransform(WorldMatrix);
+
+            if (childRenderables > 0)
+                UpdateRenderableCount(childRenderables);
+
+            childNode.RenderKind = RenderKind;
+            childNode.UseODO = UseODO;
+            childNode.EnvironmentMapping = EnvironmentMapping;
+            childNode.CastShadows = CastShadows;
+            // Do not copy Interaction / InteractionRange / InteractionCollision — those are per-node and must
+            // survive scene load (AddChild would otherwise wipe saved values with the parent's).
+            childNode.SetGraphInternal(Graph);
+        }
+
+        private void AttachGraphNodeChildPreserveLocal(GraphNode childNode)
+        {
+            int childRenderables = childNode._renderableCount;
+
+            if (childNode.Parent is GraphNode oldParentNode)
+                oldParentNode.DetachChild(childNode);
+            else if (childNode.Parent != null)
+            {
+                childNode.Parent.Children.Remove(childNode);
+                childNode.Parent = null;
+            }
+
+            childNode.Parent = this;
+            Children.Add(childNode);
+
+            UpdateWorldTransform(Parent is GraphNode parentNode ? parentNode.WorldMatrix : Matrix4.Identity);
+            childNode.UpdateWorldTransform(WorldMatrix);
+
+            if (childRenderables > 0)
+                UpdateRenderableCount(childRenderables);
+
+            childNode.RenderKind = RenderKind;
+            childNode.UseODO = UseODO;
+            childNode.EnvironmentMapping = EnvironmentMapping;
+            childNode.CastShadows = CastShadows;
+            // Do not copy Interaction / InteractionRange / InteractionCollision — those are per-node and must
+            // survive scene load (AddChild would otherwise wipe saved values with the parent's).
+            childNode.SetGraphInternal(Graph);
+        }
+
+        public override void AddChild(GameObject child, bool preserveWorldTransform = true)
+        {
+            if (child is GraphNode childNode)
+            {
+                // Reparenting an existing scene node — keep world transform.
+                if (preserveWorldTransform && childNode.Parent is GraphNode)
+                {
+                    AttachGraphNodeChildPreserveWorld(childNode);
+                    return;
+                }
+
+                // Scene load / model import — local transform is already correct.
+                AttachGraphNodeChildPreserveLocal(childNode);
+                return;
+            }
+
+            int childRenderablesDefault = IsRenderableComponent(child) ? 1 : 0;
+            base.AddChild(child, preserveWorldTransform);
+            if (childRenderablesDefault > 0) UpdateRenderableCount(childRenderablesDefault);
+        }
+
+        /// <summary>Editor reparent: preserve world position/rotation (including root nodes).</summary>
+        public void AttachChildPreserveWorld(GraphNode childNode) => AttachGraphNodeChildPreserveWorld(childNode);
+
+        internal void SetGraphInternal(GameGraph? graph)
+        {
+            this.Graph = graph;
+            foreach (var child in Children.OfType<GraphNode>()) child.SetGraphInternal(graph);
+        }
+
+        private bool IsRenderableComponent(GameObject obj) => obj is StaticMeshComponent || obj is SkeletalMeshComponent;
+
+        public override void RemoveChild(GameObject child)
+        {
+            if (child is GraphNode childNode)
+            {
+                int childRenderables = childNode._renderableCount;
+
+                if (child.Parent == this)
+                {
+                    childNode.UpdateWorldTransform(WorldMatrix);
+                    Vector3 worldPos = childNode.WorldMatrix.ExtractTranslation();
+                    Quaternion worldRot = childNode.WorldMatrix.ExtractRotation();
+
+                    child.Parent = null;
+                    Children.Remove(child);
+
+                    childNode.LocalPosition = worldPos;
+                    childNode.LocalRotation = Matrix4.CreateFromQuaternion(worldRot);
+                    childNode.UpdateWorldTransform(Matrix4.Identity);
+                }
+
+                if (childRenderables > 0)
+                    UpdateRenderableCount(-childRenderables);
+
+                childNode.SetGraphInternal(null);
+                return;
+            }
+
+            int childRenderablesDefault = IsRenderableComponent(child) ? 1 : 0;
+            base.RemoveChild(child);
+            if (childRenderablesDefault > 0) UpdateRenderableCount(-childRenderablesDefault);
+        }
+
+        [Browsable(false)]
+        public Vector3 WorldPosition => WorldMatrix.ExtractTranslation();
+
+        [Browsable(false)]
+        public Matrix4 WorldRotation => Matrix4.CreateFromQuaternion(WorldMatrix.ExtractRotation());
+
+        [Browsable(false)]
+        public Vector3 Forward => -WorldMatrix.Row2.Xyz;
+
+        [Browsable(false)]
+        public Vector3 Right => WorldMatrix.Row0.Xyz;
+
+        public IEnumerable<NodeComponent> Components => Children.OfType<NodeComponent>();
+
+        private readonly List<NodeInteraction> _interactions = new();
+
+        /// <summary>
+        /// Interaction scripts attached to this node (not scene-graph children).
+        /// Works on any <see cref="GraphNode"/>, including imported model meshes and <see cref="GameNode"/>s.
+        /// </summary>
+        [Browsable(false)]
+        public List<NodeInteraction> Interactions => _interactions;
+
+        public GraphNode()
+        {
+            Name = "Node";
+            Category = "3D";
+        }
+
+        /// <summary>Attach an interaction script to this node (does not create a new scene child).</summary>
+        public void AddInteraction(NodeInteraction interaction)
+        {
+            if (interaction == null) return;
+            if (_interactions.Contains(interaction)) return;
+
+            interaction.Node = this;
+            _interactions.Add(interaction);
+            interaction.OnAttach();
+        }
+
+        public T AddInteraction<T>() where T : NodeInteraction, new()
+        {
+            var interaction = new T();
+            AddInteraction(interaction);
+            return interaction;
+        }
+
+        public void RemoveInteraction(NodeInteraction interaction)
+        {
+            if (interaction == null) return;
+            if (!_interactions.Remove(interaction)) return;
+
+            interaction.OnDetach();
+            interaction.Node = null;
+        }
+
+        public T? GetInteraction<T>() where T : NodeInteraction =>
+            _interactions.OfType<T>().FirstOrDefault();
+
+        public List<T> GetInteractionList<T>() where T : NodeInteraction =>
+            _interactions.OfType<T>().ToList();
+
+        public T AddComponent<T>() where T : NodeComponent, new()
+        {
+            var component = new T();
+            AddComponent(component);
+            return component;
+        }
+
+        public void AddComponent(NodeComponent component)
+        {
+            AddChild(component);
+            component.OnAttach();
+        }
+
+        public T? GetComponent<T>() where T : NodeComponent
+        {
+            return Components.OfType<T>().FirstOrDefault();
+        }
+
+        public IEnumerable<T> GetComponents<T>() where T : NodeComponent
+        {
+            return Components.OfType<T>();
+        }
+
+        public void RemoveComponent(NodeComponent component)
+        {
+            if (Children.Contains(component))
+            {
+                component.OnDetach();
+                RemoveChild(component);
+            }
+        }
+
+        public virtual void Update(float dt)
+        {
+            if (!IsEffectivelyVisible(this) || !UpdateEnabled) return;
+
+            // Standard node updates
+            base.Update(dt);
+
+            // NodeInteraction.UpdateInteraction is ticked from GameGraph while Playing
+            // (not here) so a parent UpdateEnabled=false or child Update exception cannot skip them.
+
+            // Logic graph execution
+            if (IsPlaying && LogicGraph != null && _logicContext != null)
+            {
+                _logicContext.DeltaTime = dt;
+                _logicContext.ClearCache();
+
+                foreach (var node in LogicGraph.Nodes.OfType<OnTickNode>())
+                {
+                    LogicNode.ExecuteStream(node, _logicContext);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Ticks active <see cref="NodeInteraction"/>s on this node only (not children).
+        /// Called by <see cref="GameGraph"/> while the scene is playing.
+        /// </summary>
+        internal void TickInteractions(float dt)
+        {
+            for (int i = 0; i < _interactions.Count; i++)
+            {
+                var interaction = _interactions[i];
+                if (interaction == null || !interaction.IsActive) continue;
+                try
+                {
+                    interaction.UpdateInteraction(dt);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[NodeInteraction] UpdateInteraction() threw on {interaction.GetType().Name}: {ex.Message}");
+                }
+            }
+        }
+
+        public virtual void Play()
+        {
+            if (IsPlaying) return;
+            IsPlaying = true;
+
+            if (LogicGraph != null)
+            {
+                _logicContext = new LogicContext(this);
+                _logicContext.DeltaTime = 0.016f;
+
+                // Initialize variables
+                foreach (var v in LogicGraph.Variables)
+                {
+                    if (v.DefaultValue != null)
+                    {
+                        _logicContext.Variables[v.Name] = v.DefaultValue;
+                    }
+                }
+
+                // Fire On Begin Play
+                foreach (var node in LogicGraph.Nodes.OfType<OnBeginPlayNode>())
+                {
+                    LogicNode.ExecuteStream(node, _logicContext);
+                }
+            }
+
+            // Recursive play on children
+            foreach (var child in Children.OfType<GraphNode>())
+            {
+                child.Play();
+            }
+        }
+
+        public virtual void Stop()
+        {
+            IsPlaying = false;
+            
+            // Recursive stop on children
+            foreach (var child in Children.OfType<GraphNode>())
+            {
+                child.Stop();
+            }
+        }
+
+        public void PlayAnimation(string name)
+        {
+            GetComponent<AnimatorComponent>()?.PlayAnimation(name);
+        }
+
+        /// <summary>
+        /// Recursively sets the material for all mesh components in this node and its children.
+        /// </summary>
+        public void SetMaterial(Material material)
+        {
+            foreach (var component in Components)
+            {
+                if (component is StaticMeshComponent smc)
+                {
+                    smc.Material = material;
+                }
+                else if (component is SkeletalMeshComponent skmc)
+                {
+                    skmc.Material = material;
+                }
+            }
+
+            foreach (var child in Children.OfType<GraphNode>())
+            {
+                child.SetMaterial(material);
+            }
+        }
+
+        public virtual void Render()
+        {
+            if (!IsEffectivelyVisible(this)) return;
+
+            foreach (var component in Components)
+            {
+                if (component.IsEnabled)
+                {
+                    component.OnRender();
+                }
+            }
+
+            foreach (var child in Children.OfType<GraphNode>())
+            {
+                child.Render();
+            }
+        }
+    }
+}

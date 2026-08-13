@@ -1,0 +1,777 @@
+{
+  "Version": 1,
+  "Name": "explosion",
+  "Effects": [
+    {
+      "TemplateId": "fx.explosion_medium",
+      "Name": "Explosion (Medium)",
+      "PlaybackMode": "once",
+      "SceneBeginMode": "wait",
+      "LocalPosition": [
+        0,
+        0,
+        0
+      ],
+      "EulerRotation": [
+        0,
+        0,
+        0
+      ],
+      "LocalScale": [
+        1,
+        1,
+        1
+      ],
+      "Layers": [
+        {
+          "Id": "",
+          "Name": "Flash",
+          "Category": "Misc",
+          "VisualType": "quad",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 40,
+          "SpawnRate": 80,
+          "Lifetime": 0.25,
+          "Size": 0.34,
+          "MaxParticles": 4096,
+          "TexturePath": "assets/particles/particle.png",
+          "StartColor": [
+            1,
+            0.98,
+            0.8,
+            1
+          ],
+          "EndColor": [
+            1,
+            0.35,
+            0.05,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            0.060000002,
+            0
+          ],
+          "VelocityVariance": 0,
+          "InitialVelocityMin": [
+            -0.120000005,
+            -0.040000003,
+            -0.120000005
+          ],
+          "InitialVelocityMax": [
+            0.120000005,
+            0.16000001,
+            0.120000005
+          ],
+          "SpawnRadius": 0.06,
+          "GravityScale": 0,
+          "GravityEnabled": false,
+          "OrientationMode": "faceCamera",
+          "StaticEulerDegrees": [
+            0,
+            0,
+            0
+          ],
+          "EndSize": 0.81600004,
+          "SizeInertia": 0.55,
+          "SpeedMultiplier": 1,
+          "CollideWithScene": false,
+          "CollisionResponse": "stickSlide",
+          "CollisionFriction": 0.35,
+          "CollisionRestitution": 0.3,
+          "CollisionRadius": 0.05,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "TipDriven": false,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "StartRadius": 0.32,
+          "NozzleSize": 0.32,
+          "EndRadius": 0.08,
+          "Length": 1.8,
+          "DiamondCount": 7,
+          "DiamondSpacing": 0.08,
+          "DiamondBrightness": 1.55,
+          "FlickerSpeed": 12,
+          "Opacity": 1,
+          "EmissiveStrength": 1.35,
+          "SoftDepthFade": 0.35,
+          "BlendMode": "additive",
+          "EnableRibbon": true,
+          "RibbonNodeSpacing": 0.035,
+          "RibbonLifetime": 0.55,
+          "RibbonStartColor": [
+            1,
+            0.55,
+            0.2,
+            0.75
+          ],
+          "RibbonEndColor": [
+            1,
+            0.25,
+            0.05,
+            0
+          ],
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        },
+        {
+          "Id": "",
+          "Name": "Fireball",
+          "Category": "Misc",
+          "VisualType": "quad",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 130,
+          "SpawnRate": 195,
+          "Lifetime": 0.95,
+          "Size": 0.3,
+          "MaxParticles": 8192,
+          "TexturePath": "assets/particles/particle.png",
+          "StartColor": [
+            1,
+            0.65,
+            0.2,
+            0.92
+          ],
+          "EndColor": [
+            0.3,
+            0.04,
+            0.01,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            1.7099999,
+            0
+          ],
+          "VelocityVariance": 0,
+          "InitialVelocityMin": [
+            -2.6,
+            -0.39000002,
+            -2.6
+          ],
+          "InitialVelocityMax": [
+            2.6,
+            3.81,
+            2.6
+          ],
+          "SpawnRadius": 0.1,
+          "GravityScale": 0,
+          "GravityEnabled": false,
+          "OrientationMode": "faceCamera",
+          "StaticEulerDegrees": [
+            0,
+            0,
+            0
+          ],
+          "EndSize": 0.555,
+          "SizeInertia": 0.7,
+          "SpeedMultiplier": 1,
+          "CollideWithScene": false,
+          "CollisionResponse": "stickSlide",
+          "CollisionFriction": 0.35,
+          "CollisionRestitution": 0.3,
+          "CollisionRadius": 0.05,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "TipDriven": false,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "StartRadius": 0.32,
+          "NozzleSize": 0.32,
+          "EndRadius": 0.08,
+          "Length": 1.8,
+          "DiamondCount": 7,
+          "DiamondSpacing": 0.08,
+          "DiamondBrightness": 1.55,
+          "FlickerSpeed": 12,
+          "Opacity": 1,
+          "EmissiveStrength": 1.35,
+          "SoftDepthFade": 0.35,
+          "BlendMode": "additive",
+          "EnableRibbon": true,
+          "RibbonNodeSpacing": 0.035,
+          "RibbonLifetime": 0.55,
+          "RibbonStartColor": [
+            1,
+            0.55,
+            0.2,
+            0.75
+          ],
+          "RibbonEndColor": [
+            1,
+            0.25,
+            0.05,
+            0
+          ],
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        },
+        {
+          "Id": "",
+          "Name": "Sparks",
+          "Category": "Misc",
+          "VisualType": "quad",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 95,
+          "SpawnRate": 190,
+          "Lifetime": 0.7,
+          "Size": 0.065,
+          "MaxParticles": 8192,
+          "TexturePath": "assets/particles/particle.png",
+          "StartColor": [
+            1,
+            0.95,
+            0.55,
+            1
+          ],
+          "EndColor": [
+            1,
+            0.3,
+            0.05,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            2.75,
+            0
+          ],
+          "VelocityVariance": 0,
+          "InitialVelocityMin": [
+            -3.2,
+            0.5,
+            -3.2
+          ],
+          "InitialVelocityMax": [
+            3.2,
+            5,
+            3.2
+          ],
+          "SpawnRadius": 0.02,
+          "GravityScale": 1.35,
+          "GravityEnabled": true,
+          "OrientationMode": "faceCamera",
+          "StaticEulerDegrees": [
+            0,
+            0,
+            0
+          ],
+          "EndSize": 0.02275,
+          "SizeInertia": 1.2,
+          "SpeedMultiplier": 1,
+          "CollideWithScene": false,
+          "CollisionResponse": "stickSlide",
+          "CollisionFriction": 0.35,
+          "CollisionRestitution": 0.3,
+          "CollisionRadius": 0.05,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "TipDriven": false,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "StartRadius": 0.32,
+          "NozzleSize": 0.32,
+          "EndRadius": 0.08,
+          "Length": 1.8,
+          "DiamondCount": 7,
+          "DiamondSpacing": 0.08,
+          "DiamondBrightness": 1.55,
+          "FlickerSpeed": 12,
+          "Opacity": 1,
+          "EmissiveStrength": 1.35,
+          "SoftDepthFade": 0.35,
+          "BlendMode": "additive",
+          "EnableRibbon": true,
+          "RibbonNodeSpacing": 0.035,
+          "RibbonLifetime": 0.55,
+          "RibbonStartColor": [
+            1,
+            0.55,
+            0.2,
+            0.75
+          ],
+          "RibbonEndColor": [
+            1,
+            0.25,
+            0.05,
+            0
+          ],
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        },
+        {
+          "Id": "",
+          "Name": "Smoke",
+          "Category": "Misc",
+          "VisualType": "quad",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 70,
+          "SpawnRate": 70,
+          "Lifetime": 2.4,
+          "Size": 0.34,
+          "MaxParticles": 8192,
+          "TexturePath": "assets/particles/particle.png",
+          "StartColor": [
+            0.38,
+            0.38,
+            0.4,
+            0.42
+          ],
+          "EndColor": [
+            0.18,
+            0.18,
+            0.2,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            0.8075,
+            0
+          ],
+          "VelocityVariance": 0,
+          "InitialVelocityMin": [
+            -1.1,
+            0.33249998,
+            -1.1
+          ],
+          "InitialVelocityMax": [
+            1.1,
+            1.2825,
+            1.1
+          ],
+          "SpawnRadius": 0.25,
+          "GravityScale": 0,
+          "GravityEnabled": false,
+          "OrientationMode": "faceCamera",
+          "StaticEulerDegrees": [
+            0,
+            0,
+            0
+          ],
+          "EndSize": 0.952,
+          "SizeInertia": 0.45,
+          "SpeedMultiplier": 1,
+          "CollideWithScene": true,
+          "CollisionResponse": "stickSlide",
+          "CollisionFriction": 0.4,
+          "CollisionRestitution": 0.3,
+          "CollisionRadius": 0.068,
+          "RibbonWidth": 0.12,
+          "NodeSpacing": 0.08,
+          "Stiffness": 0.85,
+          "TrailDrag": 2.5,
+          "TipDriven": false,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "StartRadius": 0.32,
+          "NozzleSize": 0.32,
+          "EndRadius": 0.08,
+          "Length": 1.8,
+          "DiamondCount": 7,
+          "DiamondSpacing": 0.08,
+          "DiamondBrightness": 1.55,
+          "FlickerSpeed": 12,
+          "Opacity": 1,
+          "EmissiveStrength": 1.35,
+          "SoftDepthFade": 0.35,
+          "BlendMode": "additive",
+          "EnableRibbon": true,
+          "RibbonNodeSpacing": 0.035,
+          "RibbonLifetime": 0.55,
+          "RibbonStartColor": [
+            1,
+            0.55,
+            0.2,
+            0.75
+          ],
+          "RibbonEndColor": [
+            1,
+            0.25,
+            0.05,
+            0
+          ],
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        },
+        {
+          "Id": "",
+          "Name": "Shock Ribbon",
+          "Category": "Misc",
+          "VisualType": "ribbon",
+          "IsHiddenFromBrowser": false,
+          "Layers": [],
+          "SpawnMode": "burst",
+          "SpawnDurationSeconds": 0,
+          "BurstSpawnCount": 10,
+          "SpawnRate": 48,
+          "Lifetime": 0.4,
+          "Size": 0.16,
+          "MaxParticles": 2048,
+          "TexturePath": "assets/particles/particle.png",
+          "StartColor": [
+            1,
+            0.85,
+            0.45,
+            0.7
+          ],
+          "EndColor": [
+            1,
+            0.3,
+            0.05,
+            0
+          ],
+          "InitialVelocity": [
+            0,
+            0.15,
+            3.4
+          ],
+          "VelocityVariance": 1.53,
+          "InitialVelocityMin": null,
+          "InitialVelocityMax": null,
+          "SpawnRadius": 0,
+          "GravityScale": 0,
+          "GravityEnabled": true,
+          "OrientationMode": "faceCamera",
+          "StaticEulerDegrees": [
+            0,
+            0,
+            0
+          ],
+          "EndSize": 0,
+          "SizeInertia": 1,
+          "SpeedMultiplier": 1,
+          "CollideWithScene": false,
+          "CollisionResponse": "stickSlide",
+          "CollisionFriction": 0.35,
+          "CollisionRestitution": 0.3,
+          "CollisionRadius": 0.05,
+          "RibbonWidth": 0.16,
+          "NodeSpacing": 0.064,
+          "Stiffness": 0.96,
+          "TrailDrag": 1.2,
+          "TipDriven": false,
+          "BranchCount": 3,
+          "BranchGrowDuration": 0.06,
+          "HoldDuration": 0.35,
+          "FadeOutDuration": 0.5,
+          "DisplacementScale": 0.35,
+          "Chaos": 4.5,
+          "SegmentLength": 0.25,
+          "TargetOffset": [
+            0,
+            4,
+            0
+          ],
+          "CoreColor": [
+            0.7,
+            0.9,
+            1,
+            1
+          ],
+          "GlowColor": [
+            0.2,
+            0.5,
+            1,
+            0.35
+          ],
+          "DirectionSpreadDegrees": 0,
+          "FollowShieldRippleFront": false,
+          "RippleFollowReach": 1,
+          "HexSize": 0.35,
+          "LineWidth": 0.12,
+          "RippleSpeed": 2.5,
+          "RippleWidth": 0.18,
+          "ImpactIntensity": 1,
+          "IdleShell": false,
+          "ShellColor": [
+            0.25,
+            0.75,
+            1,
+            0.22
+          ],
+          "RippleColor": [
+            0.55,
+            0.95,
+            1,
+            1
+          ],
+          "InternalHexStrength": 0,
+          "InternalHexColor": [
+            0.25,
+            0.78,
+            1
+          ],
+          "MeshPath": "",
+          "StartRadius": 0.32,
+          "NozzleSize": 0.32,
+          "EndRadius": 0.08,
+          "Length": 1.8,
+          "DiamondCount": 7,
+          "DiamondSpacing": 0.08,
+          "DiamondBrightness": 1.55,
+          "FlickerSpeed": 12,
+          "Opacity": 1,
+          "EmissiveStrength": 1.35,
+          "SoftDepthFade": 0.35,
+          "BlendMode": "additive",
+          "EnableRibbon": true,
+          "RibbonNodeSpacing": 0.035,
+          "RibbonLifetime": 0.55,
+          "RibbonStartColor": [
+            1,
+            0.55,
+            0.2,
+            0.75
+          ],
+          "RibbonEndColor": [
+            1,
+            0.25,
+            0.05,
+            0
+          ],
+          "LocalOffset": [
+            0,
+            0,
+            0
+          ],
+          "RadiusScaleReference": 0
+        }
+      ],
+      "Children": []
+    }
+  ]
+}

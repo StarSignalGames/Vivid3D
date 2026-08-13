@@ -1,0 +1,38 @@
+{
+  "ConversationID": "new_conversation",
+  "RootNode": {
+    "ShortText": "Start",
+    "LongText": "For centuries, humanity reached beyond the stars in peace, building a thriving galactic frontier.\nBut our expansion did not go unnoticed. Deep in the uncharted void, an ancient power watched... and waited for the moment to strike.",
+    "Duration": 3,
+    "AudioDuration": 3,
+    "AudioPath": "assets\\Voices\\n1\\n1_1.mp3",
+    "SpeakerImagePath": "",
+    "PreEvent": "",
+    "PostEvent": "",
+    "Choices": [
+      {
+        "ShortText": "New Reply",
+        "LongText": "Without warning, the armada attacked, obliterating our outer colonies in a single, silent night.\nOutgunned and overwhelmed, the Earth Defense Coalition was pushed all the way back to the heart of the solar system.",
+        "Duration": 3,
+        "AudioDuration": 3,
+        "AudioPath": "assets\\Voices\\n1\\n1_2.mp3",
+        "SpeakerImagePath": "",
+        "PreEvent": "",
+        "PostEvent": "",
+        "Choices": [
+          {
+            "ShortText": "New Reply",
+            "LongText": "Billions of lives depend on every drift, lock-on, and shot you take today.\nPush the throttle to the limit and pierce the enemy line\u2014the battle for the cosmos begins now!",
+            "Duration": 3,
+            "AudioDuration": 3,
+            "AudioPath": "assets\\Voices\\n1\\n1_6.mp3",
+            "SpeakerImagePath": "",
+            "PreEvent": "",
+            "PostEvent": "",
+            "Choices": []
+          }
+        ]
+      }
+    ]
+  }
+}

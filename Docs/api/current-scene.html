@@ -1,0 +1,114 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CurrentScene - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../index.html" data-search="home">Home</a>
+  <a href="index.html" data-search="api overview">API overview</a>
+</nav>
+<nav class="nav-section">
+  <h3>Gameplay</h3>
+  <a href="gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="transforms.html" data-search="transform lookat">Transforms</a>
+  <a href="raycasting.html" data-search="raycast pick">Raycasting</a>
+  <a href="physics-motion.html" data-search="physics impulse motion">Physics and motion</a>
+  <a href="current-scene.html" data-search="currentscene spawn" class="active">CurrentScene</a>
+  <a href="input.html" data-search="input action">Input</a>
+  <a href="particle-fx.html" data-search="particle fx">ParticleFXNode</a>
+</nav>
+<nav class="nav-section">
+  <h3>GUI</h3>
+  <a href="gui/index.html" data-search="gui ui overview">GUI overview</a>
+  <a href="gui/core.html" data-search="uicontrol gameui">UIControl and GameUI</a>
+  <a href="gui/widgets.html" data-search="button label input slider">Widgets</a>
+  <a href="gui/layout.html" data-search="vbox hbox splitter dock">Layout and docking</a>
+  <a href="gui/theming.html" data-search="theme font icon draw2d">Theming and drawing</a>
+  <a href="gui/game.html" data-search="hud menu game ui">In-game UI</a>
+  <a href="gui/editor.html" data-search="ieditorwindow tool window">Editor windows</a>
+</nav>
+<nav class="nav-section">
+  <h3>Utilities</h3>
+  <a href="math-random.html" data-search="gamemaths gamerandom">Math and random</a>
+  <a href="timing-debug.html" data-search="scheduler debugdraw">Timing and debug</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="ref/index.html" data-search="member reference">All types</a>
+  <a href="gamenode.html" data-search="gamenode members">GameNode</a>
+  <a href="ref/graphnode.html" data-search="graphnode members">GraphNode</a>
+  <a href="ref/gameobject.html" data-search="gameobject members">GameObject</a>
+  <a href="ref/currentscene.html" data-search="currentscene members">CurrentScene</a>
+  <a href="ref/gameinput.html" data-search="gameinput members">GameInput</a>
+  <a href="ref/iwindow.html" data-search="iwindow members">IWindow</a>
+  <a href="ref/index.html" data-search="more reference">More...</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../editor/index.html" data-search="editor tools">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">API</a><span class="sep">/</span><span>CurrentScene</span></div>
+      </div>
+      <h1>CurrentScene</h1>
+<p class="lead">Static access to the bound <code class="inline">GameGraph</code> and active <a href="ref/cameracomponent.html"><code class="inline">CameraComponent</code></a>. Full members: <a href="ref/currentscene.html"><code class="inline">CurrentScene</code></a>. Bind from the play host before gameplay code runs.</p>
+
+<h2>Binding</h2>
+<span class="sig">GameGraph? Graph
+CameraComponent? ActiveCamera
+Vector2 ViewportSize
+bool HasScene
+void Bind(GameGraph? graph, CameraComponent? camera = null)
+void SetActiveCamera(CameraComponent? camera)
+void Clear()
+void PreferGpuPicking()
+void Tick(float dt)
+void AssertBound(string context = "CurrentScene")</span>
+
+<h2>Queries</h2>
+<table class="api-table">
+  <tr><th>API</th><th>Description</th></tr>
+  <tr><td><code>FindNode&lt;T&gt;()</code> / <code>FindNodes&lt;T&gt;()</code></td><td>By type.</td></tr>
+  <tr><td><code>FindNodeByName(name, recursive)</code></td><td>By name.</td></tr>
+  <tr><td><code>FindNodesWithTag(tag)</code></td><td>By tag.</td></tr>
+  <tr><td><code>FindNearest&lt;T&gt;(pos, maxDist)</code></td><td>Nearest match.</td></tr>
+  <tr><td><code>FindInRadius&lt;T&gt;(pos, radius)</code></td><td>Within radius.</td></tr>
+  <tr><td><code>OverlapSphere</code> / <code>OverlapBox</code></td><td>Volume overlap (optional ignore list).</td></tr>
+</table>
+
+<h2>Spawn, destroy, content</h2>
+<span class="sig">T Spawn&lt;T&gt;(Vector3? position = null, string? name = null)
+GraphNode? SpawnModel(string modelPath, Vector3 position, string? name = null)
+ParticleFXNode? PlayFX(string fxAssetPath, Vector3 worldPosition, bool autoBegin = true)
+void Destroy(GraphNode? node)
+bool Load(string scenePath)
+Channel? PlaySound(...) / PlaySoundAt(...)
+void Shake(float amplitude, float durationSeconds)</span>
+    </main>
+  </div>
+  <script src="../assets/site.js"></script>
+</body>
+</html>

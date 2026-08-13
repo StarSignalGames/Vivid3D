@@ -1,0 +1,9 @@
+{
+  "Name": "MeshProcedurals",
+  "Type": "MeshProcedurals",
+  "IsActive": true,
+  "LocalPosition": { "X": 0, "Y": 0, "Z": 0 },
+  "EulerRotation": { "X": 0, "Y": 0, "Z": 0 },
+  "LocalScale": { "X": 1, "Y": 1, "Z": 1 },
+  "Properties": {}
+}

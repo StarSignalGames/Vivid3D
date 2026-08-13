@@ -1,0 +1,366 @@
+{
+  "ReferenceResolution": [
+    1235.6666,
+    701
+  ],
+  "Roots": [
+    {
+      "Type": "Virtual3D.UI.IHBox",
+      "Name": "IHBox_1",
+      "Properties": {
+        "Spacing": 5,
+        "Padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "Interval": 0,
+        "AutoSizeChildren": true,
+        "StretchLastChild": false,
+        "HorizontalAlignment": "Left",
+        "VerticalAlignment": "Top",
+        "Position": [
+          370,
+          656
+        ],
+        "Size": [
+          600,
+          45
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "ManagesOwnSize": false,
+        "TDRotation": [
+          0,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": [
+        {
+          "Type": "Virtual3D.UI.TextButton",
+          "Name": "New Game",
+          "Properties": {
+            "HoverColor": [
+              0.4,
+              0.7,
+              1,
+              1
+            ],
+            "NormalColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "ShowBody": false,
+            "HorizontalAlignment": "Center",
+            "IgnoreThemeTextures": false,
+            "Position": [
+              0,
+              0
+            ],
+            "Size": [
+              150,
+              45
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "ManagesOwnSize": false,
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "NEW GAME",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "BackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        },
+        {
+          "Type": "Virtual3D.UI.TextButton",
+          "Name": "TextButton_1",
+          "Properties": {
+            "HoverColor": [
+              0.4,
+              0.7,
+              1,
+              1
+            ],
+            "NormalColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "ShowBody": false,
+            "HorizontalAlignment": "Center",
+            "IgnoreThemeTextures": false,
+            "Position": [
+              150,
+              0
+            ],
+            "Size": [
+              150,
+              45
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "ManagesOwnSize": false,
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "LOAD GAME",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "BackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        },
+        {
+          "Type": "Virtual3D.UI.TextButton",
+          "Name": "TextButton_1",
+          "Properties": {
+            "HoverColor": [
+              0.4,
+              0.7,
+              1,
+              1
+            ],
+            "NormalColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "ShowBody": false,
+            "HorizontalAlignment": "Center",
+            "IgnoreThemeTextures": false,
+            "Position": [
+              300,
+              0
+            ],
+            "Size": [
+              150,
+              45
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "ManagesOwnSize": false,
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "SETTINGS",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "BackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        },
+        {
+          "Type": "Virtual3D.UI.TextButton",
+          "Name": "Exit To OS",
+          "Properties": {
+            "HoverColor": [
+              0.4,
+              0.7,
+              1,
+              1
+            ],
+            "NormalColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "ShowBody": false,
+            "HorizontalAlignment": "Center",
+            "IgnoreThemeTextures": false,
+            "Position": [
+              450,
+              0
+            ],
+            "Size": [
+              150,
+              45
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "ManagesOwnSize": false,
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "EXIT GAME",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "BackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Type": "Virtual3D.UI.TextLabel",
+      "Name": "TextLabel_1",
+      "Properties": {
+        "HorizontalAlignment": "Left",
+        "WordWrap": false,
+        "LeftPadding": 0,
+        "Position": [
+          1109,
+          638
+        ],
+        "Size": [
+          151,
+          63
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "ManagesOwnSize": false,
+        "TDRotation": [
+          0,
+          -5.6000004,
+          0.54753876
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "Star Signal Games",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 0.6571438,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    }
+  ]
+}

@@ -1,0 +1,3136 @@
+using System;
+using System.Reflection;
+using System.Collections.Generic;
+using System.Linq;
+using System.ComponentModel;
+using System.Text.RegularExpressions;
+using OpenTK.Mathematics;
+using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Input;
+using Virtual3D.Draw;
+using Virtual3D.World;
+using Virtual3D.Core;
+using Virtual3D.Scripting;
+
+namespace Virtual3D.UI
+{
+    public class CustomProperty
+    {
+        public string Name { get; set; } = "";
+        public string Category { get; set; } = "General";
+        public string Description { get; set; } = "";
+        public Type? PropertyType { get; set; }
+        public Func<object?>? Getter { get; set; }
+        public Action<object?>? Setter { get; set; }
+        public (float min, float max)? Range { get; set; }
+    }
+
+    public class IPropertiesEditor : UIControl
+    {
+        private class PropertyBinder
+        {
+            public PropertyData Property { get; set; }
+            public UIControl Control { get; set; }
+            public ISlider? Slider { get; set; }
+            public PropertyRowBackground? Background { get; set; }
+            public int VectorIndex { get; set; } = -1; // For Vector types
+            public Type? TypeOverride { get; set; }
+        }
+
+        private class PropertyData
+        {
+            public string Name { get; set; } = "";
+            public string Category { get; set; } = "General";
+            public string Description { get; set; } = "";
+            public Type? PropertyType { get; set; }
+            public Func<object?>? Getter { get; set; }
+            public Action<object?>? Setter { get; set; }
+            public (float min, float max)? Range { get; set; }
+            public PropertyInfo? Info { get; set; }
+            public object? TargetObject { get; set; }
+
+            public bool CanWrite => Info?.CanWrite ?? (Setter != null);
+
+            public object? GetValue(object? target)
+            {
+                if (Info != null)
+                {
+                    var actualTarget = TargetObject ?? target;
+                    if (actualTarget == null) return null;
+                    // Prefer the PropertyInfo from discovery — GetProperty(name) alone throws
+                    // AmbiguousMatchException when types hide members (e.g. Cine3DNodeKeyframe
+                    // Vector3 Position vs GameObject / CineKeyframe Vector2 Position).
+                    return ResolveProperty(actualTarget, Info).GetValue(actualTarget);
+                }
+                return Getter?.Invoke();
+            }
+
+            public void SetValue(object? target, object? val)
+            {
+                var actualTarget = TargetObject ?? target;
+                if (Info != null) 
+                {
+                    if (actualTarget == null) return;
+                    ResolveProperty(actualTarget, Info).SetValue(actualTarget, val);
+                }
+                else Setter?.Invoke(val);
+
+                if (actualTarget is NodeComponent comp && comp.Owner?.Graph != null)
+                {
+                    comp.Owner.Graph.IsDirty = true;
+                    GameRenderer.InvalidateAllCaches();
+                }
+                else if (actualTarget is GraphNode gn && gn.Graph != null)
+                {
+                    gn.Graph.IsDirty = true;
+                    GameRenderer.InvalidateAllCaches();
+                }
+                else if (actualTarget is NodeInteraction nix && nix.Node?.Graph != null)
+                {
+                    nix.Node.Graph.IsDirty = true;
+                }
+            }
+
+            /// <summary>
+            /// Resolves a property by name when the runtime type has ambiguous matches
+            /// (same name, different declaring types / property types).
+            /// </summary>
+            private static PropertyInfo ResolveProperty(object actualTarget, PropertyInfo info)
+            {
+                Type runtimeType = actualTarget.GetType();
+                if (info.ReflectedType == runtimeType || info.DeclaringType == runtimeType)
+                    return info;
+
+                try
+                {
+                    return runtimeType.GetProperty(info.Name, BindingFlags.Public | BindingFlags.Instance) ?? info;
+                }
+                catch (AmbiguousMatchException)
+                {
+                    PropertyInfo[] matches = runtimeType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                        .Where(p => p.Name == info.Name)
+                        .ToArray();
+                    if (matches.Length == 0)
+                        return info;
+                    if (matches.Length == 1)
+                        return matches[0];
+                    return matches.FirstOrDefault(p => p.PropertyType == info.PropertyType)
+                        ?? matches.FirstOrDefault(p => p.DeclaringType == info.DeclaringType)
+                        ?? matches[0];
+                }
+            }
+
+            public T? GetCustomAttribute<T>() where T : Attribute
+            {
+                return Info?.GetCustomAttribute<T>();
+            }
+        }
+
+        private static bool IsAssignableByTypeName(Type type, Type targetType)
+        {
+            if (type.Name == targetType.Name) return true;
+            Type? current = type.BaseType;
+            while (current != null)
+            {
+                if (current.Name == targetType.Name) return true;
+                current = current.BaseType;
+            }
+            foreach (var iface in type.GetInterfaces())
+            {
+                if (iface.Name == targetType.Name) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Icon for GraphNode / GameNode / SoundNode (etc.) reference slots in the inspector.
+        /// </summary>
+        private static Tex2D? ResolveGraphNodeReferenceIcon(Type propType)
+        {
+            if (typeof(SoundNode).IsAssignableFrom(propType))
+                return ProceduralIcons.Audio;
+            if (typeof(GameNode).IsAssignableFrom(propType) || typeof(GraphNode).IsAssignableFrom(propType))
+                return ProceduralIcons.Node;
+            return null;
+        }
+
+        /// <summary>Large type icon shown in the asset-preview box for scene/reference drops.</summary>
+        private static Tex2D ResolveReferenceTypeIcon(Type propType)
+        {
+            if (typeof(SoundNode).IsAssignableFrom(propType))
+                return ProceduralIcons.Audio32;
+            if (typeof(GameLight3D).IsAssignableFrom(propType))
+                return ProceduralIcons.Light32;
+            if (typeof(NodeInteraction).IsAssignableFrom(propType))
+                return ProceduralIcons.Interaction32;
+            if (typeof(NodeComponent).IsAssignableFrom(propType))
+                return ProceduralIcons.Component32;
+            if (typeof(GraphNode).IsAssignableFrom(propType) || typeof(GameNode).IsAssignableFrom(propType))
+                return ProceduralIcons.Node32;
+            return ProceduralIcons.Node32;
+        }
+
+        private static Vector4 ResolveReferenceTypeBackdrop(Type propType)
+        {
+            if (typeof(SoundNode).IsAssignableFrom(propType))
+                return new Vector4(0.25f, 0.45f, 0.55f, 0.35f);
+            if (typeof(GameLight3D).IsAssignableFrom(propType))
+                return new Vector4(0.45f, 0.4f, 0.15f, 0.35f);
+            if (typeof(NodeInteraction).IsAssignableFrom(propType))
+                return new Vector4(0.25f, 0.4f, 0.55f, 0.35f);
+            if (typeof(NodeComponent).IsAssignableFrom(propType))
+                return new Vector4(0.2f, 0.35f, 0.55f, 0.35f);
+            return new Vector4(0.3f, 0.32f, 0.36f, 0.35f);
+        }
+
+        /// <summary>
+        /// First <see cref="NodeInteraction"/> on <paramref name="node"/> assignable to
+        /// <paramref name="interactionType"/> (script assemblies compared by type name).
+        /// </summary>
+        private static NodeInteraction? FindInteractionOnNode(GraphNode node, Type interactionType)
+        {
+            foreach (var ix in node.Interactions)
+            {
+                if (ix == null) continue;
+                if (interactionType.IsInstanceOfType(ix)) return ix;
+                if (IsAssignableByTypeName(ix.GetType(), interactionType)) return ix;
+            }
+            return null;
+        }
+
+
+        public static Action<NodeComponent>? OnMeshMaterialAssigned;
+
+        private object? _target;
+        private IVBox _rootContainer;
+        private IScrollContainer _scroller;
+        private IVBox _propertiesContainer;
+        private TextInput _searchBar;
+        private string _searchFilter = "";
+        private float _padding = 10f;
+        private List<PropertyBinder> _binders = new List<PropertyBinder>();
+        private Dictionary<string, bool> _categoryExpanded = new Dictionary<string, bool>();
+        private Dictionary<string, List<PropertyInfo>> _categoryProperties = new Dictionary<string, List<PropertyInfo>>();
+        private static object? _propertyClipboard;
+        private Dictionary<(object Target, string PropName), object?> _defaultValues = new Dictionary<(object Target, string PropName), object?>();
+        private IPropertyRangePopup? _activeRangePopup;
+        private bool _isRebuilding = false;
+        private bool _inUpdateLoop = false;
+        private bool _needsRebuild = false;
+        private int _materialAssignCooldown = 0;
+
+        public object? TargetObject
+        {
+            get => _target;
+            set
+            {
+                if (_target != value)
+                {
+                    _target = value;
+                    _manualProperties = null; // Clear manual properties when target is set
+                    _binders.Clear(); // Clear immediately to prevent SyncBoundProperties crash before rebuild
+                    CaptureDefaultValues();
+                    RebuildUI();
+                }
+            }
+        }
+
+        private List<CustomProperty>? _manualProperties;
+        public List<CustomProperty>? ManualProperties
+        {
+            get => _manualProperties;
+            set
+            {
+                if (_manualProperties != value)
+                {
+                    _manualProperties = value;
+                    _target = null; // Clear target when manual properties are set
+                    _binders.Clear();
+                    _defaultValues.Clear();
+                    RebuildUI();
+                }
+            }
+        }
+
+        private void CaptureDefaultValues()
+        {
+            _defaultValues.Clear();
+            if (_target == null) return;
+            CaptureObjectDefaults(_target);
+
+            if (_target is GraphNode gn)
+            {
+                foreach (var comp in gn.Components)
+                    CaptureObjectDefaults(comp);
+            }
+
+            var ixNode = ResolveNodeForInteractions(_target);
+            if (ixNode != null)
+            {
+                foreach (var interaction in ixNode.Interactions)
+                    CaptureObjectDefaults(interaction);
+            }
+        }
+
+        private void CaptureObjectDefaults(object obj)
+        {
+            var props = obj.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .GroupBy(p => p.Name)
+                .Select(g => g.First()) // In .NET, GetProperties returns most-derived properties first.
+                .ToList();
+
+            foreach (var p in props)
+            {
+                if (p.CanRead)
+                {
+                    try
+                    {
+                        _defaultValues[(obj, p.Name)] = p.GetValue(obj);
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private static GraphNode? ResolveNodeForInteractions(object? target)
+        {
+            if (target is GraphNode node)
+                return node;
+
+            if (target is NodeComponent comp)
+                return comp.Owner;
+
+            return null;
+        }
+
+        private void AppendInteractionCategories(
+            GraphNode owner,
+            Dictionary<string, List<PropertyData>> categories)
+        {
+            var usedIxHeaders = new HashSet<string>(StringComparer.Ordinal);
+            for (int ix = 0; ix < owner.Interactions.Count; ix++)
+            {
+                var interaction = owner.Interactions[ix];
+                string headerName = BuildUniqueInteractionHeader(interaction, ix, usedIxHeaders);
+
+                var visibleProps = GetInteractionEditorProperties(interaction).ToList();
+                if (!categories.ContainsKey(headerName))
+                    categories[headerName] = new List<PropertyData>();
+
+                foreach (var prop in visibleProps)
+                {
+                    string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter))
+                        continue;
+
+                    categories[headerName].Add(new PropertyData
+                    {
+                        Name = prop.Name,
+                        Info = prop,
+                        PropertyType = prop.PropertyType,
+                        TargetObject = interaction,
+                        Category = headerName,
+                    });
+                }
+            }
+        }
+
+        private static IEnumerable<PropertyInfo> GetInteractionEditorProperties(NodeInteraction interaction)
+        {
+            var interactionType = interaction.GetType();
+            var props = interactionType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .GroupBy(p => p.Name)
+                .Select(g => g.First())
+                .ToList();
+
+            foreach (var prop in props)
+            {
+                if (!prop.CanRead) continue;
+                var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
+                if (browsableAttr != null && !browsableAttr.Browsable) continue;
+                if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+
+                // Skip GameObject clutter; keep Name / IsActive for identity.
+                if (prop.DeclaringType == typeof(GameObject)
+                    && prop.Name != "Name"
+                    && prop.Name != "IsActive")
+                    continue;
+
+                // Owner back-reference is not edited in the inspector.
+                if (prop.DeclaringType == typeof(NodeInteraction))
+                    continue;
+
+                if (interaction is IDynamicProperties dyn && !dyn.IsPropertyVisible(prop.Name))
+                    continue;
+
+                yield return prop;
+            }
+        }
+
+        private static string BuildUniqueInteractionHeader(NodeInteraction interaction, int index, HashSet<string> usedHeaders)
+        {
+            string typeName = interaction.GetType().Name;
+            string header = $"[Interaction] {typeName}";
+            if (!string.IsNullOrEmpty(interaction.Name)
+                && interaction.Name != "Interaction"
+                && interaction.Name != "Object"
+                && !string.Equals(interaction.Name, typeName, StringComparison.Ordinal))
+            {
+                header = $"[Interaction] {typeName} ({interaction.Name})";
+            }
+
+            if (!usedHeaders.Add(header))
+            {
+                header = $"{header} #{index + 1}";
+                usedHeaders.Add(header);
+            }
+
+            return header;
+        }
+
+        private static string GetPropertyRangeKey(PropertyData prop)
+        {
+            if (prop.Info?.DeclaringType != null)
+                return $"{prop.Info.DeclaringType.FullName}.{prop.Name}";
+
+            return $"{prop.Category}.{prop.Name}";
+        }
+
+        private (float min, float max) GetDefaultPropertyRange(PropertyData prop)
+        {
+            if (prop.Range.HasValue) return prop.Range.Value;
+
+            if (prop.Info != null)
+            {
+                var attrs = prop.Info.GetCustomAttributes();
+                foreach (var attr in attrs)
+                {
+                    var type = attr.GetType();
+                    if (type.Name == "RangeAttribute" || type.Name == "RangeXAttribute")
+                    {
+                        var minP = type.GetProperty("Minimum") ?? type.GetProperty("Min");
+                        var maxP = type.GetProperty("Maximum") ?? type.GetProperty("Max");
+                        if (minP != null && maxP != null)
+                        {
+                            return (Convert.ToSingle(minP.GetValue(attr)), Convert.ToSingle(maxP.GetValue(attr)));
+                        }
+                    }
+                }
+            }
+
+            if (prop.Name.Contains("Intensity")) return (0, 80);
+            if (prop.Name.Contains("Threshold")) return (0, 1);
+            if (prop.Name.Contains("Range")) return (0, 1500);
+            return (0, 10);
+        }
+
+        private (float min, float max) GetPropertyRange(PropertyData prop)
+        {
+            var defaults = GetDefaultPropertyRange(prop);
+            string key = GetPropertyRangeKey(prop);
+            if (PropertyRangeOverrideStore.TryGetOverride(key, out float min, out float max))
+                return (min, max);
+
+            return defaults;
+        }
+
+        private void ShowPropertyRangePopup(PropertyData prop, UIControl anchor, Type propType)
+        {
+            if (OwnerUI == null)
+                return;
+
+            string key = GetPropertyRangeKey(prop);
+            var defaultRange = GetDefaultPropertyRange(prop);
+            var currentRange = GetPropertyRange(prop);
+            bool hasOverride = PropertyRangeOverrideStore.HasOverride(key);
+            string label = prop.Name;
+
+            _activeRangePopup?.Close();
+            _activeRangePopup = null;
+
+            var popup = new IPropertyRangePopup(label, currentRange.min, currentRange.max, defaultRange.min, defaultRange.max, hasOverride);
+            popup.OnClosed = () =>
+            {
+                if (_activeRangePopup == popup)
+                    _activeRangePopup = null;
+            };
+            popup.OnApply = (min, max) =>
+            {
+                PropertyRangeOverrideStore.SetOverride(key, min, max);
+
+                var currentVal = prop.GetValue(_target);
+                if (currentVal != null)
+                {
+                    float f = Convert.ToSingle(currentVal);
+                    float clamped = Math.Clamp(f, min, max);
+                    if (Math.Abs(clamped - f) > 0.0001f)
+                    {
+                        object finalVal = propType == typeof(int) ? (object)(int)MathF.Round(clamped) : clamped;
+                        prop.SetValue(_target, finalVal);
+                    }
+                }
+
+                RebuildUI();
+            };
+            popup.OnResetDefault = () =>
+            {
+                PropertyRangeOverrideStore.ClearOverride(key);
+                popup.Close();
+                RebuildUI();
+            };
+
+            Vector2 anchorPos = anchor.GetAbsolutePosition();
+            popup.Position = anchorPos + new Vector2(0, anchor.Size.Y + 4);
+
+            float maxX = OwnerUI.Size.X - popup.Size.X - 8;
+            float maxY = OwnerUI.Size.Y - popup.Size.Y - 8;
+            popup.Position = new Vector2(
+                Math.Clamp(popup.Position.X, 8, Math.Max(8, maxX)),
+                Math.Clamp(popup.Position.Y, 8, Math.Max(8, maxY)));
+
+            _activeRangePopup = popup;
+            OwnerUI.AddOverlay(popup);
+        }
+        
+        private void ResetValue(PropertyData prop)
+        {
+            var targetObj = prop.TargetObject ?? _target;
+            if (targetObj == null) return;
+            if (_defaultValues.TryGetValue((targetObj, prop.Name), out var def))
+            {
+                var current = prop.GetValue(_target);
+                if (!Equals(current, def))
+                {
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObj, prop.Info, current, def));
+                    else
+                        prop.SetValue(_target, def);
+                    RebuildUI();
+                }
+            }
+        }
+
+        public IPropertiesEditor()
+        {
+            _rootContainer = new IVBox { Padding = new Vector4(0), Interval = 0, AutoSizeChildren = false };
+            AddChild(_rootContainer);
+
+            // Search Bar Area
+            var searchArea = new IHBox { Size = new Vector2(250, 40), Padding = new Vector4(10, 5, 10, 5), Interval = 5, AutoSizeChildren = false };
+            _searchBar = new TextInput { Placeholder = "Search Properties...", Size = new Vector2(230, 26), TextScale = 0.8f };
+            _searchBar.OnTextChanged = (text) => {
+                _searchFilter = text.ToLower();
+                RebuildUI();
+            };
+            searchArea.AddChild(_searchBar);
+            _rootContainer.AddChild(searchArea);
+
+            // Properties Area (Scrollable)
+            _scroller = new IScrollContainer { AllowScrolling = true, Position = Vector2.Zero };
+            _propertiesContainer = new IVBox { Padding = new Vector4(5, 5, 5, 40), Interval = 2, AutoSizeChildren = false };
+            _scroller.SetContent(_propertiesContainer);
+            _rootContainer.AddChild(_scroller);
+        }
+
+        public override float GetContentHeight()
+        {
+            return 40; // Only the static header (Search bar) contributes to fixed content height
+        }
+
+        /// <summary>Total height needed to show all property rows without scrolling.</summary>
+        public float GetDesiredContentHeight()
+        {
+            _propertiesContainer.RecalculateLayout();
+            return 40f + _propertiesContainer.GetContentHeight() + 8f;
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            if (_inUpdateLoop) return; // Prevent horizontal recursion
+            _inUpdateLoop = true;
+            try
+            {
+                base.OnUpdate(args);
+                Vector2 rootSize = new Vector2(Size.X, Size.Y);
+            if (rootSize.X > 0)
+            {
+                _rootContainer.Size = rootSize;
+                if (_rootContainer.Children.Count > 0)
+                {
+                    _rootContainer.Children[0].Size = new Vector2(rootSize.X, 40); // Search area
+                    _searchBar.Size = new Vector2(rootSize.X - 20, 26);
+                }
+                _scroller.Size = new Vector2(rootSize.X, rootSize.Y - 40);
+                if (_propertiesContainer.Size.X != rootSize.X)
+                {
+                    _propertiesContainer.Size = new Vector2(rootSize.X, _propertiesContainer.Size.Y);
+                }
+            }
+            _rootContainer.Position = Vector2.Zero;
+            
+                // Sync from target to UI if UI is not focused
+                if (_materialAssignCooldown > 0)
+                    _materialAssignCooldown--;
+
+                SyncBoundProperties();
+
+                _propertiesContainer.RecalculateLayout();
+
+                // Sync properties container height to its content for scroller
+                float contentH = _propertiesContainer.GetContentHeight();
+                if (_propertiesContainer.Size.X != Size.X || _propertiesContainer.Size.Y != contentH)
+                {
+                    _propertiesContainer.Size = new Vector2(Size.X, contentH);
+                    _scroller.UpdateLayout(); // Force immediate refresh of scroll range
+                }
+            }
+            finally
+            {
+                _inUpdateLoop = false;
+            }
+        }
+
+        private float GetVectorValue(object vector, int index)
+        {
+            if (vector is Vector2 v2) return index == 0 ? v2.X : v2.Y;
+            if (vector is Vector3 v3) return index == 0 ? v3.X : (index == 1 ? v3.Y : v3.Z);
+            if (vector is Vector4 v4) return index == 0 ? v4.X : (index == 1 ? v4.Y : (index == 2 ? v4.Z : v4.W));
+            return 0;
+        }
+
+        private void SyncBoundProperties()
+        {
+            if (_needsRebuild) return;
+            if (_target == null && (_manualProperties == null || _manualProperties.Count == 0)) return;
+
+            var binders = _binders;
+            for (int i = 0; i < binders.Count; i++)
+            {
+                var binder = binders[i];
+                var val = binder.Property.GetValue(_target);
+                bool keepMaterialPreview = binder.Control is AssetPreviewControl matPreview
+                    && binder.Property.Name == "Material"
+                    && (matPreview.IgnoreSyncFrames > 0 || _materialAssignCooldown > 0);
+                if (val == null && !keepMaterialPreview) continue;
+
+                // Update Slider if present and not being dragged
+                if (binder.Slider != null && GameUI.MouseLockedControl != binder.Slider)
+                {
+                    var range = GetPropertyRange(binder.Property);
+                    float fVal = (float)Convert.ChangeType(binder.VectorIndex >= 0 ? GetVectorValue(val, binder.VectorIndex) : val, typeof(float));
+                    binder.Slider.Value = Math.Clamp((fVal - range.min) / (range.max - range.min), 0, 1);
+                }
+
+                // Update Modified Indicator (Always, even if focused)
+                if (binder.Background != null)
+                {
+                    var targetObj = binder.Property.TargetObject ?? _target;
+                    bool isModified = targetObj != null && _defaultValues.TryGetValue((targetObj, binder.Property.Name), out var def) && !Equals(val, def);
+                    if (binder.Background.IsModified != isModified) binder.Background.IsModified = isModified;
+                }
+
+                // Skip if current control or its parents are focused (to avoid interrupting typing)
+                if (IsControlOrChildrenFocused(binder.Control)) continue;
+
+                if (binder.Control is NumberInput numInput)
+                {
+                    var culture = System.Globalization.CultureInfo.InvariantCulture;
+                    double dVal = 0;
+                    if (binder.VectorIndex == -1)
+                        dVal = Convert.ToDouble(val, culture);
+                    else
+                        dVal = GetVectorValue(val!, binder.VectorIndex);
+
+                    numInput.SetValue(dVal, notify: false);
+                }
+                else if (binder.Control is TextInput input)
+                {
+                    string newVal = "";
+                    var culture = System.Globalization.CultureInfo.InvariantCulture;
+                    if (binder.VectorIndex == -1) newVal = Convert.ToString(val, culture) ?? "";
+                    else if (val is Vector2 v2) newVal = (binder.VectorIndex == 0 ? v2.X : v2.Y).ToString(culture);
+                    else if (val is Vector3 v3) newVal = (binder.VectorIndex == 0 ? v3.X : binder.VectorIndex == 1 ? v3.Y : v3.Z).ToString(culture);
+                    else if (val is Vector4 v4) newVal = (binder.VectorIndex == 0 ? v4.X : binder.VectorIndex == 1 ? v4.Y : binder.VectorIndex == 2 ? v4.Z : v4.W).ToString(culture);
+
+                    if (input.Text != newVal) input.Text = newVal;
+                }
+                else if (binder.Control is INodeReferenceField nodeField)
+                {
+                    GraphNode? expected = val as GraphNode;
+                    if (expected == null && val is string nodeName && !string.IsNullOrWhiteSpace(nodeName))
+                        expected = CurrentScene.FindNodeByName(nodeName);
+
+                    if (!ReferenceEquals(nodeField.Value, expected))
+                    {
+                        var cb = nodeField.OnValueChanged;
+                        nodeField.OnValueChanged = null;
+                        nodeField.Value = expected;
+                        nodeField.OnValueChanged = cb;
+                    }
+                }
+                else if (binder.Control is IClassReferenceField classField)
+                {
+                    Type? expected = null;
+                    if (val is string className && !string.IsNullOrWhiteSpace(className))
+                        expected = ScriptManager.Instance?.GetScriptType(className);
+
+                    bool same = (classField.Value == null && expected == null)
+                        || (classField.Value != null && expected != null
+                            && string.Equals(classField.Value.Name, expected.Name, StringComparison.Ordinal));
+                    if (!same)
+                    {
+                        var cb = classField.OnValueChanged;
+                        classField.OnValueChanged = null;
+                        classField.Value = expected;
+                        classField.OnValueChanged = cb;
+                    }
+                }
+                else if (binder.Control is TextLabel label)
+                {
+                    string displayText = "Null";
+                    if (val != null)
+                    {
+                        if (val is GraphNode node)
+                        {
+                            displayText = node.Name ?? "Unnamed Node";
+                        }
+                        else if (val is NodeComponent comp)
+                        {
+                            string ownerName = comp.Owner?.Name ?? "Unowned";
+                            string compName = !string.IsNullOrEmpty(comp.Name) && comp.Name != "Component" && comp.Name != "Object"
+                                ? comp.Name
+                                : comp.GetType().Name;
+                            displayText = $"{ownerName} / {compName}";
+                        }
+                        else if (val is NodeInteraction nix)
+                        {
+                            string ownerName = nix.Node?.Name ?? "Unowned";
+                            string ixName = !string.IsNullOrEmpty(nix.Name) && nix.Name != "Interaction" && nix.Name != "Object"
+                                ? nix.Name
+                                : nix.GetType().Name;
+                            displayText = $"{ownerName} / {ixName}";
+                        }
+                        else
+                        {
+                            var nameProp = val.GetType().GetProperty("Name");
+                            if (nameProp != null)
+                            {
+                                displayText = nameProp.GetValue(val)?.ToString() ?? "Unnamed";
+                            }
+                            else
+                            {
+                                displayText = val.ToString() ?? "Null";
+                            }
+                        }
+                    }
+                    else if (binder.Property.PropertyType != null &&
+                             (typeof(NodeComponent).IsAssignableFrom(binder.Property.PropertyType)
+                              || typeof(NodeInteraction).IsAssignableFrom(binder.Property.PropertyType)
+                              || typeof(GraphNode).IsAssignableFrom(binder.Property.PropertyType)))
+                    {
+                        displayText = binder.Property.PropertyType != null
+                            ? $"Drop a scene node with a {binder.Property.PropertyType.Name}"
+                            : "Drop a scene node";
+                        // Prefer the shorter placeholder used at creation for GraphNode slots.
+                        if (typeof(GraphNode).IsAssignableFrom(binder.Property.PropertyType!))
+                            displayText = $"Drop a {binder.Property.PropertyType!.Name}";
+                    }
+                    if (label.Text != displayText) label.Text = displayText;
+                }
+                else if (binder.Control is IToggleSwitch toggle)
+                {
+                    if (val is bool b && toggle.IsOn != b)
+                        toggle.SetIsOn(b, animate: false);
+                }
+                else if (binder.Control is ICheckbox check)
+                {
+                    if (val is bool b && check.IsChecked != b) check.IsChecked = b;
+                }
+                else if (binder.Control is EnumSelector selector)
+                {
+                    if (selector.SelectedValue != val) selector.SelectedValue = val;
+                }
+                else if (binder.Control is ColorSwatch swatch)
+                {
+                    Vector4 colorVal = (val is Vector3 v3) ? new Vector4(v3, 1.0f) : (Vector4)val;
+                    if (swatch.Color != colorVal) swatch.Color = colorVal;
+                }
+                else if (binder.Control is AssetPreviewControl preview)
+                {
+                    if (preview.IgnoreSyncFrames > 0)
+                    {
+                        preview.IgnoreSyncFrames--;
+                        continue;
+                    }
+
+                    if (preview.TypeIconOverride != null)
+                    {
+                        bool assigned = val != null;
+                        if (preview.TypeIconAssigned != assigned)
+                            preview.TypeIconAssigned = assigned;
+                        continue;
+                    }
+
+                    if (val is Tex2D tex)
+                    {
+                        if (preview.Texture != tex) preview.Texture = tex;
+                    }
+                    else if (val is Virtual3D.Draw.Material mat)
+                    {
+                        string expectedPath = Virtual3D.Core.ResourceManager.NormalizePath(mat.FilePath ?? mat.Name ?? "");
+                        string previewPath = Virtual3D.Core.ResourceManager.NormalizePath(preview.AssetPath);
+                        if (!string.Equals(previewPath, expectedPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            preview.AssetPath = expectedPath;
+                            preview.Texture = null;
+                        }
+                    }
+                    else if (val is string str)
+                    {
+                        if (preview.AssetPath != str)
+                        {
+                            preview.AssetPath = str;
+                            preview.Texture = null;
+                        }
+                    }
+                    else if (val == null)
+                    {
+                        if (preview.AssetPath != "" || preview.Texture != null)
+                        {
+                            preview.AssetPath = "";
+                            preview.Texture = null;
+                        }
+                    }
+                }
+            }
+        }
+
+        private bool IsControlOrChildrenFocused(UIControl control)
+        {
+            UIControl? focused = GameUI.FocusedControl;
+            if (focused == null) return false;
+            UIControl? curr = focused;
+            while (curr != null)
+            {
+                if (curr == control) return true;
+                curr = curr.Parent;
+            }
+            return false;
+        }
+
+        public void RebuildUI()
+        {
+            PerformRebuildUI();
+        }
+
+        private static string GetPropertyVisibilityKey(object owner, string propertyName) =>
+            $"{owner.GetType().FullName}:{owner.GetHashCode()}:{propertyName}";
+
+        private HashSet<string> GetVisiblePropertyKeys()
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            if (_target == null && (_manualProperties == null || _manualProperties.Count == 0))
+                return keys;
+
+            if (_target != null)
+            {
+                var type = _target.GetType();
+                var allProps = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+                var props = allProps.GroupBy(p => p.Name).Select(g => g.First()).ToList();
+                bool typeHasShowInEditor = props.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+
+                foreach (var prop in props)
+                {
+                    if (!prop.CanRead) continue;
+                    if (typeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
+                    var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
+                    if (browsableAttr != null && !browsableAttr.Browsable) continue;
+                    if (_target is IDynamicProperties dp && !dp.IsPropertyVisible(prop.Name)) continue;
+                    if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+
+                    string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+
+                    keys.Add(GetPropertyVisibilityKey(_target, prop.Name));
+                }
+
+                if (_target is GraphNode gn)
+                {
+                    foreach (var comp in gn.Components)
+                    {
+                        var compType = comp.GetType();
+                        var compProps = compType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                            .GroupBy(p => p.Name)
+                            .Select(g => g.First())
+                            .ToList();
+                        bool compTypeHasShowInEditor = compProps.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+
+                        foreach (var prop in compProps)
+                        {
+                            if (!prop.CanRead) continue;
+                            var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
+                            if (browsableAttr != null && !browsableAttr.Browsable) continue;
+                            if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+                            if (prop.DeclaringType == typeof(GameObject)) continue;
+                            if (prop.DeclaringType == typeof(NodeComponent) && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute))) continue;
+                            if (compTypeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
+                            if (comp is IDynamicProperties compDynamic && !compDynamic.IsPropertyVisible(prop.Name)) continue;
+
+                            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+
+                            keys.Add(GetPropertyVisibilityKey(comp, prop.Name));
+                        }
+                    }
+                }
+
+                var ixNode = ResolveNodeForInteractions(_target);
+                if (ixNode != null)
+                {
+                    foreach (var interaction in ixNode.Interactions)
+                    {
+                        foreach (var prop in GetInteractionEditorProperties(interaction))
+                        {
+                            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                            keys.Add(GetPropertyVisibilityKey(interaction, prop.Name));
+                        }
+                    }
+                }
+            }
+            else if (_manualProperties != null)
+            {
+                foreach (var prop in _manualProperties)
+                {
+                    string formattedSearch = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                    keys.Add($"manual:{prop.Name}");
+                }
+            }
+
+            return keys;
+        }
+
+        private bool UsesDynamicPropertyVisibility()
+        {
+            if (_target is IDynamicProperties)
+                return true;
+            if (_target is GraphNode gn)
+            {
+                foreach (var comp in gn.Components)
+                {
+                    if (comp is IDynamicProperties)
+                        return true;
+                }
+            }
+
+            var ixNode = ResolveNodeForInteractions(_target);
+            if (ixNode != null)
+            {
+                foreach (var interaction in ixNode.Interactions)
+                {
+                    if (interaction is IDynamicProperties)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private void RebuildIfDynamicVisibilityChanged(HashSet<string> beforeKeys)
+        {
+            if (!beforeKeys.SetEquals(GetVisiblePropertyKeys()))
+                RebuildUI();
+        }
+
+        private void PerformRebuildUI()
+        {
+            if (_isRebuilding) return;
+            _isRebuilding = true;
+
+            try
+            {
+                // --- FOCUS PRESERVATION ---
+                PropertyBinder? focusedBinder = null;
+                UIControl? focused = GameUI.FocusedControl;
+                if (focused != null)
+                {
+                    focusedBinder = _binders.Find(b => b.Control == focused || b.Control.Children.Contains(focused));
+                }
+                string? focusedPropName = focusedBinder?.Property.Name;
+                int focusedVectorIndex = focusedBinder?.VectorIndex ?? -1;
+                int focusedCursorPos = (focused as TextInput)?.CursorPos ?? 0;
+                int focusedSelectionStart = (focused as TextInput)?.SelectionStart ?? 0;
+                string? focusedText = (focused as TextInput)?.Text;
+
+            if (_target == null && (_manualProperties == null || _manualProperties.Count == 0)) 
+            {
+                _propertiesContainer.ReplaceChildren(new List<UIControl>());
+                _binders.Clear();
+                return;
+            }
+
+            if (_propertiesContainer.Size.X <= 0) _propertiesContainer.Size = new Vector2(500, 500);
+
+            // --- SCROLL PRESERVATION ---
+            var scroller = FindParentScroller();
+            float savedScroll = scroller?.Scroller.Value ?? 0;
+
+            var newChildren = new List<UIControl>();
+            var newBinders = new List<PropertyBinder>();
+
+            // --- PROPERTY DISCOVERY & GROUPING ---
+            var categories = new Dictionary<string, List<PropertyData>>();
+            var preferredOrder = new List<string> { "Particle FX Control", "Transform", "Timeline", "Keyframe Data", "General", "State", "Emission", "Movement", "Particle", "Color", "Size", "Appearance", "Interaction" };
+
+            if (_target != null)
+            {
+                var type = _target.GetType();
+                var allProps = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+                var props = allProps.GroupBy(p => p.Name).Select(g => g.First()).ToList();
+
+                bool typeHasShowInEditor = props.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+
+                foreach (var prop in props)
+                {
+                    if (!prop.CanRead) continue;
+                    if (typeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
+                    var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
+                    if (browsableAttr != null && !browsableAttr.Browsable) continue;
+                    if (_target is IDynamicProperties dp && !dp.IsPropertyVisible(prop.Name)) continue;
+                    if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+
+                    // Search Filter
+                    string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+
+                    var data = new PropertyData { Name = prop.Name, Info = prop, PropertyType = prop.PropertyType };
+                    
+                    // Category resolution
+                    string catName = "General";
+                    var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
+                    if (catAttr != null) catName = catAttr.Category;
+                    else if (_target is GameObject go && go.Category != "General") catName = go.Category;
+                    else
+                    {
+                        string nameLower = prop.Name.ToLower();
+                        if (nameLower.Contains("position") || nameLower.Contains("rotation") || nameLower.Contains("scale") || nameLower.Contains("pivot") || nameLower.Contains("anchor"))
+                            catName = "Transform";
+                        else if (nameLower.Contains("color") || nameLower.Contains("tint") || nameLower.Contains("texture") || nameLower.Contains("opacity") || nameLower.Contains("visible"))
+                            catName = "Appearance";
+                        else if (nameLower.Contains("click") || nameLower.Contains("hover") || nameLower.Contains("enabled") || nameLower.Contains("drag"))
+                            catName = "Interaction";
+                    }
+
+                    if (!categories.ContainsKey(catName)) categories[catName] = new List<PropertyData>();
+                    categories[catName].Add(data);
+                }
+
+                if (_target is GraphNode gn)
+                {
+                    foreach (var comp in gn.Components)
+                    {
+                        var compType = comp.GetType();
+                        var compProps = compType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                            .GroupBy(p => p.Name)
+                            .Select(g => g.First())
+                            .ToList();
+
+                        bool compTypeHasShowInEditor = compProps.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
+
+                        string compHeaderName = $"[Component] {compType.Name}";
+                        if (comp.Name != "Component" && comp.Name != "Object" && !string.IsNullOrEmpty(comp.Name))
+                        {
+                            compHeaderName = $"[Component] {compType.Name} ({comp.Name})";
+                        }
+
+                        foreach (var prop in compProps)
+                        {
+                            if (!prop.CanRead) continue;
+                            var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
+                            if (browsableAttr != null && !browsableAttr.Browsable) continue;
+                            if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
+                            if (prop.DeclaringType == typeof(GameObject)) continue; // skip GameObject base properties
+                            if (prop.DeclaringType == typeof(NodeComponent) && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute))) continue;
+                            if (compTypeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
+                            if (comp is IDynamicProperties compDynamic && !compDynamic.IsPropertyVisible(prop.Name)) continue;
+
+                            // Search Filter
+                            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+
+                            var data = new PropertyData 
+                            { 
+                                Name = prop.Name, 
+                                Info = prop, 
+                                PropertyType = prop.PropertyType,
+                                TargetObject = comp,
+                            };
+
+                            string catName = compHeaderName;
+                            var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
+                            if (catAttr != null && !string.IsNullOrEmpty(catAttr.Category))
+                                catName = $"{compHeaderName} — {catAttr.Category}";
+                            data.Category = catName;
+
+                            if (!categories.ContainsKey(catName)) categories[catName] = new List<PropertyData>();
+                            categories[catName].Add(data);
+                        }
+                    }
+                }
+
+                var ixOwner = ResolveNodeForInteractions(_target);
+                if (ixOwner != null)
+                    AppendInteractionCategories(ixOwner, categories);
+            }
+            else if (_manualProperties != null)
+            {
+                foreach (var prop in _manualProperties)
+                {
+                    // Search Filter
+                    string formattedSearch = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+
+                    var data = new PropertyData 
+                    { 
+                        Name = prop.Name, 
+                        Category = prop.Category, 
+                        Description = prop.Description, 
+                        PropertyType = prop.PropertyType,
+                        Getter = prop.Getter,
+                        Setter = prop.Setter,
+                        Range = prop.Range
+                    };
+
+                    string catName = data.Category;
+                    if (!categories.ContainsKey(catName)) categories[catName] = new List<PropertyData>();
+                    categories[catName].Add(data);
+                }
+            }
+
+            // --- RENDER CATEGORIES ---
+            var sortedCategoryNames = categories.Keys.ToList();
+            sortedCategoryNames.Sort((a, b) => {
+                bool isCompA = a.StartsWith("[Component]");
+                bool isCompB = b.StartsWith("[Component]");
+                bool isIxA = a.StartsWith("[Interaction]");
+                bool isIxB = b.StartsWith("[Interaction]");
+                int groupA = isCompA ? 1 : isIxA ? 2 : 0;
+                int groupB = isCompB ? 1 : isIxB ? 2 : 0;
+                if (groupA != groupB) return groupA.CompareTo(groupB);
+
+                int idxA = preferredOrder.IndexOf(a);
+                int idxB = preferredOrder.IndexOf(b);
+                if (idxA != -1 && idxB != -1) return idxA.CompareTo(idxB);
+                if (idxA != -1) return -1;
+                if (idxB != -1) return 1;
+                return a.CompareTo(b);
+            });
+
+            foreach (var catName in sortedCategoryNames)
+            {
+                var propsInCat = categories[catName];
+                float w = _propertiesContainer.Size.X - 10;
+                if (newChildren.Count > 0)
+                {
+                    newChildren.Add(new UIControl { Size = new Vector2(w, 5), CanFocus = false, IsEnabled = false });
+                }
+
+                if (!_categoryExpanded.ContainsKey(catName))
+                {
+                    // Dense composite FX (explosions) create many emitter categories. Expanding
+                    // all of them by default exhausts Draw2D's per-frame VBO and blanks the UI.
+                    bool keepOpen =
+                        sortedCategoryNames.Count <= 4
+                        || catName.Equals("Particle FX Control", StringComparison.OrdinalIgnoreCase)
+                        || catName.Equals("Transform", StringComparison.OrdinalIgnoreCase)
+                        || catName.Equals("Particle FX", StringComparison.OrdinalIgnoreCase);
+                    _categoryExpanded[catName] = keepOpen;
+                }
+
+                var section = new PropertyCategorySection(
+                    catName,
+                    w,
+                    _categoryExpanded[catName],
+                    expanded => _categoryExpanded[catName] = expanded);
+                newChildren.Add(section);
+
+                foreach (var prop in propsInCat)
+                {
+                    AddPropertyRow(prop, section.Content, newBinders);
+                }
+
+                section.InitializeLayout(w);
+            }
+
+            // --- SWAP ---
+            _binders = newBinders;
+            _propertiesContainer.ReplaceChildren(newChildren);
+
+            // --- RESTORE SCROLL ---
+            if (scroller != null)
+            {
+                // Force an immediate layout update so the scroller knows the new content height
+                // before we try to restore the value. Otherwise it might clamp to 0.
+                _propertiesContainer.RecalculateLayout();
+                
+                scroller.UpdateLayout(); 
+                scroller.Scroller.Value = savedScroll;
+                scroller.UpdateLayout(); 
+            }
+
+            // --- RESTORE FOCUS ---
+            if (focusedPropName != null)
+            {
+                var newBinder = _binders.Find(b => b.Property.Name == focusedPropName && b.VectorIndex == focusedVectorIndex);
+                if (newBinder != null)
+                {
+                    // If it's a vector input, the actual focusable control is inside an IHBox
+                    UIControl targetFocus = newBinder.Control;
+                    if (targetFocus is IHBox box && box.Children.Count >= 2 && box.Children[1] is NumberInput)
+                    {
+                        targetFocus = box.Children[1];
+                    }
+
+                    if (targetFocus is TextInput ti)
+                    {
+                        ti.Focus();
+                        if (focusedText != null) ti.Text = focusedText;
+                        ti.CursorPos = focusedCursorPos;
+                        ti.SelectionStart = focusedSelectionStart;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _isRebuilding = false;
+        }
+    }
+
+        private IScrollContainer? FindParentScroller()
+        {
+            UIControl? p = Parent;
+            while (p != null)
+            {
+                if (p is IScrollContainer sc) return sc;
+                if (p is IWindow win)
+                {
+                    var field = typeof(IWindow).GetField("_scrollContainer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    if (field != null) return field.GetValue(win) as IScrollContainer;
+                }
+                p = p.Parent;
+            }
+            return null;
+        }
+
+        private class PropertyCategorySection : UIControl
+        {
+            private const float AnimSpeed = 18f;
+
+            public PropertyCategoryHeader Header { get; }
+            public IVBox Content { get; }
+
+            private readonly Action<bool> _onExpandedChanged;
+            private bool _expanded;
+            private float _currentContentHeight;
+            private float _targetContentHeight;
+            private bool _isAnimating;
+
+            public PropertyCategorySection(string name, float width, bool expanded, Action<bool> onExpandedChanged)
+            {
+                AcceptsChildren = true;
+                CanFocus = false;
+                _expanded = expanded;
+                _onExpandedChanged = onExpandedChanged;
+
+                Header = new PropertyCategoryHeader
+                {
+                    Title = name,
+                    Size = new Vector2(width, name.StartsWith("[Component]", StringComparison.Ordinal) ? 26 : 28),
+                    IsExpanded = expanded
+                };
+                Header.OnToggle = Toggle;
+                AddChild(Header);
+
+                Content = new IVBox
+                {
+                    Interval = 0,
+                    AutoSizeChildren = false,
+                    ClipsContent = true,
+                    CanFocus = false
+                };
+                AddChild(Content);
+            }
+
+            public void InitializeLayout(float width)
+            {
+                float fullHeight = Content.GetContentHeight();
+                _targetContentHeight = _expanded ? fullHeight : 0f;
+                _currentContentHeight = _targetContentHeight;
+                _isAnimating = false;
+                ApplyLayout(width);
+            }
+
+            public void Toggle()
+            {
+                _expanded = !_expanded;
+                Header.IsExpanded = _expanded;
+                _onExpandedChanged(_expanded);
+                _targetContentHeight = _expanded ? Content.GetContentHeight() : 0f;
+                _isAnimating = true;
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                base.OnUpdate(args);
+
+                float fullHeight = Content.GetContentHeight();
+                if (_expanded)
+                    _targetContentHeight = fullHeight;
+
+                if (!_isAnimating && Math.Abs(_currentContentHeight - _targetContentHeight) < 0.5f)
+                {
+                    _currentContentHeight = _targetContentHeight;
+                    ApplyLayout(Size.X > 0 ? Size.X : Header.Size.X);
+                    return;
+                }
+
+                float dt = Math.Max(0.0001f, (float)args.Time);
+                _currentContentHeight += (_targetContentHeight - _currentContentHeight) * (1f - MathF.Exp(-AnimSpeed * dt));
+
+                if (Math.Abs(_currentContentHeight - _targetContentHeight) < 0.5f)
+                {
+                    _currentContentHeight = _targetContentHeight;
+                    _isAnimating = false;
+                }
+                else
+                {
+                    _isAnimating = true;
+                }
+
+                ApplyLayout(Size.X > 0 ? Size.X : Header.Size.X);
+            }
+
+            private void ApplyLayout(float width)
+            {
+                float headerH = Header.Size.Y;
+                float contentH = Math.Max(0f, _currentContentHeight);
+
+                Header.Position = Vector2.Zero;
+                Header.Size = new Vector2(width, headerH);
+
+                Content.Position = new Vector2(0, headerH);
+                Content.Size = new Vector2(width, contentH);
+                Content.IsEnabled = contentH > 1f;
+                Content.RecalculateLayout();
+
+                Size = new Vector2(width, headerH + contentH);
+            }
+        }
+
+        private class PropertyCategoryHeader : UIControl
+        {
+            public string Title { get; set; } = "";
+            public bool IsExpanded { get; set; } = true;
+            public Action? OnToggle { get; set; }
+
+            public PropertyCategoryHeader()
+            {
+                CanFocus = false;
+            }
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button == MouseButton.Left)
+                    OnToggle?.Invoke();
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                var theme = GameUI.CurrentTheme;
+                bool isComponent = Title.StartsWith("[Component]", StringComparison.Ordinal);
+
+                Vector4 bgTop = theme.PropHeaderNormalColor;
+                Vector4 bgBottom = ScaleColor(bgTop, 0.82f);
+                if (_isHovered)
+                {
+                    bgTop = theme.PropHeaderHoverColor;
+                    bgBottom = ScaleColor(bgTop, 0.90f);
+                }
+
+                renderer.DrawRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, null, BlendMode.Solid);
+                renderer.DrawRect(new Vector2(0, 0), new Vector2(3, Size.Y), theme.TabActiveHeaderLineColor, null, BlendMode.Solid);
+                renderer.DrawRect(new Vector2(3, 0), new Vector2(Size.X - 3, 1), new Vector4(1f, 1f, 1f, 0.07f), null, BlendMode.Alpha);
+                renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), theme.TabBarSeparatorColor, null, BlendMode.Solid);
+
+                if (_isHovered)
+                {
+                    renderer.DrawRect(Vector2.Zero, Size, theme.TabActiveHeaderLineColor * new Vector4(1f, 1f, 1f, 0.06f), null, BlendMode.Alpha);
+                }
+
+                float chevronX = 11f;
+                float chevronY = Size.Y * 0.5f;
+                DrawChevron(renderer, new Vector2(chevronX, chevronY), IsExpanded, theme.PropHeaderTextColor * new Vector4(1f, 1f, 1f, 0.75f));
+
+                Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
+                if (drawFont == null)
+                    return;
+
+                float textX = 24f;
+                float textScale = isComponent ? 0.58f : 0.62f;
+                float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
+
+                if (TrySplitComponentTitle(Title, out string primary, out string secondary))
+                {
+                    string primaryText = primary.ToUpperInvariant();
+                    drawFont.DrawString(renderer, primaryText, new Vector2(textX, textY), textScale, theme.PropHeaderTextColor);
+
+                    float primaryWidth = drawFont.MeasureString(primaryText, textScale).X;
+                    string divider = "  ·  ";
+                    drawFont.DrawString(renderer, divider, new Vector2(textX + primaryWidth, textY), textScale, theme.PropHeaderTextColor * new Vector4(1f, 1f, 1f, 0.35f));
+
+                    float dividerWidth = drawFont.MeasureString(divider, textScale).X;
+                    drawFont.DrawString(renderer, secondary, new Vector2(textX + primaryWidth + dividerWidth, textY), textScale, theme.PropListHeaderTextColor * new Vector4(1f, 1f, 1f, 0.95f));
+                }
+                else
+                {
+                    string display = FormatSimpleTitle(Title);
+                    drawFont.DrawString(renderer, display, new Vector2(textX, textY), textScale, theme.PropHeaderTextColor);
+                }
+            }
+
+            private static Vector4 ScaleColor(Vector4 color, float factor) =>
+                new Vector4(color.X * factor, color.Y * factor, color.Z * factor, color.W);
+
+            private static string FormatSimpleTitle(string raw) =>
+                Regex.Replace(raw, "([a-z])([A-Z])", "$1 $2").ToUpperInvariant();
+
+            private static bool TrySplitComponentTitle(string raw, out string primary, out string secondary)
+            {
+                primary = "";
+                secondary = "";
+                if (!raw.StartsWith("[Component]", StringComparison.Ordinal))
+                    return false;
+
+                string rest = raw.Substring("[Component]".Length).Trim();
+                int sep = rest.IndexOf(" — ", StringComparison.Ordinal);
+                if (sep < 0)
+                {
+                    primary = TrimComponentSuffix(rest);
+                    return true;
+                }
+
+                primary = TrimComponentSuffix(rest.Substring(0, sep).Trim());
+                secondary = rest.Substring(sep + 3).Trim();
+                return true;
+            }
+
+            private static string TrimComponentSuffix(string name)
+            {
+                if (name.EndsWith("Component", StringComparison.Ordinal) && name.Length > "Component".Length)
+                    return name.Substring(0, name.Length - "Component".Length);
+                return name;
+            }
+
+            private static void DrawChevron(Draw2D renderer, Vector2 center, bool expanded, Vector4 color)
+            {
+                if (expanded)
+                {
+                    renderer.DrawLine(center + new Vector2(-4, -2), center + new Vector2(0, 2), color, 1.5f);
+                    renderer.DrawLine(center + new Vector2(0, 2), center + new Vector2(4, -2), color, 1.5f);
+                }
+                else
+                {
+                    renderer.DrawLine(center + new Vector2(-2, -4), center + new Vector2(2, 0), color, 1.5f);
+                    renderer.DrawLine(center + new Vector2(2, 0), center + new Vector2(-2, 4), color, 1.5f);
+                }
+            }
+        }
+
+        private class PropertyListHeader : UIControl
+        {
+            public string Title { get; set; } = "";
+            public Action? OnAddClicked { get; set; }
+
+            private readonly TextButton _addButton;
+
+            public PropertyListHeader()
+            {
+                CanFocus = false;
+                _addButton = new TextButton
+                {
+                    Text = "+",
+                    Size = new Vector2(22, 20),
+                    TextScale = 0.78f,
+                    ShowBody = true,
+                    HorizontalAlignment = UIAlignment.Center,
+                    NormalColor = GameUI.CurrentTheme.PropHeaderNormalColor,
+                    HoverColor = GameUI.CurrentTheme.PropHeaderHoverColor,
+                    IgnoreThemeTextures = true
+                };
+                _addButton.OnClick = () => OnAddClicked?.Invoke();
+                AddChild(_addButton);
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                var theme = GameUI.CurrentTheme;
+
+                Vector4 bgTop = theme.PropHeaderNormalColor;
+                Vector4 bgBottom = new Vector4(bgTop.X * 0.82f, bgTop.Y * 0.82f, bgTop.Z * 0.88f, bgTop.W);
+                renderer.DrawRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, null, BlendMode.Solid);
+                renderer.DrawRect(new Vector2(0, 0), new Vector2(3, Size.Y), theme.TabActiveHeaderLineColor, null, BlendMode.Solid);
+                renderer.DrawRect(new Vector2(3, 0), new Vector2(Size.X - 3, 1), new Vector4(1f, 1f, 1f, 0.07f), null, BlendMode.Alpha);
+                renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), theme.TabBarSeparatorColor, null, BlendMode.Solid);
+
+                Font? drawFont = font ?? theme.Font ?? GameUI.CurrentFont;
+                if (drawFont != null)
+                {
+                    string display = Regex.Replace(Title, "([a-z])([A-Z])", "$1 $2").ToUpperInvariant();
+                    float textScale = 0.60f;
+                    float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
+                    drawFont.DrawString(renderer, display, new Vector2(24, textY), textScale, theme.PropListHeaderTextColor);
+                }
+
+                _addButton.Position = new Vector2(Size.X - 28, (Size.Y - _addButton.Size.Y) * 0.5f);
+                _addButton.NormalColor = _addButton.IsHovered ? theme.PropHeaderHoverColor : theme.PropRowValueBgColor;
+                _addButton.HoverColor = theme.TabActiveHeaderLineColor * new Vector4(1f, 1f, 1f, 0.35f);
+                _addButton.TextColor = theme.PropHeaderTextColor;
+
+                base.OnRender(renderer, font);
+            }
+        }
+
+        private NumberInput CreateVectorInput(UIControl container, float value, float width, Vector4 color, Action<string> onChanged, PropertyData prop)
+        {
+            var box = new IHBox { Size = new Vector2(width, 24), Interval = 0, AutoSizeChildren = false };
+            var accent = new VectorAccentControl { Size = new Vector2(4, 24), Color = color };
+            var input = new NumberInput { Value = value, Size = new Vector2(width - 4, 24), TextScale = 0.65f, CanFocus = true };
+
+            // LocalScale: don't apply each keystroke — typing "0.2" briefly becomes "0" and
+            // used to singularize the transform / crash skeletal skinning.
+            bool deferLiveApply = string.Equals(prop.Name, "LocalScale", StringComparison.Ordinal);
+            
+            object? originalVal = null;
+            HashSet<string>? visibilityBeforeEdit = null;
+            input.OnFocusGained = (t) => {
+                originalVal = prop.GetValue(_target);
+                visibilityBeforeEdit = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
+            };
+            
+            input.OnTextChanged = (t) => {
+                if (!deferLiveApply)
+                    onChanged(t);
+            };
+            
+            Action<string> commit = (t) => {
+                if (deferLiveApply)
+                    onChanged(t);
+
+                var currentVal = prop.GetValue(_target);
+                if (originalVal != null && !Equals(originalVal, currentVal))
+                {
+                    var targetObj = prop.TargetObject ?? _target;
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObj, prop.Info, originalVal, currentVal));
+                    else
+                        prop.SetValue(_target, currentVal);
+
+                    originalVal = currentVal; // Update original to avoid double push if both Enter and FocusLost fire
+                    if (visibilityBeforeEdit != null)
+                        RebuildIfDynamicVisibilityChanged(visibilityBeforeEdit);
+                }
+            };
+            
+            input.OnFocusLost = commit;
+            input.OnEnter = commit;
+
+            box.AddChild(accent);
+            box.AddChild(input);
+            container.AddChild(box);
+            return input;
+        }
+
+        private class VectorAccentControl : UIControl
+        {
+            public Vector4 Color { get; set; }
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                renderer.DrawRect(Vector2.Zero, Size, Color, null);
+            }
+        }
+
+        private class HighlightedTextLabel : TextLabel  
+        {
+            public string HighlightText { get; set; } = "";
+            public Vector4 HighlightColor { get; set; } = new Vector4(1, 1, 0, 0.3f);
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                if (string.IsNullOrEmpty(HighlightText) || string.IsNullOrEmpty(Text) || font == null)
+                {
+                    base.OnRender(renderer, font);
+                    return;
+                }
+
+                string lowerText = Text.ToLower();
+                string lowerHighlight = HighlightText.ToLower();
+                int index = lowerText.IndexOf(lowerHighlight);
+
+                if (index >= 0)
+                {
+                    // Draw highlight box
+                    string before = Text.Substring(0, index);
+                    string match = Text.Substring(index, HighlightText.Length);
+                    Vector2 beforeSize = font.MeasureString(before, TextScale);
+                    Vector2 matchSize = font.MeasureString(match, TextScale);
+                    
+                    renderer.DrawRect(new Vector2(beforeSize.X, 0), new Vector2(matchSize.X, Size.Y), HighlightColor, null);
+                }
+
+                base.OnRender(renderer, font);
+            }
+        }
+
+        private class ColorSwatch : UIControl
+        {
+            public Vector4 Color { get; set; }
+            public Action? OnClick { get; set; }
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button == MouseButton.Left) OnClick?.Invoke();
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                renderer.DrawRect(Vector2.Zero, Size, Color, null);
+                renderer.DrawRectOutline(Vector2.Zero, Size, new Vector4(1, 1, 1, 0.5f), 1.0f);
+            }
+        }
+
+        private void OpenColorPicker(PropertyData prop, ColorSwatch swatch)
+        {
+            // Calculate screen-space position using world matrix to support 3D transformation
+            Matrix4 worldM = swatch.GetWorldMatrix();
+            Vector4 localPos = new Vector4(20, -100, 0, 1);
+            Vector4 screenPos4 = localPos * worldM;
+            
+            float invW = 1.0f / (screenPos4.W != 0 ? screenPos4.W : 1.0f);
+            Vector2 targetPos = new Vector2(screenPos4.X * invW, screenPos4.Y * invW);
+
+            var picker = new IColorPicker { Color = swatch.Color, Position = targetPos };
+            object? oldValue = prop.GetValue(_target);
+            picker.OnColorChanged = (c) => {
+                object newValue = (prop.PropertyType == typeof(Vector3)) ? new Vector3(c.X, c.Y, c.Z) : c;
+                prop.SetValue(_target, newValue);
+                swatch.Color = c;
+            };
+            picker.OnClose = () => {
+                object? newValue = prop.GetValue(_target);
+                if (!Equals(oldValue, newValue))
+                {
+                    var targetObj = prop.TargetObject ?? _target;
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObj, prop.Info, oldValue, newValue));
+                    else
+                        prop.SetValue(_target, newValue);
+                }
+            };
+            OwnerUI?.AddEditorControl(picker);
+        }
+
+        private static void MarkMeshMaterialOverride(object targetObj, Virtual3D.Draw.Material? material)
+        {
+            if (targetObj is StaticMeshComponent sm)
+                sm.HasCustomMaterial = material != null;
+            else if (targetObj is SkeletalMeshComponent sk)
+                sk.HasCustomMaterial = material != null;
+        }
+
+        private bool TryAssignMaterialToProperty(PropertyData prop, AssetPreviewControl preview, string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string normalizedPath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            var loadedMat = Virtual3D.Core.ResourceManager.LoadMaterial(normalizedPath);
+            if (loadedMat == null && !string.Equals(normalizedPath, path, StringComparison.OrdinalIgnoreCase))
+                loadedMat = Virtual3D.Core.ResourceManager.LoadMaterial(path);
+            if (loadedMat == null)
+            {
+                string physicalPath = Virtual3D.Core.ResourceManager.GetPath(normalizedPath);
+                if (!string.Equals(physicalPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
+                    loadedMat = Virtual3D.Core.ResourceManager.LoadMaterial(physicalPath);
+            }
+            if (loadedMat == null)
+            {
+                Console.WriteLine($"[IPropertiesEditor] Failed to load material from '{path}' (normalized: '{normalizedPath}')");
+                return false;
+            }
+
+            var targetObjLocal = prop.TargetObject ?? _target;
+            if (targetObjLocal is not NodeComponent meshComp)
+            {
+                Console.WriteLine($"[IPropertiesEditor] Material drop target is not a mesh component: {targetObjLocal?.GetType().Name ?? "null"}");
+                return false;
+            }
+
+            var matProp = prop.Info ?? targetObjLocal.GetType().GetProperty("Material");
+            if (matProp == null || !matProp.CanWrite)
+                return false;
+
+            object? oldVal = matProp.GetValue(targetObjLocal);
+            if (Equals(oldVal, loadedMat))
+            {
+                preview.AssetPath = Virtual3D.Core.ResourceManager.NormalizePath(loadedMat.FilePath ?? normalizedPath);
+                preview.IgnoreSyncFrames = 8;
+                _materialAssignCooldown = 8;
+                return true;
+            }
+
+            Virtual3D.Core.HistoryManager.Push(
+                new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, matProp, oldVal, loadedMat));
+            MarkMeshMaterialOverride(meshComp, loadedMat);
+            OnMeshMaterialAssigned?.Invoke(meshComp);
+
+            _defaultValues[(targetObjLocal, matProp.Name)] = loadedMat;
+
+            string displayPath = Virtual3D.Core.ResourceManager.NormalizePath(loadedMat.FilePath ?? normalizedPath);
+            preview.AssetPath = displayPath;
+            preview.IgnoreSyncFrames = 8;
+            _materialAssignCooldown = 8;
+
+            Console.WriteLine($"[IPropertiesEditor] Assigned material '{displayPath}' to {meshComp.GetType().Name} on '{meshComp.Owner?.Name ?? "?"}'");
+            return true;
+        }
+
+        private class PropertyRow : UIControl
+        {
+            public PropertyRowBackground? Bg { get; set; }
+            public override void OnDragEnter(object data)
+            {
+                if (Bg != null) Bg.OnDragEnter(data);
+                else base.OnDragEnter(data);
+            }
+            public override void OnDragLeave(object data)
+            {
+                if (Bg != null) Bg.OnDragLeave(data);
+                else base.OnDragLeave(data);
+            }
+            public override void OnDrop(object data)
+            {
+                if (Bg != null) Bg.OnDrop(data);
+                else base.OnDrop(data);
+            }
+        }
+
+        private class PropertyRowBackground : UIControl
+        {
+            public float LabelWidth { get; set; }
+            public Action? OnRightClick { get; set; }
+            public bool IsModified { get; set; }
+
+            public Action? OnResetClick { get; set; }
+
+            public Action<object>? OnDragEnterAction { get; set; }
+            public Action<object>? OnDragLeaveAction { get; set; }
+            public Action<object>? OnDropAction { get; set; }
+            public bool IsDragOver { get; set; }
+
+            public override void OnDragEnter(object data)
+            {
+                OnDragEnterAction?.Invoke(data);
+            }
+
+            public override void OnDragLeave(object data)
+            {
+                // Label / value controls sit on top of this full-row background. When they take
+                // hover, ProcessInput clears our hover and fires OnDragLeave even though the
+                // pointer is still inside the row — keep the drop highlight until we truly leave.
+                if (UpdateLocalMouseHit())
+                    return;
+                OnDragLeaveAction?.Invoke(data);
+            }
+
+            public override void OnDrop(object data)
+            {
+                // Keep DragData available for OnDropAction; EndDrag after handlers run.
+                OnDropAction?.Invoke(data);
+                if (GameUI.DragData != null)
+                    GameUI.EndDrag();
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                base.OnUpdate(args);
+                if (IsDragOver && GameUI.DragData == null)
+                    IsDragOver = false;
+            }
+
+            public override void OnMouseDown(MouseButton button)
+            {
+                base.OnMouseDown(button);
+                if (button == MouseButton.Right) OnRightClick?.Invoke();
+                
+                // Reset on clicking the blue indicator
+                if (button == MouseButton.Left && IsModified)
+                {
+                    Vector2 mousePos = LocalMouseHit;
+                    if (mousePos.X >= 0 && mousePos.X <= 8)
+                    {
+                        OnResetClick?.Invoke();
+                    }
+                }
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                // Label area (Dark integrated grey)
+                renderer.DrawRect(Vector2.Zero, new Vector2(LabelWidth, Size.Y), GameUI.CurrentTheme.PropRowLabelBgColor, null);
+                
+                // Value area (Professional dark grey) - Matches row width
+                renderer.DrawRect(new Vector2(LabelWidth, 0), new Vector2(Size.X - LabelWidth, Size.Y), GameUI.CurrentTheme.PropRowValueBgColor, null);
+
+                // Row highlight on hover (after opaque fills so it stays visible)
+                if (IsHovered && !IsDragOver)
+                {
+                    renderer.DrawRect(Vector2.Zero, Size, new Vector4(0.4f, 0.6f, 1.0f, 0.08f), null);
+                }
+
+                // Focus Glow
+                bool hasFocusedChild = false;
+                UIControl? focused = GameUI.FocusedControl;
+                while (focused != null && focused != this)
+                {
+                    if (focused.Parent == this || focused.Parent?.Parent == this) { hasFocusedChild = true; break; }
+                    focused = focused.Parent;
+                }
+
+                if (hasFocusedChild)
+                {
+                    renderer.DrawRect(Vector2.Zero, Size, new Vector4(0.3f, 0.5f, 1.0f, 0.15f), null);
+                    renderer.DrawRect(new Vector2(0, 0), new Vector2(2, Size.Y), new Vector4(0.3f, 0.5f, 1.0f, 1.0f), null);
+                }
+
+                // Modified indicator (Blue vertical bar)
+                if (IsModified)
+                {
+                    renderer.DrawRect(new Vector2(1, 2), new Vector2(3, Size.Y - 4), new Vector4(0.2f, 0.5f, 1.0f, 1.0f), null);
+                }
+
+                // Compatible drag-over: fill + outline on top of row chrome
+                if (IsDragOver)
+                {
+                    var accent = GameUI.CurrentTheme.EnumBorderHoverColor;
+                    renderer.DrawRect(Vector2.Zero, Size, new Vector4(accent.X, accent.Y, accent.Z, 0.22f), null);
+                    renderer.DrawRectOutline(Vector2.Zero, Size, accent, 1.5f);
+                }
+
+                // Separator lines (Softer)
+                renderer.DrawRect(new Vector2(LabelWidth, 0), new Vector2(1, Size.Y), new Vector4(0.0f, 0.0f, 0.0f, 0.1f), null);
+                renderer.DrawRect(new Vector2(0, Size.Y - 1), new Vector2(Size.X, 1), new Vector4(0.0f, 0.0f, 0.0f, 0.05f), null);
+            }
+        }
+
+        /// <summary>
+        /// Wire the full property row background so drops on the title, preview box, or path
+        /// field all go through the same accept/assign handlers.
+        /// </summary>
+        private static void WireRowDrop(
+            PropertyRowBackground bg,
+            Func<object, bool> canAccept,
+            Action<object> onDrop)
+        {
+            bg.OnDragEnterAction = (data) =>
+            {
+                if (canAccept(data))
+                    bg.IsDragOver = true;
+            };
+            bg.OnDragLeaveAction = (_) => bg.IsDragOver = false;
+            bg.OnDropAction = (data) =>
+            {
+                bg.IsDragOver = false;
+                if (canAccept(data))
+                    onDrop(data);
+            };
+        }
+
+        private static bool IsSceneNodeNameStringProperty(PropertyData prop)
+        {
+            if (prop.PropertyType != typeof(string))
+                return false;
+
+            string name = prop.Name;
+            return name.Equals("ObjectPath", StringComparison.OrdinalIgnoreCase)
+                   || name.Equals("ObjectName", StringComparison.OrdinalIgnoreCase)
+                   || name.EndsWith("NodeName", StringComparison.OrdinalIgnoreCase)
+                   || name.EndsWith("NodePath", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void ApplyStringPropertyDrop(PropertyData prop, string path)
+        {
+            object? oldVal = prop.GetValue(_target);
+            string normalized = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            if (Equals(oldVal, normalized)) return;
+            prop.SetValue(_target, normalized);
+            var targetObjLocal = prop.TargetObject ?? _target;
+            if (prop.Info != null)
+                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, normalized));
+            RebuildUI();
+        }
+
+        private static bool IsImageExtension(string? ext)
+        {
+            if (string.IsNullOrEmpty(ext)) return false;
+            ext = ext.ToLowerInvariant();
+            return ext is ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp";
+        }
+
+        private static string[] GetAcceptedExtensionsForProperty(PropertyData prop)
+        {
+            string name = prop.Name;
+            if (name.Equals("StartEvent", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("EventPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("EventPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".event" };
+
+            if (name.Equals("ConversationUI", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("ConversationPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".ui", ".conv" };
+
+            if (name.Equals("MusicPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("AudioPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("FileName", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".wav", ".mp3" };
+
+            if (name.Equals("PrefabPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".json", ".prefab" };
+
+            if (name.EndsWith("MeshPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Shield Mesh", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".fbx" };
+
+            if (name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("PFXPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".particlefx.json", ".pfx", ".json" };
+
+            if (name.Equals("CinematicPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".cine", ".json" };
+
+            if (name.Equals("ScenePath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".scene" };
+
+            if (name.Equals("GuiFontPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".ttf", ".otf" };
+
+            if (name.EndsWith("TexturePath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("IconPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Particle Image", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(prop.Category, "Materials", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".cs" };
+
+            // Generic asset-path fallback used by the preview control.
+            return new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".event", ".ui", ".conv",
+                ".wav", ".mp3", ".fbx", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene" };
+        }
+
+        private static bool TryAcceptAssetPathDrop(PropertyData prop, object data, out string path)
+        {
+            path = "";
+            if (data is not DragContent dc || dc.IsFolder)
+                return false;
+
+            string ext = dc.Extension;
+            if (string.IsNullOrEmpty(ext))
+                ext = System.IO.Path.GetExtension(dc.FilePath);
+            ext = (ext ?? "").ToLowerInvariant();
+
+            var accepted = GetAcceptedExtensionsForProperty(prop);
+            bool ok = false;
+            foreach (var a in accepted)
+            {
+                if (string.Equals(a, ext, StringComparison.OrdinalIgnoreCase))
+                {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) return false;
+
+            path = Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath);
+            return !string.IsNullOrEmpty(path);
+        }
+
+        private void AddPropertyRow(PropertyData prop, UIControl targetContainer, List<PropertyBinder> binders)
+        {
+            var propType = prop.PropertyType;
+            if (propType == null) return;
+
+            bool isUserProp = prop.GetCustomAttribute<UserPropertyAttribute>() != null;
+            bool isReferenceProp = typeof(GraphNode).IsAssignableFrom(propType)
+                || typeof(NodeComponent).IsAssignableFrom(propType)
+                || typeof(NodeInteraction).IsAssignableFrom(propType);
+            bool isList = propType.IsGenericType && propType.GetGenericTypeDefinition() == typeof(List<>);
+            bool isSupported = propType == typeof(string) || propType == typeof(float) || 
+                               propType == typeof(int) || propType == typeof(bool) || 
+                               propType.IsEnum || propType == typeof(Vector2) || 
+                               propType == typeof(Vector3) || propType == typeof(Vector4) ||
+                               propType == typeof(Tex2D) ||
+                               typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType) ||
+                               isList ||
+                               isReferenceProp;
+
+            if (!isSupported) return;
+
+
+            if (isList)
+            {
+                AddListPropertyRow(prop, targetContainer, binders);
+                return;
+            }
+
+            float w = _propertiesContainer.Size.X - 20; // Increased margin
+            bool isClassRef = propType == typeof(string) && prop.GetCustomAttribute<ClassReferenceAttribute>() != null;
+            bool isAssetPath = prop.Name.EndsWith("TexturePath")
+                || prop.Name == "Particle Image"
+                || prop.Name == "Shield Mesh"
+                || prop.Name.EndsWith("MeshPath")
+                || prop.Name == "IconPath"
+                || prop.Name.EndsWith("FXPath")
+                || prop.Name == "PFXPath"
+                || prop.Name.EndsWith("EventPath")
+                || prop.Name == "StartEvent"
+                || prop.Name == "MusicPath"
+                || prop.Name == "AudioPath"
+                || prop.Name == "PrefabPath"
+                || prop.Name == "ConversationUI"
+                || prop.Name == "ConversationPath"
+                || prop.Name == "GuiFontPath"
+                || prop.Name == "FileName"
+                || prop.Name == "AudioPath"
+                || prop.Name == "MusicPath"
+                || prop.Name == "CinematicPath"
+                || prop.Name == "ScenePath"
+                || prop.Category == "Materials"
+                || typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
+            float rowHeight = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D)) ? 74 : 24;
+            var row = new PropertyRow { Size = new Vector2(w, rowHeight) };
+            
+            // Background
+            float labelWidth = 160;
+            var val = prop.GetValue(_target);
+            var targetObj = prop.TargetObject ?? _target;
+            bool isModified = targetObj != null && _defaultValues.TryGetValue((targetObj, prop.Name), out var def) && !Equals(val, def);
+
+            var bg = new PropertyRowBackground { Position = Vector2.Zero, Size = row.Size, LabelWidth = labelWidth, IsModified = isModified };
+            row.Bg = bg;
+            bg.OnRightClick = () => ShowContextMenu(prop, bg);
+            bg.OnResetClick = () => ResetValue(prop);
+            bg.Tooltip = prop.Description;
+
+            if (isReferenceProp)
+            {
+                bg.OnDragEnterAction = (data) => {
+                    if (data is GraphNode node)
+                    {
+                        if (propType != null)
+                        {
+                            if (propType.IsAssignableFrom(node.GetType()))
+                            {
+                                bg.IsDragOver = true;
+                            }
+                            else if (typeof(NodeComponent).IsAssignableFrom(propType))
+                            {
+                                var comp = node.Components.FirstOrDefault(c => IsAssignableByTypeName(c.GetType(), propType));
+                                if (comp != null)
+                                {
+                                    bg.IsDragOver = true;
+                                }
+                            }
+                            else if (typeof(NodeInteraction).IsAssignableFrom(propType))
+                            {
+                                if (FindInteractionOnNode(node, propType) != null)
+                                    bg.IsDragOver = true;
+                            }
+                        }
+                    }
+                };
+
+                bg.OnDragLeaveAction = (data) => {
+                    bg.IsDragOver = false;
+                };
+
+                bg.OnDropAction = (data) => {
+                    bg.IsDragOver = false;
+                    if (data is GraphNode node)
+                    {
+                        if (propType != null)
+                        {
+                            if (propType.IsAssignableFrom(node.GetType()))
+                            {
+                                var targetObjLocal = prop.TargetObject ?? _target;
+                                object? oldVal = prop.GetValue(_target);
+                                prop.SetValue(_target, node);
+                                if (prop.Info != null)
+                                    Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, node));
+                                RebuildUI();
+                            }
+                            else if (typeof(NodeComponent).IsAssignableFrom(propType))
+                            {
+                                var comp = node.Components.FirstOrDefault(c => IsAssignableByTypeName(c.GetType(), propType));
+                                if (comp != null)
+                                {
+                                    var targetObjLocal = prop.TargetObject ?? _target;
+                                    object? oldVal = prop.GetValue(_target);
+                                    prop.SetValue(_target, comp);
+                                    if (prop.Info != null)
+                                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, comp));
+                                    RebuildUI();
+                                }
+                            }
+                            else if (typeof(NodeInteraction).IsAssignableFrom(propType))
+                            {
+                                var interaction = FindInteractionOnNode(node, propType);
+                                if (interaction != null)
+                                {
+                                    var targetObjLocal = prop.TargetObject ?? _target;
+                                    object? oldVal = prop.GetValue(_target);
+                                    prop.SetValue(_target, interaction);
+                                    if (prop.Info != null)
+                                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, interaction));
+                                    RebuildUI();
+                                }
+                            }
+                        }
+                    }
+                };
+            }
+
+            row.AddChild(bg);
+            
+
+            // Label column (fixed width)
+            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+            float labelY = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D))
+                ? (rowHeight - 18) / 2f
+                : 3;
+            var description = prop.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
+            var label = new HighlightedTextLabel { 
+                Text = formattedName, 
+                HighlightText = _searchFilter,
+                Position = new Vector2(15, labelY), 
+                Size = new Vector2(labelWidth - 15, 18), 
+                TextScale = 0.68f, 
+                TextColor = GameUI.CurrentTheme.TextColor,
+                Tooltip = description
+            };
+            row.AddChild(label);
+
+            // Color Swatch Detection
+            if ((propType == typeof(Vector3) || propType == typeof(Vector4)) && (prop.Name.Contains("Color") || prop.Name.Contains("Tint") || prop.Name.Contains("Color4")))
+            {
+                Vector4 colorVal = (propType == typeof(Vector3)) ? new Vector4((Vector3)val!, 1.0f) : (Vector4)val!;
+                var swatch = new ColorSwatch { Position = new Vector2(labelWidth - 22, (rowHeight - 14) / 2f), Size = new Vector2(14, 14), Color = colorVal };
+                swatch.OnClick = () => OpenColorPicker(prop, swatch);
+                row.AddChild(swatch);
+                binders.Add(new PropertyBinder { Property = prop, Control = swatch, Background = bg });
+            }
+
+            float valX = labelWidth;
+            if (isAssetPath && !typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType))
+            {
+                var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
+                preview.AssetPath = val?.ToString() ?? "";
+                preview.AcceptedExtensions = GetAcceptedExtensionsForProperty(prop);
+                preview.OnPathDropped = (path) => {
+                    ApplyStringPropertyDrop(prop, path);
+                };
+                row.AddChild(preview);
+                binders.Add(new PropertyBinder { Property = prop, Control = preview, TypeOverride = typeof(string), Background = bg });
+                valX += 64 + 5;
+
+                // Entire row (label / preview / path) accepts the same asset drop.
+                WireRowDrop(bg, data => TryAcceptAssetPathDrop(prop, data, out _), data =>
+                {
+                    if (TryAcceptAssetPathDrop(prop, data, out string path))
+                        ApplyStringPropertyDrop(prop, path);
+                });
+            }
+            else if (typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType))
+            {
+                var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
+                if (val is Virtual3D.Draw.Material mat)
+                {
+                    preview.AssetPath = Virtual3D.Core.ResourceManager.NormalizePath(mat.FilePath ?? mat.Name ?? "");
+                }
+                preview.AcceptedExtensions = new[] { ".cs" };
+                preview.OnPathDropped = (path) => TryAssignMaterialToProperty(prop, preview, path);
+
+                WireRowDrop(bg,
+                    data => data is DragContent dc && !dc.IsFolder &&
+                            string.Equals(dc.Extension, ".cs", StringComparison.OrdinalIgnoreCase),
+                    data =>
+                    {
+                        if (data is DragContent dc && !dc.IsFolder &&
+                            string.Equals(dc.Extension, ".cs", StringComparison.OrdinalIgnoreCase))
+                            TryAssignMaterialToProperty(prop, preview, Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath));
+                    });
+
+                row.AddChild(preview);
+                binders.Add(new PropertyBinder { Property = prop, Control = preview, Background = bg });
+                valX += 64 + 5;
+            }
+            else if (propType == typeof(Tex2D))
+            {
+                var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
+                if (val is Tex2D tex) preview.Texture = tex;
+                preview.AcceptedExtensions = new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp" };
+                preview.OnPathDropped = (path) => {
+                    var newTex = Core.ResourceManager.LoadTexture(path);
+                    prop.SetValue(_target, newTex);
+                    preview.Texture = newTex;
+                    RebuildUI();
+                };
+                WireRowDrop(bg,
+                    data => data is DragContent dc && !dc.IsFolder &&
+                            IsImageExtension(dc.Extension),
+                    data =>
+                    {
+                        if (data is DragContent dc && !dc.IsFolder && IsImageExtension(dc.Extension))
+                        {
+                            string path = Core.ResourceManager.NormalizePath(dc.FilePath);
+                            var newTex = Core.ResourceManager.LoadTexture(path);
+                            prop.SetValue(_target, newTex);
+                            RebuildUI();
+                        }
+                    });
+                row.AddChild(preview);
+                binders.Add(new PropertyBinder { Property = prop, Control = preview, Background = bg });
+                valX += 64 + 5;
+            }
+            else if (isClassRef && prop.GetCustomAttribute<ClassReferenceAttribute>() is ClassReferenceAttribute earlyClassRef)
+            {
+                Type? currentType = null;
+                if (val is string className && !string.IsNullOrWhiteSpace(className))
+                    currentType = ScriptManager.Instance?.GetScriptType(className);
+
+                var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
+                preview.AcceptedExtensions = new[] { ".cs" };
+                if (currentType != null)
+                    preview.AssetPath = currentType.Name + ".cs";
+                // Path applied via row drop / field; preview just visualizes.
+                preview.OnPathDropped = (path) =>
+                {
+                    var fake = new DragContent
+                    {
+                        FilePath = path,
+                        Extension = System.IO.Path.GetExtension(path)
+                    };
+                    if (string.IsNullOrEmpty(fake.Extension))
+                        fake.Extension = ".cs";
+                    Type? dropped = IClassReferenceField.TryResolveScriptType(fake, earlyClassRef.FilterType);
+                    if (dropped == null) return;
+                    object? oldVal = prop.GetValue(_target);
+                    string? newVal = dropped.Name;
+                    prop.SetValue(_target, newVal);
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    if (prop.Info != null && !Equals(oldVal, newVal))
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newVal));
+                    RebuildUI();
+                };
+                row.AddChild(preview);
+                binders.Add(new PropertyBinder { Property = prop, Control = preview, Background = bg });
+                valX += 64 + 5;
+
+                WireRowDrop(bg,
+                    data => IClassReferenceField.TryResolveScriptType(data, earlyClassRef.FilterType) != null,
+                    data =>
+                    {
+                        Type? dropped = IClassReferenceField.TryResolveScriptType(data, earlyClassRef.FilterType);
+                        if (dropped == null) return;
+                        object? oldVal = prop.GetValue(_target);
+                        string? newVal = dropped.Name;
+                        prop.SetValue(_target, newVal);
+                        var targetObjLocal = prop.TargetObject ?? _target;
+                        if (prop.Info != null && !Equals(oldVal, newVal))
+                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newVal));
+                        if (data is DragContent dc)
+                            preview.AssetPath = Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath);
+                        else
+                            preview.AssetPath = dropped.Name + ".cs";
+                        RebuildUI();
+                    });
+            }
+            else if (isReferenceProp && propType != null)
+            {
+                var preview = new AssetPreviewControl { Position = new Vector2(labelWidth + 5, 5), Size = new Vector2(64, 64) };
+                preview.TypeIconOverride = ResolveReferenceTypeIcon(propType);
+                preview.TypeBackdropOverride = ResolveReferenceTypeBackdrop(propType);
+                preview.TypeIconAssigned = val != null;
+                row.AddChild(preview);
+                binders.Add(new PropertyBinder { Property = prop, Control = preview, Background = bg });
+                valX += 64 + 5;
+            }
+
+            float valWidth = w - valX;
+            var valArea = new IHBox { Position = new Vector2(valX, (rowHeight - 22) / 2f), Size = new Vector2(valWidth, 22), Padding = new Vector4(5, 0, 5, 0), AutoSizeChildren = false, VerticalAlignment = VAlignment.Center };
+            row.AddChild(valArea);
+
+            // Sync background and value area size if row is resized by IVBox
+            row.OnUpdateAction = (args) => {
+                if (bg.Size.X != row.Size.X)
+                {
+                    bg.Size = new Vector2(row.Size.X, row.Size.Y);
+                    
+                    // Update value area width
+                    float currentValWidth = row.Size.X - valX;
+                    valArea.Size = new Vector2(currentValWidth, valArea.Size.Y);
+                    float internalW = currentValWidth - 10;
+
+                    // Update children of value area
+                    foreach (var child in valArea.Children)
+                    {
+                        if (child is INodeReferenceField nodeRef)
+                        {
+                            nodeRef.Size = new Vector2(internalW, nodeRef.Size.Y);
+                        }
+                        else if (child is TextInput ti && !ti.GetType().Name.Contains("Number"))
+                        {
+                            ti.Size = new Vector2(internalW, ti.Size.Y);
+                        }
+                        else if (child is EnumSelector sel)
+                        {
+                            sel.Size = new Vector2(internalW, sel.Size.Y);
+                            sel.Position = new Vector2(0, sel.Position.Y);
+                        }
+                        else if (child is IHBox vrow && !vrow.AutoSizeChildren)
+                        {
+                            vrow.Size = new Vector2(currentValWidth, vrow.Size.Y);
+                            // Vector items or Slider Row need a share of the space
+                            float spacing = (vrow.Children.Count - 1) * vrow.Interval;
+                            
+                            // Special case: Slider Row [NumberInput, Slider]
+                            bool isSliderRow = vrow.Children.Count == 2 && vrow.Children[0] is NumberInput && vrow.Children[1] is ISlider;
+                            
+                            if (isSliderRow)
+                            {
+                                vrow.Children[0].Size = new Vector2(55, vrow.Children[0].Size.Y);
+                                vrow.Children[1].Size = new Vector2(internalW - 60, vrow.Children[1].Size.Y);
+                            }
+                            else
+                            {
+                                float itemW = (internalW - spacing) / Math.Max(1, vrow.Children.Count);
+                                foreach (var vitem in vrow.Children)
+                                {
+                                    vitem.Size = new Vector2(itemW, vitem.Size.Y);
+                                    // Vector inputs are IHBoxes with a color accent + NumberInput
+                                    if (vitem is IHBox box && box.Children.Count >= 2)
+                                    {
+                                        box.Children[1].Size = new Vector2(itemW - box.Children[0].Size.X, box.Children[1].Size.Y);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+
+            if (isReferenceProp && typeof(GraphNode).IsAssignableFrom(propType))
+            {
+                var nodeField = new INodeReferenceField
+                {
+                    Size = new Vector2(valWidth, 22),
+                    FilterType = propType!,
+                    Placeholder = $"Drop a {propType!.Name}",
+                    Value = val as GraphNode,
+                    Icon = ResolveGraphNodeReferenceIcon(propType!)
+                };
+                nodeField.OnValueChanged = (node) =>
+                {
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    object? oldVal = prop.GetValue(_target);
+                    if (ReferenceEquals(oldVal, node)) return;
+                    // Accept GraphNode / GameNode / SoundNode (any GraphNode subclass) into typed slots.
+                    if (node != null && !propType!.IsInstanceOfType(node))
+                        return;
+                    prop.SetValue(_target, node);
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, node));
+                };
+                valArea.AddChild(nodeField);
+                binders.Add(new PropertyBinder { Property = prop, Control = nodeField, Background = bg });
+            }
+            else if (isReferenceProp)
+            {
+                // NodeComponent / GameLight3D / NodeInteraction slots: drop a scene node that owns the match.
+                string displayText = "None (drop node)";
+                if (val != null)
+                {
+                    if (val is GraphNode node)
+                    {
+                        displayText = node.Name ?? "Unnamed Node";
+                    }
+                    else if (val is NodeComponent comp)
+                    {
+                        string ownerName = comp.Owner?.Name ?? "Unowned";
+                        string compName = !string.IsNullOrEmpty(comp.Name) && comp.Name != "Component" && comp.Name != "Object"
+                            ? comp.Name
+                            : comp.GetType().Name;
+                        displayText = $"{ownerName} / {compName}";
+                    }
+                    else if (val is NodeInteraction nix)
+                    {
+                        string ownerName = nix.Node?.Name ?? "Unowned";
+                        string ixName = !string.IsNullOrEmpty(nix.Name) && nix.Name != "Interaction" && nix.Name != "Object"
+                            ? nix.Name
+                            : nix.GetType().Name;
+                        displayText = $"{ownerName} / {ixName}";
+                    }
+                    else
+                    {
+                        var nameProp = val.GetType().GetProperty("Name");
+                        if (nameProp != null)
+                            displayText = nameProp.GetValue(val)?.ToString() ?? "Unnamed";
+                        else
+                            displayText = val.ToString() ?? "Null";
+                    }
+                }
+
+                string dropHint = propType != null
+                    ? $"Drop a scene node with a {propType.Name}"
+                    : "Drop a scene node";
+
+                var valueLabel = new TextLabel
+                {
+                    Text = displayText,
+                    Size = new Vector2(valWidth, 18),
+                    TextScale = 0.70f,
+                    TextColor = GameUI.CurrentTheme.TextColor,
+                    Tooltip = dropHint
+                };
+                valArea.AddChild(valueLabel);
+                binders.Add(new PropertyBinder { Property = prop, Control = valueLabel, Background = bg });
+            }
+            else if (!prop.CanWrite)
+            {
+                var valueLabel = new TextLabel { Text = val?.ToString() ?? "", Size = new Vector2(valWidth, 18), TextScale = 0.70f, TextColor = GameUI.CurrentTheme.TextColor };
+                valArea.AddChild(valueLabel);
+            }
+            else if (propType == typeof(string) && IsSceneNodeNameStringProperty(prop))
+            {
+                string? currentName = val as string;
+                GraphNode? currentNode = !string.IsNullOrWhiteSpace(currentName)
+                    ? CurrentScene.FindNodeByName(currentName)
+                    : null;
+
+                var nodeField = new INodeReferenceField
+                {
+                    Size = new Vector2(valWidth, 22),
+                    FilterType = typeof(GraphNode),
+                    Placeholder = "Drop a scene node",
+                    Value = currentNode,
+                    Icon = ResolveGraphNodeReferenceIcon(typeof(GraphNode))
+                };
+                nodeField.OnValueChanged = node =>
+                {
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    object? oldVal = prop.GetValue(_target);
+                    string? newName = node?.Name;
+                    if (Equals(oldVal, newName)) return;
+                    prop.SetValue(_target, newName);
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newName));
+                };
+                valArea.AddChild(nodeField);
+                binders.Add(new PropertyBinder { Property = prop, Control = nodeField, Background = bg });
+
+                WireRowDrop(bg,
+                    data => data is GraphNode,
+                    data =>
+                    {
+                        if (data is not GraphNode node) return;
+                        var targetObjLocal = prop.TargetObject ?? _target;
+                        object? oldVal = prop.GetValue(_target);
+                        string? newName = node.Name;
+                        if (Equals(oldVal, newName)) return;
+                        prop.SetValue(_target, newName);
+                        if (prop.Info != null)
+                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newName));
+                        // Keep field in sync immediately.
+                        var cb = nodeField.OnValueChanged;
+                        nodeField.OnValueChanged = null;
+                        nodeField.Value = node;
+                        nodeField.OnValueChanged = cb;
+                    });
+            }
+            else if (propType == typeof(string) && prop.GetCustomAttribute<ClassReferenceAttribute>() is ClassReferenceAttribute classRefAttr)
+            {
+                Type? currentType = null;
+                if (val is string className && !string.IsNullOrWhiteSpace(className))
+                    currentType = ScriptManager.Instance?.GetScriptType(className);
+
+                var classField = new IClassReferenceField
+                {
+                    FilterType = classRefAttr.FilterType,
+                    Placeholder = $"Drop a {classRefAttr.FilterType.Name} script",
+                    Size = new Vector2(valWidth, 24),
+                    Value = currentType
+                };
+                classField.OnValueChanged = t =>
+                {
+                    object? oldVal = prop.GetValue(_target);
+                    string? newVal = t?.Name;
+                    prop.SetValue(_target, newVal);
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    if (prop.Info != null && !Equals(oldVal, newVal))
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newVal));
+                    RebuildUI();
+                };
+
+                binders.Add(new PropertyBinder { Property = prop, Control = classField, Background = bg });
+                valArea.AddChild(classField);
+            }
+            else if (propType == typeof(string))
+            {
+                var input = new TextInput { Text = val?.ToString() ?? "", Size = new Vector2(valWidth, 24), TextScale = 0.75f, CanFocus = true };
+                object? originalVal = null;
+                input.OnFocusGained = (t) => originalVal = prop.GetValue(_target);
+                input.OnTextChanged = (text) => {
+                    prop.SetValue(_target, text);
+                };
+                Action<string> commit = (t) => {
+                    var currentVal = prop.GetValue(_target);
+                    if (originalVal != null && !Equals(originalVal, currentVal)) {
+                        var targetObjLocal = prop.TargetObject ?? _target;
+                        if (prop.Info != null)
+                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, originalVal, currentVal));
+                        else
+                            prop.SetValue(_target, currentVal);
+
+                        originalVal = currentVal;
+                    }
+                };
+                input.OnFocusLost = commit;
+                input.OnEnter = commit;
+                binders.Add(new PropertyBinder { Property = prop, Control = input, Background = bg });
+                valArea.AddChild(input);
+            }
+            else if (propType == typeof(float) || propType == typeof(int))
+            {
+                var valContainer = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
+                ISlider? slider = null;
+                float? startValue = (float?)Convert.ChangeType(val, typeof(float));
+                var fullRange = GetPropertyRange(prop);
+                float min = fullRange.min;
+                float max = fullRange.max;
+
+                var input = new NumberInput { Value = Convert.ToDouble(val ?? 0), Size = new Vector2(55, 24), TextScale = 0.70f, Min = min, Max = max, CanFocus = true, IntegerMode = propType == typeof(int) };
+
+                object? originalVal = null;
+
+                if (propType == typeof(float) || (propType == typeof(int) && (min != 0 || max != 10)))
+                {
+                    if (max > min)
+                    {
+                        slider = new ISlider { Size = new Vector2(valWidth - 60, 24), Value = Math.Clamp(((startValue ?? 0) - min) / (max - min), 0, 1) };
+                        slider.OnRightClick = () => ShowPropertyRangePopup(prop, slider, propType);
+                        slider.OnValueChanged = (v) => {
+                            float fval = min + v * (max - min);
+                            if (propType == typeof(int)) fval = MathF.Round(fval);
+                            
+                            object finalVal = (propType == typeof(int)) ? (int)fval : fval;
+                            prop.SetValue(_target, finalVal);
+                            input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
+                        };
+
+                        slider.OnDragEnd = (v) => {
+                            var currentVal = prop.GetValue(_target);
+                            if (originalVal != null && !Equals(originalVal, currentVal))
+                            {
+                                var targetObjLocal = prop.TargetObject ?? _target;
+                                if (prop.Info != null)
+                                    Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, originalVal, currentVal));
+                                else
+                                    prop.SetValue(_target, currentVal);
+
+                                originalVal = currentVal;
+                            }
+                        };
+                    }
+                }
+
+                input.OnFocusGained = (t) => originalVal = prop.GetValue(_target);
+                
+                input.OnTextChanged = (text) => {
+                    var culture = System.Globalization.CultureInfo.InvariantCulture;
+                    if (propType == typeof(float)) { 
+                        if (float.TryParse(text, culture, out float r)) {
+                            prop.SetValue(_target, r);
+                            if (slider != null && max > min) slider.Value = Math.Clamp((r - min) / (max - min), 0, 1);
+                        }
+                    }
+                    else { 
+                        if (int.TryParse(text, culture, out int r)) { 
+                            prop.SetValue(_target, r); 
+                            if (slider != null && max > min) slider.Value = Math.Clamp(((float)r - min) / (max - min), 0, 1);
+                        } 
+                    }
+                };
+
+                Action<string> commit = (t) => {
+                    var currentVal = prop.GetValue(_target);
+                    if (originalVal != null && !Equals(originalVal, currentVal)) {
+                        var targetObjLocal = prop.TargetObject ?? _target;
+                        if (prop.Info != null)
+                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, originalVal, currentVal));
+                        else
+                            prop.SetValue(_target, currentVal);
+
+                        originalVal = currentVal;
+                    }
+                };
+                input.OnFocusLost = commit;
+                input.OnEnter = commit;
+                binders.Add(new PropertyBinder { Property = prop, Control = input, Slider = slider, Background = bg });
+                valContainer.AddChild(input);
+                if (slider != null) valContainer.AddChild(slider);
+                valArea.AddChild(valContainer);
+            }
+            else if (propType == typeof(bool))
+            {
+                var toggle = new IToggleSwitch { Size = new Vector2(92, 24) };
+                toggle.SetIsOn(val is bool b && b, animate: false);
+                toggle.OnValueChanged = (on) => {
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    object? oldVal = prop.GetValue(_target);
+                    HashSet<string>? beforeKeys = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
+                    prop.SetValue(_target, on);
+                    if (_target is GraphNode graphNode && (prop.Name == "IsActive" || prop.Name == "IsVisible"))
+                        GraphNode.NotifySceneGraphStateChanged(graphNode);
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, on));
+
+                    if (beforeKeys != null)
+                        RebuildIfDynamicVisibilityChanged(beforeKeys);
+                };
+                binders.Add(new PropertyBinder { Property = prop, Control = toggle, Background = bg });
+                
+                valArea.AutoSizeChildren = false;
+                valArea.AddChild(toggle);
+            }
+            else if (propType.IsEnum)
+            {
+                var selector = new EnumSelector(propType)
+                {
+                    Size = new Vector2(150, 24),
+                    TextScale = 0.75f,
+                    SortAlphabetically = propType == typeof(GameActionType)
+                };
+                selector.SelectedValue = val!;
+                selector.OnValueChanged = (v) => {
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    object? oldVal = prop.GetValue(_target);
+                    HashSet<string>? beforeKeys = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
+                    prop.SetValue(_target, v);
+                    if (prop.Info != null)
+                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, v));
+
+                    if (beforeKeys != null)
+                        RebuildIfDynamicVisibilityChanged(beforeKeys);
+                };
+                binders.Add(new PropertyBinder { Property = prop, Control = selector, Background = bg });
+                
+                valArea.AutoSizeChildren = false;
+                selector.Size = new Vector2(valWidth, 24);
+                selector.Position = Vector2.Zero;
+                valArea.AddChild(selector);
+            }
+            else if (propType == typeof(Vector2))
+            {
+                Vector2 v = (Vector2)(val ?? Vector2.Zero);
+                float itemW = (valWidth - 5) / 2;
+                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
+                
+                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) {
+                        var val2 = (Vector2)prop.GetValue(_target)!;
+                        var final = new Vector2(x, val2.Y);
+                        prop.SetValue(_target, final);
+                    }
+                }, prop);
+                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) {
+                        var val2 = (Vector2)prop.GetValue(_target)!;
+                        var final = new Vector2(val2.X, y);
+                        prop.SetValue(_target, final);
+                    }
+                }, prop);
+                
+                binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
+                binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
+                valArea.AddChild(vrow);
+            }
+            else if (propType == typeof(Vector3))
+            {
+                Vector3 v = (Vector3)(val ?? Vector3.Zero);
+                float itemW = (valWidth - 10) / 3;
+                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
+                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector3)prop.GetValue(_target)!; prop.SetValue(_target, new Vector3(x, curVal.Y, curVal.Z)); }
+                }, prop);
+                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector3)prop.GetValue(_target)!; prop.SetValue(_target, new Vector3(curVal.X, y, curVal.Z)); }
+                }, prop);
+                var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector3)prop.GetValue(_target)!; prop.SetValue(_target, new Vector3(curVal.X, curVal.Y, z)); }
+                }, prop);
+                
+                binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
+                binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
+                binders.Add(new PropertyBinder { Property = prop, Control = zIn, VectorIndex = 2, Background = bg });
+                valArea.AddChild(vrow);
+            }
+            else if (propType == typeof(Vector4))
+            {
+                Vector4 v = (Vector4)(val ?? Vector4.Zero);
+                float itemW = (valWidth - 15) / 4;
+                var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
+                var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
+                }, prop);
+                var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
+                }, prop);
+                var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
+                }, prop);
+                var wIn = CreateVectorInput(vrow, v.W, itemW, new Vector4(0.8f, 0.8f, 0.8f, 1.0f), (t) => {
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float w)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(curVal.X, curVal.Y, curVal.Z, w)); }
+                }, prop);
+                
+                binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
+                binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
+                binders.Add(new PropertyBinder { Property = prop, Control = zIn, VectorIndex = 2, Background = bg });
+                binders.Add(new PropertyBinder { Property = prop, Control = wIn, VectorIndex = 3, Background = bg });
+                
+                valArea.AddChild(vrow);
+            }
+
+            targetContainer.AddChild(row);
+        }
+
+        private void AddListPropertyRow(PropertyData prop, UIControl targetContainer, List<PropertyBinder> binders)
+        {
+            float w = _propertiesContainer.Size.X - 14;
+            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+            var list = prop.GetValue(_target) as System.Collections.IList;
+            if (list == null) return;
+
+            // List Header
+            var headerRow = new PropertyListHeader
+            {
+                Title = formattedName,
+                Size = new Vector2(w, 28)
+            };
+            headerRow.OnAddClicked = () =>
+            {
+                Type itemType = prop.PropertyType.GetGenericArguments()[0];
+                if (itemType == typeof(string)) list.Add("");
+                else if (itemType == typeof(float)) list.Add(0.0f);
+                else if (itemType == typeof(int)) list.Add(0);
+                RebuildUI();
+            };
+            targetContainer.AddChild(headerRow);
+
+            // List Items
+            bool isAssetList = prop.Name.ToLower().Contains("texture") || prop.Name.ToLower().Contains("image") || prop.Name.ToLower().Contains("icon") || prop.Name.ToLower().Contains("fx") || prop.Name.ToLower().Contains("effect") || prop.Name.ToLower().Contains("event");
+            
+            for (int i = 0; i < list.Count; i++)
+            {
+                int index = i;
+                float rowHeight = isAssetList ? 74 : 24;
+                var itemBg = new PropertyRowBackground { Size = new Vector2(w, rowHeight), LabelWidth = 160 };
+                var row = new PropertyRow { Size = new Vector2(w, rowHeight), Bg = itemBg };
+                row.AddChild(itemBg);
+
+                row.AddChild(new TextLabel { Text = $"  [{i}]", Position = new Vector2(30, isAssetList ? (rowHeight - 18) / 2f : 3), Size = new Vector2(130, 18), TextScale = 0.6f, TextColor = new Vector4(0.6f, 0.6f, 0.6f, 1.0f) });
+
+                float valX = 160;
+                if (isAssetList)
+                {
+                    var preview = new AssetPreviewControl { Position = new Vector2(valX + 5, 5), Size = new Vector2(64, 64) };
+                    preview.AssetPath = Convert.ToString(list[index], System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                    preview.OnPathDropped = (path) => {
+                        list[index] = path;
+                        preview.AssetPath = path;
+                        RebuildUI();
+                    };
+                    row.AddChild(preview);
+                    valX += 64 + 5;
+
+                    WireRowDrop(itemBg,
+                        data => data is DragContent dc && !dc.IsFolder,
+                        data =>
+                        {
+                            if (data is not DragContent dc || dc.IsFolder) return;
+                            string path = Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath);
+                            list[index] = path;
+                            RebuildUI();
+                        });
+                }
+
+                float valWidth = w - valX;
+                var inputArea = new IHBox { Position = new Vector2(valX, (rowHeight - 22) / 2f), Size = new Vector2(valWidth, 22), Padding = new Vector4(5, 0, 5, 0), AutoSizeChildren = false, VerticalAlignment = VAlignment.Center };
+                row.AddChild(inputArea);
+
+                var removeBtn = new TextButton { Text = "×", Position = new Vector2(w - 24, (rowHeight - 20) / 2f), Size = new Vector2(20, 20), TextScale = 0.8f, ShowBody = true, NormalColor = new Vector4(0.4f, 0.2f, 0.2f, 1.0f) };
+                
+                if (list[index] is string s)
+                {
+                    var input = new TextInput { Text = s, Size = new Vector2(valWidth, 24), TextScale = 0.7f, CanFocus = true };
+                    object? originalVal = null;
+                    input.OnFocusGained = (t) => originalVal = list[index];
+                    input.OnTextChanged = (text) => list[index] = text;
+                    Action<string> commit = (t) => {
+                        if (originalVal != null && !Equals(originalVal, list[index])) {
+                            if (prop.Info != null)
+                                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(_target, prop.Info, originalVal, list[index], $"Edit List Item [{index}]"));
+                            
+                            originalVal = list[index];
+                        }
+                    };
+                    input.OnFocusLost = commit;
+                    input.OnEnter = commit;
+                    inputArea.AddChild(input);
+
+                    row.OnUpdateAction = (args) => {
+                        if (itemBg.Size.X != row.Size.X)
+                        {
+                            itemBg.Size = row.Size;
+                            float currentValWidth = row.Size.X - valX;
+                            inputArea.Size = new Vector2(currentValWidth, inputArea.Size.Y);
+                            float intW = currentValWidth - 10;
+                            input.Size = new Vector2(intW, input.Size.Y);
+                            removeBtn.Position = new Vector2(row.Size.X - 24, removeBtn.Position.Y);
+                        }
+                    };
+                }
+                else if (list[index] is float f)
+                {
+                    var input = new NumberInput { Value = f, Size = new Vector2(valWidth, 24), TextScale = 0.7f, CanFocus = true };
+                    object? originalVal = null;
+                    input.OnFocusGained = (t) => originalVal = list[index];
+                    input.OnTextChanged = (text) => { if (float.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out float r)) list[index] = r; };
+                    Action<string> commit = (t) => {
+                        if (originalVal != null && !Equals(originalVal, list[index])) {
+                            if (prop.Info != null)
+                                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(_target, prop.Info, originalVal, list[index], $"Edit List Item [{index}]"));
+                            
+                            originalVal = list[index];
+                        }
+                    };
+                    input.OnFocusLost = commit;
+                    input.OnEnter = commit;
+                    inputArea.AddChild(input);
+
+                    row.OnUpdateAction = (args) => {
+                        if (itemBg.Size.X != row.Size.X)
+                        {
+                            itemBg.Size = row.Size;
+                            float currentValWidth = row.Size.X - valX;
+                            inputArea.Size = new Vector2(currentValWidth, inputArea.Size.Y);
+                            float intW = currentValWidth - 10;
+                            input.Size = new Vector2(intW, input.Size.Y);
+                            removeBtn.Position = new Vector2(row.Size.X - 24, removeBtn.Position.Y);
+                        }
+                    };
+                }
+
+                removeBtn.OnClick = () => {
+                    list.RemoveAt(index);
+                    RebuildUI();
+                };
+                row.AddChild(removeBtn);
+
+                targetContainer.AddChild(row);
+            }
+        }
+
+        private void ShowContextMenu(PropertyData prop, UIControl anchor)
+        {
+            var menu = new IVBox { Size = new Vector2(140, 72), Padding = new Vector4(2), BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f) };
+            menu.Position = anchor.GetAbsolutePosition() + new Vector2(20, 10);
+            
+            var resetBtn = new TextButton { Text = "Reset to Default", Size = new Vector2(136, 22), TextScale = 0.65f };
+            resetBtn.OnClick = () => {
+                ResetValue(prop);
+                OwnerUI?.Roots.Remove(menu);
+            };
+
+            var copyBtn = new TextButton { Text = "Copy Value", Size = new Vector2(136, 22), TextScale = 0.65f };
+            copyBtn.OnClick = () => {
+                _propertyClipboard = prop.GetValue(_target);
+                OwnerUI?.Roots.Remove(menu);
+            };
+
+            var pasteBtn = new TextButton { Text = "Paste Value", Size = new Vector2(136, 22), TextScale = 0.65f, IsEnabled = _propertyClipboard != null && _propertyClipboard.GetType() == prop.PropertyType };
+            pasteBtn.OnClick = () => {
+                prop.SetValue(_target, _propertyClipboard);
+                RebuildUI();
+                OwnerUI?.Roots.Remove(menu);
+            };
+
+            menu.AddChild(resetBtn);
+            menu.AddChild(copyBtn);
+            menu.AddChild(pasteBtn);
+
+            // Add to GameUI.Roots to overlay everything
+            OwnerUI?.Roots.Add(menu);
+            
+            // Dismiss menu on click elsewhere
+            menu.OnUpdateAction = (args) => {
+                if (GameInput.IsButtonPressed((int)MouseButton.Left) && !menu.IsMouseWithinBounds())
+                    OwnerUI?.Roots.Remove(menu);
+            };
+        }
+
+        private class AssetPreviewControl : UIControl
+        {
+            private string _assetPath = "";
+            private string _loadedPreviewForPath = "";
+
+            public string AssetPath
+            {
+                get => _assetPath;
+                set
+                {
+                    if (string.Equals(_assetPath, value, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _assetPath = value ?? "";
+                    _previewTex = null;
+                    _loadedPreviewForPath = "";
+                }
+            }
+
+            /// <summary>
+            /// When set, only these extensions are accepted on drop (e.g. <c>.event</c>).
+            /// Null/empty means the built-in generic asset list.
+            /// </summary>
+            public string[]? AcceptedExtensions { get; set; }
+
+            /// <summary>
+            /// When set, draw this icon instead of resolving from file extension
+            /// (used for scene-node / component / interaction reference slots).
+            /// </summary>
+            public Tex2D? TypeIconOverride { get; set; }
+
+            /// <summary>Optional backdrop tint when <see cref="TypeIconOverride"/> is set.</summary>
+            public Vector4? TypeBackdropOverride { get; set; }
+
+            /// <summary>False = muted empty-state icon; true = full opacity assigned state.</summary>
+            public bool TypeIconAssigned { get; set; }
+
+            public Action<string>? OnPathDropped { get; set; }
+            public int IgnoreSyncFrames { get; set; }
+            private Tex2D? _previewTex;
+            public Tex2D? Texture
+            {
+                get => _previewTex;
+                set
+                {
+                    _previewTex = value;
+                    _loadedPreviewForPath = value != null ? _assetPath : "";
+                }
+            }
+
+            private static Tex2D? ResolveTypeIcon(string? ext)
+            {
+                if (string.IsNullOrEmpty(ext)) return ProceduralIcons.File32;
+                ext = ext.ToLowerInvariant();
+                if (ext is ".wav" or ".mp3") return ProceduralIcons.Audio32;
+                if (ext == ".event") return ProceduralIcons.Event32;
+                if (ext == ".cs") return ProceduralIcons.Script32;
+                if (ext == ".ui") return ProceduralIcons.Window32;
+                if (ext == ".conv") return ProceduralIcons.Conversation32;
+                if (ext is ".cine" or ".json") return ProceduralIcons.Cinematic32;
+                if (ext == ".fbx") return ProceduralIcons.Model32;
+                if (ext == ".pfx") return ProceduralIcons.PFX32;
+                if (ext is ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp") return ProceduralIcons.Image32;
+                if (ext is ".ttf" or ".otf") return ProceduralIcons.File32;
+                return ProceduralIcons.File32;
+            }
+
+            private static Vector4 ResolveTypeBackdrop(string? ext)
+            {
+                if (string.IsNullOrEmpty(ext)) return new Vector4(0.2f, 0.2f, 0.22f, 0.35f);
+                ext = ext.ToLowerInvariant();
+                return ext switch
+                {
+                    ".wav" or ".mp3" => new Vector4(0.25f, 0.45f, 0.55f, 0.35f),
+                    ".event" => new Vector4(0.2f, 0.4f, 0.8f, 0.3f),
+                    ".cs" => new Vector4(0.15f, 0.35f, 0.15f, 0.3f),
+                    ".ui" => new Vector4(0.25f, 0.45f, 0.35f, 0.35f),
+                    ".conv" => new Vector4(0.45f, 0.3f, 0.55f, 0.35f),
+                    ".cine" or ".json" => new Vector4(0.45f, 0.25f, 0.35f, 0.35f),
+                    ".fbx" => new Vector4(0.35f, 0.2f, 0.45f, 0.35f),
+                    ".pfx" => new Vector4(0.45f, 0.35f, 0.15f, 0.35f),
+                    ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" => new Vector4(0.2f, 0.3f, 0.4f, 0.3f),
+                    _ => new Vector4(0.2f, 0.2f, 0.22f, 0.35f)
+                };
+            }
+
+            private string? ResolveDisplayExtension()
+            {
+                if (!string.IsNullOrEmpty(AssetPath))
+                {
+                    string ext = System.IO.Path.GetExtension(AssetPath);
+                    if (!string.IsNullOrEmpty(ext)) return ext;
+                }
+
+                if (AcceptedExtensions != null && AcceptedExtensions.Length > 0)
+                    return AcceptedExtensions[0];
+
+                return null;
+            }
+
+            private void DrawTypeIcon(Draw2D renderer, string? ext, bool muted)
+            {
+                Vector4 backdrop = TypeBackdropOverride ?? ResolveTypeBackdrop(ext);
+                renderer.DrawRect(new Vector2(5), Size - new Vector2(10), backdrop, null);
+
+                Tex2D? icon = TypeIconOverride ?? ResolveTypeIcon(ext);
+                if (icon == null) return;
+
+                float iconSize = Math.Min(Size.X, Size.Y) * 0.6f;
+                Vector2 iconPos = new Vector2((Size.X - iconSize) * 0.5f, (Size.Y - iconSize) * 0.5f);
+                Vector4 tint = muted
+                    ? new Vector4(1f, 1f, 1f, 0.35f)
+                    : Vector4.One;
+                renderer.DrawRect(iconPos, new Vector2(iconSize), tint, icon);
+            }
+
+            private void EnsurePreviewLoaded()
+            {
+                if (string.IsNullOrEmpty(_assetPath))
+                    return;
+                if (_previewTex != null && string.Equals(_loadedPreviewForPath, _assetPath, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                _previewTex = null;
+                _loadedPreviewForPath = _assetPath;
+
+                string ext = System.IO.Path.GetExtension(_assetPath).ToLower();
+                if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp")
+                {
+                    _previewTex = Core.ResourceManager.LoadTexture(_assetPath);
+                }
+                else if (ext == ".cs")
+                {
+                    string normalized = Core.ResourceManager.NormalizePath(_assetPath);
+                    string previewRel = normalized + ".preview.dat";
+                    if (!Core.ResourceManager.VFileExists(previewRel))
+                        previewRel = System.IO.Path.ChangeExtension(normalized, ".preview.dat");
+                    if (Core.ResourceManager.VFileExists(previewRel))
+                        _previewTex = Core.ResourceManager.LoadTexture(previewRel);
+                }
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                base.OnUpdate(args);
+                EnsurePreviewLoaded();
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                renderer.DrawRect(Vector2.Zero, Size, new Vector4(0, 0, 0, 0.2f), null);
+                renderer.DrawRectOutline(Vector2.Zero, Size, new Vector4(1, 1, 1, 0.3f), 1f);
+
+                if (TypeIconOverride != null)
+                {
+                    DrawTypeIcon(renderer, null, muted: !TypeIconAssigned);
+                    return;
+                }
+
+                if (_previewTex != null)
+                {
+                    renderer.DrawRect(new Vector2(2), Size - new Vector2(4), Vector4.One, _previewTex);
+                }
+                else if (!string.IsNullOrEmpty(AssetPath))
+                {
+                    string ext = System.IO.Path.GetExtension(AssetPath);
+                    DrawTypeIcon(renderer, ext, muted: false);
+                }
+                else
+                {
+                    DrawTypeIcon(renderer, ResolveDisplayExtension(), muted: true);
+                }
+            }
+
+            public override void OnDrop(object data)
+            {
+                // Reference-slot previews only visualize type; row background accepts GraphNode drops.
+                if (TypeIconOverride != null)
+                {
+                    base.OnDrop(data);
+                    return;
+                }
+
+                if (data is DragContent content && !content.IsFolder)
+                {
+                    string ext = content.Extension;
+                    if (string.IsNullOrEmpty(ext))
+                        ext = System.IO.Path.GetExtension(content.FilePath);
+                    ext = (ext ?? "").ToLowerInvariant();
+
+                    if (AcceptedExtensions != null && AcceptedExtensions.Length > 0)
+                    {
+                        bool allowed = false;
+                        foreach (var a in AcceptedExtensions)
+                        {
+                            if (string.Equals(a, ext, StringComparison.OrdinalIgnoreCase))
+                            {
+                                allowed = true;
+                                break;
+                            }
+                        }
+                        if (!allowed)
+                        {
+                            // Let the parent row handle / reject the drop.
+                            base.OnDrop(data);
+                            return;
+                        }
+
+                        AssetPath = Core.ResourceManager.NormalizePath(content.FilePath);
+                        _previewTex = IsImageExtension(ext) ? Core.ResourceManager.LoadTexture(AssetPath) : null;
+                        OnPathDropped?.Invoke(AssetPath);
+                        return;
+                    }
+
+                    bool isImage = IsImageExtension(ext);
+                    bool isPFX = ext == ".pfx";
+                    bool isEvent = ext == ".event";
+                    bool isMaterial = ext == ".cs";
+                    bool isMesh = ext == ".fbx";
+                    bool isUI = ext == ".ui";
+                    bool isConv = ext == ".conv";
+                    bool isFont = ext == ".ttf" || ext == ".otf";
+                    bool isAudio = ext == ".wav" || ext == ".mp3";
+
+                    if (isMaterial || isImage || isPFX || isEvent || isMesh || isUI || isConv || isFont || isAudio)
+                    {
+                        AssetPath = Core.ResourceManager.NormalizePath(content.FilePath);
+                        _previewTex = isImage ? Core.ResourceManager.LoadTexture(AssetPath) : null;
+                        OnPathDropped?.Invoke(AssetPath);
+                        return;
+                    }
+                }
+
+                base.OnDrop(data);
+            }
+        }
+    }
+}

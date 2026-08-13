@@ -1,0 +1,2626 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Virtual3D.World;
+using Virtual3D.Core;
+using Virtual3D.Draw;
+using Virtual3D.Draw.Particles;
+using OpenTK.Mathematics;
+using System.Linq;
+using Virtual3D.IO;
+
+namespace Virtual3D.Core
+{
+    public class SceneSerializer
+    {
+        public class Vector2Data
+        {
+            public float X { get; set; }
+            public float Y { get; set; }
+
+            public Vector2Data() { }
+            public Vector2Data(Vector2 v) { X = v.X; Y = v.Y; }
+            public Vector2 ToVector2() => new Vector2(X, Y);
+        }
+
+        public class Vector3Data
+        {
+            public float X { get; set; }
+            public float Y { get; set; }
+            public float Z { get; set; }
+
+            public Vector3Data() { }
+            public Vector3Data(Vector3 v) { X = v.X; Y = v.Y; Z = v.Z; }
+            public Vector3 ToVector3() => new Vector3(X, Y, Z);
+        }
+
+        public class Vector4Data
+        {
+            public float X { get; set; }
+            public float Y { get; set; }
+            public float Z { get; set; }
+            public float W { get; set; }
+
+            public Vector4Data() { }
+            public Vector4Data(Vector4 v) { X = v.X; Y = v.Y; Z = v.Z; W = v.W; }
+            public Vector4 ToVector4() => new Vector4(X, Y, Z, W);
+        }
+
+        public class MaterialData
+        {
+            public string? FilePath { get; set; }
+            public string? Name { get; set; }
+            public string? Type { get; set; }
+            public Vector4Data? AlbedoColor { get; set; }
+            public float Metallic { get; set; }
+            public float Roughness { get; set; }
+            public float AO { get; set; }
+            public Vector3Data? EmissiveColor { get; set; }
+            
+            // Texture paths
+            public string? AlbedoMap { get; set; }
+            public string? NormalMap { get; set; }
+            public string? MetallicMap { get; set; }
+            public string? RoughnessMap { get; set; }
+            public string? AOMap { get; set; }
+            public string? EmissiveMap { get; set; }
+            public string? HeightMap { get; set; }
+        }
+
+        public class CameraComponentData
+        {
+            public float FieldOfView { get; set; } = 60.0f;
+            public float NearPlane { get; set; } = 0.1f;
+            public float FarPlane { get; set; } = 1000.0f;
+            public float AspectRatio { get; set; } = 1.77f;
+            public bool EnableDepthOfField { get; set; }
+            public float FocusDistance { get; set; } = 5.0f;
+            public float FocusRange { get; set; } = 2.5f;
+            public float MaxBlurSize { get; set; } = 12.0f;
+            public float DoFIntensity { get; set; } = 1.0f;
+            public int DoFSampleCount { get; set; } = 32;
+        }
+
+        public class ComponentData
+        {
+            public string Type { get; set; } = "";
+            public bool IsEnabled { get; set; } = true;
+            public CameraComponentData? CameraSettings { get; set; }
+            public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
+        }
+
+        public class NodeData
+        {
+            public string Name { get; set; } = "Node";
+            /// <summary>Persistent id for <c>ref_node:id:…</c> references. Empty on legacy scenes.</summary>
+            public string StableId { get; set; } = "";
+            public string Type { get; set; } = "GraphNode";
+            public bool IsActive { get; set; } = true;
+            public Vector3Data LocalPosition { get; set; } = new Vector3Data();
+            public Vector3Data EulerRotation { get; set; } = new Vector3Data();
+            public Vector4Data? RotationQuat { get; set; }
+            public Vector3Data LocalScale { get; set; } = new Vector3Data(Vector3.One);
+            public string RenderKind { get; set; } = "Rasterizer";
+            public string PhysicsType { get; set; } = "None";
+            public bool IsStatic { get; set; }
+            public float Friction { get; set; } = 0.2f;
+            public float Restitution { get; set; } = 0.6f;
+            public bool UseODO { get; set; }
+            public bool EnvironmentMapping { get; set; } = true;
+            public bool CastShadows { get; set; } = true;
+            public bool Interaction { get; set; }
+            public float InteractionRange { get; set; } = 3.0f;
+            public string InteractionCollision { get; set; } = "Tris";
+            public int CollisionLayer { get; set; } = 1;
+
+            public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
+            public List<ComponentData> Components { get; set; } = new List<ComponentData>();
+            public List<ComponentData> Interactions { get; set; } = new List<ComponentData>();
+            public List<NodeData> Children { get; set; } = new List<NodeData>();
+            /// <summary>
+            /// User nodes parented under a GameNode runtime mesh root (e.g. ParticleFX on an FBX).
+            /// The mesh root itself is not serialized; these are reattached after mesh reload.
+            /// </summary>
+            public List<MeshAttachmentData>? MeshAttachments { get; set; }
+        }
+
+        /// <summary>A scene node stored relative to a GameNode's runtime mesh root.</summary>
+        public class MeshAttachmentData
+        {
+            /// <summary>
+            /// Path from the mesh root to the attachment's parent (empty = mesh root itself).
+            /// Segments are child names separated by '/'.
+            /// </summary>
+            public string ParentPath { get; set; } = "";
+            public NodeData Node { get; set; } = new NodeData();
+        }
+
+        public class RenderSettingsData
+        {
+            public bool EnableVirtualShadowMaps { get; set; } = true;
+            public bool VsmPointLightsOnly { get; set; } = true;
+            public bool VsmDebugVisualize { get; set; }
+            public bool VsmDebugShowAtlasDepth { get; set; }
+            public bool VsmDebugShowReceiverDepth { get; set; }
+            public bool EnableShadowMapCache { get; set; } = true;
+            public uint PhysicalAtlasRes { get; set; } = 4096;
+            public bool EnableAutoAtlas { get; set; } = true;
+            public uint VirtualResDirectional { get; set; } = 2048;
+            public uint VirtualResSpot { get; set; } = 1024;
+            public uint VirtualResPointFace { get; set; } = 512;
+            public bool HalfResShading { get; set; }
+            public bool HalfResResolve { get; set; }
+            public bool ResolveTileSkip { get; set; }
+            public bool EnableCinematicSSR { get; set; }
+            public bool EnableGtao { get; set; }
+            public float GtaoRadius { get; set; } = 1.25f;
+            public float GtaoIntensity { get; set; } = 1.0f;
+            public int GtaoQuality { get; set; } = 1;
+            public bool GpuDrivenInstances { get; set; } = true;
+            public bool EnableEditorGpuCull { get; set; }
+            public bool MeshLodEnabled { get; set; } = true;
+            public bool OdoEnabled { get; set; } = false;
+            public float OdoTargetErrorPixels { get; set; } = 0.5f;
+            public float OdoRefineHysteresisPixels { get; set; } = 0.125f;
+            public bool DisableCommandCache { get; set; }
+            public bool EnableVolumetricFog { get; set; } = true;
+            public bool EnableEmissiveBloom { get; set; } = true;
+            public float EmissiveBloomIntensity { get; set; } = 1.35f;
+            public float EmissiveBloomBlurRadius { get; set; } = 2.0f;
+            public int EmissiveBloomBlurPasses { get; set; } = 2;
+            public float EmissiveBloomBoost { get; set; } = 1.7f;
+            public float EmissiveBloomThreshold { get; set; } = 0.02f;
+            public string UpscaleMethod { get; set; } = "None";
+            public float RenderScale { get; set; } = 1.0f;
+            public string EnvironmentType { get; set; } = "CubeMap";
+            public bool EnableIBL { get; set; } = true;
+            /// <summary>Project-relative path to an HDR equirect for CubeMap sky / IBL.</summary>
+            public string? HdrPath { get; set; }
+            /// <summary>CubeMap IBL brightness multiplier (1 = default, up to 8).</summary>
+            public float HdrBrightness { get; set; } = 1f;
+            public Vector3Data? EnvironmentColor { get; set; }
+            public float PbrSkyTimeOfDayHours { get; set; } = 14f;
+            public int PbrSkyDayOfYear { get; set; } = 174;
+            public float PbrSkyLatitudeDeg { get; set; } = 51.5f;
+            public float PbrSkyLongitudeDeg { get; set; } = 0f;
+            public float PbrSkyPlayRate { get; set; } = 0f;
+            public float PbrSkyStarSeed { get; set; } = 42.17f;
+            public bool CloudsEnabled { get; set; }
+            public Vector3Data? CloudCenter { get; set; }
+            public Vector3Data? CloudHalfExtents { get; set; }
+            public float CloudCoverage { get; set; } = 0.58f;
+            public float CloudDensityScale { get; set; } = 0.06f;
+            public float CloudAbsorption { get; set; } = 0.004f;
+            public float CloudScattering { get; set; } = 0.22f;
+            public float CloudPhaseG { get; set; } = 0.55f;
+            public int CloudSeed { get; set; } = 1337;
+            public Vector3Data? CloudWindOffset { get; set; }
+            public float CloudAnimSpeed { get; set; } = 400f;
+            public int CloudMaxSteps { get; set; } = 80;
+            public int CloudQuality { get; set; } = 1;
+            public float CloudShadowStrength { get; set; } = 0.85f;
+            public float CloudGodRayIntensity { get; set; } = 0f;
+            public bool EnableEpipolarShafts { get; set; } = true;
+            public float EpipolarShaftIntensity { get; set; } = 0.75f;
+            public float ShaftCookieContrast { get; set; } = 2.0f;
+            public float ShaftContrast { get; set; } = 1.7f;
+        }
+
+        public class SceneData
+        {
+            public int Version { get; set; } = 3;
+            public string? ActiveGameCameraNodeName { get; set; }
+            public string? SceneHud { get; set; }
+            public string? ConversationUI { get; set; }
+            public string? StartEvent { get; set; }
+            public string? GuiTheme { get; set; }
+            public string? GuiFontPath { get; set; }
+            public string? NavigationPath { get; set; }
+            public Vector3Data? EditorCameraPosition { get; set; }
+            public float EditorCameraYaw { get; set; }
+            public float EditorCameraPitch { get; set; }
+            public CameraComponentData? EditorCameraSettings { get; set; }
+            public RenderSettingsData? RenderSettings { get; set; }
+            public List<NodeData> Roots { get; set; } = new List<NodeData>();
+        }
+
+        public class LoadSceneResult
+        {
+            public string? ActiveGameCameraNodeName { get; set; }
+            public Vector3? EditorCameraPosition { get; set; }
+            public float EditorCameraYaw { get; set; }
+            public float EditorCameraPitch { get; set; }
+        }
+
+        public class DeferredReference
+        {
+            public object TargetObject { get; set; } = null!;
+            public System.Reflection.PropertyInfo Property { get; set; } = null!;
+            public string Path { get; set; } = "";
+            /// <summary>True when <see cref="Path"/> is a <see cref="GameObject.StableId"/> (not a hierarchy path).</summary>
+            public bool IsByStableId { get; set; }
+            /// <summary>Component slot (<c>ref_comp:</c>). Mutually exclusive with <see cref="IsInteraction"/>.</summary>
+            public bool IsComponent { get; set; }
+            /// <summary>NodeInteraction slot (<c>ref_ix:</c>). Mutually exclusive with <see cref="IsComponent"/>.</summary>
+            public bool IsInteraction { get; set; }
+        }
+
+        private static readonly List<DeferredReference> _deferredReferences = new List<DeferredReference>();
+        private static string? _currentSceneDirectory;
+
+        public static string GetNodePath(GameObject? obj)
+        {
+            if (obj == null) return "";
+            var pathParts = new List<string>();
+            GameObject? current = obj;
+            while (current != null)
+            {
+                if (current.Name == "Editor Camera" || current.Name == "Translation Gizmo" || current.Name == "Rotation Gizmo" || current.IsEditorTransient)
+                {
+                    // Skip editor transient nodes/gizmos in paths
+                }
+                else
+                {
+                    pathParts.Insert(0, current.Name);
+                }
+                current = current.Parent;
+            }
+            // '/' so names like "smoke.FX" are not ambiguous (legacy used '.').
+            return "scene/" + string.Join("/", pathParts);
+        }
+
+        /// <summary>Find a node by persistent <see cref="GameObject.StableId"/>.</summary>
+        public static GraphNode? FindNodeByStableId(GameGraph graph, string stableId)
+        {
+            if (graph == null || string.IsNullOrWhiteSpace(stableId))
+                return null;
+
+            GraphNode? Walk(GraphNode node)
+            {
+                if (string.Equals(node.StableId, stableId, StringComparison.OrdinalIgnoreCase))
+                    return node;
+                foreach (var child in node.Children.OfType<GraphNode>())
+                {
+                    var hit = Walk(child);
+                    if (hit != null) return hit;
+                }
+                return null;
+            }
+
+            foreach (var root in graph.Roots)
+            {
+                var hit = Walk(root);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        public static GraphNode? FindNodeByPath(GameGraph graph, string path)
+        {
+            if (string.IsNullOrEmpty(path) || graph == null) return null;
+
+            // New format: scene/Root/Child (safe with '.' in names)
+            if (path.StartsWith("scene/", StringComparison.Ordinal))
+            {
+                string rest = path.Substring("scene/".Length);
+                if (string.IsNullOrEmpty(rest)) return null;
+                return FindNodeBySegments(graph, rest.Split('/', StringSplitOptions.RemoveEmptyEntries));
+            }
+
+            if (!path.StartsWith("scene.", StringComparison.Ordinal))
+                return null;
+
+            string legacy = path.Substring("scene.".Length);
+            if (string.IsNullOrEmpty(legacy)) return null;
+
+            // Legacy dotted paths: prefer longest name match so "smoke.FX" is one node, not smoke→FX.
+            return FindNodeByLegacyDottedPath(graph, legacy);
+        }
+
+        private static GraphNode? FindNodeBySegments(GameGraph graph, string[] parts)
+        {
+            if (parts.Length == 0) return null;
+            GraphNode? current = graph.Roots.FirstOrDefault(r => r.Name == parts[0]);
+            if (current == null) return null;
+            for (int i = 1; i < parts.Length; i++)
+            {
+                current = current.Children.OfType<GraphNode>().FirstOrDefault(c => c.Name == parts[i]);
+                if (current == null) return null;
+            }
+            return current;
+        }
+
+        /// <summary>
+        /// Resolve <c>scene.a.b.c</c> when node names may contain dots.
+        /// At each level, pick the longest child/root name that is a prefix of the remaining path.
+        /// </summary>
+        private static GraphNode? FindNodeByLegacyDottedPath(GameGraph graph, string remaining)
+        {
+            IEnumerable<GraphNode> candidates = graph.Roots;
+            GraphNode? current = null;
+
+            while (!string.IsNullOrEmpty(remaining))
+            {
+                GraphNode? best = null;
+                int bestLen = -1;
+                foreach (var node in candidates)
+                {
+                    string name = node.Name ?? "";
+                    if (name.Length == 0) continue;
+                    if (remaining.Equals(name, StringComparison.Ordinal))
+                    {
+                        if (name.Length > bestLen)
+                        {
+                            best = node;
+                            bestLen = name.Length;
+                        }
+                    }
+                    else if (remaining.StartsWith(name + ".", StringComparison.Ordinal) && name.Length > bestLen)
+                    {
+                        best = node;
+                        bestLen = name.Length;
+                    }
+                }
+
+                if (best == null)
+                    return null;
+
+                current = best;
+                if (remaining.Length == best.Name.Length)
+                    return current;
+
+                remaining = remaining.Substring(best.Name.Length + 1); // skip "name."
+                candidates = current.Children.OfType<GraphNode>();
+            }
+
+            return current;
+        }
+
+        private static GraphNode? ResolveNodeRef(GameGraph graph, string pathOrId, bool byStableId)
+        {
+            if (byStableId)
+                return FindNodeByStableId(graph, pathOrId);
+            return FindNodeByPath(graph, pathOrId);
+        }
+
+        private static void ResolveDeferredReferences(GameGraph graph)
+        {
+            foreach (var def in _deferredReferences)
+            {
+                try
+                {
+                    if (def.IsInteraction)
+                    {
+                        var parts = def.Path.Split('#');
+                        if (parts.Length == 2)
+                        {
+                            var nodeKey = parts[0];
+                            var ixTypeName = parts[1];
+                            var targetNode = ResolveNodeRef(graph, nodeKey, def.IsByStableId);
+                            if (targetNode != null)
+                            {
+                                var interaction = targetNode.Interactions.FirstOrDefault(ix =>
+                                    ix != null && (
+                                        ix.GetType().Name == ixTypeName
+                                        || ix.GetType().Name.Equals(ixTypeName, StringComparison.OrdinalIgnoreCase)
+                                        || IsAssignableInteractionTypeName(ix.GetType(), def.Property.PropertyType, ixTypeName)));
+                                if (interaction != null && def.Property.PropertyType.IsInstanceOfType(interaction))
+                                {
+                                    def.Property.SetValue(def.TargetObject, interaction);
+                                }
+                                else if (interaction != null)
+                                {
+                                    Console.WriteLine($"[SceneSerializer] Deferred interaction ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
+                                }
+                                else
+                                {
+                                    // Fallback: first interaction assignable to the property type (script assembly rename).
+                                    interaction = targetNode.Interactions.FirstOrDefault(ix =>
+                                        ix != null && def.Property.PropertyType.IsInstanceOfType(ix));
+                                    if (interaction != null)
+                                        def.Property.SetValue(def.TargetObject, interaction);
+                                }
+                            }
+                            else
+                            {
+                                Console.WriteLine($"[SceneSerializer] Deferred interaction ref unresolved: '{def.Path}'");
+                            }
+                        }
+                    }
+                    else if (def.IsComponent)
+                    {
+                        var parts = def.Path.Split('#');
+                        if (parts.Length == 2)
+                        {
+                            var nodeKey = parts[0];
+                            var compTypeName = parts[1];
+                            var targetNode = ResolveNodeRef(graph, nodeKey, def.IsByStableId);
+                            if (targetNode != null)
+                            {
+                                var comp = targetNode.Components.FirstOrDefault(c =>
+                                    c.GetType().Name == compTypeName
+                                    || c.GetType().Name.Equals(compTypeName, StringComparison.OrdinalIgnoreCase));
+                                if (comp != null && def.Property.PropertyType.IsInstanceOfType(comp))
+                                {
+                                    def.Property.SetValue(def.TargetObject, comp);
+                                }
+                                else if (comp != null)
+                                {
+                                    Console.WriteLine($"[SceneSerializer] Deferred component ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
+                                }
+                            }
+                            else
+                            {
+                                Console.WriteLine($"[SceneSerializer] Deferred component ref unresolved: '{def.Path}'");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var targetNode = ResolveNodeRef(graph, def.Path, def.IsByStableId);
+                        if (targetNode != null)
+                        {
+                            if (def.Property.PropertyType.IsInstanceOfType(targetNode))
+                            {
+                                def.Property.SetValue(def.TargetObject, targetNode);
+                            }
+                            else
+                            {
+                                Console.WriteLine($"[SceneSerializer] Deferred node ref '{def.Path}' type mismatch for {def.Property.Name} ({def.Property.PropertyType.Name}).");
+                            }
+                        }
+                        else
+                        {
+                            Console.WriteLine($"[SceneSerializer] Deferred node ref unresolved: '{def.Path}' (byId={def.IsByStableId})");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneSerializer] Error resolving deferred reference {def.Path} for property {def.Property.Name}: {ex.Message}");
+                }
+            }
+            _deferredReferences.Clear();
+        }
+
+        private static bool IsAssignableInteractionTypeName(Type instanceType, Type propertyType, string savedTypeName)
+        {
+            if (propertyType.IsAssignableFrom(instanceType)) return true;
+            if (instanceType.Name.Equals(savedTypeName, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private static object? SerializePropertyVal(object val)
+        {
+            if (val is Vector2 v2) return new Vector2Data(v2);
+            if (val is Vector3 v3) return new Vector3Data(v3);
+            if (val is Vector4 v4) return new Vector4Data(v4);
+            if (val is GraphNode gn)
+            {
+                gn.EnsureStableId();
+                return "ref_node:id:" + gn.StableId;
+            }
+            if (val is NodeComponent nc)
+            {
+                nc.Owner?.EnsureStableId();
+                string ownerId = nc.Owner?.StableId ?? "";
+                return "ref_comp:id:" + ownerId + "#" + nc.GetType().Name;
+            }
+            if (val is NodeInteraction nix)
+            {
+                nix.Node?.EnsureStableId();
+                string ownerId = nix.Node?.StableId ?? "";
+                return "ref_ix:id:" + ownerId + "#" + nix.GetType().Name;
+            }
+            return val;
+        }
+
+        public static string SaveSceneToString(GameGraph graph, CameraComponent? activeGameCamera = null, GraphNode? editorCameraNode = null, float editorCameraYaw = 0f, float editorCameraPitch = 0f, string? navigationPath = null)
+        {
+            var scene = new SceneData();
+            scene.NavigationPath = navigationPath;
+            scene.SceneHud = graph.SceneHud;
+            scene.ConversationUI = graph.ConversationUI;
+            scene.StartEvent = graph.StartEvent;
+            scene.GuiTheme = graph.GuiTheme.ToString();
+            scene.GuiFontPath = graph.GuiFontPath;
+
+            // Save render settings
+            scene.RenderSettings = new RenderSettingsData
+            {
+                EnableVirtualShadowMaps = GameRenderer.EnableVirtualShadowMaps,
+                VsmPointLightsOnly = GameRenderer.VsmPointLightsOnly,
+                VsmDebugVisualize = GameRenderer.VsmDebugVisualize,
+                VsmDebugShowAtlasDepth = GameRenderer.VsmDebugShowAtlasDepth,
+                VsmDebugShowReceiverDepth = GameRenderer.VsmDebugShowReceiverDepth,
+                EnableShadowMapCache = GameRenderer.EnableShadowMapCache,
+                PhysicalAtlasRes = VsmSettings.PhysicalAtlasRes,
+                EnableAutoAtlas = VsmSettings.EnableAutoAtlas,
+                VirtualResDirectional = VsmSettings.VirtualResDirectional,
+                VirtualResSpot = VsmSettings.VirtualResSpot,
+                VirtualResPointFace = VsmSettings.VirtualResPointFace,
+                HalfResShading = GameRenderer.HalfResShading,
+                HalfResResolve = GameRenderer.HalfResResolve,
+                ResolveTileSkip = GameRenderer.ResolveTileSkip,
+                EnableCinematicSSR = GameRenderer.EnableCinematicSSR,
+                EnableGtao = GameRenderer.EnableGtao,
+                GtaoRadius = GameRenderer.GtaoRadius,
+                GtaoIntensity = GameRenderer.GtaoIntensity,
+                GtaoQuality = GameRenderer.GtaoQuality,
+                GpuDrivenInstances = GameRenderer.GpuDrivenInstances,
+                EnableEditorGpuCull = GameRenderer.EnableEditorGpuCull,
+                MeshLodEnabled = GameRenderer.MeshLodEnabled,
+                OdoEnabled = GameRenderer.OdoEnabled,
+                OdoTargetErrorPixels = GameRenderer.OdoTargetErrorPixels,
+                OdoRefineHysteresisPixels = GameRenderer.OdoRefineHysteresisPixels,
+                DisableCommandCache = GameRenderer.DisableCommandCache,
+                EnableVolumetricFog = GameRenderer.EnableVolumetricFog,
+                EnableEmissiveBloom = GameRenderer.EnableEmissiveBloom,
+                EmissiveBloomIntensity = GameRenderer.EmissiveBloomIntensity,
+                EmissiveBloomBlurRadius = GameRenderer.EmissiveBloomBlurRadius,
+                EmissiveBloomBlurPasses = GameRenderer.EmissiveBloomBlurPasses,
+                EmissiveBloomBoost = GameRenderer.EmissiveBloomBoost,
+                EmissiveBloomThreshold = GameRenderer.EmissiveBloomThreshold,
+                UpscaleMethod = GameRenderer.CurrentMethod.ToString(),
+                RenderScale = GameRenderer.Current?.RenderScale ?? 1.0f,
+                EnvironmentType = GameRenderer.ActiveEnvironmentType.ToString(),
+                EnableIBL = GameRenderer.EnableIBL,
+                HdrPath = string.IsNullOrWhiteSpace(GameRenderer.EnvironmentHdrPath)
+                    ? null
+                    : GameRenderer.EnvironmentHdrPath,
+                HdrBrightness = GameRenderer.EnvironmentHdrBrightness,
+                EnvironmentColor = new Vector3Data(GameRenderer.EnvironmentColor),
+                PbrSkyTimeOfDayHours = PbrSkySettings.TimeOfDayHours,
+                PbrSkyDayOfYear = PbrSkySettings.DayOfYear,
+                PbrSkyLatitudeDeg = PbrSkySettings.LatitudeDeg,
+                PbrSkyLongitudeDeg = PbrSkySettings.LongitudeDeg,
+                PbrSkyPlayRate = PbrSkySettings.PlayRate,
+                PbrSkyStarSeed = PbrSkySettings.StarSeed,
+                CloudsEnabled = CloudSettings.Enabled,
+                CloudCenter = new Vector3Data(CloudSettings.Center),
+                CloudHalfExtents = new Vector3Data(CloudSettings.HalfExtents),
+                CloudCoverage = CloudSettings.Coverage,
+                CloudDensityScale = CloudSettings.DensityScale,
+                CloudAbsorption = CloudSettings.Absorption,
+                CloudScattering = CloudSettings.Scattering,
+                CloudPhaseG = CloudSettings.PhaseG,
+                CloudSeed = CloudSettings.Seed,
+                CloudWindOffset = new Vector3Data(CloudSettings.WindOffset),
+                CloudAnimSpeed = CloudSettings.AnimSpeed,
+                CloudMaxSteps = CloudSettings.MaxSteps,
+                CloudQuality = CloudSettings.Quality,
+                CloudShadowStrength = CloudSettings.ShadowStrength,
+                CloudGodRayIntensity = CloudSettings.GodRayIntensity,
+                EnableEpipolarShafts = CloudSettings.EnableEpipolarShafts,
+                EpipolarShaftIntensity = CloudSettings.EpipolarShaftIntensity,
+                ShaftCookieContrast = CloudSettings.ShaftCookieContrast,
+                ShaftContrast = CloudSettings.ShaftContrast
+            };
+            
+            // Save active camera reference
+            if (activeGameCamera != null)
+            {
+                scene.ActiveGameCameraNodeName = activeGameCamera.Owner?.Name;
+            }
+
+            // Save editor camera transform and lens settings (editor camera is excluded from Roots)
+            if (editorCameraNode != null)
+            {
+                scene.EditorCameraPosition = new Vector3Data(editorCameraNode.LocalPosition);
+                scene.EditorCameraYaw = editorCameraYaw;
+                scene.EditorCameraPitch = editorCameraPitch;
+
+                var editorCam = editorCameraNode.GetComponent<CameraComponent>();
+                if (editorCam != null)
+                    scene.EditorCameraSettings = SerializeCameraSettings(editorCam);
+            }
+
+            foreach (var root in graph.Roots)
+            {
+                // Skip editor camera and gizmos during serialization
+                if (root.Name == "Editor Camera" || root.Name == "Translation Gizmo" || root.Name == "Rotation Gizmo"
+                    || root.Name == "NavMesh_Debug" || root.IsEditorTransient)
+                    continue;
+
+                scene.Roots.Add(SerializeNode(root));
+            }
+
+            var options = new JsonSerializerOptions { WriteIndented = true };
+            return JsonSerializer.Serialize(scene, options);
+        }
+
+        public static void SaveScene(GameGraph graph, string filePath, CameraComponent? activeGameCamera = null, GraphNode? editorCameraNode = null, float editorCameraYaw = 0f, float editorCameraPitch = 0f, NavMeshSettings? navigationSettings = null)
+        {
+            try
+            {
+                string navRelativePath = ResourceManager.GetNavigationRelativePath(filePath);
+                string navPhysicalPath = ResourceManager.GetNavigationPhysicalPath(filePath);
+                string? navigationPathToStore = null;
+
+                if (graph.NavMesh != null && graph.NavMesh.Vertices.Count > 0)
+                {
+                    NavigationSerializer.SaveToFile(
+                        navPhysicalPath,
+                        graph,
+                        navigationSettings);
+                    navigationPathToStore = navRelativePath;
+                }
+                else if (File.Exists(navPhysicalPath))
+                {
+                    File.Delete(navPhysicalPath);
+                }
+
+                string json = SaveSceneToString(
+                    graph,
+                    activeGameCamera,
+                    editorCameraNode,
+                    editorCameraYaw,
+                    editorCameraPitch,
+                    navigationPathToStore);
+                File.WriteAllText(filePath, json);
+                Console.WriteLine($"[SceneSerializer] Saved scene successfully to: {filePath}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error saving scene: {ex.Message}");
+                throw;
+            }
+        }
+
+        public static LoadSceneResult? LoadScene(GameGraph graph, string filePath, IGameRenderer? renderer = null)
+        {
+            return ResourceManager.LoadScene(graph, filePath, renderer);
+        }
+
+        /// <summary>
+        /// Deep-clone a node subtree via the same <see cref="NodeData"/> path as scene load.
+        /// Assigns fresh stable IDs so the clone can live beside the original.
+        /// </summary>
+        public static GraphNode? CloneNode(GraphNode source, bool assignNewStableIds = true)
+        {
+            if (source == null)
+                return null;
+
+            try
+            {
+                var data = SerializeNode(source);
+                string json = JsonSerializer.Serialize(data);
+                return LoadNodeFromJson(json, assignNewStableIds);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] CloneNode failed: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Save a single scene node (and its subtree) using the same <see cref="NodeData"/> format as scene roots.
+        /// </summary>
+        public static void SaveNodeToFile(GraphNode node, string filePath)
+        {
+            if (node == null)
+                throw new ArgumentNullException(nameof(node));
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("Path required.", nameof(filePath));
+
+            try
+            {
+                var data = SerializeNode(node);
+                var options = new JsonSerializerOptions { WriteIndented = true };
+                string? dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(filePath, JsonSerializer.Serialize(data, options));
+                Console.WriteLine($"[SceneSerializer] Saved node '{node.Name}' to: {filePath}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error saving node: {ex.Message}");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Load a <c>.node</c> file into a new graph subtree (same deserialize path as scene roots).
+        /// When <paramref name="assignNewStableIds"/> is true (default), every node gets a fresh
+        /// <see cref="GameObject.StableId"/> so multiple instances can coexist in one scene.
+        /// </summary>
+        public static GraphNode? LoadNodeFromFile(string filePath, bool assignNewStableIds = true)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                return null;
+
+            try
+            {
+                string? json = File.Exists(filePath)
+                    ? File.ReadAllText(filePath)
+                    : ResourceManager.LoadVFileText(filePath);
+                if (string.IsNullOrEmpty(json))
+                {
+                    Console.WriteLine($"[SceneSerializer] Node file empty or missing: {filePath}");
+                    return null;
+                }
+
+                return LoadNodeFromJson(json, assignNewStableIds);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error loading node '{filePath}': {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Deserialize a node JSON blob (contents of a <c>.node</c> file).</summary>
+        public static GraphNode? LoadNodeFromJson(string json, bool assignNewStableIds = true)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+
+            try
+            {
+                _deferredReferences.Clear();
+                var data = JsonSerializer.Deserialize<NodeData>(json);
+                if (data == null)
+                    return null;
+
+                var node = DeserializeNode(data);
+
+                // Resolve internal ref_node / ref_comp / ref_ix links within this subtree.
+                var tempGraph = new GameGraph();
+                tempGraph.AddRoot(node);
+                ResolveDeferredReferences(tempGraph);
+                tempGraph.RemoveRoot(node);
+
+                if (assignNewStableIds)
+                    AssignNewStableIdsRecursive(node);
+
+                return node;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error deserializing node JSON: {ex.Message}");
+                _deferredReferences.Clear();
+                return null;
+            }
+        }
+
+        private static void AssignNewStableIdsRecursive(GraphNode node)
+        {
+            node.StableId = GameObject.CreateStableId();
+            foreach (var child in node.Children.OfType<GraphNode>())
+                AssignNewStableIdsRecursive(child);
+        }
+
+        public static LoadSceneResult? LoadSceneFromJson(GameGraph graph, string json, IGameRenderer? renderer = null, string filePath = "")
+        {
+            try
+            {
+                _deferredReferences.Clear();
+                _currentSceneDirectory = string.IsNullOrEmpty(filePath) ? null : Path.GetDirectoryName(filePath);
+
+                var scene = JsonSerializer.Deserialize<SceneData>(json);
+                if (scene == null) return null;
+
+                graph.SceneHud = scene.SceneHud;
+                graph.ConversationUI = scene.ConversationUI;
+                graph.StartEvent = scene.StartEvent;
+                graph.GuiFontPath = scene.GuiFontPath;
+                if (!string.IsNullOrWhiteSpace(scene.GuiTheme)
+                    && System.Enum.TryParse(scene.GuiTheme, ignoreCase: true, out Virtual3D.UI.ThemeKind guiTheme))
+                {
+                    graph.GuiTheme = guiTheme;
+                }
+
+                // Apply render settings
+                if (scene.RenderSettings != null)
+                {
+                    GameRenderer.EnableVirtualShadowMaps = scene.RenderSettings.EnableVirtualShadowMaps;
+                    GameRenderer.VsmPointLightsOnly = scene.RenderSettings.VsmPointLightsOnly;
+                    GameRenderer.VsmDebugVisualize = scene.RenderSettings.VsmDebugVisualize;
+                    GameRenderer.VsmDebugShowAtlasDepth = scene.RenderSettings.VsmDebugShowAtlasDepth;
+                    GameRenderer.VsmDebugShowReceiverDepth = scene.RenderSettings.VsmDebugShowReceiverDepth;
+                    GameRenderer.EnableShadowMapCache = scene.RenderSettings.EnableShadowMapCache;
+                    VsmSettings.PhysicalAtlasRes = scene.RenderSettings.PhysicalAtlasRes;
+                    VsmSettings.EnableAutoAtlas = scene.RenderSettings.EnableAutoAtlas;
+                    VsmSettings.VirtualResDirectional = scene.RenderSettings.VirtualResDirectional;
+                    VsmSettings.VirtualResSpot = scene.RenderSettings.VirtualResSpot;
+                    VsmSettings.VirtualResPointFace = VsmSettings.SnapPointFaceVirtualRes(scene.RenderSettings.VirtualResPointFace);
+                    GameRenderer.InvalidateAllCaches();
+
+                    GameRenderer.HalfResShading = scene.RenderSettings.HalfResShading;
+                    GameRenderer.HalfResResolve = scene.RenderSettings.HalfResResolve;
+                    GameRenderer.ResolveTileSkip = scene.RenderSettings.ResolveTileSkip;
+                    GameRenderer.EnableCinematicSSR = scene.RenderSettings.EnableCinematicSSR;
+                    GameRenderer.EnableGtao = scene.RenderSettings.EnableGtao;
+                    GameRenderer.GtaoRadius = Math.Clamp(scene.RenderSettings.GtaoRadius, 0.05f, 8.0f);
+                    GameRenderer.GtaoIntensity = Math.Clamp(scene.RenderSettings.GtaoIntensity, 0.0f, 4.0f);
+                    GameRenderer.GtaoQuality = Math.Clamp(scene.RenderSettings.GtaoQuality, 0, 2);
+                    GameRenderer.GpuDrivenInstances = scene.RenderSettings.GpuDrivenInstances;
+                    GameRenderer.EnableEditorGpuCull = scene.RenderSettings.EnableEditorGpuCull;
+                    GameRenderer.MeshLodEnabled = scene.RenderSettings.MeshLodEnabled;
+                    GameRenderer.OdoEnabled = scene.RenderSettings.OdoEnabled;
+                    GameRenderer.OdoTargetErrorPixels = scene.RenderSettings.OdoTargetErrorPixels;
+                    GameRenderer.OdoRefineHysteresisPixels = scene.RenderSettings.OdoRefineHysteresisPixels;
+                    GameRenderer.DisableCommandCache = scene.RenderSettings.DisableCommandCache;
+                    GameRenderer.EnableVolumetricFog = scene.RenderSettings.EnableVolumetricFog;
+                    GameRenderer.EnableEmissiveBloom = scene.RenderSettings.EnableEmissiveBloom;
+                    GameRenderer.EmissiveBloomIntensity = scene.RenderSettings.EmissiveBloomIntensity;
+                    GameRenderer.EmissiveBloomBlurRadius = scene.RenderSettings.EmissiveBloomBlurRadius;
+                    GameRenderer.EmissiveBloomBlurPasses = scene.RenderSettings.EmissiveBloomBlurPasses;
+                    GameRenderer.EmissiveBloomBoost = scene.RenderSettings.EmissiveBloomBoost;
+                    GameRenderer.EmissiveBloomThreshold = scene.RenderSettings.EmissiveBloomThreshold;
+
+                    if (Enum.TryParse<EnvironmentType>(scene.RenderSettings.EnvironmentType, out var envType))
+                        GameRenderer.ActiveEnvironmentType = envType;
+                    GameRenderer.EnableIBL = scene.RenderSettings.EnableIBL;
+                    GameRenderer.EnvironmentHdrPath = scene.RenderSettings.HdrPath ?? "";
+                    GameRenderer.EnvironmentHdrBrightness = scene.RenderSettings.HdrBrightness > 0.01f
+                        ? scene.RenderSettings.HdrBrightness
+                        : 1f;
+                    if (scene.RenderSettings.EnvironmentColor != null)
+                    {
+                        GameRenderer.EnvironmentColor = new Vector3(
+                            scene.RenderSettings.EnvironmentColor.X,
+                            scene.RenderSettings.EnvironmentColor.Y,
+                            scene.RenderSettings.EnvironmentColor.Z);
+                    }
+                    PbrSkySettings.TimeOfDayHours = scene.RenderSettings.PbrSkyTimeOfDayHours;
+                    PbrSkySettings.DayOfYear = Math.Clamp(scene.RenderSettings.PbrSkyDayOfYear, 1, 366);
+                    PbrSkySettings.LatitudeDeg = scene.RenderSettings.PbrSkyLatitudeDeg;
+                    PbrSkySettings.LongitudeDeg = scene.RenderSettings.PbrSkyLongitudeDeg;
+                    PbrSkySettings.PlayRate = scene.RenderSettings.PbrSkyPlayRate;
+                    PbrSkySettings.StarSeed = scene.RenderSettings.PbrSkyStarSeed;
+                    PbrSkySettings.ForceIblRebake = true;
+                    PbrSkySettings.Tick(0f);
+
+                    CloudSettings.Enabled = scene.RenderSettings.CloudsEnabled;
+                    if (scene.RenderSettings.CloudCenter != null)
+                        CloudSettings.Center = scene.RenderSettings.CloudCenter.ToVector3();
+                    if (scene.RenderSettings.CloudHalfExtents != null)
+                        CloudSettings.HalfExtents = scene.RenderSettings.CloudHalfExtents.ToVector3();
+                    CloudSettings.Coverage = scene.RenderSettings.CloudCoverage;
+                    CloudSettings.DensityScale = scene.RenderSettings.CloudDensityScale;
+                    CloudSettings.Absorption = scene.RenderSettings.CloudAbsorption;
+                    CloudSettings.Scattering = scene.RenderSettings.CloudScattering;
+                    CloudSettings.PhaseG = scene.RenderSettings.CloudPhaseG;
+                    CloudSettings.Seed = scene.RenderSettings.CloudSeed;
+                    if (scene.RenderSettings.CloudWindOffset != null)
+                        CloudSettings.WindOffset = scene.RenderSettings.CloudWindOffset.ToVector3();
+                    CloudSettings.AnimSpeed = scene.RenderSettings.CloudAnimSpeed;
+                    CloudSettings.MaxSteps = Math.Clamp(scene.RenderSettings.CloudMaxSteps, 24, 128);
+                    CloudSettings.Quality = Math.Clamp(scene.RenderSettings.CloudQuality, 0, 2);
+                    CloudSettings.ShadowStrength = Math.Clamp(scene.RenderSettings.CloudShadowStrength, 0f, 1f);
+                    CloudSettings.GodRayIntensity = Math.Max(0f, scene.RenderSettings.CloudGodRayIntensity);
+                    CloudSettings.EnableEpipolarShafts = scene.RenderSettings.EnableEpipolarShafts;
+                    // Prefer new shaft fields; fall back to legacy god-ray intensity if shafts were never saved.
+                    if (scene.RenderSettings.EpipolarShaftIntensity > 1e-6f
+                        || scene.RenderSettings.ShaftContrast > 1e-6f
+                        || scene.RenderSettings.ShaftCookieContrast > 1e-6f)
+                    {
+                        CloudSettings.EpipolarShaftIntensity = Math.Max(0f, scene.RenderSettings.EpipolarShaftIntensity);
+                        CloudSettings.ShaftCookieContrast = Math.Clamp(scene.RenderSettings.ShaftCookieContrast, 1f, 5f);
+                        CloudSettings.ShaftContrast = Math.Clamp(scene.RenderSettings.ShaftContrast, 0.25f, 4f);
+                    }
+                    else if (scene.RenderSettings.CloudGodRayIntensity > 1e-6f)
+                    {
+                        CloudSettings.EnableEpipolarShafts = true;
+                        CloudSettings.EpipolarShaftIntensity = Math.Max(0f, scene.RenderSettings.CloudGodRayIntensity);
+                    }
+                    CloudSettings.MarkBakeDirty();
+
+                    if (Enum.TryParse<GameRenderer.UpscaleMethod>(scene.RenderSettings.UpscaleMethod, out var upscaleMethod))
+                    {
+                        GameRenderer.CurrentMethod = upscaleMethod;
+                    }
+
+                    if (GameRenderer.Current != null)
+                    {
+                        GameRenderer.Current.RenderScale = scene.RenderSettings.RenderScale;
+                    }
+
+                    // Mid-play OpenScene / GameState.SetScene apply HdrPath here — SceneView (or
+                    // other IBL hosts) must restart probes; editor File→Open already notifies.
+                    try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                    }
+                }
+
+                graph.NavMesh = null;
+                graph.Influences.Clear();
+                graph.SetDebugNavPath(null);
+
+                // Keep the editor camera when loading a new scene
+                GraphNode? editorCamera = graph.Roots.FirstOrDefault(r => r.Name == "Editor Camera");
+
+                // Roots.Clear() alone leaves Graph pointers on discarded nodes. Mid-play OpenScene
+                // then restores a host camera from the previous scene that still looks "alive".
+                foreach (var root in graph.Roots.ToList())
+                {
+                    if (ReferenceEquals(root, editorCamera))
+                        continue;
+                    root.SetGraphInternal(null);
+                }
+
+                graph.Roots.Clear();
+                graph.InvalidateBVH();
+
+                if (editorCamera != null)
+                {
+                    graph.AddRoot(editorCamera);
+                }
+
+                foreach (var nodeData in scene.Roots)
+                {
+                    var rootNode = DeserializeNode(nodeData);
+                    graph.AddRoot(rootNode);
+                }
+
+                if (editorCamera != null && scene.EditorCameraSettings != null)
+                {
+                    var editorCam = editorCamera.GetComponent<CameraComponent>();
+                    if (editorCam != null)
+                        ApplyCameraSettings(editorCam, scene.EditorCameraSettings);
+                }
+
+                // Resolve any references once all nodes exist in the graph
+                ResolveDeferredReferences(graph);
+
+                graph.UpdateAnimationMatrices();
+                graph.IsDirty = true;
+                graph.StructureDirty = true;
+
+                // Rebake renderer to compile pipelines
+                renderer?.InvalidateCache();
+                renderer?.Bake(graph);
+                VulkanRTManager.Current?.WaitForTexturesECS(renderer?.World);
+
+                // Scene deserialize sets FxAssetPath (loads FX layers) but has no GPU particle
+                // system yet. After Bake, bind + preview-play so afterburners/etc. render.
+                BindParticleFxAfterSceneLoad(graph, renderer);
+
+                string? navigationPath = scene.NavigationPath;
+                if (string.IsNullOrEmpty(navigationPath) && !string.IsNullOrEmpty(filePath))
+                    navigationPath = ResourceManager.GetNavigationRelativePath(filePath);
+
+                if (!string.IsNullOrEmpty(navigationPath))
+                    ResourceManager.LoadNavigation(graph, navigationPath);
+
+                Console.WriteLine($"[SceneSerializer] Loaded scene successfully from: {filePath}");
+
+                var result = new LoadSceneResult
+                {
+                    ActiveGameCameraNodeName = scene.ActiveGameCameraNodeName,
+                    EditorCameraYaw = scene.EditorCameraYaw,
+                    EditorCameraPitch = scene.EditorCameraPitch
+                };
+                if (scene.EditorCameraPosition != null)
+                {
+                    result.EditorCameraPosition = scene.EditorCameraPosition.ToVector3();
+                }
+                return result;
+            }
+            catch (Exception ex)
+            {
+                _deferredReferences.Clear();
+                _currentSceneDirectory = null;
+                Console.WriteLine($"[SceneSerializer] Error loading scene: {ex.Message}");
+                throw;
+            }
+            finally
+            {
+                _currentSceneDirectory = null;
+            }
+        }
+
+        /// <summary>
+        /// After Bake, wire every <see cref="ParticleFXNode"/> to the Vulkan particle system
+        /// and start Begin-mode layers so FX visible in the editor after Open Scene.
+        /// </summary>
+        private static void BindParticleFxAfterSceneLoad(GameGraph graph, IGameRenderer? renderer)
+        {
+            ParticleSystemManager? particles = null;
+            if (renderer is GameRenderer gr)
+                particles = gr.RasterManager?.ParticleSystem;
+            else if (renderer?.RasterManager is VulkanRasterManager vrm)
+                particles = vrm.ParticleSystem;
+
+            if (particles == null)
+                return;
+
+            ParticleFXNode.BindAllInGraph(graph, particles);
+        }
+
+        private static CameraComponent? FindCameraByName(GameGraph graph, string name)
+        {
+            foreach (var root in graph.Roots)
+            {
+                var cam = FindCameraInNodeByName(root, name);
+                if (cam != null) return cam;
+            }
+            return null;
+        }
+
+        private static CameraComponent? FindCameraInNodeByName(GraphNode node, string name)
+        {
+            if (node.Name == name)
+            {
+                var cam = node.GetComponent<CameraComponent>();
+                if (cam != null) return cam;
+            }
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                var cam = FindCameraInNodeByName(child, name);
+                if (cam != null) return cam;
+            }
+            return null;
+        }
+
+        private static NodeData SerializeNode(GraphNode node)
+        {
+            node.EnsureStableId();
+            var data = new NodeData
+            {
+                Name = node.Name,
+                StableId = node.StableId,
+                Type = node.GetType().Name,
+                IsActive = node.IsActive,
+                LocalPosition = new Vector3Data(node.LocalPosition),
+                EulerRotation = new Vector3Data(node.EulerRotation),
+                RotationQuat = SerializeRotationQuat(node.LocalRotation),
+                LocalScale = new Vector3Data(node.LocalScale),
+                RenderKind = node.RenderKind.ToString(),
+                PhysicsType = node.PhysicsType.ToString(),
+                IsStatic = node.IsStatic,
+                Friction = node.Friction,
+                Restitution = node.Restitution,
+                UseODO = node.UseODO,
+                EnvironmentMapping = node.EnvironmentMapping,
+                CastShadows = node.CastShadows,
+                Interaction = node.Interaction,
+                InteractionRange = node.InteractionRange,
+                InteractionCollision = node.InteractionCollision.ToString(),
+                CollisionLayer = node.CollisionLayer
+            };
+
+            // Custom properties for custom node subclasses
+            var nodeType = node.GetType();
+            if (nodeType != typeof(GraphNode) && nodeType != typeof(GameNode))
+            {
+                var props = nodeType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                foreach (var prop in props)
+                {
+                    if (!prop.CanRead || !prop.CanWrite) continue;
+                    if (prop.DeclaringType == typeof(GraphNode) || prop.DeclaringType == typeof(GameObject)) continue;
+                    if (!IsSerializableType(prop.PropertyType)) continue;
+
+                    var val = prop.GetValue(node);
+                    if (val != null)
+                    {
+                        var serializedVal = SerializePropertyVal(val);
+                        if (serializedVal != null)
+                        {
+                            data.Properties[prop.Name] = serializedVal;
+                        }
+                    }
+                }
+            }
+
+            if (node is TerrainData terrain)
+                WriteTerrainSceneProperties(terrain, data.Properties);
+
+            // Terrain owns a runtime StaticMeshComponent + MaterialTerrain; persist via
+            // WriteTerrainSceneProperties instead of a second empty mesh on reload.
+            if (node is not TerrainData)
+            {
+                foreach (var comp in node.Components)
+                {
+                    data.Components.Add(SerializeComponent(comp));
+                }
+            }
+
+            foreach (var interaction in node.Interactions)
+                data.Interactions.Add(SerializeInteraction(interaction));
+
+            if (node is GameNode gameNode)
+            {
+                if (!string.IsNullOrEmpty(gameNode.SkeletalMeshPath))
+                    data.Properties["SkeletalMeshPath"] = gameNode.SkeletalMeshPath;
+                if (!string.IsNullOrEmpty(gameNode.StaticMeshPath))
+                    data.Properties["StaticMeshPath"] = gameNode.StaticMeshPath;
+                if (!string.IsNullOrEmpty(gameNode.BlendSpacePath))
+                    data.Properties["BlendSpacePath"] = gameNode.BlendSpacePath;
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                if (child.IsEditorTransient) continue;
+                if (node is GameNode gn && gn.ShouldSkipSerializingChild(child)) continue;
+                data.Children.Add(SerializeNode(child));
+            }
+
+            // Runtime mesh roots are skipped above — persist user attachments (FX, etc.) separately.
+            if (node is GameNode gameNodeWithMesh)
+            {
+                var attachments = gameNodeWithMesh.CollectMeshAttachmentsForSerialize();
+                if (attachments.Count > 0)
+                {
+                    data.MeshAttachments = new List<MeshAttachmentData>();
+                    foreach (var (parentPath, attachment) in attachments)
+                    {
+                        data.MeshAttachments.Add(new MeshAttachmentData
+                        {
+                            ParentPath = parentPath,
+                            Node = SerializeNode(attachment)
+                        });
+                    }
+                }
+            }
+
+            return data;
+        }
+
+        private static ComponentData SerializeComponent(NodeComponent comp)
+        {
+            var data = new ComponentData
+            {
+                Type = comp.GetType().Name,
+                IsEnabled = comp.IsEnabled
+            };
+
+            if (comp is StaticMeshComponent smc)
+            {
+                data.Properties["ModelPath"] = smc.ModelPath ?? "";
+                data.Properties["MeshIndex"] = smc.MeshIndex;
+                data.Properties["HasCustomMaterial"] = smc.HasCustomMaterial;
+                if (smc.HasCustomMaterial && smc.Material != null)
+                {
+                    data.Properties["Material"] = SerializeMaterial(smc.Material);
+                }
+            }
+            else if (comp is SkeletalMeshComponent skmc)
+            {
+                data.Properties["ModelPath"] = skmc.ModelPath ?? "";
+                data.Properties["MeshIndex"] = skmc.MeshIndex;
+                data.Properties["HasCustomMaterial"] = skmc.HasCustomMaterial;
+                if (skmc.HasCustomMaterial && skmc.Material != null)
+                {
+                    data.Properties["Material"] = SerializeMaterial(skmc.Material);
+                }
+            }
+            else if (comp is CameraComponent cam)
+            {
+                data.CameraSettings = SerializeCameraSettings(cam);
+            }
+            else if (comp is GameLight3D light)
+            {
+                data.Properties["Type"] = light.Type.ToString();
+                data.Properties["Color"] = new Vector3Data(light.Color);
+                data.Properties["Intensity"] = light.Intensity;
+                data.Properties["Range"] = light.Range;
+                data.Properties["InnerAngle"] = light.InnerAngle;
+                data.Properties["OuterAngle"] = light.OuterAngle;
+                data.Properties["CastShadows"] = light.CastShadows;
+                data.Properties["HasSpecular"] = light.HasSpecular;
+                data.Properties["ShadowResolution"] = light.ShadowResolution;
+                data.Properties["ShadowBias"] = light.ShadowBias;
+                data.Properties["SourceRadius"] = light.SourceRadius;
+                data.Properties["EnableVolumetric"] = light.EnableVolumetric;
+            }
+            else if (comp is WaterComponent water)
+            {
+                data.Properties["Width"] = water.Width;
+                data.Properties["Depth"] = water.Depth;
+                data.Properties["Subdivisions"] = water.Subdivisions;
+            }
+            else if (comp is AnimatorComponent animator)
+            {
+                data.Properties["CurrentAnimation"] = animator.CurrentAnimation ?? "";
+            }
+            else
+            {
+                // Fallback for custom components
+                var compType = comp.GetType();
+                var props = compType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                foreach (var prop in props)
+                {
+                    if (!prop.CanRead || !prop.CanWrite) continue;
+                    if (prop.DeclaringType == typeof(NodeComponent)) continue; // skip base properties like IsEnabled, Owner, etc.
+                    if (!IsSerializableType(prop.PropertyType)) continue; // skip complex/cyclic types
+                    
+                    var val = prop.GetValue(comp);
+                    if (val != null)
+                    {
+                        var serializedVal = SerializePropertyVal(val);
+                        if (serializedVal != null)
+                        {
+                            data.Properties[prop.Name] = serializedVal;
+                        }
+                    }
+                }
+            }
+
+            return data;
+        }
+
+        private static ComponentData SerializeInteraction(NodeInteraction interaction)
+        {
+            var data = new ComponentData
+            {
+                Type = interaction.GetType().Name,
+                IsEnabled = interaction.IsActive
+            };
+
+            // Always persist identity.
+            data.Properties["Name"] = string.IsNullOrEmpty(interaction.Name) ? interaction.GetType().Name : interaction.Name;
+            data.Properties["IsActive"] = interaction.IsActive;
+
+            var interactionType = interaction.GetType();
+            var props = interactionType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                .GroupBy(p => p.Name)
+                .Select(g => g.First());
+
+            foreach (var prop in props)
+            {
+                if (!prop.CanRead || !prop.CanWrite) continue;
+                if (prop.Name == "Name" || prop.Name == "IsActive") continue;
+                if (prop.DeclaringType == typeof(GameObject)) continue;
+                if (prop.DeclaringType == typeof(NodeInteraction)) continue; // Node back-ref
+                if (Attribute.IsDefined(prop, typeof(BrowsableAttribute)))
+                {
+                    var browsable = prop.GetCustomAttribute<BrowsableAttribute>();
+                    if (browsable != null && !browsable.Browsable) continue;
+                }
+                if (!IsSerializableType(prop.PropertyType)) continue;
+
+                var val = prop.GetValue(interaction);
+                if (val == null) continue;
+
+                var serializedVal = SerializePropertyVal(val);
+                if (serializedVal != null)
+                    data.Properties[prop.Name] = serializedVal;
+            }
+
+            return data;
+        }
+
+        private static bool TryReadReferencePath(object val, out string path, out bool isComponent, out bool isInteraction, out bool isByStableId)
+        {
+            path = "";
+            isComponent = false;
+            isInteraction = false;
+            isByStableId = false;
+            string? strVal = null;
+            if (val is JsonElement je && je.ValueKind == JsonValueKind.String)
+                strVal = je.GetString();
+            else if (val is string s)
+                strVal = s;
+
+            if (string.IsNullOrEmpty(strVal))
+                return false;
+
+            if (strVal.StartsWith("ref_node:id:", StringComparison.Ordinal))
+            {
+                path = strVal.Substring("ref_node:id:".Length);
+                isByStableId = true;
+                return true;
+            }
+
+            if (strVal.StartsWith("ref_comp:id:", StringComparison.Ordinal))
+            {
+                path = strVal.Substring("ref_comp:id:".Length);
+                isComponent = true;
+                isByStableId = true;
+                return true;
+            }
+
+            if (strVal.StartsWith("ref_ix:id:", StringComparison.Ordinal))
+            {
+                path = strVal.Substring("ref_ix:id:".Length);
+                isInteraction = true;
+                isByStableId = true;
+                return true;
+            }
+
+            if (strVal.StartsWith("ref_node:", StringComparison.Ordinal))
+            {
+                path = strVal.Substring("ref_node:".Length);
+                return true;
+            }
+
+            if (strVal.StartsWith("ref_comp:", StringComparison.Ordinal))
+            {
+                path = strVal.Substring("ref_comp:".Length);
+                isComponent = true;
+                return true;
+            }
+
+            if (strVal.StartsWith("ref_ix:", StringComparison.Ordinal))
+            {
+                path = strVal.Substring("ref_ix:".Length);
+                isInteraction = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsSerializableType(Type type)
+        {
+            if (type.IsPrimitive || type == typeof(string) || type.IsEnum) return true;
+            if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)) return true;
+            if (typeof(GraphNode).IsAssignableFrom(type) || typeof(NodeComponent).IsAssignableFrom(type)) return true;
+            if (typeof(NodeInteraction).IsAssignableFrom(type)) return true;
+            return false;
+        }
+
+        private static MaterialData SerializeMaterial(Material mat)
+        {
+            var data = new MaterialData
+            {
+                Name = mat.Name,
+                FilePath = mat.FilePath
+            };
+
+            if (mat is MaterialPBR pbr)
+            {
+                data.Type = "PBR";
+                data.AlbedoColor = new Vector4Data(pbr.AlbedoColor);
+                data.Metallic = pbr.Metallic;
+                data.Roughness = pbr.Roughness;
+                data.AO = pbr.AO;
+                data.EmissiveColor = new Vector3Data(pbr.EmissiveColor);
+                
+                data.AlbedoMap = pbr.AlbedoMap?.Path;
+                data.NormalMap = pbr.NormalMap?.Path;
+                data.MetallicMap = pbr.MetallicMap?.Path;
+                data.RoughnessMap = pbr.RoughnessMap?.Path;
+                data.AOMap = pbr.AOMap?.Path;
+                data.EmissiveMap = pbr.EmissiveMap?.Path;
+                data.HeightMap = pbr.HeightMap?.Path;
+            }
+            else if (mat is MaterialSimple simple)
+            {
+                data.Type = "Simple";
+                data.AlbedoColor = new Vector4Data(simple.Color);
+                data.AlbedoMap = simple.DiffuseTexture?.Path;
+                data.NormalMap = simple.NormalMap?.Path;
+            }
+            else if (mat is MaterialWater waterMat)
+            {
+                data.Type = "Water";
+                data.AlbedoColor = new Vector4Data(waterMat.AlbedoColor);
+                data.Metallic = waterMat.Metallic;
+                data.Roughness = waterMat.Roughness;
+                data.NormalMap = waterMat.NormalMap?.Path;
+            }
+            else if (mat is UserMaterial)
+            {
+                data.Type = "UserMaterial";
+            }
+
+            return data;
+        }
+
+        // -------------------------------------------------------------------------
+        // Terrain scene persistence
+        // -------------------------------------------------------------------------
+
+        private class TerrainFieldData
+        {
+            public float? Uniform { get; set; }
+            public int W { get; set; }
+            public int H { get; set; }
+            public int Bits { get; set; } = 16;
+            public string? Deflate { get; set; }
+        }
+
+        private class TerrainLayerSaveData
+        {
+            public bool IsActive { get; set; }
+            public float TileScale { get; set; } = 4f;
+            public string? AlbedoMap { get; set; }
+            public string? NormalMap { get; set; }
+            public string? SpecularMap { get; set; }
+            public TerrainFieldData? LayerMap { get; set; }
+        }
+
+        private static GraphNode CreateGraphNodeInstance(Type nodeType, NodeData data)
+        {
+            if (typeof(TerrainData).IsAssignableFrom(nodeType))
+            {
+                int w = Math.Max(2, ReadPropInt(data.Properties, "HeightmapWidth", 129));
+                int h = Math.Max(2, ReadPropInt(data.Properties, "HeightmapHeight", 129));
+                float ww = Math.Max(0.01f, ReadPropFloat(data.Properties, "WorldWidth", 100f));
+                float wd = Math.Max(0.01f, ReadPropFloat(data.Properties, "WorldDepth", 100f));
+                Vector3 centre = ReadPropVector3(data.Properties, "CentrePosition", Vector3.Zero);
+                return new TerrainData(w, h, ww, wd, centre);
+            }
+
+            try
+            {
+                return (GraphNode)Activator.CreateInstance(nodeType)!;
+            }
+            catch (MissingMethodException)
+            {
+                // Optional-parameter constructors are not parameterless for Activator.
+                var ctor = nodeType.GetConstructors(BindingFlags.Instance | BindingFlags.Public)
+                    .OrderBy(c => c.GetParameters().Length)
+                    .FirstOrDefault(c => c.GetParameters().All(p => p.HasDefaultValue));
+                if (ctor != null)
+                    return (GraphNode)ctor.Invoke(ctor.GetParameters().Select(p => p.DefaultValue).ToArray())!;
+
+                var any = nodeType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .OrderBy(c => c.GetParameters().Length)
+                    .FirstOrDefault();
+                if (any == null)
+                    throw;
+
+                object?[] args = any.GetParameters().Select(p =>
+                    p.HasDefaultValue
+                        ? p.DefaultValue
+                        : p.ParameterType.IsValueType
+                            ? Activator.CreateInstance(p.ParameterType)
+                            : null).ToArray();
+                return (GraphNode)any.Invoke(args)!;
+            }
+        }
+
+        private static void WriteTerrainSceneProperties(TerrainData terrain, Dictionary<string, object> properties)
+        {
+            properties["HeightmapWidth"] = terrain.HeightmapWidth;
+            properties["HeightmapHeight"] = terrain.HeightmapHeight;
+            properties["WorldWidth"] = terrain.WorldWidth;
+            properties["WorldDepth"] = terrain.WorldDepth;
+            properties["HeightScale"] = terrain.HeightScale;
+            properties["CentrePosition"] = new Vector3Data(terrain.CentrePosition);
+            properties["Heightmap"] = EncodeFloat01Field(terrain.Heightmap, terrain.HeightmapWidth, terrain.HeightmapHeight);
+
+            var layers = new List<TerrainLayerSaveData>(TerrainData.MaxLayers);
+            for (int i = 0; i < TerrainData.MaxLayers; i++)
+            {
+                var layer = terrain.Layers[i];
+                layers.Add(new TerrainLayerSaveData
+                {
+                    IsActive = layer.IsActive,
+                    TileScale = layer.TileScale,
+                    AlbedoMap = TexturePathForScene(layer.AlbedoMap),
+                    NormalMap = TexturePathForScene(layer.NormalMap),
+                    SpecularMap = TexturePathForScene(layer.SpecularMap),
+                    LayerMap = EncodeFloat01Field(layer.LayerMap, layer.LayerMapWidth, layer.LayerMapHeight)
+                });
+            }
+            properties["TerrainLayers"] = layers;
+        }
+
+        private static void ApplyTerrainSceneProperties(TerrainData terrain, Dictionary<string, object> properties)
+        {
+            if (TryDecodeFloat01Field(properties, "Heightmap", out float[] heights, out int hw, out int hh))
+                terrain.ReplaceHeightmap(heights, hw, hh);
+
+            if (!TryGetProp(properties, "TerrainLayers", out var layersObj) || layersObj == null)
+                return;
+
+            TerrainLayerSaveData[]? layers = null;
+            try
+            {
+                if (layersObj is JsonElement je)
+                    layers = JsonSerializer.Deserialize<TerrainLayerSaveData[]>(je.GetRawText());
+                else if (layersObj is TerrainLayerSaveData[] arr)
+                    layers = arr;
+                else if (layersObj is List<TerrainLayerSaveData> list)
+                    layers = list.ToArray();
+                else
+                    layers = JsonSerializer.Deserialize<TerrainLayerSaveData[]>(JsonSerializer.Serialize(layersObj));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Failed to read TerrainLayers: {ex.Message}");
+            }
+
+            if (layers == null)
+                return;
+
+            int count = Math.Min(layers.Length, TerrainData.MaxLayers);
+            for (int i = 0; i < count; i++)
+            {
+                var src = layers[i];
+                var dst = terrain.Layers[i];
+                dst.IsActive = src.IsActive || i == 0;
+                dst.TileScale = src.TileScale > 0f ? src.TileScale : dst.TileScale;
+
+                if (!string.IsNullOrWhiteSpace(src.AlbedoMap))
+                    dst.AlbedoMap = TryLoadTerrainTexture(src.AlbedoMap);
+                if (!string.IsNullOrWhiteSpace(src.NormalMap))
+                    dst.NormalMap = TryLoadTerrainTexture(src.NormalMap);
+                if (!string.IsNullOrWhiteSpace(src.SpecularMap))
+                    dst.SpecularMap = TryLoadTerrainTexture(src.SpecularMap);
+
+                if (src.LayerMap != null && TryDecodeFloat01Field(src.LayerMap, out float[] map, out int mw, out int mh))
+                    dst.SetLayerMap(map, mw, mh);
+                else
+                    dst.UploadLayerMapTexture();
+            }
+        }
+
+        private static string? TexturePathForScene(Tex2D? tex)
+        {
+            if (string.IsNullOrWhiteSpace(tex?.Path))
+                return null;
+            return ResourceManager.NormalizePath(tex.Path);
+        }
+
+        private static Tex2D? TryLoadTerrainTexture(string path)
+        {
+            try
+            {
+                return ResourceManager.LoadTexture(path);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Terrain texture '{path}' failed to load: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static TerrainFieldData EncodeFloat01Field(float[] data, int width, int height)
+        {
+            var field = new TerrainFieldData { W = width, H = height, Bits = 16 };
+            if (data == null || data.Length == 0 || width < 1 || height < 1)
+            {
+                field.Uniform = 0f;
+                return field;
+            }
+
+            float first = data[0];
+            bool uniform = true;
+            for (int i = 1; i < data.Length; i++)
+            {
+                if (MathF.Abs(data[i] - first) > 1e-5f)
+                {
+                    uniform = false;
+                    break;
+                }
+            }
+
+            if (uniform)
+            {
+                field.Uniform = first;
+                return field;
+            }
+
+            int count = width * height;
+            byte[] raw = new byte[count * 2];
+            int n = Math.Min(count, data.Length);
+            for (int i = 0; i < n; i++)
+            {
+                ushort packed = (ushort)(Math.Clamp(data[i], 0f, 1f) * 65535f + 0.5f);
+                raw[i * 2] = (byte)packed;
+                raw[i * 2 + 1] = (byte)(packed >> 8);
+            }
+
+            using var ms = new MemoryStream();
+            using (var deflate = new DeflateStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
+                deflate.Write(raw, 0, raw.Length);
+            field.Deflate = Convert.ToBase64String(ms.ToArray());
+            return field;
+        }
+
+        private static bool TryDecodeFloat01Field(Dictionary<string, object> properties, string key, out float[] data, out int width, out int height)
+        {
+            data = Array.Empty<float>();
+            width = 0;
+            height = 0;
+            if (!TryGetProp(properties, key, out var obj) || obj == null)
+                return false;
+
+            TerrainFieldData? field = null;
+            try
+            {
+                if (obj is TerrainFieldData td)
+                    field = td;
+                else if (obj is JsonElement je)
+                    field = JsonSerializer.Deserialize<TerrainFieldData>(je.GetRawText());
+                else
+                    field = JsonSerializer.Deserialize<TerrainFieldData>(JsonSerializer.Serialize(obj));
+            }
+            catch
+            {
+                return false;
+            }
+
+            return field != null && TryDecodeFloat01Field(field, out data, out width, out height);
+        }
+
+        private static bool TryDecodeFloat01Field(TerrainFieldData field, out float[] data, out int width, out int height)
+        {
+            width = Math.Max(0, field.W);
+            height = Math.Max(0, field.H);
+            data = Array.Empty<float>();
+
+            if (field.Uniform.HasValue)
+            {
+                if (width < 1 || height < 1)
+                {
+                    width = 1;
+                    height = 1;
+                }
+                data = new float[width * height];
+                Array.Fill(data, field.Uniform.Value);
+                return true;
+            }
+
+            if (string.IsNullOrEmpty(field.Deflate) || width < 1 || height < 1)
+                return false;
+
+            try
+            {
+                byte[] compressed = Convert.FromBase64String(field.Deflate);
+                using var input = new MemoryStream(compressed);
+                using var deflate = new DeflateStream(input, CompressionMode.Decompress);
+                using var output = new MemoryStream();
+                deflate.CopyTo(output);
+                byte[] raw = output.ToArray();
+
+                int count = width * height;
+                data = new float[count];
+                int bits = field.Bits == 8 ? 8 : 16;
+                if (bits == 8)
+                {
+                    int n = Math.Min(count, raw.Length);
+                    for (int i = 0; i < n; i++)
+                        data[i] = raw[i] / 255f;
+                }
+                else
+                {
+                    int n = Math.Min(count, raw.Length / 2);
+                    for (int i = 0; i < n; i++)
+                    {
+                        ushort packed = (ushort)(raw[i * 2] | (raw[i * 2 + 1] << 8));
+                        data[i] = packed / 65535f;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Failed to decode terrain field: {ex.Message}");
+                data = Array.Empty<float>();
+                return false;
+            }
+        }
+
+        private static bool TryGetProp(Dictionary<string, object> properties, string key, out object? value)
+        {
+            if (properties.TryGetValue(key, out value) && value != null)
+                return true;
+            foreach (var kvp in properties)
+            {
+                if (string.Equals(kvp.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = kvp.Value;
+                    return value != null;
+                }
+            }
+            value = null;
+            return false;
+        }
+
+        private static int ReadPropInt(Dictionary<string, object> properties, string key, int fallback)
+        {
+            if (!TryGetProp(properties, key, out var v) || v == null)
+                return fallback;
+            try
+            {
+                if (v is JsonElement je)
+                {
+                    if (je.ValueKind == JsonValueKind.Number && je.TryGetInt32(out int i))
+                        return i;
+                    if (je.ValueKind == JsonValueKind.Number)
+                        return (int)je.GetDouble();
+                }
+                return Convert.ToInt32(v);
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static float ReadPropFloat(Dictionary<string, object> properties, string key, float fallback)
+        {
+            if (!TryGetProp(properties, key, out var v) || v == null)
+                return fallback;
+            try
+            {
+                if (v is JsonElement je && je.ValueKind == JsonValueKind.Number)
+                    return (float)je.GetDouble();
+                return Convert.ToSingle(v);
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static Vector3 ReadPropVector3(Dictionary<string, object> properties, string key, Vector3 fallback)
+        {
+            if (!TryGetProp(properties, key, out var v) || v == null)
+                return fallback;
+            try
+            {
+                Vector3Data? data = v is JsonElement je
+                    ? JsonSerializer.Deserialize<Vector3Data>(je.GetRawText())
+                    : JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(v));
+                return data?.ToVector3() ?? fallback;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static GraphNode DeserializeNode(NodeData data)
+        {
+            Type? nodeType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
+            if (nodeType == null)
+            {
+                nodeType = Type.GetType(data.Type) ??
+                           AppDomain.CurrentDomain.GetAssemblies()
+                           .Select(a => a.GetType(data.Type) ?? a.GetType("Virtual3D.World." + data.Type) ?? a.GetType("Virtual3D.Core." + data.Type))
+                           .FirstOrDefault(t => t != null);
+            }
+            if (nodeType == null)
+            {
+                string? source = ResourceManager.LoadVFileText(data.Type + ".cs");
+                if (!string.IsNullOrEmpty(source))
+                {
+                    Console.WriteLine($"[SceneSerializer] Node type '{data.Type}' not found in active assembly. Attempting on-the-fly compilation...");
+                    nodeType = Virtual3D.Scripting.ScriptManager.Instance.AddAndCompileSource(source, data.Type);
+                }
+            }
+            if (nodeType == null || !typeof(GraphNode).IsAssignableFrom(nodeType))
+            {
+                if (!string.IsNullOrWhiteSpace(data.Type)
+                    && !string.Equals(data.Type, nameof(GraphNode), StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(data.Type, nameof(GameNode), StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine(
+                        $"[SceneSerializer] Node type '{data.Type}' unresolved — falling back to GraphNode. " +
+                        "Custom OnInit/mesh paths will not run for this node.");
+                }
+                nodeType = typeof(GraphNode);
+            }
+            GraphNode node;
+            try
+            {
+                node = CreateGraphNodeInstance(nodeType, data);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[SceneSerializer] Failed to construct '{data.Type}' ({ex.Message}) — falling back to GraphNode.");
+                node = new GraphNode();
+            }
+
+            node.Name = data.Name;
+            if (!string.IsNullOrWhiteSpace(data.StableId))
+                node.StableId = data.StableId;
+            else
+                node.EnsureStableId();
+            node.IsActive = data.IsActive;
+            node.LocalPosition = data.LocalPosition.ToVector3();
+            if (data.RotationQuat != null)
+            {
+                var q = new Quaternion(data.RotationQuat.X, data.RotationQuat.Y, data.RotationQuat.Z, data.RotationQuat.W);
+                if (q.LengthSquared > 0.000001f)
+                    node.LocalRotation = Matrix4.CreateFromQuaternion(Quaternion.Normalize(q));
+                else
+                    node.EulerRotation = data.EulerRotation.ToVector3();
+            }
+            else
+            {
+                node.EulerRotation = data.EulerRotation.ToVector3();
+            }
+            node.LocalScale = data.LocalScale.ToVector3();
+
+            if (Enum.TryParse<RenderKind>(data.RenderKind, out var rKind)) node.RenderKind = rKind;
+            if (Enum.TryParse<PhysicsType>(data.PhysicsType, out var pType)) node.PhysicsType = pType;
+            
+            node.IsStatic = data.IsStatic;
+            node.Friction = data.Friction;
+            node.Restitution = data.Restitution;
+            node.UseODO = data.UseODO;
+            // Environment mapping on by default (Sketchfab-style). Migrate legacy scenes that saved false.
+            node.EnvironmentMapping = true;
+            node.CastShadows = data.CastShadows;
+            node.Interaction = data.Interaction;
+            node.InteractionRange = data.InteractionRange > 0f ? data.InteractionRange : 3.0f;
+            if (Enum.TryParse<InteractionCollisionType>(data.InteractionCollision, out var ixCol))
+                node.InteractionCollision = ixCol;
+            else
+                node.InteractionCollision = InteractionCollisionType.Tris;
+            node.CollisionLayer = (ushort)data.CollisionLayer;
+
+            // Deserialize custom properties for custom GraphNode subclasses
+            var customNodeType = node.GetType();
+            if (customNodeType != typeof(GraphNode) && customNodeType != typeof(GameNode))
+            {
+                var props = customNodeType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                foreach (var prop in props)
+                {
+                    if (!prop.CanWrite) continue;
+                    if (prop.DeclaringType == typeof(GraphNode) || prop.DeclaringType == typeof(GameObject)) continue;
+                    
+                    if (data.Properties.TryGetValue(prop.Name, out var val) && val != null)
+                    {
+                        try
+                        {
+                            object? convertedVal = null;
+                            if (prop.PropertyType == typeof(Vector2))
+                            {
+                                var v2Data = JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
+                                if (v2Data != null) convertedVal = v2Data.ToVector2();
+                            }
+                            else if (prop.PropertyType == typeof(Vector3))
+                            {
+                                var v3Data = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
+                                if (v3Data != null) convertedVal = v3Data.ToVector3();
+                            }
+                            else if (prop.PropertyType == typeof(Vector4))
+                            {
+                                var v4Data = JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
+                                if (v4Data != null) convertedVal = v4Data.ToVector4();
+                            }
+                            else
+                            {
+                                if (val is JsonElement je)
+                                {
+                                    if (je.ValueKind == JsonValueKind.String)
+                                    {
+                                        string strVal = je.GetString() ?? "";
+                                        if (TryReadReferencePath(strVal, out string refPath, out bool isComp, out bool isIx, out bool byId))
+                                        {
+                                            _deferredReferences.Add(new DeferredReference
+                                            {
+                                                TargetObject = node,
+                                                Property = prop,
+                                                Path = refPath,
+                                                IsByStableId = byId,
+                                                IsComponent = isComp,
+                                                IsInteraction = isIx
+                                            });
+                                            continue;
+                                        }
+                                    }
+
+                                    if (prop.PropertyType == typeof(string)) convertedVal = je.GetString();
+                                    else if (prop.PropertyType == typeof(bool)) convertedVal = je.GetBoolean();
+                                    else if (prop.PropertyType == typeof(int)) convertedVal = je.GetInt32();
+                                    else if (prop.PropertyType == typeof(float)) convertedVal = (float)je.GetDouble();
+                                    else if (prop.PropertyType == typeof(double)) convertedVal = je.GetDouble();
+                                    else convertedVal = JsonSerializer.Deserialize(je.GetRawText(), prop.PropertyType);
+                                }
+                                else
+                                {
+                                    convertedVal = Convert.ChangeType(val.ToString(), prop.PropertyType);
+                                }
+                            }
+
+                            if (convertedVal != null)
+                            {
+                                prop.SetValue(node, convertedVal);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[SceneSerializer] Warning: Failed to set property {prop.Name} on custom Node {data.Type}: {ex.Message}");
+                        }
+                    }
+                }
+            }
+
+            if (node is TerrainData loadedTerrain)
+                ApplyTerrainSceneProperties(loadedTerrain, data.Properties);
+
+            foreach (var compData in data.Components)
+            {
+                // TerrainData already created its mesh + MaterialTerrain in the constructor.
+                if (node is TerrainData &&
+                    string.Equals(compData.Type, nameof(StaticMeshComponent), StringComparison.Ordinal))
+                    continue;
+
+                var comp = DeserializeComponent(compData);
+                if (comp != null)
+                {
+                    node.AddComponent(comp);
+                }
+            }
+
+            if (data.Interactions != null && data.Interactions.Count > 0)
+            {
+                foreach (var ixData in data.Interactions)
+                {
+                    var interaction = DeserializeInteraction(ixData);
+                    if (interaction != null)
+                        node.AddInteraction(interaction);
+                }
+            }
+
+            foreach (var childData in data.Children)
+            {
+                var child = DeserializeNode(childData);
+                node.AddChild(child);
+            }
+
+            if (node is GameNode gameNode)
+            {
+                data.Properties.TryGetValue("SkeletalMeshPath", out var skelPathObj);
+                data.Properties.TryGetValue("StaticMeshPath", out var staticPathObj);
+                data.Properties.TryGetValue("BlendSpacePath", out var blendPathObj);
+                gameNode.ApplyScenePaths(
+                    skelPathObj?.ToString(),
+                    staticPathObj?.ToString(),
+                    blendPathObj?.ToString());
+                gameNode.RestoreAfterSceneLoad();
+
+                if (data.MeshAttachments != null && data.MeshAttachments.Count > 0)
+                {
+                    foreach (var att in data.MeshAttachments)
+                    {
+                        if (att?.Node == null)
+                            continue;
+                        var attached = DeserializeNode(att.Node);
+                        gameNode.AttachUnderMeshRoot(att.ParentPath ?? "", attached);
+                    }
+                }
+            }
+
+            return node;
+        }
+
+        private static NodeComponent? DeserializeComponent(ComponentData data)
+        {
+            try
+            {
+                switch (data.Type)
+                {
+                    case "StaticMeshComponent":
+                        {
+                            var comp = new StaticMeshComponent();
+                            comp.IsEnabled = data.IsEnabled;
+
+                            string modelPath = GetPropString(data.Properties, "ModelPath");
+                            int meshIdx = GetPropInt(data.Properties, "MeshIndex");
+                            bool hasCustomMaterial = GetPropBool(data.Properties, "HasCustomMaterial");
+                            if (!data.Properties.ContainsKey("HasCustomMaterial") && data.Properties.ContainsKey("Material"))
+                                hasCustomMaterial = true;
+
+                            MaterialData? customMaterial = null;
+                            if (data.Properties.TryGetValue("Material", out var matObj))
+                            {
+                                customMaterial = JsonSerializer.Deserialize<MaterialData>(JsonSerializer.Serialize(matObj));
+                            }
+
+                            ApplyMeshReference(comp, modelPath, meshIdx, hasCustomMaterial, customMaterial);
+                            return comp;
+                        }
+
+                    case "SkeletalMeshComponent":
+                        {
+                            var comp = new SkeletalMeshComponent();
+                            comp.IsEnabled = data.IsEnabled;
+
+                            string modelPath = GetPropString(data.Properties, "ModelPath");
+                            int meshIdx = GetPropInt(data.Properties, "MeshIndex");
+                            bool hasCustomMaterial = GetPropBool(data.Properties, "HasCustomMaterial");
+                            if (!data.Properties.ContainsKey("HasCustomMaterial") && data.Properties.ContainsKey("Material"))
+                                hasCustomMaterial = true;
+
+                            MaterialData? customMaterial = null;
+                            if (data.Properties.TryGetValue("Material", out var matObj))
+                            {
+                                customMaterial = JsonSerializer.Deserialize<MaterialData>(JsonSerializer.Serialize(matObj));
+                            }
+
+                            ApplySkeletalMeshReference(comp, modelPath, meshIdx, hasCustomMaterial, customMaterial);
+                            return comp;
+                        }
+
+                    case "CameraComponent":
+                        {
+                            var comp = new CameraComponent();
+                            comp.IsEnabled = data.IsEnabled;
+                            if (data.CameraSettings != null)
+                                ApplyCameraSettings(comp, data.CameraSettings);
+                            else
+                                ApplyCameraSettingsFromProperties(comp, data.Properties);
+                            return comp;
+                        }
+
+                    case "GameLight3D":
+                        {
+                            var comp = new GameLight3D();
+                            comp.IsEnabled = data.IsEnabled;
+                            if (data.Properties.TryGetValue("Type", out var typeVal) && Enum.TryParse<Light3DType>(typeVal.ToString(), out var lType))
+                            {
+                                comp.Type = lType;
+                            }
+                            
+                            if (data.Properties.TryGetValue("Color", out var colorObj))
+                            {
+                                var colorData = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(colorObj));
+                                if (colorData != null) comp.Color = colorData.ToVector3();
+                            }
+
+                            comp.Intensity = GetPropFloat(data.Properties, "Intensity", 1.0f);
+                            comp.Range = GetPropFloat(data.Properties, "Range", 10.0f);
+                            // Load InnerAngle/OuterAngle; fall back to legacy SpotAngle if present
+                            float legacySpotAngle = GetPropFloat(data.Properties, "SpotAngle", -1.0f);
+                            comp.InnerAngle = GetPropFloat(data.Properties, "InnerAngle", legacySpotAngle > 0 ? legacySpotAngle * 0.6f : 25.0f);
+                            comp.OuterAngle = GetPropFloat(data.Properties, "OuterAngle", legacySpotAngle > 0 ? legacySpotAngle : 35.0f);
+                            comp.CastShadows = GetPropBool(data.Properties, "CastShadows", true);
+                            comp.HasSpecular = GetPropBool(data.Properties, "HasSpecular", true);
+                            comp.ShadowResolution = GetPropInt(data.Properties, "ShadowResolution", 4096);
+                            comp.ShadowBias = GetPropFloat(data.Properties, "ShadowBias", 0.005f);
+                            comp.SourceRadius = GetPropFloat(data.Properties, "SourceRadius", 0.0f);
+                            comp.EnableVolumetric = GetPropBool(data.Properties, "EnableVolumetric", true);
+                            return comp;
+                        }
+
+                    case "WaterComponent":
+                        {
+                            var comp = new WaterComponent();
+                            comp.IsEnabled = data.IsEnabled;
+                            comp.Width = GetPropFloat(data.Properties, "Width", 100.0f);
+                            comp.Depth = GetPropFloat(data.Properties, "Depth", 100.0f);
+                            comp.Subdivisions = GetPropInt(data.Properties, "Subdivisions", 150);
+                            return comp;
+                        }
+
+                    case "AnimatorComponent":
+                        {
+                            var comp = new AnimatorComponent();
+                            comp.IsEnabled = data.IsEnabled;
+                            comp.CurrentAnimation = GetPropString(data.Properties, "CurrentAnimation");
+                            return comp;
+                        }
+
+                    default:
+                        {
+                            // Try to resolve the type dynamically via ScriptManager or reflection
+                             Type? compType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
+                             if (compType == null)
+                             {
+                                 // Try fallback assembly type lookup
+                                 compType = Type.GetType(data.Type) ?? 
+                                            AppDomain.CurrentDomain.GetAssemblies()
+                                            .Select(a => a.GetType(data.Type))
+                                            .FirstOrDefault(t => t != null);
+                             }
+                             if (compType == null)
+                             {
+                                 string? source = ResourceManager.LoadVFileText(data.Type + ".cs");
+                                 if (!string.IsNullOrEmpty(source))
+                                 {
+                                     Console.WriteLine($"[SceneSerializer] Component type '{data.Type}' not found in active assembly. Attempting on-the-fly compilation...");
+                                     compType = Virtual3D.Scripting.ScriptManager.Instance.AddAndCompileSource(source, data.Type);
+                                 }
+                             }
+
+                            if (compType != null && typeof(NodeComponent).IsAssignableFrom(compType))
+                            {
+                                var comp = (NodeComponent)Activator.CreateInstance(compType)!;
+                                comp.IsEnabled = data.IsEnabled;
+
+                                // Restore properties
+                                var props = compType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                                foreach (var prop in props)
+                                {
+                                    if (!prop.CanWrite) continue;
+                                    if (data.Properties.TryGetValue(prop.Name, out var val) && val != null)
+                                    {
+                                        try
+                                        {
+                                            object? convertedVal = null;
+                                            if (prop.PropertyType == typeof(Vector2))
+                                            {
+                                                var v2Data = JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
+                                                if (v2Data != null) convertedVal = v2Data.ToVector2();
+                                            }
+                                            else if (prop.PropertyType == typeof(Vector3))
+                                            {
+                                                var v3Data = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
+                                                if (v3Data != null) convertedVal = v3Data.ToVector3();
+                                            }
+                                            else if (prop.PropertyType == typeof(Vector4))
+                                            {
+                                                var v4Data = JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
+                                                if (v4Data != null) convertedVal = v4Data.ToVector4();
+                                            }
+                                            else
+                                            {
+                                                // Convert json elements or primitives
+                                                if (val is JsonElement je)
+                                                {
+                                                    if (je.ValueKind == JsonValueKind.String)
+                                                    {
+                                                        string strVal = je.GetString() ?? "";
+                                                        if (TryReadReferencePath(strVal, out string refPath, out bool isComp, out bool isIx, out bool byId))
+                                                        {
+                                                            _deferredReferences.Add(new DeferredReference
+                                                            {
+                                                                TargetObject = comp,
+                                                                Property = prop,
+                                                                Path = refPath,
+                                                                IsByStableId = byId,
+                                                                IsComponent = isComp,
+                                                                IsInteraction = isIx
+                                                            });
+                                                            continue; // Skip setting immediately
+                                                        }
+                                                    }
+
+                                                    if (prop.PropertyType == typeof(string)) convertedVal = je.GetString();
+                                                    else if (prop.PropertyType == typeof(bool)) convertedVal = je.GetBoolean();
+                                                    else if (prop.PropertyType == typeof(int)) convertedVal = je.GetInt32();
+                                                    else if (prop.PropertyType == typeof(float)) convertedVal = (float)je.GetDouble();
+                                                    else if (prop.PropertyType == typeof(double)) convertedVal = je.GetDouble();
+                                                    else convertedVal = JsonSerializer.Deserialize(je.GetRawText(), prop.PropertyType);
+                                                }
+                                                else
+                                                {
+                                                    convertedVal = Convert.ChangeType(val.ToString(), prop.PropertyType);
+                                                }
+                                            }
+
+                                            if (convertedVal != null)
+                                            {
+                                                prop.SetValue(comp, convertedVal);
+                                            }
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Console.WriteLine($"[SceneSerializer] Warning: Failed to set property {prop.Name} on {data.Type}: {ex.Message}");
+                                        }
+                                    }
+                                }
+                                return comp;
+                            }
+                            break;
+                        }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error deserializing component {data.Type}: {ex.Message}");
+            }
+            return null;
+        }
+
+        private static NodeInteraction? DeserializeInteraction(ComponentData data)
+        {
+            try
+            {
+                Type? ixType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
+                if (ixType == null)
+                {
+                    ixType = Type.GetType(data.Type) ??
+                             AppDomain.CurrentDomain.GetAssemblies()
+                             .Select(a => a.GetType(data.Type) ?? a.GetType("Virtual3D.World." + data.Type))
+                             .FirstOrDefault(t => t != null);
+                }
+                if (ixType == null)
+                {
+                    string? source = ResourceManager.LoadVFileText(data.Type + ".cs");
+                    if (!string.IsNullOrEmpty(source))
+                    {
+                        Console.WriteLine($"[SceneSerializer] Interaction type '{data.Type}' not found in active assembly. Attempting on-the-fly compilation...");
+                        ixType = Virtual3D.Scripting.ScriptManager.Instance.AddAndCompileSource(source, data.Type);
+                    }
+                }
+
+                if (ixType == null || !typeof(NodeInteraction).IsAssignableFrom(ixType))
+                {
+                    Console.WriteLine($"[SceneSerializer] Warning: Could not resolve NodeInteraction type '{data.Type}'.");
+                    return null;
+                }
+
+                var interaction = (NodeInteraction)Activator.CreateInstance(ixType)!;
+                interaction.IsActive = data.IsEnabled;
+
+                if (data.Properties.TryGetValue("Name", out var nameVal) && nameVal != null)
+                {
+                    string? nameStr = nameVal is JsonElement nameJe ? nameJe.GetString() : nameVal.ToString();
+                    if (!string.IsNullOrEmpty(nameStr))
+                        interaction.Name = nameStr;
+                }
+                else
+                {
+                    interaction.Name = data.Type;
+                }
+
+                if (data.Properties.TryGetValue("IsActive", out var activeVal) && activeVal != null)
+                {
+                    if (activeVal is JsonElement activeJe
+                        && (activeJe.ValueKind == JsonValueKind.True || activeJe.ValueKind == JsonValueKind.False))
+                        interaction.IsActive = activeJe.GetBoolean();
+                    else if (activeVal is bool b)
+                        interaction.IsActive = b;
+                    else if (bool.TryParse(activeVal.ToString(), out var parsedActive))
+                        interaction.IsActive = parsedActive;
+                }
+
+                var props = ixType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                    .GroupBy(p => p.Name)
+                    .Select(g => g.First());
+
+                foreach (var prop in props)
+                {
+                    if (!prop.CanWrite) continue;
+                    if (prop.Name == "Name" || prop.Name == "IsActive") continue;
+                    if (prop.DeclaringType == typeof(GameObject) || prop.DeclaringType == typeof(NodeInteraction)) continue;
+                    if (!data.Properties.TryGetValue(prop.Name, out var val) || val == null) continue;
+
+                    try
+                    {
+                        if (TryReadReferencePath(val, out string refPath, out bool isComponent, out bool isInteraction, out bool byId))
+                        {
+                            _deferredReferences.Add(new DeferredReference
+                            {
+                                TargetObject = interaction,
+                                Property = prop,
+                                Path = refPath,
+                                IsByStableId = byId,
+                                IsComponent = isComponent,
+                                IsInteraction = isInteraction
+                            });
+                            continue;
+                        }
+
+                        object? convertedVal = null;
+                        if (prop.PropertyType == typeof(Vector2))
+                        {
+                            var v2Data = JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
+                            if (v2Data != null) convertedVal = v2Data.ToVector2();
+                        }
+                        else if (prop.PropertyType == typeof(Vector3))
+                        {
+                            var v3Data = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
+                            if (v3Data != null) convertedVal = v3Data.ToVector3();
+                        }
+                        else if (prop.PropertyType == typeof(Vector4))
+                        {
+                            var v4Data = JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
+                            if (v4Data != null) convertedVal = v4Data.ToVector4();
+                        }
+                        else if (prop.PropertyType.IsEnum)
+                        {
+                            string? enumStr = val is JsonElement eje
+                                ? (eje.ValueKind == JsonValueKind.String ? eje.GetString() : eje.ToString())
+                                : val.ToString();
+                            if (!string.IsNullOrEmpty(enumStr))
+                                convertedVal = Enum.Parse(prop.PropertyType, enumStr, true);
+                        }
+                        else if (val is JsonElement je)
+                        {
+                            if (prop.PropertyType == typeof(string)) convertedVal = je.GetString();
+                            else if (prop.PropertyType == typeof(bool)) convertedVal = je.GetBoolean();
+                            else if (prop.PropertyType == typeof(int)) convertedVal = je.GetInt32();
+                            else if (prop.PropertyType == typeof(float)) convertedVal = (float)je.GetDouble();
+                            else if (prop.PropertyType == typeof(double)) convertedVal = je.GetDouble();
+                            else convertedVal = JsonSerializer.Deserialize(je.GetRawText(), prop.PropertyType);
+                        }
+                        else
+                        {
+                            convertedVal = Convert.ChangeType(val.ToString(), prop.PropertyType);
+                        }
+
+                        if (convertedVal != null)
+                            prop.SetValue(interaction, convertedVal);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] Warning: Failed to set property {prop.Name} on interaction {data.Type}: {ex.Message}");
+                    }
+                }
+
+                return interaction;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error deserializing interaction {data.Type}: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static void ApplyMeshReference(
+            StaticMeshComponent comp,
+            string modelPath,
+            int meshIdx,
+            bool hasCustomMaterial,
+            MaterialData? customMaterial)
+        {
+            comp.HasCustomMaterial = hasCustomMaterial;
+
+            if (string.IsNullOrEmpty(modelPath))
+                return;
+
+            comp.ModelPath = modelPath;
+            comp.MeshIndex = meshIdx;
+
+            if (IsV3dPath(modelPath))
+            {
+                if (V3dSceneLoader.TryGetMeshAssets(modelPath, meshIdx, out var mesh, out var defaultMaterial))
+                {
+                    comp.Mesh = mesh;
+                    comp.Material = hasCustomMaterial && customMaterial != null
+                        ? DeserializeMaterial(customMaterial)
+                        : defaultMaterial ?? new MaterialPBR();
+                }
+                return;
+            }
+
+            var model = TryLoadModelForScene(modelPath);
+            if (model == null || model.Meshes.Count == 0)
+            {
+                Console.WriteLine($"[SceneSerializer] Failed to resolve mesh '{modelPath}' for StaticMeshComponent.");
+                return;
+            }
+
+            int validIdx = (meshIdx >= 0 && meshIdx < model.Meshes.Count) ? meshIdx : 0;
+            comp.Mesh = model.Meshes[validIdx];
+            comp.Material = hasCustomMaterial && customMaterial != null
+                ? DeserializeMaterial(customMaterial)
+                : ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
+        }
+
+        private static ImportedModel? TryLoadModelForScene(string modelPath)
+        {
+            var model = ResourceManager.LoadModel(modelPath);
+            if (model != null) return model;
+
+            if (string.IsNullOrEmpty(_currentSceneDirectory))
+                return null;
+
+            string sceneRelative = Path.Combine(_currentSceneDirectory, modelPath).Replace('\\', '/');
+            model = ResourceManager.LoadModel(sceneRelative);
+            if (model != null)
+                return model;
+
+            if (!string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                string projectRelative = Path.Combine(ProjectInfo.CurrentProjectPath, modelPath).Replace('\\', '/');
+                return ResourceManager.LoadModel(projectRelative);
+            }
+
+            return null;
+        }
+
+        private static void ApplySkeletalMeshReference(
+            SkeletalMeshComponent comp,
+            string modelPath,
+            int meshIdx,
+            bool hasCustomMaterial,
+            MaterialData? customMaterial)
+        {
+            comp.HasCustomMaterial = hasCustomMaterial;
+
+            if (string.IsNullOrEmpty(modelPath))
+                return;
+
+            comp.ModelPath = modelPath;
+            comp.MeshIndex = meshIdx;
+
+            if (IsV3dPath(modelPath))
+            {
+                Console.WriteLine($"[SceneSerializer] Warning: V3D skeletal mesh not supported for {modelPath}");
+                return;
+            }
+
+            var model = TryLoadModelForScene(modelPath);
+            if (model == null || model.Meshes.Count == 0)
+            {
+                Console.WriteLine($"[SceneSerializer] Failed to resolve skeletal mesh '{modelPath}'.");
+                return;
+            }
+
+            int validIdx = (meshIdx >= 0 && meshIdx < model.Meshes.Count) ? meshIdx : 0;
+            comp.Mesh = model.Meshes[validIdx];
+            comp.Skeleton = model.Skeleton;
+            comp.Material = hasCustomMaterial && customMaterial != null
+                ? DeserializeMaterial(customMaterial)
+                : ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
+            // ModelRoot / bone links are resolved from the placed scene hierarchy (see GameNode.RestoreAfterSceneLoad).
+        }
+
+        private static bool IsV3dPath(string modelPath) =>
+            modelPath.EndsWith(".v3d", StringComparison.OrdinalIgnoreCase);
+
+        private static Material? ResolveDefaultMaterialFromModel(ImportedModel model, int meshIndex)
+        {
+            if (meshIndex < 0 || meshIndex >= model.Meshes.Count)
+                return null;
+
+            var targetMesh = model.Meshes[meshIndex];
+            return FindMaterialForMesh(model.RootNode, targetMesh);
+        }
+
+        private static Material? FindMaterialForMesh(GraphNode node, Mesh targetMesh)
+        {
+            foreach (var component in node.Components)
+            {
+                if (component is StaticMeshComponent sm && sm.Mesh == targetMesh)
+                    return sm.Material;
+                if (component is SkeletalMeshComponent sk && sk.Mesh == targetMesh)
+                    return sk.Material;
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+            {
+                var material = FindMaterialForMesh(child, targetMesh);
+                if (material != null)
+                    return material;
+            }
+
+            return null;
+        }
+
+        private static Material? DeserializeMaterial(MaterialData data)
+        {
+            if (data == null) return null;
+
+            if (!string.IsNullOrEmpty(data.FilePath))
+            {
+                return ResourceManager.LoadMaterial(data.FilePath);
+            }
+
+            if (data.Type == "PBR")
+            {
+                var mat = new MaterialPBR();
+                mat.Name = data.Name ?? "MaterialPBR";
+                if (data.AlbedoColor != null) mat.AlbedoColor = data.AlbedoColor.ToVector4();
+                mat.Metallic = data.Metallic;
+                mat.Roughness = data.Roughness;
+                mat.AO = data.AO;
+                if (data.EmissiveColor != null) mat.EmissiveColor = data.EmissiveColor.ToVector3();
+
+                if (!string.IsNullOrEmpty(data.AlbedoMap)) mat.AlbedoMap = ResourceManager.LoadMaterialTexture(data.AlbedoMap);
+                if (!string.IsNullOrEmpty(data.NormalMap)) mat.NormalMap = ResourceManager.LoadMaterialTexture(data.NormalMap);
+                if (!string.IsNullOrEmpty(data.MetallicMap)) mat.MetallicMap = ResourceManager.LoadMaterialTexture(data.MetallicMap);
+                if (!string.IsNullOrEmpty(data.RoughnessMap)) mat.RoughnessMap = ResourceManager.LoadMaterialTexture(data.RoughnessMap);
+                if (!string.IsNullOrEmpty(data.AOMap)) mat.AOMap = ResourceManager.LoadMaterialTexture(data.AOMap);
+                if (!string.IsNullOrEmpty(data.EmissiveMap)) mat.EmissiveMap = ResourceManager.LoadMaterialTexture(data.EmissiveMap);
+                if (!string.IsNullOrEmpty(data.HeightMap)) mat.HeightMap = ResourceManager.LoadMaterialTexture(data.HeightMap);
+
+                return MaterialRegistry.GetOrRegister(mat);
+            }
+            else if (data.Type == "Simple")
+            {
+                var mat = new MaterialSimple();
+                mat.Name = data.Name ?? "MaterialSimple";
+                if (data.AlbedoColor != null) mat.Color = data.AlbedoColor.ToVector4();
+                if (!string.IsNullOrEmpty(data.AlbedoMap)) mat.DiffuseTexture = ResourceManager.LoadMaterialTexture(data.AlbedoMap);
+                if (!string.IsNullOrEmpty(data.NormalMap)) mat.NormalMap = ResourceManager.LoadMaterialTexture(data.NormalMap);
+
+                return mat;
+            }
+            else if (data.Type == "Water")
+            {
+                var mat = new MaterialWater();
+                mat.Name = data.Name ?? "MaterialWater";
+                if (data.AlbedoColor != null) mat.AlbedoColor = data.AlbedoColor.ToVector4();
+                mat.Metallic = data.Metallic;
+                mat.Roughness = data.Roughness;
+                if (!string.IsNullOrEmpty(data.NormalMap)) mat.NormalMap = ResourceManager.LoadMaterialTexture(data.NormalMap);
+
+                return mat;
+            }
+
+            return null;
+        }
+
+        private static string GetPropString(Dictionary<string, object> props, string name)
+        {
+            if (props.TryGetValue(name, out var val) && val != null) return val.ToString() ?? "";
+            return "";
+        }
+
+        private static int GetPropInt(Dictionary<string, object> props, string name, int def = 0)
+        {
+            if (props.TryGetValue(name, out var val) && val != null)
+            {
+                if (val is JsonElement je && je.ValueKind == JsonValueKind.Number) return je.GetInt32();
+                if (int.TryParse(val.ToString(), out var res)) return res;
+            }
+            return def;
+        }
+
+        private static float GetPropFloat(Dictionary<string, object> props, string name, float def = 0.0f)
+        {
+            if (props.TryGetValue(name, out var val) && val != null)
+            {
+                if (val is JsonElement je && je.ValueKind == JsonValueKind.Number) return (float)je.GetDouble();
+                if (float.TryParse(val.ToString(), out var res)) return res;
+            }
+            return def;
+        }
+
+        private static bool GetPropBool(Dictionary<string, object> props, string name, bool def = false)
+        {
+            if (props.TryGetValue(name, out var val) && val != null)
+            {
+                if (val is JsonElement je)
+                {
+                    if (je.ValueKind == JsonValueKind.True || je.ValueKind == JsonValueKind.False)
+                        return je.GetBoolean();
+                    if (je.ValueKind == JsonValueKind.Number && je.TryGetInt32(out int num))
+                        return num != 0;
+                    if (je.ValueKind == JsonValueKind.String && bool.TryParse(je.GetString(), out bool strBool))
+                        return strBool;
+                }
+                if (val is bool b) return b;
+                if (bool.TryParse(val.ToString(), out var res)) return res;
+            }
+            return def;
+        }
+
+        private static Vector4Data SerializeRotationQuat(Matrix4 rotation)
+        {
+            Quaternion q = rotation.ExtractRotation();
+            return new Vector4Data(new Vector4(q.X, q.Y, q.Z, q.W));
+        }
+
+        private static CameraComponentData SerializeCameraSettings(CameraComponent cam)
+        {
+            return new CameraComponentData
+            {
+                FieldOfView = cam.FieldOfView,
+                NearPlane = cam.NearPlane,
+                FarPlane = cam.FarPlane,
+                AspectRatio = cam.AspectRatio,
+                EnableDepthOfField = cam.EnableDepthOfField,
+                FocusDistance = cam.FocusDistance,
+                FocusRange = cam.FocusRange,
+                MaxBlurSize = cam.MaxBlurSize,
+                DoFIntensity = cam.DoFIntensity,
+                DoFSampleCount = cam.DoFSampleCount
+            };
+        }
+
+        private static void ApplyCameraSettings(CameraComponent cam, CameraComponentData data)
+        {
+            cam.FieldOfView = data.FieldOfView;
+            cam.NearPlane = data.NearPlane;
+            cam.FarPlane = data.FarPlane;
+            cam.AspectRatio = data.AspectRatio;
+            cam.EnableDepthOfField = data.EnableDepthOfField;
+            cam.FocusDistance = data.FocusDistance;
+            cam.FocusRange = data.FocusRange;
+            cam.MaxBlurSize = data.MaxBlurSize;
+            cam.DoFIntensity = data.DoFIntensity;
+            cam.DoFSampleCount = data.DoFSampleCount;
+        }
+
+        private static void ApplyCameraSettingsFromProperties(CameraComponent cam, Dictionary<string, object> props)
+        {
+            cam.FieldOfView = GetPropFloat(props, "FieldOfView", 60.0f);
+            cam.NearPlane = GetPropFloat(props, "NearPlane", 0.1f);
+            cam.FarPlane = GetPropFloat(props, "FarPlane", 1000.0f);
+            cam.AspectRatio = GetPropFloat(props, "AspectRatio", 1.77f);
+            cam.EnableDepthOfField = GetPropBool(props, "EnableDepthOfField", false);
+            cam.FocusDistance = GetPropFloat(props, "FocusDistance", 5.0f);
+            cam.FocusRange = GetPropFloat(props, "FocusRange", 2.5f);
+            cam.MaxBlurSize = GetPropFloat(props, "MaxBlurSize", 12.0f);
+            cam.DoFIntensity = GetPropFloat(props, "DoFIntensity", 1.0f);
+            cam.DoFSampleCount = GetPropInt(props, "DoFSampleCount", 32);
+        }
+    }
+}

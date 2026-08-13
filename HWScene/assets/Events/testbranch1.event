@@ -1,0 +1,142 @@
+{
+  "EventID": "new_event",
+  "Description": "",
+  "Actions": [
+    {
+      "Name": "BranchIf",
+      "Type": 17,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": null,
+      "Volume": 0.5,
+      "CinematicPath": null,
+      "VariableName": "FanOn",
+      "VariableValue": null,
+      "BranchLabel": "PlaySound",
+      "BranchCondition": 2,
+      "InvertCondition": false,
+      "ScriptName": null,
+      "ScriptParams": null,
+      "CustomEventClass": null,
+      "CustomProperties": null,
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    },
+    {
+      "Name": "EndEvent",
+      "Type": 20,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": null,
+      "Volume": 0.5,
+      "CinematicPath": null,
+      "VariableName": null,
+      "VariableValue": null,
+      "BranchLabel": null,
+      "BranchCondition": 2,
+      "InvertCondition": false,
+      "ScriptName": null,
+      "ScriptParams": null,
+      "CustomEventClass": null,
+      "CustomProperties": null,
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    },
+    {
+      "Name": "BranchLabel",
+      "Type": 18,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": null,
+      "Volume": 0.5,
+      "CinematicPath": null,
+      "VariableName": null,
+      "VariableValue": null,
+      "BranchLabel": "PlaySound",
+      "BranchCondition": 2,
+      "InvertCondition": false,
+      "ScriptName": null,
+      "ScriptParams": null,
+      "CustomEventClass": null,
+      "CustomProperties": null,
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    },
+    {
+      "Name": "PlayMusic",
+      "Type": 0,
+      "Enabled": true,
+      "ObjectPath": null,
+      "EventPath": null,
+      "ConversationPath": null,
+      "Duration": 0,
+      "Value": null,
+      "MusicPath": "assets/Voices/1_Narrate/1_TheySayTheWorld.mp3",
+      "Volume": 0.8181818,
+      "CinematicPath": null,
+      "VariableName": null,
+      "VariableValue": null,
+      "BranchLabel": null,
+      "BranchCondition": 2,
+      "InvertCondition": false,
+      "ScriptName": null,
+      "ScriptParams": null,
+      "CustomEventClass": null,
+      "CustomProperties": null,
+      "DoNotWait": false,
+      "Position": [
+        0,
+        0
+      ],
+      "Color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "Children": []
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Platforms>AnyCPU;x64</Platforms>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Virtual3DInstaller</AssemblyName>
+    <RootNamespace>AppInstaller</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <!-- Single-file, self-contained production publish profile -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Load native libs from the bundle in-memory when possible (faster than extracting to %TEMP%). -->
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VirtualEngine\VirtualEngine.csproj" />
+  </ItemGroup>
+
+  <!--
+    Drop prebuilt engine VFS here before publishing:
+      AppInstaller/data/engine.content
+      AppInstaller/data/engine.index
+    These are embedded into the single-file EXE at build time (no loose data/ folder required at runtime).
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="data\engine.index">
+      <LogicalName>AppInstaller.engine.index</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="data\engine.content">
+      <LogicalName>AppInstaller.engine.content</LogicalName>
+    </EmbeddedResource>
+
+    <!--
+      Install payload is NOT embedded in the managed assembly (that made startup scan/load ~1.8 GB).
+      Release publish appends payload\Virtual3DAppInstaller.zip to the end of the EXE instead.
+      Dev builds copy the loose zip beside the output exe.
+    -->
+    <Content Include="payload\Virtual3DAppInstaller.zip" Condition="Exists('payload\Virtual3DAppInstaller.zip')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>payload\Virtual3DAppInstaller.zip</Link>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
+  </ItemGroup>
+
+  <!-- UI font embedded directly in the installer assembly (guaranteed present in single-file publish). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\Assets\game\UI\menufont.ttf">
+      <LogicalName>AppInstaller.menufont.ttf</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!--
+    Branding images embedded in the single-file EXE. Place the PNGs in AppInstaller\assets\ :
+      splash.png    - startup splash screen
+      Wizard1.png   - tall banner image (Welcome / Finish pages)
+      wizard2.png   - small logo (interior page banners)
+    Each include is optional so the build works whether or not the files are present.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="assets\splash.png" Condition="Exists('assets\splash.png')">
+      <LogicalName>AppInstaller.splash.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\Wizard1.png" Condition="Exists('assets\Wizard1.png')">
+      <LogicalName>AppInstaller.wizard1.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\wizard2.png" Condition="Exists('assets\wizard2.png')">
+      <LogicalName>AppInstaller.wizard2.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="assets\v3dicon.png" Condition="Exists('assets\v3dicon.png')">
+      <LogicalName>AppInstaller.v3dicon.png</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <Target Name="ValidateInstallerEngineContent" BeforeTargets="Build">
+    <Error Condition="!Exists('data\engine.content') or !Exists('data\engine.index')"
+           Text="Missing prebuilt engine VFS. Place engine.content and engine.index in AppInstaller\data\ before building the installer." />
+  </Target>
+
+  <Target Name="AppendInstallPayload" AfterTargets="Publish"
+          Condition="'$(PublishSingleFile)' == 'true' and Exists('payload\Virtual3DAppInstaller.zip')">
+    <PropertyGroup>
+      <_PublishedInstallerExe>$(PublishDir)$(AssemblyName).exe</_PublishedInstallerExe>
+    </PropertyGroup>
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\append-install-payload.ps1&quot; -InstallerExe &quot;$(_PublishedInstallerExe)&quot; -PayloadZip &quot;$(MSBuildProjectDirectory)\payload\Virtual3DAppInstaller.zip&quot;" />
+  </Target>
+
+</Project>

@@ -1,0 +1,26 @@
+<Project>
+  <PropertyGroup>
+    <VirtualRustRoot Condition="'$(VirtualRustRoot)' == ''">$(MSBuildThisFileDirectory)..\rust\VirtualRust</VirtualRustRoot>
+    <VirtualRustDll Condition="'$(VirtualRustDll)' == ''">$(VirtualRustRoot)\target\release\VirtualRust.dll</VirtualRustDll>
+    <BuildVirtualRust Condition="'$(BuildVirtualRust)' == ''">true</BuildVirtualRust>
+  </PropertyGroup>
+
+  <Target Name="BuildVirtualRustNative" BeforeTargets="Build" Condition="'$(BuildVirtualRust)' == 'true'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(VirtualRustRoot)\build-release.ps1&quot;" />
+  </Target>
+
+  <ItemGroup Condition="Exists('$(VirtualRustDll)')">
+    <Content Include="$(VirtualRustDll)">
+      <Link>VirtualRust.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Target Name="CopyVirtualRustNative" AfterTargets="Build" Condition="Exists('$(VirtualRustDll)')">
+    <Copy SourceFiles="$(VirtualRustDll)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="false" />
+  </Target>
+
+  <Target Name="WarnMissingVirtualRustDll" AfterTargets="BuildVirtualRustNative" Condition="!Exists('$(VirtualRustDll)')">
+    <Warning Text="VirtualRust.dll not found at $(VirtualRustDll). Build it with: powershell -File rust/VirtualRust/build-release.ps1" />
+  </Target>
+</Project>

@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using OpenTK.Mathematics;
+using Silk.NET.Vulkan;
+using Virtual3D.ECS;
+using Virtual3D.Graphics.Vulkan;
+
+namespace Virtual3D.Draw
+{
+    public unsafe partial class VulkanRasterManager
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ForwardGpuData
+        {
+            public Matrix4 Model;
+            public Matrix4 View;
+            public Matrix4 Projection;
+            public Vector4 CameraNear;
+            public Vector4 FarTimeReceive;
+            public Vector4 Parameter0;
+            public Vector4 Parameter1;
+            public Vector4 Parameter2;
+            public Vector4 Parameter3;
+        }
+
+        private readonly record struct ForwardPipelineKey(
+            string ShaderStem,
+            ForwardDepthMode DepthMode,
+            ForwardBlendMode BlendMode,
+            bool DoubleSided);
+
+        private readonly Dictionary<ForwardPipelineKey, Virtual3D.Graphics.PipelineState> _forwardPipelines = new();
+        private readonly List<int> _forwardEntities = new(64);
+        private readonly List<ForwardGpuData> _forwardGpuData = new(64);
+        private DescriptorSetLayout _forwardDescriptorSetLayout;
+        private readonly DescriptorSet[] _forwardDescriptorSets = new DescriptorSet[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _forwardDataBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private bool _forwardResourcesInitialized;
+        private static readonly long ForwardStartTimestamp = Stopwatch.GetTimestamp();
+
+        private static bool IsForwardRenderable(in ERenderable renderable) =>
+            !renderable.IsSkeletal
+            && renderable.Mesh != null
+            && renderable.Material is MaterialForward;
+
+        private void GatherForwardEntities(
+            ECSRegistry registry,
+            IReadOnlyList<int>? visibleEntities)
+        {
+            _forwardEntities.Clear();
+            if (visibleEntities == null)
+                return;
+
+            for (int i = 0; i < visibleEntities.Count; i++)
+            {
+                int entity = visibleEntities[i];
+                if ((uint)entity >= (uint)registry.EntityCount
+                    || !registry.EntityActive[entity]
+                    || (registry.ComponentMask[entity] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                ref var renderable = ref registry.Renderables[entity];
+                if (IsRasterVisibleKind(renderable.RenderKind)
+                    && IsForwardRenderable(renderable))
+                    _forwardEntities.Add(entity);
+            }
+        }
+
+        private void EnsureForwardResources()
+        {
+            if (_forwardResourcesInitialized)
+                return;
+
+            var binding = new DescriptorSetLayoutBinding
+            {
+                Binding = 0,
+                DescriptorType = DescriptorType.StorageBuffer,
+                DescriptorCount = 1,
+                StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit
+            };
+            var layoutInfo = new DescriptorSetLayoutCreateInfo
+            {
+                SType = StructureType.DescriptorSetLayoutCreateInfo,
+                BindingCount = 1,
+                PBindings = &binding
+            };
+            if (_vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _forwardDescriptorSetLayout) != Result.Success)
+                throw new InvalidOperationException("Failed to create MaterialForward descriptor layout.");
+
+            var layouts = stackalloc DescriptorSetLayout[2]
+            {
+                _forwardDescriptorSetLayout,
+                _forwardDescriptorSetLayout
+            };
+            var allocInfo = new DescriptorSetAllocateInfo
+            {
+                SType = StructureType.DescriptorSetAllocateInfo,
+                DescriptorPool = _descriptorPool,
+                DescriptorSetCount = 2,
+                PSetLayouts = layouts
+            };
+            fixed (DescriptorSet* sets = _forwardDescriptorSets)
+            {
+                if (_vk.AllocateDescriptorSets(_device, &allocInfo, sets) != Result.Success)
+                    throw new InvalidOperationException("Failed to allocate MaterialForward descriptor sets.");
+            }
+
+            _forwardResourcesInitialized = true;
+        }
+
+        private Virtual3D.Graphics.PipelineState GetForwardPipeline(MaterialForward material)
+        {
+            var key = new ForwardPipelineKey(
+                material.ShaderStem,
+                material.DepthMode,
+                material.BlendMode,
+                material.DoubleSided);
+            if (_forwardPipelines.TryGetValue(key, out var cached))
+                return cached;
+
+            byte[] vertCode = VulkanShaderCompiler.LoadOrCompileProjectShader(material.ShaderStem + ".vert");
+            byte[] fragCode = VulkanShaderCompiler.LoadOrCompileProjectShader(material.ShaderStem + ".frag");
+            bool depthTest = material.DepthMode != ForwardDepthMode.Disabled;
+            bool depthWrite = material.DepthMode == ForwardDepthMode.TestAndWrite;
+            var blend = material.BlendMode switch
+            {
+                ForwardBlendMode.Alpha => Virtual3D.Graphics.BlendState.Alpha,
+                ForwardBlendMode.Additive => Virtual3D.Graphics.BlendState.Additive,
+                _ => Virtual3D.Graphics.BlendState.Opaque
+            };
+            var vertexLayout = new Virtual3D.Graphics.VertexLayout
+            {
+                Bindings =
+                [
+                    new Virtual3D.Graphics.VertexBindingDesc
+                    {
+                        Binding = 0,
+                        Stride = (uint)sizeof(RTVertex),
+                        PerInstance = false
+                    }
+                ],
+                Attributes =
+                [
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 0, Format = Virtual3D.Graphics.GPUFormat.R32G32B32Sfloat, Offset = 0 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 1, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 12 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 2, Format = Virtual3D.Graphics.GPUFormat.R32G32Sfloat, Offset = 16 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 3, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 24 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 4, Format = Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm, Offset = 28 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 5, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sint, Offset = 32 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 6, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sfloat, Offset = 48 }
+                ]
+            };
+
+            cached = CreateGraphicsPipeline(
+                vertCode,
+                fragCode,
+                [_forwardDescriptorSetLayout, _globalDescriptorSetLayout, _shadowDescriptorSetLayout],
+                1,
+                depthTest,
+                depthWrite,
+                [new Virtual3D.Graphics.PushConstantRangeDesc
+                {
+                    Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    Offset = 0,
+                    Size = sizeof(uint)
+                }],
+                writeAlpha: true,
+                additiveBlend: false,
+                vertexLayout: vertexLayout,
+                cull: material.DoubleSided ? Virtual3D.Graphics.CullMode.None : Virtual3D.Graphics.CullMode.Back,
+                colorBlends: [blend],
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true);
+            _forwardPipelines.Add(key, cached);
+            return cached;
+        }
+
+        private void UploadForwardData(ECSRegistry registry, Matrix4 view, Matrix4 vulkanProj)
+        {
+            _forwardGpuData.Clear();
+            float time = (float)((Stopwatch.GetTimestamp() - ForwardStartTimestamp) / (double)Stopwatch.Frequency);
+            Vector3 camera = view.Inverted().ExtractTranslation();
+            for (int i = 0; i < _forwardEntities.Count; i++)
+            {
+                int entity = _forwardEntities[i];
+                var material = (MaterialForward)registry.Renderables[entity].Material!;
+                _forwardGpuData.Add(new ForwardGpuData
+                {
+                    Model = registry.Transforms[entity].WorldMatrix,
+                    View = view,
+                    Projection = vulkanProj,
+                    CameraNear = new Vector4(camera, _currentNear),
+                    FarTimeReceive = new Vector4(_currentFar, time, material.ReceiveShadows ? 1f : 0f, _currentLightCount),
+                    Parameter0 = material.Parameter0,
+                    Parameter1 = material.Parameter1,
+                    Parameter2 = material.Parameter2,
+                    Parameter3 = material.Parameter3
+                });
+            }
+
+            UpdateBuffer(ref _forwardDataBuffers[_frameIndex], _forwardGpuData, BufferUsageFlags.StorageBufferBit);
+            var vkBuffer = (GPUBufferVK)_forwardDataBuffers[_frameIndex]!;
+            var bufferInfo = new DescriptorBufferInfo
+            {
+                Buffer = vkBuffer.Inner.Buffer,
+                Offset = 0,
+                Range = Vk.WholeSize
+            };
+            var write = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _forwardDescriptorSets[_frameIndex],
+                DstBinding = 0,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.StorageBuffer,
+                PBufferInfo = &bufferInfo
+            };
+            UpdateDeferredDescriptorSet(
+                _forwardDescriptorSets[_frameIndex],
+                new ReadOnlySpan<WriteDescriptorSet>(&write, 1));
+        }
+
+        private void RenderForwardPass(
+            CommandBuffer cmd,
+            ECSRegistry registry,
+            Matrix4 view,
+            Matrix4 vulkanProj)
+        {
+            if (_forwardEntities.Count == 0)
+                return;
+
+            EnsureForwardResources();
+            UploadForwardData(registry, view, vulkanProj);
+            TransitionTrackedLayout(
+                cmd,
+                _rt.MainDepthImage,
+                Format.D32Sfloat,
+                ref _mainDepthLayout,
+                ImageLayout.DepthStencilAttachmentOptimal,
+                ImageAspectFlags.DepthBit);
+
+            var colorAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = _rt.RenderColorView,
+                ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.DepthView),
+                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
+                LayerCount = 1,
+                ColorAttachmentCount = 1,
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment
+            };
+
+            BeginHalRendering(cmd, &renderingInfo);
+            var viewport = new Viewport(0, _rt.RenderHeight, _rt.RenderWidth, -_rt.RenderHeight, 0, 1);
+            SetViewport(cmd, in viewport);
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+            SetScissor(cmd, in scissor);
+
+            var globalSet = GetGlobalDescriptorSet();
+            var shadowSet = _shadowDescriptorSet;
+            for (uint drawIndex = 0; drawIndex < (uint)_forwardEntities.Count; drawIndex++)
+            {
+                int entity = _forwardEntities[(int)drawIndex];
+                ref var renderable = ref registry.Renderables[entity];
+                var material = (MaterialForward)renderable.Material!;
+                var pipeline = GetForwardPipeline(material);
+                Hal(cmd).BindPipeline(pipeline);
+
+                var forwardSet = _forwardDescriptorSets[_frameIndex];
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, &forwardSet);
+                if (globalSet.Handle != 0)
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 1, 1, &globalSet);
+                if (shadowSet.Handle != 0)
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 2, 1, &shadowSet);
+                Hal(cmd).PushConstants(
+                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    0,
+                    sizeof(uint),
+                    &drawIndex);
+
+                var mesh = renderable.Mesh!;
+                var meshResource = _rt.GetOrImportMesh(mesh);
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+            }
+            Hal(cmd).EndRendering();
+
+            TransitionTrackedLayout(
+                cmd,
+                _rt.MainDepthImage,
+                Format.D32Sfloat,
+                ref _mainDepthLayout,
+                ImageLayout.ShaderReadOnlyOptimal,
+                ImageAspectFlags.DepthBit);
+        }
+
+        private void DisposeForwardResources()
+        {
+            foreach (var pipeline in _forwardPipelines.Values)
+                pipeline.Dispose();
+            _forwardPipelines.Clear();
+            for (int i = 0; i < _forwardDataBuffers.Length; i++)
+            {
+                _forwardDataBuffers[i]?.Dispose();
+                _forwardDataBuffers[i] = null;
+            }
+            if (_forwardDescriptorSetLayout.Handle != 0)
+                _vk.DestroyDescriptorSetLayout(_device, _forwardDescriptorSetLayout, null);
+            _forwardDescriptorSetLayout = default;
+            _forwardResourcesInitialized = false;
+        }
+    }
+}

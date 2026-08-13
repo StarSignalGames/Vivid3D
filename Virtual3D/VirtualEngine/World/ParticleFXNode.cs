@@ -1,0 +1,653 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using OpenTK.Mathematics;
+using Virtual3D.Core;
+using Virtual3D.Draw;
+using Virtual3D.Draw.Particles;
+using Virtual3D.UI;
+
+namespace Virtual3D.World
+{
+    /// <summary>
+    /// Scene node that hosts a 3D particle FX document (<c>*.particlefx.json</c>).
+    /// This node's transform is the FX origin (position, rotation, scale).
+    /// Call <see cref="Begin"/> from scripts to start; <see cref="Stop"/> stops FX and
+    /// clears the node play flag. Scene start respects each layer's
+    /// <see cref="ParticleFxSceneBeginMode"/>.
+    /// </summary>
+    public class ParticleFXNode : GameNode
+    {
+        private string _fxAssetPath = "";
+        private string _sceneFxOverrides = "";
+        private string _pendingLegacyAfterburnerLengths = "";
+        private readonly List<ParticleEffectInstance> _effects = new();
+        private ParticleSystemManager? _particles;
+        private bool _loaded;
+        /// <summary>
+        /// Set when <see cref="Begin"/> is invoked during the current Play sweep.
+        /// Wait-mode <see cref="OnInit"/> must not <see cref="Stop"/> after a script on an
+        /// earlier sibling has already started this node (root order is not guaranteed).
+        /// </summary>
+        private bool _begunThisPlay;
+        private bool _visibilitySuspended;
+        private bool _applyingOverrides;
+
+        /// <summary>
+        /// Pipe-separated scene overrides for layer display names (asset layers are
+        /// recreated on load and would otherwise always show the template name).
+        /// Empty entries keep the name from the FX asset.
+        /// </summary>
+        [Browsable(false)]
+        public string LayerDisplayNames { get; set; } = "";
+
+        /// <summary>
+        /// JSON snapshot of per-layer emitter parameters authored on this placed node.
+        /// Survives Play (asset reload) and scene save/load. Empty = use the FX asset as-is.
+        /// </summary>
+        [Browsable(false)]
+        public string SceneFxOverrides
+        {
+            get => _sceneFxOverrides;
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(_sceneFxOverrides, next, StringComparison.Ordinal))
+                    return;
+                _sceneFxOverrides = next;
+                if (_loaded && !_applyingOverrides)
+                    ApplySceneFxOverrides();
+            }
+        }
+
+        /// <summary>
+        /// Legacy Length-only overrides from older scenes. Applied once after asset load when
+        /// <see cref="SceneFxOverrides"/> is empty, then promoted into full FX overrides.
+        /// Getter always null so it is not re-saved.
+        /// </summary>
+        [Browsable(false)]
+        public string? LayerAfterburnerLengths
+        {
+            get => null;
+            set
+            {
+                _pendingLegacyAfterburnerLengths = value ?? "";
+                if (_loaded)
+                    ApplyLegacyAfterburnerLengths();
+            }
+        }
+
+        public ParticleFXNode()
+        {
+            Name = "Particle FX";
+        }
+
+        /// <summary>Project-relative or absolute path to a <c>*.particlefx.json</c> document.</summary>
+        [ShowInEditor]
+        [Category("Particle FX")]
+        [Description("Path to the .particlefx.json asset this node plays.")]
+        public string FxAssetPath
+        {
+            get => _fxAssetPath;
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(_fxAssetPath, next, StringComparison.OrdinalIgnoreCase))
+                    return;
+                // Only drop overrides when the user swaps to a different asset.
+                // First assign (scene deserialize / initial bind) must keep SceneFxOverrides.
+                bool replacingExistingAsset = !string.IsNullOrWhiteSpace(_fxAssetPath);
+                _fxAssetPath = next;
+                if (replacingExistingAsset)
+                    _sceneFxOverrides = "";
+                _loaded = false;
+                ReloadFromAsset();
+            }
+        }
+
+        /// <summary>Live FX instances owned by this node (not separately serialized).</summary>
+        [Browsable(false)]
+        public IReadOnlyList<ParticleEffectInstance> Effects => _effects;
+
+        /// <summary>
+        /// When true, destroy this node after a begun one-shot finishes (used by
+        /// <see cref="CurrentScene.PlayFX"/> so transient explosions leave no empty roots).
+        /// </summary>
+        [Browsable(false)]
+        public bool AutoDestroyWhenFinished { get; set; }
+
+        /// <summary>True if this path is a 3D particle FX document.</summary>
+        public static bool IsParticleFxPath(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+            return path.EndsWith(ParticleFxDocumentSerializer.FileExtension, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string SuggestNodeName(string assetPath)
+        {
+            string name = Path.GetFileName(assetPath) ?? "Particle FX";
+            if (name.EndsWith(".particlefx.json", StringComparison.OrdinalIgnoreCase))
+                name = name[..^".particlefx.json".Length];
+            else
+                name = Path.GetFileNameWithoutExtension(name);
+            return string.IsNullOrWhiteSpace(name) ? "Particle FX" : name;
+        }
+
+        /// <summary>Start (or restart) playback for every hosted FX layer.</summary>
+        public void Begin()
+        {
+            EnsureReady();
+            UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+            _begunThisPlay = true;
+            if (!IsEffectivelyRenderable())
+                return;
+            foreach (var fx in _effects)
+            {
+                if (_particles != null)
+                    fx.Register(_particles);
+                fx.PlayOnce(_particles);
+            }
+        }
+
+        /// <summary>
+        /// Stop playback and unregister GPU emitters (e.g. when a host node is destroyed mid-flight).
+        /// </summary>
+        public void Shutdown()
+        {
+            _begunThisPlay = false;
+            foreach (var fx in _effects)
+            {
+                fx.Stop();
+                if (_particles != null)
+                    fx.Unregister(_particles);
+            }
+        }
+
+        /// <summary>
+        /// Stop FX playback. Also ends this node's GraphNode play flag (same as scene Stop).
+        /// </summary>
+        public override void Stop()
+        {
+            _begunThisPlay = false;
+            foreach (var fx in _effects)
+                fx.Stop();
+            base.Stop();
+        }
+
+        /// <summary>Bind to the active GPU particle system (call from SceneView / game on spawn).</summary>
+        public void BindParticleSystem(ParticleSystemManager? particles)
+        {
+            if (_particles != null)
+            {
+                foreach (var fx in _effects)
+                    fx.Unregister(_particles);
+            }
+
+            _particles = particles;
+            if (_particles == null)
+                return;
+
+            // Keep inspector edits across Play: snapshot live layers (if any), reload asset,
+            // then reapply SceneFxOverrides (from capture or from scene deserialize).
+            if (_effects.Count > 0)
+                CaptureSceneFxOverrides();
+            _loaded = false;
+            ReloadFromAsset();
+            SyncVisibilityFromSceneGraph(immediate: true);
+        }
+
+        /// <summary>Clear per-Play bookkeeping before the graph's Play/OnInit sweep.</summary>
+        public void PrepareForScenePlay()
+        {
+            _begunThisPlay = false;
+        }
+
+        /// <summary>
+        /// Bind every <see cref="ParticleFXNode"/> in <paramref name="graph"/> to the GPU particle system.
+        /// Must run after Bake (so the raster particle system exists) and before <see cref="GameGraph.Play"/>.
+        /// </summary>
+        public static void BindAllInGraph(GameGraph? graph, ParticleSystemManager? particles)
+        {
+            if (graph == null) return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is ParticleFXNode pfx)
+                {
+                    pfx.PrepareForScenePlay();
+                    pfx.BindParticleSystem(particles);
+                }
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+        }
+
+        /// <summary>
+        /// Push every visible FX node's current <see cref="GraphNode.WorldMatrix"/> into GPU
+        /// spawn origins. Call immediately before particle compute so attachments parented
+        /// under a moving craft/missile match the pose that was just baked to the mesh.
+        /// </summary>
+        public static void SyncAllGpuEmittersInGraph(GameGraph? graph)
+        {
+            if (graph == null) return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is ParticleFXNode pfx)
+                    pfx.SyncAttachedGpuEmitters();
+                else if (node is ParticleEffectInstance fx && GraphNode.IsEffectivelyVisible(fx))
+                    fx.SyncGpuEmitters();
+
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+        }
+
+        /// <summary>Copy this node's live world transform into registered GPU emitters.</summary>
+        public void SyncAttachedGpuEmitters()
+        {
+            if (_visibilitySuspended || !IsEffectivelyRenderable())
+                return;
+            foreach (var fx in _effects)
+            {
+                if (GraphNode.IsEffectivelyVisible(fx))
+                    fx.SyncGpuEmitters();
+            }
+        }
+
+        /// <summary>
+        /// Scene-graph eye toggle entry point — apply visibility immediately (do not wait for Update).
+        /// Walks this subtree so hiding a parent craft also silences nested Particle FX nodes.
+        /// </summary>
+        public static void NotifyVisibilityChanged(GraphNode root)
+        {
+            void Walk(GraphNode n)
+            {
+                if (n is ParticleFXNode pfx)
+                    pfx.SyncVisibilityFromSceneGraph(immediate: true);
+                else if (n is ParticleEffectInstance fx)
+                    fx.ApplySceneGraphVisibility(null, GraphNode.IsEffectivelyVisible(fx));
+
+                foreach (var child in n.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            Walk(root);
+        }
+
+        public override void OnInit()
+        {
+            base.OnInit();
+            EnsureReady();
+
+            if (!IsEffectivelyRenderable())
+            {
+                SyncVisibilityFromSceneGraph(immediate: true);
+                return;
+            }
+
+            // Each authored FX layer keeps its own Scene Begin Mode.
+            foreach (var fx in _effects)
+            {
+                if (fx.SceneBeginMode == ParticleFxSceneBeginMode.Wait)
+                {
+                    if (!_begunThisPlay)
+                        fx.Stop();
+                    continue;
+                }
+
+                if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                    fx.PlayOnce(_particles);
+                else
+                    fx.Stop();
+            }
+        }
+
+        public override void Update(float dt)
+        {
+            // Visibility must run even when UpdateEnabled is false on an ancestor that still
+            // reaches us via NotifyVisibilityChanged — but if we are ticked, keep in sync.
+            SyncVisibilityFromSceneGraph(immediate: false);
+
+            if (!UpdateEnabled)
+                return;
+
+            base.Update(dt);
+
+            if (_visibilitySuspended || !IsEffectivelyRenderable())
+                return;
+
+            foreach (var fx in _effects)
+            {
+                if (!GraphNode.IsEffectivelyVisible(fx))
+                    continue;
+                fx.SyncGpuEmitters();
+                if (fx.IsPlaying)
+                    fx.TickPlayback(dt, _particles);
+            }
+
+            if (AutoDestroyWhenFinished && _begunThisPlay && _effects.Count > 0)
+            {
+                bool anyPlaying = false;
+                foreach (var fx in _effects)
+                {
+                    if (fx.IsPlaying)
+                    {
+                        anyPlaying = true;
+                        break;
+                    }
+                }
+                if (!anyPlaying)
+                {
+                    ClearEffects();
+                    CurrentScene.Destroy(this);
+                }
+            }
+        }
+
+        protected override void OnWorldMatrixUpdated()
+        {
+            base.OnWorldMatrixUpdated();
+            SyncAttachedGpuEmitters();
+        }
+
+        /// <summary>True when this node and all GraphNode ancestors are active + visible.</summary>
+        public bool IsEffectivelyRenderable() => GraphNode.IsEffectivelyVisible(this);
+
+        public void SyncVisibilityFromSceneGraph(bool immediate)
+        {
+            bool wantVisible = IsEffectivelyRenderable();
+            if (wantVisible == !_visibilitySuspended && !immediate)
+                return;
+
+            if (!wantVisible)
+            {
+                _visibilitySuspended = true;
+                foreach (var fx in _effects)
+                {
+                    // Per-layer: also honor the FX instance's own eye toggle.
+                    fx.ApplySceneGraphVisibility(_particles, effectivelyVisible: false);
+                }
+                return;
+            }
+
+            _visibilitySuspended = false;
+            foreach (var fx in _effects)
+            {
+                bool layerVisible = GraphNode.IsEffectivelyVisible(fx);
+                fx.ApplySceneGraphVisibility(_particles, layerVisible);
+            }
+        }
+
+        /// <summary>Build inspector properties for this placed FX (transform + all layers).</summary>
+        public List<CustomProperty> BuildEditorProperties()
+        {
+            var list = new List<CustomProperty>
+            {
+                new CustomProperty
+                {
+                    Category = "Transform",
+                    Name = "Name",
+                    PropertyType = typeof(string),
+                    Getter = () => Name ?? "",
+                    Setter = v => Name = v?.ToString() ?? ""
+                },
+                new CustomProperty
+                {
+                    Category = "Transform",
+                    Name = "Position",
+                    PropertyType = typeof(Vector3),
+                    Getter = () => LocalPosition,
+                    Setter = v => { if (v is Vector3 p) LocalPosition = p; }
+                },
+                new CustomProperty
+                {
+                    Category = "Transform",
+                    Name = "Rotation",
+                    PropertyType = typeof(Vector3),
+                    Getter = () => EulerRotation,
+                    Setter = v => { if (v is Vector3 e) EulerRotation = e; }
+                },
+                new CustomProperty
+                {
+                    Category = "Transform",
+                    Name = "Scale",
+                    PropertyType = typeof(Vector3),
+                    Getter = () => LocalScale,
+                    Setter = v => { if (v is Vector3 s) LocalScale = s; }
+                },
+                new CustomProperty
+                {
+                    Category = "Particle FX",
+                    Name = "FX Asset",
+                    PropertyType = typeof(string),
+                    Getter = () => FxAssetPath,
+                    Setter = v => FxAssetPath = v?.ToString() ?? ""
+                }
+            };
+
+            int layer = 0;
+            foreach (var fx in _effects)
+            {
+                layer++;
+                var built = ParticleFxPropertyBuilder.Build(fx);
+                if (_effects.Count > 1)
+                {
+                    string prefix = string.IsNullOrWhiteSpace(fx.Name) ? $"Layer {layer}" : fx.Name;
+                    foreach (var p in built)
+                        p.Category = $"{prefix} / {p.Category}";
+                }
+                list.AddRange(built);
+            }
+
+            return list;
+        }
+
+        private void EnsureReady()
+        {
+            if (!_loaded)
+                ReloadFromAsset();
+        }
+
+        private void ReloadFromAsset()
+        {
+            ClearEffects();
+            _loaded = true;
+
+            if (string.IsNullOrWhiteSpace(_fxAssetPath))
+                return;
+
+            try
+            {
+                var graph = ParticleFxDocumentSerializer.LoadFromFile(_fxAssetPath);
+                if (graph == null)
+                {
+                    Console.WriteLine($"[ParticleFXNode] FX asset not found or invalid: {_fxAssetPath}");
+                    return;
+                }
+
+                foreach (var fx in graph.Root.FxChildren.ToArray())
+                {
+                    fx.DetachFromParent();
+                    fx.IsEditorTransient = true;
+                    AddChild(fx, preserveWorldTransform: false);
+                    fx.SyncGpuEmitters();
+                    _effects.Add(fx);
+                }
+
+                // Placement overrides win over the freshly loaded asset (Play + scene load).
+                if (!ApplySceneFxOverrides())
+                    ApplyLayerDisplayNames();
+                ApplyLegacyAfterburnerLengths();
+
+                SyncVisibilityFromSceneGraph(immediate: true);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ParticleFXNode] Reload error: {ex.Message}");
+            }
+        }
+
+        /// <summary>Apply <see cref="LayerDisplayNames"/> overrides onto current FX layers.</summary>
+        public void ApplyLayerDisplayNames()
+        {
+            if (string.IsNullOrEmpty(LayerDisplayNames) || _effects.Count == 0)
+                return;
+
+            string[] parts = LayerDisplayNames.Split('|');
+            for (int i = 0; i < _effects.Count && i < parts.Length; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(parts[i]))
+                    _effects[i].Name = parts[i];
+            }
+        }
+
+        /// <summary>Capture current layer names into <see cref="LayerDisplayNames"/> for scene save.</summary>
+        public void CaptureLayerDisplayNames()
+        {
+            if (_effects.Count == 0)
+            {
+                LayerDisplayNames = "";
+                return;
+            }
+
+            var parts = new string[_effects.Count];
+            for (int i = 0; i < _effects.Count; i++)
+                parts[i] = _effects[i].Name ?? "";
+            LayerDisplayNames = string.Join("|", parts);
+        }
+
+        /// <summary>
+        /// Snapshot every hosted FX layer's emitters + playback into <see cref="SceneFxOverrides"/>.
+        /// Called on inspector edits and before Play reloads the asset.
+        /// </summary>
+        public void CaptureSceneFxOverrides()
+        {
+            if (_applyingOverrides)
+                return;
+
+            // Never wipe a deserialized snapshot just because layers are not loaded yet.
+            if (_effects.Count == 0)
+                return;
+
+            var captured = new List<ParticleFxDocumentSerializer.ParticleFxNodeData>(_effects.Count);
+            foreach (var fx in _effects)
+                captured.Add(ParticleFxDocumentSerializer.CaptureEffect(fx));
+
+            _sceneFxOverrides = ParticleFxDocumentSerializer.SerializeEffectOverrides(captured);
+            CaptureLayerDisplayNames();
+        }
+
+        /// <summary>
+        /// Replace loaded asset layers with <see cref="SceneFxOverrides"/> when present.
+        /// Returns true when overrides were applied.
+        /// </summary>
+        public bool ApplySceneFxOverrides()
+        {
+            if (string.IsNullOrWhiteSpace(_sceneFxOverrides))
+                return false;
+
+            var overrides = ParticleFxDocumentSerializer.DeserializeEffectOverrides(_sceneFxOverrides);
+            if (overrides == null || overrides.Count == 0)
+                return false;
+
+            _applyingOverrides = true;
+            try
+            {
+                ClearEffects();
+                foreach (var data in overrides)
+                {
+                    if (data == null)
+                        continue;
+                    var fx = ParticleFxDocumentSerializer.RebuildEffect(data);
+                    fx.IsEditorTransient = true;
+                    AddChild(fx, preserveWorldTransform: false);
+                    fx.SyncGpuEmitters();
+                    _effects.Add(fx);
+                }
+
+                ApplyLayerDisplayNames();
+                SyncVisibilityFromSceneGraph(immediate: true);
+                return _effects.Count > 0;
+            }
+            finally
+            {
+                _applyingOverrides = false;
+            }
+        }
+
+        /// <summary>
+        /// One-shot migration from older Length-only scene data into <see cref="SceneFxOverrides"/>.
+        /// </summary>
+        private void ApplyLegacyAfterburnerLengths()
+        {
+            if (string.IsNullOrWhiteSpace(_pendingLegacyAfterburnerLengths) || _effects.Count == 0)
+                return;
+
+            // Full overrides already own emitter state — do not clobber.
+            if (!string.IsNullOrWhiteSpace(_sceneFxOverrides))
+            {
+                _pendingLegacyAfterburnerLengths = "";
+                return;
+            }
+
+            string[] parts = _pendingLegacyAfterburnerLengths.Split('|');
+            bool any = false;
+            for (int i = 0; i < _effects.Count && i < parts.Length; i++)
+            {
+                if (string.IsNullOrWhiteSpace(parts[i]))
+                    continue;
+                if (!float.TryParse(parts[i], System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out float length))
+                    continue;
+
+                length = Math.Max(0f, length);
+                foreach (var emitter in _effects[i].Emitters)
+                {
+                    if (emitter is AfterburnerParticleEmitter ab)
+                    {
+                        ab.Length = length;
+                        any = true;
+                    }
+                }
+            }
+
+            _pendingLegacyAfterburnerLengths = "";
+            if (any)
+                CaptureSceneFxOverrides();
+        }
+
+        /// <summary>Index of <paramref name="fx"/> in <see cref="Effects"/>, or -1.</summary>
+        public int IndexOfEffect(ParticleEffectInstance fx)
+        {
+            for (int i = 0; i < _effects.Count; i++)
+            {
+                if (ReferenceEquals(_effects[i], fx))
+                    return i;
+            }
+            return -1;
+        }
+
+        private void ClearEffects()
+        {
+            foreach (var fx in _effects.ToArray())
+            {
+                if (_particles != null)
+                    fx.Unregister(_particles);
+                fx.Stop();
+                if (ReferenceEquals(fx.Parent, this))
+                    RemoveChild(fx);
+            }
+            _effects.Clear();
+        }
+    }
+}

@@ -1,0 +1,426 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using OpenTK.Mathematics;
+using Silk.NET.Vulkan;
+using Virtual3D.Core;
+using Virtual3D.ECS;
+using Virtual3D.Graphics.Vulkan;
+using Virtual3D.World;
+
+namespace Virtual3D.Draw
+{
+    public unsafe partial class VulkanRasterManager
+    {
+        private const float CascadeSplitLambda = 0.93f;
+        /// <summary>Cap cascade-0 far distance so close-up contact shadows stay dense.</summary>
+        private const float Cascade0MaxDistance = 28f;
+        private const int DirectionalCsmEntryBytes = 288; // 4×mat4 + 2×vec4
+        private static readonly int DirectionalCsmSlotCount = MaxShadowSlots;
+        private static readonly ulong DirectionalCsmBufferBytes = (ulong)(DirectionalCsmSlotCount * DirectionalCsmEntryBytes);
+
+        /// <summary>GPU-side cascade view-proj matrices and split distances (one entry per shadow slot).</summary>
+        public struct DirectionalCsmEntry
+        {
+            public Matrix4 CascadeViewProj0;
+            public Matrix4 CascadeViewProj1;
+            public Matrix4 CascadeViewProj2;
+            public Matrix4 CascadeViewProj3;
+            /// <summary>View-space split distances for cascades 0..2; cascade 3 covers the remainder.</summary>
+            public Vector4 Splits;
+            /// <summary>X/Y = 0.5 (each cascade occupies half the atlas axis); W = 1 when valid.</summary>
+            public Vector4 Info;
+        }
+
+        private readonly List<Vector3> _cascadeBoundsScratch = new(128);
+        private Virtual3D.Graphics.GPUBuffer? _directionalCsmBuffer;
+        private readonly DirectionalCsmEntry[] _directionalCsmCpu = new DirectionalCsmEntry[MaxShadowSlots];
+        private bool _directionalCsmDirty = true;
+
+        private void EnsureDirectionalCsmBuffer()
+        {
+            ulong size = DirectionalCsmBufferBytes;
+            if (_directionalCsmBuffer != null && _directionalCsmBuffer.SizeBytes >= size)
+                return;
+
+            _directionalCsmBuffer?.Dispose();
+            _directionalCsmBuffer = CreateBuffer(
+                size,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit,
+                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            _directionalCsmDirty = true;
+        }
+
+        private void UploadDirectionalCsmBuffer()
+        {
+            if (!_directionalCsmDirty || _directionalCsmBuffer == null)
+                return;
+
+            ulong size = DirectionalCsmBufferBytes;
+            fixed (DirectionalCsmEntry* src = _directionalCsmCpu)
+                _directionalCsmBuffer.Write(0, src, size);
+            _directionalCsmDirty = false;
+        }
+
+        private void UpdateDirectionalCsmDescriptors(int frameIdx)
+        {
+            EnsureDirectionalCsmBuffer();
+            UploadDirectionalCsmBuffer();
+            if (_directionalCsmBuffer == null)
+                return;
+
+            var bCsm = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_directionalCsmBuffer).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int slot = pass == 0 ? frameIdx : (frameIdx ^ 1);
+                if (slot < 0 || slot > 1 || _shadowDescriptorSets[slot].Handle == 0)
+                    continue;
+                var write = new WriteDescriptorSet
+                {
+                    SType = StructureType.WriteDescriptorSet,
+                    DstSet = _shadowDescriptorSets[slot],
+                    DstBinding = 7,
+                    DescriptorCount = 1,
+                    DescriptorType = DescriptorType.StorageBuffer,
+                    PBufferInfo = &bCsm
+                };
+                UpdateDeferredDescriptorSet(_shadowDescriptorSets[slot], new ReadOnlySpan<WriteDescriptorSet>(&write, 1));
+            }
+        }
+
+        private static void ComputeCascadeSplitDistances(float nearPlane, float farPlane, int cascadeCount, float lambda, Span<float> splits)
+        {
+            nearPlane = Math.Max(nearPlane, 0.01f);
+            farPlane = Math.Max(farPlane, nearPlane + 0.01f);
+            cascadeCount = Math.Max(cascadeCount, 1);
+
+            for (int i = 0; i < cascadeCount; i++)
+            {
+                float p = (i + 1) / (float)cascadeCount;
+                float logSplit = nearPlane * MathF.Pow(farPlane / nearPlane, p);
+                float uniformSplit = nearPlane + (farPlane - nearPlane) * p;
+                splits[i] = lambda * logSplit + (1f - lambda) * uniformSplit;
+            }
+        }
+
+        private static void ComputeSplitFrustumCornersWorld(Matrix4 view, Matrix4 proj, float splitNear, float splitFar, Span<Vector3> corners)
+        {
+            splitNear = Math.Max(splitNear, 0.01f);
+            splitFar = Math.Max(splitFar, splitNear + 0.01f);
+
+            float invTanHalfFov = proj.M22;
+            if (MathF.Abs(invTanHalfFov) < 1e-6f)
+                invTanHalfFov = 1f;
+            float tanHalfFov = 1f / invTanHalfFov;
+            float aspect = proj.M22 / Math.Max(proj.M11, 1e-6f);
+
+            float nearY = tanHalfFov * splitNear;
+            float nearX = nearY * aspect;
+            float farY = tanHalfFov * splitFar;
+            float farX = farY * aspect;
+
+            var invView = view.Inverted();
+            ReadOnlySpan<Vector3> viewCorners = stackalloc Vector3[8]
+            {
+                new(-nearX, -nearY, -splitNear), new( nearX, -nearY, -splitNear),
+                new(-nearX,  nearY, -splitNear), new( nearX,  nearY, -splitNear),
+                new(-farX,  -farY, -splitFar),  new( farX,  -farY, -splitFar),
+                new(-farX,   farY, -splitFar),  new( farX,   farY, -splitFar),
+            };
+
+            for (int i = 0; i < 8; i++)
+                corners[i] = Vector3.TransformPosition(viewCorners[i], invView);
+        }
+
+        private static float ViewDepthFromWorld(Matrix4 view, Vector3 worldPos)
+        {
+            var v = view * new Vector4(worldPos, 1f);
+            return -v.Z / Math.Max(v.W, 1e-6f);
+        }
+
+        private static void FillWorldAabbCorners(in BoundingBox aabb, Span<Vector3> corners)
+        {
+            var min = aabb.Min;
+            var max = aabb.Max;
+            int i = 0;
+            for (int z = 0; z < 2; z++)
+            {
+                float pz = z == 0 ? min.Z : max.Z;
+                for (int y = 0; y < 2; y++)
+                {
+                    float py = y == 0 ? min.Y : max.Y;
+                    for (int x = 0; x < 2; x++)
+                    {
+                        float px = x == 0 ? min.X : max.X;
+                        corners[i++] = new Vector3(px, py, pz);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Expand cascade light-space bounds beyond the camera sub-frustum.
+        /// Includes all casters closer than splitFar — they can shadow receivers in this cascade
+        /// even when the camera sees them in a nearer cascade (fixes mountain→valley self-shadow).
+        /// </summary>
+        private void AppendCascadeSceneBounds(
+            ECSRegistry registry,
+            Matrix4 view,
+            Matrix4 proj,
+            float splitNear,
+            float splitFar,
+            float cameraFarPlane,
+            bool isLastCascade,
+            ReadOnlySpan<Vector3> frustumCorners,
+            List<Vector3> points)
+        {
+            points.Clear();
+            for (int i = 0; i < frustumCorners.Length; i++)
+                points.Add(frustumCorners[i]);
+
+            var viewProj = proj * view;
+            float depthMin = splitNear * 0.75f;
+            float depthMax = splitFar * 1.35f;
+            // Per-cascade blocker range keeps near cascades tight; last cascade pulls in all visible casters.
+            // Non-last cascades still need out-of-split blockers that cast into this slice.
+            float blockerMaxDepth = isLastCascade
+                ? cameraFarPlane * 1.05f
+                : Math.Min(Math.Max(splitFar * 2.5f, splitFar + 80f), cameraFarPlane * 1.05f);
+
+            void TryAddReceiverPoint(Vector3 worldPos)
+            {
+                float viewDepth = ViewDepthFromWorld(view, worldPos);
+                if (viewDepth < depthMin || viewDepth > depthMax)
+                    return;
+
+                var clip = viewProj * new Vector4(worldPos, 1f);
+                if (MathF.Abs(clip.W) < 1e-6f)
+                    return;
+
+                float invW = 1f / clip.W;
+                float ndcX = clip.X * invW;
+                float ndcY = clip.Y * invW;
+                if (ndcX < -2.25f || ndcX > 2.25f || ndcY < -2.25f || ndcY > 2.25f)
+                    return;
+
+                points.Add(worldPos);
+            }
+
+            void TryAddBlockerPoint(Vector3 worldPos)
+            {
+                float viewDepth = ViewDepthFromWorld(view, worldPos);
+                // Behind-camera corners of a huge terrain AABB used to inflate every cascade.
+                if (viewDepth < 0.05f || viewDepth > blockerMaxDepth)
+                    return;
+                points.Add(worldPos);
+            }
+
+            EnsureShadowCasterEntityList(registry);
+            Span<Vector3> corners = stackalloc Vector3[8];
+            for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
+            {
+                int e = _shadowCasterEntitiesScratch[i];
+                ref var renderable = ref registry.Renderables[e];
+                if (renderable.Mesh == null)
+                    continue;
+
+                ref var transform = ref registry.Transforms[e];
+                var worldAabb = ResolveShadowCasterWorldAabb(renderable, transform);
+                if (!ShadowCascadeFit.TryGetCascadeCasterCorners(worldAabb, frustumCorners, corners, out int cornerCount))
+                    continue;
+
+                for (int c = 0; c < cornerCount; c++)
+                {
+                    TryAddBlockerPoint(corners[c]);
+                    TryAddReceiverPoint(corners[c]);
+                }
+            }
+        }
+
+        private void ComputeCascadeViewProj(
+            ReadOnlySpan<Vector3> boundPoints,
+            Vector3 lightDir,
+            Vector3 up,
+            Matrix4 zRemap,
+            uint cascadeTexelRes,
+            out Matrix4 shadowView,
+            out Matrix4 shadowProj)
+        {
+            if (boundPoints.Length == 0)
+            {
+                shadowView = Matrix4.Identity;
+                shadowProj = Matrix4.Identity;
+                return;
+            }
+
+            Vector3 right = Vector3.Normalize(Vector3.Cross(up, lightDir));
+            Vector3 shadowUp = Vector3.Normalize(Vector3.Cross(lightDir, right));
+
+            float minR = float.MaxValue, maxR = float.MinValue;
+            float minU = float.MaxValue, maxU = float.MinValue;
+            float minD = float.MaxValue, maxD = float.MinValue;
+
+            for (int i = 0; i < boundPoints.Length; i++)
+            {
+                Vector3 p = boundPoints[i];
+                float r = Vector3.Dot(p, right);
+                float u = Vector3.Dot(p, shadowUp);
+                float d = Vector3.Dot(p, lightDir);
+                minR = Math.Min(minR, r); maxR = Math.Max(maxR, r);
+                minU = Math.Min(minU, u); maxU = Math.Max(maxU, u);
+                minD = Math.Min(minD, d); maxD = Math.Max(maxD, d);
+            }
+
+            float centerR = (minR + maxR) * 0.5f;
+            float centerU = (minU + maxU) * 0.5f;
+            float extentR = (maxR - minR) * 0.5f;
+            float extentU = (maxU - minU) * 0.5f;
+            float half = Math.Max(Math.Max(extentR, extentU) * 1.12f, 1f);
+            // Do NOT clamp to camera-frustum-only extent. Cascades must cover casters that
+            // sit outside the view but still shadow receivers inside it (landing craft, towers).
+            // Terrain inflation is already limited by ShadowCascadeFit.TryGetCascadeCasterCorners.
+            half = ShadowCascadeFit.ClampOrthoHalfExtent(half, boundPoints, right, shadowUp);
+
+            Vector3 focus = right * centerR + shadowUp * centerU + lightDir * ((minD + maxD) * 0.5f);
+            focus = SnapDirectionalShadowFocus(focus, lightDir, up, half, cascadeTexelRes);
+
+            Vector3 shadowOrigin = focus - lightDir * half;
+            shadowView = Matrix4.LookAt(shadowOrigin, focus, up);
+            float depthRange = Math.Max(maxD - minD, half * 2f) + half * 2.5f;
+            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, depthRange) * zRemap;
+        }
+
+        private void RenderDirectionalCsmShadows(
+            CommandBuffer cmd,
+            int slot,
+            uint shadowRes,
+            in ELight light,
+            int entityIdx,
+            ECSRegistry registry,
+            Vector3 lightDir,
+            Vector3 up,
+            Matrix4 zRemap)
+        {
+            if (slot < 0 || slot >= _directionalCsmCpu.Length)
+            {
+                Console.WriteLine($"[CSM] Skipping directional shadow: slot {slot} out of range (max {_directionalCsmCpu.Length}).");
+                return;
+            }
+
+            int cascadeCount = GameRenderer.DirectionalCascadeCount;
+            uint atlasTarget = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 8192);
+            shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlasTarget), 4096, 8192);
+
+            var map2D = EnsureShadow2DMap(slot, shadowRes);
+            var shadowOldLayout = _shadow2DLayouts[slot];
+            TransitionImageLayout(cmd, map2D.Image, Format.D32Sfloat, shadowOldLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
+            _shadow2DLayouts[slot] = ImageLayout.DepthStencilAttachmentOptimal;
+
+            float nearPlane = Math.Max(_currentNear, 0.1f);
+            float farPlane = Math.Max(_currentFar, nearPlane + 1f);
+
+            Span<float> splits = stackalloc float[cascadeCount];
+            ComputeCascadeSplitDistances(nearPlane, farPlane, cascadeCount, CascadeSplitLambda, splits);
+            // Pull the nearest cascade in so feet/character contact shadows get more texels/meter.
+            if (cascadeCount > 0)
+                splits[0] = Math.Min(splits[0], nearPlane + Cascade0MaxDistance);
+            for (int i = 1; i < cascadeCount; i++)
+                splits[i] = Math.Max(splits[i], splits[i - 1] + 1f);
+
+            Span<Vector3> frustumCorners = stackalloc Vector3[8];
+            var cascadeViewProj = new Matrix4[cascadeCount];
+            var cascadeViews = new Matrix4[cascadeCount];
+            var cascadeProjs = new Matrix4[cascadeCount];
+            uint cascadeSize = shadowRes / 2;
+
+            for (int c = 0; c < cascadeCount; c++)
+            {
+                float splitNear = c == 0 ? nearPlane : splits[c - 1];
+                float splitFar = splits[c];
+                ComputeSplitFrustumCornersWorld(_currentView, _currentProj, splitNear, splitFar, frustumCorners);
+                bool isLastCascade = c == cascadeCount - 1;
+                AppendCascadeSceneBounds(registry, _currentView, _currentProj, splitNear, splitFar, farPlane, isLastCascade, frustumCorners, _cascadeBoundsScratch);
+                ComputeCascadeViewProj(
+                    CollectionsMarshal.AsSpan(_cascadeBoundsScratch),
+                    lightDir, up, zRemap, cascadeSize,
+                    out cascadeViews[c], out cascadeProjs[c]);
+                cascadeViewProj[c] = cascadeViews[c] * cascadeProjs[c];
+            }
+
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = map2D.DepthView,
+                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                LoadOp = AttachmentLoadOp.Clear,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
+            };
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes)),
+                LayerCount = 1,
+                PDepthAttachment = &depthAttachment
+            };
+            BeginHalRendering(cmd, &renderingInfo);
+
+            for (int c = 0; c < cascadeCount; c++)
+            {
+                int col = c % 2;
+                int row = c / 2;
+
+                Hal(cmd).BindPipeline(_halShadow2DPipeline);
+                var texDS = _rt.TextureDescriptorSet;
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadow2DPipeline, 0, 1, &texDS);
+
+                var viewport = new Viewport(col * cascadeSize, row * cascadeSize, cascadeSize, cascadeSize, 0, 1);
+                var scissor = new Rect2D(new Offset2D((int)(col * cascadeSize), (int)(row * cascadeSize)), new Extent2D(cascadeSize, cascadeSize));
+                SetViewport(cmd, in viewport);
+                SetScissor(cmd, in scissor);
+
+                var push = new ShadowPushConstants
+                {
+                    Model = Matrix4.Identity,
+                    View = cascadeViews[c],
+                    Proj = cascadeProjs[c],
+                    LightPos = _rt.CurrentCamPos,
+                    FarPlane = farPlane,
+                    LightType = 1
+                };
+                DrawShadowCastersECS(cmd, push, registry, _rt.CurrentCamPos, farPlane);
+            }
+
+            Hal(cmd).EndRendering();
+
+            ref var csmEntry = ref _directionalCsmCpu[slot];
+            csmEntry.CascadeViewProj0 = cascadeViewProj[0];
+            csmEntry.CascadeViewProj1 = cascadeViewProj[Math.Min(1, cascadeCount - 1)];
+            csmEntry.CascadeViewProj2 = cascadeViewProj[Math.Min(2, cascadeCount - 1)];
+            csmEntry.CascadeViewProj3 = cascadeViewProj[Math.Min(3, cascadeCount - 1)];
+            csmEntry.Splits = new Vector4(
+                cascadeCount > 0 ? splits[0] : farPlane,
+                cascadeCount > 1 ? splits[1] : farPlane,
+                cascadeCount > 2 ? splits[2] : farPlane,
+                farPlane);
+            csmEntry.Info = new Vector4(0.5f, 0.5f, cascadeCount, 1f);
+            _directionalCsmDirty = true;
+
+            // Keep ECS light ShadowView in sync for any legacy paths / debug.
+            var ecsLight = registry.Lights[entityIdx];
+            ecsLight.ShadowView = cascadeViewProj[0];
+            ecsLight.ShadowProj = Matrix4.Identity;
+            _lastShadowView[slot] = ecsLight.ShadowView;
+            _lastShadowProj[slot] = ecsLight.ShadowProj;
+            registry.Lights[entityIdx] = ecsLight;
+
+            TransitionImageLayout(cmd, map2D.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
+            _shadow2DLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
+
+            _shadowsDirty[0] = true;
+            _shadowsDirty[1] = true;
+            var transform = registry.Transforms[entityIdx];
+            StoreShadowMapCache(slot, light, transform, shadowRes);
+        }
+    }
+}

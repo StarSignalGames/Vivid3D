@@ -1,0 +1,230 @@
+{
+  "ConversationID": "new_conversation",
+  "RootNode": {
+    "ShortText": "Start",
+    "LongText": "Nice dreams?",
+    "Duration": 3,
+    "AudioDuration": 3,
+    "AudioPath": "",
+    "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+    "PreEvent": "",
+    "PostEvent": "",
+    "Choices": [
+      {
+        "ShortText": "Continue",
+        "LongText": "(half laughs) No.",
+        "Duration": 3,
+        "AudioDuration": 3,
+        "AudioPath": "",
+        "SpeakerImagePath": "assets\\profiles\\robin1.png",
+        "PreEvent": "",
+        "PostEvent": "",
+        "Choices": [
+          {
+            "ShortText": "Continue",
+            "LongText": "Is this line secure?",
+            "Duration": 3,
+            "AudioDuration": 3,
+            "AudioPath": "",
+            "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+            "PreEvent": "",
+            "PostEvent": "",
+            "Choices": [
+              {
+                "ShortText": "Continue",
+                "LongText": "We\u0027re atop a star.",
+                "Duration": 3,
+                "AudioDuration": 3,
+                "AudioPath": "",
+                "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                "PreEvent": "",
+                "PostEvent": "",
+                "Choices": [
+                  {
+                    "ShortText": "Continue",
+                    "LongText": "We change things today. We show the world who they\u0027re dying for.",
+                    "Duration": 3,
+                    "AudioDuration": 3,
+                    "AudioPath": "",
+                    "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                    "PreEvent": "",
+                    "PostEvent": "",
+                    "Choices": [
+                      {
+                        "ShortText": "Continue",
+                        "LongText": "I\u0027m hardcoded to this cause, You don\u0027t have to sell it to me.",
+                        "Duration": 3,
+                        "AudioDuration": 3,
+                        "AudioPath": "",
+                        "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                        "PreEvent": "",
+                        "PostEvent": "",
+                        "Choices": [
+                          {
+                            "ShortText": "Continue",
+                            "LongText": "I\u0027m selling it to myself. It\u0027s always good to feel the weight of your own vigour.\n ",
+                            "Duration": 3,
+                            "AudioDuration": 3,
+                            "AudioPath": "",
+                            "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                            "PreEvent": "",
+                            "PostEvent": "",
+                            "Choices": [
+                              {
+                                "ShortText": "Continue",
+                                "LongText": "We\u0027re too good at this shit, it\u0027s a relatively simple job once you put aside the ramifications.\n",
+                                "Duration": 3,
+                                "AudioDuration": 3,
+                                "AudioPath": "",
+                                "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                                "PreEvent": "",
+                                "PostEvent": "",
+                                "Choices": [
+                                  {
+                                    "ShortText": "Continue",
+                                    "LongText": "The job\u0027s the job.",
+                                    "Duration": 3,
+                                    "AudioDuration": 3,
+                                    "AudioPath": "",
+                                    "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                                    "PreEvent": "",
+                                    "PostEvent": "",
+                                    "Choices": [
+                                      {
+                                        "ShortText": "Continue",
+                                        "LongText": "Exactly. Ping Ray, the sun is setting.",
+                                        "Duration": 3,
+                                        "AudioDuration": 3,
+                                        "AudioPath": "",
+                                        "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                                        "PreEvent": "",
+                                        "PostEvent": "",
+                                        "Choices": [
+                                          {
+                                            "ShortText": "Continue",
+                                            "LongText": "He\u0027ll be nervous.",
+                                            "Duration": 3,
+                                            "AudioDuration": 3,
+                                            "AudioPath": "",
+                                            "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                                            "PreEvent": "",
+                                            "PostEvent": "",
+                                            "Choices": [
+                                              {
+                                                "ShortText": "Continue",
+                                                "LongText": "He\u0027s always nervous before a job.",
+                                                "Duration": 3,
+                                                "AudioDuration": 3,
+                                                "AudioPath": "",
+                                                "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                                                "PreEvent": "",
+                                                "PostEvent": "",
+                                                "Choices": [
+                                                  {
+                                                    "ShortText": "Continue",
+                                                    "LongText": "This is not just another episode. Bring some levelers. Calm him down some.\n",
+                                                    "Duration": 3,
+                                                    "AudioDuration": 3,
+                                                    "AudioPath": "",
+                                                    "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                                                    "PreEvent": "",
+                                                    "PostEvent": "",
+                                                    "Choices": [
+                                                      {
+                                                        "ShortText": "Continue",
+                                                        "LongText": "Stim\u0027ed on the job?",
+                                                        "Duration": 3,
+                                                        "AudioDuration": 3,
+                                                        "AudioPath": "",
+                                                        "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                                                        "PreEvent": "",
+                                                        "PostEvent": "",
+                                                        "Choices": [
+                                                          {
+                                                            "ShortText": "Continue",
+                                                            "LongText": "That guy\u0027s always flying, no state of sober could put his feet back on the floor.\n",
+                                                            "Duration": 3,
+                                                            "AudioDuration": 3,
+                                                            "AudioPath": "",
+                                                            "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                                                            "PreEvent": "",
+                                                            "PostEvent": "",
+                                                            "Choices": [
+                                                              {
+                                                                "ShortText": "Continue",
+                                                                "LongText": "He\u0027ll be sound. Good head on his shoulders.",
+                                                                "Duration": 3,
+                                                                "AudioDuration": 3,
+                                                                "AudioPath": "",
+                                                                "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                                                                "PreEvent": "",
+                                                                "PostEvent": "",
+                                                                "Choices": [
+                                                                  {
+                                                                    "ShortText": "Continue",
+                                                                    "LongText": "Best ping him now, the night is here.",
+                                                                    "Duration": 3,
+                                                                    "AudioDuration": 3,
+                                                                    "AudioPath": "",
+                                                                    "SpeakerImagePath": "assets\\profiles\\robin1.png",
+                                                                    "PreEvent": "",
+                                                                    "PostEvent": "",
+                                                                    "Choices": [
+                                                                      {
+                                                                        "ShortText": "Continue",
+                                                                        "LongText": "I\u0027ll talk to you later. Keep the faith.",
+                                                                        "Duration": 3,
+                                                                        "AudioDuration": 3,
+                                                                        "AudioPath": "",
+                                                                        "SpeakerImagePath": "assets\\profiles\\icarus1.jpg",
+                                                                        "PreEvent": "",
+                                                                        "PostEvent": "",
+                                                                        "Choices": [
+                                                                          {
+                                                                            "ShortText": "Continue",
+                                                                            "LongText": "Always. ",
+                                                                            "Duration": 3,
+                                                                            "AudioDuration": 3,
+                                                                            "AudioPath": "",
+                                                                            "SpeakerImagePath": "",
+                                                                            "PreEvent": "",
+                                                                            "PostEvent": "",
+                                                                            "Choices": []
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

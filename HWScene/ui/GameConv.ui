@@ -1,0 +1,474 @@
+{
+  "ReferenceResolution": [
+    1235.6666,
+    701
+  ],
+  "Roots": [
+    {
+      "Type": "Virtual3D.UI.IImage",
+      "Name": "Object",
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\ui\\box2.png",
+        "Tint": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "KeepAspectRatio": false,
+        "ShowBorder": false,
+        "BorderColor": [
+          1,
+          1,
+          1,
+          0.4
+        ],
+        "BorderThickness": 1,
+        "Position": [
+          177.00003,
+          258.99997
+        ],
+        "Size": [
+          925.99994,
+          152
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "TDRotation": [
+          -26.2,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": [
+        {
+          "Type": "Virtual3D.UI.ICleverText",
+          "Name": "ConversationText",
+          "Properties": {
+            "HorizontalAlignment": "Left",
+            "VerticalAlignment": "Top",
+            "LineSpacing": 0,
+            "PaddingLeft": 0,
+            "PaddingRight": 0,
+            "PaddingTop": 0,
+            "PaddingBottom": 0,
+            "Position": [
+              10.0000305,
+              11
+            ],
+            "Size": [
+              900.89795,
+              131
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "Null",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "BackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Type": "Virtual3D.UI.IButton",
+      "Name": "Reply1",
+      "Properties": {
+        "IconOnly": false,
+        "HoverIconScale": 1.2,
+        "Color": [
+          0.5,
+          0.5,
+          0.5,
+          1
+        ],
+        "HoverColor": [
+          0.7,
+          0.7,
+          0.7,
+          1
+        ],
+        "BorderColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "IsSelected": false,
+        "SelectionColor": [
+          0.2,
+          0.4,
+          0.8,
+          1
+        ],
+        "TintIcon": true,
+        "UseIconButtonStyle": false,
+        "Position": [
+          187.00006,
+          424
+        ],
+        "Size": [
+          915.99994,
+          30
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "TDRotation": [
+          -25,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    },
+    {
+      "Type": "Virtual3D.UI.IButton",
+      "Name": "Reply2",
+      "Properties": {
+        "IconOnly": false,
+        "HoverIconScale": 1.2,
+        "Color": [
+          0.5,
+          0.5,
+          0.5,
+          1
+        ],
+        "HoverColor": [
+          0.7,
+          0.7,
+          0.7,
+          1
+        ],
+        "BorderColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "IsSelected": false,
+        "SelectionColor": [
+          0.2,
+          0.4,
+          0.8,
+          1
+        ],
+        "TintIcon": true,
+        "UseIconButtonStyle": false,
+        "Position": [
+          187.00006,
+          466
+        ],
+        "Size": [
+          915.99994,
+          30
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "TDRotation": [
+          -25,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    },
+    {
+      "Type": "Virtual3D.UI.IButton",
+      "Name": "Reply3",
+      "Properties": {
+        "IconOnly": false,
+        "HoverIconScale": 1.2,
+        "Color": [
+          0.5,
+          0.5,
+          0.5,
+          1
+        ],
+        "HoverColor": [
+          0.7,
+          0.7,
+          0.7,
+          1
+        ],
+        "BorderColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "IsSelected": false,
+        "SelectionColor": [
+          0.2,
+          0.4,
+          0.8,
+          1
+        ],
+        "TintIcon": true,
+        "UseIconButtonStyle": false,
+        "Position": [
+          187.00006,
+          510
+        ],
+        "Size": [
+          915.99994,
+          30
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "TDRotation": [
+          -25,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    },
+    {
+      "Type": "Virtual3D.UI.IImage",
+      "Name": "Object",
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\ui\\box1.png",
+        "Tint": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "KeepAspectRatio": false,
+        "ShowBorder": false,
+        "BorderColor": [
+          1,
+          1,
+          1,
+          0.4
+        ],
+        "BorderThickness": 1,
+        "Position": [
+          187.00006,
+          118.829994
+        ],
+        "Size": [
+          134.25403,
+          140.16997
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "TDRotation": [
+          0,
+          -25,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": [
+        {
+          "Type": "Virtual3D.UI.IImage",
+          "Name": "SpeakerImage",
+          "Properties": {
+            "TexturePath": "",
+            "Tint": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "KeepAspectRatio": false,
+            "ShowBorder": false,
+            "BorderColor": [
+              1,
+              1,
+              1,
+              0.4
+            ],
+            "BorderThickness": 1,
+            "Position": [
+              11.0000305,
+              15.17001
+            ],
+            "Size": [
+              111,
+              113.00001
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "BackgroundColor": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        }
+      ]
+    }
+  ]
+}

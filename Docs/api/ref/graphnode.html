@@ -1,0 +1,884 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GraphNode - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <strong>Virtual3D</strong>
+          <span>Documentation</span>
+        </div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Guides</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../index.html" data-search="api overview">API overview</a>
+  <a href="../gamenode.html" data-search="gamenode">GameNode</a>
+  <a href="../transforms.html" data-search="transforms">Transforms</a>
+  <a href="../raycasting.html" data-search="raycasting">Raycasting</a>
+  <a href="../physics-motion.html" data-search="physics">Physics</a>
+  <a href="../current-scene.html" data-search="currentscene">CurrentScene</a>
+  <a href="../input.html" data-search="input">Input</a>
+  <a href="../particle-fx.html" data-search="particle">Particle FX</a>
+  <a href="../math-random.html" data-search="math">Math</a>
+  <a href="../timing-debug.html" data-search="timing">Timing</a>
+</nav>
+<nav class="nav-section">
+  <h3>Reference</h3>
+  <a href="index.html" data-search="member reference">All types</a>
+  <a href="idynamicproperties.html" data-search="IDynamicProperties">IDynamicProperties</a>
+  <a href="gameobject.html" data-search="GameObject">GameObject</a>
+  <a href="graphnode.html" data-search="GraphNode" class="active">GraphNode</a>
+  <a href="../gamenode.html" data-search="GameNode">GameNode</a>
+  <a href="renderkind.html" data-search="RenderKind">RenderKind</a>
+  <a href="transformspace.html" data-search="TransformSpace">TransformSpace</a>
+  <a href="physicstype.html" data-search="PhysicsType">PhysicsType</a>
+  <a href="cameracomponent.html" data-search="CameraComponent">CameraComponent</a>
+  <a href="gamelight3d.html" data-search="GameLight3D">GameLight3D</a>
+  <a href="light3dtype.html" data-search="Light3DType">Light3DType</a>
+  <a href="prefabgen.html" data-search="PrefabGen">PrefabGen</a>
+  <a href="nodecomponent.html" data-search="NodeComponent">NodeComponent</a>
+  <a href="renderqueue.html" data-search="RenderQueue">RenderQueue</a>
+  <a href="staticmeshcomponent.html" data-search="StaticMeshComponent">StaticMeshComponent</a>
+  <a href="skeletalmeshcomponent.html" data-search="SkeletalMeshComponent">SkeletalMeshComponent</a>
+  <a href="animatorcomponent.html" data-search="AnimatorComponent">AnimatorComponent</a>
+  <a href="blendspacecomponent.html" data-search="BlendSpaceComponent">BlendSpaceComponent</a>
+  <a href="channel.html" data-search="Channel">Channel</a>
+  <a href="currentscene.html" data-search="CurrentScene">CurrentScene</a>
+  <a href="gameinput.html" data-search="GameInput">GameInput</a>
+  <a href="inputtype.html" data-search="InputType">InputType</a>
+  <a href="currentinput.html" data-search="CurrentInput">CurrentInput</a>
+  <a href="raycasthit.html" data-search="RayCastHit">RayCastHit</a>
+  <a href="particlefxnode.html" data-search="ParticleFXNode">ParticleFXNode</a>
+  <a href="particleeffectinstance.html" data-search="ParticleEffectInstance">ParticleEffectInstance</a>
+  <a href="particlefxplaybackmode.html" data-search="ParticleFxPlaybackMode">ParticleFxPlaybackMode</a>
+  <a href="particlefxscenebeginmode.html" data-search="ParticleFxSceneBeginMode">ParticleFxSceneBeginMode</a>
+  <a href="resourcemanager.html" data-search="ResourceManager">ResourceManager</a>
+  <a href="usermaterial.html" data-search="UserMaterial">UserMaterial</a>
+  <a href="material.html" data-search="Material">Material</a>
+  <a href="materialpbr.html" data-search="MaterialPBR">MaterialPBR</a>
+  <a href="scenescheduler.html" data-search="SceneScheduler">SceneScheduler</a>
+  <a href="debugdraw.html" data-search="DebugDraw">DebugDraw</a>
+  <a href="gamemaths.html" data-search="GameMaths">GameMaths</a>
+  <a href="gamerandom.html" data-search="GameRandom">GameRandom</a>
+  <a href="showineditorattribute.html" data-search="ShowInEditorAttribute">ShowInEditorAttribute</a>
+  <a href="userpropertyattribute.html" data-search="UserPropertyAttribute">UserPropertyAttribute</a>
+  <a href="hideineditorattribute.html" data-search="HideInEditorAttribute">HideInEditorAttribute</a>
+  <a href="rangeattribute.html" data-search="RangeAttribute">RangeAttribute</a>
+  <a href="ieditorwindow.html" data-search="IEditorWindow">IEditorWindow</a>
+  <a href="iwindow.html" data-search="IWindow">IWindow</a>
+  <a href="dialogs.html" data-search="Dialogs">Dialogs</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../editor/index.html" data-search="editor">Editor tools</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">API</a><span class="sep">/</span><a href="index.html">Reference</a><span class="sep">/</span><span>GraphNode</span></div>
+      </div>
+      <h1>GraphNode</h1>
+<p class="lead">3D scene node with transforms, components, tags, physics setup, and play/render lifecycle. Namespace: <code class="inline">Virtual3D.World</code>.</p>
+<div class="inherits"><strong>Inheritance:</strong> <a href="idynamicproperties.html"><code>IDynamicProperties</code></a> &rarr; <a href="gameobject.html"><code>GameObject</code></a> &rarr; <code>GraphNode</code></div><div class="callout"><strong>Complete surface:</strong> Includes inherited GameObject members used from 3D nodes.</div>
+
+<p><strong>76</strong> members (including inherited).</p>
+<div class="toc-api">  <a href="#sec-identity-and-tags">Identity and tags</a>
+  <a href="#sec-lifecycle">Lifecycle</a>
+  <a href="#sec-hierarchy-and-lookup">Hierarchy and lookup</a>
+  <a href="#sec-transforms">Transforms</a>
+  <a href="#sec-physics">Physics</a>
+  <a href="#sec-mesh-and-rendering">Mesh and rendering</a>
+  <a href="#sec-graphnode-other-">GraphNode (other)</a>
+  <a href="#sec-gameobject-other-">GameObject (other)</a></div>
+<h2 id="sec-identity-and-tags">Identity and tags</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.GameplayTags"><code>GameplayTags</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.AddTag"><code>AddTag</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.RemoveTag"><code>RemoveTag</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.HasTag"><code>HasTag</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.ClearTags"><code>ClearTags</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.Name"><code>Name</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Category"><code>Category</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.IsActive"><code>IsActive</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Tag"><code>Tag</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+</ul>
+<div class="member" id="GraphNode.GameplayTags">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.GameplayTags">GameplayTags</a></h3>
+  <code class="member-sig">IReadOnlyCollection&lt;string&gt; GameplayTags { get; }</code>
+  <p>Gameplay tags for FindNodesWithTag / HasTag.</p>
+
+</div>
+<div class="member" id="GraphNode.AddTag">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.AddTag">AddTag</a></h3>
+  <code class="member-sig">void AddTag(string tag)</code>
+  <p>Adds trimmed tag (case-insensitive); no-op if whitespace.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>tag</code></td><td><code>string</code></td><td><code>--</code></td><td>Gameplay tag string (trimmed; compared case-insensitively).</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.RemoveTag">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.RemoveTag">RemoveTag</a></h3>
+  <code class="member-sig">void RemoveTag(string tag)</code>
+  <p>Removes tag.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>tag</code></td><td><code>string</code></td><td><code>--</code></td><td>Gameplay tag string (trimmed; compared case-insensitively).</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.HasTag">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.HasTag">HasTag</a></h3>
+  <code class="member-sig">bool HasTag(string tag)</code>
+  <p>True if tag present.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>tag</code></td><td><code>string</code></td><td><code>--</code></td><td>Gameplay tag string (trimmed; compared case-insensitively).</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.ClearTags">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.ClearTags">ClearTags</a></h3>
+  <code class="member-sig">void ClearTags()</code>
+  <p>Clears all tags.</p>
+
+</div>
+<div class="member" id="GameObject.Name">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Name"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Name">Name</a></h3>
+  <code class="member-sig">string Name { get; set; }</code>
+  <p>Object name (default Object).</p>
+
+</div>
+<div class="member" id="GameObject.Category">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Category"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Category">Category</a></h3>
+  <code class="member-sig">string Category { get; set; }</code>
+  <p>Category string (default General).</p>
+
+</div>
+<div class="member" id="GameObject.IsActive">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.IsActive"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.IsActive">IsActive</a></h3>
+  <code class="member-sig">bool IsActive { get; set; }</code>
+  <p>Whether object is active and processing updates/rendering.</p>
+
+</div>
+<div class="member" id="GameObject.Tag">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Tag"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Tag">Tag</a></h3>
+  <code class="member-sig">object? Tag { get; set; }</code>
+  <p>Arbitrary tag.</p>
+
+</div>
+<h2 id="sec-lifecycle">Lifecycle</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.UpdateEnabled"><code>UpdateEnabled</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.IsPlaying"><code>IsPlaying</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.Update"><code>Update</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.Play"><code>Play</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.Stop"><code>Stop</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.OnUpdate"><code>OnUpdate</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.OnStop"><code>OnStop</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.OnDestroy"><code>OnDestroy</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.SaveState"><code>SaveState</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.RestoreState"><code>RestoreState</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.SaveConfig"><code>SaveConfig</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+</ul>
+<div class="member" id="GraphNode.UpdateEnabled">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.UpdateEnabled">UpdateEnabled</a></h3>
+  <code class="member-sig">bool UpdateEnabled { get; set; }</code>
+  <p>If false, Update returns early.</p>
+
+</div>
+<div class="member" id="GraphNode.IsPlaying">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.IsPlaying">IsPlaying</a></h3>
+  <code class="member-sig">bool IsPlaying { get; }</code>
+  <p>Play-mode flag.</p>
+
+</div>
+<div class="member" id="GraphNode.Update">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.Update">Update</a></h3>
+  <code class="member-sig">void Update(float dt)</code>
+  <p>If enabled: base.Update, then logic-graph OnTick when playing.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>dt</code></td><td><code>float</code></td><td><code>--</code></td><td>Frame delta time in seconds.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.Play">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.Play">Play</a></h3>
+  <code class="member-sig">void Play()</code>
+  <p>Sets playing; inits logic context; recurses children.</p>
+
+</div>
+<div class="member" id="GraphNode.Stop">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.Stop">Stop</a></h3>
+  <code class="member-sig">void Stop()</code>
+  <p>Clears playing; recurses stop.</p>
+
+</div>
+<div class="member" id="GameObject.OnUpdate">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.OnUpdate"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.OnUpdate">OnUpdate</a></h3>
+  <code class="member-sig">void OnUpdate(FrameEventArgs args)</code>
+  <p>Empty update hook.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>args</code></td><td><code>FrameEventArgs</code></td><td><code>--</code></td><td>Frame event arguments from the host loop.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.OnStop">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.OnStop"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.OnStop">OnStop</a></h3>
+  <code class="member-sig">void OnStop()</code>
+  <p>Empty stop hook.</p>
+
+</div>
+<div class="member" id="GameObject.OnDestroy">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.OnDestroy"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.OnDestroy">OnDestroy</a></h3>
+  <code class="member-sig">void OnDestroy()</code>
+  <p>Empty destroy hook.</p>
+
+</div>
+<div class="member" id="GameObject.SaveState">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.SaveState"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.SaveState">SaveState</a></h3>
+  <code class="member-sig">void SaveState()</code>
+  <p>Saves browsable writable props; recurses children.</p>
+
+</div>
+<div class="member" id="GameObject.RestoreState">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.RestoreState"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.RestoreState">RestoreState</a></h3>
+  <code class="member-sig">void RestoreState()</code>
+  <p>Restores saved props; recurses children.</p>
+
+</div>
+<div class="member" id="GameObject.SaveConfig">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.SaveConfig"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.SaveConfig">SaveConfig</a></h3>
+  <code class="member-sig">void SaveConfig()</code>
+  <p>Saves config to persistent store; empty default.</p>
+
+</div>
+<h2 id="sec-hierarchy-and-lookup">Hierarchy and lookup</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.Components"><code>Components</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.AddChild"><code>AddChild</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.AttachChildPreserveWorld"><code>AttachChildPreserveWorld</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.RemoveChild"><code>RemoveChild</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.AddComponent"><code>AddComponent</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.GetComponent"><code>GetComponent</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.GetComponents"><code>GetComponents</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.RemoveComponent"><code>RemoveComponent</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.Parent"><code>Parent</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Children"><code>Children</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.ClearChildren"><code>ClearChildren</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+</ul>
+<div class="member" id="GraphNode.Components">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.Components">Components</a></h3>
+  <code class="member-sig">IEnumerable&lt;NodeComponent&gt; Components { get; }</code>
+  <p>Children that are NodeComponent.</p>
+
+</div>
+<div class="member" id="GraphNode.AddChild">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.AddChild">AddChild</a></h3>
+  <code class="member-sig">void AddChild(GameObject child, bool preserveWorldTransform = true)</code>
+  <p>GraphNode-aware reparent; otherwise base.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>GameObject</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+  <tr><td><code>preserveWorldTransform</code></td><td><code>bool</code></td><td><code>true</code></td><td>When true, keep world transform after reparent.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.AttachChildPreserveWorld">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.AttachChildPreserveWorld">AttachChildPreserveWorld</a></h3>
+  <code class="member-sig">void AttachChildPreserveWorld(GraphNode childNode)</code>
+  <p>Editor reparent preserving world position/rotation.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>childNode</code></td><td><code>GraphNode</code></td><td><code>--</code></td><td>Child GraphNode.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.RemoveChild">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.RemoveChild">RemoveChild</a></h3>
+  <code class="member-sig">void RemoveChild(GameObject child)</code>
+  <p>Unparents GraphNode keeping world transform; clears graph.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>child</code></td><td><code>GameObject</code></td><td><code>--</code></td><td>Child object to reparent or remove.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.AddComponent">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.AddComponent">AddComponent</a></h3>
+  <code class="member-sig">T AddComponent&lt;T&gt;() where T : NodeComponent, new()</code>
+  <p>Creates and attaches component.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>NodeComponent</code></td><td><code>) where T :</code></td><td><code>--</code></td><td>The node component.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.GetComponent">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.GetComponent">GetComponent</a></h3>
+  <code class="member-sig">T? GetComponent&lt;T&gt;() where T : NodeComponent</code>
+  <p>First matching component or null.</p>
+
+</div>
+<div class="member" id="GraphNode.GetComponents">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.GetComponents">GetComponents</a></h3>
+  <code class="member-sig">IEnumerable&lt;T&gt; GetComponents&lt;T&gt;() where T : NodeComponent</code>
+  <p>All matching components.</p>
+
+</div>
+<div class="member" id="GraphNode.RemoveComponent">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.RemoveComponent">RemoveComponent</a></h3>
+  <code class="member-sig">void RemoveComponent(NodeComponent component)</code>
+  <p>OnDetach then remove if present.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>component</code></td><td><code>NodeComponent</code></td><td><code>--</code></td><td>Component instance.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.Parent">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Parent"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Parent">Parent</a></h3>
+  <code class="member-sig">GameObject? Parent { get; set; }</code>
+  <p>Parent; setter rejects hierarchy cycles.</p>
+
+</div>
+<div class="member" id="GameObject.Children">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Children"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Children">Children</a></h3>
+  <code class="member-sig">List&lt;GameObject&gt; Children { get; }</code>
+  <p>Child list (mutable).</p>
+
+</div>
+<div class="member" id="GameObject.ClearChildren">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.ClearChildren"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.ClearChildren">ClearChildren</a></h3>
+  <code class="member-sig">void ClearChildren()</code>
+  <p>Removes all children via RemoveChild.</p>
+
+</div>
+<h2 id="sec-transforms">Transforms</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.LocalPosition"><code>LocalPosition</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.LocalRotation"><code>LocalRotation</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.EulerRotation"><code>EulerRotation</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.LocalScale"><code>LocalScale</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.LocalMatrix"><code>LocalMatrix</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.WorldMatrix"><code>WorldMatrix</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.PrevWorldMatrix"><code>PrevWorldMatrix</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.HasMoved"><code>HasMoved</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.WorldPosition"><code>WorldPosition</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.WorldRotation"><code>WorldRotation</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.Forward"><code>Forward</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.Right"><code>Right</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.SetLocalRotationFromAnimation"><code>SetLocalRotationFromAnimation</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.Move"><code>Move</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.UpdateWorldTransform"><code>UpdateWorldTransform</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.ClearMovedFlag"><code>ClearMovedFlag</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.Position"><code>Position</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Rotation"><code>Rotation</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Direction"><code>Direction</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Scale"><code>Scale</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.Z"><code>Z</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.WorldDirection"><code>WorldDirection</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.WorldScale"><code>WorldScale</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+</ul>
+<div class="member" id="GraphNode.LocalPosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.LocalPosition">LocalPosition</a></h3>
+  <code class="member-sig">Vector3 LocalPosition { get; set; }</code>
+  <p>Local translation; dirties local matrix.</p>
+
+</div>
+<div class="member" id="GraphNode.LocalRotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.LocalRotation">LocalRotation</a></h3>
+  <code class="member-sig">Matrix4 LocalRotation { get; set; }</code>
+  <p>Local rotation matrix.</p>
+
+</div>
+<div class="member" id="GraphNode.EulerRotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.EulerRotation">EulerRotation</a></h3>
+  <code class="member-sig">Vector3 EulerRotation { get; set; }</code>
+  <p>Local rotation as pitch/yaw/roll degrees.</p>
+
+</div>
+<div class="member" id="GraphNode.LocalScale">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.LocalScale">LocalScale</a></h3>
+  <code class="member-sig">Vector3 LocalScale { get; set; }</code>
+  <p>Local scale.</p>
+
+</div>
+<div class="member" id="GraphNode.LocalMatrix">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.LocalMatrix">LocalMatrix</a></h3>
+  <code class="member-sig">Matrix4 LocalMatrix { get; }</code>
+  <p>Cached scale * rotation * translation.</p>
+
+</div>
+<div class="member" id="GraphNode.WorldMatrix">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.WorldMatrix">WorldMatrix</a></h3>
+  <code class="member-sig">Matrix4 WorldMatrix { get; }</code>
+  <p>Current world transform.</p>
+
+</div>
+<div class="member" id="GraphNode.PrevWorldMatrix">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.PrevWorldMatrix">PrevWorldMatrix</a></h3>
+  <code class="member-sig">Matrix4 PrevWorldMatrix { get; }</code>
+  <p>Previous-frame world matrix.</p>
+
+</div>
+<div class="member" id="GraphNode.HasMoved">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.HasMoved">HasMoved</a></h3>
+  <code class="member-sig">bool HasMoved { get; set; }</code>
+  <p>Moved/dirty transform flag.</p>
+
+</div>
+<div class="member" id="GraphNode.WorldPosition">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.WorldPosition">WorldPosition</a></h3>
+  <code class="member-sig">Vector3 WorldPosition { get; }</code>
+  <p>World translation from WorldMatrix (hides GameObject 2D).</p>
+
+</div>
+<div class="member" id="GraphNode.WorldRotation">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.WorldRotation">WorldRotation</a></h3>
+  <code class="member-sig">Matrix4 WorldRotation { get; }</code>
+  <p>World rotation matrix (hides GameObject float).</p>
+
+</div>
+<div class="member" id="GraphNode.Forward">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.Forward">Forward</a></h3>
+  <code class="member-sig">Vector3 Forward { get; }</code>
+  <p>World forward = -WorldMatrix.Row2.Xyz.</p>
+
+</div>
+<div class="member" id="GraphNode.Right">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.Right">Right</a></h3>
+  <code class="member-sig">Vector3 Right { get; }</code>
+  <p>World right = WorldMatrix.Row0.Xyz.</p>
+
+</div>
+<div class="member" id="GraphNode.SetLocalRotationFromAnimation">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.SetLocalRotationFromAnimation">SetLocalRotationFromAnimation</a></h3>
+  <code class="member-sig">void SetLocalRotationFromAnimation(Matrix4 value)</code>
+  <p>Sets animation-driven local rotation without armature euler sync path.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>value</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>Input value to remap or ease.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.Move">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.Move">Move</a></h3>
+  <code class="member-sig">void Move(Vector3 delta, TransformSpace space = TransformSpace.Local)</code>
+  <p>Translate in local or world space.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>delta</code></td><td><code>Vector3</code></td><td><code>--</code></td><td>Translation delta this call.</td></tr>
+  <tr><td><code>space</code></td><td><code>TransformSpace</code></td><td><code>TransformSpace.Local</code></td><td>TransformSpace.Local treats input in local axes; World uses world axes.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.UpdateWorldTransform">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.UpdateWorldTransform">UpdateWorldTransform</a></h3>
+  <code class="member-sig">void UpdateWorldTransform(Matrix4 parentMatrix)</code>
+  <p>Recomputes world matrix and recurses children.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>parentMatrix</code></td><td><code>Matrix4</code></td><td><code>--</code></td><td>Parent world matrix used to recompute this node WorldMatrix.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.ClearMovedFlag">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.ClearMovedFlag">ClearMovedFlag</a></h3>
+  <code class="member-sig">void ClearMovedFlag()</code>
+  <p>Clears HasMoved/BVHDirty recursively.</p>
+
+</div>
+<div class="member" id="GameObject.Position">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Position"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Position">Position</a></h3>
+  <code class="member-sig">Vector2 Position { get; set; }</code>
+  <p>Local 2D position.</p>
+
+</div>
+<div class="member" id="GameObject.Rotation">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Rotation"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Rotation">Rotation</a></h3>
+  <code class="member-sig">float Rotation { get; set; }</code>
+  <p>Local rotation in degrees.</p>
+
+</div>
+<div class="member" id="GameObject.Direction">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Direction"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Direction">Direction</a></h3>
+  <code class="member-sig">float Direction { get; set; }</code>
+  <p>Local direction offset in degrees.</p>
+
+</div>
+<div class="member" id="GameObject.Scale">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Scale"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Scale">Scale</a></h3>
+  <code class="member-sig">float Scale { get; set; }</code>
+  <p>Local scale.</p>
+
+</div>
+<div class="member" id="GameObject.Z">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.Z"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.Z">Z</a></h3>
+  <code class="member-sig">float Z { get; set; }</code>
+  <p>Layer depth or height.</p>
+
+</div>
+<div class="member" id="GameObject.WorldDirection">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.WorldDirection"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.WorldDirection">WorldDirection</a></h3>
+  <code class="member-sig">float WorldDirection { get; }</code>
+  <p>WorldRotation + Direction.</p>
+
+</div>
+<div class="member" id="GameObject.WorldScale">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.WorldScale"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.WorldScale">WorldScale</a></h3>
+  <code class="member-sig">float WorldScale { get; set; }</code>
+  <p>Parent scale times local; setter writes local from world.</p>
+
+</div>
+<h2 id="sec-physics">Physics</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.PhysicsType"><code>PhysicsType</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.IsStatic"><code>IsStatic</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.PhysicsBodyID"><code>PhysicsBodyID</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.CollisionLayer"><code>CollisionLayer</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.PhysicsEnabled"><code>PhysicsEnabled</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.OnCollisionEntered"><code>OnCollisionEntered</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GameObject.PhysicsBody"><code>PhysicsBody</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+</ul>
+<div class="member" id="GraphNode.PhysicsType">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.PhysicsType">PhysicsType</a></h3>
+  <code class="member-sig">PhysicsType PhysicsType { get; set; }</code>
+  <p>Physics shape type (default None).</p>
+
+</div>
+<div class="member" id="GraphNode.IsStatic">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.IsStatic">IsStatic</a></h3>
+  <code class="member-sig">bool IsStatic { get; set; }</code>
+  <p>Static physics flag.</p>
+
+</div>
+<div class="member" id="GraphNode.PhysicsBodyID">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.PhysicsBodyID">PhysicsBodyID</a></h3>
+  <code class="member-sig">BodyID? PhysicsBodyID { get; set; }</code>
+  <p>Jolt body id.</p>
+
+</div>
+<div class="member" id="GraphNode.CollisionLayer">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.CollisionLayer">CollisionLayer</a></h3>
+  <code class="member-sig">ushort CollisionLayer { get; set; }</code>
+  <p>Collision layer (default 1).</p>
+
+</div>
+<div class="member" id="GraphNode.PhysicsEnabled">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.PhysicsEnabled">PhysicsEnabled</a></h3>
+  <code class="member-sig">bool PhysicsEnabled { get; set; }</code>
+  <p>Physics enable flag.</p>
+
+</div>
+<div class="member" id="GraphNode.OnCollisionEntered">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.OnCollisionEntered">OnCollisionEntered</a></h3>
+  <code class="member-sig">void OnCollisionEntered(GraphNode other)</code>
+  <p>Collision enter hook.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>other</code></td><td><code>GraphNode</code></td><td><code>--</code></td><td>The other.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.PhysicsBody">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.PhysicsBody"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.PhysicsBody">PhysicsBody</a></h3>
+  <code class="member-sig">Body? PhysicsBody { get; set; }</code>
+  <p>2D Aether physics body.</p>
+
+</div>
+<h2 id="sec-mesh-and-rendering">Mesh and rendering</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.RenderKind"><code>RenderKind</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.IsVisible"><code>IsVisible</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.PlayAnimation"><code>PlayAnimation</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.SetMaterial"><code>SetMaterial</code></a> <span class="member-kind">method</span></li>
+  <li><a href="#GraphNode.Render"><code>Render</code></a> <span class="member-kind">method</span></li>
+</ul>
+<div class="member" id="GraphNode.RenderKind">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.RenderKind">RenderKind</a></h3>
+  <code class="member-sig">RenderKind RenderKind { get; set; }</code>
+  <p>Propagates to child GraphNodes; dirties renderer caches.</p>
+
+</div>
+<div class="member" id="GraphNode.IsVisible">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.IsVisible">IsVisible</a></h3>
+  <code class="member-sig">bool IsVisible { get; set; }</code>
+  <p>Visibility; gates Render().</p>
+
+</div>
+<div class="member" id="GraphNode.PlayAnimation">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.PlayAnimation">PlayAnimation</a></h3>
+  <code class="member-sig">void PlayAnimation(string name)</code>
+  <p>Forwards to AnimatorComponent if present.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>name</code></td><td><code>string</code></td><td><code>--</code></td><td>Object, clip, action, cooldown, or asset name.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.SetMaterial">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.SetMaterial">SetMaterial</a></h3>
+  <code class="member-sig">void SetMaterial(Material material)</code>
+  <p>Recursively sets material on mesh components.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>material</code></td><td><code>Material</code></td><td><code>--</code></td><td>Material applied recursively to mesh components.</td></tr>
+</table>
+</div>
+<div class="member" id="GraphNode.Render">
+  <div class="member-kind">method</div>
+  
+  <h3><a href="#GraphNode.Render">Render</a></h3>
+  <code class="member-sig">void Render()</code>
+  <p>If visible: renders enabled components then children.</p>
+
+</div>
+<h2 id="sec-graphnode-other-">GraphNode (other)</h2>
+<ul class="toc">
+  <li><a href="#GraphNode.IsArmatureNode"><code>IsArmatureNode</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.OffsetRotationMatrix"><code>OffsetRotationMatrix</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.BVHDirty"><code>BVHDirty</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.Graph"><code>Graph</code></a> <span class="member-kind">property</span></li>
+  <li><a href="#GraphNode.LogicGraph"><code>LogicGraph</code></a> <span class="member-kind">property</span></li>
+</ul>
+<div class="member" id="GraphNode.IsArmatureNode">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.IsArmatureNode">IsArmatureNode</a></h3>
+  <code class="member-sig">bool IsArmatureNode { get; set; }</code>
+  <p>Affects LocalRotation / matrix combine with OffsetRotationMatrix.</p>
+
+</div>
+<div class="member" id="GraphNode.OffsetRotationMatrix">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.OffsetRotationMatrix">OffsetRotationMatrix</a></h3>
+  <code class="member-sig">Matrix4 OffsetRotationMatrix { get; set; }</code>
+  <p>Armature offset rotation.</p>
+
+</div>
+<div class="member" id="GraphNode.BVHDirty">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.BVHDirty">BVHDirty</a></h3>
+  <code class="member-sig">bool BVHDirty { get; }</code>
+  <p>BVH dirty flag.</p>
+
+</div>
+<div class="member" id="GraphNode.Graph">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.Graph">Graph</a></h3>
+  <code class="member-sig">GameGraph? Graph { get; }</code>
+  <p>Owning graph.</p>
+
+</div>
+<div class="member" id="GraphNode.LogicGraph">
+  <div class="member-kind">property</div>
+  
+  <h3><a href="#GraphNode.LogicGraph">LogicGraph</a></h3>
+  <code class="member-sig">EditorGraph? LogicGraph { get; set; }</code>
+  <p>Visual logic graph asset.</p>
+
+</div>
+<h2 id="sec-gameobject-other-">GameObject (other)</h2>
+<ul class="toc">
+  <li><a href="#GameObject.IsExpanded"><code>IsExpanded</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.IsEditorTransient"><code>IsEditorTransient</code></a> <span class="member-kind">property</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.IsPropertyVisible"><code>IsPropertyVisible</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.RenderEditor"><code>RenderEditor</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+  <li><a href="#GameObject.GetUniqueName"><code>GetUniqueName</code></a> <span class="member-kind">method</span> <span class="member-kind">inherited</span></li>
+</ul>
+<div class="member" id="GameObject.IsExpanded">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.IsExpanded"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.IsExpanded">IsExpanded</a></h3>
+  <code class="member-sig">bool IsExpanded { get; set; }</code>
+  <p>Editor tree expansion.</p>
+
+</div>
+<div class="member" id="GameObject.IsEditorTransient">
+  <div class="member-kind">property</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.IsEditorTransient"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.IsEditorTransient">IsEditorTransient</a></h3>
+  <code class="member-sig">bool IsEditorTransient { get; set; }</code>
+  <p>Skips editor rendering when true.</p>
+
+</div>
+<div class="member" id="GameObject.IsPropertyVisible">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.IsPropertyVisible"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.IsPropertyVisible">IsPropertyVisible</a></h3>
+  <code class="member-sig">bool IsPropertyVisible(string propertyName)</code>
+  <p>Always true (IDynamicProperties).</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>propertyName</code></td><td><code>string</code></td><td><code>--</code></td><td>Property name used by the inspector filter.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.RenderEditor">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.RenderEditor"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.RenderEditor">RenderEditor</a></h3>
+  <code class="member-sig">void RenderEditor(Draw2D renderer, GameCamera camera, Vector2 viewCenter, float iconSize, bool isSelected)</code>
+  <p>Editor render hook; skips if IsEditorTransient.</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>renderer</code></td><td><code>Draw2D</code></td><td><code>--</code></td><td>Draw2D or game renderer used for the call.</td></tr>
+  <tr><td><code>camera</code></td><td><code>GameCamera</code></td><td><code>--</code></td><td>CameraComponent to bind as ActiveCamera.</td></tr>
+  <tr><td><code>viewCenter</code></td><td><code>Vector2</code></td><td><code>--</code></td><td>Editor view center in world/UI space.</td></tr>
+  <tr><td><code>iconSize</code></td><td><code>float</code></td><td><code>--</code></td><td>Editor icon size in pixels.</td></tr>
+  <tr><td><code>isSelected</code></td><td><code>bool</code></td><td><code>--</code></td><td>True when the object is the editor selection.</td></tr>
+</table>
+</div>
+<div class="member" id="GameObject.GetUniqueName">
+  <div class="member-kind">method</div>
+  <div class="member-inherited">Inherited from <a href="gameobject.html#GameObject.GetUniqueName"><code>GameObject</code></a></div>
+  <h3><a href="#GameObject.GetUniqueName">GetUniqueName</a></h3>
+  <code class="member-sig">static string GetUniqueName(string baseName, IEnumerable&lt;string&gt; existingNames)</code>
+  <p>Returns unique name baseName, baseName_1, ...</p>
+<table class="api-table param-table">
+  <tr><th>Parameter</th><th>Type</th><th>Default</th><th>Description</th></tr>
+  <tr><td><code>baseName</code></td><td><code>string</code></td><td><code>--</code></td><td>Preferred name before uniqueness suffixes.</td></tr>
+  <tr><td><code>existingNames</code></td><td><code>IEnumerable&lt;string&gt;</code></td><td><code>--</code></td><td>Names already in use.</td></tr>
+</table>
+</div>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

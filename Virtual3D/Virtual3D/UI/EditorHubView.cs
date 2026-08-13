@@ -1,0 +1,686 @@
+using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
+using Virtual3D.Core;
+using Virtual3D.Draw;
+using Virtual3D.States;
+using Virtual3D.UI;
+using VirtualEditor.States;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Font = Virtual3D.Draw.Font;
+
+namespace VirtualEditor.UI
+{
+    public enum EditorHubCategory
+    {
+        All,
+        Scene,
+        Shading,
+        UI,
+        Project,
+        Development
+    }
+
+    /// <summary>Professional workspace launcher for the editor home screen.</summary>
+    public sealed class EditorHubView : UIControl
+    {
+        private const float HeaderHeight = 76f;
+        private const float FooterHeight = 44f;
+        private const float SidebarWidth = 228f;
+        private const float ContentPadding = 20f;
+        private const float CardGap = 16f;
+        private const float CardWidth = 240f;
+        private const float CardHeight = 136f;
+        private const float SearchBarHeight = 32f;
+        private const float SearchToGridGap = 20f;
+
+        private readonly IStateHost _host;
+        private readonly Action _browseProject;
+        private readonly List<WorkspaceDef> _workspaces;
+        private readonly HashSet<string> _pinnedWorkspaceIds;
+        private readonly List<EditorHubSidebarItem> _sidebarItems = new();
+
+        private IImage? _logoImage;
+        private TextLabel? _titleLabel;
+        private TextLabel? _subtitleLabel;
+        private EnumSelector? _themeSelector;
+        private EnumSelector? _backendSelector;
+        private TextInput? _searchInput;
+        private IScrollContainer? _scrollContainer;
+        private IVBox? _gridContent;
+        private IHBox? _footerBar;
+        private TextLabel? _projectPathLabel;
+
+        private EditorHubCategory _activeCategory = EditorHubCategory.All;
+        private string _searchQuery = "";
+        private bool _gridBuilt;
+        private float _lastGridWidth;
+
+        public EnumSelector? ThemeSelector => _themeSelector;
+        public EnumSelector? BackendSelector => _backendSelector;
+
+        public EditorHubView(IStateHost host, Action browseProject)
+        {
+            _host = host;
+            _browseProject = browseProject;
+            AcceptsChildren = true;
+            CanBeEdited = true;
+
+            _workspaces = BuildWorkspaceCatalog();
+            _pinnedWorkspaceIds = new HashSet<string>(
+                _workspaces.Where(w => w.DefaultPinned).Select(w => w.Id),
+                StringComparer.OrdinalIgnoreCase);
+            BuildUi();
+        }
+
+        public void AttachThemeSelector(EnumSelector selector)
+        {
+            _themeSelector = selector;
+            AddChild(selector);
+            LayoutChrome();
+        }
+
+        public void AttachBackendSelector(EnumSelector selector)
+        {
+            _backendSelector = selector;
+            AddChild(selector);
+            LayoutChrome();
+        }
+
+        public void SetProjectPath(string path)
+        {
+            if (_projectPathLabel != null)
+                _projectPathLabel.Text = string.IsNullOrEmpty(path) ? "No project selected" : path;
+        }
+
+        public void HandleResize(Vector2 size)
+        {
+            Size = size;
+            LayoutChrome();
+        }
+
+        public override float GetContentHeight() => Size.Y;
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            var theme = GameUI.CurrentTheme;
+            float radius = theme?.CornerRadius ?? 0f;
+            RefreshThemedColors(theme);
+
+            Vector4 bgTop = theme?.HubBgTopColor ?? new Vector4(0.07f, 0.08f, 0.11f, 1f);
+            Vector4 bgBottom = theme?.HubBgBottomColor ?? new Vector4(0.05f, 0.06f, 0.08f, 1f);
+            renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, radius, BlendMode.Solid);
+
+            Vector4 vignette = theme?.HubOverlayColor ?? new Vector4(0.02f, 0.03f, 0.06f, 0.35f);
+            renderer.DrawRect(Vector2.Zero, Size, vignette, null, BlendMode.Alpha);
+
+            Vector4 separator = theme?.HubSeparatorColor ?? new Vector4(0.22f, 0.24f, 0.28f, 0.55f);
+            float headerY = HeaderHeight;
+            renderer.DrawRect(new Vector2(0, headerY - 1), new Vector2(Size.X, 1), separator, null, BlendMode.Alpha);
+
+            float footerTop = Size.Y - FooterHeight;
+            renderer.DrawRect(new Vector2(0, footerTop), new Vector2(Size.X, 1), separator, null, BlendMode.Alpha);
+            renderer.DrawRoundedRect(new Vector2(0, footerTop), new Vector2(Size.X, FooterHeight), theme?.HubFooterBgColor ?? new Vector4(0.06f, 0.07f, 0.09f, 0.92f), 0f, BlendMode.Solid);
+
+            float sidebarRight = SidebarWidth;
+            renderer.DrawRect(new Vector2(sidebarRight, HeaderHeight), new Vector2(1, footerTop - HeaderHeight), theme?.HubSidebarDividerColor ?? new Vector4(0.18f, 0.20f, 0.24f, 0.5f), null, BlendMode.Alpha);
+
+            base.OnRender(renderer, font);
+        }
+
+        private void RefreshThemedColors(UITheme? theme)
+        {
+            if (theme == null) return;
+
+            if (_titleLabel != null) _titleLabel.TextColor = theme.HubTitleTextColor;
+            if (_subtitleLabel != null) _subtitleLabel.TextColor = theme.HubSubtitleTextColor;
+            if (_projectPathLabel != null) _projectPathLabel.TextColor = theme.HubProjectPathTextColor;
+
+            if (_searchInput != null)
+            {
+                _searchInput.BackgroundColor = theme.InputBgColor;
+                _searchInput.FocusedBackgroundColor = theme.InputFocusedBgColor;
+                _searchInput.BorderColor = theme.InputBorderColor;
+            }
+        }
+
+        private void BuildUi()
+        {
+            string logoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor/starsignal.png");
+            if (File.Exists(logoPath))
+            {
+                _logoImage = new IImage
+                {
+                    Image = new Tex2D(logoPath),
+                    Size = new Vector2(168, 84)
+                };
+                AddChild(_logoImage);
+            }
+
+            _titleLabel = new TextLabel
+            {
+                Text = ProductInfo.Title,
+                TextScale = 1.15f,
+                TextColor = new Vector4(0.95f, 0.96f, 0.98f, 1f)
+            };
+            AddChild(_titleLabel);
+
+            _subtitleLabel = new TextLabel
+            {
+                Text = "Choose a workspace to begin",
+                TextScale = 0.72f,
+                TextColor = new Vector4(0.62f, 0.66f, 0.72f, 1f)
+            };
+            AddChild(_subtitleLabel);
+
+            _searchInput = new TextInput
+            {
+                Placeholder = "Search workspaces...",
+                TextScale = 0.75f,
+                CanFocus = true,
+                BackgroundColor = new Vector4(0.10f, 0.11f, 0.14f, 1f),
+                FocusedBackgroundColor = new Vector4(0.13f, 0.15f, 0.19f, 1f),
+                BorderColor = new Vector4(0.28f, 0.30f, 0.34f, 1f)
+            };
+            _searchInput.OnTextChanged += query =>
+            {
+                _searchQuery = query ?? "";
+                RebuildGrid();
+            };
+            // Added to tree after scroll container so it paints above the grid if bounds overlap.
+
+            string[] sidebarLabels =
+            {
+                "All Workspaces",
+                "Scene & World",
+                "Shading & Effects",
+                "UI & Scripting",
+                "Project",
+                "Development"
+            };
+            EditorHubCategory[] categories =
+            {
+                EditorHubCategory.All,
+                EditorHubCategory.Scene,
+                EditorHubCategory.Shading,
+                EditorHubCategory.UI,
+                EditorHubCategory.Project,
+                EditorHubCategory.Development
+            };
+
+            for (int i = 0; i < sidebarLabels.Length; i++)
+            {
+                var cat = categories[i];
+                var item = new EditorHubSidebarItem
+                {
+                    Label = sidebarLabels[i],
+                    Category = cat,
+                    IsSelected = cat == _activeCategory
+                };
+                item.OnClick = () => SelectCategory(cat);
+                _sidebarItems.Add(item);
+                AddChild(item);
+            }
+
+            _gridContent = new IVBox
+            {
+                AutoSizeChildren = false,
+                Interval = 12f,
+                Padding = new Vector4(0, 10, 8, 12)
+            };
+
+            _scrollContainer = new IScrollContainer
+            {
+                ClipsContent = true,
+                AllowScrolling = true
+            };
+            _scrollContainer.SetContent(_gridContent);
+            AddChild(_scrollContainer);
+
+            AddChild(_searchInput);
+
+            _footerBar = new IHBox
+            {
+                AutoSizeChildren = false,
+                Interval = 12f,
+                Padding = new Vector4(16, 8, 16, 8),
+                VerticalAlignment = VAlignment.Center
+            };
+
+            var browseBtn = new TextButton
+            {
+                Text = "Browse Project…",
+                Size = new Vector2(148, 28),
+                TextScale = 0.78f,
+                ShowBody = true,
+                HorizontalAlignment = UIAlignment.Center,
+                Tooltip = "Select the root folder of your game project"
+            };
+            browseBtn.OnClick = _browseProject;
+            _footerBar.AddChild(browseBtn);
+
+            _projectPathLabel = new TextLabel
+            {
+                Text = ProjectInfo.CurrentProjectPath,
+                TextScale = 0.72f,
+                TextColor = new Vector4(0.65f, 0.68f, 0.74f, 1f)
+            };
+            _footerBar.AddChild(_projectPathLabel);
+
+            AddChild(_footerBar);
+        }
+
+        public void SelectCategory(EditorHubCategory category)
+        {
+            _activeCategory = category;
+            foreach (var item in _sidebarItems)
+                item.IsSelected = item.Category == category;
+            RebuildGrid();
+        }
+
+        private void LayoutChrome()
+        {
+            float w = Size.X;
+            float h = Size.Y;
+            float mainLeft = SidebarWidth + ContentPadding;
+            float mainWidth = Math.Max(200f, w - mainLeft - ContentPadding);
+            float mainTop = HeaderHeight + ContentPadding;
+            float mainBottom = h - FooterHeight - ContentPadding;
+            float mainHeight = Math.Max(120f, mainBottom - mainTop);
+
+            if (_logoImage != null)
+                _logoImage.Position = new Vector2(w - _logoImage.Size.X - 24f, 14f);
+
+            if (_titleLabel != null)
+            {
+                _titleLabel.Position = new Vector2(24f, 18f);
+                _titleLabel.Size = new Vector2(320f, 28f);
+            }
+
+            if (_subtitleLabel != null)
+            {
+                _subtitleLabel.Position = new Vector2(24f, 46f);
+                _subtitleLabel.Size = new Vector2(360f, 20f);
+            }
+
+            if (_backendSelector != null)
+            {
+                _backendSelector.Position = new Vector2(w - 392f, h - FooterHeight + 10f);
+                _backendSelector.Size = new Vector2(176f, 24f);
+            }
+
+            if (_themeSelector != null)
+            {
+                _themeSelector.Position = new Vector2(w - 196f, h - FooterHeight + 10f);
+                _themeSelector.Size = new Vector2(176f, 24f);
+            }
+
+            float sidebarTop = HeaderHeight + 12f;
+            float itemH = 34f;
+            float itemGap = 4f;
+            for (int i = 0; i < _sidebarItems.Count; i++)
+            {
+                var item = _sidebarItems[i];
+                item.Position = new Vector2(12f, sidebarTop + i * (itemH + itemGap));
+                item.Size = new Vector2(SidebarWidth - 24f, itemH);
+            }
+
+            if (_searchInput != null)
+            {
+                _searchInput.Position = new Vector2(mainLeft, mainTop);
+                _searchInput.Size = new Vector2(Math.Min(360f, mainWidth), SearchBarHeight);
+            }
+
+            float gridTop = mainTop + SearchBarHeight + SearchToGridGap;
+            float gridHeight = mainBottom - gridTop;
+            if (_scrollContainer != null)
+            {
+                _scrollContainer.Position = new Vector2(mainLeft, gridTop);
+                _scrollContainer.Size = new Vector2(mainWidth, gridHeight);
+                _scrollContainer.UpdateLayout();
+            }
+
+            if (_gridContent != null && _gridBuilt)
+                _gridContent.Size = new Vector2(GetGridRowWidth(), _gridContent.GetContentHeight());
+
+            if (!_gridBuilt && mainWidth > 200f && h > HeaderHeight + FooterHeight + 120f)
+            {
+                _gridBuilt = true;
+                _lastGridWidth = mainWidth;
+                RebuildGrid();
+            }
+            else if (_gridBuilt && Math.Abs(mainWidth - _lastGridWidth) > 48f)
+            {
+                _lastGridWidth = mainWidth;
+                RebuildGrid();
+            }
+
+            if (_footerBar != null)
+            {
+                _footerBar.Position = new Vector2(0, h - FooterHeight);
+                float footerReserve = (_themeSelector != null ? 200f : 0f) + (_backendSelector != null ? 200f : 0f);
+                _footerBar.Size = new Vector2(w - footerReserve, FooterHeight);
+                if (_projectPathLabel != null)
+                    _projectPathLabel.Size = new Vector2(Math.Max(120f, w - 380f - footerReserve), 28f);
+            }
+        }
+
+        private float GetGridRowWidth() =>
+            Math.Max(200f, Size.X - SidebarWidth - ContentPadding * 2f) - 24f;
+
+        private void RebuildGrid()
+        {
+            if (_gridContent == null)
+                return;
+
+            _gridContent.ClearChildren();
+
+            var visible = FilterWorkspaces().ToList();
+            if (visible.Count == 0)
+            {
+                var empty = new TextLabel
+                {
+                    Text = "No workspaces match your search.",
+                    TextScale = 0.8f,
+                    TextColor = GameUI.CurrentTheme?.HubMutedTextColor ?? new Vector4(0.55f, 0.58f, 0.64f, 1f),
+                    Size = new Vector2(400, 24)
+                };
+                _gridContent.AddChild(empty);
+                LayoutChrome();
+                return;
+            }
+
+            if (_activeCategory == EditorHubCategory.All)
+            {
+                var pinned = visible.Where(IsPinned).ToList();
+                AddSection("Pinned", pinned, showClear: pinned.Count > 0);
+                AddSection("Scene & World", visible.Where(w => w.Category == EditorHubCategory.Scene && !IsPinned(w)));
+                AddSection("Shading & Effects", visible.Where(w => w.Category == EditorHubCategory.Shading && !IsPinned(w)));
+                AddSection("UI & Scripting", visible.Where(w => w.Category == EditorHubCategory.UI && !IsPinned(w)));
+                AddSection("Project", visible.Where(w => w.Category == EditorHubCategory.Project && !IsPinned(w)));
+                AddSection("Development", visible.Where(w => w.Category == EditorHubCategory.Development && !IsPinned(w)));
+            }
+            else
+            {
+                AddCardRows(visible);
+            }
+
+            LayoutChrome();
+        }
+
+        private bool IsPinned(WorkspaceDef workspace) =>
+            _pinnedWorkspaceIds.Contains(workspace.Id);
+
+        private void ClearPinnedWorkspaces()
+        {
+            _pinnedWorkspaceIds.Clear();
+            RebuildGrid();
+        }
+
+        private void AddSection(string title, IEnumerable<WorkspaceDef> items, bool showClear = false)
+        {
+            var list = items.ToList();
+            if (list.Count == 0)
+                return;
+
+            if (title == "Pinned" && showClear)
+            {
+                float rowWidth = GetGridRowWidth();
+                var headerRow = new IHBox
+                {
+                    AutoSizeChildren = false,
+                    Interval = 10f,
+                    Size = new Vector2(rowWidth, 30f),
+                    VerticalAlignment = VAlignment.Center
+                };
+
+                var header = new EditorHubSectionHeader
+                {
+                    Title = title,
+                    Size = new Vector2(rowWidth - 80f, 26f)
+                };
+                headerRow.AddChild(header);
+
+                var clearBtn = new TextButton
+                {
+                    Text = "Clear",
+                    Size = new Vector2(72f, 26f),
+                    TextScale = 0.68f,
+                    ShowBody = true,
+                    HorizontalAlignment = UIAlignment.Center,
+                    Tooltip = "Unpin all workspaces"
+                };
+                clearBtn.OnClick = ClearPinnedWorkspaces;
+                headerRow.AddChild(clearBtn);
+                _gridContent!.AddChild(headerRow);
+            }
+            else
+            {
+                var header = new EditorHubSectionHeader
+                {
+                    Title = title,
+                    Size = new Vector2(GetGridRowWidth(), 26)
+                };
+                _gridContent!.AddChild(header);
+            }
+
+            AddCardRows(list);
+        }
+
+        private void AddCardRows(IEnumerable<WorkspaceDef> items)
+        {
+            var list = items.ToList();
+            if (list.Count == 0)
+                return;
+
+            float rowWidth = GetGridRowWidth();
+            float cardW = CardWidth;
+            float rowH = CardHeight * 1.2f;
+            int cardsPerRow = Math.Max(1, (int)((rowWidth + CardGap) / (cardW + CardGap)));
+
+            for (int i = 0; i < list.Count; i += cardsPerRow)
+            {
+                var row = new EditorHubCardRow
+                {
+                    CardGap = CardGap,
+                    BaseCardHeight = CardHeight,
+                    Size = new Vector2(rowWidth, rowH)
+                };
+
+                for (int c = 0; c < cardsPerRow; c++)
+                {
+                    int idx = i + c;
+                    if (idx >= list.Count)
+                        break;
+
+                    var def = list[idx];
+                    var card = new EditorHubWorkspaceCard
+                    {
+                        BaseSize = new Vector2(cardW, CardHeight),
+                        Title = def.Title,
+                        Description = def.Description,
+                        Icon = def.Icon,
+                        AccentColor = def.Accent,
+                        Size = new Vector2(cardW, CardHeight),
+                        Tooltip = def.Title
+                    };
+                    card.OnClick = () => _host.PushState(def.Create());
+                    row.AddChild(card);
+                }
+
+                _gridContent!.AddChild(row);
+            }
+        }
+
+        private IEnumerable<WorkspaceDef> FilterWorkspaces()
+        {
+            string q = _searchQuery.Trim();
+            foreach (var ws in _workspaces)
+            {
+                if (_activeCategory != EditorHubCategory.All && ws.Category != _activeCategory)
+                    continue;
+
+                if (!string.IsNullOrEmpty(q))
+                {
+                    bool match =
+                        ws.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        ws.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        ws.Tags.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase));
+                    if (!match)
+                        continue;
+                }
+
+                yield return ws;
+            }
+        }
+
+        private static List<WorkspaceDef> BuildWorkspaceCatalog()
+        {
+            return new List<WorkspaceDef>
+            {
+                new("3d-scene-editor", "3D Scene Editor", "Author levels, place entities, and preview gameplay in real time.",
+                    EditorHubCategory.Scene, true,
+                    ProceduralIcons.Model32, new Vector4(0.35f, 0.55f, 0.95f, 1f),
+                    () => new S3DEditor(), "3d", "scene", "level"),
+                new("material-editor", "Material Editor", "Create and tune shaders, textures, and surface properties.",
+                    EditorHubCategory.Shading, true,
+                    ProceduralIcons.Material128, new Vector4(0.85f, 0.45f, 0.25f, 1f),
+                    () => new SMaterialEditor(), "shader", "material", "pbr"),
+                new("project-manager", "Project Manager", "Manage project settings, builds, and content packaging.",
+                    EditorHubCategory.Project, true,
+                    ProceduralIcons.Folder32, new Vector4(0.50f, 0.58f, 0.68f, 1f),
+                    () => new SProjectManager(), "project", "build", "settings"),
+                new("map-editor", "Map Editor", "Design 2D maps, tiles, and world layout data.",
+                    EditorHubCategory.Scene, false,
+                    ProceduralIcons.Clean32, new Vector4(0.25f, 0.72f, 0.55f, 1f),
+                    () => new SMapEditor(), "map", "2d", "tile"),
+                new("raycast-editor", "Raycast Editor", "Debug physics queries, traces, and collision tests.",
+                    EditorHubCategory.Scene, false,
+                    ProceduralIcons.SceneView, new Vector4(0.90f, 0.35f, 0.40f, 1f),
+                    () => new SRaycastEditor(), "physics", "raycast", "collision"),
+                new("fx-designer", "FX Designer", "Author particle systems, visual effects, and emitters.",
+                    EditorHubCategory.Shading, false,
+                    ProceduralIcons.PFX32, new Vector4(0.95f, 0.55f, 0.25f, 1f),
+                    () => new SFXDesigner(), "vfx", "particles", "effects"),
+                new("s3d-particle-fx", "S3D Particle FX", "Author 3D particle effects with scene preview and docking layout.",
+                    EditorHubCategory.Shading, false,
+                    ProceduralIcons.PFX32, new Vector4(0.90f, 0.40f, 0.65f, 1f),
+                    () => new S3DParticleFX(), "vfx", "particles", "3d"),
+                new("postprocess-designer", "Post Process Designer", "Tune bloom, color grading, and screen-space effects.",
+                    EditorHubCategory.Shading, false,
+                    ProceduralIcons.PostProcess32, new Vector4(0.65f, 0.35f, 0.85f, 1f),
+                    () => new SPostProcessDesigner(), "post", "bloom", "color"),
+                new("gui-designer", "GUI Designer", "Build menus, HUD layouts, and interactive UI screens.",
+                    EditorHubCategory.UI, false,
+                    ProceduralIcons.Window32, new Vector4(0.30f, 0.70f, 0.85f, 1f),
+                    () => new SGUIDesigner(), "ui", "hud", "menu"),
+                new("logic-graph-editor", "Logic Graph Editor", "Wire gameplay logic with visual node graphs.",
+                    EditorHubCategory.UI, false,
+                    ProceduralIcons.LogicGraph32, new Vector4(0.55f, 0.45f, 0.90f, 1f),
+                    () => new SLogicGraphEditor(), "logic", "nodes", "script"),
+                new("code-editor", "Code Editor", "Edit C# gameplay scripts with syntax highlighting.",
+                    EditorHubCategory.UI, false,
+                    ProceduralIcons.Clean32, new Vector4(0.40f, 0.75f, 0.45f, 1f),
+                    () => new SCodeEditor(), "code", "csharp", "script"),
+                new("engine-test", "Engine Test", "Internal 3D engine experiments and renderer benchmarks.",
+                    EditorHubCategory.Development, false,
+                    ProceduralIcons.Physics, new Vector4(0.55f, 0.55f, 0.60f, 1f),
+                    () => new SEngineTestSelector(), "test", "engine", "debug"),
+                new("docking-test", "Docking Test", "Prototype multi-panel docking and window layout.",
+                    EditorHubCategory.Development, false,
+                    ProceduralIcons.Window32, new Vector4(0.45f, 0.45f, 0.50f, 1f),
+                    () => new SDockingWindowsTest(), "docking", "layout", "test")
+            };
+        }
+
+        private sealed class WorkspaceDef
+        {
+            public string Id { get; }
+            public string Title { get; }
+            public string Description { get; }
+            public EditorHubCategory Category { get; }
+            public bool DefaultPinned { get; }
+            public Tex2D? Icon { get; }
+            public Vector4 Accent { get; }
+            public Func<State> Create { get; }
+            public string[] Tags { get; }
+
+            public WorkspaceDef(string id, string title, string description, EditorHubCategory category, bool defaultPinned,
+                Tex2D? icon, Vector4 accent, Func<State> create, params string[] tags)
+            {
+                Id = id;
+                Title = title;
+                Description = description;
+                Category = category;
+                DefaultPinned = defaultPinned;
+                Icon = icon;
+                Accent = accent;
+                Create = create;
+                Tags = tags;
+            }
+        }
+    }
+
+    internal sealed class EditorHubSidebarItem : UIControl
+    {
+        public string Label { get; set; } = "";
+        public EditorHubCategory Category { get; set; }
+        public bool IsSelected { get; set; }
+
+        public EditorHubSidebarItem()
+        {
+            CanBeEdited = true;
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            var theme = GameUI.CurrentTheme;
+            float radius = 6f;
+            Vector4 bg = IsSelected
+                ? (theme?.HubSidebarSelectedBgColor ?? new Vector4(0.16f, 0.20f, 0.28f, 0.95f))
+                : (_isHovered
+                    ? (theme?.HubSidebarHoverBgColor ?? new Vector4(0.12f, 0.14f, 0.18f, 0.85f))
+                    : (theme?.HubSidebarIdleBgColor ?? new Vector4(0.08f, 0.09f, 0.11f, 0.4f)));
+            renderer.DrawRoundedRect(Vector2.Zero, Size, bg, radius, BlendMode.Solid);
+
+            if (IsSelected)
+            {
+                Vector4 accent = theme?.HubAccentColor ?? new Vector4(0.35f, 0.55f, 0.95f, 1f);
+                renderer.DrawRoundedRect(Vector2.Zero, new Vector2(3f, Size.Y), accent, 2f, BlendMode.Solid);
+            }
+
+            Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
+            if (drawFont == null)
+                return;
+
+            Vector4 textColor = IsSelected
+                ? (theme?.HubSidebarSelectedTextColor ?? new Vector4(0.95f, 0.96f, 0.98f, 1f))
+                : (theme?.HubSidebarTextColor ?? new Vector4(0.72f, 0.75f, 0.80f, 0.95f));
+            float scale = IsSelected ? 0.76f : 0.72f;
+            float y = (Size.Y - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
+            drawFont.DrawString(renderer, Label, new Vector2(14f, y), scale, textColor);
+        }
+    }
+
+    internal sealed class EditorHubSectionHeader : UIControl
+    {
+        public string Title { get; set; } = "";
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            var theme = GameUI.CurrentTheme;
+            Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
+            if (drawFont == null)
+                return;
+
+            drawFont.DrawString(renderer, Title.ToUpperInvariant(), new Vector2(2f, 4f), 0.62f,
+                theme?.HubSectionHeaderTextColor ?? new Vector4(0.52f, 0.56f, 0.62f, 0.95f));
+
+            float lineY = Size.Y - 2f;
+            renderer.DrawRect(new Vector2(0, lineY), new Vector2(Size.X, 1),
+                theme?.HubSeparatorColor ?? new Vector4(0.22f, 0.24f, 0.28f, 0.45f), null, BlendMode.Alpha);
+        }
+    }
+}

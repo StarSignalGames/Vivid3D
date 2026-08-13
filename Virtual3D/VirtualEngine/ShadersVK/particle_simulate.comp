@@ -1,0 +1,450 @@
+#version 460
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct ParticleFull
+{
+    vec4 Position;
+    vec4 Velocity;
+    vec4 Color;
+    float Age;
+    float MaxAge;
+    float Size;
+    uint TypeFlags;
+    uint ParentIndex;
+    uint SegmentIndex;
+    uint EmitterId;
+    uint TextureIndex;
+    vec4 Extra;
+};
+
+layout(std430, set = 0, binding = 0) buffer ParticlesRW
+{
+    ParticleFull Particles[];
+} gParticles;
+
+layout(std430, set = 0, binding = 10) readonly buffer AliveAllPrev
+{
+    uint Indices[];
+} gAlivePrev;
+
+// Unified alive list used for next-frame simulation.
+layout(std430, set = 0, binding = 5) buffer AliveAllCurr
+{
+    uint Indices[];
+} gAliveAll;
+
+layout(std430, set = 0, binding = 6) buffer AliveCurrRibbon
+{
+    uint Indices[];
+} gAliveRibbon;
+
+layout(std430, set = 0, binding = 7) buffer AliveCurrLightning
+{
+    uint Indices[];
+} gAliveLightning;
+
+layout(std430, set = 0, binding = 13) buffer AliveCurrForceField
+{
+    uint Indices[];
+} gAliveForceField;
+
+layout(std430, set = 0, binding = 14) buffer AliveCurrAfterburner
+{
+    uint Indices[];
+} gAliveAfterburner;
+
+// Quads render list (not ping-ponged).
+layout(std430, set = 0, binding = 11) buffer AliveQuadsRender
+{
+    uint Indices[];
+} gAliveQuads;
+
+layout(std430, set = 0, binding = 9) buffer DeadIndices
+{
+    uint Indices[];
+} gDead;
+
+layout(std430, set = 0, binding = 4) buffer CounterBlock
+{
+    uint AliveQuadCount;
+    uint AliveRibbonCount;
+    uint AliveLightningCount;
+    uint AliveTotalCount;
+    uint PrevAliveQuadCount;
+    uint AllocCursor;
+    int  DeadCount;
+    uint AliveForceFieldCount;
+    uint AliveAfterburnerCount;
+} gCnt;
+
+struct SpawnRequest
+{
+    vec4 PositionSpawnRate;
+    vec4 Rotation;
+    ivec4 IdTypeMaxSpawn;
+    ivec4 SeedPad;
+    vec4  SizeLifeAccDt;
+    vec4 Params0;
+    vec4 Params1;
+    vec4 Params2;
+    mat4 WorldTransform;
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer SpawnRequests
+{
+    SpawnRequest Requests[];
+} gReq;
+
+layout(std430, set = 0, binding = 12) buffer RibbonHistory
+{
+    // Flat array: particleIndex * RibbonMaxNodes + node
+    vec4 Nodes[];
+} gRibbonHistory;
+
+layout(std140, set = 0, binding = 8) uniform SimParams
+{
+    float uDeltaTime;
+    float uTime;
+    uint  uFrameIndex;
+    uint  uRandomSeed;
+    vec4  uGravityDrag; // xyz gravity, w drag
+    vec4  uCameraPosition;
+    vec4  uCameraRight;
+    vec4  uCameraUp;
+    mat4  uViewProj;
+    uint  uActiveEmitterCount;
+    uint  uTotalParticleCapacity;
+    uint  uParticleTextureIndex;
+    float uFrameDelta;
+} uSim;
+
+const uint RIBBON_MAX_NODES = 100u;
+
+vec3 quatRotate(vec4 q, vec3 v)
+{
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+void main()
+{
+    uint tid = gl_GlobalInvocationID.x;
+    if (tid >= gCnt.PrevAliveQuadCount)
+        return;
+
+    uint idx = gAlivePrev.Indices[tid];
+    ParticleFull p = gParticles.Particles[idx];
+    bool alive = (p.TypeFlags & (1u << 3)) != 0u;
+    if (!alive)
+    {
+        return;
+    }
+
+    float dt = uSim.uDeltaTime;
+    bool isAfterburner = (p.TypeFlags & (1u << 6)) != 0u;
+    bool isRibbon = (p.TypeFlags & (1u << 1)) != 0u;
+    bool isTipRibbon = isRibbon && p.Extra.x > 1.5;
+
+    // Afterburner: snap to live emitter transform/params while a matching spawn request exists.
+    // Continuous nozzles keep the emitter active with spawnCount=0 after the first spawn.
+    if (isAfterburner)
+    {
+        uint eid = p.EmitterId & 0xFFFFu;
+        bool found = false;
+        for (uint e = 0u; e < uSim.uActiveEmitterCount; e++)
+        {
+            SpawnRequest r = gReq.Requests[e];
+            if ((uint(r.IdTypeMaxSpawn.x) & 0xFFFFu) != eid)
+                continue;
+            if ((uint(r.IdTypeMaxSpawn.y) & (1u << 6)) == 0u)
+                continue;
+
+            vec3 nozzle = r.WorldTransform[3].xyz;
+            vec3 exhaust = mat3(r.WorldTransform) * vec3(0.0, 0.0, -1.0);
+            float eLen = length(exhaust);
+            if (eLen < 1e-6)
+                exhaust = vec3(0.0, 0.0, -1.0);
+            else
+                exhaust *= inversesqrt(eLen);
+
+            float startR = max(0.01, r.SizeLifeAccDt.x);
+            float lengthM = max(0.0, r.PositionSpawnRate.w);
+
+            float endR = max(0.01, r.Params2.x);
+            float flicker = max(0.0, float(r.SeedPad.y) * 0.001);
+            float softDepth = max(0.0, float(r.SeedPad.z) * 0.001);
+            uint stylePacked = uint(max(0, r.SeedPad.w)) & 0x00FFFFFFu;
+            uint softMilli = uint(clamp(softDepth * 1000.0, 0.0, 65535.0));
+            uint flickMilli = uint(clamp(flicker * 1000.0, 0.0, 65535.0));
+            uint dCount = uint(clamp(r.Params2.y, 0.0, 255.0));
+            uint dSpace = uint(clamp(r.Params2.z * 1000.0, 0.0, 65535.0));
+            float glowA = clamp(r.Params1.w, 0.0, 1.0);
+
+            p.Position = vec4(nozzle, startR);
+            p.Velocity = vec4(exhaust, 0.0);
+            p.Color = r.Params0;
+            p.Size = endR;
+            p.MaxAge = max(0.05, r.SizeLifeAccDt.y);
+            p.Extra = vec4(r.Params1.xyz, lengthM);
+            p.ParentIndex = softMilli | (flickMilli << 16);
+            p.SegmentIndex = stylePacked | ((dCount & 0xFFu) << 24);
+            p.EmitterId = eid | (dSpace << 16);
+            p.TextureIndex = packHalf2x16(vec2(glowA, max(0.0, r.Params2.w)));
+            p.Age = 0.0;
+            found = true;
+            break;
+        }
+
+        if (!found)
+        {
+            // Do not snap Age to MaxAge on a single missed request — that strobes the
+            // cone on/off. Age out after ~0.2s of wall time with no live request.
+            float missDt = max(uSim.uFrameDelta, uSim.uDeltaTime);
+            p.Age += max(missDt, 0.0);
+            if (p.Age > 0.2)
+                p.Age = p.MaxAge;
+        }
+    }
+    else if (isTipRibbon)
+    {
+        // Tip-driven ribbon: snap head to the live tip-driven ribbon request position.
+        // Works for afterburner tip companions (CPU packs plume tip) and standalone
+        // wing-tip trails (CPU packs emitter Position). Fade when the request stops.
+        uint eid = p.EmitterId & 0xFFFFu;
+        bool found = false;
+        for (uint e = 0u; e < uSim.uActiveEmitterCount; e++)
+        {
+            SpawnRequest r = gReq.Requests[e];
+            if ((uint(r.IdTypeMaxSpawn.x) & 0xFFFFu) != eid)
+                continue;
+            if ((uint(r.IdTypeMaxSpawn.y) & (1u << 1)) == 0u)
+                continue;
+            if (r.Params2.z < 1.5 && r.Rotation.w < 1.5)
+                continue;
+
+            vec3 prevTip = p.Position.xyz;
+            p.Position.xyz = r.PositionSpawnRate.xyz;
+            vec3 move = p.Position.xyz - prevTip;
+            float moveLen2 = dot(move, move);
+            float prevLen = max(0.0, p.Velocity.w);
+            vec3 travel = (moveLen2 > 1e-10)
+                ? move * inversesqrt(moveLen2)
+                : vec3(0.0, 0.0, -1.0);
+
+            p.Size = max(0.0025, r.SizeLifeAccDt.x);
+            p.Position.w = max(0.01, r.Params1.w);
+            p.Color = r.Params0;
+            p.MaxAge = max(0.08, r.SizeLifeAccDt.y);
+
+            // SizeLifeAccDt.z = MaxTrailLength (meters). Always a hard cap — never
+            // speed×time, which ran trails through the camera at full throttle.
+            float authoredMax = r.SizeLifeAccDt.z > 1e-4
+                ? r.SizeLifeAccDt.z
+                : 1.0;
+            float frameDt = max(uSim.uFrameDelta, 0.0);
+            float targetLen = 0.0;
+            if (frameDt > 1.5e-5 && moveLen2 < 400.0)
+            {
+                float instSpeed = clamp(sqrt(moveLen2) / frameDt, 0.0, 200.0);
+                if (instSpeed > 0.2)
+                {
+                    float t = clamp(instSpeed / 90.0, 0.0, 1.0);
+                    targetLen = authoredMax * mix(0.32, 1.0, t);
+                }
+            }
+            float follow = 1.0 - exp(-8.0 * frameDt);
+            p.Velocity = vec4(travel, min(authoredMax, mix(prevLen, targetLen, follow)));
+            vec3 endRgb = clamp(r.Params1.xyz, vec3(0.0), vec3(1.0));
+            p.ParentIndex =
+                (uint(endRgb.r * 255.0) << 16) |
+                (uint(endRgb.g * 255.0) << 8)  |
+                 uint(endRgb.b * 255.0);
+            p.Extra = vec4(2.0, endRgb);
+
+            // Hold age while the tip request is live so history keeps building.
+            p.Age = min(p.Age, p.MaxAge * 0.15);
+            found = true;
+            break;
+        }
+
+        if (!found)
+            p.Age += dt;
+    }
+    else
+    {
+        p.Age += dt;
+    }
+
+    if (p.Age >= p.MaxAge)
+    {
+        p.TypeFlags &= ~(1u << 3);
+        p.TypeFlags |= (1u << 4); // Dead
+        gParticles.Particles[idx] = p;
+
+        int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+        if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+            gDead.Indices[deadSlot] = idx;
+        return;
+    }
+
+    // Lightning / ForceField / Afterburner: geometry reconstructed in vertex shader.
+    // Ribbons: directed streak — use per-particle trail drag (Velocity.w), lighter gravity.
+    if ((p.TypeFlags & (1u << 2)) != 0u || (p.TypeFlags & (1u << 5)) != 0u || isAfterburner)
+    {
+        // lightning / force field / afterburner: no ballistic motion
+    }
+    else if (isRibbon)
+    {
+        if (!isTipRibbon)
+        {
+            vec3 vel = p.Velocity.xyz;
+            float trailDrag = max(0.0, p.Velocity.w);
+            float gravityScale = (p.Extra.x > 0.5) ? max(0.0, p.Extra.w) : 1.0;
+            vel += uSim.uGravityDrag.xyz * (0.25 * gravityScale * dt);
+            vel *= exp(-trailDrag * dt);
+            p.Velocity.xyz = vel;
+            p.Position.xyz += vel * dt;
+        }
+
+        // Trail history = committed spine samples (tip-driven and ballistic share this path).
+        // Node.w stores sim time (uTime), not particle Age — tip-driven ribbons hold Age while
+        // the tip request is live, which previously froze history aging when the tip was still.
+        float nodeSpacing = max(0.01, p.Position.w);
+        uint stiff = p.SegmentIndex & 0xFFFFu;
+        uint cursor = (p.SegmentIndex >> 16) & 0xFFu;
+        uint filled = (p.SegmentIndex >> 24) & 0xFFu;
+        uint histBase = idx * RIBBON_MAX_NODES;
+        uint curSlot = cursor % RIBBON_MAX_NODES;
+        vec4 lastCommit = gRibbonHistory.Nodes[histBase + curSlot];
+        float dist = length(p.Position.xyz - lastCommit.xyz);
+        float now = uSim.uTime;
+        float sinceCommit = max(0.0, now - lastCommit.w);
+
+        float minTimeStep = 0.033; // ~30 Hz floor — records slow rotation, not only thrust
+        float maxPath = isTipRibbon
+            ? max(nodeSpacing * 2.0, p.Velocity.w)
+            : (nodeSpacing * float(RIBBON_MAX_NODES - 1u));
+        float commitSpacing = isTipRibbon
+            ? max(nodeSpacing, maxPath / float(RIBBON_MAX_NODES - 1u))
+            : nodeSpacing;
+        bool dueByDist = dist >= commitSpacing;
+        // Commit along the real world path. Stationary tips (no motion) do not
+        // stack duplicates; rotating-in-place still moves the wing/nozzle tips.
+        bool dueByTime = dist > 1e-3 && sinceCommit >= minTimeStep;
+
+        if (filled == 0u)
+        {
+            cursor = (cursor + 1u) % RIBBON_MAX_NODES;
+            filled = 1u;
+            gRibbonHistory.Nodes[histBase + cursor] = vec4(p.Position.xyz, now);
+        }
+        else if (dueByDist || dueByTime)
+        {
+            // Fast translation jumps many meters per frame. One sample would leave a
+            // rigid straight stub along the current heading. Fill points along the
+            // world-space segment so yaw/pitch while thrusting keeps a real curve.
+            if (isTipRibbon && dist > commitSpacing * 1.25)
+            {
+                vec3 from = lastCommit.xyz;
+                uint steps = uint(clamp(floor(dist / commitSpacing), 1.0, float(RIBBON_MAX_NODES - 1u)));
+                float t0 = lastCommit.w;
+                for (uint s = 1u; s <= steps; s++)
+                {
+                    float u = float(s) / float(steps);
+                    vec3 pt = mix(from, p.Position.xyz, u);
+                    float sampleT = mix(t0, now, u);
+                    cursor = (cursor + 1u) % RIBBON_MAX_NODES;
+                    filled = min(RIBBON_MAX_NODES, filled + 1u);
+                    gRibbonHistory.Nodes[histBase + cursor] = vec4(pt, sampleT);
+                }
+            }
+            else
+            {
+                cursor = (cursor + 1u) % RIBBON_MAX_NODES;
+                filled = min(RIBBON_MAX_NODES, filled + 1u);
+                gRibbonHistory.Nodes[histBase + cursor] = vec4(p.Position.xyz, now);
+            }
+        }
+
+        // True path history: keep samples for RibbonLifetime, up to 100.
+        // Do not cull by Euclidean distance from the tip — that erases curves
+        // (yaw/pitch in place) and leaves a short straight stub.
+        float histLife = max(0.08, p.MaxAge);
+        while (filled > 0u)
+        {
+            uint oldestOffset = filled - 1u;
+            uint oldSlot = (cursor + RIBBON_MAX_NODES - oldestOffset) % RIBBON_MAX_NODES;
+            float sampleT = gRibbonHistory.Nodes[histBase + oldSlot].w;
+            if ((now - sampleT) <= histLife)
+                break;
+            filled -= 1u;
+        }
+
+        // Cap along the recorded path (not a sphere around the tip) so idle
+        // thrust cannot stretch into a 12 m line. Curves stay; unused slots stay empty.
+        if (isTipRibbon && filled > 1u)
+        {
+            float maxPathTrim = max(nodeSpacing * 2.0, p.Velocity.w);
+            vec3 prevPt = p.Position.xyz;
+            float acc = 0.0;
+            uint keepCount = 0u;
+            for (uint i = 0u; i < filled; i++)
+            {
+                uint slot = (cursor + RIBBON_MAX_NODES - i) % RIBBON_MAX_NODES;
+                vec3 pt = gRibbonHistory.Nodes[histBase + slot].xyz;
+                acc += length(pt - prevPt);
+                if (acc > maxPathTrim)
+                    break;
+                prevPt = pt;
+                keepCount = i + 1u;
+            }
+            filled = max(keepCount, 1u);
+        }
+        p.SegmentIndex = stiff | ((cursor & 0xFFu) << 16) | ((filled & 0xFFu) << 24);
+    }
+    else
+    {
+        // Billboard quads: Extra.x = gravity scale, Extra.w = end size (size over life in vert).
+        vec3 vel = p.Velocity.xyz;
+        float gravityScale = max(0.0, p.Extra.x);
+        vel += uSim.uGravityDrag.xyz * (gravityScale * dt);
+        vel *= exp(-uSim.uGravityDrag.w * dt);
+        p.Velocity.xyz = vel;
+        p.Position.xyz += vel * dt;
+    }
+
+    gParticles.Particles[idx] = p;
+
+    // Route to the correct alive list for rendering.
+    if ((p.TypeFlags & (1u << 6)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveAfterburnerCount, 1u);
+        gAliveAfterburner.Indices[outSlot] = idx;
+    }
+    else if ((p.TypeFlags & (1u << 5)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveForceFieldCount, 1u);
+        gAliveForceField.Indices[outSlot] = idx;
+    }
+    else if ((p.TypeFlags & (1u << 2)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveLightningCount, 1u);
+        gAliveLightning.Indices[outSlot] = idx;
+    }
+    else if ((p.TypeFlags & (1u << 1)) != 0u)
+    {
+        uint outSlot = atomicAdd(gCnt.AliveRibbonCount, 1u);
+        gAliveRibbon.Indices[outSlot] = idx;
+    }
+    else
+    {
+        uint outSlot = atomicAdd(gCnt.AliveQuadCount, 1u);
+        gAliveQuads.Indices[outSlot] = idx;
+    }
+
+    // Always append to unified alive list for next-frame simulation.
+    uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+    gAliveAll.Indices[allSlot] = idx;
+}
+

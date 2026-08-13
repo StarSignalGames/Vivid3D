@@ -1,0 +1,52 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uHalfColorCoC;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uBlurColorCoC;
+
+layout(push_constant) uniform Push {
+    vec2 uInvFullRes;
+    vec2 uInvHalfRes;
+    float uFocusDistance;
+    float uFocusRange;
+    float uMaxBlurSize;
+    float uIntensity;
+    float uNear;
+    float uFar;
+    int uSampleCount;
+    int uPad;
+} push;
+
+const float GOLDEN_ANGLE = 2.39996323;
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uHalfColorCoC);
+    if (px.x >= size.x || px.y >= size.y) return;
+
+    vec4 center = imageLoad(uHalfColorCoC, px);
+    float centerCoC = center.a;
+    vec3 accum = center.rgb;
+    float weightSum = 1.0;
+
+    int samples = clamp(push.uSampleCount, 4, 64);
+    float radius = abs(centerCoC);
+    if (radius < 0.25) {
+        imageStore(uBlurColorCoC, px, center);
+        return;
+    }
+
+    for (int i = 0; i < samples; ++i) {
+        float t = (float(i) + 0.5) / float(samples);
+        float r = sqrt(t) * radius;
+        float theta = float(i) * GOLDEN_ANGLE;
+        ivec2 off = ivec2(round(vec2(cos(theta), sin(theta)) * r));
+        ivec2 sp = clamp(px + off, ivec2(0), size - ivec2(1));
+        vec4 s = imageLoad(uHalfColorCoC, sp);
+        float w = 1.0 / (1.0 + abs(s.a - centerCoC));
+        accum += s.rgb * w;
+        weightSum += w;
+    }
+
+    imageStore(uBlurColorCoC, px, vec4(accum / weightSum, centerCoC));
+}

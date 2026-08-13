@@ -1,0 +1,96 @@
+using OpenTK.Mathematics;
+using Virtual3D.Draw;
+using System;
+using System.ComponentModel;
+
+namespace Virtual3D.UI
+{
+    public class IProgressBar : UIControl
+    {
+        [ShowInEditor]
+        [Category("State")]
+        [Range(0f, 1f)]
+        public float Progress { get; set; } = 0.0f;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public bool ShowPercentage { get; set; } = true;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public bool SmoothAnimation { get; set; } = true;
+        
+        [ShowInEditor]
+        [Category("Appearance")]
+        public new Vector4 BackgroundColor { get; set; } = new Vector4(0.15f, 0.15f, 0.15f, 1.0f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public Vector4 FillColor { get; set; } = new Vector4(0.2f, 0.6f, 1.0f, 1.0f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        public Vector4 BorderColor { get; set; } = new Vector4(0.3f, 0.3f, 0.3f, 1.0f);
+
+        private float _visualProgress = 0.0f;
+
+        public override Vector2 DefaultSize => new Vector2(200, 20);
+        public IProgressBar()
+        {
+            CanBeEdited = true;
+            Size = DefaultSize;
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            if (SmoothAnimation)
+            {
+                _visualProgress = MathHelper.Lerp(_visualProgress, Progress, MathHelper.Clamp((float)args.Time * 10.0f, 0, 1.0f));
+            }
+            else
+            {
+                _visualProgress = Progress;
+            }
+        }
+
+        public override void OnRender(Draw2D renderer, Font? font)
+        {
+            base.OnRender(renderer, font);
+
+            // Using local coordinates (relative to Vector2.Zero)
+            // because the renderer already has our world transform pushed.
+
+            // Draw background
+            renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null, BlendMode.Solid);
+
+            // Draw progress fill
+            if (_visualProgress > 0)
+            {
+                float fillWidth = Size.X * MathHelper.Clamp(_visualProgress, 0, 1);
+                renderer.DrawRect(Vector2.Zero, new Vector2(fillWidth, Size.Y), FillColor, null, BlendMode.Alpha);
+                
+                // Subtle highlight at the leading edge
+                if (fillWidth > 2)
+                {
+                    renderer.DrawRect(new Vector2(fillWidth - 2, 0), new Vector2(2, Size.Y), new Vector4(1, 1, 1, 0.3f), null);
+                }
+            }
+
+            // Draw border
+            renderer.DrawRectOutline(Vector2.Zero, Size, BorderColor, 1.0f);
+
+            // Draw percentage text
+            if (ShowPercentage && font != null)
+            {
+                int percentage = (int)(Progress * 100);
+                string text = $"{percentage}%";
+                float titleScale = TextScale * 0.8f;
+                Vector2 textSize = font.MeasureString(text, titleScale);
+                float textX = (Size.X - textSize.X) / 2;
+                float textY = (Size.Y - font.Height * titleScale) * 0.5f + font.Ascent * titleScale;
+                font.DrawString(renderer, text, new Vector2(textX, textY), titleScale, Vector4.One);
+            }
+        }
+    }
+}

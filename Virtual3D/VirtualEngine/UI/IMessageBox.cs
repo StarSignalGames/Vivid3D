@@ -1,0 +1,95 @@
+using OpenTK.Mathematics;
+using Virtual3D.Draw;
+using Virtual3D.Input;
+using System;
+
+namespace Virtual3D.UI
+{
+    public class IMessageBox : IWindow
+    {
+        private readonly string _message;
+        private ITextEditor _textEditor;
+        private TextButton _copyButton;
+        private TextButton _okButton;
+
+        public IMessageBox(string title, string message)
+        {
+            Title = title;
+            _message = message;
+            Size = new Vector2(500, 300);
+            ShowTitleBar = true;
+            IsDraggable = true;
+            IsResizable = true;
+            ShowCloseButton = true;
+            BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
+
+            var root = new IVBox { Padding = new Vector4(15), Interval = 15, AutoSizeChildren = false };
+            AddChild(root);
+
+            _textEditor = new ITextEditor
+            {
+                FullText = message,
+                IsReadOnly = true,
+                WordWrap = true,
+                Size = new Vector2(470, 200)
+            };
+            root.AddChild(_textEditor);
+
+            var buttonRow = new IHBox { Size = new Vector2(470, 32), Interval = 12, AutoSizeChildren = false };
+
+            _copyButton = new TextButton
+            {
+                Text = "Copy Details",
+                Size = new Vector2(130, 32),
+                TextScale = 0.85f,
+                ShowBody = true
+            };
+            _copyButton.OnClick = () =>
+            {
+                GameInput.ClipboardString = _message;
+                _copyButton.Text = "Copied!";
+            };
+            buttonRow.AddChild(_copyButton);
+
+            _okButton = new TextButton
+            {
+                Text = "OK",
+                Size = new Vector2(100, 32),
+                TextScale = 0.9f,
+                ShowBody = true
+            };
+            _okButton.OnClick = () =>
+            {
+                IsVisible = false;
+                IsEnabled = false;
+                OwnerUI?.RemoveControl(this);
+            };
+            buttonRow.AddChild(_okButton);
+
+            root.AddChild(buttonRow);
+
+            root.OnUpdateAction = (args) =>
+            {
+                root.Size = new Vector2(Size.X, Size.Y - GetContentOffset());
+                float innerW = root.Size.X - 30;
+                _textEditor.Size = new Vector2(innerW, root.Size.Y - 32 - 45);
+                buttonRow.Size = new Vector2(innerW, 32);
+                buttonRow.Position = new Vector2(0, _textEditor.Position.Y + _textEditor.Size.Y + 15);
+                float rowW = _copyButton.Size.X + buttonRow.Interval + _okButton.Size.X;
+                buttonRow.Position = new Vector2((innerW - rowW) * 0.5f, buttonRow.Position.Y);
+            };
+        }
+
+        /// <summary>
+        /// Show a message box on the given UI.
+        /// </summary>
+        public static IMessageBox Show(GameUI ui, string title, string message)
+        {
+            var msgBox = new IMessageBox(title, message);
+            // Center on screen roughly
+            msgBox.Position = new Vector2(400, 250);
+            ui.AddControl(msgBox);
+            return msgBox;
+        }
+    }
+}

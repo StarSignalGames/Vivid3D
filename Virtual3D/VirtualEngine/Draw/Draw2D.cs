@@ -1,0 +1,1151 @@
+using Silk.NET.Vulkan;
+using OpenTK.Mathematics;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Virtual3D.Vulkan;
+using System.Runtime.InteropServices;
+using Virtual3D.Graphics.Vulkan;
+using GraphicsHal = Virtual3D.Graphics.Graphics;
+
+namespace Virtual3D.Draw
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Draw2DVertex
+    {
+        public Vector4 Position;
+        public Vector2 TexCoord;
+        public Vector4 Color;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GlyphQuad
+    {
+        public float X;
+        public float Y;
+        public float W;
+        public float H;
+        public float U0;
+        public float V0;
+        public float U1;
+        public float V1;
+        public Vector4 Color;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PushConstantsBlur
+    {
+        public Vector2 Resolution;
+        public float Radius;
+        public float Amount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PushConstantsRoundedRect
+    {
+        public Vector2 Size;
+        public float Radius;
+        public float Thickness;
+        public Vector4 BorderColor;
+        public float BlurRadius;
+        public float GlassBrightness;
+    }
+
+    public unsafe class Draw2D : IDisposable
+    {
+        private readonly Virtual3D.Graphics.GraphicsAPI _api;
+        private readonly Virtual3D.Graphics.CommandBuffer[] _halCmdBuffers;
+        /// <summary>
+        /// One host-visible VBO per in-flight frame. A single shared upload buffer races with
+        /// buffered frames on DX12 (GPU still reading late draws while the next frame overwrites
+        /// from offset 0), which shows up as flicker on controls recorded after a heavy batch.
+        /// </summary>
+        private readonly Virtual3D.Graphics.GPUBuffer[] _halVbos;
+        private readonly Virtual3D.Graphics.Texture _halWhite;
+        private readonly Virtual3D.Graphics.PipelineState _halPipelineDefault;
+        private readonly Virtual3D.Graphics.PipelineState? _halPipelineBlur;
+        private readonly Virtual3D.Graphics.PipelineState? _halPipelineRounded;
+        private Matrix4 _projection;
+
+        private readonly Draw2DState _state;
+        private Draw2DCommandWriter _cmdWriter;
+        private readonly Dictionary<ulong, Virtual3D.Graphics.Texture> _textureCache = new();
+        private Matrix4 _queryTransform = Matrix4.Identity;
+        private readonly Stack<Matrix4> _queryTransformStack = new();
+        private const int MaxQuads = Draw2DState.MaxQuads;
+        private const int MaxVertices = Draw2DState.MaxVertices;
+        private const int PipelineDefault = 0;
+        private const int PipelineBlur = 1;
+        private const int PipelineRounded = 2;
+        private bool _isRecording = false;
+
+        private Virtual3D.Graphics.PipelineState? _currentPipeline;
+        private Virtual3D.Graphics.Texture? _currentTexture = null;
+        private bool _isInsideRenderPass = false;
+        private VulkanCommandBuffer? _externalCommandBuffer = null;
+        private Virtual3D.Graphics.CommandBuffer? _externalHalCommandBuffer;
+        private readonly VulkanSwapchain? _swapchain;
+        private ImageView? _offscreenColorView;
+        private Extent2D _offscreenExtent;
+        private Virtual3D.Graphics.ColorTargetInfo? _offscreenHalTarget;
+        private Virtual3D.Graphics.CommandBuffer CurrentHalCommandBuffer =>
+            _externalHalCommandBuffer ?? _halCmdBuffers[(int)(_api.CurrentFrameIndex % (uint)_halCmdBuffers.Length)];
+        private Virtual3D.Graphics.GPUBuffer CurrentHalVbo =>
+            _halVbos[(int)(_api.CurrentFrameIndex % (uint)_halVbos.Length)];
+        private VulkanCommandBuffer CurrentCommandBuffer =>
+            ((CommandBufferVK)CurrentHalCommandBuffer).Inner;
+
+        public static Draw2D? Current { get; private set; }
+        public VulkanCommandBuffer ActiveCommandBuffer => ((CommandBufferVK)CurrentHalCommandBuffer).Inner;
+        public Matrix4 Projection => _projection;
+        /// <summary>Active UI transform stack (screen-space). Immediate; matches Flush after pending PushTransform cmds run.</summary>
+        public Matrix4 CurrentTransform => _queryTransform;
+
+        /// <summary>Current scissor in screen pixels after pending PushScissor commands have been flushed.</summary>
+        public void GetCurrentScissor(out int x, out int y, out int width, out int height)
+        {
+            if (_state.HasScissor)
+            {
+                Span<float> s = stackalloc float[4];
+                _state.GetScissor(s);
+                x = (int)s[0];
+                y = (int)s[1];
+                width = (int)Math.Max(0, s[2]);
+                height = (int)Math.Max(0, s[3]);
+            }
+            else
+            {
+                x = 0;
+                y = 0;
+                width = ScreenWidth;
+                height = ScreenHeight;
+            }
+        }
+        public VulkanTexture WhiteTexture =>
+            _halWhite is TextureVK tvk
+                ? tvk.Inner
+                : throw new NotSupportedException("WhiteTexture Vulkan interop requires the Vulkan backend.");
+        public Virtual3D.Graphics.Texture HalWhiteTexture => _halWhite;
+
+        /// <summary>Stable white-texture id for Draw2D batches (Vulkan image handle or DX12 resource pointer).</summary>
+        private ulong WhiteTextureId =>
+            _api.Backend == Virtual3D.Graphics.GraphicsBackend.DX12
+                ? (ulong)_halWhite.NativeHandle
+                : TextureHandleId(WhiteTexture);
+
+        public void ForceStateReset() { _stateReset = true; }
+
+        // State Tracking for Redundant Command Elimination
+        private Virtual3D.Graphics.Viewport _lastViewport;
+        private Virtual3D.Graphics.ScissorRect _lastScissor;
+        private ulong _lastPipeline;
+        private ulong _lastLayout;
+        private ulong _lastDescriptorSet;
+        private Matrix4 _lastProjection;
+        private bool _stateReset = true;
+
+        private float _perspectiveDepth = 1000.0f;
+        public float PerspectiveDepth
+        {
+            get => _perspectiveDepth;
+            set => _perspectiveDepth = value > 0 ? value : 1000.0f;
+        }
+
+        private int _screenWidth;
+        private int _screenHeight;
+        private int _currentWidth;
+        private int _currentHeight;
+
+        public int ScreenWidth => _screenWidth;
+        public int ScreenHeight => _screenHeight;
+
+        public Draw2D(int width, int height) : this(width, height, null)
+        {
+        }
+
+        public Draw2D(int width, int height, VulkanSwapchain? swapchain)
+        {
+            if (!GraphicsHal.IsInitialized)
+                throw new InvalidOperationException("Virtual3D.Graphics.Graphics must be initialized before creating Draw2D.");
+
+            _api = GraphicsHal.API;
+            if (_api.Backend == Virtual3D.Graphics.GraphicsBackend.Vulkan)
+                _swapchain = swapchain ?? VulkanEngine.Swapchain;
+            else
+                _swapchain = swapchain;
+
+            uint frames = Math.Max(1u, _api.MaxFramesInFlight);
+            _halCmdBuffers = new Virtual3D.Graphics.CommandBuffer[frames];
+            _halVbos = new Virtual3D.Graphics.GPUBuffer[frames];
+            for (int i = 0; i < _halCmdBuffers.Length; i++)
+                _halCmdBuffers[i] = _api.CreateCommandBuffer();
+
+            ulong vboBytes = (ulong)(MaxVertices * sizeof(Draw2DVertex));
+            for (int i = 0; i < _halVbos.Length; i++)
+            {
+                _halVbos[i] = _api.CreateBuffer(vboBytes,
+                    Virtual3D.Graphics.GPUBufferUsage.Vertex, Virtual3D.Graphics.GPUMemoryUsage.HostVisible);
+                if (_halVbos[i].MappedData == null)
+                    throw new InvalidOperationException("Draw2D requires a host-visible vertex buffer mapping.");
+            }
+
+            _halWhite = _api.CreateTexture2D(1, 1);
+            _halWhite.UploadRGBA8(new byte[] { 255, 255, 255, 255 });
+            _halPipelineDefault = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Default);
+            try
+            {
+                _halPipelineBlur = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Blur);
+                _halPipelineRounded = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.RoundedRect);
+            }
+            catch (Exception ex) { Console.WriteLine($"Warning: Could not load shaders: {ex.Message}"); }
+
+            _state = new Draw2DState(width, height);
+            RustDebug.StartSession("Draw2D ctor");
+            RustDebug.LogDraw2D(
+                $"Create ok (managed) size={width}x{height} vboBytes={CurrentHalVbo.SizeBytes} frames={_halVbos.Length} mapped=0x{(IntPtr)CurrentHalVbo.MappedData:X} backend={_api.Backend}");
+
+            Resize(width, height);
+        }
+
+        private static void CopyMatrix(Matrix4 m, Span<float> dst)
+        {
+            dst[0] = m.M11; dst[1] = m.M12; dst[2] = m.M13; dst[3] = m.M14;
+            dst[4] = m.M21; dst[5] = m.M22; dst[6] = m.M23; dst[7] = m.M24;
+            dst[8] = m.M31; dst[9] = m.M32; dst[10] = m.M33; dst[11] = m.M34;
+            dst[12] = m.M41; dst[13] = m.M42; dst[14] = m.M43; dst[15] = m.M44;
+        }   
+
+        private static Matrix4 MatrixFromSpan(ReadOnlySpan<float> src)
+        {
+            return new Matrix4(
+                src[0], src[1], src[2], src[3],
+                src[4], src[5], src[6], src[7],
+                src[8], src[9], src[10], src[11],
+                src[12], src[13], src[14], src[15]);
+        }
+
+        private void SyncProjectionFromState()
+        {
+            Span<float> projection = stackalloc float[16];
+            _state.GetProjection(projection);
+            _projection = MatrixFromSpan(projection);
+            if (_api.Backend == Virtual3D.Graphics.GraphicsBackend.DX12)
+            {
+                // Ortho maps UI Y+ down into Vulkan NDC (Y+ down). D3D12 NDC is Y+ up.
+                _projection = _projection * Matrix4.CreateScale(1f, -1f, 1f);
+            }
+        }
+
+        private void SyncRenderStateFromCpu()
+        {
+            _state.GetRenderSize(out _currentWidth, out _currentHeight);
+            SyncProjectionFromState();
+        }
+
+        private int _flushCount;
+#if RUST_DEBUG
+        private int _debugFlushCount;
+        private int _debugFrameVertexFlushed;
+#endif
+        /// <summary>Draw batches flushed in the most recently ended frame.</summary>
+        public static int LastFrameFlushCount { get; private set; }
+        /// <summary>Distinct textures bound in the most recently ended frame.</summary>
+        public static int LastFrameUniqueTextures { get; private set; }
+
+        private int PipelineToId(Virtual3D.Graphics.PipelineState pipeline)
+        {
+            if (pipeline == _halPipelineBlur)
+                return PipelineBlur;
+            if (pipeline == _halPipelineRounded)
+                return PipelineRounded;
+            return PipelineDefault;
+        }
+
+        private static ulong TextureHandleId(VulkanTexture texture) => (ulong)texture.Handle.Handle;
+
+        private void TrackTexture(ulong textureId, Virtual3D.Graphics.Texture texture)
+        {
+            _textureCache[textureId] = texture;
+        }
+
+        private Virtual3D.Graphics.PipelineState PipelineFromId(int pipelineId)
+        {
+            if (pipelineId == PipelineBlur && _halPipelineBlur != null)
+                return _halPipelineBlur;
+            if (pipelineId == PipelineRounded && _halPipelineRounded != null)
+                return _halPipelineRounded;
+            return _halPipelineDefault;
+        }
+
+        private Virtual3D.Graphics.PipelineState PipelineFromLegacy(VulkanPipeline pipeline)
+        {
+            if (_halPipelineBlur is PipelineStateVK blur && ReferenceEquals(pipeline, blur.Inner))
+                return blur;
+            if (_halPipelineRounded is PipelineStateVK rounded && ReferenceEquals(pipeline, rounded.Inner))
+                return rounded;
+            return _halPipelineDefault;
+        }
+
+        private void SyncFlushBindingsFromState()
+        {
+            ulong textureId = _state.CurrentTextureId;
+            if (!_textureCache.TryGetValue(textureId, out var texture))
+            {
+                if (textureId == WhiteTextureId)
+                    texture = _halWhite;
+                else if (textureId != 0)
+                {
+                    Console.WriteLine($"[Draw2D] Texture handle 0x{textureId:X} not tracked this frame — using white fallback.");
+                    texture = _halWhite;
+                }
+            }
+
+            if (texture != null)
+                _currentTexture = texture;
+
+            _currentPipeline = PipelineFromId(_state.PipelineId);
+        }
+
+        private void ExecutePendingCommands()
+        {
+            while (_state.ExecuteCommands() != 0)
+            {
+                SyncFlushBindingsFromState();
+                GpuFlushOnly();
+            }
+            SyncFlushBindingsFromState();
+        }
+
+        private void RecordSetPipeline(Virtual3D.Graphics.PipelineState pipeline)
+        {
+            _cmdWriter.SetPipeline(PipelineToId(pipeline));
+            _currentPipeline = pipeline;
+            _stateReset = true;
+        }
+
+        private void RecordDrawWithPipeline(Action recordDraw, Virtual3D.Graphics.PipelineState pipeline)
+        {
+            var previous = _currentPipeline ?? _halPipelineDefault;
+            RecordSetPipeline(pipeline);
+            recordDraw();
+            RecordSetPipeline(previous);
+        }
+
+        private ulong ResolveTextureId(Tex2D? tex, out VulkanTexture? vulkanTex)
+        {
+            if (_api.Backend == Virtual3D.Graphics.GraphicsBackend.DX12)
+            {
+                vulkanTex = null;
+                tex?.PrepareHalTexture(_api);
+                var halTex = tex?.HalTexture ?? _halWhite;
+                ulong textureId = (ulong)halTex.NativeHandle;
+                if (!_textureCache.ContainsKey(textureId))
+                    TrackTexture(textureId, halTex);
+                return textureId;
+            }
+
+            tex?.PrepareVulkanTexture();
+            vulkanTex = tex?.VulkanTexture ?? WhiteTexture;
+            ulong vkId = TextureHandleId(vulkanTex);
+            if (!_textureCache.ContainsKey(vkId))
+            {
+                var vkApi = GraphicsAPIVK.TryGet(_api)
+                    ?? throw new NotSupportedException("Legacy Draw2D texture interop currently requires the Vulkan HAL.");
+                TrackTexture(vkId, tex?.VulkanTexture != null
+                    ? TextureVK.WrapExisting(vkApi, vulkanTex)
+                    : _halWhite);
+            }
+            return vkId;
+        }
+
+        public void Resize(int width, int height)
+        {
+            _screenWidth = width;
+            _screenHeight = height;
+            _state.Resize(width, height);
+            SyncRenderStateFromCpu();
+            _stateReset = true;
+        }
+
+        public void PushRenderTarget(RenderTarget2D target)
+        {
+            Flush();
+            EnsureOutsideRenderPass();
+            _state.PushRenderTarget(target.Width, target.Height);
+            SyncRenderStateFromCpu();
+            _stateReset = true;
+        }
+
+        public void PopRenderTarget()
+        {
+            Flush();
+            EnsureOutsideRenderPass();
+            _state.PopRenderTarget();
+            SyncRenderStateFromCpu();
+            _stateReset = true;
+        }
+
+        public void PushTransform(Matrix4 transform)
+        {
+            _queryTransformStack.Push(_queryTransform);
+            _queryTransform = transform * _queryTransform;
+            _cmdWriter.PushTransform(transform);
+        }
+
+        public void PushScissor(Vector4 scissor)
+        {
+            _cmdWriter.PushScissor(scissor.X, scissor.Y, scissor.Z, scissor.W);
+            _stateReset = true;
+        }
+
+        public void PushScissor(Vector2 position, Vector2 size)
+        {
+            PushScissor(new Vector4(position.X, position.Y, size.X, size.Y));
+        }
+
+        public void PopScissor()
+        {
+            _cmdWriter.PopScissor();
+            _stateReset = true;
+        }
+
+        public void PopTransform()
+        {
+            _cmdWriter.PopTransform();
+            _queryTransform = _queryTransformStack.Count > 0 ? _queryTransformStack.Pop() : Matrix4.Identity;
+        }
+
+        public void Clear(Vector4 color)
+        {
+            // Dynamic rendering handles clearing
+        }
+
+        public void Begin(VulkanCommandBuffer cmd, BlendMode mode = BlendMode.Alpha)
+        {
+            _externalCommandBuffer = cmd;
+            _externalHalCommandBuffer = (GraphicsAPIVK.TryGet(_api)
+                ?? throw new NotSupportedException("Legacy Draw2D external command buffers require the Vulkan HAL."))
+                .WrapExistingCommandBuffer(cmd);
+            Begin(mode);
+        }
+
+        /// <summary>
+        /// Renders to a shared offscreen target on the main Vulkan device (no swapchain acquire).
+        /// Used for drag-preview capture so we do not create a second OS swapchain.
+        /// </summary>
+        public void BeginOffscreen(ImageView colorView, uint width, uint height, BlendMode mode = BlendMode.Alpha)
+        {
+            _offscreenColorView = colorView;
+            _offscreenExtent = new Extent2D(width, height);
+            Resize((int)width, (int)height);
+            if (_externalCommandBuffer == null)
+                Begin(mode);
+        }
+
+        public void EndOffscreen(Silk.NET.Vulkan.Semaphore waitSemaphore = default, ulong waitTimelineValue = 0, Silk.NET.Vulkan.Semaphore signalSemaphore = default, Fence fence = default)
+        {
+            End(waitSemaphore, waitTimelineValue, signalSemaphore, fence);
+            _offscreenColorView = null;
+        }
+
+        public void Begin(BlendMode mode = BlendMode.Alpha)
+        {
+            Current = this;
+            _currentTexture = null;
+            _currentPipeline = _halPipelineDefault;
+            _isInsideRenderPass = false;
+            _stateReset = true;
+
+            if (_externalCommandBuffer == null && !_isRecording)
+            {
+                CurrentHalCommandBuffer.Begin();
+                _isRecording = true;
+            }
+            else if (_externalCommandBuffer != null)
+            {
+                _isRecording = true;
+            }
+
+            _state.Begin((int)mode, (Draw2DVertex*)CurrentHalVbo.MappedData, MaxVertices, CurrentHalVbo.SizeBytes, WhiteTextureId);
+            SyncRenderStateFromCpu();
+            _state.ResetCommands();
+            _state.GetCommandBuffer(out IntPtr commandBuffer, out IntPtr commandCountPtr);
+            _cmdWriter = new Draw2DCommandWriter(commandBuffer, commandCountPtr);
+            _textureCache.Clear();
+            _queryTransform = Matrix4.Identity;
+            _queryTransformStack.Clear();
+            TrackTexture(WhiteTextureId, _halWhite);
+            RecordSetPipeline(_halPipelineDefault);
+            _flushCount = 0;
+#if RUST_DEBUG
+            _debugFlushCount = 0;
+            _debugFrameVertexFlushed = 0;
+            RustDebug.LogDraw2D(
+                $"Begin mode={mode} recording={_isRecording} externalCmd={_externalCommandBuffer != null} render={_currentWidth}x{_currentHeight} mapped=0x{(IntPtr)CurrentHalVbo.MappedData:X}");
+#endif
+        }
+
+        public void SetPipeline(VulkanPipeline? pipeline)
+        {
+            var newPipeline = pipeline == null ? _halPipelineDefault : PipelineFromLegacy(pipeline);
+            if (newPipeline == _currentPipeline)
+                return;
+
+            RecordSetPipeline(newPipeline);
+        }
+
+        public void SetShader(Shader shader) { } // dummy
+        public Shader DefaultShader { get; set; } // dummy
+        public Shader ActiveShader { get; set; } // dummy
+
+        public VulkanPipeline DefaultPipeline =>
+            _halPipelineDefault is PipelineStateVK psvk
+                ? psvk.Inner
+                : throw new NotSupportedException("DefaultPipeline Vulkan interop requires the Vulkan backend.");
+        public VulkanPipeline ActivePipeline =>
+            (_currentPipeline ?? _halPipelineDefault) is PipelineStateVK active
+                ? active.Inner
+                : throw new NotSupportedException("ActivePipeline Vulkan interop requires the Vulkan backend.");
+        public Virtual3D.Graphics.PipelineState HalDefaultPipeline => _halPipelineDefault;
+        public Virtual3D.Graphics.PipelineState HalActivePipeline => _currentPipeline ?? _halPipelineDefault;
+
+        public void End(Silk.NET.Vulkan.Semaphore waitSemaphore = default, ulong waitTimelineValue = 0, Silk.NET.Vulkan.Semaphore signalSemaphore = default, Fence fence = default)
+        {
+            Flush();
+            EnsureOutsideRenderPass();
+            LastFrameFlushCount = _flushCount;
+            LastFrameUniqueTextures = Math.Max(0, _textureCache.Count);
+            Virtual3D.Core.Profiler.SetContext("Draw2DFlushes", LastFrameFlushCount);
+            Virtual3D.Core.Profiler.SetContext("Draw2DTextures", LastFrameUniqueTextures);
+
+#if RUST_DEBUG
+            RustDebug.LogDraw2D(
+                $"End flushes={_debugFlushCount} pendingVerts={_state.VertexCount} vertsFlushed={_debugFrameVertexFlushed} vboOff={_state.VboOffset}");
+#endif
+
+            if (_isRecording && _externalCommandBuffer == null)
+            {
+                var halCmd = CurrentHalCommandBuffer;
+                halCmd.End();
+                _isRecording = false;
+
+                if (_api.Backend != Virtual3D.Graphics.GraphicsBackend.Vulkan
+                    || (waitSemaphore.Handle == 0 && signalSemaphore.Handle == 0 && fence.Handle == 0))
+                {
+                    _api.Submit(halCmd);
+                }
+                else
+                {
+                    var vkApi = GraphicsAPIVK.TryGet(_api)
+                        ?? throw new NotSupportedException("Draw2D submit with Silk sync requires the Vulkan HAL.");
+
+                    Virtual3D.Graphics.SubmitWait[]? waits = null;
+                    Virtual3D.Graphics.SubmitSignal[]? signals = null;
+                    Virtual3D.Graphics.Fence? cpuFence = null;
+                    Virtual3D.Graphics.TimelineSemaphore? waitTimeline = null;
+                    Virtual3D.Graphics.TimelineSemaphore? signalTimeline = null;
+
+                    if (waitSemaphore.Handle != 0)
+                    {
+                        waitTimeline = vkApi.WrapSemaphore(waitSemaphore);
+                        waits = new[]
+                        {
+                            new Virtual3D.Graphics.SubmitWait
+                            {
+                                Timeline = waitTimeline,
+                                Value = waitTimelineValue,
+                                WaitStages = Virtual3D.Graphics.PipelineStageMask.ColorAttachmentOutput
+                            }
+                        };
+                    }
+
+                    if (signalSemaphore.Handle != 0)
+                    {
+                        signalTimeline = vkApi.WrapSemaphore(signalSemaphore);
+                        signals = new[]
+                        {
+                            new Virtual3D.Graphics.SubmitSignal
+                            {
+                                Timeline = signalTimeline,
+                                Value = 0
+                            }
+                        };
+                    }
+
+                    if (fence.Handle != 0)
+                        cpuFence = vkApi.WrapFence(fence);
+
+                    _api.Submit(new Virtual3D.Graphics.SubmitInfo
+                    {
+                        CommandBuffer = halCmd,
+                        Queue = Virtual3D.Graphics.QueueKind.Graphics,
+                        CpuFence = cpuFence,
+                        Waits = waits,
+                        Signals = signals
+                    });
+
+                    waitTimeline?.Dispose();
+                    signalTimeline?.Dispose();
+                    cpuFence?.Dispose();
+                }
+            }
+            else
+            {
+                _isRecording = false;
+            }
+
+            _externalCommandBuffer = null;
+            _externalHalCommandBuffer?.Dispose();
+            _externalHalCommandBuffer = null;
+        }
+
+        public Vector2 ProjectToScreen(float x, float y)
+        {
+            var pos = new Vector4(x, y, 0, 1) * _queryTransform;
+            var clip = new Vector4(pos.X, pos.Y, pos.Z, pos.W) * _projection;
+            if (Math.Abs(clip.W) < 1e-6f)
+                return Vector2.Zero;
+
+            float ndcX = clip.X / clip.W;
+            float ndcY = clip.Y / clip.W;
+            return new Vector2(
+                (ndcX + 1.0f) * 0.5f * _currentWidth,
+                (1.0f - ndcY) * 0.5f * _currentHeight);
+        }
+
+        public void EnsureInsideRenderPass()
+        {
+            if (_isInsideRenderPass)
+                return;
+
+            bool offscreen = _offscreenColorView != null || _offscreenHalTarget.HasValue;
+            uint renderWidth = offscreen
+                ? (_offscreenHalTarget?.Width ?? _offscreenExtent.Width)
+                : (uint)_currentWidth;
+            uint renderHeight = offscreen
+                ? (_offscreenHalTarget?.Height ?? _offscreenExtent.Height)
+                : (uint)_currentHeight;
+
+            Virtual3D.Graphics.ColorTargetInfo target;
+            if (_offscreenHalTarget.HasValue)
+            {
+                target = _offscreenHalTarget.Value;
+            }
+            else if (_offscreenColorView != null)
+            {
+                target = new Virtual3D.Graphics.ColorTargetInfo
+                {
+                    ViewHandle = (nint)(long)_offscreenColorView.Value.Handle,
+                    Width = renderWidth,
+                    Height = renderHeight
+                };
+            }
+            else if (_swapchain != null)
+            {
+                renderWidth = Math.Min(renderWidth, _swapchain.Extent.Width);
+                renderHeight = Math.Min(renderHeight, _swapchain.Extent.Height);
+                target = new Virtual3D.Graphics.ColorTargetInfo
+                {
+                    ViewHandle = (nint)(long)_swapchain.ImageViews[_swapchain.CurrentImageIndex].Handle,
+                    Width = renderWidth,
+                    Height = renderHeight
+                };
+            }
+            else
+            {
+                target = _api.CurrentColorTarget;
+                renderWidth = Math.Min(renderWidth, target.Width);
+                renderHeight = Math.Min(renderHeight, target.Height);
+                target.Width = renderWidth;
+                target.Height = renderHeight;
+            }
+
+            bool clear = offscreen;
+            float clearR = 0f, clearG = 0f, clearB = 0f, clearA = 0f;
+            if (!offscreen && _api is Virtual3D.Graphics.DX12.GraphicsAPIDX12 dxApi && dxApi.ConsumeBackBufferClear())
+            {
+                // Match Vulkan swapchain clear (see LightWindow TransitionSwapchainImage).
+                clear = true;
+                clearR = clearG = clearB = 0.04f;
+                clearA = 1f;
+            }
+
+            CurrentHalCommandBuffer.BeginColorPass(in target, clear, clearR, clearG, clearB, clearA);
+            _isInsideRenderPass = true;
+        }
+
+        public void EnsureOutsideRenderPass()
+        {
+            if (!_isInsideRenderPass)
+                return;
+
+            CurrentHalCommandBuffer.EndColorPass();
+            _isInsideRenderPass = false;
+        }
+
+        public bool CanCaptureSwapchainBackdrop =>
+            _swapchain != null && ReferenceEquals(_swapchain, VulkanEngine.Swapchain);
+
+        public unsafe bool TryCaptureSwapchainRegion(int x, int y, int w, int h, Tex2D destination)
+        {
+            if (!CanCaptureSwapchainBackdrop || !_isRecording || destination == null)
+                return false;
+
+            var vkApi = GraphicsAPIVK.TryGet(_api);
+            if (vkApi == null)
+                return false;
+
+            x = Math.Max(0, x);
+            y = Math.Max(0, y);
+            w = Math.Min(w, (int)_swapchain.Extent.Width - x);
+            h = Math.Min(h, (int)_swapchain.Extent.Height - y);
+            if (w <= 0 || h <= 0)
+                return false;
+
+            destination.EnsureGpuCopyTarget((uint)w, (uint)h, _swapchain.ImageFormat);
+            if (destination.VulkanTexture == null)
+                return false;
+
+            Flush();
+            EnsureOutsideRenderPass();
+
+            using var src = vkApi.WrapSwapchainTexture((uint)_swapchain.CurrentImageIndex, Virtual3D.Graphics.ResourceState.ColorAttachment);
+            using var dst = TextureVK.WrapExisting(vkApi, destination.VulkanTexture);
+            var dstBefore = destination.VulkanTexture.CachedLayout == ImageLayout.Undefined
+                ? Virtual3D.Graphics.ResourceState.Undefined
+                : Virtual3D.Graphics.ResourceState.ShaderRead;
+
+            var cmd = CurrentHalCommandBuffer;
+            cmd.TransitionTexture(src, Virtual3D.Graphics.ResourceState.ColorAttachment, Virtual3D.Graphics.ResourceState.TransferSrc);
+            cmd.TransitionTexture(dst, dstBefore, Virtual3D.Graphics.ResourceState.TransferDst);
+            cmd.CopyTextureRegion(
+                src, Virtual3D.Graphics.ResourceState.TransferSrc,
+                dst, Virtual3D.Graphics.ResourceState.TransferDst,
+                x, y, 0, 0, (uint)w, (uint)h);
+            cmd.TransitionTexture(src, Virtual3D.Graphics.ResourceState.TransferSrc, Virtual3D.Graphics.ResourceState.ColorAttachment);
+            cmd.TransitionTexture(dst, Virtual3D.Graphics.ResourceState.TransferDst, Virtual3D.Graphics.ResourceState.ShaderRead);
+
+            destination.VulkanTexture.CachedLayout = ImageLayout.ShaderReadOnlyOptimal;
+            return true;
+        }
+
+        public void Flush()
+        {
+            if (!_isRecording)
+                return;
+
+            ExecutePendingCommands();
+            GpuFlushOnly();
+        }
+
+        private void GpuFlushOnly()
+        {
+            if (!_isRecording)
+                return;
+
+            int vertexCount = _state.VertexCount;
+            if (vertexCount <= 0 || vertexCount > MaxVertices)
+                return;
+
+            SyncFlushBindingsFromState();
+            _flushCount++;
+
+#if RUST_DEBUG
+            _debugFlushCount++;
+            _debugFrameVertexFlushed += vertexCount;
+#endif
+
+            var activePipeline = _currentPipeline ?? _halPipelineDefault;
+            uint vertexSize = (uint)sizeof(Draw2DVertex);
+            ulong dataSize = (ulong)vertexCount * vertexSize;
+            ulong vboOffset = _state.VboOffset;
+
+            // Vertices were written at vboOffset — reject corrupt/out-of-range batches instead of
+            // resetting the ring before the draw (which caused random native crashes).
+            if (dataSize == 0 || vboOffset + dataSize > CurrentHalVbo.SizeBytes)
+            {
+                _state.AfterFlush(0);
+                return;
+            }
+
+            var tex = _currentTexture ?? _halWhite;
+
+            EnsureInsideRenderPass();
+
+            uint renderWidth = (uint)_currentWidth;
+            uint renderHeight = (uint)_currentHeight;
+            if (_swapchain != null)
+            {
+                renderWidth = Math.Min(renderWidth, _swapchain.Extent.Width);
+                renderHeight = Math.Min(renderHeight, _swapchain.Extent.Height);
+            }
+
+            Virtual3D.Graphics.ScissorRect scissor;
+            bool hasScissor = _state.HasScissor;
+            if (hasScissor)
+            {
+                Span<float> s = stackalloc float[4];
+                _state.GetScissor(s);
+                scissor = new Virtual3D.Graphics.ScissorRect
+                {
+                    X = (int)s[0],
+                    Y = (int)s[1],
+                    Width = (int)Math.Max(0, s[2]),
+                    Height = (int)Math.Max(0, s[3])
+                };
+            }
+            else
+            {
+                scissor = new Virtual3D.Graphics.ScissorRect
+                {
+                    X = 0,
+                    Y = 0,
+                    Width = (int)renderWidth,
+                    Height = (int)renderHeight
+                };
+            }
+
+            // D3D12 always enables scissor; empty rect + non-empty viewport only spam the debug
+            // layer and writes nothing — skip the draw.
+            if (scissor.Width <= 0 || scissor.Height <= 0)
+            {
+                _state.AfterFlush(dataSize);
+                return;
+            }
+
+            RecordFlushHal(activePipeline, tex, vertexCount, vboOffset, dataSize, renderWidth, renderHeight, scissor, hasScissor);
+            _state.AfterFlush(dataSize);
+
+            if (_state.VboOffset >= CurrentHalVbo.SizeBytes)
+                TryWrapVboRingBuffer();
+
+#if RUST_DEBUG
+            if (_debugFlushCount <= 8 || _debugFlushCount % 50 == 0)
+            {
+                RustDebug.LogDraw2D(
+                    $"Flush #{_debugFlushCount} verts={vertexCount} vboOff={vboOffset} dataSize={dataSize} tex=0x{tex.NativeHandle:X} pipeline=0x{activePipeline.NativeHandle:X} render={renderWidth}x{renderHeight}");
+            }
+#endif
+        }
+
+        /// <summary>
+        /// When the host-visible UI VBO fills up mid-frame, submit the current command buffer and
+        /// reset the ring so subsequent batches write from offset 0 again.
+        /// </summary>
+        private void TryWrapVboRingBuffer()
+        {
+            _state.ResetVbo((Draw2DVertex*)CurrentHalVbo.MappedData);
+            _stateReset = true;
+
+            if (_externalCommandBuffer != null)
+                return;
+
+            EnsureOutsideRenderPass();
+            var cmdBuf = CurrentHalCommandBuffer;
+            cmdBuf.End();
+            _api.Submit(cmdBuf);
+            cmdBuf.Begin();
+            _isInsideRenderPass = false;
+        }
+
+        private unsafe void RecordFlushHal(
+            Virtual3D.Graphics.PipelineState activePipeline,
+            Virtual3D.Graphics.Texture texture,
+            int vertexCount,
+            ulong vboOffset,
+            ulong dataSize,
+            uint renderWidth,
+            uint renderHeight,
+            Virtual3D.Graphics.ScissorRect scissor,
+            bool hasScissor)
+        {
+            Span<float> projectionValues = stackalloc float[16];
+            CopyMatrix(_projection, projectionValues);
+            var cmd = CurrentHalCommandBuffer;
+            bool pipelineOrLayoutChanged = _stateReset ||
+                _lastPipeline != (ulong)activePipeline.NativeHandle ||
+                _lastLayout != (ulong)activePipeline.NativeLayoutHandle;
+            bool pipelineChanged = pipelineOrLayoutChanged || _lastProjection != _projection;
+            if (pipelineChanged)
+            {
+                cmd.BindPipeline(activePipeline);
+                fixed (float* projection = projectionValues)
+                    cmd.PushConstants(0, 64, projection);
+            }
+
+            if (activePipeline == _halPipelineBlur)
+            {
+                Span<float> blur = stackalloc float[4];
+                _state.GetBlurPushConstants(blur);
+                fixed (float* pBlur = blur)
+                    cmd.PushConstants(64, 16, pBlur);
+            }
+            else if (activePipeline == _halPipelineRounded)
+            {
+                Span<float> rounded = stackalloc float[10];
+                _state.GetRoundedPushConstants(rounded);
+                fixed (float* pRounded = rounded)
+                    cmd.PushConstants(64, 40, pRounded);
+            }
+
+            var viewport = new Virtual3D.Graphics.Viewport
+            {
+                X = 0, Y = 0, Width = renderWidth, Height = renderHeight, MinDepth = 0, MaxDepth = 1
+            };
+            if (_stateReset || _lastViewport.Width != renderWidth || _lastViewport.Height != renderHeight)
+                cmd.SetViewport(in viewport);
+            if (_stateReset || _lastScissor.X != scissor.X || _lastScissor.Y != scissor.Y ||
+                _lastScissor.Width != scissor.Width || _lastScissor.Height != scissor.Height)
+                cmd.SetScissor(in scissor);
+            // Descriptor sets are layout-specific: rebinding the pipeline (e.g. default -> rounded)
+            // requires BindTexture even when the texture handle is unchanged.
+            if (_stateReset || pipelineOrLayoutChanged || _lastDescriptorSet != (ulong)texture.NativeHandle)
+                cmd.BindTexture(texture);
+            CurrentHalVbo.FlushMappedRange(vboOffset, dataSize);
+            cmd.BindVertexBuffer(CurrentHalVbo, vboOffset);
+            cmd.Draw((uint)vertexCount);
+
+            _lastPipeline = (ulong)activePipeline.NativeHandle;
+            _lastDescriptorSet = (ulong)texture.NativeHandle;
+            _lastLayout = (ulong)activePipeline.NativeLayoutHandle;
+            _lastProjection = _projection;
+            _lastViewport = viewport;
+            _lastScissor = scissor;
+            _stateReset = false;
+            _ = hasScissor;
+            _ = dataSize;
+        }
+
+        public unsafe void DrawGlyphQuads(Tex2D fontTexture, ReadOnlySpan<GlyphQuad> quads, BlendMode mode = BlendMode.Alpha)
+        {
+            if (quads.Length == 0)
+                return;
+
+            ulong textureId = ResolveTextureId(fontTexture, out _);
+            int glyphOffset;
+            fixed (GlyphQuad* quadPtr = quads)
+            {
+                glyphOffset = _state.AppendGlyphScratch(quadPtr, quads.Length);
+            }
+
+            _cmdWriter.DrawGlyphs(textureId, glyphOffset, quads.Length, (int)mode);
+        }
+
+        public void DrawBlurred(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, float radius, float chromaticAmount = 0.0f, BlendMode mode = BlendMode.Alpha)
+        {
+            if (_halPipelineBlur == null || (radius < 1.0f && chromaticAmount < 0.01f) || tex == null)
+            {
+                DrawRect(position, size, color, tex, mode);
+                return;
+            }
+
+            ulong textureId = ResolveTextureId(tex, out _);
+            RecordDrawWithPipeline(() => _cmdWriter.DrawBlurredRect(
+                position.X, position.Y, size.X, size.Y, color,
+                textureId, tex.Width, tex.Height, radius, chromaticAmount, (int)mode),
+                _halPipelineBlur);
+        }
+
+        public void DrawRect(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRect(position, size, color, tex, Vector2.Zero, Vector2.One, mode);
+        }
+
+        public void DrawRect(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRectGradient(position, size, color, color, tex, uvMin, uvMax, mode);
+        }
+
+        public void DrawRectGradient(Vector2 position, Vector2 size, Vector4 colorLeft, Vector4 colorRight, Tex2D? tex, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRectGradient(position, size, colorLeft, colorRight, tex, Vector2.Zero, Vector2.One, mode);
+        }
+
+        public void DrawRectGradient(Vector2 position, Vector2 size, Vector4 colorLeft, Vector4 colorRight, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
+        {
+            ulong textureId = ResolveTextureId(tex, out _);
+            _cmdWriter.DrawRectGradient(
+                position.X, position.Y, size.X, size.Y,
+                colorLeft, colorRight, textureId, uvMin, uvMax, (int)mode);
+        }
+
+        public void DrawRectGradientVertical(Vector2 position, Vector2 size, Vector4 colorTop, Vector4 colorBottom, Tex2D? tex, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRectGradientVertical(position, size, colorTop, colorBottom, tex, Vector2.Zero, Vector2.One, mode);
+        }
+
+        public void DrawRectGradientVertical(Vector2 position, Vector2 size, Vector4 colorTop, Vector4 colorBottom, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
+        {
+            ulong textureId = ResolveTextureId(tex, out _);
+            _cmdWriter.DrawRectGradientVertical(
+                position.X, position.Y, size.X, size.Y,
+                colorTop, colorBottom, textureId, uvMin, uvMax, (int)mode);
+        }
+
+        public void DrawRectRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
+        {
+            ulong textureId = ResolveTextureId(tex, out _);
+            _cmdWriter.DrawRectRotated(
+                position.X, position.Y, size.X, size.Y, color,
+                textureId, rotation, origin, (int)mode);
+        }
+
+        public void DrawRectOutlineRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, float thickness = 1.0f)
+        {
+            float cos = (float)Math.Cos(rotation);
+            float sin = (float)Math.Sin(rotation);
+
+            Vector2 dx = new Vector2(cos, sin) * size.X;
+            Vector2 dy = new Vector2(-sin, cos) * size.Y;
+
+            Vector2 offset = new Vector2(dx.X * origin.X + dy.X * origin.Y, dx.Y * origin.X + dy.Y * origin.Y);
+            Vector2 p1 = position - offset;
+            Vector2 p2 = p1 + dy;
+            Vector2 p3 = p1 + dx + dy;
+            Vector2 p4 = p1 + dx;
+
+            DrawQuadOutline(p1, p2, p3, p4, color, thickness);
+        }
+
+        public void DrawRectVerticalGradient(Vector2 position, Vector2 size, Vector4 colorTop, Vector4 colorBottom, Tex2D? tex, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRectGradientVertical(position, size, colorTop, colorBottom, tex, Vector2.Zero, Vector2.One, mode);
+        }
+
+        public void DrawQuad()
+        {
+            _cmdWriter.DrawFullscreenQuad();
+        }
+
+        public void DrawQuad(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, Vector4 color, Tex2D? tex = null)
+        {
+            DrawQuad(p1, p2, p3, p4, color, tex, Vector2.Zero, Vector2.One);
+        }
+
+        public void DrawQuad(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, Vector4 color, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, BlendMode mode = BlendMode.Alpha)
+        {
+            ulong textureId = ResolveTextureId(tex, out _);
+            _cmdWriter.DrawQuad(p1, p2, p3, p4, color, textureId, uvMin, uvMax, (int)mode);
+        }
+
+        public void DrawRectOutline(Vector2 position, Vector2 size, Vector4 color, float thickness = 1.0f)
+        {
+            _cmdWriter.DrawRectOutline(position.X, position.Y, size.X, size.Y, color, thickness);
+        }
+
+        public void DrawRoundedRect(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, float radius, float blurRadius = 0.0f, float glassBrightness = 1.0f, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRoundedRect(position, size, color, tex, Vector2.Zero, Vector2.One, radius, blurRadius, glassBrightness, mode);
+        }
+
+        public void DrawRoundedRect(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, Vector2 uvMin, Vector2 uvMax, float radius, float blurRadius = 0.0f, float glassBrightness = 1.0f, BlendMode mode = BlendMode.Alpha)
+        {
+            if (_halPipelineRounded == null || radius < 0.5f)
+            {
+                DrawRect(position, size, color, tex, uvMin, uvMax, mode);
+                return;
+            }
+
+            ulong textureId = ResolveTextureId(tex, out _);
+            RecordDrawWithPipeline(() => _cmdWriter.DrawRoundedRect(
+                position.X, position.Y, size.X, size.Y, color,
+                textureId, uvMin, uvMax, radius, blurRadius, glassBrightness, (int)mode),
+                _halPipelineRounded);
+        }
+
+        public void DrawRoundedRect(Vector2 position, Vector2 size, Vector4 color, float radius, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawRoundedRect(position, size, color, null, radius, 0.0f, 1.0f, mode);
+        }
+
+        public void DrawRoundedRectGradientVertical(Vector2 position, Vector2 size, Vector4 colorTop, Vector4 colorBottom, float radius, BlendMode mode = BlendMode.Alpha)
+        {
+            if (_halPipelineRounded == null || radius < 0.5f)
+            {
+                DrawRectGradientVertical(position, size, colorTop, colorBottom, null, mode);
+                return;
+            }
+
+            RecordDrawWithPipeline(() => _cmdWriter.DrawRoundedRectGradientVertical(
+                position.X, position.Y, size.X, size.Y,
+                colorTop, colorBottom, radius, (int)mode),
+                _halPipelineRounded);
+        }
+
+        public void DrawRoundedRectOutline(Vector2 position, Vector2 size, Vector4 color, float radius, float thickness = 1.0f, BlendMode mode = BlendMode.Alpha)
+        {
+            if (_halPipelineRounded == null || radius < 0.5f)
+            {
+                DrawRectOutline(position, size, color, thickness);
+                return;
+            }
+
+            RecordDrawWithPipeline(() => _cmdWriter.DrawRoundedRectOutline(
+                position.X, position.Y, size.X, size.Y, color, radius, thickness, (int)mode),
+                _halPipelineRounded);
+        }
+
+        public void DrawQuadOutline(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, Vector4 color, float thickness = 1.0f)
+        {
+            DrawLine(p1, p2, color, thickness);
+            DrawLine(p2, p3, color, thickness);
+            DrawLine(p3, p4, color, thickness);
+            DrawLine(p4, p1, color, thickness);
+        }
+
+        public void DrawLine(Vector2 start, Vector2 end, Vector4 color, float thickness = 1.0f)
+        {
+            _cmdWriter.DrawLine(start, end, color, thickness);
+        }
+
+        public void DrawStreak(Vector2 start, Vector2 end, float width, Vector4 color, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
+        {
+            DrawStreak(start, end, width, width, color, tex, mode);
+        }
+
+        public void DrawStreak(Vector2 start, Vector2 end, float startWidth, float endWidth, Vector4 color, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
+        {
+            ulong textureId = ResolveTextureId(tex, out _);
+            _cmdWriter.DrawStreak(start, end, startWidth, endWidth, color, textureId, (int)mode);
+        }
+
+        public void DrawCircle(Vector2 center, float radius, Vector4 color, int segments = 32)
+        {
+            _cmdWriter.DrawCircle(center, radius, color, segments);
+        }
+
+        public void DrawCircleOutline(Vector2 center, float radius, Vector4 color, float thickness = 1.0f, int segments = 32)
+        {
+            _cmdWriter.DrawCircleOutline(center, radius, color, thickness, segments);
+        }
+
+        public void DrawFBOToFBO(RenderTarget2D src, RenderTarget2D? dst, Shader? shader = null, BlendMode mode = BlendMode.Solid)
+        {
+        }
+
+        public void DrawFBOToScreenToCurrentFBO()
+        {
+        }
+
+        public void DrawFBOToScreen(RenderTarget2D fbo, BlendMode mode = BlendMode.Solid)
+        {
+        }
+
+        public void DrawFBOToScreen(RenderTarget2D fbo, Vector2 position, Vector2 size, BlendMode mode = BlendMode.Solid)
+        {
+        }
+
+        public void Dispose()
+        {
+            _state.Dispose();
+            _halPipelineDefault.Dispose();
+            _halPipelineBlur?.Dispose();
+            _halPipelineRounded?.Dispose();
+            foreach (var vbo in _halVbos)
+                vbo.Dispose();
+            foreach (var cmd in _halCmdBuffers)
+                cmd.Dispose();
+            _halWhite.Dispose();
+        }
+    }
+}
