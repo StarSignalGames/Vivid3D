@@ -1035,8 +1035,11 @@ namespace Virtual3D.Draw
             var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
             SetScissor(cmd, in scissor);
 
+            // Snapshot: RotateGizmo.ReorderNodes Add/Remove on the UI thread while this
+            // overlapped record enumerates the live GizmoRoots / Children lists.
+            var rootSnapshot = roots.ToArray();
             var gizmoComps = new List<NodeComponent>();
-            foreach (var root in roots)
+            foreach (var root in rootSnapshot)
             {
                 CollectGizmoRenderablesRecursive(root, gizmoComps);
             }
@@ -1068,19 +1071,21 @@ namespace Virtual3D.Draw
         private void CollectGizmoRenderablesRecursive(GraphNode node, List<NodeComponent> components)
         {
             if (!node.IsActive || !node.IsVisible) return;
-            foreach (var comp in node.Components)
+            // Components is Children.OfType<NodeComponent>() — snapshot once.
+            var kids = node.Children.ToArray();
+            foreach (var child in kids)
             {
-                if (comp.IsEnabled && comp.IsVisible && (comp is StaticMeshComponent || comp is SkeletalMeshComponent))
+                if (child is NodeComponent comp
+                    && comp.IsEnabled && comp.IsVisible
+                    && (comp is StaticMeshComponent || comp is SkeletalMeshComponent))
                 {
                     components.Add(comp);
                 }
             }
-            foreach (var child in node.Children)
+            foreach (var child in kids)
             {
                 if (child is GraphNode cn)
-                {
                     CollectGizmoRenderablesRecursive(cn, components);
-                }
             }
         }
 

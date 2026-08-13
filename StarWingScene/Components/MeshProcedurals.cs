@@ -93,7 +93,11 @@ public class MeshProcedurals : GameNode
     /// Spawn a flying bolt at <paramref name="worldOrigin"/> traveling toward
     /// <paramref name="worldAim"/> (visual only — no damage yet).
     /// </summary>
-    public static LaserBoltNode? SpawnLaserBolt(Vector3 worldOrigin, Vector3 worldAim, float speed = 110.5f)
+    public static LaserBoltNode? SpawnLaserBolt(
+        Vector3 worldOrigin,
+        Vector3 worldAim,
+        float speed = 110.5f,
+        GraphNode? owner = null)
     {
         EnsureLaserBoltAssets();
         if (CurrentScene.Graph == null || LaserBoltMesh == null || LaserBoltMaterial == null)
@@ -106,6 +110,7 @@ public class MeshProcedurals : GameNode
             dir.Normalize();
 
         var bolt = new LaserBoltNode();
+        bolt.Owner = owner;
         bolt.LocalPosition = worldOrigin;
         OrientPlusZToward(bolt, dir, Vector3.UnitY);
         AttachLaserBoltVisual(bolt);
@@ -288,6 +293,7 @@ public class MeshProcedurals : GameNode
 public class LaserBoltNode : GameNode
 {
     public const float DamageToEnemy = 0.1f;
+    public const float DamageToPlayer = 0.1f;
 
     private Vector3 _velocity;
     private float _life;
@@ -295,8 +301,11 @@ public class LaserBoltNode : GameNode
 
     public float Lifetime { get; set; } = 1.6f;
 
-    /// <summary>World-space hit radius against <see cref="GameEnemy"/> nodes.</summary>
+    /// <summary>World-space hit radius against ships.</summary>
     public float HitRadius { get; set; } = 1.6f;
+
+    /// <summary>Firing craft — skipped on hit tests so a bolt cannot strike its own muzzle.</summary>
+    public GraphNode? Owner { get; set; }
 
     public LaserBoltNode()
     {
@@ -335,7 +344,7 @@ public class LaserBoltNode : GameNode
         LocalPosition += _velocity * step;
         UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
 
-        if (TryHitEnemy())
+        if (TryHitTarget())
             return;
 
         _life -= step;
@@ -343,15 +352,31 @@ public class LaserBoltNode : GameNode
             Despawn();
     }
 
-    private bool TryHitEnemy()
+    private bool TryHitTarget()
     {
         float hitR = Math.Max(HitRadius, 0.1f);
         float hitRSq = hitR * hitR;
         Vector3 origin = WorldPosition;
+        bool fromEnemy = Owner is GameEnemy;
+
+        if (fromEnemy)
+        {
+            if (GameHud.PlayerNode is StarshipNode player
+                && !ReferenceEquals(player, Owner)
+                && (player.WorldPosition - origin).LengthSquared <= hitRSq)
+            {
+                player.Hit(DamageToPlayer);
+                Despawn();
+                return true;
+            }
+            return false;
+        }
 
         foreach (var enemy in CurrentScene.FindNodes<GameEnemy>())
         {
             if (enemy == null || enemy.IsDead)
+                continue;
+            if (ReferenceEquals(enemy, Owner))
                 continue;
             if ((enemy.WorldPosition - origin).LengthSquared > hitRSq)
                 continue;

@@ -1468,9 +1468,15 @@ namespace Virtual3D.Draw.Particles
 
         public void Clear() => _emitters.Clear();
 
+        /// <summary>
+        /// Copy for overlapped render walks. Live foreach throws if the game thread
+        /// Register/Unregister mutates the list mid-record.
+        /// </summary>
+        public GpuParticleEmitter[] Snapshot() => _emitters.ToArray();
+
         public void FreezeRenderPoses()
         {
-            foreach (var emitter in _emitters)
+            foreach (var emitter in Snapshot())
                 emitter.FreezeRenderPose();
         }
 
@@ -1478,7 +1484,7 @@ namespace Virtual3D.Draw.Particles
         {
             int count = 0;
             uint fallbackTex = ParticleTextureGpu.DefaultGpuIndex;
-            foreach (var emitter in _emitters)
+            foreach (var emitter in Snapshot())
             {
                 // Afterburners stay uploaded while active for transform snap even at spawnCount=0.
                 // Burst afterburners set IsActive=false after the first spawn — skip them.

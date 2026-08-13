@@ -53,7 +53,7 @@ namespace Virtual3D.Draw.Particles
             EnsureMeshesPreloaded(graph);
 
             var byEmitter = new Dictionary<uint, CollideEmitterInfo>(16);
-            foreach (var emitter in particles.Emitters.Emitters)
+            foreach (var emitter in particles.Emitters.Snapshot())
             {
                 if (emitter is not QuadParticleEmitter quad || !quad.CollideWithScene)
                     continue;

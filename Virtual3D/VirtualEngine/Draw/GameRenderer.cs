@@ -736,20 +736,22 @@ namespace Virtual3D.Draw
             var gizmoRoots = VulkanRasterManager.GetGizmoRoots?.Invoke();
             if (gizmoRoots == null) return;
 
-            foreach (var root in gizmoRoots)
+            foreach (var root in gizmoRoots.ToArray())
                 PrewarmGizmoMeshesRecursive(root, rt);
         }
 
         private static void PrewarmGizmoMeshesRecursive(GraphNode node, VulkanRTManager rt)
         {
             if (!node.IsActive || !node.IsVisible) return;
-            foreach (var comp in node.Components)
+            var kids = node.Children.ToArray();
+            foreach (var child in kids)
             {
-                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh : comp is SkeletalMeshComponent sk ? sk.Mesh : null;
-                if (mesh != null)
-                    rt.GetOrImportMesh(mesh);
+                if (child is StaticMeshComponent sm && sm.Mesh != null)
+                    rt.GetOrImportMesh(sm.Mesh);
+                else if (child is SkeletalMeshComponent sk && sk.Mesh != null)
+                    rt.GetOrImportMesh(sk.Mesh);
             }
-            foreach (var child in node.Children)
+            foreach (var child in kids)
             {
                 if (child is GraphNode gn)
                     PrewarmGizmoMeshesRecursive(gn, rt);
@@ -788,7 +790,15 @@ namespace Virtual3D.Draw
                 return;
 
             Profiler.BeginSample("CPU: Wait For Render Task (present)");
-            _activeRenderTask.Wait();
+            try
+            {
+                _activeRenderTask.Wait();
+            }
+            catch (Exception ex)
+            {
+                var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
+                Console.WriteLine($"[GameRenderer] Wait: {root.GetType().Name}: {root.Message}");
+            }
             Profiler.EndSample("CPU: Wait For Render Task (present)");
 
             VulkanRTManager.Current?.ProcessPendingMeshInvalidations();
@@ -991,7 +1001,18 @@ namespace Virtual3D.Draw
             if (_activeRenderTask != null)
             {
                 Profiler.BeginSample("CPU: Wait For Render Task");
-                _activeRenderTask.Wait();
+                try
+                {
+                    _activeRenderTask.Wait();
+                }
+                catch (Exception ex)
+                {
+                    // A faulted overlapped task must not poison every later Present.
+                    // Wait() rethrows AggregateException forever if we leave it uncleared.
+                    var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
+                    Console.WriteLine($"[GameRenderer] Previous render task failed: {root.GetType().Name}: {root.Message}");
+                }
+                _activeRenderTask = null;
                 Profiler.EndSample("CPU: Wait For Render Task");
             }
 
@@ -1388,7 +1409,8 @@ namespace Virtual3D.Draw
                     var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
                     Console.WriteLine($"[GameRenderer] Render task failed: {root.GetType().Name}: {root.Message}");
                     Console.WriteLine(root.StackTrace);
-                    throw;
+                    // Do not rethrow: SceneView Wait() on a Faulted task would freeze 3D
+                    // (error every Present, never kick a new record).
                 }
                 finally
                 {

@@ -14,6 +14,7 @@ using Virtual3D.World;
 public class MissileNode : GameNode
 {
     public const float DamageToEnemy = 0.8f;
+    public const float DamageToPlayer = 0.8f;
 
     private Vector3 _velocity;
     private Vector3 _nose;
@@ -27,6 +28,10 @@ public class MissileNode : GameNode
         Name = "Missile";
         CastShadows = true;
     }
+
+    /// <summary>Craft that launched this missile (skipped on hit tests).</summary>
+    [Browsable(false)]
+    public GraphNode? Owner { get; set; }
 
     /// <summary>Node to home toward (e.g. locked space mine). Null = hold launch aim.</summary>
     [ShowInEditor]
@@ -144,7 +149,7 @@ public class MissileNode : GameNode
         float latDamp = Math.Max(LateralDamping, 0f);
 
         Vector3 seekDir = _cruiseDir;
-        if (TryHitEnemy())
+        if (TryHitTarget())
             return;
 
         if (TargetNode != null)
@@ -250,15 +255,40 @@ public class MissileNode : GameNode
     }
 
     /// <summary>
-    /// Damage a nearby <see cref="GameEnemy"/> (lock target preferred), then explode.
+    /// Damage the intended side (player missiles → <see cref="GameEnemy"/>,
+    /// enemy missiles → player), then explode.
     /// </summary>
-    private bool TryHitEnemy()
+    private bool TryHitTarget()
     {
         float hitR = Math.Max(HitRadius, 0.1f);
         float hitRSq = hitR * hitR;
         Vector3 origin = WorldPosition;
+        bool fromEnemy = Owner is GameEnemy;
 
-        if (TargetNode is GameEnemy locked && !locked.IsDead)
+        if (fromEnemy)
+        {
+            if (TargetNode is StarshipNode lockedPlayer
+                && !ReferenceEquals(lockedPlayer, Owner)
+                && (lockedPlayer.WorldPosition - origin).LengthSquared <= hitRSq)
+            {
+                lockedPlayer.Hit(DamageToPlayer);
+                Despawn();
+                return true;
+            }
+
+            if (GameHud.PlayerNode is StarshipNode player
+                && !ReferenceEquals(player, Owner)
+                && (player.WorldPosition - origin).LengthSquared <= hitRSq)
+            {
+                player.Hit(DamageToPlayer);
+                Despawn();
+                return true;
+            }
+
+            return false;
+        }
+
+        if (TargetNode is GameEnemy locked && !locked.IsDead && !ReferenceEquals(locked, Owner))
         {
             if ((locked.WorldPosition - origin).LengthSquared <= hitRSq)
             {
@@ -271,6 +301,8 @@ public class MissileNode : GameNode
         foreach (var enemy in CurrentScene.FindNodes<GameEnemy>())
         {
             if (enemy == null || enemy.IsDead)
+                continue;
+            if (ReferenceEquals(enemy, Owner))
                 continue;
             if ((enemy.WorldPosition - origin).LengthSquared > hitRSq)
                 continue;

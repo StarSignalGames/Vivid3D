@@ -1,0 +1,240 @@
+{
+  "Name": "EnemyCraftNode",
+  "StableId": "c610639e944e433fb88557abb84728a4",
+  "Type": "EnemyCraftNode",
+  "IsActive": true,
+  "LocalPosition": {
+    "X": 2.4074397,
+    "Y": 0.58304775,
+    "Z": 6.333215
+  },
+  "EulerRotation": {
+    "X": 21.851656,
+    "Y": 0,
+    "Z": 0
+  },
+  "RotationQuat": {
+    "X": 0.18953808,
+    "Y": 0,
+    "Z": 0,
+    "W": 0.9818734
+  },
+  "LocalScale": {
+    "X": 1,
+    "Y": 1,
+    "Z": 1
+  },
+  "RenderKind": "Rasterizer",
+  "PhysicsType": "None",
+  "IsStatic": false,
+  "Friction": 0.2,
+  "Restitution": 0.6,
+  "UseODO": false,
+  "EnvironmentMapping": true,
+  "CastShadows": true,
+  "Interaction": false,
+  "InteractionRange": 3,
+  "InteractionCollision": "Tris",
+  "CollisionLayer": 1,
+  "Properties": {
+    "CurrentMode": 0,
+    "ModeInterval": 6,
+    "LeadSeconds": 0.55,
+    "SeparationRadius": 8,
+    "OvershootRadius": 22,
+    "PatrolOffsetMin": {
+      "X": -6,
+      "Y": -4,
+      "Z": -6
+    },
+    "PatrolOffsetMax": {
+      "X": 6,
+      "Y": 8,
+      "Z": 6
+    },
+    "FlankDistance": 16,
+    "ArriveRadius": 5,
+    "AttackRange": 90,
+    "AttackConeDegrees": 22,
+    "MeshYawOffset": -90,
+    "TurnRate": 38,
+    "Torque": 48,
+    "AngularDamping": 2.6,
+    "ThrustSpeed": 18,
+    "TurnThrustMin": 0.32,
+    "Acceleration": 1,
+    "LeftGunLocal": {
+      "X": -0.42,
+      "Y": 0.02,
+      "Z": 0.28
+    },
+    "RightGunLocal": {
+      "X": 0.42,
+      "Y": 0.02,
+      "Z": 0.28
+    },
+    "LeftMissileLocal": {
+      "X": -0.48,
+      "Y": -0.05,
+      "Z": 0.12
+    },
+    "RightMissileLocal": {
+      "X": 0.48,
+      "Y": -0.05,
+      "Z": 0.12
+    },
+    "MissileCooldown": 3,
+    "LaserFireRate": 4,
+    "LaserBoltSpeed": 110.5,
+    "LaserSoundVolume": 1,
+    "LaserSoundMaxDistance": 80,
+    "HP": 1,
+    "DeadFXPath": "assets/explosion.particlefx.json",
+    "BlendSpaceCoord": {
+      "X": 0,
+      "Y": 0
+    },
+    "LinearVelocity": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "AngularVelocity": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "StaticMeshPath": "3d/enemycraft1.fbx"
+  },
+  "Components": [],
+  "Interactions": [],
+  "Children": [
+    {
+      "Name": "nozzleFlare",
+      "StableId": "2946b8b255ce46f2b8fc0ddbc758f4f7",
+      "Type": "ParticleFXNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0.42349362,
+        "Y": 0.1860354,
+        "Z": 0.13521671
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": -90.00001,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": -0.7071068,
+        "Z": 0,
+        "W": 0.7071067
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "LayerDisplayNames": "Afterburner (Blue Sci-Fi)",
+        "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.035,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.007000001,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.035,\r\n        \u0022NozzleSize\u0022: 0.035,\r\n        \u0022EndRadius\u0022: 0.035,\r\n        \u0022Length\u0022: 0.94423544,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.35,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+        "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+        "AutoDestroyWhenFinished": false,
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "LinearVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "AngularVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        }
+      },
+      "Components": [],
+      "Interactions": [],
+      "Children": [],
+      "MeshAttachments": null
+    },
+    {
+      "Name": "nozzleFlare",
+      "StableId": "9a5178ac445549098914dc51edcfa5d1",
+      "Type": "ParticleFXNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0.4237566,
+        "Y": 0.18571055,
+        "Z": -0.13116121
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": -90.00001,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": -0.7071068,
+        "Z": 0,
+        "W": 0.7071067
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "LayerDisplayNames": "Afterburner (Blue Sci-Fi)",
+        "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.035,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.007000001,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.035,\r\n        \u0022NozzleSize\u0022: 0.035,\r\n        \u0022EndRadius\u0022: 0.035,\r\n        \u0022Length\u0022: 0.94423544,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.35,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+        "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+        "AutoDestroyWhenFinished": false,
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "LinearVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "AngularVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        }
+      },
+      "Components": [],
+      "Interactions": [],
+      "Children": [],
+      "MeshAttachments": null
+    }
+  ],
+  "MeshAttachments": null
+}

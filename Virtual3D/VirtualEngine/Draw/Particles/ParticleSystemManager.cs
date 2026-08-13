@@ -157,7 +157,7 @@ namespace Virtual3D.Draw.Particles
         /// </summary>
         public bool HasCollidingEmittersConfigured()
         {
-            foreach (var emitter in _emitterRegistry.Emitters)
+            foreach (var emitter in _emitterRegistry.Snapshot())
             {
                 if (emitter is QuadParticleEmitter quad && quad.CollideWithScene)
                     return true;
@@ -774,7 +774,7 @@ namespace Virtual3D.Draw.Particles
             // blend mode among active emitters (additive is the common jet look).
             bool anyAlpha = false;
             bool anyAdditive = false;
-            foreach (var emitter in _emitterRegistry.Emitters)
+            foreach (var emitter in _emitterRegistry.Snapshot())
             {
                 if (emitter is not AfterburnerParticleEmitter ab)
                     continue;
@@ -823,7 +823,7 @@ namespace Virtual3D.Draw.Particles
 
             bool bound = false;
             DescriptorSet* sets = stackalloc DescriptorSet[2];
-            foreach (var emitter in _emitterRegistry.Emitters)
+            foreach (var emitter in _emitterRegistry.Snapshot())
             {
                 if (emitter is not ForceFieldParticleEmitter field)
                     continue;

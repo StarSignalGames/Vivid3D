@@ -56,6 +56,11 @@ public class StarshipNode : GameNode
 
     [ShowInEditor]
     [Category("Starship")]
+    [Description("Hit points. Reduced by enemy lasers and missiles.")]
+    public float HP { get; set; } = 5f;
+
+    [ShowInEditor]
+    [Category("Starship")]
     [Description("Yaw turn rate in degrees per second at full left/right aim.")]
     public float YawSpeed { get; set; } = 90f;
 
@@ -256,6 +261,19 @@ public class StarshipNode : GameNode
         GameHud.PlayerNode = this;
     }
 
+    /// <summary>Apply damage from enemy weapons. Player does not despawn yet.</summary>
+    public void Hit(float damage)
+    {
+        if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+            return;
+
+        float dmg = Math.Max(0f, damage);
+        if (dmg <= 0f)
+            return;
+
+        HP = Math.Max(0f, HP - dmg);
+    }
+
     public override void Stop()
     {
         if (ReferenceEquals(GameHud.PlayerNode, this))
@@ -400,7 +418,7 @@ public class StarshipNode : GameNode
         _fireLeftNext = !_fireLeftNext;
 
         Vector3 muzzleWorld = TransformPosition(muzzleLocal);
-        MeshProcedurals.SpawnLaserBolt(muzzleWorld, aimPoint, LaserBoltSpeed);
+        MeshProcedurals.SpawnLaserBolt(muzzleWorld, aimPoint, LaserBoltSpeed, this);
         PlayLaserFireOneShot(muzzleWorld);
     }
 
@@ -470,6 +488,7 @@ public class StarshipNode : GameNode
         clone.Name = "Missile";
         clone.IsVisible = true;
         clone.IsActive = true;
+        clone.Owner = this;
         clone.LocalPosition = spawnWorld;
         MeshProcedurals.OrientPlusZToward(clone, launchDir, Vector3.UnitY);
         clone.UpdateWorldTransform(Matrix4.Identity);

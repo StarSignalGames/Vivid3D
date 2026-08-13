@@ -9,255 +9,227 @@
 
   <ItemGroup>
     <Reference Include="Virtual3D">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Virtual3D.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Virtual3D.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Aether.Physics2D">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Aether.Physics2D.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Aether.Physics2D.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="amd_acs_x64">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\amd_acs_x64.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\amd_acs_x64.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="amd_ags_x64">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\amd_ags_x64.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\amd_ags_x64.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="amd_fidelityfx_dx12">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\amd_fidelityfx_dx12.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\amd_fidelityfx_dx12.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="amd_fidelityfx_vk">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\amd_fidelityfx_vk.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\amd_fidelityfx_vk.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AssimpNet">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\AssimpNet.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="avcodec-62">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\avcodec-62.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="avdevice-62">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\avdevice-62.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="avfilter-11">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\avfilter-11.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="avformat-62">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\avformat-62.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="avutil-60">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\avutil-60.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\AssimpNet.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="bass">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\bass.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\bass.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="dxcompiler">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\dxcompiler.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\dxcompiler.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="dxil">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\dxil.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\dxil.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="FFmpeg.AutoGen">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\FFmpeg.AutoGen.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\FFmpeg.AutoGen.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="ICSharpCode.SharpZipLib">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ICSharpCode.SharpZipLib.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\ICSharpCode.SharpZipLib.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="JoltPhysicsSharp">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\JoltPhysicsSharp.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\JoltPhysicsSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="LFCAccelerator">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\LFCAccelerator.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\LFCAccelerator.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="ManagedBass">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\ManagedBass.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\ManagedBass.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.CodeAnalysis.CSharp">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Microsoft.CodeAnalysis.CSharp.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Microsoft.CodeAnalysis.CSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.CodeAnalysis">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Microsoft.CodeAnalysis.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Microsoft.CodeAnalysis.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.DotNet.PlatformAbstractions">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Microsoft.DotNet.PlatformAbstractions.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Microsoft.DotNet.PlatformAbstractions.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.Extensions.DependencyModel">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Microsoft.Extensions.DependencyModel.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Microsoft.Extensions.DependencyModel.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.Toolkit.Uwp.Notifications">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Microsoft.Toolkit.Uwp.Notifications.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Microsoft.Toolkit.Uwp.Notifications.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Microsoft.Windows.SDK.NET">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Microsoft.Windows.SDK.NET.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Microsoft.Windows.SDK.NET.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio.Asio">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.Asio.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.Asio.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio.Core">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.Core.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.Core.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio.Midi">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.Midi.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.Midi.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio.Wasapi">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.Wasapi.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.Wasapi.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio.WinForms">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.WinForms.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.WinForms.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="NAudio.WinMM">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\NAudio.WinMM.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\NAudio.WinMM.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenCvSharp">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenCvSharp.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenCvSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Audio.OpenAL">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Audio.OpenAL.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Audio.OpenAL.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Compute">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Compute.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Compute.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Core">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Core.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Core.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Graphics">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Graphics.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Graphics.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Input">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Input.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Input.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Mathematics">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Mathematics.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Mathematics.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Windowing.Common">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Windowing.Common.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Windowing.Common.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Windowing.Desktop">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Windowing.Desktop.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Windowing.Desktop.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="OpenTK.Windowing.GraphicsLibraryFramework">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\OpenTK.Windowing.GraphicsLibraryFramework.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\OpenTK.Windowing.GraphicsLibraryFramework.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Core">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Core.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Core.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Direct3D.Compilers">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Direct3D.Compilers.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Direct3D.Compilers.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Direct3D12">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Direct3D12.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Direct3D12.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.DXGI">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.DXGI.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.DXGI.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Maths">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Maths.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Maths.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.OpenAL">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.OpenAL.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.OpenAL.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.OpenAL.Extensions.Creative">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.OpenAL.Extensions.Creative.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.OpenAL.Extensions.Creative.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.OpenCL">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.OpenCL.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.OpenCL.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Shaderc">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Shaderc.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Shaderc.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Vulkan">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Vulkan.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Vulkan.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Vulkan.Extensions.EXT">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Vulkan.Extensions.EXT.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Vulkan.Extensions.EXT.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Silk.NET.Vulkan.Extensions.KHR">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\Silk.NET.Vulkan.Extensions.KHR.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\Silk.NET.Vulkan.Extensions.KHR.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="StbImageSharp">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\StbImageSharp.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\StbImageSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="StbTrueTypeSharp">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\StbTrueTypeSharp.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="swresample-6">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\swresample-6.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="swscale-9">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\swscale-9.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\StbTrueTypeSharp.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="VirtualEngine">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\VirtualEngine.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\VirtualEngine.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="WinPixEventRuntime">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\WinPixEventRuntime.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\WinPixEventRuntime.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="WinPixGpuCapturer">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\WinPixGpuCapturer.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\WinPixGpuCapturer.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="WinRT.Runtime">
-      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\WinRT.Runtime.dll</HintPath>
+      <HintPath>C:\GameProjects\Virtual3D\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\WinRT.Runtime.dll</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>

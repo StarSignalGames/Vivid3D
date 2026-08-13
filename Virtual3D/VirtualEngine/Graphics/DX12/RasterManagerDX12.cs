@@ -2361,7 +2361,7 @@ namespace Virtual3D.Graphics.DX12
             }
 
             var comps = new List<NodeComponent>();
-            foreach (var root in roots)
+            foreach (var root in roots.ToArray())
                 CollectGizmoRenderablesRecursive(root, comps);
             if (comps.Count == 0)
             {
@@ -2418,12 +2418,15 @@ namespace Virtual3D.Graphics.DX12
         private static void CollectGizmoRenderablesRecursive(GraphNode node, List<NodeComponent> components)
         {
             if (!node.IsActive || !node.IsVisible) return;
-            foreach (var comp in node.Components)
+            var kids = node.Children.ToArray();
+            foreach (var child in kids)
             {
-                if (comp.IsEnabled && comp.IsVisible && (comp is StaticMeshComponent || comp is SkeletalMeshComponent))
+                if (child is NodeComponent comp
+                    && comp.IsEnabled && comp.IsVisible
+                    && (comp is StaticMeshComponent || comp is SkeletalMeshComponent))
                     components.Add(comp);
             }
-            foreach (var child in node.Children)
+            foreach (var child in kids)
             {
                 if (child is GraphNode gn)
                     CollectGizmoRenderablesRecursive(gn, components);
