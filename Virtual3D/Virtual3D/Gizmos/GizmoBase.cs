@@ -103,6 +103,13 @@ namespace VirtualEditor.Gizmos
         public abstract void Render(GameRenderer renderer, CameraComponent camera);
 
         /// <summary>
+        /// True when the pointer is over this gizmo's handles. Scene mesh pick must not
+        /// run — that both selects the object behind the gizmo and races the GPU.
+        /// </summary>
+        public virtual bool BlocksScenePick(Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
+            => false;
+
+        /// <summary>
         /// After the cursor left the 3D viewport mid-drag and returned, re-capture the
         /// drag baseline at the current mouse so the node does not jump.
         /// </summary>

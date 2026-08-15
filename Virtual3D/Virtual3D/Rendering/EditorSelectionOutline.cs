@@ -105,11 +105,13 @@ namespace VirtualEditor.Rendering
             selectedEntities.Slice(0, selectedCount).CopyTo(selectedEntityArray);
 
             int frameIdx = (Virtual3D.Draw.GameRenderer.Current as Virtual3D.Draw.GameRenderer)?.LastSubmitFrameIndex ?? 0;
-            var waitFence = rt.PostProcessFences[frameIdx];
 
-            // Outline runs on the main thread after the async render task returns; wait for the
-            // full GPU frame (raster + post-process) before sampling the composite color buffer.
-            (Virtual3D.Draw.GameRenderer.Current as Virtual3D.Draw.GameRenderer)?.WaitForGpuFrameComplete();
+            // Present thread must not vkWaitForFences raster/PP fences — overlapped
+            // RenderECS resets those. Skip unless GPU is already idle, and never pass
+            // a scene fence into ExecuteOneTimeCommands.
+            var renderer = Virtual3D.Draw.GameRenderer.Current as Virtual3D.Draw.GameRenderer;
+            if (renderer != null && !renderer.IsGpuFrameComplete())
+                return;
 
             rt.ExecuteOneTimeCommands(cmd =>
             {
@@ -181,7 +183,7 @@ namespace VirtualEditor.Rendering
                     SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
                 };
                 VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
-            }, waitFence);
+            });
         }
 
         private void EnsureSelectionDepthTargets(VulkanRTManager rt, int width, int height)

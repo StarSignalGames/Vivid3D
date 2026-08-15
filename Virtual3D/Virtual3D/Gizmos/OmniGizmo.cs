@@ -199,35 +199,6 @@ namespace VirtualEditor.Gizmos
                 return true;
             }
 
-            var hit = EditorGlobals.CurrentGraph.MousePick(mousePos.X, mousePos.Y, camera, viewportSize, onlyGizmos: true);
-            if (!hit.Hit || hit.HitNode == null)
-                return false;
-
-            string name = hit.HitNode.Name;
-            if (name == "Gizmo_X" || name == "Gizmo_Y" || name == "Gizmo_Z")
-            {
-                _activeAction = "Translate";
-                _activeAxis = name.Substring(6);
-                _isDragging = true;
-                CaptureOmniTranslateBaseline(mousePos, camera, viewportSize);
-                UpdateGizmoVisibility();
-                return true;
-            }
-
-            if (name == "Gizmo_RotX" || name == "Gizmo_RotY" || name == "Gizmo_RotZ")
-            {
-                _activeAction = "Rotate";
-                _activeAxis = name.Substring(9);
-                _previousActiveAxis = _activeAxis;
-                _isDragging = true;
-                _initialMousePos = mousePos;
-                _initialNodeRot = EditorGlobals.SelectedNode.LocalRotation;
-                _dragGizmoRotation = RootNode.LocalRotation;
-
-                BeginRotateDragSession(mousePos, camera, viewportSize);
-                return true;
-            }
-
             return false;
         }
 
@@ -236,9 +207,8 @@ namespace VirtualEditor.Gizmos
             if (_activeAxis == null || EditorGlobals.SelectedNode == null || RootNode == null)
                 return;
 
-            GizmoDragMath.SyncWorldTransform(EditorGlobals.SelectedNode);
             _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-            _initialWorldNodePos = EditorGlobals.SelectedNode.WorldPosition;
+            _initialWorldNodePos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
             _lastGoodWorldDelta = Vector3.Zero;
 
             Vector3 axisX = RootNode.WorldMatrix.Row0.Xyz.Normalized();
@@ -286,14 +256,13 @@ namespace VirtualEditor.Gizmos
                     EditorGlobals.SelectedNode.LocalPosition = _initialNodePos + worldDelta;
                 }
 
-                GizmoDragMath.SyncWorldTransform(EditorGlobals.SelectedNode);
-                Position = EditorGlobals.SelectedNode.WorldPosition;
-                RootNode.LocalPosition = Position;
-                RootNode.UpdateWorldTransform(Matrix4.Identity);
+                Vector3 worldPos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+                Position = worldPos;
+                RootNode.LocalPosition = worldPos;
 
                 GizmoDragMath.BuildTranslateVisualEndpoints(
                     _initialWorldNodePos,
-                    EditorGlobals.SelectedNode.WorldPosition,
+                    worldPos,
                     _activeAxis,
                     axisX,
                     axisY,
@@ -350,17 +319,16 @@ namespace VirtualEditor.Gizmos
                     }
                 }
 
-                GizmoDragMath.SyncWorldTransform(EditorGlobals.SelectedNode);
                 RootNode.LocalRotation = _dragGizmoRotation;
                 SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
-                RootNode.UpdateWorldTransform(Matrix4.Identity);
+                RootNode.LocalPosition = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
 
                 _dragArcRadius = Math.Max(RootNode.LocalScale.X * GizmoVisualStyle.RingRadius, 0.001f);
 
                 GizmoDragMath.GetRotateReferenceArc(_activeAxis!, RootNode, out Vector3 refU, out Vector3 refV);
                 SetRotateVisual(
                     _activeAxis!,
-                    RootNode.WorldPosition,
+                    GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode),
                     _dragRotAxis,
                     _dragArcBasisU,
                     _dragArcBasisV,
@@ -395,9 +363,8 @@ namespace VirtualEditor.Gizmos
             if (_activeAction == "Translate")
             {
                 // Keep the frozen drag plane; only re-baseline distances so re-entry doesn't jump/flip.
-                GizmoDragMath.SyncWorldTransform(EditorGlobals.SelectedNode);
                 _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-                _initialWorldNodePos = EditorGlobals.SelectedNode.WorldPosition;
+                _initialWorldNodePos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
                 _lastGoodWorldDelta = Vector3.Zero;
 
                 Vector3 axisX = RootNode.WorldMatrix.Row0.Xyz.Normalized();
@@ -598,7 +565,9 @@ namespace VirtualEditor.Gizmos
 
             if (EditorGlobals.SelectedNode != null)
             {
-                Position = EditorGlobals.SelectedNode.WorldPosition;
+                Position = _isDragging
+                    ? GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode)
+                    : EditorGlobals.SelectedNode.WorldPosition;
                 Vector3 cameraPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
                 float distance = (Position - cameraPos).Length;
                 float scaleFactor = distance * 0.264f;
@@ -613,7 +582,8 @@ namespace VirtualEditor.Gizmos
 
                 SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
 
-                RootNode.UpdateWorldTransform(Matrix4.Identity);
+                if (!_isDragging)
+                    RootNode.UpdateWorldTransform(Matrix4.Identity);
                 ReorderRingNodes();
                 UpdateGizmoVisibility();
 

@@ -262,7 +262,14 @@ namespace Virtual3D.World
                 return miss;
 
             GraphNode pickRoot = GetPickRoot(comp);
-            Matrix4 invWorld = pickRoot.WorldMatrix.Inverted();
+            Matrix4 world = pickRoot.WorldMatrix;
+            if (!TryInvertWorld(world, out Matrix4 invWorld))
+            {
+                // Singular / degenerate TRS (bad scale) — test in world space instead of
+                // transforming the ray into local space with a garbage inverse.
+                return IntersectPosedTrianglesWorld(
+                    comp, mesh, worldStart, worldDir, maxDist, TransformPositions(GetBindPositions(mesh), world));
+            }
             Vector3 localStart = Vector3.TransformPosition(worldStart, invWorld);
             Vector3 localDir = Vector3.TransformVector(worldDir, invWorld);
             float localScale = localDir.Length;
@@ -303,6 +310,28 @@ namespace Virtual3D.World
             return IntersectPosedTriangles(
                 comp, mesh, localStart, localDir, localMax, localScale, worldStart, worldDir,
                 GetBindPositions(mesh));
+        }
+
+        public static bool TryInvertWorld(Matrix4 world, out Matrix4 invWorld)
+        {
+            invWorld = Matrix4.Invert(world);
+            return IsUsableInverse(world, invWorld);
+        }
+
+        private static bool IsUsableInverse(Matrix4 world, Matrix4 invWorld)
+        {
+            if (MathF.Abs(world.Determinant) < 1e-8f)
+                return false;
+            return float.IsFinite(invWorld.M11) && float.IsFinite(invWorld.M22)
+                && float.IsFinite(invWorld.M33) && float.IsFinite(invWorld.M41);
+        }
+
+        private static Vector3[] TransformPositions(Vector3[] local, Matrix4 world)
+        {
+            var worldPos = new Vector3[local.Length];
+            for (int i = 0; i < local.Length; i++)
+                worldPos[i] = Vector3.TransformPosition(local[i], world);
+            return worldPos;
         }
 
         private static Vector3[] GetBindPositions(Mesh mesh)
@@ -441,6 +470,16 @@ namespace Virtual3D.World
             }
 
             return result;
+        }
+
+        public static BoundingBox ComputeStaticWorldBounds(StaticMeshComponent sm)
+        {
+            if (sm.Owner == null || sm.Mesh == null)
+                return default;
+            var aabb = sm.Mesh.LocalAABB.Transform(sm.Owner.WorldMatrix);
+            aabb.Min -= new Vector3(BroadPhasePad);
+            aabb.Max += new Vector3(BroadPhasePad);
+            return aabb;
         }
 
         public static BoundingBox ComputeWorldBounds(SkeletalMeshComponent sk, Mesh mesh)

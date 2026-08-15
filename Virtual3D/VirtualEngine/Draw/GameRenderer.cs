@@ -831,6 +831,36 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
+        /// Both ping-pong slots can still be executing (graphics + async compute).
+        /// Shared host-visible resources (bone SSBO, particle poses, mesh cache) must
+        /// not be overwritten until every in-flight 3D submit has finished.
+        /// </summary>
+        public void WaitForAllGpuSlotsComplete()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                _rasterManager?.WaitForFrameGpuComplete(i);
+                VulkanRTManager.Current?.WaitForPostProcessGpuComplete(i);
+            }
+        }
+
+        /// <summary>
+        /// True when the last submitted raster/PP GPU work is already finished.
+        /// Does not block — used by editor outline so present-thread waits cannot
+        /// overlap the next overlapped record's vkResetFences.
+        /// </summary>
+        public bool IsGpuFrameComplete()
+        {
+            int fIdx = _lastSubmitFrameIndex;
+            if (_rasterManager != null && !_rasterManager.IsFrameGpuComplete(fIdx))
+                return false;
+            var rt = VulkanRTManager.Current;
+            if (rt != null && !rt.IsPostProcessGpuComplete(fIdx))
+                return false;
+            return true;
+        }
+
+        /// <summary>
         /// Waits until the color buffer is safe to sample for UI blit.
         /// Embedded previews (<see cref="SkipRaytracePass"/>) only submit the raster path and
         /// must not wait on the shared post-process semaphore chain.
@@ -1014,6 +1044,24 @@ namespace Virtual3D.Draw
                 }
                 _activeRenderTask = null;
                 Profiler.EndSample("CPU: Wait For Render Task");
+            }
+
+            // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
+            // not fully ping-ponged. Waiting only the last submit left the other slot's
+            // async compute / instance buffers live — gizmo drags then memcpy'd over
+            // them and aborted with 0xC0000409. UI already presented; this stalls 3D kick.
+            if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass)
+            {
+                Profiler.BeginSample("CPU: Wait GPU Slot Before Bake");
+                try
+                {
+                    WaitForAllGpuSlotsComplete();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] Editor GPU wait: {ex.Message}");
+                }
+                Profiler.EndSample("CPU: Wait GPU Slot Before Bake");
             }
 
             // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
@@ -1351,6 +1399,8 @@ namespace Virtual3D.Draw
                     Profiler.EndSample("CPU: Wait For Frame Slot");
                 }
             }
+
+            _rasterManager?.CaptureGizmoDrawsForFrame(submitFrameIdx);
 
             // Tool previews: fire-and-forget like SceneView's deferred 3D. Never GPU-wait on the
             // UI / AfterSwapchainPresent thread — that is what made orbit feel like 1 FPS while

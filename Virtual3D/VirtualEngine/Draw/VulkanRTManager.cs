@@ -2788,6 +2788,12 @@ namespace Virtual3D.Draw
             if (!EnableSkeletalPickGpuReadback)
                 return;
 
+            // Present-thread pick must not vkWaitForFences compute while overlapped
+            // RenderECS may ResetFence the same slot.
+            var renderer = GameRenderer.Current;
+            if (renderer != null && (renderer.IsRenderTaskInFlight || !renderer.IsGpuFrameComplete()))
+                return;
+
             if (_lastRasterSkinningFrameIdx >= 0)
             {
                 // Prefer the raster manager that owns THIS RT — never wait on a tool preview's fences.
@@ -4478,6 +4484,17 @@ namespace Virtual3D.Draw
             var fence = _postProcessFences[frameIdx];
             if (fence.Handle != 0)
                 _ctx.Vk.WaitForFences(_ctx.Device, 1, ref fence, true, ulong.MaxValue);
+        }
+
+        public bool IsPostProcessGpuComplete(int frameIdx)
+        {
+            if ((uint)frameIdx >= (uint)_postProcessFences.Length)
+                return true;
+            var fence = _postProcessFences[frameIdx];
+            if (fence.Handle == 0)
+                return true;
+            var status = _ctx.Vk.GetFenceStatus(_ctx.Device, fence);
+            return status == Result.Success;
         }
 
         private unsafe void ApplyPostProcessingChain(List<PostProcess>? postProcesses, CameraComponent? camera, bool hasRTNodes, CommandBuffer _renderCommandBuffer, int frameIdx)

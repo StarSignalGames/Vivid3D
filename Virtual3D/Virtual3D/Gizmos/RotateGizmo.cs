@@ -107,18 +107,7 @@ namespace VirtualEditor.Gizmos
 
             string? pickedAxis = null;
             if (!GizmoPicker.TryPickRotateAxis(mousePos, RootNode, camera, viewportSize, radiusScale: GizmoVisualStyle.RingRadius, arcRadians: MathF.PI * 2f, out pickedAxis))
-            {
-                var hit = EditorGlobals.CurrentGraph.MousePick(
-                    mousePos.X, mousePos.Y, camera, viewportSize, onlyGizmos: true);
-
-                if (!hit.Hit || hit.HitNode == null) return false;
-
-                string name = hit.HitNode.Name;
-                if (name != "Gizmo_RotX" && name != "Gizmo_RotY" && name != "Gizmo_RotZ")
-                    return false;
-
-                pickedAxis = name.Substring(9);
-            }
+                return false;
 
             _activeAxis         = pickedAxis;
             _previousActiveAxis = _activeAxis;
@@ -344,21 +333,19 @@ namespace VirtualEditor.Gizmos
                 }
             }
 
-            // Propagate transforms down the hierarchy (must use parent world, not Identity —
-            // Identity breaks parented nodes e.g. FX under a craft).
-            GizmoDragMath.SyncWorldTransform(EditorGlobals.SelectedNode);
-
             // Keep gizmo position in sync; orientation stays frozen until mouse-up.
+            // World matrices are baked on the present-thread 3D kick — do not
+            // UpdateWorldTransform here (races overlapped Vulkan record).
             RootNode.LocalRotation = _dragGizmoRotation;
             SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
-            RootNode.UpdateWorldTransform(Matrix4.Identity);
+            RootNode.LocalPosition = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
 
             _dragArcRadius = Math.Max(RootNode.LocalScale.X * 0.82f, 0.001f);
 
             GizmoDragMath.GetRotateReferenceArc(_activeAxis!, RootNode, out Vector3 refU, out Vector3 refV);
             SetRotateVisual(
                 _activeAxis!,
-                RootNode.WorldPosition,
+                GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode),
                 _dragRotAxis,
                 _dragArcBasisU,
                 _dragArcBasisV,
@@ -515,7 +502,9 @@ namespace VirtualEditor.Gizmos
 
             if (EditorGlobals.SelectedNode != null)
             {
-                Position = EditorGlobals.SelectedNode.WorldPosition;
+                Position = _isDragging
+                    ? GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode)
+                    : EditorGlobals.SelectedNode.WorldPosition;
 
                 Vector3 cameraPos   = camera.Owner?.WorldPosition ?? Vector3.Zero;
                 float   distance    = (Position - cameraPos).Length;
@@ -531,7 +520,8 @@ namespace VirtualEditor.Gizmos
 
                 SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
 
-                RootNode.UpdateWorldTransform(Matrix4.Identity);
+                if (!_isDragging)
+                    RootNode.UpdateWorldTransform(Matrix4.Identity);
                 ReorderNodes();
                 UpdateRingVisibility();
 

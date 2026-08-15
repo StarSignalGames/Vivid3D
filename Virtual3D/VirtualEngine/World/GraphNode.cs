@@ -385,7 +385,7 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Transform")]
-        public Vector3 LocalPosition { get => _localPosition; set { if (_localPosition != value) { _localPosition = value; _localMatrixDirty = true; HasMoved = true; } } }
+        public Vector3 LocalPosition { get => _localPosition; set { if (_localPosition != value) { _localPosition = value; MarkTransformDirty(); } } }
         
         [Browsable(false)]
         public Matrix4 LocalRotation 
@@ -398,8 +398,7 @@ namespace Virtual3D.World
                     if (OffsetRotationMatrix != value)
                     {
                         OffsetRotationMatrix = value;
-                        _localMatrixDirty = true;
-                        HasMoved = true;
+                        MarkTransformDirty();
                         _eulerRotation = ExtractEulerAngles(value);
                     }
                 }
@@ -408,8 +407,7 @@ namespace Virtual3D.World
                     if (_localRotation != value) 
                     { 
                         _localRotation = value; 
-                        _localMatrixDirty = true; 
-                        HasMoved = true; 
+                        MarkTransformDirty();
                         _eulerRotation = ExtractEulerAngles(value);
                     }
                 }
@@ -439,8 +437,7 @@ namespace Virtual3D.World
                     {
                         _localRotation = newRot;
                     }
-                    _localMatrixDirty = true;
-                    HasMoved = true;
+                    MarkTransformDirty();
                 }
             }
         }
@@ -456,10 +453,20 @@ namespace Virtual3D.World
                 if (_localScale != sanitized)
                 {
                     _localScale = sanitized;
-                    _localMatrixDirty = true;
-                    HasMoved = true;
+                    MarkTransformDirty();
                 }
             }
+        }
+
+        private void MarkTransformDirty()
+        {
+            _localMatrixDirty = true;
+            HasMoved = true;
+            // Bubble so GameGraph.UpdateAnimationMatrices sees motion on Roots.
+            // Do not call Graph.InvalidateTransformCache() — that forced a second
+            // bone/BVH pass concurrent with overlapped record (0xC0000409).
+            for (GraphNode? p = Parent as GraphNode; p != null; p = p.Parent as GraphNode)
+                p.HasMoved = true;
         }
 
         /// <summary>

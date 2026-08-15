@@ -76,6 +76,11 @@ namespace VirtualEditor.UI
         private const float AxisProbeMaxDistance = 100f;
         private const float AxisProbeLineThickness = 2.5f;
         private const float AxisProbeOriginEpsSq = 1e-6f;
+        /// <summary>
+        /// Axis guides (+/-X/Y/Z) from the dragged node to nearby meshes. Uses CPU
+        /// <see cref="RayCastQuery.EditorOverlayProbe"/> — OpenCL batch picks abort during drag.
+        /// </summary>
+        private const bool EnableAxisProbeGuideLines = true;
         private static readonly Vector4 AxisProbeColorX = new(1.0f, 0.2f, 0.2f, 1.0f);
         private static readonly Vector4 AxisProbeColorY = new(0.2f, 1.0f, 0.2f, 1.0f);
         private static readonly Vector4 AxisProbeColorZ = new(0.2f, 0.45f, 1.0f, 1.0f);
@@ -293,6 +298,11 @@ namespace VirtualEditor.UI
         private void FlushDeferredBake()
         {
             if (_deferredBakeGraph == null || GameRenderer == null)
+                return;
+
+            // Bake() no-ops while a SceneView record/submit is in flight. Keep the request
+            // so FBX drops still GPU-prewarm on the next idle frame.
+            if (GameRenderer is GameRenderer csharp && csharp.IsRenderTaskInFlight)
                 return;
 
             var graph = _deferredBakeGraph;
@@ -1678,16 +1688,22 @@ namespace VirtualEditor.UI
                         var activeCam = GetActiveCamera();
                         Vector2 viewportMouse = new Vector2(localMouseX, localMouseY);
 
-                        GraphNode? iconTarget = activeCam != null
-                            ? FindIconHoverTarget(localMouseX, localMouseY, activeCam, viewportSize)
-                            : null;
-
-                        // 1. Gizmo handles beat light icons and meshes.
+                        // 1. Gizmo handles first — do not walk the scene or mesh-pick on axis clicks.
                         if (EditorGlobals.CurrentGizmo != null
                             && EditorGlobals.CurrentGizmo.OnMouseDown(button, viewportMouse, EditorCamera, viewportSize))
                         {
                             return;
                         }
+
+                        if (EditorGlobals.CurrentGizmo != null
+                            && EditorGlobals.CurrentGizmo.BlocksScenePick(viewportMouse, EditorCamera, viewportSize))
+                        {
+                            return;
+                        }
+
+                        GraphNode? iconTarget = activeCam != null
+                            ? FindIconHoverTarget(localMouseX, localMouseY, activeCam, viewportSize)
+                            : null;
 
                         // 2. Light / camera billboard icons beat meshes underneath (unless a gizmo handle was hit above).
                         if (iconTarget != null)
@@ -2587,7 +2603,8 @@ namespace VirtualEditor.UI
             if (selected == null || EditorGlobals.CurrentGraph == null)
                 return;
 
-            DrawAxisProbesAt(renderer, activeCam, viewportSize, titleHeight, selected.WorldPosition, selected);
+            Vector3 origin = GizmoDragMath.ComposeWorldTranslation(selected);
+            DrawAxisProbesAt(renderer, activeCam, viewportSize, titleHeight, origin, selected);
         }
 
         private void DrawAxisProbesAt(
@@ -2598,6 +2615,9 @@ namespace VirtualEditor.UI
             Vector3 origin,
             GraphNode excludeNode)
         {
+            if (!EnableAxisProbeGuideLines)
+                return;
+
             ResolveAxisProbeHits(EditorGlobals.CurrentGraph!, origin, excludeNode);
             for (int i = 0; i < AxisProbeDirections.Length; i++)
             {
@@ -2631,7 +2651,10 @@ namespace VirtualEditor.UI
             }
 
             // Meshes only (terrain is ignored). Heightfield handles the floor line.
-            RayCastHit[] meshHits = graph.RayCastBatch(_axisProbeStarts, _axisProbeFarPoints, _axisProbeIgnore, ignoreSubtrees: true);
+            // CPU overlay probe: OpenCL RayCastBatch here is what aborted during gizmo drag.
+            RayCastHit[] meshHits = graph.RayCastBatch(
+                _axisProbeStarts, _axisProbeFarPoints, _axisProbeIgnore,
+                ignoreSubtrees: true, RayCastQuery.EditorOverlayProbe);
             for (int i = 0; i < meshHits.Length && i < _axisProbeHasHit.Length; i++)
             {
                 if (!meshHits[i].Hit || !IsValidAxisProbeHit(meshHits[i], selectedNode))
@@ -3267,11 +3290,14 @@ namespace VirtualEditor.UI
 
             try
             {
+                // Outline samples the last submitted color buffer. Only run when that GPU
+                // work is already done — never vkWaitForFences here (gizmo drags used to
+                // DeviceLost with no message). Then kick overlapped Render().
+                TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
                 if (_useDx12Deferred && _dxCtx != null)
                     GameRenderer.Render(_dxCtx, cam, EditorGlobals.CurrentGraph);
                 else if (_rt != null)
                     GameRenderer.Render(_rt, cam, EditorGlobals.CurrentGraph);
-                TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
             }
             catch (Exception ex)
             {
@@ -3282,6 +3308,10 @@ namespace VirtualEditor.UI
         private void TryApplySelectionOutline(bool useDx12, VulkanRTManager? rt, CameraComponent activeCam)
         {
             if (useDx12 || rt == null || ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return;
+            if (EditorGlobals.CurrentGizmo?.IsDragging == true)
+                return;
+            if (GameRenderer is GameRenderer csharp && !csharp.IsGpuFrameComplete())
                 return;
             _selectionOutline ??= new EditorSelectionOutline();
             Span<int> outlineEntities = stackalloc int[EditorSelectionOutline.MaxOutlineEntities];

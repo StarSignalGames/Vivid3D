@@ -29,17 +29,48 @@ namespace Virtual3D.World
         public bool RefreshSkeletalPickCache { get; init; }
         /// <summary>Use OpenCL when available even if <see cref="PickingMode"/> is not GPU.</summary>
         public bool PreferOpenCL { get; init; }
+        /// <summary>
+        /// Rebuild/refit the pick BVH and refresh world AABBs. Overlay probes must leave
+        /// this false — that walk races overlapped Vulkan (0xC0000409).
+        /// </summary>
+        public bool RebuildAcceleration { get; init; }
 
         public static RayCastQuery Default => new()
         {
             IncludeSkeletalMeshes = true,
             RefreshAnimation = true,
             RefreshSkeletalPickCache = true,
-            PreferOpenCL = true
+            PreferOpenCL = true,
+            RebuildAcceleration = true
         };
 
-        /// <summary>Editor selection / mouse pick — skeletal meshes + OpenCL static geometry.</summary>
-        public static RayCastQuery EditorPick => Default;
+        /// <summary>
+        /// Editor selection / mouse pick. CPU closest-triangle (no OpenCL): editor picks
+        /// used to wait on GPU skinning / run OpenCL while overlapped Vulkan recording,
+        /// which aborted (0xC0000409) and sometimes returned a farther mesh.
+        /// World matrices / AABBs are still refreshed in EnsureSkeletalPickSetup.
+        /// </summary>
+        public static RayCastQuery EditorPick => new()
+        {
+            IncludeSkeletalMeshes = true,
+            RefreshAnimation = false,
+            RefreshSkeletalPickCache = false,
+            PreferOpenCL = false,
+            RebuildAcceleration = true
+        };
+
+        /// <summary>
+        /// Viewport axis-guide rays during gizmo drag. CPU only, existing BVH, no OpenCL
+        /// and no transform/BVH rebuild (those abort while Vulkan is recording).
+        /// </summary>
+        public static RayCastQuery EditorOverlayProbe => new()
+        {
+            IncludeSkeletalMeshes = true,
+            RefreshAnimation = false,
+            RefreshSkeletalPickCache = false,
+            PreferOpenCL = false,
+            RebuildAcceleration = false
+        };
 
         /// <summary>Gameplay probes (camera collision, LOS) — static OpenCL only, no animation refresh.</summary>
         public static RayCastQuery StaticOpenCL => new()
@@ -47,7 +78,8 @@ namespace Virtual3D.World
             IncludeSkeletalMeshes = false,
             RefreshAnimation = false,
             RefreshSkeletalPickCache = false,
-            PreferOpenCL = true
+            PreferOpenCL = true,
+            RebuildAcceleration = true
         };
     }
 
@@ -269,6 +301,16 @@ namespace Virtual3D.World
 
         /// <summary>Call once at the start of each simulation tick before <see cref="Update"/>.</summary>
         public void BeginSimulationFrame()
+        {
+            _animationMatricesFresh = false;
+        }
+
+        /// <summary>
+        /// Editor gizmo / property transform edits must not keep a stale
+        /// <see cref="_animationMatricesFresh"/> latch — that leaves WorldMatrix at the
+        /// previous scale and picking only hits the unscaled core of the mesh.
+        /// </summary>
+        public void InvalidateTransformCache()
         {
             _animationMatricesFresh = false;
         }
@@ -924,33 +966,48 @@ namespace Virtual3D.World
                 if (onlyGizmos)
                     return FinalizeHit(InternalRayCast(start, end, onlyGizmos: true, ignoreSet, ignoreSubtrees, q), start, end);
 
-                if (q.RefreshAnimation)
+                bool refreshAnim = q.RefreshAnimation;
+                bool refreshSkelCache = q.RefreshSkeletalPickCache;
+                if (ProjectInfo.Mode == EngineMode.Editor)
+                {
+                    var renderer = GameRenderer.Current;
+                    if (renderer != null && (renderer.IsRenderTaskInFlight || !renderer.IsGpuFrameComplete()))
+                    {
+                        refreshAnim = false;
+                        refreshSkelCache = false;
+                    }
+                }
+
+                if (refreshAnim)
                 {
                     Profiler.ProfileCall("RayCast.RefreshAnimation");
                     UpdateAnimationMatrices();
                     Profiler.EndCall("RayCast.RefreshAnimation");
                 }
-                else if (_bvhNeedsRebuild)
+                else if (q.RebuildAcceleration && _bvhNeedsRebuild)
                     RebuildBVH();
 
-                if (q.RefreshSkeletalPickCache)
+                if (refreshSkelCache)
                 {
                     Profiler.ProfileCall("RayCast.SkeletalPickCache");
                     VulkanRTManager.Current?.RefreshSkeletalPickCacheForPick();
                     Profiler.EndCall("RayCast.SkeletalPickCache");
                 }
 
-                if (q.IncludeSkeletalMeshes)
+                if (q.RebuildAcceleration)
                 {
-                    Profiler.ProfileCall("RayCast.EnsureSkeletalPick");
-                    EnsureSkeletalPickSetup();
-                    Profiler.EndCall("RayCast.EnsureSkeletalPick");
-                }
-                else
-                {
-                    Profiler.ProfileCall("RayCast.EnsureStaticBounds");
-                    EnsureStaticPickBounds();
-                    Profiler.EndCall("RayCast.EnsureStaticBounds");
+                    if (q.IncludeSkeletalMeshes)
+                    {
+                        Profiler.ProfileCall("RayCast.EnsureSkeletalPick");
+                        EnsureSkeletalPickSetup();
+                        Profiler.EndCall("RayCast.EnsureSkeletalPick");
+                    }
+                    else
+                    {
+                        Profiler.ProfileCall("RayCast.EnsureStaticBounds");
+                        EnsureStaticPickBounds();
+                        Profiler.EndCall("RayCast.EnsureStaticBounds");
+                    }
                 }
 
                 Vector3 dir = end - start;
@@ -1016,29 +1073,37 @@ namespace Virtual3D.World
             Vector3[] ends,
             IEnumerable<GraphNode>? ignoreNodes,
             bool ignoreSubtrees = true)
+            => RayCastBatch(starts, ends, ignoreNodes, ignoreSubtrees, RayCastQuery.Default);
+
+        public RayCastHit[] RayCastBatch(
+            Vector3[] starts,
+            Vector3[] ends,
+            IEnumerable<GraphNode>? ignoreNodes,
+            bool ignoreSubtrees,
+            RayCastQuery query)
         {
-            if (_bvhNeedsRebuild) RebuildBVH();
             HashSet<GraphNode>? ignoreSet = ToIgnoreSet(ignoreNodes);
 
-            if (_gpuRaycaster == null) _gpuRaycaster = new GPURaycaster();
-            if (_gpuRaycaster.IsInitialized)
+            if (query.PreferOpenCL)
             {
-                var hits = _gpuRaycaster.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
-                for (int i = 0; i < hits.Length; i++)
-                    hits[i] = FinalizeHit(hits[i], starts[i], ends[i]);
-                return hits;
+                if (query.RebuildAcceleration && _bvhNeedsRebuild)
+                    RebuildBVH();
+                if (_gpuRaycaster == null) _gpuRaycaster = new GPURaycaster();
+                if (_gpuRaycaster.IsInitialized)
+                {
+                    var hits = _gpuRaycaster.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
+                    for (int i = 0; i < hits.Length; i++)
+                        hits[i] = FinalizeHit(hits[i], starts[i], ends[i]);
+                    return hits;
+                }
             }
 
+            if (query.RebuildAcceleration && _bvhNeedsRebuild)
+                RebuildBVH();
+
             var results = new RayCastHit[starts.Length];
-            var batchQuery = new RayCastQuery
-            {
-                IncludeSkeletalMeshes = false,
-                RefreshAnimation = true,
-                RefreshSkeletalPickCache = false,
-                PreferOpenCL = false
-            };
             for (int i = 0; i < starts.Length; i++)
-                results[i] = FinalizeHit(InternalRayCast(starts[i], ends[i], onlyGizmos: false, ignoreSet, ignoreSubtrees, batchQuery), starts[i], ends[i]);
+                results[i] = FinalizeHit(InternalRayCast(starts[i], ends[i], onlyGizmos: false, ignoreSet, ignoreSubtrees, query), starts[i], ends[i]);
             return results;
         }
 
@@ -1179,7 +1244,7 @@ namespace Virtual3D.World
                 }
                 else if (comp is StaticMeshComponent sm && sm.Mesh != null)
                 {
-                    comp.WorldAABB = sm.Mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
+                    comp.WorldAABB = MeshPickUtility.ComputeStaticWorldBounds(sm);
                 }
             }
 
@@ -1191,11 +1256,14 @@ namespace Virtual3D.World
             if (_bvhNeedsRebuild)
                 RebuildBVH();
 
+            foreach (var root in Roots)
+                root.UpdateWorldTransform(Matrix4.Identity);
+
             foreach (var comp in SnapshotAllRenderables())
             {
                 if (comp.Owner == null) continue;
                 if (comp is StaticMeshComponent sm && sm.Mesh != null)
-                    comp.WorldAABB = sm.Mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
+                    comp.WorldAABB = MeshPickUtility.ComputeStaticWorldBounds(sm);
             }
 
             BVH.RefitBounds();
@@ -1581,11 +1649,23 @@ namespace Virtual3D.World
             Profiler.ProfileCall("UpdateAnimationMatrices");
             try
             {
-                if (_animationMatricesFresh)
-                    return;
-                // Nested RayCast/RefreshAnimation (or particle collision) must not re-enter
-                // BVH rebuild while AllRenderables is being enumerated.
                 if (_animationMatricesInProgress)
+                    return;
+
+                bool fullRefresh = !_animationMatricesFresh;
+                bool worldRefresh = fullRefresh;
+                if (!worldRefresh)
+                {
+                    foreach (var root in Roots)
+                    {
+                        if (root.HasMoved || root.BVHDirty)
+                        {
+                            worldRefresh = true;
+                            break;
+                        }
+                    }
+                }
+                if (!worldRefresh)
                     return;
 
                 _animationMatricesInProgress = true;
@@ -1608,28 +1688,31 @@ namespace Virtual3D.World
                         root.UpdateWorldTransform(Matrix4.Identity);
                     }
 
-                    // 2. Keep broad-phase current. Structure changes rebuild; motion-only refits bounds.
-                    if (_bvhNeedsRebuild || motionDirty)
+                    // Gizmo drags only need LocalPosition → WorldMatrix for BakeToECS.
+                    // A full bone/BVH pass here used to overlap an in-flight record (0xC0000409).
+                    if (fullRefresh)
                     {
-                        Profiler.ProfileCall("UpdateAnimationMatrices.BVH");
-                        if (StructureDirty || BVH.Root == null || SnapshotAllRenderables().Length == 0)
-                            RebuildBVH();
-                        else
-                            RefitBVHAfterMotion();
-                        Profiler.EndCall("UpdateAnimationMatrices.BVH");
-                    }
-
-                    // 3. Parallel update of bone matrices using our flat list
-                    Profiler.ProfileCall("UpdateAnimationMatrices.Bones");
-                    var boneComps = SnapshotAllRenderables();
-                    Parallel.ForEach(boneComps, component =>
-                    {
-                        if (component is SkeletalMeshComponent skeletalMesh)
+                        if (_bvhNeedsRebuild || motionDirty)
                         {
-                            skeletalMesh.UpdateBoneMatrices();
+                            Profiler.ProfileCall("UpdateAnimationMatrices.BVH");
+                            if (StructureDirty || BVH.Root == null || SnapshotAllRenderables().Length == 0)
+                                RebuildBVH();
+                            else
+                                RefitBVHAfterMotion();
+                            Profiler.EndCall("UpdateAnimationMatrices.BVH");
                         }
-                    });
-                    Profiler.EndCall("UpdateAnimationMatrices.Bones");
+
+                        Profiler.ProfileCall("UpdateAnimationMatrices.Bones");
+                        var boneComps = SnapshotAllRenderables();
+                        Parallel.ForEach(boneComps, component =>
+                        {
+                            if (component is SkeletalMeshComponent skeletalMesh)
+                            {
+                                skeletalMesh.UpdateBoneMatrices();
+                            }
+                        });
+                        Profiler.EndCall("UpdateAnimationMatrices.Bones");
+                    }
 
                     _animationMatricesFresh = true;
                 }

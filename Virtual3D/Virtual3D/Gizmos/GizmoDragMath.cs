@@ -15,6 +15,14 @@ namespace VirtualEditor.Gizmos
         /// <summary>NDC clamp for mouse rays. Raised during off-viewport gizmo drags.</summary>
         public static float RayNdcClamp { get; set; } = 1.05f;
 
+        public static Vector3 SafeNormalize(Vector3 v, Vector3 fallback)
+        {
+            float lenSq = v.LengthSquared;
+            if (lenSq < 1e-12f || float.IsNaN(lenSq) || float.IsInfinity(lenSq))
+                return fallback;
+            return v * (1f / MathF.Sqrt(lenSq));
+        }
+
         public static (Vector3 origin, Vector3 direction) GetMouseRay(
             Vector2 mousePos,
             CameraComponent camera,
@@ -40,7 +48,7 @@ namespace VirtualEditor.Gizmos
 
             Vector3 rayStart = nearWorld.Xyz / nearWorld.W;
             Vector3 rayEnd = farWorld.Xyz / farWorld.W;
-            Vector3 rayDir = (rayEnd - rayStart).Normalized();
+            Vector3 rayDir = SafeNormalize(rayEnd - rayStart, Vector3.UnitZ);
 
             return (rayStart, rayDir);
         }
@@ -64,12 +72,17 @@ namespace VirtualEditor.Gizmos
                 return false;
 
             float t = Vector3.Dot(planePoint - rayStart, planeNormal) / denom;
-            // Behind camera or far beyond the clip range → unstable.
             float far = Math.Max(camera.FarPlane, 10f);
             if (t < camera.NearPlane * 0.5f || t > far * 1.5f)
                 return false;
 
             hitPoint = rayStart + rayDir * t;
+            if (!float.IsFinite(hitPoint.X) || !float.IsFinite(hitPoint.Y) || !float.IsFinite(hitPoint.Z))
+                return false;
+            Vector3 camPos = camera.Owner?.WorldPosition ?? rayStart;
+            float maxFromPivot = Math.Max(500f, (planePoint - camPos).Length * 8f);
+            if ((hitPoint - planePoint).LengthSquared > maxFromPivot * maxFromPivot)
+                return false;
             return true;
         }
 
@@ -79,12 +92,17 @@ namespace VirtualEditor.Gizmos
         /// </summary>
         public static Vector3 GetCameraFacingAxisPlaneNormal(Vector3 axis, Vector3 pivot, Vector3 cameraPos)
         {
-            if (axis.LengthSquared < 1e-12f)
-                return Vector3.UnitY;
-            axis.Normalize();
-
+            axis = SafeNormalize(axis, Vector3.UnitY);
             Vector3 toCam = cameraPos - pivot;
-            Vector3 planeTangent = Vector3.Cross(axis, toCam);
+            Vector3 view = SafeNormalize(toCam, Vector3.UnitZ);
+
+            // View-aligned axis (typical editor Z/blue) makes Cross(axis, toCam) vanish
+            // and the drag plane becomes numeric garbage → huge deltas → native abort.
+            Vector3 reference = view;
+            if (MathF.Abs(Vector3.Dot(axis, view)) > 0.96f)
+                reference = MathF.Abs(axis.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX;
+
+            Vector3 planeTangent = Vector3.Cross(axis, reference);
             if (planeTangent.LengthSquared < 1e-8f)
             {
                 planeTangent = Vector3.Cross(axis, Vector3.UnitY);
@@ -93,10 +111,7 @@ namespace VirtualEditor.Gizmos
             }
 
             Vector3 planeNormal = Vector3.Cross(axis, planeTangent);
-            if (planeNormal.LengthSquared < 1e-12f)
-                return Vector3.UnitY;
-            planeNormal.Normalize();
-            return planeNormal;
+            return SafeNormalize(planeNormal, Vector3.UnitY);
         }
 
         /// <summary>
@@ -186,6 +201,19 @@ namespace VirtualEditor.Gizmos
         /// </summary>
         public static float GetRingMeshSweepAngle(string axis, float rotationAngleRad) =>
             axis == "Y" ? -rotationAngleRad : rotationAngleRad;
+
+        /// <summary>
+        /// World translation from local TRS and the parent's last baked WorldMatrix.
+        /// Does not write WorldMatrix (gizmo drags must not mutate the graph while
+        /// overlapped Vulkan is recording).
+        /// </summary>
+        public static Vector3 ComposeWorldTranslation(GraphNode node)
+        {
+            Matrix4 world = node.LocalMatrix;
+            if (node.Parent is GraphNode parent)
+                world = world * parent.WorldMatrix;
+            return world.ExtractTranslation();
+        }
 
         /// <summary>
         /// Rebuild world matrices from the node up through its parent chain.

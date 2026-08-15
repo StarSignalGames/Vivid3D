@@ -19,20 +19,31 @@ namespace VirtualEditor.Gizmos
         public const float PlaneCornerMin = 0.22f;
         public const float PlaneCornerMax = 0.38f;
 
-        public const float AxisHitRadiusPx = 14f;
+        public const float AxisHitRadiusPx = 20f;
         public const float RingHitRadiusPx = 12f;
-        public const float PlaneHitRadiusPx = 16f;
+        public const float PlaneHitRadiusPx = 20f;
+        public const float ScenePickBlockRadiusPx = 28f;
 
-        public static Vector2 ProjectToScreen(Vector3 worldPos, CameraComponent camera, Vector2 viewportSize)
+        public static bool TryProjectToScreen(Vector3 worldPos, CameraComponent camera, Vector2 viewportSize, out Vector2 screen)
         {
+            screen = default;
             Matrix4 view = camera.GetViewMatrix();
             Matrix4 proj = camera.GetProjectionMatrix();
             Vector4 clip = new Vector4(worldPos, 1.0f) * view * proj;
-            if (clip.W <= 0f) return Vector2.Zero;
+            if (clip.W <= 1e-5f)
+                return false;
             Vector3 ndc = clip.Xyz / clip.W;
-            return new Vector2(
+            screen = new Vector2(
                 (ndc.X + 1f) * 0.5f * viewportSize.X,
                 (1f - ndc.Y) * 0.5f * viewportSize.Y);
+            return true;
+        }
+
+        public static Vector2 ProjectToScreen(Vector3 worldPos, CameraComponent camera, Vector2 viewportSize)
+        {
+            if (TryProjectToScreen(worldPos, camera, viewportSize, out Vector2 screen))
+                return screen;
+            return Vector2.Zero;
         }
 
         public static float DistancePointToSegment2D(Vector2 p, Vector2 a, Vector2 b)
@@ -54,25 +65,27 @@ namespace VirtualEditor.Gizmos
             Vector2 viewportSize,
             float axisLengthScale,
             bool includePlanes,
-            out string? axis)
+            out string? axis,
+            float hitRadiusPx = AxisHitRadiusPx)
         {
             axis = null;
             Vector3 origin = rootNode.WorldPosition;
             float scale = rootNode.LocalScale.X;
             float axisLength = scale * axisLengthScale;
 
-            Vector3 axisX = rootNode.WorldMatrix.Row0.Xyz.Normalized();
-            Vector3 axisY = rootNode.WorldMatrix.Row1.Xyz.Normalized();
-            Vector3 axisZ = rootNode.WorldMatrix.Row2.Xyz.Normalized();
+            Vector3 axisX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
+            Vector3 axisY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
+            Vector3 axisZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
 
             string? bestAxis = null;
-            float bestDist = AxisHitRadiusPx;
+            float bestDist = hitRadiusPx;
 
             void TestLine(string name, Vector3 dir, float length)
             {
-                Vector2 a = ProjectToScreen(origin, camera, viewportSize);
-                Vector2 b = ProjectToScreen(origin + dir * length, camera, viewportSize);
-                if (a == Vector2.Zero || b == Vector2.Zero) return;
+                if (!TryProjectToScreen(origin, camera, viewportSize, out Vector2 a))
+                    return;
+                if (!TryProjectToScreen(origin + dir * length, camera, viewportSize, out Vector2 b))
+                    return;
 
                 float d = DistancePointToSegment2D(mousePos, a, b);
                 if (d < bestDist)
@@ -88,15 +101,17 @@ namespace VirtualEditor.Gizmos
 
             if (includePlanes)
             {
-                float planeDist = PlaneHitRadiusPx;
+                float planeDist = Math.Max(hitRadiusPx, PlaneHitRadiusPx);
                 string? bestPlane = null;
 
                 void TestPlane(string name, Vector3 cornerA, Vector3 cornerB, Vector3 cornerC)
                 {
-                    Vector2 sa = ProjectToScreen(origin + cornerA * scale, camera, viewportSize);
-                    Vector2 sb = ProjectToScreen(origin + cornerB * scale, camera, viewportSize);
-                    Vector2 sc = ProjectToScreen(origin + cornerC * scale, camera, viewportSize);
-                    if (sa == Vector2.Zero || sb == Vector2.Zero || sc == Vector2.Zero) return;
+                    if (!TryProjectToScreen(origin + cornerA * scale, camera, viewportSize, out Vector2 sa))
+                        return;
+                    if (!TryProjectToScreen(origin + cornerB * scale, camera, viewportSize, out Vector2 sb))
+                        return;
+                    if (!TryProjectToScreen(origin + cornerC * scale, camera, viewportSize, out Vector2 sc))
+                        return;
 
                     float d1 = DistancePointToSegment2D(mousePos, sa, sb);
                     float d2 = DistancePointToSegment2D(mousePos, sb, sc);
@@ -139,12 +154,12 @@ namespace VirtualEditor.Gizmos
             Vector3 center = rootNode.WorldPosition;
             float radius = Math.Max(rootNode.LocalScale.X * radiusScale, 0.001f);
 
-            Vector3 uX = rootNode.WorldMatrix.Row1.Xyz.Normalized();
-            Vector3 vX = rootNode.WorldMatrix.Row2.Xyz.Normalized();
-            Vector3 uY = rootNode.WorldMatrix.Row0.Xyz.Normalized();
-            Vector3 vY = rootNode.WorldMatrix.Row2.Xyz.Normalized();
-            Vector3 uZ = rootNode.WorldMatrix.Row0.Xyz.Normalized();
-            Vector3 vZ = rootNode.WorldMatrix.Row1.Xyz.Normalized();
+            Vector3 uX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
+            Vector3 vX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
+            Vector3 uY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
+            Vector3 vY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
+            Vector3 uZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
+            Vector3 vZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
 
             string? bestAxis = null;
             float bestDist = RingHitRadiusPx;
@@ -157,26 +172,24 @@ namespace VirtualEditor.Gizmos
                 if (segments < 2) return;
 
                 Vector3 prevPoint = center + u * radius;
-                Vector2 prevScreen = ProjectToScreen(prevPoint, camera, viewportSize);
+                bool prevOk = TryProjectToScreen(prevPoint, camera, viewportSize, out Vector2 prevScreen);
 
                 for (int i = 1; i <= segments; i++)
                 {
                     float theta = arcRadians * i / segments;
                     Vector3 point = center + (u * MathF.Cos(theta) + v * MathF.Sin(theta)) * radius;
-                    Vector2 screen = ProjectToScreen(point, camera, viewportSize);
-                    if (prevScreen == Vector2.Zero || screen == Vector2.Zero)
+                    bool ok = TryProjectToScreen(point, camera, viewportSize, out Vector2 screen);
+                    if (prevOk && ok)
                     {
-                        prevScreen = screen;
-                        continue;
+                        float d = DistancePointToSegment2D(mousePos, prevScreen, screen);
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            bestAxis = name;
+                        }
                     }
 
-                    float d = DistancePointToSegment2D(mousePos, prevScreen, screen);
-                    if (d < bestDist)
-                    {
-                        bestDist = d;
-                        bestAxis = name;
-                    }
-
+                    prevOk = ok;
                     prevScreen = screen;
                 }
             }

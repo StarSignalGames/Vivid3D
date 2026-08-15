@@ -32,6 +32,7 @@ namespace Virtual3D.World
         // Reused scratch — avoids per-raycast allocations.
         private readonly List<NodeComponent> _pickCandidates = new();
         private readonly List<Collidable> _gpuCollidables = new();
+        private readonly List<Collidable> _cpuFallback = new();
         private readonly List<List<Collidable>> _meshBuckets = new();
         private readonly int[] _resultScratch = new int[2];
         private readonly int[] _diagScratch = new int[32];
@@ -158,6 +159,7 @@ float3 transform_dir(float3 p, float4 r0, float4 r1, float4 r2) {
 // and can store instance B's id with instance A's distance.
 // Pack must match host layout results[0]=tBits, results[1]=nodeId (little-endian long).
 void consider_hit(__global int* results, float worldT, int nodeId) {
+    if (!(worldT > 0.0f) || worldT > 1e10f) return;
     int tBits = as_int(worldT);
     long neu = ((long)(uint)nodeId << 32) | (uint)tBits;
     __global volatile long* pack = (__global volatile long*)results;
@@ -238,8 +240,10 @@ __kernel void raycast_kernel(
             } else { // Internal
                 int left = (int)rawMin.w;
                 int right = -(int)rawMax.w;
-                stack[stackPtr++] = right;
-                stack[stackPtr++] = left;
+                if (stackPtr < 30) {
+                    stack[stackPtr++] = right;
+                    stack[stackPtr++] = left;
+                }
             }
         }
     }
@@ -317,8 +321,10 @@ __kernel void raycast_batch_kernel(
                         }
                     }
                 } else {
-                    stack[stackPtr++] = -(int)rawMax.w;
-                    stack[stackPtr++] = (int)rawMin.w;
+                    if (stackPtr < 30) {
+                        stack[stackPtr++] = -(int)rawMax.w;
+                        stack[stackPtr++] = (int)rawMin.w;
+                    }
                 }
             }
         }
@@ -662,6 +668,7 @@ __kernel void raycast_batch_kernel(
             ResetResultBuffers();
             GroupCollidablesByMesh(_gpuCollidables);
 
+            _cpuFallback.Clear();
             _queueNeedsFinish = false;
             foreach (var bucket in _meshBuckets)
             {
@@ -690,7 +697,31 @@ __kernel void raycast_batch_kernel(
                     HitComponent = hitComp
                 };
                 if (!best.Hit || gpuHit.Distance < best.Distance)
-                    return gpuHit;
+                    best = gpuHit;
+            }
+
+            // Always CPU-test collidables whose AABB starts closer than the OpenCL hit.
+            // OpenCL can return a farther instance (bad inverse / non-uniform scale T).
+            float acceptT = best.Hit ? best.Distance : maxDist;
+            foreach (var col in _cpuFallback)
+            {
+                var cpuHit = MeshPickUtility.IntersectComponent(col.Comp, start, dir, acceptT);
+                if (cpuHit.Hit && cpuHit.Distance < best.Distance)
+                {
+                    best = cpuHit;
+                    acceptT = best.Distance;
+                }
+            }
+            foreach (var col in _gpuCollidables)
+            {
+                if (col.TAABB >= acceptT)
+                    continue;
+                var cpuHit = MeshPickUtility.IntersectComponent(col.Comp, start, dir, acceptT);
+                if (cpuHit.Hit && cpuHit.Distance < best.Distance)
+                {
+                    best = cpuHit;
+                    acceptT = best.Distance;
+                }
             }
 
             return best.Hit ? best : RayCastHit.Miss;
@@ -764,29 +795,39 @@ __kernel void raycast_batch_kernel(
         {
             EnsureInstanceBufferCapacity(count);
 
+            int gpuCount = 0;
             for (int i = 0; i < count; i++)
             {
-                var comp = bucket[offset + i].Comp;
+                var col = bucket[offset + i];
+                var comp = col.Comp;
                 int id = comp.GetHashCode();
                 Matrix4 world = MeshPickUtility.GetPickWorldMatrix(comp);
-                Matrix4 inv = Matrix4.Invert(world);
+                if (!MeshPickUtility.TryInvertWorld(world, out Matrix4 inv))
+                {
+                    _cpuFallback.Add(col);
+                    continue;
+                }
 
-                _hostInstBuffer[i] = new GPUInstance
+                _hostInstBuffer[gpuCount] = new GPUInstance
                 {
                     WorldMatrix = world,
                     InvWorldMatrix = inv,
                     NodeId = id
                 };
                 _componentRegistry[id] = comp;
+                gpuCount++;
             }
 
+            if (gpuCount == 0)
+                return;
+
             fixed (GPUInstance* pI = _hostInstBuffer)
-                _cl.EnqueueWriteBuffer(_queue, _instBuffer, false, 0, (nuint)(sizeof(GPUInstance) * count), pI, 0, null, null);
+                _cl.EnqueueWriteBuffer(_queue, _instBuffer, false, 0, (nuint)(sizeof(GPUInstance) * gpuCount), pI, 0, null, null);
 
             Vector4 rs = new Vector4(start, 1.0f);
             Vector4 rd = new Vector4(dir, 0.0f);
             nuint lS = 32;
-            nuint gS = (((nuint)count + lS - 1) / lS * lS);
+            nuint gS = (((nuint)gpuCount + lS - 1) / lS * lS);
             nint vB = mb.VertexBuffer;
             nint iB = mb.IndexBuffer;
             nint iI = _instBuffer;
@@ -807,7 +848,7 @@ __kernel void raycast_batch_kernel(
             _cl.SetKernelArg(_kernel, 5, (nuint)sizeof(nint), &iB);
             _cl.SetKernelArg(_kernel, 6, (nuint)sizeof(int), &triCount);
             _cl.SetKernelArg(_kernel, 7, (nuint)sizeof(nint), &iI);
-            _cl.SetKernelArg(_kernel, 8, (nuint)sizeof(int), &count);
+            _cl.SetKernelArg(_kernel, 8, (nuint)sizeof(int), &gpuCount);
             _cl.SetKernelArg(_kernel, 9, (nuint)sizeof(nint), &bN);
             _cl.SetKernelArg(_kernel, 10, (nuint)sizeof(nint), &tI);
             _cl.SetKernelArg(_kernel, 11, (nuint)sizeof(nint), &iR);

@@ -205,6 +205,9 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.CommandBuffer[] _halCommandBuffers = new Virtual3D.Graphics.CommandBuffer[2];
         private Fence[] _renderFences = new Fence[2];
         private Virtual3D.Graphics.Fence[] _halRenderFences = new Virtual3D.Graphics.Fence[2];
+        // vkWaitForFences and vkResetFences on the same VkFence must be externally synchronized.
+        private readonly object[] _renderFenceHostSync = { new object(), new object() };
+        private readonly object[] _computeFenceHostSync = { new object(), new object() };
 
         private Virtual3D.Graphics.CommandPool _halComputeCommandPool;
         private Virtual3D.Graphics.CommandBuffer[] _halComputeCommandBuffers = new Virtual3D.Graphics.CommandBuffer[2];
@@ -604,6 +607,19 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.PipelineState _halGizmoPipeline = null!;
         public static Func<System.Collections.Generic.List<GraphNode>>? GetGizmoRoots;
 
+        public readonly struct GizmoDrawSnapshot
+        {
+            public readonly Mesh Mesh;
+            public readonly Matrix4 World;
+            public GizmoDrawSnapshot(Mesh mesh, Matrix4 world)
+            {
+                Mesh = mesh;
+                World = world;
+            }
+        }
+
+        private readonly List<GizmoDrawSnapshot>?[] _gizmoDrawSnapshots = { null, null };
+
         /// <summary>
         /// Optional fallback scene graph for particle mesh collision when
         /// <see cref="CurrentScene.Graph"/> is unset (editor play).
@@ -999,9 +1015,13 @@ namespace Virtual3D.Draw
 
         private void RenderGizmo(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
-            var roots = GetGizmoRoots?.Invoke();
-            if (roots == null || roots.Count == 0) return;
             if (_halGizmoPipeline == null || _rt.MainSdrColorView.Handle == 0) return;
+
+            List<GizmoDrawSnapshot>? draws = null;
+            if ((uint)_frameIndex < (uint)_gizmoDrawSnapshots.Length)
+                draws = _gizmoDrawSnapshots[_frameIndex];
+            if (draws == null || draws.Count == 0)
+                return;
 
             _gizmoView = view;
             _gizmoProj = proj;
@@ -1035,30 +1055,15 @@ namespace Virtual3D.Draw
             var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
             SetScissor(cmd, in scissor);
 
-            // Snapshot: RotateGizmo.ReorderNodes Add/Remove on the UI thread while this
-            // overlapped record enumerates the live GizmoRoots / Children lists.
-            var rootSnapshot = roots.ToArray();
-            var gizmoComps = new List<NodeComponent>();
-            foreach (var root in rootSnapshot)
+            for (int i = 0; i < draws.Count; i++)
             {
-                CollectGizmoRenderablesRecursive(root, gizmoComps);
-            }
+                var draw = draws[i];
+                if (draw.Mesh == null) continue;
 
-            foreach (var comp in gizmoComps)
-            {
-                if (comp.Owner == null || !comp.IsVisible) continue;
-
-                Mesh? mesh = null;
-                if (comp is StaticMeshComponent sm) mesh = sm.Mesh;
-                else if (comp is SkeletalMeshComponent sk) mesh = sk.Mesh;
-
-                if (mesh == null) continue;
-
-                var modelTransform = comp.Owner.WorldMatrix;
-                var mvp = modelTransform * view * proj;
+                var mvp = draw.World * view * proj;
                 Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
 
-                if (!_rt.TryGetCachedMesh(mesh, out var res)) continue;
+                if (!_rt.TryGetCachedMesh(draw.Mesh, out var res)) continue;
 
                 Hal(cmd).BindVertexBuffer(0, HalBuffer(res.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
                 Hal(cmd).BindIndexBuffer(HalBuffer(res.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
@@ -1068,24 +1073,47 @@ namespace Virtual3D.Draw
             Hal(cmd).EndRendering();
         }
 
-        private void CollectGizmoRenderablesRecursive(GraphNode node, List<NodeComponent> components)
+        /// <summary>
+        /// Copy gizmo mesh + world matrix on the present thread. RenderGizmo on the
+        /// overlapped record thread must not read live GraphNode.WorldMatrix — gizmo
+        /// drags write those every mouse sample (0xC0000409).
+        /// </summary>
+        public void CaptureGizmoDrawsForFrame(int frameIdx)
+        {
+            if ((uint)frameIdx >= (uint)_gizmoDrawSnapshots.Length)
+                return;
+
+            var list = _gizmoDrawSnapshots[frameIdx] ?? new List<GizmoDrawSnapshot>(16);
+            list.Clear();
+
+            var roots = GetGizmoRoots?.Invoke();
+            if (roots != null && roots.Count > 0)
+            {
+                var rootSnapshot = roots.ToArray();
+                foreach (var root in rootSnapshot)
+                    CaptureGizmoDrawsRecursive(root, list);
+            }
+
+            _gizmoDrawSnapshots[frameIdx] = list;
+        }
+
+        private static void CaptureGizmoDrawsRecursive(GraphNode node, List<GizmoDrawSnapshot> dst)
         {
             if (!node.IsActive || !node.IsVisible) return;
-            // Components is Children.OfType<NodeComponent>() — snapshot once.
             var kids = node.Children.ToArray();
             foreach (var child in kids)
             {
-                if (child is NodeComponent comp
-                    && comp.IsEnabled && comp.IsVisible
-                    && (comp is StaticMeshComponent || comp is SkeletalMeshComponent))
-                {
-                    components.Add(comp);
-                }
+                if (child is not NodeComponent comp || !comp.IsEnabled || !comp.IsVisible || comp.Owner == null)
+                    continue;
+                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
+                    : comp is SkeletalMeshComponent sk ? sk.Mesh : null;
+                if (mesh != null)
+                    dst.Add(new GizmoDrawSnapshot(mesh, comp.Owner.WorldMatrix));
             }
             foreach (var child in kids)
             {
                 if (child is GraphNode cn)
-                    CollectGizmoRenderablesRecursive(cn, components);
+                    CaptureGizmoDrawsRecursive(cn, dst);
             }
         }
 
@@ -4453,7 +4481,7 @@ namespace Virtual3D.Draw
 
         private void UploadResolveFrameBuffers(int frameIdx)
         {
-            EnsureInstancePoolGpuCapacity(_instanceDataList.Count);
+            EnsureInstancePoolGpuCapacity(frameIdx, _instanceDataList.Count);
 
             EnsureCulledInstanceBufferCapacity(frameIdx, _instanceVertexList.Count);
 
@@ -4482,7 +4510,7 @@ namespace Virtual3D.Draw
             UpdateBuffer(ref _noCullIndirectDrawBuffers[frameIdx], _noCullIndirectCmdList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
         }
 
-        private void EnsureInstancePoolGpuCapacity(int requiredCount)
+        private void EnsureInstancePoolGpuCapacity(int frameIdx, int requiredCount)
         {
             if (!GameRenderer.GpuDrivenInstances && requiredCount <= InstancePoolMinCapacity)
                 return;
@@ -4492,12 +4520,10 @@ namespace Virtual3D.Draw
             ulong vertexBytes = Math.Max((ulong)(capacity * sizeof(InstanceVertexData)), 16);
             ulong culledVertexBytes = Math.Max((ulong)(capacity * sizeof(CulledInstanceData)), 16);
 
-            for (int frameIdx = 0; frameIdx < 2; frameIdx++)
-            {
-                EnsureBufferMinSize(ref _instanceDataBuffers[frameIdx], instanceBytes, BufferUsageFlags.StorageBufferBit);
-                EnsureBufferMinSize(ref _instanceVertexBuffers[frameIdx], vertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
-                EnsureBufferMinSize(ref _noCullInstanceVertexBuffers[frameIdx], culledVertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
-            }
+            // Only the slot we are uploading. Disposing the in-flight ping-pong buffer is 0xC0000409.
+            EnsureBufferMinSize(ref _instanceDataBuffers[frameIdx], instanceBytes, BufferUsageFlags.StorageBufferBit);
+            EnsureBufferMinSize(ref _instanceVertexBuffers[frameIdx], vertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
+            EnsureBufferMinSize(ref _noCullInstanceVertexBuffers[frameIdx], culledVertexBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
         }
 
         private void EnsureBufferMinSize(ref Virtual3D.Graphics.GPUBuffer? buffer, ulong minSize, BufferUsageFlags usage)
@@ -4740,6 +4766,8 @@ namespace Virtual3D.Draw
             Profiler.SetContext("InstancePoolPatches", patched);
             Profiler.SetContext("ResolveBufferRebuild", "transform-patch");
 
+            WaitForFrameGpuComplete((_frameIndex + 1) & 1);
+
             if (_meshDataDirty || _meshDataBuffer == null)
             {
                 UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
@@ -4755,6 +4783,9 @@ namespace Virtual3D.Draw
 
         private void UploadResolveBuffersAfterFullRebuild()
         {
+            int otherSlot = (_frameIndex + 1) & 1;
+            WaitForFrameGpuComplete(otherSlot);
+
             if (_meshDataDirty || _meshDataBuffer == null)
             {
                 UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
@@ -4776,6 +4807,8 @@ namespace Virtual3D.Draw
             if (view != _lastResolveView)
                 RefreshInstanceVertexListForView(view);
 
+            WaitForFrameGpuComplete((_frameIndex + 1) & 1);
+
             if (_meshDataDirty || _meshDataBuffer == null)
             {
                 UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
@@ -4793,16 +4826,21 @@ namespace Virtual3D.Draw
 
         private void UploadResolveTransformPatchesForRecording()
         {
-            // Both ping-pong slots must stay in sync — the renderer alternates frame indices
-            // every frame (including editor / GameRendererRust), so updating only one slot
-            // leaves the other stale and causes visible flicker.
+            // Both slots stay in sync so ping-pong does not flicker, but the other
+            // slot's GPU must be idle first. Gizmo drags used to memcpy new WorldMatrix
+            // data into the in-flight instance SSBOs (0xC0000409).
+            int otherSlot = (_frameIndex + 1) & 1;
+            WaitForFrameGpuComplete(otherSlot);
             for (int fi = 0; fi < 2; fi++)
                 UploadResolveTransformPatch(fi);
+            _resolveBufferValidMask = ResolveBufferBothFramesValid;
         }
 
         private void UpdateResolveBuffersViewOnly(Matrix4 view)
         {
             RefreshInstanceVertexListForView(view);
+
+            WaitForFrameGpuComplete((_frameIndex + 1) & 1);
 
             if (_meshDataDirty || _meshDataBuffer == null)
             {
@@ -6251,12 +6289,15 @@ namespace Virtual3D.Draw
 
             // Ensure we wait for the previous frame to finish before re-recording
             Profiler.BeginSample("VK: Wait For GPU");
-            Graphics!.WaitFence(fence);
-            Profiler.BeginSample("ODO: Readback + Profile");
-            CaptureCompletedOdoGpuStats(_frameIndex);
-            CaptureCompletedOdoGpuProfile(_frameIndex);
-            Profiler.EndSample("ODO: Readback + Profile");
-            Graphics.ResetFence(fence);
+            lock (_renderFenceHostSync[_frameIndex])
+            {
+                Graphics!.WaitFence(fence);
+                Profiler.BeginSample("ODO: Readback + Profile");
+                CaptureCompletedOdoGpuStats(_frameIndex);
+                CaptureCompletedOdoGpuProfile(_frameIndex);
+                Profiler.EndSample("ODO: Readback + Profile");
+                Graphics.ResetFence(fence);
+            }
 
             // Wait for the OTHER frame's post-processing fence to be absolutely sure that the previous frame's post-processing is fully complete.
             // Tool previews never submit PP — waiting here can stall on a foreign/idle fence pattern.
@@ -6448,8 +6489,11 @@ namespace Virtual3D.Draw
             // render fence wait above) since a slow compute queue would otherwise show up as
             // completely unaccounted time between UpdateResolveBuffers and Update Descriptors.
             Profiler.BeginSample("VK: Wait For Compute GPU");
-            Graphics!.WaitFence(_halComputeFences[_frameIndex]);
-            Graphics.ResetFence(_halComputeFences[_frameIndex]);
+            lock (_computeFenceHostSync[_frameIndex])
+            {
+                Graphics!.WaitFence(_halComputeFences[_frameIndex]);
+                Graphics.ResetFence(_halComputeFences[_frameIndex]);
+            }
             Profiler.EndSample("VK: Wait For Compute GPU");
 
             Profiler.BeginSample("VK: Update Descriptors");
@@ -6760,7 +6804,8 @@ namespace Virtual3D.Draw
                 return;
 
             Profiler.BeginSample("VK: ToolPreview Wait Compute");
-            Graphics.WaitFence(_halComputeFences[_frameIndex]);
+            lock (_computeFenceHostSync[_frameIndex])
+                Graphics.WaitFence(_halComputeFences[_frameIndex]);
             Profiler.EndSample("VK: ToolPreview Wait Compute");
         }
 
@@ -6958,22 +7003,62 @@ namespace Virtual3D.Draw
 
         public void WaitForFrameGpuComplete(int frameIdx)
         {
+            if ((uint)frameIdx >= (uint)_halRenderFences.Length)
+                return;
             if (_halRenderFences[frameIdx] != null)
-                Graphics!.WaitFence(_halRenderFences[frameIdx]);
+            {
+                lock (_renderFenceHostSync[frameIdx])
+                    Graphics!.WaitFence(_halRenderFences[frameIdx]);
+            }
             WaitForComputeGpuComplete(frameIdx);
         }
 
         public void WaitForComputeGpuComplete(int frameIdx)
         {
+            if ((uint)frameIdx >= (uint)_halComputeFences.Length)
+                return;
             if (_halComputeFences[frameIdx] != null)
-                Graphics!.WaitFence(_halComputeFences[frameIdx]);
+            {
+                lock (_computeFenceHostSync[frameIdx])
+                    Graphics!.WaitFence(_halComputeFences[frameIdx]);
+            }
+        }
+
+        /// <summary>
+        /// Non-blocking: true when this slot's raster + compute fences are already signaled.
+        /// Uses the same host locks as wait/reset so GetFenceStatus cannot race vkResetFences.
+        /// </summary>
+        public bool IsFrameGpuComplete(int frameIdx)
+        {
+            if ((uint)frameIdx >= (uint)_halRenderFences.Length || Graphics == null)
+                return false;
+            if (_halRenderFences[frameIdx] != null)
+            {
+                lock (_renderFenceHostSync[frameIdx])
+                {
+                    if (!Graphics.IsFenceSignaled(_halRenderFences[frameIdx]))
+                        return false;
+                }
+            }
+            if (_halComputeFences[frameIdx] != null)
+            {
+                lock (_computeFenceHostSync[frameIdx])
+                {
+                    if (!Graphics.IsFenceSignaled(_halComputeFences[frameIdx]))
+                        return false;
+                }
+            }
+            return true;
         }
 
         public void RenderScene(GameGraph graph, Matrix4 view, Matrix4 proj)
         {
             var cmd = ((CommandBufferVK)_halCommandBuffers[0]).VkHandle;
-            Graphics!.WaitFence(_halRenderFences[0]);
-            Graphics.ResetFence(_halRenderFences[0]);
+            lock (_renderFenceHostSync[0])
+            {
+                Graphics!.WaitFence(_halRenderFences[0]);
+                Graphics.ResetFence(_halRenderFences[0]);
+            }
 
             ProcessPendingPipelineBuilds();
 
