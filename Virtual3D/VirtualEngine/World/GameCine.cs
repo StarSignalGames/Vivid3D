@@ -89,6 +89,15 @@ namespace Virtual3D.World
         [JsonIgnore]
         public static bool CommittingFinalState { get; private set; }
 
+        /// <summary>
+        /// Wall-clock hitches (scene load, first play frame) must not advance the playhead
+        /// by seconds — that skips opening camera holds (e.g. cine1 key at 0 → key at 3s).
+        /// </summary>
+        private const float MaxUpdateDelta = 1f / 15f;
+
+        [JsonIgnore]
+        private bool _skipNextTimeAdvance;
+
         // ── Playback Controls ──────────────────────────
 
         /// <summary>Start or resume playback from the current position.</summary>
@@ -109,6 +118,13 @@ namespace Virtual3D.World
             }
 
             State = CinePlaybackState.Playing;
+            if (wasStopped)
+            {
+                // Evaluate t=0 immediately so the first camera key is on screen before the
+                // next Update(), which may carry a multi-second hitch dt from scene load.
+                ApplyAllTracks(CurrentTime, PlaybackContext);
+                _skipNextTimeAdvance = true;
+            }
             if (resuming)
             {
                 foreach (var track in Tracks)
@@ -137,6 +153,7 @@ namespace Virtual3D.World
             }
             State = CinePlaybackState.Stopped;
             CurrentTime = 0f;
+            _skipNextTimeAdvance = false;
             foreach (var track in Tracks) track.OnPlaybackStop(PlaybackContext);
             foreach (var track in Tracks) track.Stop();
             ResetEventTracks();
@@ -280,7 +297,16 @@ namespace Virtual3D.World
             if (effectiveContext != null)
                 PlaybackContext = effectiveContext;
 
-            CurrentTime += deltaTime * PlaybackSpeed;
+            if (_skipNextTimeAdvance)
+            {
+                _skipNextTimeAdvance = false;
+                ApplyAllTracks(CurrentTime, effectiveContext);
+                OnTimeChanged?.Invoke(CurrentTime);
+                return;
+            }
+
+            float dt = Math.Min(Math.Max(0f, deltaTime), MaxUpdateDelta);
+            CurrentTime += dt * PlaybackSpeed;
             float endTime = GetPlaybackEndTime();
 
             if (CurrentTime >= endTime)

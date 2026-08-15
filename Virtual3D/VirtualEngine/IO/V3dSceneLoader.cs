@@ -342,17 +342,12 @@ namespace Virtual3D.IO
                     || (source.RoughnessTex >= 0 && source.RoughnessTex < texturePaths.Count
                         && TextureImporter.IsPackedMetallicRoughnessPath(texturePaths[source.RoughnessTex]));
 
-                // Packed metallicroughness → split via heuristics; don't bind the RGB blob as a single map.
-                if (metalPacked || roughPacked)
-                {
-                    mat.MetallicMap = null;
-                    mat.RoughnessMap = null;
-                }
-                else
-                {
-                    mat.RoughnessMap = LoadTexture(texturePaths, source.RoughnessTex, sceneDir, searchDirs, "Roughness");
+                // Dedicated maps win. Packed RM/ORM is not bound as a single map; leftover slots
+                // are filled by ApplyMissingPBRMaps / ApplyPackedMetallicRoughnessMaps.
+                if (!metalPacked)
                     mat.MetallicMap = LoadTexture(texturePaths, source.MetallicTex, sceneDir, searchDirs, "Metallic");
-                }
+                if (!roughPacked)
+                    mat.RoughnessMap = LoadTexture(texturePaths, source.RoughnessTex, sceneDir, searchDirs, "Roughness");
 
                 string? packedPath =
                     (metalPacked ? (metalResolved ?? (source.MetallicTex >= 0 && source.MetallicTex < texturePaths.Count ? texturePaths[source.MetallicTex] : null)) : null) ??

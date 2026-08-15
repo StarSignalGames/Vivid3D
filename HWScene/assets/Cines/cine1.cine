@@ -29,10 +29,10 @@
         "IsMuted": false,
         "IsLocked": false,
         "KeyframeCount": 1,
-        "Duration": 0.41,
+        "Duration": 0.4,
         "Keyframes": [
           {
-            "Time": 0.41,
+            "Time": 0.4,
             "Easing": 13,
             "Value": "Play",
             "Volume": 0.28019324,
@@ -43,8 +43,8 @@
         ]
       },
       "KeyframeCount": 1,
-      "Duration": 192.2972,
-      "Name": "Audio Track",
+      "Duration": 192.28719,
+      "Name": "Music Track",
       "IsEnabled": true,
       "IsMuted": false,
       "IsLocked": false
@@ -52,16 +52,23 @@
     {
       "$type": "node3d",
       "NodeName": "Camera 2",
+      "NodeStableId": "",
       "ActivateCamera": true,
       "Keyframes": [
         {
           "Time": 0,
-          "Easing": 14,
+          "Easing": 13,
           "Value": {
             "Position": [
               3.887691,
               6.746538,
               -2.0168028
+            ],
+            "RotationQuat": [
+              0,
+              0,
+              0,
+              0
             ],
             "EulerRotation": [
               -2.6966786,
@@ -84,7 +91,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "f1e8b422265d4f2da01efbd5d0755aee",
+          "StableId": "7e8b58fad526420c8a2a38b490117fee",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -105,6 +112,12 @@
               -5.653165,
               5.1444035,
               7.3079634
+            ],
+            "RotationQuat": [
+              0,
+              0,
+              0,
+              0
             ],
             "EulerRotation": [
               -0.86322004,
@@ -127,7 +140,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "d3778290ba3c405384111fb547bb91d7",
+          "StableId": "f8105e4484a24a828e2efd88b8d1f153",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -148,6 +161,12 @@
               -5.2590904,
               4.1496754,
               2.4896657
+            ],
+            "RotationQuat": [
+              0,
+              0,
+              0,
+              0
             ],
             "EulerRotation": [
               -7.624094,
@@ -170,7 +189,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "cf106a6cb1b14d928c2421a664620cfb",
+          "StableId": "eb26d9828bc84de2bb0e083f5553c9a9",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -191,6 +210,12 @@
               -13.524304,
               5.0668983,
               7.9608006
+            ],
+            "RotationQuat": [
+              0,
+              0,
+              0,
+              0
             ],
             "EulerRotation": [
               -4.8738976,
@@ -213,7 +238,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "1e4f0a58ea524f638bf5187b0368ff9c",
+          "StableId": "4fef99e4473741b29b5473d12f84f093",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -262,7 +287,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "da6dfc69cd8f4b01a252a5a117a85bd7",
+          "StableId": "3dec0fa39580437ab3f5f8086cd02fbd",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -339,7 +364,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "539e56f19a0d4eb7b860c79258758d57",
+          "StableId": "0ca84ec2c6764905a9ff84230e972db9",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,

@@ -341,8 +341,16 @@ namespace Virtual3D.Draw
 
                             mat.AlbedoMap = TryLoadCachedTexture(albP, "Albedo", model);
                             mat.NormalMap = TryLoadCachedTexture(normP, "Normal", model);
-                            mat.MetallicMap = TryLoadCachedTexture(metP, "Metallic", model);
-                            mat.RoughnessMap = TryLoadCachedTexture(rougP, "Roughness", model);
+                            // Packed RM paths are not valid dedicated maps. When search dirs are
+                            // available, skip them here so ApplyMissingPBRMaps can prefer
+                            // *_metallic / *_roughness siblings and unpack RM only if still missing.
+                            bool rediscoverMaps = searchDirs != null;
+                            mat.MetallicMap = rediscoverMaps && TextureImporter.IsPackedMetallicRoughnessPath(metP)
+                                ? null
+                                : TryLoadCachedTexture(metP, "Metallic", model);
+                            mat.RoughnessMap = rediscoverMaps && TextureImporter.IsPackedMetallicRoughnessPath(rougP)
+                                ? null
+                                : TryLoadCachedTexture(rougP, "Roughness", model);
                             mat.AOMap = TryLoadCachedTexture(aoP, "AO", model);
                             mat.EmissiveMap = TryLoadCachedTexture(emissP, "Emissive", model);
 

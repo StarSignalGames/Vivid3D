@@ -699,37 +699,20 @@ namespace Virtual3D.Draw
                 }
             }
 
-            // Fab assets often stash packed metallicroughness in Unknown / Metalness / Specular slots.
+            // Packed RM/ORM is a fallback only — never stuff it into the metallic slot, which
+            // used to skip dedicated *_metallic / *_roughness siblings (HotelBed_metallic.JPEG + HotelBed_rm.PNG).
             string? packedMetalRoughPath = FindPackedMetallicRoughnessPath(aiMat, searchDirs);
-            if (packedMetalRoughPath != null)
-            {
-                if (TextureImporter.IsPackedMetallicRoughnessPath(metallicPath))
-                    metallicPath = packedMetalRoughPath;
-                else if (string.IsNullOrEmpty(metallicPath))
-                    metallicPath = packedMetalRoughPath;
-            }
 
-            // Resolve and load — packed metallicroughness assigned to Metallic will be split below.
             mat.ImportedAlbedoSourcePath = albedoPath;
             mat.AlbedoMap = ResolveAndLoad(albedoPath, "Albedo", searchDirs, model);
             mat.NormalMap = ResolveAndLoad(normalPath, "Normal", searchDirs, model);
-            if (TextureImporter.IsPackedMetallicRoughnessPath(metallicPath))
-            {
-                // Skip loading packed RGB into MetallicMap; ApplyMissingPBRMaps will split it.
-                mat.MetallicMap = null;
-                mat.RoughnessMap = null;
-            }
-            else
-            {
-                mat.MetallicMap = ResolveAndLoad(metallicPath, "Metalic", searchDirs, model);
-                mat.RoughnessMap = ResolveAndLoad(roughnessPath, "Roughness", searchDirs, model);
-            }
+            mat.MetallicMap = ResolveAndLoad(metallicPath, "Metalic", searchDirs, model);
+            mat.RoughnessMap = ResolveAndLoad(roughnessPath, "Roughness", searchDirs, model);
             mat.AOMap = ResolveAndLoad(aoPath, "AO", searchDirs, model);
             mat.EmissiveMap = ResolveAndLoad(emissivePath, "Emissive", searchDirs, model);
             mat.HeightMap = ResolveAndLoad(heightPath, "Height", searchDirs, model);
 
-            // 2. Heuristic / folder scan — always run so DefaultMaterial FBX (no embedded diffuse)
-            //    still picks up Player_albedo.JPEG beside the mesh.
+            // 2. Heuristic / folder scan — dedicated metallic/roughness first, packed RM only for leftovers.
             string? baseMap = albedoPath ?? normalPath ?? packedMetalRoughPath ?? metallicPath ?? mat.AlbedoMap?.Path;
             TextureImporter.ApplyMissingPBRMaps(
                 mat,

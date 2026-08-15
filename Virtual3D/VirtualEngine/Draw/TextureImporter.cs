@@ -136,6 +136,10 @@ namespace Virtual3D.Draw
                     if (!NameEndsWithMapSuffix(name, suffixes, out string matchedSuffix))
                         continue;
 
+                    // `_rm` ends with `_m`, so packed maps must not win dedicated metallic/roughness searches.
+                    if (!IsPackedMapType(mapType) && IsPackedMetallicRoughnessPath(file))
+                        continue;
+
                     // Prefer preferredPrefix + suffix (Player_albedo when prefix is player/Player)
                     if (!string.IsNullOrEmpty(preferredPrefix))
                     {
@@ -271,17 +275,15 @@ namespace Virtual3D.Draw
             if (string.IsNullOrEmpty(baseMapPath) && !string.IsNullOrEmpty(mat.AlbedoMap?.Path))
                 baseMapPath = mat.AlbedoMap!.Path;
 
-            ApplyPackedMetallicRoughnessMaps(mat, baseMapPath, searchDirs, logTag);
-
             if (string.IsNullOrEmpty(baseMapPath) && string.IsNullOrEmpty(stem))
             {
                 // Still try suffix-only discovery for remaining maps
                 mat.NormalMap ??= TryLoadSiblingMap(searchDirs, "Normal", null, tag);
-                mat.MetallicMap ??= TryLoadSiblingMap(searchDirs, "Metalic", null, tag);
-                mat.RoughnessMap ??= TryLoadSiblingMap(searchDirs, "Roughness", null, tag);
+                TryAssignDedicatedMetallicRoughness(mat, heuristicBase: null, searchDirs, stem: null, tag);
                 mat.AOMap ??= TryLoadSiblingMap(searchDirs, "AO", null, tag);
                 mat.EmissiveMap ??= TryLoadSiblingMap(searchDirs, "Emissive", null, tag);
                 mat.HeightMap ??= TryLoadSiblingMap(searchDirs, "Height", null, tag);
+                // Packed RM/ORM only fills metallic/roughness slots still missing after dedicated maps.
                 ApplyPackedMetallicRoughnessMaps(mat, mat.AlbedoMap?.Path, searchDirs, logTag);
                 MaterialPBR.EnsureEmissiveDefaults(mat);
                 return;
@@ -291,10 +293,7 @@ namespace Virtual3D.Draw
 
             mat.NormalMap ??= TryLoadHeuristicMap(heuristicBase, "Normal", searchDirs, logTag)
                 ?? TryLoadSiblingMap(searchDirs, "Normal", stem, tag);
-            mat.MetallicMap ??= TryLoadHeuristicMap(heuristicBase, "Metalic", searchDirs, logTag)
-                ?? TryLoadSiblingMap(searchDirs, "Metalic", stem, tag);
-            mat.RoughnessMap ??= TryLoadHeuristicMap(heuristicBase, "Roughness", searchDirs, logTag)
-                ?? TryLoadSiblingMap(searchDirs, "Roughness", stem, tag);
+            TryAssignDedicatedMetallicRoughness(mat, heuristicBase, searchDirs, stem, tag);
             mat.AOMap ??= TryLoadHeuristicMap(heuristicBase, "AO", searchDirs, logTag)
                 ?? TryLoadSiblingMap(searchDirs, "AO", stem, tag);
             mat.EmissiveMap ??= TryLoadHeuristicMap(heuristicBase, "Emissive", searchDirs, logTag)
@@ -302,9 +301,51 @@ namespace Virtual3D.Draw
             mat.HeightMap ??= TryLoadHeuristicMap(heuristicBase, "Height", searchDirs, logTag)
                 ?? TryLoadSiblingMap(searchDirs, "Height", stem, tag);
 
+            // Packed RM/ORM is a fallback: skip channels that already have a dedicated map.
             ApplyPackedMetallicRoughnessMaps(mat, baseMapPath ?? heuristicBase, searchDirs, logTag);
 
             MaterialPBR.EnsureEmissiveDefaults(mat);
+        }
+
+        /// <summary>True when a slot already has a dedicated (non-packed) metallic or roughness map.</summary>
+        private static bool HasDedicatedPbrMap(Tex2D? map) =>
+            map != null && !IsPackedMetallicRoughnessPath(map.Path);
+
+        private static bool IsPackedMapType(string mapType) =>
+            mapType.Equals("metalrough", StringComparison.OrdinalIgnoreCase)
+            || mapType.Equals("metallicroughness", StringComparison.OrdinalIgnoreCase)
+            || mapType.Equals("orm", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Loads sibling metallic/roughness files when present. Replaces a slot that currently
+        /// points at a packed RM/ORM file so dedicated maps always win.
+        /// </summary>
+        private static void TryAssignDedicatedMetallicRoughness(
+            MaterialPBR mat,
+            string? heuristicBase,
+            List<string> searchDirs,
+            string? stem,
+            string tag)
+        {
+            if (!HasDedicatedPbrMap(mat.MetallicMap))
+            {
+                Tex2D? tex = !string.IsNullOrEmpty(heuristicBase)
+                    ? TryLoadHeuristicMap(heuristicBase, "Metalic", searchDirs, tag)
+                    : null;
+                tex ??= TryLoadSiblingMap(searchDirs, "Metalic", stem, tag);
+                if (tex != null)
+                    mat.MetallicMap = tex;
+            }
+
+            if (!HasDedicatedPbrMap(mat.RoughnessMap))
+            {
+                Tex2D? tex = !string.IsNullOrEmpty(heuristicBase)
+                    ? TryLoadHeuristicMap(heuristicBase, "Roughness", searchDirs, tag)
+                    : null;
+                tex ??= TryLoadSiblingMap(searchDirs, "Roughness", stem, tag);
+                if (tex != null)
+                    mat.RoughnessMap = tex;
+            }
         }
 
         private static Tex2D? TryLoadSiblingMap(List<string> searchDirs, string mapType, string? stem, string tag)
@@ -312,9 +353,7 @@ namespace Virtual3D.Draw
             string? path = FindSiblingMap(searchDirs, mapType, preferredPrefix: stem);
             if (path == null)
                 return null;
-            if (IsPackedMetallicRoughnessPath(path) && !mapType.Equals("metalrough", StringComparison.OrdinalIgnoreCase)
-                && !mapType.Equals("metallicroughness", StringComparison.OrdinalIgnoreCase)
-                && !mapType.Equals("orm", StringComparison.OrdinalIgnoreCase))
+            if (IsPackedMetallicRoughnessPath(path) && !IsPackedMapType(mapType))
                 return null;
 
             try
@@ -332,8 +371,8 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// If a material slot already points at a packed metallicroughness file, or a sibling packed
-        /// file can be found, unpack G→Roughness and B→Metallic (R→AO when still empty).
+        /// Packed RM/ORM fallback: unpack G→Roughness and B→Metallic (R→AO when still empty)
+        /// only for slots that do not already have a dedicated metallic or roughness map.
         /// </summary>
         public static void ApplyPackedMetallicRoughnessMaps(MaterialPBR mat, string? baseMapPath, List<string>? searchDirs, string? logTag = null)
         {

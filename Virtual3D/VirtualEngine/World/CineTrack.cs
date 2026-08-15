@@ -142,6 +142,8 @@ namespace Virtual3D.World
                     Keyframes[i] = upgraded;
                 }
             }
+
+            SortKeyframes();
         }
 
         public override int KeyframeCount => Keyframes.Count;
