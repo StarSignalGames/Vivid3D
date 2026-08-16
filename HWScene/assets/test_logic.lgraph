@@ -1,0 +1,114 @@
+{
+  "Nodes": [
+    {
+      "Type": "Virtual3D.Graphs.GetGraphNodeNode",
+      "Id": "01e3a1fe-7dc0-4c82-8f39-c318683ba977",
+      "Name": "Get GraphNode",
+      "Position": [
+        254,
+        478
+      ],
+      "Properties": {},
+      "Inputs": []
+    },
+    {
+      "Type": "Virtual3D.Graphs.OnTickNode",
+      "Id": "496f6af2-670d-4597-bfdb-bfec8381e78b",
+      "Name": "On Tick",
+      "Position": [
+        266,
+        230
+      ],
+      "Properties": {},
+      "Inputs": []
+    },
+    {
+      "Type": "Virtual3D.Graphs.TurnNodeLocalNode",
+      "Id": "e37b3725-e9e1-4218-92ed-dfe1debcca0c",
+      "Name": "Turn Local",
+      "Position": [
+        870,
+        361
+      ],
+      "Properties": {},
+      "Inputs": []
+    },
+    {
+      "Type": "Virtual3D.Graphs.LogicMakeVec3Node",
+      "Id": "91686256-0443-43e6-bb26-635d6e304098",
+      "Name": "Make Vec3",
+      "Position": [
+        361,
+        364
+      ],
+      "Properties": {},
+      "Inputs": [
+        {
+          "Name": "X",
+          "LiteralValue": "0.0"
+        },
+        {
+          "Name": "Y",
+          "LiteralValue": "45"
+        },
+        {
+          "Name": "Z",
+          "LiteralValue": "0.0"
+        }
+      ]
+    },
+    {
+      "Type": "Virtual3D.Graphs.LogicMultiplyNode",
+      "Id": "9c7ba4b4-685c-43fa-9211-f4ed591c7070",
+      "Name": "Multiply",
+      "Position": [
+        673,
+        221
+      ],
+      "Properties": {},
+      "Inputs": [
+        {
+          "Name": "A",
+          "LiteralValue": "0.0"
+        },
+        {
+          "Name": "B",
+          "LiteralValue": "0.0"
+        }
+      ]
+    }
+  ],
+  "Links": [
+    {
+      "StartNodeId": "01e3a1fe-7dc0-4c82-8f39-c318683ba977",
+      "StartPinName": "Node",
+      "EndNodeId": "e37b3725-e9e1-4218-92ed-dfe1debcca0c",
+      "EndPinName": "Target"
+    },
+    {
+      "StartNodeId": "496f6af2-670d-4597-bfdb-bfec8381e78b",
+      "StartPinName": "Out",
+      "EndNodeId": "e37b3725-e9e1-4218-92ed-dfe1debcca0c",
+      "EndPinName": "Exec"
+    },
+    {
+      "StartNodeId": "91686256-0443-43e6-bb26-635d6e304098",
+      "StartPinName": "Out",
+      "EndNodeId": "9c7ba4b4-685c-43fa-9211-f4ed591c7070",
+      "EndPinName": "B"
+    },
+    {
+      "StartNodeId": "496f6af2-670d-4597-bfdb-bfec8381e78b",
+      "StartPinName": "Delta Seconds",
+      "EndNodeId": "9c7ba4b4-685c-43fa-9211-f4ed591c7070",
+      "EndPinName": "A"
+    },
+    {
+      "StartNodeId": "9c7ba4b4-685c-43fa-9211-f4ed591c7070",
+      "StartPinName": "Out",
+      "EndNodeId": "e37b3725-e9e1-4218-92ed-dfe1debcca0c",
+      "EndPinName": "Rotation (Euler)"
+    }
+  ],
+  "Variables": []
+}

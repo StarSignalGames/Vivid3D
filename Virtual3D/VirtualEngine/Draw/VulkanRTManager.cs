@@ -89,8 +89,7 @@ namespace Virtual3D.Draw
         private Pipeline _composePipeline;
         private DescriptorSet[] _composeDescriptorSets = new DescriptorSet[2];
         /// <summary>
-        /// When true, compose uses VK_KHR_push_descriptor and skips both pool allocation
-        /// and the Rust FFI compose step (Rust returns false → C# fallback runs compose).
+        /// When true, compose uses VK_KHR_push_descriptor instead of allocated descriptor sets.
         /// </summary>
         private bool _composeUsePushDescriptors;
 
@@ -4220,118 +4219,19 @@ namespace Virtual3D.Draw
             }
             fixed (RTLight* pL = _lightArray) _lightBuffer.CopyFrom(pL, (ulong)(16 * sizeof(RTLight)));
 
-            // Build per-frame view/proj derivations
-            var finalInvView = Matrix4.Invert(view);
-            var camForward   = -finalInvView.Column2.Xyz;
-            var zRemap       = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
-            var vProj        = proj * zRemap;
-            var finalInvProj = Matrix4.Invert(vProj);
-
-            // ── Rust: initial barriers → TraceRays → TAA → CopyHistory → Denoise×4 → Compose ──
+            // C# Vulkan: barriers → TraceRays → TAA → CopyHistory → Denoise×4 → ComposeHybrid
             EnsureRtPipelineReady();
             ulong rtPipelineHandle;
-            ulong rtPipelineLayoutHandle;
             lock (_rtPipelineLock)
-            {
-                rtPipelineHandle       = (ulong)_rtPipeline.Handle;
-                rtPipelineLayoutHandle = (ulong)_pipelineLayout.Handle;
-            }
+                rtPipelineHandle = (ulong)_rtPipeline.Handle;
 
             bool hasRtGeometry = geoIndices.Count > 0
                 && _rayResultView.Handle != 0
                 && rtPipelineHandle != 0
                 && _raygenRegion.DeviceAddress != 0;
 
-            var rtParams = new VirtualRustIO.RtPassParamsRust
-            {
-                Cmd = (ulong)_renderCommandBuffer.Handle,
-
-                RayResultImage          = (ulong)_rayResultImage.Handle,
-                RenderColorImage        = (ulong)_renderColorImage.Handle,
-                RenderNormalImage       = (ulong)_renderNormalImage.Handle,
-                RenderAlbedoImage       = (ulong)_renderAlbedoImage.Handle,
-                RenderVelocityImage     = (ulong)_renderVelocityImage.Handle,
-                RenderLinearDepthImage  = (ulong)_renderLinearDepthImage.Handle,
-                RenderDepthImage        = (ulong)_renderDepthImage.Handle,
-                HistoryImage            = (ulong)_historyImage.Handle,
-                HistoryNormalImage      = (ulong)_historyNormalImage.Handle,
-                HistoryVarianceImage    = (ulong)_historyVarianceImage.Handle,
-                RenderVarianceImage     = (ulong)_renderVarianceImage.Handle,
-                DenoiseImage            = (ulong)_denoiseImage.Handle,
-                HybridHdrImage          = (ulong)_hybridHdrImage.Handle,
-
-                RtPipeline              = rtPipelineHandle,
-                RtPipelineLayout        = rtPipelineLayoutHandle,
-                RtDescriptorSet         = (ulong)_rtDescriptorSets[frameIdx].Handle,
-                RtTextureDescriptorSet  = (ulong)_textureDescriptorSet.Handle,
-
-                RaygenRegion   = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _raygenRegion.DeviceAddress, Stride = _raygenRegion.Stride, Size = _raygenRegion.Size },
-                MissRegion     = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _missRegion.DeviceAddress,   Stride = _missRegion.Stride,   Size = _missRegion.Size },
-                HitRegion      = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _hitRegion.DeviceAddress,    Stride = _hitRegion.Stride,    Size = _hitRegion.Size },
-                CallableRegion = new VirtualRustIO.StridedDeviceAddressRegionRust { DeviceAddress = _callableRegion.DeviceAddress, Stride = _callableRegion.Stride, Size = _callableRegion.Size },
-
-                RtConstants = new VirtualRustIO.RtPushConstantsRust
-                {
-                    InvView                  = finalInvView,
-                    InvProj                  = finalInvProj,
-                    CamPos                   = new Vector4(camPos, 1.0f),
-                    LightCount               = lightCount,
-                    _pad                     = 0,
-                    LightBufferAddress       = _lightBuffer.GetDeviceAddress(),
-                    MaterialBufferAddress    = _materialBuffer?.GetDeviceAddress() ?? 0,
-                    GeometryBufferAddress    = _geometryBuffer?.GetDeviceAddress() ?? 0,
-                    BoneBufferAddress        = _boneBuffer?.GetDeviceAddress() ?? 0,
-                },
-
-                TemporalPipeline        = (ulong)_temporalPipeline.Handle,
-                TemporalPipelineLayout  = (ulong)_temporalPipelineLayout.Handle,
-                TemporalDescriptorSet   = (ulong)_temporalDescriptorSets[frameIdx].Handle,
-
-                TemporalConstants = new VirtualRustIO.TemporalPushConstantsRust
-                {
-                    PrevViewProj   = PrevViewProj,
-                    InvView        = finalInvView,
-                    InvProj        = finalInvProj,
-                    PrevCamPos     = PrevCamPos,
-                    Padding        = 0,
-                    PrevCamForward = _prevCamForward,
-                    FrameCount     = _frameCount,
-                },
-
-                DenoisePipeline        = (ulong)_denoisePipeline.Handle,
-                DenoisePipelineLayout  = (ulong)_denoisePipelineLayout.Handle,
-                DenoiseDescriptorSet   = (ulong)_denoiseDescriptorSets[frameIdx].Handle,
-
-                // When push descriptors are used, force Rust to skip its compose step
-                // (Rust returns false at compose_pipeline==0 → the C# fallback path below records
-                // ComposeHybrid, which uses vkCmdPushDescriptorSetKHR).
-                ComposePipeline        = _composeUsePushDescriptors ? 0UL : (ulong)_composePipeline.Handle,
-                ComposePipelineLayout  = _composeUsePushDescriptors ? 0UL : (ulong)_composePipelineLayout.Handle,
-                ComposeDescriptorSet   = _composeUsePushDescriptors ? 0UL : (ulong)_composeDescriptorSets[frameIdx].Handle,
-                ComposeInvProj         = Matrix4.Invert(proj * zRemap),
-
-                RenderWidth         = (uint)_renderWidth,
-                RenderHeight        = (uint)_renderHeight,
-                HasRtGeometry       = hasRtGeometry ? 1u : 0u,
-                DenoiserDebugMode   = DenoiserDebugMode,
-            };
-            if (!RecordRTPassManaged(_renderCommandBuffer, &rtParams, out bool composeViaHybrid))
-            {
-                Console.WriteLine("[VulkanRT] RecordRTPassManaged failed — falling back to C# ComposeHybrid");
-                composeViaHybrid = true;
-            }
-
-            if (composeViaHybrid)
-            {
-                ComposeHybrid(_renderCommandBuffer, proj, near, far);
-                var postBarriers = stackalloc ImageMemoryBarrier[5];
-                postBarriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
-                postBarriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.ShaderReadOnlyOptimal, NewLayout = ImageLayout.ShaderReadOnlyOptimal, Image = _renderDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
-                postBarriers[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _hybridHdrImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
-                postBarriers[3] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderAlbedoImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
-                postBarriers[4] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderVelocityImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit, DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit };
-                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 5, postBarriers);
-            }
+            RecordRTPassManaged(
+                _renderCommandBuffer, view, proj, camPos, near, far, lightCount, hasRtGeometry);
 
             _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
             if (submit)

@@ -127,6 +127,11 @@ namespace Virtual3D.Core
             /// The mesh root itself is not serialized; these are reattached after mesh reload.
             /// </summary>
             public List<MeshAttachmentData>? MeshAttachments { get; set; }
+            /// <summary>
+            /// Per-node RenderKind under a skipped GameNode mesh tree (path from mesh root).
+            /// Omitted when the whole mesh shares one kind (stored on <see cref="RenderKind"/>).
+            /// </summary>
+            public Dictionary<string, string>? MeshRenderKinds { get; set; }
         }
 
         /// <summary>A scene node stored relative to a GameNode's runtime mesh root.</summary>
@@ -1137,7 +1142,16 @@ namespace Virtual3D.Core
                     data.Properties["StaticMeshPath"] = gameNode.StaticMeshPath;
                 if (!string.IsNullOrEmpty(gameNode.BlendSpacePath))
                     data.Properties["BlendSpacePath"] = gameNode.BlendSpacePath;
+
+                // Mesh children are skipped below — persist the kind the user set on the mesh.
+                data.RenderKind = gameNode.GetSerializedRenderKind().ToString();
+                var meshKinds = gameNode.CollectMeshRenderKindsForSerialize();
+                if (meshKinds != null && meshKinds.Count > 0)
+                    data.MeshRenderKinds = meshKinds;
             }
+
+            if (!string.IsNullOrEmpty(node.LogicGraphPath))
+                data.Properties["LogicGraphPath"] = node.LogicGraphPath;
 
             foreach (var child in node.Children.OfType<GraphNode>())
             {
@@ -1849,6 +1863,10 @@ namespace Virtual3D.Core
                 node.InteractionCollision = InteractionCollisionType.Tris;
             node.CollisionLayer = (ushort)data.CollisionLayer;
 
+            string logicGraphPath = GetPropString(data.Properties, "LogicGraphPath");
+            if (!string.IsNullOrEmpty(logicGraphPath))
+                node.LogicGraphPath = logicGraphPath;
+
             // Deserialize custom properties for custom GraphNode subclasses
             var customNodeType = node.GetType();
             if (customNodeType != typeof(GraphNode) && customNodeType != typeof(GameNode))
@@ -1970,6 +1988,7 @@ namespace Virtual3D.Core
                     staticPathObj?.ToString(),
                     blendPathObj?.ToString());
                 gameNode.RestoreAfterSceneLoad();
+                gameNode.ApplyMeshRenderKinds(data.MeshRenderKinds);
 
                 if (data.MeshAttachments != null && data.MeshAttachments.Count > 0)
                 {

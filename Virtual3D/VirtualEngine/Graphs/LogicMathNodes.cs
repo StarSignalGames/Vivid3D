@@ -87,6 +87,10 @@ namespace Virtual3D.Graphs
         {
             try
             {
+                // Vector * scalar (either order), e.g. velocity * Delta Time.
+                if (TryScaleVector(a, b, out object scaled) || TryScaleVector(b, a, out scaled))
+                    return scaled;
+
                 return type switch
                 {
                     PinType.Int => ConvertToInt(a) * ConvertToInt(b),
@@ -100,6 +104,32 @@ namespace Virtual3D.Graphs
                 };
             }
             catch { return a; }
+        }
+
+        private static bool IsRuntimeScalar(object v)
+        {
+            if (v is float or int or double) return true;
+            return v is string s && float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _);
+        }
+
+        private static bool IsRuntimeVector(object v) => v is Vector2 or Vector3 or Vector4;
+
+        private static bool TryScaleVector(object vector, object scalar, out object result)
+        {
+            result = vector;
+            if (!IsRuntimeVector(vector) || !IsRuntimeScalar(scalar))
+                return false;
+            float s = scalar is string str
+                ? float.Parse(str, System.Globalization.CultureInfo.InvariantCulture)
+                : ConvertToFloat(scalar);
+            result = vector switch
+            {
+                Vector2 v2 => v2 * s,
+                Vector3 v3 => v3 * s,
+                Vector4 v4 => v4 * s,
+                _ => vector
+            };
+            return true;
         }
 
         public static object Divide(object a, object b, PinType type)
@@ -451,6 +481,13 @@ namespace Virtual3D.Graphs
     {
         protected PinType _type = PinType.Wildcard;
 
+        /// <summary>
+        /// When true, a vector on one input can be paired with a float/int on the other
+        /// (output stays the vector type). Unconnected inputs remain Wildcard so a scalar
+        /// can still be wired after a vector.
+        /// </summary>
+        protected virtual bool AllowsScalarMixing => false;
+
         public BinaryLogicMathNode(string name, string description) : base(name, description)
         {
             AddInput("A", PinType.Wildcard, "0.0");
@@ -460,48 +497,87 @@ namespace Virtual3D.Graphs
 
         public override void OnPinConnected(EditorPin pin, EditorPin otherPin)
         {
-            if (otherPin.Type != PinType.Wildcard)
-            {
-                AdaptType(otherPin.Type);
-            }
+            RefreshAdaptedType();
         }
 
         public override void OnPinDisconnected(EditorPin pin)
         {
-            PinType activeType = PinType.Wildcard;
-            foreach (var p in Inputs)
-            {
-                if (p.Links.Count > 0 && p.Links[0].Start != null && p.Links[0].Start.Type != PinType.Wildcard)
-                {
-                    activeType = p.Links[0].Start.Type;
-                    break;
-                }
-            }
-
-            if (activeType == PinType.Wildcard)
-            {
-                foreach (var p in Outputs)
-                {
-                    if (p.Links.Count > 0 && p.Links[0].End != null && p.Links[0].End.Type != PinType.Wildcard)
-                    {
-                        activeType = p.Links[0].End.Type;
-                        break;
-                    }
-                }
-            }
-
-            AdaptType(activeType);
+            RefreshAdaptedType();
         }
 
-        private void AdaptType(PinType newType)
+        private static bool IsVectorType(PinType t) => t is PinType.Vec2 or PinType.Vec3 or PinType.Vec4;
+
+        private static PinType ConnectedSourceType(EditorPin pin)
         {
-            if (_type != newType)
+            if (pin.Links.Count == 0 || pin.Links[0].Start == null)
+                return PinType.Wildcard;
+            return pin.Links[0].Start.Type;
+        }
+
+        private static PinType ConnectedDestType(EditorPin pin)
+        {
+            if (pin.Links.Count == 0 || pin.Links[0].End == null)
+                return PinType.Wildcard;
+            return pin.Links[0].End.Type;
+        }
+
+        private void RefreshAdaptedType()
+        {
+            PinType typeA = ConnectedSourceType(Inputs[0]);
+            PinType typeB = ConnectedSourceType(Inputs[1]);
+            PinType typeOutHint = ConnectedDestType(Outputs[0]);
+
+            PinType newType;
+            PinType pinA;
+            PinType pinB;
+            PinType pinOut;
+
+            if (AllowsScalarMixing)
             {
-                _type = newType;
-                foreach (var p in Inputs) p.Type = newType;
-                foreach (var p in Outputs) p.Type = newType;
-                TriggerPinsChanged();
+                PinType vector = IsVectorType(typeA) ? typeA
+                    : IsVectorType(typeB) ? typeB
+                    : IsVectorType(typeOutHint) ? typeOutHint
+                    : PinType.Wildcard;
+
+                if (vector != PinType.Wildcard)
+                {
+                    newType = vector;
+                    pinOut = vector;
+                    // Keep unconnected inputs as Wildcard so float/vec can still connect.
+                    pinA = typeA != PinType.Wildcard ? typeA : PinType.Wildcard;
+                    pinB = typeB != PinType.Wildcard ? typeB : PinType.Wildcard;
+                    if (IsVectorType(typeA) && IsVectorType(typeB) && typeA != typeB)
+                    {
+                        newType = typeA;
+                        pinOut = typeA;
+                    }
+                }
+                else
+                {
+                    newType = typeA != PinType.Wildcard ? typeA
+                        : typeB != PinType.Wildcard ? typeB
+                        : typeOutHint;
+                    pinOut = newType;
+                    pinA = typeA != PinType.Wildcard ? typeA : PinType.Wildcard;
+                    pinB = typeB != PinType.Wildcard ? typeB : PinType.Wildcard;
+                }
             }
+            else
+            {
+                newType = typeA != PinType.Wildcard ? typeA
+                    : typeB != PinType.Wildcard ? typeB
+                    : typeOutHint;
+                pinA = pinB = pinOut = newType;
+            }
+
+            if (_type == newType && Inputs[0].Type == pinA && Inputs[1].Type == pinB && Outputs[0].Type == pinOut)
+                return;
+
+            _type = newType;
+            Inputs[0].Type = pinA;
+            Inputs[1].Type = pinB;
+            Outputs[0].Type = pinOut;
+            TriggerPinsChanged();
         }
 
         public override EditorPin? Execute(LogicContext context) => null;
@@ -596,7 +672,9 @@ namespace Virtual3D.Graphs
     [NodeCategory("Math")]
     public class LogicMultiplyNode : BinaryLogicMathNode
     {
-        public LogicMultiplyNode() : base("Multiply", "Multiplies two inputs together (supports int, float, vec2, vec3, vec4, matrices).") { }
+        protected override bool AllowsScalarMixing => true;
+
+        public LogicMultiplyNode() : base("Multiply", "Multiplies two inputs. Vectors (vec2/vec3/vec4) can be scaled by a float or int (e.g. velocity * Delta Time).") { }
         public override object? GetOutputValue(EditorPin outputPin, LogicContext context)
         {
             var valA = GetInputValue(Inputs[0], context);

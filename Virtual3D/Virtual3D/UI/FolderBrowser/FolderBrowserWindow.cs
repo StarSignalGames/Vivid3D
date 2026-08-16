@@ -379,6 +379,15 @@ namespace VirtualEditor.UI
             return base.ProcessInput(inputConsumed);
         }
 
+        public override bool OnMouseWheel(Vector2 scroll)
+        {
+            // Wheel over the dialog should move the folder list, even if the pointer
+            // is on empty padding / the panel chrome rather than a row.
+            if (_folderList.ApplyMouseWheel(scroll))
+                return true;
+            return base.OnMouseWheel(scroll);
+        }
+
         private void BuildSidebar()
         {
             var items = new List<FolderBrowserSidebarItem>();
@@ -1003,20 +1012,30 @@ namespace VirtualEditor.UI
             UpdateScrollerIfNeeded();
         }
 
-        public override bool OnMouseWheel(Vector2 scroll)
+        /// <summary>
+        /// Scroll the folder list by mouse wheel. Does not require a second hit-test —
+        /// callers already decided this list (or its window) should receive the wheel.
+        /// </summary>
+        internal bool ApplyMouseWheel(Vector2 scroll)
         {
             if (MouseWheelConsumed || MaxScroll <= 0.5f)
                 return false;
 
-            if (!GameInput.TryConsumeScrollDelta(out Vector2 delta))
+            float dy = scroll.Y;
+            if (Math.Abs(dy) < 0.0001f)
+                dy = scroll.X;
+            if (Math.Abs(dy) < 0.0001f)
                 return false;
 
-            if (!UpdateLocalMouseHit())
-                return false;
-
-            ScrollBy(-delta.Y * ScrollSpeed);
+            _scroller.NotifyWheelActivity();
+            ScrollBy(-dy * ScrollSpeed);
             MouseWheelConsumed = true;
             return true;
+        }
+
+        public override bool OnMouseWheel(Vector2 scroll)
+        {
+            return ApplyMouseWheel(scroll);
         }
 
         private int HitRow(Vector2 local)

@@ -1923,6 +1923,9 @@ namespace Virtual3D.UI
             if (name.Equals("ScenePath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".scene" };
 
+            if (name.Equals("LogicGraphPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".lgraph", ".json" };
+
             if (name.Equals("GuiFontPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".ttf", ".otf" };
 
@@ -1934,7 +1937,7 @@ namespace Virtual3D.UI
 
             // Generic asset-path fallback used by the preview control.
             return new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".event", ".ui", ".conv",
-                ".wav", ".mp3", ".fbx", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene" };
+                ".wav", ".mp3", ".fbx", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene", ".lgraph" };
         }
 
         private static bool TryAcceptAssetPathDrop(PropertyData prop, object data, out string path)
@@ -2014,6 +2017,7 @@ namespace Virtual3D.UI
                 || prop.Name == "MusicPath"
                 || prop.Name == "CinematicPath"
                 || prop.Name == "ScenePath"
+                || prop.Name == "LogicGraphPath"
                 || prop.Category == "Materials"
                 || typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
             float rowHeight = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D)) ? 74 : 24;
@@ -2956,6 +2960,7 @@ namespace Virtual3D.UI
                 if (ext == ".ui") return ProceduralIcons.Window32;
                 if (ext == ".conv") return ProceduralIcons.Conversation32;
                 if (ext is ".cine" or ".json") return ProceduralIcons.Cinematic32;
+                if (ext == ".lgraph") return ProceduralIcons.LogicGraph32;
                 if (ext == ".fbx") return ProceduralIcons.Model32;
                 if (ext == ".pfx") return ProceduralIcons.PFX32;
                 if (ext is ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp") return ProceduralIcons.Image32;
@@ -2975,6 +2980,7 @@ namespace Virtual3D.UI
                     ".ui" => new Vector4(0.25f, 0.45f, 0.35f, 0.35f),
                     ".conv" => new Vector4(0.45f, 0.3f, 0.55f, 0.35f),
                     ".cine" or ".json" => new Vector4(0.45f, 0.25f, 0.35f, 0.35f),
+                    ".lgraph" => new Vector4(0.45f, 0.35f, 0.7f, 0.35f),
                     ".fbx" => new Vector4(0.35f, 0.2f, 0.45f, 0.35f),
                     ".pfx" => new Vector4(0.45f, 0.35f, 0.15f, 0.35f),
                     ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" => new Vector4(0.2f, 0.3f, 0.4f, 0.3f),

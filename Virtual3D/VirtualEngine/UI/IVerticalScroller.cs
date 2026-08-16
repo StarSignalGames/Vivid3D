@@ -24,13 +24,24 @@ namespace Virtual3D.UI
         private float _dragStartY;
         private float _dragStartValue;
         private float _expandT;
+        private float _wheelHold;
 
         public float ExpandAmount => _expandT;
+
+        /// <summary>
+        /// Reveal and engage the thumb the same way hover/drag does, so mouse-wheel
+        /// scrolling looks like the user is using the scrollbar.
+        /// </summary>
+        public void NotifyWheelActivity()
+        {
+            _wheelHold = 0.55f;
+        }
 
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
-            float target = (_isHovered || _isDragging) ? 1f : 0f;
+            _wheelHold = Math.Max(0f, _wheelHold - (float)args.Time);
+            float target = (_isHovered || _isDragging || _wheelHold > 0f) ? 1f : 0f;
             float blend = 1f - MathF.Exp(-ExpandSpeed * Math.Max(0f, (float)args.Time));
             _expandT = MathHelper.Lerp(_expandT, target, blend);
         }
@@ -122,7 +133,8 @@ namespace Virtual3D.UI
             var theme = GameUI.CurrentTheme;
             Vector4 accent = theme.TabActiveHeaderLineColor;
             float expand = SmoothStep(_expandT);
-            bool engaged = expand > 0.02f || _isDragging;
+            bool wheelEngaged = _wheelHold > 0f;
+            bool engaged = expand > 0.02f || _isDragging || wheelEngaged;
 
             float trackW = Size.X;
             float trackH = Size.Y;
@@ -139,7 +151,7 @@ namespace Virtual3D.UI
             Vector2 trackPos = new Vector2(insetX, 1f);
             Vector2 trackSize = new Vector2(barW, Math.Max(0f, trackH - 2f));
 
-            float trackAlpha = MathHelper.Lerp(0f, _isDragging ? 0.78f : 0.62f, expand);
+            float trackAlpha = MathHelper.Lerp(0f, (_isDragging || wheelEngaged) ? 0.78f : 0.62f, expand);
             if (trackAlpha > 0.01f)
             {
                 Vector4 trackTop = ScaleAlpha(theme.ScrollbarTrackTopColor, trackAlpha);
@@ -164,13 +176,14 @@ namespace Virtual3D.UI
             float thumbRadius = thumbSize.X * 0.5f;
 
             float thumbAlpha = MathHelper.Lerp(0.55f, 1f, expand);
-            Vector4 thumbTop = _isDragging
+            bool activeThumb = _isDragging || wheelEngaged;
+            Vector4 thumbTop = activeThumb
                 ? theme.ScrollbarThumbActiveTopColor
                 : (engaged ? theme.ScrollbarThumbHoverTopColor : theme.ScrollbarThumbTopColor);
-            Vector4 thumbBottom = _isDragging
+            Vector4 thumbBottom = activeThumb
                 ? theme.ScrollbarThumbActiveBottomColor
                 : (engaged ? theme.ScrollbarThumbHoverBottomColor : theme.ScrollbarThumbBottomColor);
-            Vector4 thumbBorder = _isDragging
+            Vector4 thumbBorder = activeThumb
                 ? Vector4.Lerp(theme.ScrollbarThumbActiveBorderColor, accent, 0.65f)
                 : (engaged ? Vector4.Lerp(theme.ScrollbarThumbBorderColor, accent, 0.40f) : theme.ScrollbarThumbBorderColor);
 
@@ -194,7 +207,7 @@ namespace Virtual3D.UI
                 renderer.DrawRoundedRectOutline(
                     thumbPos,
                     thumbSize,
-                    ScaleAlpha(thumbBorder, _isDragging ? 1f : 0.85f),
+                    ScaleAlpha(thumbBorder, activeThumb ? 1f : 0.85f),
                     thumbRadius,
                     1.0f,
                     BlendMode.Solid);
@@ -212,6 +225,7 @@ namespace Virtual3D.UI
         {
             base.ResetInteractionState();
             _isDragging = false;
+            _wheelHold = 0f;
         }
 
         private static float SmoothStep(float t)

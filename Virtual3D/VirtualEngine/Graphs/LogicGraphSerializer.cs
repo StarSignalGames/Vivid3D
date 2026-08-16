@@ -11,6 +11,28 @@ namespace Virtual3D.Graphs
 {
     public static class LogicGraphSerializer
     {
+        public const string FileExtension = ".lgraph";
+        public const string LegacyFileExtension = ".json";
+
+        public static bool IsLogicGraphPath(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+            return path.EndsWith(FileExtension, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Forces <paramref name="path"/> to end with <c>.lgraph</c> (legacy <c>.json</c> is rewritten).</summary>
+        public static string EnsureExtension(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return "graph" + FileExtension;
+            if (path.EndsWith(FileExtension, StringComparison.OrdinalIgnoreCase))
+                return path;
+            if (path.EndsWith(LegacyFileExtension, StringComparison.OrdinalIgnoreCase))
+                return Path.ChangeExtension(path, FileExtension);
+            return path + FileExtension;
+        }
+
         public class GraphData
         {
             public List<NodeData> Nodes { get; set; } = new List<NodeData>();
@@ -51,6 +73,7 @@ namespace Virtual3D.Graphs
 
         public static void Save(string path, EditorGraph graph)
         {
+            path = EnsureExtension(path);
             try
             {
                 var data = new GraphData();

@@ -47,8 +47,15 @@ namespace Virtual3D.Graphs
                 }
             }
             
-            // 3. Scan for JSON files
-            string[] libFiles = Directory.GetFiles(libsDir, "*.json");
+            // 3. Scan for logic graph files (.lgraph preferred; legacy .json if no sibling)
+            string[] lgraphFiles = Directory.GetFiles(libsDir, "*" + LogicGraphSerializer.FileExtension);
+            var lgraphNames = new HashSet<string>(
+                lgraphFiles.Select(f => Path.GetFileNameWithoutExtension(f)),
+                StringComparer.OrdinalIgnoreCase);
+            string[] libFiles = lgraphFiles
+                .Concat(Directory.GetFiles(libsDir, "*" + LogicGraphSerializer.LegacyFileExtension)
+                    .Where(f => !lgraphNames.Contains(Path.GetFileNameWithoutExtension(f))))
+                .ToArray();
             int totalFunctions = 0;
             
             foreach (var file in libFiles)

@@ -1527,16 +1527,42 @@ namespace Virtual3D.Core
         public static Action<GameGraph, NavigationSerializer.NavigationData>? OnNavigationLoaded;
 
         /// <summary>
-        /// Loads a logic graph from JSON, checking disk first (including test/graphs/ subfolder) and then VFS.
+        /// Prefers <c>.lgraph</c> when the caller passed a bare name or a legacy <c>.json</c> path,
+        /// then falls back to the original path (and a <c>.json</c> sibling if they asked for <c>.lgraph</c>).
+        /// </summary>
+        private static string? TryLoadLogicGraphText(string path)
+        {
+            string? json = null;
+            bool isLgraph = path.EndsWith(LogicGraphSerializer.FileExtension, StringComparison.OrdinalIgnoreCase);
+
+            if (!isLgraph)
+            {
+                string lgraphPath = LogicGraphSerializer.EnsureExtension(path);
+                if (!string.Equals(lgraphPath, path, StringComparison.OrdinalIgnoreCase))
+                    json = LoadVFileText(lgraphPath);
+            }
+
+            if (string.IsNullOrEmpty(json))
+                json = LoadVFileText(path);
+
+            if (string.IsNullOrEmpty(json) && isLgraph)
+                json = LoadVFileText(Path.ChangeExtension(path, LogicGraphSerializer.LegacyFileExtension));
+
+            return json;
+        }
+
+        /// <summary>
+        /// Loads a logic graph from <c>.lgraph</c> (legacy <c>.json</c> still accepted), checking disk first
+        /// (including test/graphs/) and then VFS.
         /// </summary>
         public static Virtual3D.UI.EditorGraph? LoadLogicGraph(string path)
         {
-            string? json = LoadVFileText(path);
-            
-            // Fallback: If not found, check test/graphs/ for convenience
+            string? json = TryLoadLogicGraphText(path);
+
             if (string.IsNullOrEmpty(json) && !path.Contains("test/graphs/"))
             {
-                json = LoadVFileText("test/graphs/" + path);
+                string fileName = Path.GetFileName(path);
+                json = TryLoadLogicGraphText("test/graphs/" + fileName);
             }
 
             if (!string.IsNullOrEmpty(json))

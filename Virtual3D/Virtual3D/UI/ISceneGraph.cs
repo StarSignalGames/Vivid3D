@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using VirtualEditor.States;
+using Virtual3D.Graphs;
 
 namespace VirtualEditor.UI
 {
@@ -46,6 +47,8 @@ namespace VirtualEditor.UI
             if (item is SoundNode) return ProceduralIcons.Audio;
             if (item.GetComponent<GameLight3D>() != null) return ProceduralIcons.Light;
             if (item.GetComponent<CameraComponent>() != null) return ProceduralIcons.SceneView;
+            if (!string.IsNullOrWhiteSpace(item.LogicGraphPath) || item.LogicGraph != null)
+                return ProceduralIcons.LogicGraph32;
             return ProceduralIcons.Node;
         }
 
@@ -269,7 +272,9 @@ namespace VirtualEditor.UI
                     || ParticleFXNode.IsParticleFxPath(dragContent.FilePath)
                     || string.Equals(dragContent.Extension, ".particlefx.json", StringComparison.OrdinalIgnoreCase)
                     || SoundNode.IsAudioPath(dragContent.FilePath)
-                    || dragContent.Extension == ".wav" || dragContent.Extension == ".mp3")
+                    || dragContent.Extension == ".wav" || dragContent.Extension == ".mp3"
+                    || LogicGraphSerializer.IsLogicGraphPath(dragContent.FilePath)
+                    || string.Equals(dragContent.Extension, ".lgraph", StringComparison.OrdinalIgnoreCase))
                 {
                     _isDropTarget = true;
                 }
@@ -307,6 +312,8 @@ namespace VirtualEditor.UI
             newNode.Friction = oldNode.Friction;
             newNode.Restitution = oldNode.Restitution;
             newNode.CollisionLayer = oldNode.CollisionLayer;
+            newNode.LogicGraphPath = oldNode.LogicGraphPath;
+            newNode.LogicGraph = oldNode.LogicGraph;
 
             // Move children
             foreach (var child in oldNode.Children.ToList())
@@ -366,6 +373,27 @@ namespace VirtualEditor.UI
 
             if (data is Virtual3D.UI.DragContent dragContent && EditorGlobals.CurrentGraph != null)
             {
+                if (LogicGraphSerializer.IsLogicGraphPath(dragContent.FilePath)
+                    || string.Equals(dragContent.Extension, ".lgraph", StringComparison.OrdinalIgnoreCase))
+                {
+                    GraphNode? targetNode = _treeView.GetNodeAtPosition(_treeView.LocalMouseHit);
+                    if (targetNode == null)
+                    {
+                        GameNodeDropHelper.ShowError(OwnerUI,
+                            "No scene node found under the drop location.\n\n" +
+                            "Drop logic graphs directly onto a node in the scene tree.");
+                        return;
+                    }
+
+                    targetNode.LogicGraphPath = ResourceManager.NormalizePath(dragContent.FilePath);
+                    Console.WriteLine($"[SceneGraph] Assigned logic graph '{targetNode.LogicGraphPath}' to '{targetNode.Name}'");
+
+                    EditorGlobals.PropertyTargetPinned = false;
+                    EditorGlobals.SetSelection(targetNode, targetNode, pinPropertyTarget: false);
+                    GlobalWindows.Properties?.ForceRefresh();
+                    return;
+                }
+
                 if (dragContent.Extension == ".fbx")
                 {
                     Console.WriteLine($"[SceneGraph] Loading model: {dragContent.FilePath}");

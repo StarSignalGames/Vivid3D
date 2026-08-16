@@ -701,6 +701,97 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// RenderKind to persist on the GameNode. Imported mesh trees are not serialized, so the
+        /// kind the user set on the mesh (or a skipped runtime mesh root) is the value that matters.
+        /// </summary>
+        internal RenderKind GetSerializedRenderKind()
+        {
+            var mesh = GetRuntimeMeshRootForSerialize();
+            return mesh != null ? mesh.RenderKind : RenderKind;
+        }
+
+        /// <summary>
+        /// Per-node RenderKind under the runtime mesh, only when the tree is mixed.
+        /// Uniform trees are covered by <see cref="GetSerializedRenderKind"/>.
+        /// </summary>
+        internal Dictionary<string, string>? CollectMeshRenderKindsForSerialize()
+        {
+            var mesh = GetRuntimeMeshRootForSerialize();
+            if (mesh == null)
+                return null;
+
+            var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var n in ModelImporter.GetAllNodes(mesh))
+            {
+                string path = ReferenceEquals(n, mesh) ? "" : BuildPathRelativeTo(n, mesh);
+                dict[path] = n.RenderKind.ToString();
+            }
+
+            string? first = null;
+            foreach (var kind in dict.Values)
+            {
+                if (first == null)
+                {
+                    first = kind;
+                    continue;
+                }
+                if (!string.Equals(first, kind, StringComparison.Ordinal))
+                    return dict;
+            }
+
+            return null;
+        }
+
+        internal void ApplyMeshRenderKinds(Dictionary<string, string>? kinds)
+        {
+            if (kinds == null || kinds.Count == 0)
+                return;
+
+            TryAdoptExistingMeshRoot();
+            EnsureRuntimeMeshLoaded();
+            if (_meshRoot == null)
+                return;
+
+            foreach (var kv in kinds.OrderBy(k => CountPathSegments(k.Key)))
+            {
+                GraphNode? target = string.IsNullOrEmpty(kv.Key)
+                    ? _meshRoot
+                    : ResolvePathUnderMeshRoot(kv.Key);
+                if (target == null)
+                    continue;
+                if (Enum.TryParse<RenderKind>(kv.Value, out var kind))
+                    target.RenderKind = kind;
+            }
+        }
+
+        private GraphNode? GetRuntimeMeshRootForSerialize()
+        {
+            if (_meshRoot != null)
+                return _meshRoot;
+
+            foreach (var child in Children.OfType<GraphNode>())
+            {
+                if (IsLikelyRuntimeMeshRoot(child))
+                    return child;
+            }
+
+            return null;
+        }
+
+        private static int CountPathSegments(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return 0;
+            int count = 1;
+            foreach (char c in path)
+            {
+                if (c == '/')
+                    count++;
+            }
+            return count;
+        }
+
+        /// <summary>
         /// User-authored nodes under the runtime mesh (Particle FX, sounds, etc.) that must
         /// survive scene save even though the mesh root itself is not serialized.
         /// </summary>
@@ -750,10 +841,13 @@ namespace Virtual3D.World
         }
 
         private string BuildPathRelativeToMeshRoot(GraphNode node)
+            => BuildPathRelativeTo(node, _meshRoot);
+
+        private static string BuildPathRelativeTo(GraphNode node, GraphNode? root)
         {
             var parts = new List<string>();
             GraphNode? n = node;
-            while (n != null && !ReferenceEquals(n, _meshRoot))
+            while (n != null && !ReferenceEquals(n, root))
             {
                 parts.Add(n.Name);
                 n = n.Parent as GraphNode;

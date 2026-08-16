@@ -188,6 +188,7 @@ namespace Virtual3D.UI
                     float newValue = Scroller.Value - (scroll.Y * scrollAmount);
                     
                     Scroller.Value = Math.Clamp(newValue, 0.0f, 1.0f);
+                    Scroller.NotifyWheelActivity();
                     UpdateContentPosition();
                     return true;
                 }

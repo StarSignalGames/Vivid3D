@@ -506,6 +506,29 @@ namespace Virtual3D.World
             }
         }
 
+        private string _logicGraphPath = "";
+
+        /// <summary>Project-relative path to a <c>.lgraph</c> that runs on this node in Play mode.</summary>
+        [ShowInEditor]
+        [Category("Logic")]
+        [Description("Logic graph (.lgraph) assigned to this node. On Tick / On Begin Play fire while the scene is playing.")]
+        public string LogicGraphPath
+        {
+            get => _logicGraphPath;
+            set
+            {
+                string next = value ?? "";
+                if (!string.IsNullOrWhiteSpace(next))
+                    next = ResourceManager.NormalizePath(next);
+                if (string.Equals(_logicGraphPath, next, StringComparison.OrdinalIgnoreCase))
+                    return;
+                _logicGraphPath = next;
+                LogicGraph = string.IsNullOrWhiteSpace(next)
+                    ? null
+                    : ResourceManager.LoadLogicGraph(next);
+            }
+        }
+
         [Browsable(false)]
         public EditorGraph? LogicGraph { get; set; }
         private LogicContext? _logicContext;
@@ -673,12 +696,11 @@ namespace Virtual3D.World
             if (childRenderables > 0)
                 UpdateRenderableCount(childRenderables);
 
-            childNode.RenderKind = RenderKind;
             childNode.UseODO = UseODO;
             childNode.EnvironmentMapping = EnvironmentMapping;
             childNode.CastShadows = CastShadows;
-            // Do not copy Interaction / InteractionRange / InteractionCollision — those are per-node and must
-            // survive scene load (AddChild would otherwise wipe saved values with the parent's).
+            // Do not copy RenderKind / Interaction — those are per-node and must survive scene load
+            // (AddChild would otherwise wipe saved values with the parent's).
             childNode.SetGraphInternal(Graph);
         }
 
@@ -703,12 +725,11 @@ namespace Virtual3D.World
             if (childRenderables > 0)
                 UpdateRenderableCount(childRenderables);
 
-            childNode.RenderKind = RenderKind;
             childNode.UseODO = UseODO;
             childNode.EnvironmentMapping = EnvironmentMapping;
             childNode.CastShadows = CastShadows;
-            // Do not copy Interaction / InteractionRange / InteractionCollision — those are per-node and must
-            // survive scene load (AddChild would otherwise wipe saved values with the parent's).
+            // Do not copy RenderKind / Interaction — those are per-node and must survive scene load
+            // (AddChild would otherwise wipe saved values with the parent's).
             childNode.SetGraphInternal(Graph);
         }
 
@@ -914,10 +935,22 @@ namespace Virtual3D.World
             }
         }
 
+        /// <summary>Reload from <see cref="LogicGraphPath"/> so Play uses the file on disk.</summary>
+        private void EnsureLogicGraphLoaded()
+        {
+            if (string.IsNullOrWhiteSpace(_logicGraphPath))
+                return;
+            LogicGraph = ResourceManager.LoadLogicGraph(_logicGraphPath);
+            if (LogicGraph == null)
+                Console.WriteLine($"[GraphNode] Failed to load logic graph '{_logicGraphPath}' on '{Name}'.");
+        }
+
         public virtual void Play()
         {
             if (IsPlaying) return;
             IsPlaying = true;
+
+            EnsureLogicGraphLoaded();
 
             if (LogicGraph != null)
             {
@@ -950,7 +983,8 @@ namespace Virtual3D.World
         public virtual void Stop()
         {
             IsPlaying = false;
-            
+            _logicContext = null;
+
             // Recursive stop on children
             foreach (var child in Children.OfType<GraphNode>())
             {
