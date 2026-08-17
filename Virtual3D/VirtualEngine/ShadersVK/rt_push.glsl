@@ -22,7 +22,7 @@ layout(push_constant) uniform RTConstants {
     int bounceCount;
     int enableReflections;
     int enableShadows;
-    int padRt;
+    int enableTemporal;
     float reflectionMetallicMin;
     float indirectScale;
     int enableDielectricReflections;

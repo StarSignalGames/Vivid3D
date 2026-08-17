@@ -216,6 +216,7 @@ namespace Virtual3D.Core
             public float ShaftContrast { get; set; } = 1.7f;
 
             public int RtSetup { get; set; }
+            public int RtReflectionQuality { get; set; }
             public int RtBounceCount { get; set; } = 2;
             public float RtMaxRayDistance { get; set; } = 10000f;
             public float RtShadowRayBias { get; set; } = 0.01f;
@@ -633,6 +634,7 @@ namespace Virtual3D.Core
                 ShaftCookieContrast = CloudSettings.ShaftCookieContrast,
                 ShaftContrast = CloudSettings.ShaftContrast,
                 RtSetup = (int)RtSettings.Setup,
+                RtReflectionQuality = (int)RtSettings.ReflectionQuality,
                 RtBounceCount = RtSettings.BounceCount,
                 RtMaxRayDistance = RtSettings.MaxRayDistance,
                 RtShadowRayBias = RtSettings.ShadowRayBias,
@@ -985,6 +987,9 @@ namespace Virtual3D.Core
                     RtSettings.Setup = Enum.IsDefined(typeof(RaytracingSetup), scene.RenderSettings.RtSetup)
                         ? (RaytracingSetup)scene.RenderSettings.RtSetup
                         : RaytracingSetup.Custom;
+                    RtSettings.ReflectionQuality = Enum.IsDefined(typeof(RtReflectionQuality), scene.RenderSettings.RtReflectionQuality)
+                        ? (RtReflectionQuality)scene.RenderSettings.RtReflectionQuality
+                        : RtReflectionQuality.Custom;
                     RtSettings.BounceCount = scene.RenderSettings.RtBounceCount;
                     RtSettings.MaxRayDistance = scene.RenderSettings.RtMaxRayDistance;
                     RtSettings.ShadowRayBias = scene.RenderSettings.RtShadowRayBias;

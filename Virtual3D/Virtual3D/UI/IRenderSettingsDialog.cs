@@ -113,7 +113,9 @@ namespace VirtualEditor.UI
         private NumberInput _txtRtLumaSensitivity = null!;
         private NumberInput _txtRtTemporalHistory = null!;
         private EnumSelector _selectRtSetup = null!;
+        private EnumSelector _selectRtReflection = null!;
         private bool _applyingRtSetup;
+        private bool _applyingRtReflection;
         private TextLabel _lblHint = null!;
         private bool _syncingEnvironmentUi;
 
@@ -247,7 +249,7 @@ namespace VirtualEditor.UI
 
             var rayTracing = CreateCategoryPanel(RenderSettingsCategory.RayTracing);
             rayTracing.AddChild(SectionLabel("Ray Tracing (Vulkan)"));
-            rayTracing.AddChild(HintLabel("Pick a setup to load a full RT look, then tweak. Manual edits switch the setup to Custom."));
+            rayTracing.AddChild(HintLabel("Tracing/denoise pack and reflection look are independent. Manual edits switch that dropdown to Custom."));
             var rtSetupRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
             rtSetupRow.AddChild(new TextLabel { Text = "Raytracing Setup", Size = new Vector2(180, 28), TextScale = 0.7f });
             _selectRtSetup = new EnumSelector(typeof(RaytracingSetup))
@@ -272,12 +274,36 @@ namespace VirtualEditor.UI
             rtSetupRow.AddChild(_selectRtSetup);
             rayTracing.AddChild(rtSetupRow);
 
-            _chkRtReflections = AddCheckbox(rayTracing, "Reflections", RtSettings.EnableReflections);
-            _chkRtReflections.OnValueChanged = v => { RtSettings.EnableReflections = v; MarkRtCustom(); DirtyRt(); };
+            var rtReflectionRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
+            rtReflectionRow.AddChild(new TextLabel { Text = "Reflections", Size = new Vector2(180, 28), TextScale = 0.7f });
+            _selectRtReflection = new EnumSelector(typeof(RtReflectionQuality))
+            {
+                Size = new Vector2(_formWidth - 190, 28),
+                SelectedValue = RtSettings.ReflectionQuality,
+                ShowTypePrefix = false,
+                TextScale = 0.7f
+            };
+            _selectRtReflection.OnValueChanged = v =>
+            {
+                if (_applyingRtReflection) return;
+                var quality = (RtReflectionQuality)v;
+                if (quality == RtReflectionQuality.Custom)
+                    return;
+                _applyingRtReflection = true;
+                RtSettings.ApplyReflectionQuality(quality);
+                SyncFromRenderer();
+                _applyingRtReflection = false;
+                DirtyRt();
+            };
+            rtReflectionRow.AddChild(_selectRtReflection);
+            rayTracing.AddChild(rtReflectionRow);
+
+            _chkRtReflections = AddCheckbox(rayTracing, "Enable Reflections", RtSettings.EnableReflections);
+            _chkRtReflections.OnValueChanged = v => { RtSettings.EnableReflections = v; DirtyRt(); };
             _chkRtShadows = AddCheckbox(rayTracing, "Shadows", RtSettings.EnableShadows);
             _chkRtShadows.OnValueChanged = v => { RtSettings.EnableShadows = v; MarkRtCustom(); DirtyRt(); };
             _chkRtDielectric = AddCheckbox(rayTracing, "Glossy dielectric reflections", RtSettings.EnableDielectricReflections);
-            _chkRtDielectric.OnValueChanged = v => { RtSettings.EnableDielectricReflections = v; MarkRtCustom(); DirtyRt(); };
+            _chkRtDielectric.OnValueChanged = v => { RtSettings.EnableDielectricReflections = v; MarkRtReflectionCustom(); DirtyRt(); };
             _txtRtBounces = AddIntField(rayTracing, "Bounce Count", RtSettings.BounceCount, RtSettings.MinBounces, RtSettings.MaxBounces);
             _txtRtBounces.OnTextChanged = _ => ApplyRtFields();
             _txtRtMaxDistance = AddFloatField(rayTracing, "Max Ray Distance", RtSettings.MaxRayDistance, 1f, 1_000_000f);
@@ -299,9 +325,9 @@ namespace VirtualEditor.UI
             rayTracing.AddChild(SectionLabel("Reflections"));
             rayTracing.AddChild(HintLabel("Softness 0 is a sharp mirror. Raise it for GGX gloss; keep Temporal on so samples integrate into a blur."));
             _txtRtReflectionSoftness = AddFloatField(rayTracing, "Reflection Softness", RtSettings.ReflectionSoftness, 0f, 4f);
-            _txtRtReflectionSoftness.OnTextChanged = _ => ApplyRtFields();
+            _txtRtReflectionSoftness.OnTextChanged = _ => ApplyRtReflectionFields();
             _txtRtMetallicMin = AddFloatField(rayTracing, "Reflect Min Metallic", RtSettings.ReflectionMetallicMin, 0f, 1f);
-            _txtRtMetallicMin.OnTextChanged = _ => ApplyRtFields();
+            _txtRtMetallicMin.OnTextChanged = _ => ApplyRtReflectionFields();
             _txtRtIndirect = AddFloatField(rayTracing, "Indirect Scale", RtSettings.IndirectScale, 0f, 4f);
             _txtRtIndirect.OnTextChanged = _ => ApplyRtFields();
             _txtRtEnvIntensity = AddFloatField(rayTracing, "Environment Intensity", RtSettings.EnvIntensity, 0f, 8f);
@@ -876,6 +902,8 @@ namespace VirtualEditor.UI
 
             if (_selectRtSetup != null)
                 _selectRtSetup.SelectedValue = RtSettings.Setup;
+            if (_selectRtReflection != null)
+                _selectRtReflection.SelectedValue = RtSettings.ReflectionQuality;
             if (_chkRtReflections != null) _chkRtReflections.IsChecked = RtSettings.EnableReflections;
             if (_chkRtShadows != null) _chkRtShadows.IsChecked = RtSettings.EnableShadows;
             if (_chkRtDielectric != null) _chkRtDielectric.IsChecked = RtSettings.EnableDielectricReflections;
@@ -1024,8 +1052,6 @@ namespace VirtualEditor.UI
             _txtRtRoughnessBias?.CommitPendingEdit();
             _txtRtMetallicScale?.CommitPendingEdit();
             _txtRtMetallicBias?.CommitPendingEdit();
-            _txtRtReflectionSoftness?.CommitPendingEdit();
-            _txtRtMetallicMin?.CommitPendingEdit();
             _txtRtIndirect?.CommitPendingEdit();
             _txtRtEnvIntensity?.CommitPendingEdit();
             _txtRtDenoisePasses?.CommitPendingEdit();
@@ -1044,8 +1070,6 @@ namespace VirtualEditor.UI
             if (_txtRtRoughnessBias != null) RtSettings.RoughnessBias = (float)_txtRtRoughnessBias.Value;
             if (_txtRtMetallicScale != null) RtSettings.MetallicScale = (float)_txtRtMetallicScale.Value;
             if (_txtRtMetallicBias != null) RtSettings.MetallicBias = (float)_txtRtMetallicBias.Value;
-            if (_txtRtReflectionSoftness != null) RtSettings.ReflectionSoftness = (float)_txtRtReflectionSoftness.Value;
-            if (_txtRtMetallicMin != null) RtSettings.ReflectionMetallicMin = (float)_txtRtMetallicMin.Value;
             if (_txtRtIndirect != null) RtSettings.IndirectScale = (float)_txtRtIndirect.Value;
             if (_txtRtEnvIntensity != null) RtSettings.EnvIntensity = (float)_txtRtEnvIntensity.Value;
             if (_txtRtDenoisePasses != null) RtSettings.DenoisePasses = (int)_txtRtDenoisePasses.Value;
@@ -1061,12 +1085,31 @@ namespace VirtualEditor.UI
             DirtyRt();
         }
 
+        private void ApplyRtReflectionFields()
+        {
+            _txtRtReflectionSoftness?.CommitPendingEdit();
+            _txtRtMetallicMin?.CommitPendingEdit();
+            if (_txtRtReflectionSoftness != null) RtSettings.ReflectionSoftness = (float)_txtRtReflectionSoftness.Value;
+            if (_txtRtMetallicMin != null) RtSettings.ReflectionMetallicMin = (float)_txtRtMetallicMin.Value;
+            RtSettings.Clamp();
+            MarkRtReflectionCustom();
+            DirtyRt();
+        }
+
         private void MarkRtCustom()
         {
             if (_applyingRtSetup) return;
             RtSettings.NotifyManualEdit();
             if (_selectRtSetup != null)
                 _selectRtSetup.SelectedValue = RaytracingSetup.Custom;
+        }
+
+        private void MarkRtReflectionCustom()
+        {
+            if (_applyingRtReflection) return;
+            RtSettings.NotifyReflectionEdit();
+            if (_selectRtReflection != null)
+                _selectRtReflection.SelectedValue = RtReflectionQuality.Custom;
         }
 
         private static void DirtyRt()

@@ -1305,7 +1305,7 @@ namespace Virtual3D.Draw
                             && (_rasterManager?.HasPendingUserMaterialPipelines != true)
                             && (_rasterManager?.BypassHiZFrames == 0)
                             && (_dirtyBakeFrames == 0)
-                            && !(RtSettings.EnableReflections && RtSettings.ReflectionSoftness >= 0.002f);
+                            && !(RtSettings.EnableReflections && RtSettings.EnableTemporal && RtSettings.ReflectionSoftness >= 0.002f);
 
                         if (cached.Jitter == Vector2.Zero && (rt == null || !rt.DescriptorDirty) && canReuseCachedCommands)
                         {

@@ -63,7 +63,7 @@ namespace Virtual3D.Draw
         public int BounceCount;
         public int EnableReflections;
         public int EnableShadows;
-        public int PadRt;
+        public int EnableTemporal;
         public float ReflectionMetallicMin;
         public float IndirectScale;
         public int EnableDielectricReflections;
@@ -83,7 +83,7 @@ namespace Virtual3D.Draw
             BounceCount = RtSettings.BounceCount;
             EnableReflections = RtSettings.EnableReflections ? 1 : 0;
             EnableShadows = RtSettings.EnableShadows ? 1 : 0;
-            PadRt = 0;
+            EnableTemporal = RtSettings.EnableTemporal ? 1 : 0;
             ReflectionMetallicMin = RtSettings.ReflectionMetallicMin;
             IndirectScale = RtSettings.IndirectScale;
             EnableDielectricReflections = RtSettings.EnableDielectricReflections ? 1 : 0;

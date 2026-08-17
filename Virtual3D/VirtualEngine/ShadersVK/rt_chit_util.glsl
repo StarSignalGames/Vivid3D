@@ -1,10 +1,11 @@
 // Closest-hit helpers that read `push` from rt_push.glsl. Do NOT put #version here.
 
-// Interleaved gradient noise, decorrelated by frame so 1-spp GGX can accumulate.
+// Interleaved gradient noise. Frame decorrelation only when temporal is accumulating;
+// Raw Noisy (no history) keeps a stable per-pixel sample so the grain does not sparkle.
 vec2 rtGlossyXi()
 {
     vec2 pix = vec2(gl_LaunchIDEXT.xy);
-    float frame = float(push.frameIndex);
+    float frame = (push.enableTemporal != 0) ? float(push.frameIndex) : 0.0;
     const vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
     float n0 = fract(magic.z * fract(dot(pix + frame * vec2(47.0, 17.0), magic.xy)));
     float n1 = fract(magic.z * fract(dot(pix + frame * vec2(19.0, 67.0) + 3.17, magic.yx)));

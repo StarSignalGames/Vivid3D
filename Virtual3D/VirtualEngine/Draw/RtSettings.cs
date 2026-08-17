@@ -2,7 +2,7 @@ using System;
 
 namespace Virtual3D.Draw
 {
-    /// <summary>Named packs of <see cref="RtSettings"/> for the Render Settings dropdown.</summary>
+    /// <summary>Named packs of tracing / denoise settings. Does not change reflection look.</summary>
     public enum RaytracingSetup
     {
         Custom = 0,
@@ -23,6 +23,18 @@ namespace Virtual3D.Draw
         RawNoisy
     }
 
+    /// <summary>Named reflection lobe. Independent of <see cref="RaytracingSetup"/>.</summary>
+    public enum RtReflectionQuality
+    {
+        Custom = 0,
+        LookingGlass,
+        Polished,
+        ClearCoat,
+        Satin,
+        Brushed,
+        Frosted
+    }
+
     /// <summary>
     /// Scene-tunable Vulkan ray-tracing look. Pushed into <see cref="RTConstants"/> each frame.
     /// </summary>
@@ -34,6 +46,7 @@ namespace Virtual3D.Draw
         public const int MaxDenoisePasses = 4;
 
         public static RaytracingSetup Setup { get; set; } = RaytracingSetup.Default;
+        public static RtReflectionQuality ReflectionQuality { get; set; } = RtReflectionQuality.LookingGlass;
 
         public static int BounceCount { get; set; } = 2;
         public static float MaxRayDistance { get; set; } = 10000f;
@@ -46,7 +59,7 @@ namespace Virtual3D.Draw
         public static float MetallicScale { get; set; } = 1f;
         public static float MetallicBias { get; set; } = 0f;
 
-        /// <summary>Multiplies material roughness when spreading reflection rays (0 = mirror, matching previous sharp RT reflections).</summary>
+        /// <summary>Multiplies material roughness when spreading reflection rays (0 = mirror).</summary>
         public static float ReflectionSoftness { get; set; } = 0f;
         /// <summary>Only fire a reflection bounce when metallic is at least this (matches previous 0.01 cutoff).</summary>
         public static float ReflectionMetallicMin { get; set; } = 0.01f;
@@ -62,20 +75,13 @@ namespace Virtual3D.Draw
         public static bool EnableDenoise { get; set; } = true;
         public static int DenoisePasses { get; set; } = 4;
         public static bool EnableFireflyClamp { get; set; } = true;
-        /// <summary>Luma ratio above the 3×3 median that counts as a firefly (shader default 1.5).</summary>
         public static float FireflyThreshold { get; set; } = 1.5f;
-        /// <summary>How hard fireflies snap toward the median (shader default 0.9).</summary>
         public static float FireflyMix { get; set; } = 0.9f;
-        /// <summary>Scales à-trous blur radius. 1 = previous default.</summary>
         public static float SpatialStrength { get; set; } = 1f;
-        /// <summary>Scales depth-edge weights. Higher = less bleed across silhouettes.</summary>
         public static float DepthSensitivity { get; set; } = 1f;
-        /// <summary>Scales normal-edge weights. Higher = less blur across creases.</summary>
         public static float NormalSensitivity { get; set; } = 1f;
-        /// <summary>Scales luma-edge weights. Higher = less blur across lighting edges.</summary>
         public static float LumaSensitivity { get; set; } = 1f;
         public static bool EnableTemporal { get; set; } = true;
-        /// <summary>History mix for temporal accumulate (0 = current frame only, ~0.92 = previous default).</summary>
         public static float TemporalHistory { get; set; } = 0.92f;
 
         public static void NotifyManualEdit()
@@ -83,14 +89,64 @@ namespace Virtual3D.Draw
             Setup = RaytracingSetup.Custom;
         }
 
+        public static void NotifyReflectionEdit()
+        {
+            ReflectionQuality = RtReflectionQuality.Custom;
+        }
+
         public static void Reset()
         {
             ApplySetup(RaytracingSetup.Default);
+            ApplyReflectionQuality(RtReflectionQuality.LookingGlass);
+        }
+
+        public static void ApplyReflectionQuality(RtReflectionQuality quality)
+        {
+            switch (quality)
+            {
+                case RtReflectionQuality.Custom:
+                    ReflectionQuality = RtReflectionQuality.Custom;
+                    Clamp();
+                    return;
+                case RtReflectionQuality.LookingGlass:
+                    ReflectionSoftness = 0f;
+                    EnableDielectricReflections = false;
+                    ReflectionMetallicMin = 0.01f;
+                    break;
+                case RtReflectionQuality.Polished:
+                    ReflectionSoftness = 0.18f;
+                    EnableDielectricReflections = false;
+                    ReflectionMetallicMin = 0.01f;
+                    break;
+                case RtReflectionQuality.ClearCoat:
+                    ReflectionSoftness = 0.45f;
+                    EnableDielectricReflections = true;
+                    ReflectionMetallicMin = 0f;
+                    break;
+                case RtReflectionQuality.Satin:
+                    ReflectionSoftness = 0.9f;
+                    EnableDielectricReflections = true;
+                    ReflectionMetallicMin = 0f;
+                    break;
+                case RtReflectionQuality.Brushed:
+                    ReflectionSoftness = 1.65f;
+                    EnableDielectricReflections = false;
+                    ReflectionMetallicMin = 0.01f;
+                    break;
+                case RtReflectionQuality.Frosted:
+                    ReflectionSoftness = 3.0f;
+                    EnableDielectricReflections = true;
+                    ReflectionMetallicMin = 0f;
+                    break;
+            }
+
+            ReflectionQuality = quality;
+            Clamp();
         }
 
         public static void ApplySetup(RaytracingSetup setup)
         {
-            ApplyBaseDefaults();
+            ApplyPipelineDefaults();
             switch (setup)
             {
                 case RaytracingSetup.Custom:
@@ -100,9 +156,6 @@ namespace Virtual3D.Draw
                 case RaytracingSetup.Default:
                     break;
                 case RaytracingSetup.SharpMirrors:
-                    ReflectionSoftness = 0f;
-                    EnableDielectricReflections = false;
-                    ReflectionMetallicMin = 0.01f;
                     RoughnessBias = 0f;
                     TemporalHistory = 0.94f;
                     LumaSensitivity = 1.35f;
@@ -112,8 +165,6 @@ namespace Virtual3D.Draw
                     break;
                 case RaytracingSetup.InteriorArchviz:
                     BounceCount = 3;
-                    ReflectionSoftness = 0.12f;
-                    EnableDielectricReflections = true;
                     EnvIntensity = 0.25f;
                     IndirectScale = 1.05f;
                     TemporalHistory = 0.9f;
@@ -123,16 +174,12 @@ namespace Virtual3D.Draw
                 case RaytracingSetup.ExteriorArchviz:
                     BounceCount = 2;
                     MaxRayDistance = 50000f;
-                    ReflectionSoftness = 0f;
                     EnvIntensity = 0.75f;
-                    EnableDielectricReflections = false;
                     TemporalHistory = 0.88f;
                     SpatialStrength = 1.05f;
                     break;
                 case RaytracingSetup.GlossyMetals:
                     BounceCount = 3;
-                    ReflectionSoftness = 0.85f;
-                    EnableDielectricReflections = false;
                     TemporalHistory = 0.82f;
                     SpatialStrength = 1.35f;
                     LumaSensitivity = 0.55f;
@@ -142,7 +189,6 @@ namespace Virtual3D.Draw
                     break;
                 case RaytracingSetup.BrushedMetal:
                     BounceCount = 3;
-                    ReflectionSoftness = 1.6f;
                     RoughnessBias = 0.04f;
                     TemporalHistory = 0.78f;
                     SpatialStrength = 1.55f;
@@ -152,11 +198,8 @@ namespace Virtual3D.Draw
                     break;
                 case RaytracingSetup.WetSurfaces:
                     BounceCount = 3;
-                    EnableDielectricReflections = true;
-                    ReflectionMetallicMin = 0f;
                     RoughnessScale = 0.7f;
                     RoughnessBias = -0.12f;
-                    ReflectionSoftness = 0.35f;
                     EnvIntensity = 0.4f;
                     TemporalHistory = 0.86f;
                     SpatialStrength = 1.2f;
@@ -165,18 +208,13 @@ namespace Virtual3D.Draw
                 case RaytracingSetup.ProductStudio:
                     BounceCount = 3;
                     EnvIntensity = 1.15f;
-                    ReflectionSoftness = 0.22f;
-                    EnableDielectricReflections = true;
-                    ReflectionMetallicMin = 0f;
                     TemporalHistory = 0.93f;
                     SpatialStrength = 1.15f;
                     FireflyThreshold = 1.35f;
                     break;
                 case RaytracingSetup.Cinematic:
                     BounceCount = 4;
-                    EnableDielectricReflections = true;
                     EnvIntensity = 0.5f;
-                    ReflectionSoftness = 0.4f;
                     IndirectScale = 1.12f;
                     TemporalHistory = 0.9f;
                     SpatialStrength = 1.25f;
@@ -187,8 +225,6 @@ namespace Virtual3D.Draw
                     BounceCount = 5;
                     IndirectScale = 1.3f;
                     EnvIntensity = 0.55f;
-                    ReflectionSoftness = 0.5f;
-                    EnableDielectricReflections = true;
                     TemporalHistory = 0.86f;
                     SpatialStrength = 1.45f;
                     LumaSensitivity = 0.55f;
@@ -198,7 +234,6 @@ namespace Virtual3D.Draw
                     BounceCount = 3;
                     EnvIntensity = 0.12f;
                     IndirectScale = 0.85f;
-                    ReflectionSoftness = 0.1f;
                     FireflyThreshold = 1.2f;
                     FireflyMix = 0.8f;
                     TemporalHistory = 0.9f;
@@ -207,7 +242,6 @@ namespace Virtual3D.Draw
                 case RaytracingSetup.StylizedClean:
                     RoughnessScale = 0.8f;
                     RoughnessBias = 0.14f;
-                    ReflectionSoftness = 0f;
                     EnableDenoise = true;
                     DenoisePasses = 4;
                     TemporalHistory = 0.96f;
@@ -219,8 +253,6 @@ namespace Virtual3D.Draw
                 case RaytracingSetup.Performance:
                     BounceCount = 1;
                     MaxRayDistance = 5000f;
-                    ReflectionSoftness = 0f;
-                    EnableDielectricReflections = false;
                     EnvIntensity = 0f;
                     DenoisePasses = 2;
                     TemporalHistory = 0.8f;
@@ -229,9 +261,7 @@ namespace Virtual3D.Draw
                     break;
                 case RaytracingSetup.HighQuality:
                     BounceCount = 6;
-                    EnableDielectricReflections = true;
                     EnvIntensity = 0.4f;
-                    ReflectionSoftness = 0.2f;
                     IndirectScale = 1.1f;
                     DenoisePasses = 4;
                     TemporalHistory = 0.95f;
@@ -244,7 +274,6 @@ namespace Virtual3D.Draw
                     EnableDenoise = false;
                     EnableTemporal = false;
                     BounceCount = 2;
-                    ReflectionSoftness = 0f;
                     break;
             }
 
@@ -275,20 +304,16 @@ namespace Virtual3D.Draw
             TemporalHistory = Math.Clamp(TemporalHistory, 0f, 0.99f);
         }
 
-        private static void ApplyBaseDefaults()
+        private static void ApplyPipelineDefaults()
         {
             BounceCount = 2;
             MaxRayDistance = 10000f;
             ShadowRayBias = 0.01f;
-            EnableReflections = true;
             EnableShadows = true;
             RoughnessScale = 1f;
             RoughnessBias = 0f;
             MetallicScale = 1f;
             MetallicBias = 0f;
-            ReflectionSoftness = 0f;
-            ReflectionMetallicMin = 0.01f;
-            EnableDielectricReflections = false;
             IndirectScale = 1f;
             EnvIntensity = 0f;
             EnableDenoise = true;
