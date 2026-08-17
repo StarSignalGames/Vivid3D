@@ -442,12 +442,28 @@ namespace Virtual3D.Draw
             if (CompilerPath == null)
                 return;
 
-            if (!File.Exists(spvPath) || File.GetLastWriteTimeUtc(srcPath) > File.GetLastWriteTimeUtc(spvPath))
+            if (!File.Exists(spvPath)
+                || File.GetLastWriteTimeUtc(srcPath) > File.GetLastWriteTimeUtc(spvPath)
+                || GlslIncludesNewerThan(srcPath, spvPath))
             {
                 Console.WriteLine($"[ShaderCompiler] Recompiling {Path.GetFileName(srcPath)} (source newer than SPIR-V).");
                 Compile(srcPath, spvPath);
                 ClearShaderPathCache();
             }
+        }
+
+        private static bool GlslIncludesNewerThan(string srcPath, string spvPath)
+        {
+            DateTime spvTime = File.GetLastWriteTimeUtc(spvPath);
+            string? dir = Path.GetDirectoryName(srcPath);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                return false;
+            foreach (string inc in Directory.GetFiles(dir, "*.glsl"))
+            {
+                if (File.GetLastWriteTimeUtc(inc) > spvTime)
+                    return true;
+            }
+            return false;
         }
 
         public static bool TryLoadShaderBytes(string filename, out byte[]? data)

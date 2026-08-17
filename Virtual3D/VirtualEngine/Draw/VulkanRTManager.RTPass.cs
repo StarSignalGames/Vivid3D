@@ -104,6 +104,7 @@ namespace Virtual3D.Draw
                         GeometryBufferAddress = _geometryBuffer?.GetDeviceAddress() ?? 0,
                         BoneBufferAddress = _boneBuffer?.GetDeviceAddress() ?? 0
                     };
+                    constants.ApplyRtSettings();
                     _ctx.Vk.CmdPushConstants(
                         cmd,
                         rtLayout,
@@ -122,10 +123,7 @@ namespace Virtual3D.Draw
                             (uint)_renderWidth, (uint)_renderHeight, 1);
                     }
 
-                    TemporalAccumulate(cmd, view, vProj, camPos, camForward);
-                    CopyResultToHistory(cmd);
-                    if (_denoisePipeline.Handle != 0)
-                        Denoise(cmd);
+                    ApplyRtPostFilters(cmd, view, vProj, camPos, camForward);
                 }
             }
 

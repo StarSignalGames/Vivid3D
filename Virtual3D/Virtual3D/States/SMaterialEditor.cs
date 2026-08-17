@@ -337,6 +337,7 @@ namespace VirtualEditor.States
             dialog.OnPBRSelected = () => { };
             dialog.OnPostProcessSelected = () => { };
             dialog.OnRaytracerSelected = () => { };
+            dialog.OnRaytracerSimpleSelected = () => { };
             dialog.Position = new Vector2(
                 (Window.ClientSize.X - dialog.Size.X) * 0.5f,
                 (Window.ClientSize.Y - dialog.Size.Y) * 0.5f);
@@ -386,6 +387,7 @@ namespace VirtualEditor.States
             dialog.OnPBRSelected = () => { NewMaterial(1); dialog.Close(); };
             dialog.OnPostProcessSelected = () => { NewMaterial(2); dialog.Close(); };
             dialog.OnRaytracerSelected = () => { NewMaterial(3); dialog.Close(); };
+            dialog.OnRaytracerSimpleSelected = () => { NewMaterial(4); dialog.Close(); };
             
             // Center the dialog
             dialog.Position = new Vector2((Window.ClientSize.X - dialog.Size.X) * 0.5f, (Window.ClientSize.Y - dialog.Size.Y) * 0.5f);
@@ -394,7 +396,7 @@ namespace VirtualEditor.States
             dialog.OwnerUI = UI;
         }
 
-        private void NewMaterial(int type = 0) // 0: Simple, 1: PBR, 2: PostProcess, 3: Raytracer PBR
+        private void NewMaterial(int type = 0) // 0: Simple, 1: PBR, 2: PostProcess, 3: Raytracer PBR, 4: Raytracer Simple
         {
             _currentGraph = new EditorGraph();
             _varsEditor?.SetGraph(_currentGraph);
@@ -411,13 +413,17 @@ namespace VirtualEditor.States
             {
                 output = new MaterialOutputPostProcess { Position = new Vector2(400, 300) };
             }
+            else if (type == 4)
+            {
+                output = new MaterialOutputRaytracerSimple { Position = new Vector2(400, 300) };
+            }
             else
             {
                 output = new MaterialOutputRaytracer { Position = new Vector2(400, 300) };
             }
             _currentGraph.AddNode(output);
             _materialGraph?.SetGraphAnimated(_currentGraph);
-            string typeName = type switch { 0 => "Simple", 1 => "Full PBR", 2 => "Post-Process", 3 => "PBR (Raytracer)", _ => "Unknown" };
+            string typeName = type switch { 0 => "Simple", 1 => "Full PBR", 2 => "Post-Process", 3 => "PBR (Raytracer)", 4 => "Simple (Raytracer)", _ => "Unknown" };
             Console.WriteLine($"[SMaterialEditor] Created a new {typeName} material graph.");
         }
 
@@ -428,10 +434,11 @@ namespace VirtualEditor.States
             public Action? OnPBRSelected { get; set; }
             public Action? OnPostProcessSelected { get; set; }
             public Action? OnRaytracerSelected { get; set; }
+            public Action? OnRaytracerSimpleSelected { get; set; }
 
             public INewMaterialDialog()
             {
-                Size = new Vector2(300, 260);
+                Size = new Vector2(300, 310);
                 BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 0.98f);
                 
                 var label = new TextLabel { Text = "Select Material Type", Position = new Vector2(10, 10), Size = new Vector2(280, 24), TextScale = 0.8f, HorizontalAlignment = UIAlignment.Center };
@@ -472,6 +479,15 @@ namespace VirtualEditor.States
                     OnClick = () => OnRaytracerSelected?.Invoke()
                 };
                 AddChild(rtBtn);
+
+                var rtSimpleBtn = new IButton {
+                    Text = "Simple (Raytracer)",
+                    Size = new Vector2(280, 40),
+                    Position = new Vector2(10, 250),
+                    BackgroundColor = new Vector4(0.35f, 0.22f, 0.12f, 1.0f),
+                    OnClick = () => OnRaytracerSimpleSelected?.Invoke()
+                };
+                AddChild(rtSimpleBtn);
             }
 
             public void Close()
@@ -602,7 +618,8 @@ namespace VirtualEditor.States
                         return;
                     }
 
-                    bool isRaytracer = _currentGraph.Nodes.OfType<MaterialOutputRaytracer>().Any();
+                    bool isRaytracer = _currentGraph.Nodes.OfType<MaterialOutputRaytracer>().Any()
+                        || _currentGraph.Nodes.OfType<MaterialOutputRaytracerSimple>().Any();
                     Type? materialType = ScriptManager.Instance.CompilePreviewSource(csharpSource, PreviewMaterialClassName);
 
                     if (!string.IsNullOrEmpty(ScriptManager.Instance.LastCompilationError))

@@ -72,6 +72,15 @@ namespace Virtual3D.UI
         protected float _scrollOffset;
         protected bool _isDragging;
 
+        protected void ClampCursorToText()
+        {
+            int len = (Text ?? "").Length;
+            if (_cursorPos > len) _cursorPos = len;
+            else if (_cursorPos < 0) _cursorPos = 0;
+            if (_selectionStart > len) _selectionStart = len;
+            else if (_selectionStart < 0) _selectionStart = 0;
+        }
+
         private Keys _repeatingKey = Keys.Unknown;
         private float _keyRepeatTimer;
         private const float InitialRepeatDelay = 0.5f;
@@ -218,8 +227,7 @@ namespace Virtual3D.UI
             }
 
             // Clamp cursor if text changed externally
-            if (_cursorPos > Text.Length) _cursorPos = Text.Length;
-            if (_selectionStart > Text.Length) _selectionStart = Text.Length;
+            ClampCursorToText();
 
             _blinkTimer += (float)args.Time;
 
@@ -378,26 +386,34 @@ namespace Virtual3D.UI
 
         private string GetSelectedText()
         {
+            ClampCursorToText();
             int start = Math.Min(_selectionStart, _cursorPos);
             int length = Math.Abs(_selectionStart - _cursorPos);
             if (length == 0) return "";
-            return Text.Substring(start, length);
+            string text = Text ?? "";
+            if (start + length > text.Length)
+                length = Math.Max(0, text.Length - start);
+            return text.Substring(start, length);
         }
 
         protected virtual void SetTextDirect(string text)
         {
-            base.Text = text;
+            base.Text = text ?? "";
         }
 
         private void ReplaceSelection(string replacement)
         {
             replacement = ValidateText(replacement);
+            ClampCursorToText();
             if (string.IsNullOrEmpty(replacement) && Math.Abs(_selectionStart - _cursorPos) == 0) return;
 
             int start = Math.Min(_selectionStart, _cursorPos);
             int length = Math.Abs(_selectionStart - _cursorPos);
+            string current = base.Text ?? "";
+            if (start > current.Length) start = current.Length;
+            if (start + length > current.Length) length = current.Length - start;
             
-            SetTextDirect(base.Text.Remove(start, length).Insert(start, replacement));
+            SetTextDirect(current.Remove(start, length).Insert(start, replacement));
             _cursorPos = start + replacement.Length;
             _selectionStart = _cursorPos;
             OnTextChanged?.Invoke(Text);
@@ -411,22 +427,24 @@ namespace Virtual3D.UI
 
         private void Delete(bool backspace)
         {
+            ClampCursorToText();
             if (_selectionStart != _cursorPos)
             {
                 ReplaceSelection("");
             }
             else
             {
-                if (backspace && _cursorPos > 0)
+                string current = base.Text ?? "";
+                if (backspace && _cursorPos > 0 && _cursorPos <= current.Length)
                 {
-                    SetTextDirect(base.Text.Remove(_cursorPos - 1, 1));
+                    SetTextDirect(current.Remove(_cursorPos - 1, 1));
                     _cursorPos--;
                     _selectionStart = _cursorPos;
                     OnTextChanged?.Invoke(Text);
                 }
-                else if (!backspace && _cursorPos < Text.Length)
+                else if (!backspace && _cursorPos < current.Length)
                 {
-                    SetTextDirect(base.Text.Remove(_cursorPos, 1));
+                    SetTextDirect(current.Remove(_cursorPos, 1));
                     OnTextChanged?.Invoke(Text);
                 }
             }
@@ -476,14 +494,17 @@ namespace Virtual3D.UI
 
                 renderer.PushScissor(new Vector2(padding, 0), new Vector2(visibleW, Size.Y));
 
+                ClampCursorToText();
+                string text = Text ?? "";
+
                 // Selection Highlight
                 if (HasKeyboardFocus && _selectionStart != _cursorPos)
                 {
                     int startIdx = Math.Min(_selectionStart, _cursorPos);
                     int endIdx = Math.Max(_selectionStart, _cursorPos);
                     
-                    float selStartX = font.MeasureString(Text.Substring(0, startIdx), TextScale).X - _scrollOffset;
-                    float selEndX = font.MeasureString(Text.Substring(0, endIdx), TextScale).X - _scrollOffset;
+                    float selStartX = font.MeasureString(text.Substring(0, startIdx), TextScale).X - _scrollOffset;
+                    float selEndX = font.MeasureString(text.Substring(0, endIdx), TextScale).X - _scrollOffset;
                     
                     float drawSelX = Math.Max(0, selStartX);
                     float drawSelEndX = Math.Min(visibleW, selEndX);
@@ -493,8 +514,8 @@ namespace Virtual3D.UI
                 }
 
                 // Text
-                string textToDraw = string.IsNullOrEmpty(Text) && !HasKeyboardFocus ? Placeholder : Text;
-                Vector4 color = string.IsNullOrEmpty(Text) && !HasKeyboardFocus
+                string textToDraw = string.IsNullOrEmpty(text) && !HasKeyboardFocus ? Placeholder : text;
+                Vector4 color = string.IsNullOrEmpty(text) && !HasKeyboardFocus
                     ? (IsSearchBar ? GameUI.CurrentTheme.SearchBarPlaceholderColor : new Vector4(0.5f, 0.5f, 0.5f, 1.0f)) 
                     : (IsSearchBar ? GameUI.CurrentTheme.SearchBarTextColor : TextColor);
                 
@@ -503,7 +524,7 @@ namespace Virtual3D.UI
                 // Cursor
                 if (HasKeyboardFocus && (int)(_blinkTimer * 3) % 2 == 0)
                 {
-                    float cursorX = font.MeasureString(Text.Substring(0, _cursorPos), TextScale).X - _scrollOffset;
+                    float cursorX = font.MeasureString(text.Substring(0, _cursorPos), TextScale).X - _scrollOffset;
                     if (cursorX >= 0 && cursorX <= visibleW)
                     {
                         renderer.DrawRect(new Vector2(x + cursorX, 4), new Vector2(2, Size.Y - 8), cursor, null, BlendMode.Solid);

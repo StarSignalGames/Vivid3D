@@ -689,10 +689,12 @@ namespace Virtual3D.UI
                 inputConsumed = true;
             }
 
-            // 3. Process EditorRoots (Reverse iteration for top-most priority)
-            for (int i = EditorRoots.Count - 1; i >= 0; i--)
+            // Snapshot: docking/reparenting mutates these lists during ProcessInput.
+            var editorSnapshot = EditorRoots.ToList();
+            for (int i = editorSnapshot.Count - 1; i >= 0; i--)
             {
-                var root = EditorRoots[i];
+                var root = editorSnapshot[i];
+                if (!EditorRoots.Contains(root)) continue;
                 if (root == lockedRoot) continue;
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
                 if (root.ProcessInput(inputConsumed))
@@ -701,10 +703,11 @@ namespace Virtual3D.UI
                 }
             }
 
-            // 4. Process Roots (Reverse iteration for top-most priority)
-            for (int i = Roots.Count - 1; i >= 0; i--)
+            var rootsSnapshot = Roots.ToList();
+            for (int i = rootsSnapshot.Count - 1; i >= 0; i--)
             {
-                var root = Roots[i];
+                var root = rootsSnapshot[i];
+                if (!Roots.Contains(root)) continue;
                 if (root == lockedRoot) continue;
                 if (root == Dock) continue;
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;

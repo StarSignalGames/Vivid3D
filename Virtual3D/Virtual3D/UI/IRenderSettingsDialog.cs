@@ -16,6 +16,7 @@ namespace VirtualEditor.UI
         private enum RenderSettingsCategory
         {
             Shadows,
+            RayTracing,
             Environment,
             PostProcessing,
             Performance,
@@ -86,6 +87,33 @@ namespace VirtualEditor.UI
         private NumberInput _txtCloudExtentY = null!;
         private NumberInput _txtCloudExtentZ = null!;
         private NumberInput _txtCloudSeed = null!;
+        private ICheckbox _chkRtReflections = null!;
+        private ICheckbox _chkRtShadows = null!;
+        private ICheckbox _chkRtDenoise = null!;
+        private ICheckbox _chkRtTemporal = null!;
+        private NumberInput _txtRtBounces = null!;
+        private NumberInput _txtRtMaxDistance = null!;
+        private NumberInput _txtRtShadowBias = null!;
+        private NumberInput _txtRtRoughnessScale = null!;
+        private NumberInput _txtRtRoughnessBias = null!;
+        private NumberInput _txtRtMetallicScale = null!;
+        private NumberInput _txtRtMetallicBias = null!;
+        private NumberInput _txtRtReflectionSoftness = null!;
+        private NumberInput _txtRtMetallicMin = null!;
+        private NumberInput _txtRtIndirect = null!;
+        private NumberInput _txtRtEnvIntensity = null!;
+        private NumberInput _txtRtDenoisePasses = null!;
+        private ICheckbox _chkRtDielectric = null!;
+        private ICheckbox _chkRtFirefly = null!;
+        private NumberInput _txtRtFireflyThreshold = null!;
+        private NumberInput _txtRtFireflyMix = null!;
+        private NumberInput _txtRtSpatialStrength = null!;
+        private NumberInput _txtRtDepthSensitivity = null!;
+        private NumberInput _txtRtNormalSensitivity = null!;
+        private NumberInput _txtRtLumaSensitivity = null!;
+        private NumberInput _txtRtTemporalHistory = null!;
+        private EnumSelector _selectRtSetup = null!;
+        private bool _applyingRtSetup;
         private TextLabel _lblHint = null!;
         private bool _syncingEnvironmentUi;
 
@@ -216,6 +244,93 @@ namespace VirtualEditor.UI
             var btnAutoAtlas = new IButton { Text = "Auto VSM Atlas", Size = new Vector2(130, 28), TextScale = 0.65f };
             btnAutoAtlas.OnClick = AutoConfigureVsmAtlas;
             shadows.AddChild(btnAutoAtlas);
+
+            var rayTracing = CreateCategoryPanel(RenderSettingsCategory.RayTracing);
+            rayTracing.AddChild(SectionLabel("Ray Tracing (Vulkan)"));
+            rayTracing.AddChild(HintLabel("Pick a setup to load a full RT look, then tweak. Manual edits switch the setup to Custom."));
+            var rtSetupRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
+            rtSetupRow.AddChild(new TextLabel { Text = "Raytracing Setup", Size = new Vector2(180, 28), TextScale = 0.7f });
+            _selectRtSetup = new EnumSelector(typeof(RaytracingSetup))
+            {
+                Size = new Vector2(_formWidth - 190, 28),
+                SelectedValue = RtSettings.Setup,
+                ShowTypePrefix = false,
+                TextScale = 0.7f
+            };
+            _selectRtSetup.OnValueChanged = v =>
+            {
+                if (_applyingRtSetup) return;
+                var setup = (RaytracingSetup)v;
+                if (setup == RaytracingSetup.Custom)
+                    return;
+                _applyingRtSetup = true;
+                RtSettings.ApplySetup(setup);
+                SyncFromRenderer();
+                _applyingRtSetup = false;
+                DirtyRt();
+            };
+            rtSetupRow.AddChild(_selectRtSetup);
+            rayTracing.AddChild(rtSetupRow);
+
+            _chkRtReflections = AddCheckbox(rayTracing, "Reflections", RtSettings.EnableReflections);
+            _chkRtReflections.OnValueChanged = v => { RtSettings.EnableReflections = v; MarkRtCustom(); DirtyRt(); };
+            _chkRtShadows = AddCheckbox(rayTracing, "Shadows", RtSettings.EnableShadows);
+            _chkRtShadows.OnValueChanged = v => { RtSettings.EnableShadows = v; MarkRtCustom(); DirtyRt(); };
+            _chkRtDielectric = AddCheckbox(rayTracing, "Glossy dielectric reflections", RtSettings.EnableDielectricReflections);
+            _chkRtDielectric.OnValueChanged = v => { RtSettings.EnableDielectricReflections = v; MarkRtCustom(); DirtyRt(); };
+            _txtRtBounces = AddIntField(rayTracing, "Bounce Count", RtSettings.BounceCount, RtSettings.MinBounces, RtSettings.MaxBounces);
+            _txtRtBounces.OnTextChanged = _ => ApplyRtFields();
+            _txtRtMaxDistance = AddFloatField(rayTracing, "Max Ray Distance", RtSettings.MaxRayDistance, 1f, 1_000_000f);
+            _txtRtMaxDistance.OnTextChanged = _ => ApplyRtFields();
+            _txtRtShadowBias = AddFloatField(rayTracing, "Shadow Ray Bias", RtSettings.ShadowRayBias, 0.0001f, 0.25f);
+            _txtRtShadowBias.OnTextChanged = _ => ApplyRtFields();
+
+            rayTracing.AddChild(SectionLabel("Materials"));
+            rayTracing.AddChild(HintLabel("Scale then add bias on every hit. Scale 0 + bias 0.4 forces all surfaces to 0.4."));
+            _txtRtRoughnessScale = AddFloatField(rayTracing, "Roughness Scale", RtSettings.RoughnessScale, 0f, 4f);
+            _txtRtRoughnessScale.OnTextChanged = _ => ApplyRtFields();
+            _txtRtRoughnessBias = AddFloatField(rayTracing, "Roughness Bias", RtSettings.RoughnessBias, -1f, 1f);
+            _txtRtRoughnessBias.OnTextChanged = _ => ApplyRtFields();
+            _txtRtMetallicScale = AddFloatField(rayTracing, "Metallic Scale", RtSettings.MetallicScale, 0f, 4f);
+            _txtRtMetallicScale.OnTextChanged = _ => ApplyRtFields();
+            _txtRtMetallicBias = AddFloatField(rayTracing, "Metallic Bias", RtSettings.MetallicBias, -1f, 1f);
+            _txtRtMetallicBias.OnTextChanged = _ => ApplyRtFields();
+
+            rayTracing.AddChild(SectionLabel("Reflections"));
+            rayTracing.AddChild(HintLabel("Softness 0 is a sharp mirror. Raise it for GGX gloss; keep Temporal on so samples integrate into a blur."));
+            _txtRtReflectionSoftness = AddFloatField(rayTracing, "Reflection Softness", RtSettings.ReflectionSoftness, 0f, 4f);
+            _txtRtReflectionSoftness.OnTextChanged = _ => ApplyRtFields();
+            _txtRtMetallicMin = AddFloatField(rayTracing, "Reflect Min Metallic", RtSettings.ReflectionMetallicMin, 0f, 1f);
+            _txtRtMetallicMin.OnTextChanged = _ => ApplyRtFields();
+            _txtRtIndirect = AddFloatField(rayTracing, "Indirect Scale", RtSettings.IndirectScale, 0f, 4f);
+            _txtRtIndirect.OnTextChanged = _ => ApplyRtFields();
+            _txtRtEnvIntensity = AddFloatField(rayTracing, "Environment Intensity", RtSettings.EnvIntensity, 0f, 8f);
+            _txtRtEnvIntensity.OnTextChanged = _ => ApplyRtFields();
+
+            rayTracing.AddChild(SectionLabel("Denoiser"));
+            rayTracing.AddChild(HintLabel("Off leaves the raw ray image. Temporal and spatial filters both skip."));
+            _chkRtDenoise = AddCheckbox(rayTracing, "Denoiser", RtSettings.EnableDenoise);
+            _chkRtDenoise.OnValueChanged = v => { RtSettings.EnableDenoise = v; MarkRtCustom(); DirtyRt(); };
+            _txtRtDenoisePasses = AddIntField(rayTracing, "Denoise Passes", RtSettings.DenoisePasses, RtSettings.MinDenoisePasses, RtSettings.MaxDenoisePasses);
+            _txtRtDenoisePasses.OnTextChanged = _ => ApplyRtFields();
+            _chkRtFirefly = AddCheckbox(rayTracing, "Firefly Clamp", RtSettings.EnableFireflyClamp);
+            _chkRtFirefly.OnValueChanged = v => { RtSettings.EnableFireflyClamp = v; MarkRtCustom(); DirtyRt(); };
+            _txtRtFireflyThreshold = AddFloatField(rayTracing, "Firefly Threshold", RtSettings.FireflyThreshold, 0.5f, 8f);
+            _txtRtFireflyThreshold.OnTextChanged = _ => ApplyRtFields();
+            _txtRtFireflyMix = AddFloatField(rayTracing, "Firefly Mix", RtSettings.FireflyMix, 0f, 1f);
+            _txtRtFireflyMix.OnTextChanged = _ => ApplyRtFields();
+            _txtRtSpatialStrength = AddFloatField(rayTracing, "Spatial Strength", RtSettings.SpatialStrength, 0.1f, 4f);
+            _txtRtSpatialStrength.OnTextChanged = _ => ApplyRtFields();
+            _txtRtDepthSensitivity = AddFloatField(rayTracing, "Depth Sensitivity", RtSettings.DepthSensitivity, 0.1f, 4f);
+            _txtRtDepthSensitivity.OnTextChanged = _ => ApplyRtFields();
+            _txtRtNormalSensitivity = AddFloatField(rayTracing, "Normal Sensitivity", RtSettings.NormalSensitivity, 0.1f, 4f);
+            _txtRtNormalSensitivity.OnTextChanged = _ => ApplyRtFields();
+            _txtRtLumaSensitivity = AddFloatField(rayTracing, "Luma Sensitivity", RtSettings.LumaSensitivity, 0.1f, 4f);
+            _txtRtLumaSensitivity.OnTextChanged = _ => ApplyRtFields();
+            _chkRtTemporal = AddCheckbox(rayTracing, "Temporal Accumulate", RtSettings.EnableTemporal);
+            _chkRtTemporal.OnValueChanged = v => { RtSettings.EnableTemporal = v; MarkRtCustom(); DirtyRt(); };
+            _txtRtTemporalHistory = AddFloatField(rayTracing, "Temporal History", RtSettings.TemporalHistory, 0f, 0.99f);
+            _txtRtTemporalHistory.OnTextChanged = _ => ApplyRtFields();
 
             var environment = CreateCategoryPanel(RenderSettingsCategory.Environment);
             environment.AddChild(SectionLabel("Environment"));
@@ -758,6 +873,54 @@ namespace VirtualEditor.UI
             if (!_txtCloudExtentY.IsEditing) _txtCloudExtentY.SetValue(CloudSettings.HalfExtents.Y, notify: false);
             if (!_txtCloudExtentZ.IsEditing) _txtCloudExtentZ.SetValue(CloudSettings.HalfExtents.Z, notify: false);
             if (!_txtCloudSeed.IsEditing) _txtCloudSeed.SetValue(CloudSettings.Seed, notify: false);
+
+            if (_selectRtSetup != null)
+                _selectRtSetup.SelectedValue = RtSettings.Setup;
+            if (_chkRtReflections != null) _chkRtReflections.IsChecked = RtSettings.EnableReflections;
+            if (_chkRtShadows != null) _chkRtShadows.IsChecked = RtSettings.EnableShadows;
+            if (_chkRtDielectric != null) _chkRtDielectric.IsChecked = RtSettings.EnableDielectricReflections;
+            if (_chkRtDenoise != null) _chkRtDenoise.IsChecked = RtSettings.EnableDenoise;
+            if (_chkRtFirefly != null) _chkRtFirefly.IsChecked = RtSettings.EnableFireflyClamp;
+            if (_chkRtTemporal != null) _chkRtTemporal.IsChecked = RtSettings.EnableTemporal;
+            if (_txtRtBounces != null && !_txtRtBounces.IsEditing)
+                _txtRtBounces.SetValue(RtSettings.BounceCount, notify: false);
+            if (_txtRtMaxDistance != null && !_txtRtMaxDistance.IsEditing)
+                _txtRtMaxDistance.SetValue(RtSettings.MaxRayDistance, notify: false);
+            if (_txtRtShadowBias != null && !_txtRtShadowBias.IsEditing)
+                _txtRtShadowBias.SetValue(RtSettings.ShadowRayBias, notify: false);
+            if (_txtRtRoughnessScale != null && !_txtRtRoughnessScale.IsEditing)
+                _txtRtRoughnessScale.SetValue(RtSettings.RoughnessScale, notify: false);
+            if (_txtRtRoughnessBias != null && !_txtRtRoughnessBias.IsEditing)
+                _txtRtRoughnessBias.SetValue(RtSettings.RoughnessBias, notify: false);
+            if (_txtRtMetallicScale != null && !_txtRtMetallicScale.IsEditing)
+                _txtRtMetallicScale.SetValue(RtSettings.MetallicScale, notify: false);
+            if (_txtRtMetallicBias != null && !_txtRtMetallicBias.IsEditing)
+                _txtRtMetallicBias.SetValue(RtSettings.MetallicBias, notify: false);
+            if (_txtRtReflectionSoftness != null && !_txtRtReflectionSoftness.IsEditing)
+                _txtRtReflectionSoftness.SetValue(RtSettings.ReflectionSoftness, notify: false);
+            if (_txtRtMetallicMin != null && !_txtRtMetallicMin.IsEditing)
+                _txtRtMetallicMin.SetValue(RtSettings.ReflectionMetallicMin, notify: false);
+            if (_txtRtIndirect != null && !_txtRtIndirect.IsEditing)
+                _txtRtIndirect.SetValue(RtSettings.IndirectScale, notify: false);
+            if (_txtRtEnvIntensity != null && !_txtRtEnvIntensity.IsEditing)
+                _txtRtEnvIntensity.SetValue(RtSettings.EnvIntensity, notify: false);
+            if (_txtRtDenoisePasses != null && !_txtRtDenoisePasses.IsEditing)
+                _txtRtDenoisePasses.SetValue(RtSettings.DenoisePasses, notify: false);
+            if (_txtRtFireflyThreshold != null && !_txtRtFireflyThreshold.IsEditing)
+                _txtRtFireflyThreshold.SetValue(RtSettings.FireflyThreshold, notify: false);
+            if (_txtRtFireflyMix != null && !_txtRtFireflyMix.IsEditing)
+                _txtRtFireflyMix.SetValue(RtSettings.FireflyMix, notify: false);
+            if (_txtRtSpatialStrength != null && !_txtRtSpatialStrength.IsEditing)
+                _txtRtSpatialStrength.SetValue(RtSettings.SpatialStrength, notify: false);
+            if (_txtRtDepthSensitivity != null && !_txtRtDepthSensitivity.IsEditing)
+                _txtRtDepthSensitivity.SetValue(RtSettings.DepthSensitivity, notify: false);
+            if (_txtRtNormalSensitivity != null && !_txtRtNormalSensitivity.IsEditing)
+                _txtRtNormalSensitivity.SetValue(RtSettings.NormalSensitivity, notify: false);
+            if (_txtRtLumaSensitivity != null && !_txtRtLumaSensitivity.IsEditing)
+                _txtRtLumaSensitivity.SetValue(RtSettings.LumaSensitivity, notify: false);
+            if (_txtRtTemporalHistory != null && !_txtRtTemporalHistory.IsEditing)
+                _txtRtTemporalHistory.SetValue(RtSettings.TemporalHistory, notify: false);
+
             UpdatePbrSkyVisibility();
             _lblHint.Text = HintText();
             _lblHint.Size = new Vector2(_formWidth, 52);
@@ -852,6 +1015,66 @@ namespace VirtualEditor.UI
             InvalidateRenderer();
         }
 
+        private void ApplyRtFields()
+        {
+            _txtRtBounces?.CommitPendingEdit();
+            _txtRtMaxDistance?.CommitPendingEdit();
+            _txtRtShadowBias?.CommitPendingEdit();
+            _txtRtRoughnessScale?.CommitPendingEdit();
+            _txtRtRoughnessBias?.CommitPendingEdit();
+            _txtRtMetallicScale?.CommitPendingEdit();
+            _txtRtMetallicBias?.CommitPendingEdit();
+            _txtRtReflectionSoftness?.CommitPendingEdit();
+            _txtRtMetallicMin?.CommitPendingEdit();
+            _txtRtIndirect?.CommitPendingEdit();
+            _txtRtEnvIntensity?.CommitPendingEdit();
+            _txtRtDenoisePasses?.CommitPendingEdit();
+            _txtRtFireflyThreshold?.CommitPendingEdit();
+            _txtRtFireflyMix?.CommitPendingEdit();
+            _txtRtSpatialStrength?.CommitPendingEdit();
+            _txtRtDepthSensitivity?.CommitPendingEdit();
+            _txtRtNormalSensitivity?.CommitPendingEdit();
+            _txtRtLumaSensitivity?.CommitPendingEdit();
+            _txtRtTemporalHistory?.CommitPendingEdit();
+
+            if (_txtRtBounces != null) RtSettings.BounceCount = (int)_txtRtBounces.Value;
+            if (_txtRtMaxDistance != null) RtSettings.MaxRayDistance = (float)_txtRtMaxDistance.Value;
+            if (_txtRtShadowBias != null) RtSettings.ShadowRayBias = (float)_txtRtShadowBias.Value;
+            if (_txtRtRoughnessScale != null) RtSettings.RoughnessScale = (float)_txtRtRoughnessScale.Value;
+            if (_txtRtRoughnessBias != null) RtSettings.RoughnessBias = (float)_txtRtRoughnessBias.Value;
+            if (_txtRtMetallicScale != null) RtSettings.MetallicScale = (float)_txtRtMetallicScale.Value;
+            if (_txtRtMetallicBias != null) RtSettings.MetallicBias = (float)_txtRtMetallicBias.Value;
+            if (_txtRtReflectionSoftness != null) RtSettings.ReflectionSoftness = (float)_txtRtReflectionSoftness.Value;
+            if (_txtRtMetallicMin != null) RtSettings.ReflectionMetallicMin = (float)_txtRtMetallicMin.Value;
+            if (_txtRtIndirect != null) RtSettings.IndirectScale = (float)_txtRtIndirect.Value;
+            if (_txtRtEnvIntensity != null) RtSettings.EnvIntensity = (float)_txtRtEnvIntensity.Value;
+            if (_txtRtDenoisePasses != null) RtSettings.DenoisePasses = (int)_txtRtDenoisePasses.Value;
+            if (_txtRtFireflyThreshold != null) RtSettings.FireflyThreshold = (float)_txtRtFireflyThreshold.Value;
+            if (_txtRtFireflyMix != null) RtSettings.FireflyMix = (float)_txtRtFireflyMix.Value;
+            if (_txtRtSpatialStrength != null) RtSettings.SpatialStrength = (float)_txtRtSpatialStrength.Value;
+            if (_txtRtDepthSensitivity != null) RtSettings.DepthSensitivity = (float)_txtRtDepthSensitivity.Value;
+            if (_txtRtNormalSensitivity != null) RtSettings.NormalSensitivity = (float)_txtRtNormalSensitivity.Value;
+            if (_txtRtLumaSensitivity != null) RtSettings.LumaSensitivity = (float)_txtRtLumaSensitivity.Value;
+            if (_txtRtTemporalHistory != null) RtSettings.TemporalHistory = (float)_txtRtTemporalHistory.Value;
+            RtSettings.Clamp();
+            MarkRtCustom();
+            DirtyRt();
+        }
+
+        private void MarkRtCustom()
+        {
+            if (_applyingRtSetup) return;
+            RtSettings.NotifyManualEdit();
+            if (_selectRtSetup != null)
+                _selectRtSetup.SelectedValue = RaytracingSetup.Custom;
+        }
+
+        private static void DirtyRt()
+        {
+            MarkSceneRenderSettingsDirty();
+            InvalidateRenderer();
+        }
+
         private void ApplyRenderScale()
         {
             _txtRenderScale.CommitPendingEdit();
@@ -922,6 +1145,7 @@ namespace VirtualEditor.UI
             CloudSettings.Seed = 1337;
             CloudSettings.Center = new Vector3(0f, 850f, 0f);
             CloudSettings.HalfExtents = new Vector3(2000f, 600f, 2000f);
+            RtSettings.Reset();
             GameRenderer.Vsm.PhysicalAtlasRes = 4096;
             GameRenderer.Vsm.VirtualResDirectional = 2048;
             GameRenderer.Vsm.VirtualResSpot = 1024;
@@ -963,7 +1187,7 @@ namespace VirtualEditor.UI
 
             var panel = new IVBox
             {
-                Size = new Vector2(_formWidth + FormPadding * 2f, 700),
+                Size = new Vector2(_formWidth + FormPadding * 2f, 1100),
                 Padding = new Vector4(FormPadding, FormPadding, FormPadding, FormPadding),
                 Interval = 8,
                 AutoSizeChildren = false
@@ -987,6 +1211,7 @@ namespace VirtualEditor.UI
         private static string CategoryLabel(RenderSettingsCategory category) => category switch
         {
             RenderSettingsCategory.Shadows => "Shadows",
+            RenderSettingsCategory.RayTracing => "Ray Tracing",
             RenderSettingsCategory.Environment => "Environment",
             RenderSettingsCategory.PostProcessing => "Post Processes",
             RenderSettingsCategory.Performance => "Performance",
@@ -1204,6 +1429,9 @@ namespace VirtualEditor.UI
 
         private TextLabel SectionLabel(string text) =>
             new TextLabel { Text = text, Size = new Vector2(_formWidth, 20), TextScale = 0.72f };
+
+        private TextLabel HintLabel(string text) =>
+            new TextLabel { Text = text, Size = new Vector2(_formWidth, 28), TextScale = 0.58f };
 
         private ICheckbox AddCheckbox(IVBox root, string label, bool isChecked)
         {

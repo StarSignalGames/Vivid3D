@@ -15,7 +15,7 @@ layout(push_constant) uniform TemporalConstants {
     mat4 invView;
     mat4 invProj;
     vec3 prevCamPos;
-    float padding;
+    float historyAlpha;
     vec3 prevCamForward;
     int frameCount;
 } push;
@@ -86,8 +86,9 @@ void main() {
     float depthDiff = abs(expectedPrevDistance - prevDepth) / max(currentDepth, 0.1);
     float normalDiff = dot(currentNormal, historyNormal);
 
-    // Color Alpha (Standard)
-    float alpha = mix(0.92, 0.75, currentRoughness);
+    // Color Alpha (scene RT settings; default 0.92 / 0.75 by roughness)
+    float hi = clamp(push.historyAlpha, 0.0, 0.99);
+    float alpha = mix(hi, hi * 0.815, currentRoughness);
     if (depthDiff > 0.02 || normalDiff < 0.9) alpha = 0.0;
 
     // Neighborhood Clamping

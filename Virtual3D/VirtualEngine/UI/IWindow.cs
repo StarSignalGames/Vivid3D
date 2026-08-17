@@ -1179,7 +1179,7 @@ namespace Virtual3D.UI
             }
 
             // 2. Try tab-docking to another window
-            foreach (var root in OwnerUI.Roots.Concat(OwnerUI.EditorRoots))
+            foreach (var root in OwnerUI.Roots.Concat(OwnerUI.EditorRoots).ToList())
             {
                 if (root is IWindow win && win != this)
                 {

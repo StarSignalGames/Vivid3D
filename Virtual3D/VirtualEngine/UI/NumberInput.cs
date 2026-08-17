@@ -154,37 +154,54 @@ namespace Virtual3D.UI
         }
 
         /// <summary>Commits in-progress typed text into <see cref="Value"/> (e.g. before reading from another control).</summary>
-        public void CommitPendingEdit() => CommitEdit();
+        public void CommitPendingEdit() => CommitEdit(reformat: !IsFocused);
 
-        private void CommitEdit()
+        private bool _committing;
+
+        private void CommitEdit() => CommitEdit(reformat: true);
+
+        private void CommitEdit(bool reformat)
         {
-            if (!_isEditing)
+            if (_committing || !_isEditing)
                 return;
 
-            _isEditing = false;
-
-            double newValue;
-            string editText = base.Text;
-            if (string.IsNullOrWhiteSpace(editText))
+            _committing = true;
+            try
             {
-                newValue = EmptyValue;
-            }
-            else if (TryParseNumber(editText, IntegerMode, out double parsed))
-            {
-                newValue = parsed;
-            }
-            else
-            {
-                newValue = _value;
-            }
+                double newValue;
+                string editText = base.Text;
+                if (string.IsNullOrWhiteSpace(editText))
+                {
+                    newValue = EmptyValue;
+                }
+                else if (TryParseNumber(editText, IntegerMode, out double parsed))
+                {
+                    newValue = parsed;
+                }
+                else
+                {
+                    newValue = _value;
+                }
 
-            _value = Clamp(newValue);
-            if (IntegerMode)
-                _value = Math.Round(_value);
+                _value = Clamp(newValue);
+                if (IntegerMode)
+                    _value = Math.Round(_value);
 
-            string formatted = FormatDisplay(_value);
-            base.Text = formatted;
-            OnTextChanged?.Invoke(formatted);
+                string formatted = FormatDisplay(_value);
+                if (reformat)
+                {
+                    _isEditing = false;
+                    if (base.Text != formatted)
+                        base.Text = formatted;
+                    ClampCursorToText();
+                }
+
+                OnTextChanged?.Invoke(formatted);
+            }
+            finally
+            {
+                _committing = false;
+            }
         }
 
         private void NudgeValue(int direction)

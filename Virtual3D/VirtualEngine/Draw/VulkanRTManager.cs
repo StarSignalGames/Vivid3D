@@ -52,6 +52,43 @@ namespace Virtual3D.Draw
         public ulong MaterialBufferAddress;
         public ulong GeometryBufferAddress;
         public ulong BoneBufferAddress;
+        public float RoughnessScale;
+        public float RoughnessBias;
+        public float MetallicScale;
+        public float MetallicBias;
+        public float ReflectionSoftness;
+        public float EnvIntensity;
+        public float MaxRayDistance;
+        public float ShadowRayBias;
+        public int BounceCount;
+        public int EnableReflections;
+        public int EnableShadows;
+        public int PadRt;
+        public float ReflectionMetallicMin;
+        public float IndirectScale;
+        public int EnableDielectricReflections;
+        public int FrameIndex;
+
+        public void ApplyRtSettings()
+        {
+            RtSettings.Clamp();
+            RoughnessScale = RtSettings.RoughnessScale;
+            RoughnessBias = RtSettings.RoughnessBias;
+            MetallicScale = RtSettings.MetallicScale;
+            MetallicBias = RtSettings.MetallicBias;
+            ReflectionSoftness = RtSettings.ReflectionSoftness;
+            EnvIntensity = RtSettings.EnvIntensity;
+            MaxRayDistance = RtSettings.MaxRayDistance;
+            ShadowRayBias = RtSettings.ShadowRayBias;
+            BounceCount = RtSettings.BounceCount;
+            EnableReflections = RtSettings.EnableReflections ? 1 : 0;
+            EnableShadows = RtSettings.EnableShadows ? 1 : 0;
+            PadRt = 0;
+            ReflectionMetallicMin = RtSettings.ReflectionMetallicMin;
+            IndirectScale = RtSettings.IndirectScale;
+            EnableDielectricReflections = RtSettings.EnableDielectricReflections ? 1 : 0;
+            FrameIndex = (int)GameRenderer.FrameCount;
+        }
     }
 
 
@@ -115,6 +152,17 @@ namespace Virtual3D.Draw
         {
             public int StepSize;
             public int DebugMode;
+            public float FireflyThreshold;
+            public float FireflyMix;
+            public float PhiDepthScale;
+            public float PhiNormalScale;
+            public float PhiLumaScale;
+            public float SpatialStrength;
+            public int EnableFirefly;
+            public int RestoreAlbedo;
+            /// <summary>1 = use SVGF variance from temporal; 0 = ignore leftover history variance.</summary>
+            public int UseVariance;
+            public int Pad;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -124,7 +172,7 @@ namespace Virtual3D.Draw
             public Matrix4 InvView;
             public Matrix4 InvProj;
             public Vector3 PrevCamPos;
-            public float Padding;
+            public float HistoryAlpha;
             public Vector3 PrevCamForward;
             public int FrameCount;
         }
@@ -160,6 +208,9 @@ namespace Virtual3D.Draw
         public Vector3 PrevCamPos = Vector3.Zero;
         private Vector3 _prevCamForward = Vector3.UnitZ;
         private int _frameCount = 0;
+        /// <summary>False until a temporal pass has written history/variance this session (or after temporal is turned off).</summary>
+        private bool _rtHistoryValid;
+        private float _lastRtSoftness = float.NaN;
 
 
         // Upscale Output Image (for FSR3)
@@ -1848,6 +1899,7 @@ namespace Virtual3D.Draw
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyImageView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+            _rtHistoryValid = false;
         }
 
         private void CreateHistoryNormalImage()
@@ -3605,12 +3657,11 @@ namespace Virtual3D.Draw
                     GeometryBufferAddress = _geometryBuffer?.GetDeviceAddress() ?? 0, 
                     BoneBufferAddress = _boneBuffer?.GetDeviceAddress() ?? 0 
                 };
+                constants.ApplyRtSettings();
                 _ctx.Vk.CmdPushConstants(_renderCommandBuffer, _pipelineLayout, ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr, 0, (uint)sizeof(RTConstants), &constants);
                 fixed (StridedDeviceAddressRegionKHR* pRaygen = &_raygenRegion) fixed (StridedDeviceAddressRegionKHR* pMiss = &_missRegion) fixed (StridedDeviceAddressRegionKHR* pHit = &_hitRegion) fixed (StridedDeviceAddressRegionKHR* pCallable = &_callableRegion) { _ctx.RTPipeline.CmdTraceRays(_renderCommandBuffer, pRaygen, pMiss, pHit, pCallable, (uint)_renderWidth, (uint)_renderHeight, 1); }
-                
-                TemporalAccumulate(_renderCommandBuffer, view, vProj, camPos, camForward);
-                CopyResultToHistory(_renderCommandBuffer);
-                Denoise(_renderCommandBuffer);
+
+                ApplyRtPostFilters(_renderCommandBuffer, view, vProj, camPos, camForward);
                 
                 ComposeHybrid(_renderCommandBuffer, proj, near, far);
             }
@@ -5102,13 +5153,48 @@ namespace Virtual3D.Draw
             _ctx.Vk.CreateFence(_ctx.Device, &fenceInfo, null, out _oneTimeCommandFence);
         }
 
+        private void ApplyRtPostFilters(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Vector3 camPos, Vector3 camForward)
+        {
+            // Denoiser off = leave the raw ray image alone (no temporal, no à-trous).
+            if (!RtSettings.EnableDenoise)
+            {
+                _rtHistoryValid = false;
+                return;
+            }
+
+            if (float.IsNaN(_lastRtSoftness) || Math.Abs(RtSettings.ReflectionSoftness - _lastRtSoftness) > 0.001f)
+            {
+                _rtHistoryValid = false;
+                _lastRtSoftness = RtSettings.ReflectionSoftness;
+            }
+
+            if (RtSettings.EnableTemporal)
+            {
+                TemporalAccumulate(cmd, view, proj, camPos, camForward);
+                CopyResultToHistory(cmd);
+                _rtHistoryValid = true;
+            }
+            else
+            {
+                // Do not copy into history or feed last-frame SVGF variance into à-trous —
+                // that imprints the previous accumulated silhouette on the current image.
+                _rtHistoryValid = false;
+            }
+
+            if (_denoisePipeline.Handle != 0)
+                Denoise(cmd);
+        }
+
         private void Denoise(CommandBuffer cmd)
         {
-            // A-Trous Edge-Avoiding Filter (4 passes)
+            // A-Trous Edge-Avoiding Filter (1–4 passes from scene RT settings)
             int[] steps = { 1, 2, 4, 8 };
-            
-            foreach (var step in steps)
+            int passes = Math.Clamp(RtSettings.DenoisePasses, RtSettings.MinDenoisePasses, RtSettings.MaxDenoisePasses);
+            RtSettings.Clamp();
+
+            for (int p = 0; p < passes; p++)
             {
+                int step = steps[p];
                 var barrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
                 var denoiseBarrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _denoiseImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit };
                 var varianceBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _historyVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
@@ -5119,7 +5205,20 @@ namespace Virtual3D.Draw
                 _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _denoisePipeline);
                 var ds = _denoiseDescriptorSets[GameRenderer.FrameIndex]; _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _denoisePipelineLayout, 0, 1, &ds, 0, null);
                 
-                var constants = new DenoiseConstants { StepSize = step, DebugMode = DenoiserDebugMode };
+                var constants = new DenoiseConstants
+                {
+                    StepSize = step,
+                    DebugMode = DenoiserDebugMode,
+                    FireflyThreshold = RtSettings.FireflyThreshold,
+                    FireflyMix = RtSettings.FireflyMix,
+                    PhiDepthScale = RtSettings.DepthSensitivity,
+                    PhiNormalScale = RtSettings.NormalSensitivity,
+                    PhiLumaScale = RtSettings.LumaSensitivity,
+                    SpatialStrength = RtSettings.SpatialStrength,
+                    EnableFirefly = RtSettings.EnableFireflyClamp ? 1 : 0,
+                    RestoreAlbedo = (RtSettings.EnableTemporal && p == passes - 1) ? 1 : 0,
+                    UseVariance = RtSettings.EnableTemporal ? 1 : 0
+                };
                 _ctx.Vk.CmdPushConstants(cmd, _denoisePipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(DenoiseConstants), &constants);
                 
                 _ctx.Vk.CmdDispatch(cmd, ((uint)_renderWidth + 15) / 16, ((uint)_renderHeight + 15) / 16, 1);
@@ -5182,6 +5281,8 @@ namespace Virtual3D.Draw
 
         private void TemporalAccumulate(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Vector3 camPos, Vector3 camForward)
         {
+            if (!RtSettings.EnableTemporal)
+                return;
             var barrierToGen = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _rayResultImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
             var normalBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
             var albedoBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _renderAlbedoImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
@@ -5202,8 +5303,9 @@ namespace Virtual3D.Draw
                 InvView = Matrix4.Invert(view), 
                 InvProj = Matrix4.Invert(proj), 
                 PrevCamPos = PrevCamPos,
+                HistoryAlpha = Math.Clamp(RtSettings.TemporalHistory, 0f, 0.99f),
                 PrevCamForward = _prevCamForward,
-                FrameCount = _frameCount 
+                FrameCount = _rtHistoryValid ? Math.Max(_frameCount, 1) : 0
             };
             _ctx.Vk.CmdPushConstants(cmd, _temporalPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TemporalConstants), &constants);
 

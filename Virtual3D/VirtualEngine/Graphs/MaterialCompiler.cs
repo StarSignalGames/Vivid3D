@@ -24,7 +24,8 @@ namespace Virtual3D.Graphs
                 var outputNode = graph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault() as MaterialNode 
                                ?? graph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault() as MaterialNode
                                ?? graph.Nodes.OfType<MaterialOutputPostProcess>().FirstOrDefault() as MaterialNode
-                               ?? graph.Nodes.OfType<MaterialOutputRaytracer>().FirstOrDefault() as MaterialNode;
+                               ?? graph.Nodes.OfType<MaterialOutputRaytracer>().FirstOrDefault() as MaterialNode
+                               ?? graph.Nodes.OfType<MaterialOutputRaytracerSimple>().FirstOrDefault() as MaterialNode;
 
                 if (outputNode == null)
                 {
@@ -42,7 +43,7 @@ namespace Virtual3D.Graphs
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 string templateName = context.TemplateName;
                 string fragTemplatePath;
-                bool isRaytracer = outputNode is MaterialOutputRaytracer;
+                bool isRaytracer = IsRaytracerOutput(outputNode);
 
                 if (isRaytracer)
                 {
@@ -220,8 +221,12 @@ namespace Virtual3D.Graphs
             return graph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault() as MaterialNode
                 ?? graph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault() as MaterialNode
                 ?? graph.Nodes.OfType<MaterialOutputPostProcess>().FirstOrDefault() as MaterialNode
-                ?? graph.Nodes.OfType<MaterialOutputRaytracer>().FirstOrDefault() as MaterialNode;
+                ?? graph.Nodes.OfType<MaterialOutputRaytracer>().FirstOrDefault() as MaterialNode
+                ?? graph.Nodes.OfType<MaterialOutputRaytracerSimple>().FirstOrDefault() as MaterialNode;
         }
+
+        private static bool IsRaytracerOutput(MaterialNode? node) =>
+            node is MaterialOutputRaytracer or MaterialOutputRaytracerSimple;
 
         private static string GetVulkanResolveTemplatePath()
             => VulkanShaderCompiler.ResolveShaderSourcePath("vis_resolve_template.frag");

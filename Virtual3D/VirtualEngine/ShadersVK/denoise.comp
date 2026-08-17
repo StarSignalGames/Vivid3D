@@ -12,6 +12,16 @@ layout(binding = 5, rgba16f) uniform image2D outputImage; // Output: Denoised re
 layout(push_constant) uniform DenoiseConstants {
     int stepSize;
     int debugMode;
+    float fireflyThreshold;
+    float fireflyMix;
+    float phiDepthScale;
+    float phiNormalScale;
+    float phiLumaScale;
+    float spatialStrength;
+    int enableFirefly;
+    int restoreAlbedo;
+    int useVariance;
+    int pad;
 } push;
 
 // Edge-Avoiding Weights
@@ -39,21 +49,28 @@ void main() {
     vec3 centerAlbedo = albedoData.rgb;
     float centerRoughness = albedoData.a;
     
-    // Variance-Guided Blur Strength: 3x3 Pre-filter to stabilize noise estimates
-    vec2 sumMoments = vec2(0.0);
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            ivec2 p = clamp(pix + ivec2(x, y), ivec2(0), size - ivec2(1));
-            sumMoments += imageLoad(varianceImage, p).xy;
+    // Variance-Guided Blur Strength: 3x3 Pre-filter to stabilize noise estimates.
+    // When temporal is off, ignore leftover SVGF history — it still has the previous
+    // silhouette and would imprint that shape on the spatial filter.
+    float variance;
+    if (push.useVariance != 0) {
+        vec2 sumMoments = vec2(0.0);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                ivec2 p = clamp(pix + ivec2(x, y), ivec2(0), size - ivec2(1));
+                sumMoments += imageLoad(varianceImage, p).xy;
+            }
         }
-    }
-    vec2 moments = sumMoments / 9.0;
-    float variance = max(0.0, moments.y - moments.x * moments.x); 
+        vec2 moments = sumMoments / 9.0;
+        variance = max(0.0, moments.y - moments.x * moments.x);
+    } else {
+        variance = 0.12;
+    } 
     
     float centerLuma = getLuma(centerColor.rgb);
     
     // Enhanced Outlier Rejection (Weighted Median + Firefly Clamping)
-    if (push.stepSize == 1) {
+    if (push.enableFirefly != 0 && push.stepSize == 1) {
         vec3 neighbors[9];
         float lumas[9];
         int count = 0;
@@ -82,9 +99,9 @@ void main() {
         float medianLuma = lumas[4];
         
         // Even stricter firefly clamping
-        float threshold = 1.5 + centerRoughness * 2.5; 
+        float threshold = push.fireflyThreshold + centerRoughness * 2.5;
         if (centerLuma > medianLuma * threshold) {
-            centerColor.rgb = mix(centerColor.rgb, medianColor, 0.9);
+            centerColor.rgb = mix(centerColor.rgb, medianColor, clamp(push.fireflyMix, 0.0, 1.0));
             centerLuma = getLuma(centerColor.rgb);
         }
     }
@@ -114,13 +131,13 @@ void main() {
     float sumWeight = 0.0;
 
     float depthScale = max(centerDepth, 0.1);
-    float phiDepth  = mix(40.0, 15.0, centerRoughness) / depthScale;
-    float phiNormal = mix(32.0, 8.0, centerRoughness);
+    float phiDepth  = mix(40.0, 15.0, centerRoughness) / depthScale * max(push.phiDepthScale, 0.01);
+    float phiNormal = mix(32.0, 8.0, centerRoughness) * max(push.phiNormalScale, 0.01);
     
     float sigmaLuma = sqrt(max(0.0, variance));
-    float phiLuma = mix(0.8, 0.2, centerRoughness) / max(sigmaLuma, 0.001); 
+    float phiLuma = mix(0.8, 0.2, centerRoughness) / max(sigmaLuma, 0.001) * max(push.phiLumaScale, 0.01);
 
-    float adaptiveStep = float(push.stepSize); 
+    float adaptiveStep = float(push.stepSize) * max(push.spatialStrength, 0.01);
     if (centerRoughness > 0.5) adaptiveStep *= 1.5;
 
     for (int y = -2; y <= 2; y++) {
@@ -153,7 +170,7 @@ void main() {
         finalColor = sumColor.rgb / sumWeight;
     }
 
-    if (push.stepSize == 8) {
+    if (push.restoreAlbedo != 0) {
         float albedoLuma = getLuma(centerAlbedo) + 0.1;
         finalColor *= albedoLuma;
     }

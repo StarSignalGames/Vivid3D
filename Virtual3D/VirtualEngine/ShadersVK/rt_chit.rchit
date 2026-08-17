@@ -1,4 +1,5 @@
 ﻿#version 460
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_invocation_reorder : require
 #extension GL_EXT_ray_tracing : require
 #extension GL_EXT_nonuniform_qualifier : require
@@ -68,38 +69,28 @@ layout(set = 0, binding = 0) uniform accelerationStructureEXT topLevelAS;
 layout(set = 1, binding = 0) uniform sampler2D textures[];
 layout(set = 0, binding = 12) uniform samplerCube uEnvMap;
 
-// MUST match RTLight in C# exactly (136 bytes, scalar layout)
+#include "rt_push.glsl"
+
+// MUST match RTLight in C# exactly (scalar layout)
 // Type: 0=Point, 1=Directional, 2=Spot
 struct RTLight {
-    mat4  shadowView;   // 64
-    mat4  shadowProj;   // 64
-    vec3  position;     // 12
-    float intensity;    // 4
-    vec3  color;        // 12
-    float range;        // 4
-    vec3  direction;    // 12
-    int   type;         // 4
-    float innerAngle;   // 4
-    float outerAngle;   // 4
-    int   shadowMapIdx; // 4
-    int   isVolumetric; // 4
-    int   hasSpecular;  // 4
-    int   pad;          // 4
-    int   pad1;         // 4
-    int   pad2;         // 4
+    mat4  shadowView;
+    mat4  shadowProj;
+    vec3  position;
+    float intensity;
+    vec3  color;
+    float range;
+    vec3  direction;
+    int   type;
+    float innerAngle;
+    float outerAngle;
+    int   shadowMapIdx;
+    int   isVolumetric;
+    int   hasSpecular;
+    int   pad;
+    int   pad1;
+    int   pad2;
 };
-
-layout(push_constant) uniform Constants
-{
-    mat4 invView;
-    mat4 invProj;
-    vec4 camPos;
-    int lightCount;
-    uint64_t lightBufferAddress;
-    uint64_t materialBufferAddress;
-    uint64_t geometryBufferAddress;
-    uint64_t boneBufferAddress;
-} push;
 
 layout(buffer_reference, scalar) buffer Vertices { Vertex v[]; };
 layout(buffer_reference, scalar) buffer Indices { uint i[]; };
@@ -121,6 +112,8 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) { return F0 + (1.0 - F0) * pow(clam
 float DistributionGGX(vec3 N, vec3 H, float roughness) { float a = roughness*roughness; float a2 = a*a; float NdotH = max(dot(N, H), 0.0); float NdotH2 = NdotH*NdotH; float num = a2; float denom = (NdotH2 * (a2 - 1.0) + 1.0); denom = PI * denom * denom; return num / denom; }
 float GeometrySchlickGGX(float NdotV, float roughness) { float r = (roughness + 1.0); float k = (r*r) / 8.0; float num = NdotV; float denom = NdotV * (1.0 - k) + k; return num / denom; }
 float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness) { float NdotV = max(dot(N, V), 0.0); float NdotL = max(dot(N, L), 0.0); float ggx2 = GeometrySchlickGGX(NdotV, roughness); float ggx1 = GeometrySchlickGGX(NdotL, roughness); return ggx1 * ggx2; }
+
+#include "rt_chit_util.glsl"
 
 void main() {
     GeometryBuffer gBuf = GeometryBuffer(push.geometryBufferAddress);
@@ -149,6 +142,8 @@ void main() {
     float metallic  = (mat.metallicMapIdx >= 0)  ? texture(textures[nonuniformEXT(mat.metallicMapIdx)], uv).r  : mat.metallic;
     float roughness = (mat.roughnessMapIdx >= 0) ? texture(textures[nonuniformEXT(mat.roughnessMapIdx)], uv).r : mat.roughness;
     if ((mat.flags & 1) != 0) roughness = 1.0 - roughness;
+    rtApplyMaterialOverrides(metallic, roughness);
+    float lightRough = rtLightingRoughness(roughness);
     float ao        = (mat.aoMapIdx >= 0)        ? texture(textures[nonuniformEXT(mat.aoMapIdx)], uv).r        : mat.ao;
     vec3 N = worldNormal;
     if (mat.normalMapIdx >= 0) {
@@ -176,8 +171,8 @@ void main() {
         if (attenuation <= 0.0) continue;
 
         vec3 radiance = light.color * light.intensity * attenuation;
-        float NDF = DistributionGGX(N, H, roughness);
-        float G = GeometrySmith(N, V, L, roughness);
+        float NDF = DistributionGGX(N, H, lightRough);
+        float G = GeometrySmith(N, V, L, lightRough);
         vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
         
         vec3 numerator = NDF * G * F;
@@ -189,10 +184,11 @@ void main() {
         vec3 diffuseBRDF = kD * albedo / PI;
         
         float NdotL = max(dot(N, L), 0.0);
-        float shadow = 1.0; 
-        if (NdotL > 0.0) {
-            shadowPayload = 1.0; 
-            traceRayEXT(topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, 0x01, 0, 0, 1, worldPos + N * 0.01, 0.001, L, dist - 0.01, 1);
+        float shadow = 0.0;
+        if (push.enableShadows != 0 && NdotL > 0.0) {
+            shadowPayload = 1.0;
+            float bias = max(push.shadowRayBias, 0.0001);
+            traceRayEXT(topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT | gl_RayFlagsSkipClosestHitShaderEXT, 0x01, 0, 0, 1, worldPos + N * bias, 0.001, L, max(dist - bias, 0.001), 1);
             shadow = (shadowPayload > 0.5) ? 1.0 : 0.0;
         }
         
@@ -214,10 +210,7 @@ void main() {
         totalLo += emissive;
 
         // Environmental Ambient Lighting
-        vec3 irradiance = textureLod(uEnvMap, N, 6.0).rgb;
-        vec3 kS_amb = fresnelSchlick(max(dot(N, V), 0.0), F0);
-        vec3 kD_amb = (vec3(1.0) - kS_amb) * (1.0 - metallic);
-        vec3 ambient = vec3(0.0);
+        vec3 ambient = rtEnvironmentLighting(N, V, albedo, metallic, roughness, ao, F0);
         totalLo += ambient;
     }
 
@@ -239,16 +232,17 @@ void main() {
     payloadIn.roughness = roughness;
     
     if (alpha < 0.99) {
-        payloadIn.nextOrigin = worldPos + gl_WorldRayDirectionEXT * 0.01;
+        payloadIn.nextOrigin = worldPos + gl_WorldRayDirectionEXT * max(push.shadowRayBias, 0.001);
         payloadIn.nextDir = gl_WorldRayDirectionEXT;
-        payloadIn.attenuation = vec3(1.0 - alpha);
+        payloadIn.attenuation = vec3(1.0 - alpha) * push.indirectScale;
         payloadIn.stop = 0;
-    } else if (payloadIn.depth < 2 && metallic > 0.01) {
-        vec3 R = reflect(-V, N);
-        payloadIn.nextOrigin = worldPos + N * 0.01;
-        payloadIn.nextDir = R;
+    } else if (push.enableReflections != 0 && payloadIn.depth < max(push.bounceCount, 1)
+               && (metallic > push.reflectionMetallicMin
+                   || (push.enableDielectricReflections != 0 && roughness < 0.55))) {
+        payloadIn.nextOrigin = worldPos + N * max(push.shadowRayBias, 0.001);
+        payloadIn.nextDir = rtSoftReflectionDir(V, N, roughness);
         vec3 F_refl = fresnelSchlick(max(dot(N, V), 0.0), F0);
-        payloadIn.attenuation = max(F_refl, vec3(0.25)) * (1.0 - roughness);
+        payloadIn.attenuation = max(F_refl, vec3(0.25)) * (1.0 - roughness) * push.indirectScale;
         payloadIn.stop = 0;
     } else {
         payloadIn.stop = 1;

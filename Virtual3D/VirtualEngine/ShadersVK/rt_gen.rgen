@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_tracing : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 
@@ -8,16 +9,7 @@ layout(binding = 2, set = 0) uniform sampler2D lastFrame;
 layout(binding = 3, set = 0, rgba16f) uniform image2D normalImage;
 layout(binding = 7, set = 0, rgba16f) uniform image2D albedoImage;
 
-layout(push_constant) uniform RTConstants {
-    mat4 invView;
-    mat4 invProj;
-    vec4 camPos;
-    int lightCount;
-    uint64_t lightBufferAddress;
-    uint64_t materialBufferAddress;
-    uint64_t geometryBufferAddress;
-    uint64_t boneBufferAddress;
-} push;
+#include "rt_push.glsl"
 
 struct HitPayload {
     vec3 color;
@@ -48,15 +40,16 @@ void main() {
     vec3 rayOrigin = push.camPos.xyz;
 
     float tMin = 0.001;
-    float tMax = 10000.0;
+    float tMax = max(push.maxRayDistance, 1.0);
 
     vec3 finalColor = vec3(0.0);
     vec3 currentAttenuation = vec3(1.0);
     uint rayFlags = gl_RayFlagsOpaqueEXT;
     
     float primaryHitT = tMax;
+    int bounceLimit = clamp(push.bounceCount, 1, 8);
     // 2. Trace Ray
-    for (int bounce = 0; bounce < 2; bounce++)
+    for (int bounce = 0; bounce < bounceLimit; bounce++)
     {
         payload.depth = bounce;
         payload.stop = 0;

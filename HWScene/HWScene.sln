@@ -2,7 +2,7 @@
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HWScene", "HWScene.csproj", "{1699AB78-84F4-4C1D-B66C-FB6B2C78F122}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HWScene", "HWScene.csproj", "{6B96EB1C-D2E7-4E54-9138-763813549569}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -10,9 +10,9 @@ Global
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{1699AB78-84F4-4C1D-B66C-FB6B2C78F122}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{1699AB78-84F4-4C1D-B66C-FB6B2C78F122}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{1699AB78-84F4-4C1D-B66C-FB6B2C78F122}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{1699AB78-84F4-4C1D-B66C-FB6B2C78F122}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6B96EB1C-D2E7-4E54-9138-763813549569}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6B96EB1C-D2E7-4E54-9138-763813549569}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6B96EB1C-D2E7-4E54-9138-763813549569}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6B96EB1C-D2E7-4E54-9138-763813549569}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

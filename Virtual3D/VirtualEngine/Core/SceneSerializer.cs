@@ -214,6 +214,33 @@ namespace Virtual3D.Core
             public float EpipolarShaftIntensity { get; set; } = 0.75f;
             public float ShaftCookieContrast { get; set; } = 2.0f;
             public float ShaftContrast { get; set; } = 1.7f;
+
+            public int RtSetup { get; set; }
+            public int RtBounceCount { get; set; } = 2;
+            public float RtMaxRayDistance { get; set; } = 10000f;
+            public float RtShadowRayBias { get; set; } = 0.01f;
+            public bool RtEnableReflections { get; set; } = true;
+            public bool RtEnableShadows { get; set; } = true;
+            public float RtRoughnessScale { get; set; } = 1f;
+            public float RtRoughnessBias { get; set; } = 0f;
+            public float RtMetallicScale { get; set; } = 1f;
+            public float RtMetallicBias { get; set; } = 0f;
+            public float RtReflectionSoftness { get; set; } = 0f;
+            public float RtReflectionMetallicMin { get; set; } = 0.01f;
+            public bool RtEnableDielectricReflections { get; set; } = false;
+            public float RtIndirectScale { get; set; } = 1f;
+            public float RtEnvIntensity { get; set; } = 0f;
+            public bool RtEnableDenoise { get; set; } = true;
+            public int RtDenoisePasses { get; set; } = 4;
+            public bool RtEnableFireflyClamp { get; set; } = true;
+            public float RtFireflyThreshold { get; set; } = 1.5f;
+            public float RtFireflyMix { get; set; } = 0.9f;
+            public float RtSpatialStrength { get; set; } = 1f;
+            public float RtDepthSensitivity { get; set; } = 1f;
+            public float RtNormalSensitivity { get; set; } = 1f;
+            public float RtLumaSensitivity { get; set; } = 1f;
+            public bool RtEnableTemporal { get; set; } = true;
+            public float RtTemporalHistory { get; set; } = 0.92f;
         }
 
         public class SceneData
@@ -604,7 +631,33 @@ namespace Virtual3D.Core
                 EnableEpipolarShafts = CloudSettings.EnableEpipolarShafts,
                 EpipolarShaftIntensity = CloudSettings.EpipolarShaftIntensity,
                 ShaftCookieContrast = CloudSettings.ShaftCookieContrast,
-                ShaftContrast = CloudSettings.ShaftContrast
+                ShaftContrast = CloudSettings.ShaftContrast,
+                RtSetup = (int)RtSettings.Setup,
+                RtBounceCount = RtSettings.BounceCount,
+                RtMaxRayDistance = RtSettings.MaxRayDistance,
+                RtShadowRayBias = RtSettings.ShadowRayBias,
+                RtEnableReflections = RtSettings.EnableReflections,
+                RtEnableShadows = RtSettings.EnableShadows,
+                RtRoughnessScale = RtSettings.RoughnessScale,
+                RtRoughnessBias = RtSettings.RoughnessBias,
+                RtMetallicScale = RtSettings.MetallicScale,
+                RtMetallicBias = RtSettings.MetallicBias,
+                RtReflectionSoftness = RtSettings.ReflectionSoftness,
+                RtReflectionMetallicMin = RtSettings.ReflectionMetallicMin,
+                RtEnableDielectricReflections = RtSettings.EnableDielectricReflections,
+                RtIndirectScale = RtSettings.IndirectScale,
+                RtEnvIntensity = RtSettings.EnvIntensity,
+                RtEnableDenoise = RtSettings.EnableDenoise,
+                RtDenoisePasses = RtSettings.DenoisePasses,
+                RtEnableFireflyClamp = RtSettings.EnableFireflyClamp,
+                RtFireflyThreshold = RtSettings.FireflyThreshold,
+                RtFireflyMix = RtSettings.FireflyMix,
+                RtSpatialStrength = RtSettings.SpatialStrength,
+                RtDepthSensitivity = RtSettings.DepthSensitivity,
+                RtNormalSensitivity = RtSettings.NormalSensitivity,
+                RtLumaSensitivity = RtSettings.LumaSensitivity,
+                RtEnableTemporal = RtSettings.EnableTemporal,
+                RtTemporalHistory = RtSettings.TemporalHistory
             };
             
             // Save active camera reference
@@ -928,6 +981,36 @@ namespace Virtual3D.Core
                     {
                         GameRenderer.Current.RenderScale = scene.RenderSettings.RenderScale;
                     }
+
+                    RtSettings.Setup = Enum.IsDefined(typeof(RaytracingSetup), scene.RenderSettings.RtSetup)
+                        ? (RaytracingSetup)scene.RenderSettings.RtSetup
+                        : RaytracingSetup.Custom;
+                    RtSettings.BounceCount = scene.RenderSettings.RtBounceCount;
+                    RtSettings.MaxRayDistance = scene.RenderSettings.RtMaxRayDistance;
+                    RtSettings.ShadowRayBias = scene.RenderSettings.RtShadowRayBias;
+                    RtSettings.EnableReflections = scene.RenderSettings.RtEnableReflections;
+                    RtSettings.EnableShadows = scene.RenderSettings.RtEnableShadows;
+                    RtSettings.RoughnessScale = scene.RenderSettings.RtRoughnessScale;
+                    RtSettings.RoughnessBias = scene.RenderSettings.RtRoughnessBias;
+                    RtSettings.MetallicScale = scene.RenderSettings.RtMetallicScale;
+                    RtSettings.MetallicBias = scene.RenderSettings.RtMetallicBias;
+                    RtSettings.ReflectionSoftness = scene.RenderSettings.RtReflectionSoftness;
+                    RtSettings.ReflectionMetallicMin = scene.RenderSettings.RtReflectionMetallicMin;
+                    RtSettings.EnableDielectricReflections = scene.RenderSettings.RtEnableDielectricReflections;
+                    RtSettings.IndirectScale = scene.RenderSettings.RtIndirectScale;
+                    RtSettings.EnvIntensity = scene.RenderSettings.RtEnvIntensity;
+                    RtSettings.EnableDenoise = scene.RenderSettings.RtEnableDenoise;
+                    RtSettings.DenoisePasses = scene.RenderSettings.RtDenoisePasses;
+                    RtSettings.EnableFireflyClamp = scene.RenderSettings.RtEnableFireflyClamp;
+                    RtSettings.FireflyThreshold = scene.RenderSettings.RtFireflyThreshold;
+                    RtSettings.FireflyMix = scene.RenderSettings.RtFireflyMix;
+                    RtSettings.SpatialStrength = scene.RenderSettings.RtSpatialStrength;
+                    RtSettings.DepthSensitivity = scene.RenderSettings.RtDepthSensitivity;
+                    RtSettings.NormalSensitivity = scene.RenderSettings.RtNormalSensitivity;
+                    RtSettings.LumaSensitivity = scene.RenderSettings.RtLumaSensitivity;
+                    RtSettings.EnableTemporal = scene.RenderSettings.RtEnableTemporal;
+                    RtSettings.TemporalHistory = scene.RenderSettings.RtTemporalHistory;
+                    RtSettings.Clamp();
 
                     // Mid-play OpenScene / GameState.SetScene apply HdrPath here — SceneView (or
                     // other IBL hosts) must restart probes; editor File→Open already notifies.
