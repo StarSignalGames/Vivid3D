@@ -17,6 +17,10 @@ namespace VirtualEditor.States
         private WindowDockManager? _dockManager;
         private IMainMenu? _mainMenu;
         private IToolBar? _toolBar;
+        private IButton? _btnTranslateStep;
+        private IButton? _btnResizeStep;
+        private IButton? _btnRotateStep;
+        private IGizmoStepPopup? _activeStepPopup;
 
         private IUIControls? _uiControls;
         private IGUIViewport? _guiViewport;
@@ -47,7 +51,7 @@ namespace VirtualEditor.States
             };
 
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New UI", OnClick = () => Console.WriteLine("New UI") });
+            fileMenu.AddItem(new IMenuItem { Text = "New UI", OnClick = () => NewUI() });
             fileMenu.AddItem(new IMenuItem { Text = "Load UI", OnClick = () => LoadUI() });
             fileMenu.AddItem(new IMenuItem { Text = "Save UI", OnClick = () => SaveUI() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -56,6 +60,8 @@ namespace VirtualEditor.States
             var editMenu = new IVerticalMenu();
             editMenu.AddItem(new IMenuItem { Text = "Undo", OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
             editMenu.AddItem(new IMenuItem { Text = "Redo", OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
+            editMenu.AddItem(new IMenuItem { IsSeparator = true });
+            editMenu.AddItem(new IMenuItem { Text = "Delete", OnClick = () => _guiViewport?.TryDeleteControl(GUIDesignerGlobals.CurrentControl), ShortcutText = "Del" });
 
             var windowsMenu = new IVerticalMenu();
             windowsMenu.AddItem(new IMenuItem { Text = "UI Controls", OnClick = () => ShowWindow(_uiControls) });
@@ -78,7 +84,135 @@ namespace VirtualEditor.States
                 Size = new Vector2(Window.ClientSize.X, 36),
                 Position = new Vector2(0, 24)
             };
+
+            var snapGroup = new ControlGroup("Snap");
+            _btnTranslateStep = new IButton
+            {
+                Icon = ProceduralIcons.TranslateStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Translate step (30 px)",
+                OnClick = () =>
+                {
+                    GUIDesignerGlobals.TranslateStepMode = !GUIDesignerGlobals.TranslateStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowDesignerStepPopup(_btnTranslateStep!, DesignerStepKind.Translate)
+            };
+            snapGroup.AddControl(_btnTranslateStep);
+
+            _btnResizeStep = new IButton
+            {
+                Icon = ProceduralIcons.ResizeStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Resize step (30 px)",
+                OnClick = () =>
+                {
+                    GUIDesignerGlobals.ResizeStepMode = !GUIDesignerGlobals.ResizeStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowDesignerStepPopup(_btnResizeStep!, DesignerStepKind.Resize)
+            };
+            snapGroup.AddControl(_btnResizeStep);
+
+            _btnRotateStep = new IButton
+            {
+                Icon = ProceduralIcons.RotateStep32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Rotate step (5°)",
+                OnClick = () =>
+                {
+                    GUIDesignerGlobals.RotateStepMode = !GUIDesignerGlobals.RotateStepMode;
+                    UpdateToolbarHighlights();
+                },
+                OnRightClick = () => ShowDesignerStepPopup(_btnRotateStep!, DesignerStepKind.Rotate)
+            };
+            snapGroup.AddControl(_btnRotateStep);
+
+            _toolBar.AddTool(snapGroup);
             UI.ToolBar = _toolBar;
+            UpdateToolbarHighlights();
+        }
+
+        private enum DesignerStepKind { Translate, Resize, Rotate }
+
+        private void ShowDesignerStepPopup(UIControl anchor, DesignerStepKind kind)
+        {
+            _activeStepPopup?.Close();
+            _activeStepPopup = null;
+
+            bool isRotation = kind == DesignerStepKind.Rotate;
+            float current = kind switch
+            {
+                DesignerStepKind.Resize => GUIDesignerGlobals.ResizeStepPx,
+                DesignerStepKind.Rotate => GUIDesignerGlobals.RotateStepDegrees,
+                _ => GUIDesignerGlobals.TranslateStepPx
+            };
+            string title = kind switch
+            {
+                DesignerStepKind.Resize => "Resize snap (px)",
+                DesignerStepKind.Rotate => "Rotation snap (°)",
+                _ => "Translation snap (px)"
+            };
+            string hint = isRotation ? "Degrees per snap step" : "Pixels per snap step";
+
+            var popup = new IGizmoStepPopup(title, current, isRotation, hint);
+            popup.OnClosed = () =>
+            {
+                if (_activeStepPopup == popup)
+                    _activeStepPopup = null;
+            };
+            popup.OnApply = step =>
+            {
+                switch (kind)
+                {
+                    case DesignerStepKind.Resize:
+                        GUIDesignerGlobals.ResizeStepPx = step;
+                        break;
+                    case DesignerStepKind.Rotate:
+                        GUIDesignerGlobals.RotateStepDegrees = step;
+                        break;
+                    default:
+                        GUIDesignerGlobals.TranslateStepPx = step;
+                        break;
+                }
+                UpdateToolbarHighlights();
+            };
+
+            Vector2 anchorPos = anchor.GetAbsolutePosition();
+            popup.Position = anchorPos + new Vector2(-80f, anchor.Size.Y + 4f);
+            float maxX = UI.Size.X - popup.Size.X - 8f;
+            float maxY = UI.Size.Y - popup.Size.Y - 8f;
+            popup.Position = new Vector2(
+                Math.Clamp(popup.Position.X, 8f, Math.Max(8f, maxX)),
+                Math.Clamp(popup.Position.Y, 8f, Math.Max(8f, maxY)));
+
+            _activeStepPopup = popup;
+            UI.AddOverlay(popup);
+        }
+
+        private void UpdateToolbarHighlights()
+        {
+            if (_btnTranslateStep != null)
+            {
+                _btnTranslateStep.IsSelected = GUIDesignerGlobals.TranslateStepMode;
+                _btnTranslateStep.Tooltip = $"Translate step ({GUIDesignerGlobals.TranslateStepPx:g} px)";
+            }
+            if (_btnResizeStep != null)
+            {
+                _btnResizeStep.IsSelected = GUIDesignerGlobals.ResizeStepMode;
+                _btnResizeStep.Tooltip = $"Resize step ({GUIDesignerGlobals.ResizeStepPx:g} px)";
+            }
+            if (_btnRotateStep != null)
+            {
+                _btnRotateStep.IsSelected = GUIDesignerGlobals.RotateStepMode;
+                _btnRotateStep.Tooltip = $"Rotate step ({GUIDesignerGlobals.RotateStepDegrees:g}°)";
+            }
         }
 
         private void SetupPanels()
@@ -109,6 +243,14 @@ namespace VirtualEditor.States
                 _uiProperties.SetTarget(control);
                 _guiViewport.SetSelectedControl(control);
             };
+
+            HistoryManager.OnHistoryChanged += OnDesignerHistoryChanged;
+        }
+
+        private void OnDesignerHistoryChanged()
+        {
+            _uiTree?.Refresh();
+            _uiProperties?.SetTarget(GUIDesignerGlobals.CurrentControl);
         }
 
         private void SetupDockLayout()
@@ -189,6 +331,29 @@ namespace VirtualEditor.States
                     (Window.ClientSize.Y - window.Size.Y) / 2f);
                 UI.AddControl(window);
             }
+        }
+
+        private void NewUI()
+        {
+            if (_guiViewport == null || _uiTree == null)
+                return;
+
+            var board = _guiViewport.ViewportUI.Roots.OfType<IDesignerBoard>().FirstOrDefault();
+            if (board != null)
+            {
+                board.ClearChildren();
+            }
+            else
+            {
+                _guiViewport.ViewportUI.Roots.Clear();
+            }
+
+            _guiViewport.SetSelectedControl(null);
+            _uiProperties?.SetTarget(null);
+            _uiTree.Refresh();
+            HistoryManager.Clear();
+            HistoryManager.MarkSaved();
+            Console.WriteLine("[SGUIDesigner] New UI canvas.");
         }
 
         private void SaveUI()
@@ -273,6 +438,7 @@ namespace VirtualEditor.States
         public override void UpdateState(FrameEventArgs args)
         {
             base.UpdateState(args);
+            UpdateToolbarHighlights();
         }
 
         public override void RenderState(FrameEventArgs args)
@@ -315,6 +481,8 @@ namespace VirtualEditor.States
 
         public override void DestroyState()
         {
+            HistoryManager.OnHistoryChanged -= OnDesignerHistoryChanged;
+
             if (GameManager.Renderer == _renderer)
                 GameManager.Renderer = null;
 
@@ -335,6 +503,8 @@ namespace VirtualEditor.States
 
             if (UI.MainMenu == _mainMenu) UI.MainMenu = null;
             if (UI.ToolBar == _toolBar) UI.ToolBar = null;
+            _activeStepPopup?.Close();
+            _activeStepPopup = null;
 
             base.DestroyState();
         }

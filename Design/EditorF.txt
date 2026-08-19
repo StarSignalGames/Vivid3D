@@ -1,0 +1,2165 @@
+Feature: Editor
+Type: class
+Path: Editor.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - ActiveWindow
+Methods:
+  - BeginSplash()
+  - BeginSplas()
+  - EndSplash()
+----------------------------------------
+
+Feature: ObjectEditMode
+Type: enum
+Path: EditorGlobals.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - ProjectPath
+  - ActiveEditTile
+  - PropertyTarget
+  - EditMode
+  - GizmoSpace
+  - CurrentGraph
+  - EditorCamera
+  - ActiveGameCamera
+  - EditorCameraYaw
+  - EditorCameraPitch
+  - CurrentGizmo
+  - SpaceMode
+  - SelectedNode
+  - Grid
+Methods:
+  - SaveEditorConfig()
+  - LoadEditorConfig()
+----------------------------------------
+
+Feature: GizmoSpace
+Type: enum
+Path: EditorGlobals.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - ProjectPath
+  - ActiveEditTile
+  - PropertyTarget
+  - EditMode
+  - GizmoSpace
+  - CurrentGraph
+  - EditorCamera
+  - ActiveGameCamera
+  - EditorCameraYaw
+  - EditorCameraPitch
+  - CurrentGizmo
+  - SpaceMode
+  - SelectedNode
+  - Grid
+Methods:
+  - SaveEditorConfig()
+  - LoadEditorConfig()
+----------------------------------------
+
+Feature: TileClipboard
+Type: class
+Path: EditorGlobals.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - ProjectPath
+  - ActiveEditTile
+  - PropertyTarget
+  - EditMode
+  - GizmoSpace
+  - CurrentGraph
+  - EditorCamera
+  - ActiveGameCamera
+  - EditorCameraYaw
+  - EditorCameraPitch
+  - CurrentGizmo
+  - SpaceMode
+  - SelectedNode
+  - Grid
+Methods:
+  - SaveEditorConfig()
+  - LoadEditorConfig()
+----------------------------------------
+
+Feature: EditorConfig
+Type: class
+Path: EditorGlobals.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - ProjectPath
+  - ActiveEditTile
+  - PropertyTarget
+  - EditMode
+  - GizmoSpace
+  - CurrentGraph
+  - EditorCamera
+  - ActiveGameCamera
+  - EditorCameraYaw
+  - EditorCameraPitch
+  - CurrentGizmo
+  - SpaceMode
+  - SelectedNode
+  - Grid
+Methods:
+  - SaveEditorConfig()
+  - LoadEditorConfig()
+----------------------------------------
+
+Feature: EditorGlobals
+Type: class
+Path: EditorGlobals.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - ProjectPath
+  - ActiveEditTile
+  - PropertyTarget
+  - EditMode
+  - GizmoSpace
+  - CurrentGraph
+  - EditorCamera
+  - ActiveGameCamera
+  - EditorCameraYaw
+  - EditorCameraPitch
+  - CurrentGizmo
+  - SpaceMode
+  - SelectedNode
+  - Grid
+Methods:
+  - SaveEditorConfig()
+  - LoadEditorConfig()
+----------------------------------------
+
+Feature: EditorGrid
+Type: class
+Path: EditorGrid.cs
+Namespace: YEditor
+Bases: None
+Methods:
+  - GetMesh()
+  - Initialize()
+----------------------------------------
+
+Feature: GlobalWindows
+Type: class
+Path: GlobalWindows.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - SceneView
+  - SceneGraph
+  - Properties
+  - ContentBrowser
+----------------------------------------
+
+Feature: GUIDesignerGlobals
+Type: class
+Path: GUIDesignerGlobals.cs
+Namespace: YEditor
+Bases: None
+Properties:
+  - CurrentControl
+  - ActiveViewport
+----------------------------------------
+
+Feature: Program
+Type: class
+Path: Program.cs
+Namespace: YEditor
+Bases: None
+----------------------------------------
+
+Feature: YEditorWindow
+Type: class
+Path: YEditorWindow.cs
+Namespace: YEditor
+Bases: LightWindow
+Methods:
+  - Create()
+----------------------------------------
+
+Feature: GizmoBase
+Type: class
+Path: Gizmos\GizmoBase.cs
+Namespace: YEditor.Gizmos
+Bases: None
+Properties:
+  - Position
+  - RootNode
+Methods:
+  - OnMouseDown(MouseButton button, Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
+  - OnMouseMove(Vector2 mousePos, Vector2 delta, CameraComponent camera, Vector2 viewportSize)
+  - OnMouseUp(MouseButton button)
+  - Render(GameRenderer renderer, CameraComponent camera)
+----------------------------------------
+
+Feature: RotateGizmo
+Type: class
+Path: Gizmos\RotateGizmo.cs
+Namespace: YEditor.Gizmos
+Bases: GizmoBase
+Methods:
+  - OnMouseDown(MouseButton button, Vector2 mousePos,
+                                          CameraComponent camera, Vector2 viewportSize)
+  - OnMouseMove(Vector2 mousePos, Vector2 delta,
+                                          CameraComponent camera, Vector2 viewportSize)
+  - OnMouseUp(MouseButton button)
+  - Render(GameRenderer renderer, CameraComponent camera)
+----------------------------------------
+
+Feature: TranslateGizmo
+Type: class
+Path: Gizmos\TranslateGizmo.cs
+Namespace: YEditor.Gizmos
+Bases: GizmoBase
+Methods:
+  - OnMouseDown(MouseButton button, Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
+  - OnMouseMove(Vector2 mousePos, Vector2 delta, CameraComponent camera, Vector2 viewportSize)
+  - OnMouseUp(MouseButton button)
+  - Render(GameRenderer renderer, CameraComponent camera)
+----------------------------------------
+
+Feature: GraphSerializer
+Type: class
+Path: Graphs\GraphSerializer.cs
+Namespace: YEditor.Graphs
+Bases: None
+Properties:
+  - Nodes
+  - Links
+  - Variables
+  - Name
+  - Type
+  - DefaultValue
+  - Id
+  - Name
+  - TypeName
+  - X
+  - Y
+  - Inputs
+  - Outputs
+  - Properties
+  - Name
+  - Type
+  - Direction
+  - StartNodeId
+  - StartNode
+  - StartPin
+  - EndNodeId
+  - EndNode
+  - EndPin
+Methods:
+  - Serialize(EditorGraph graph)
+  - Deserialize(string json)
+----------------------------------------
+
+Feature: GraphGraphData
+Type: class
+Path: Graphs\GraphSerializer.cs
+Namespace: YEditor.Graphs
+Bases: None
+Properties:
+  - Nodes
+  - Links
+  - Variables
+  - Name
+  - Type
+  - DefaultValue
+  - Id
+  - Name
+  - TypeName
+  - X
+  - Y
+  - Inputs
+  - Outputs
+  - Properties
+  - Name
+  - Type
+  - Direction
+  - StartNodeId
+  - StartNode
+  - StartPin
+  - EndNodeId
+  - EndNode
+  - EndPin
+Methods:
+  - Serialize(EditorGraph graph)
+  - Deserialize(string json)
+----------------------------------------
+
+Feature: GraphVariableData
+Type: class
+Path: Graphs\GraphSerializer.cs
+Namespace: YEditor.Graphs
+Bases: None
+Properties:
+  - Nodes
+  - Links
+  - Variables
+  - Name
+  - Type
+  - DefaultValue
+  - Id
+  - Name
+  - TypeName
+  - X
+  - Y
+  - Inputs
+  - Outputs
+  - Properties
+  - Name
+  - Type
+  - Direction
+  - StartNodeId
+  - StartNode
+  - StartPin
+  - EndNodeId
+  - EndNode
+  - EndPin
+Methods:
+  - Serialize(EditorGraph graph)
+  - Deserialize(string json)
+----------------------------------------
+
+Feature: GraphNodeData
+Type: class
+Path: Graphs\GraphSerializer.cs
+Namespace: YEditor.Graphs
+Bases: None
+Properties:
+  - Nodes
+  - Links
+  - Variables
+  - Name
+  - Type
+  - DefaultValue
+  - Id
+  - Name
+  - TypeName
+  - X
+  - Y
+  - Inputs
+  - Outputs
+  - Properties
+  - Name
+  - Type
+  - Direction
+  - StartNodeId
+  - StartNode
+  - StartPin
+  - EndNodeId
+  - EndNode
+  - EndPin
+Methods:
+  - Serialize(EditorGraph graph)
+  - Deserialize(string json)
+----------------------------------------
+
+Feature: GraphPinData
+Type: class
+Path: Graphs\GraphSerializer.cs
+Namespace: YEditor.Graphs
+Bases: None
+Properties:
+  - Nodes
+  - Links
+  - Variables
+  - Name
+  - Type
+  - DefaultValue
+  - Id
+  - Name
+  - TypeName
+  - X
+  - Y
+  - Inputs
+  - Outputs
+  - Properties
+  - Name
+  - Type
+  - Direction
+  - StartNodeId
+  - StartNode
+  - StartPin
+  - EndNodeId
+  - EndNode
+  - EndPin
+Methods:
+  - Serialize(EditorGraph graph)
+  - Deserialize(string json)
+----------------------------------------
+
+Feature: GraphLinkData
+Type: class
+Path: Graphs\GraphSerializer.cs
+Namespace: YEditor.Graphs
+Bases: None
+Properties:
+  - Nodes
+  - Links
+  - Variables
+  - Name
+  - Type
+  - DefaultValue
+  - Id
+  - Name
+  - TypeName
+  - X
+  - Y
+  - Inputs
+  - Outputs
+  - Properties
+  - Name
+  - Type
+  - Direction
+  - StartNodeId
+  - StartNode
+  - StartPin
+  - EndNodeId
+  - EndNode
+  - EndPin
+Methods:
+  - Serialize(EditorGraph graph)
+  - Deserialize(string json)
+----------------------------------------
+
+Feature: GameRunner
+Type: class
+Path: Runtime\GameRunner.cs
+Namespace: YEditor.Runtime
+Bases: IDisposable, IStateHost
+Properties:
+  - StatusMessage
+  - ClientSize
+Methods:
+  - Close()
+  - CompileAndStart(string projectDir, string initialStatePath, List<string> additionalStatePaths)
+  - FindCompiledStateType(string className)
+  - PushState(State state)
+  - PopState()
+  - GetCurrentState()
+  - Update(FrameEventArgs args)
+  - Render(Draw2D renderer)
+  - Stop()
+  - Dispose()
+----------------------------------------
+
+Feature: string
+Type: class
+Path: Runtime\GameRunner.cs
+Namespace: YEditor.Runtime
+Bases: None
+Properties:
+  - StatusMessage
+  - ClientSize
+Methods:
+  - Close()
+  - CompileAndStart(string projectDir, string initialStatePath, List<string> additionalStatePaths)
+  - FindCompiledStateType(string className)
+  - PushState(State state)
+  - PopState()
+  - GetCurrentState()
+  - Update(FrameEventArgs args)
+  - Render(Draw2D renderer)
+  - Stop()
+  - Dispose()
+----------------------------------------
+
+Feature: named
+Type: class
+Path: Runtime\GameRunner.cs
+Namespace: YEditor.Runtime
+Bases: None
+Properties:
+  - StatusMessage
+  - ClientSize
+Methods:
+  - Close()
+  - CompileAndStart(string projectDir, string initialStatePath, List<string> additionalStatePaths)
+  - FindCompiledStateType(string className)
+  - PushState(State state)
+  - PopState()
+  - GetCurrentState()
+  - Update(FrameEventArgs args)
+  - Render(Draw2D renderer)
+  - Stop()
+  - Dispose()
+----------------------------------------
+
+Feature: S3DEditor
+Type: class
+Path: States\S3DEditor.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: S3DEngineTest
+Type: class
+Path: States\S3DEngineTest.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SAnimationRTTest1
+Type: class
+Path: States\SAnimationRTTest1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SAnimationTest1
+Type: class
+Path: States\SAnimationTest1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SCodeEditor
+Type: class
+Path: States\SCodeEditor.cs
+Namespace: YEditor.States
+Bases: State
+Properties:
+  - DropHandler
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+  - Write(char value)
+  - Write(string? value)
+  - WriteLine(string? value)
+  - GetLabel(FileSystemInfo item)
+  - GetChildren(FileSystemInfo item)
+  - IsExpanded(FileSystemInfo item)
+  - SetExpanded(FileSystemInfo item, bool expanded)
+  - HasChildren(FileSystemInfo item)
+  - GetIcon(FileSystemInfo item)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: public
+Type: class
+Path: States\SCodeEditor.cs
+Namespace: YEditor.States
+Bases: None
+Properties:
+  - DropHandler
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+  - Write(char value)
+  - Write(string? value)
+  - WriteLine(string? value)
+  - GetLabel(FileSystemInfo item)
+  - GetChildren(FileSystemInfo item)
+  - IsExpanded(FileSystemInfo item)
+  - SetExpanded(FileSystemInfo item, bool expanded)
+  - HasChildren(FileSystemInfo item)
+  - GetIcon(FileSystemInfo item)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: ConsoleRedirector
+Type: class
+Path: States\SCodeEditor.cs
+Namespace: YEditor.States
+Bases: TextWriter
+Properties:
+  - DropHandler
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+  - Write(char value)
+  - Write(string? value)
+  - WriteLine(string? value)
+  - GetLabel(FileSystemInfo item)
+  - GetChildren(FileSystemInfo item)
+  - IsExpanded(FileSystemInfo item)
+  - SetExpanded(FileSystemInfo item, bool expanded)
+  - HasChildren(FileSystemInfo item)
+  - GetIcon(FileSystemInfo item)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: FSTreeProvider
+Type: class
+Path: States\SCodeEditor.cs
+Namespace: YEditor.States
+Bases: ITreeProvider<FileSystemInfo>
+Properties:
+  - DropHandler
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+  - Write(char value)
+  - Write(string? value)
+  - WriteLine(string? value)
+  - GetLabel(FileSystemInfo item)
+  - GetChildren(FileSystemInfo item)
+  - IsExpanded(FileSystemInfo item)
+  - SetExpanded(FileSystemInfo item, bool expanded)
+  - HasChildren(FileSystemInfo item)
+  - GetIcon(FileSystemInfo item)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: CodeWindow
+Type: class
+Path: States\SCodeEditor.cs
+Namespace: YEditor.States
+Bases: IWindow
+Properties:
+  - DropHandler
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+  - Write(char value)
+  - Write(string? value)
+  - WriteLine(string? value)
+  - GetLabel(FileSystemInfo item)
+  - GetChildren(FileSystemInfo item)
+  - IsExpanded(FileSystemInfo item)
+  - SetExpanded(FileSystemInfo item, bool expanded)
+  - HasChildren(FileSystemInfo item)
+  - GetIcon(FileSystemInfo item)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: SDockingWindowsTest
+Type: class
+Path: States\SDockingWindowsTest.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SECSTest1
+Type: class
+Path: States\SECSTest1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SEditorMain
+Type: class
+Path: States\SEditorMain.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SEngineTestSelector
+Type: class
+Path: States\SEngineTestSelector.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SFXDesigner
+Type: class
+Path: States\SFXDesigner.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SGlobalIllum
+Type: class
+Path: States\SGlobalIllum.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SGUIDesigner
+Type: class
+Path: States\SGUIDesigner.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SHybridRendererTest
+Type: class
+Path: States\SHybridRendererTest.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SLogicGraphEditor
+Type: class
+Path: States\SLogicGraphEditor.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - RenderState(FrameEventArgs args)
+  - UpdateState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: EditMode
+Type: enum
+Path: States\SMapEditor.cs
+Namespace: YEditor.States
+Bases: None
+Properties:
+  - CurrentEditMode
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SMapEditor
+Type: class
+Path: States\SMapEditor.cs
+Namespace: YEditor.States
+Bases: State
+Properties:
+  - CurrentEditMode
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SMaterialEditor
+Type: class
+Path: States\SMaterialEditor.cs
+Namespace: YEditor.States
+Bases: State
+Properties:
+  - OnSimpleSelected
+  - OnPBRSelected
+  - OnPostProcessSelected
+  - OnRaytracerSelected
+Methods:
+  - InitState()
+  - Close()
+  - OnRender(Draw2D renderer, Font? font)
+  - ProcessInput(bool inputConsumed = false)
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - DestroyState()
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: INewMaterialDialog
+Type: class
+Path: States\SMaterialEditor.cs
+Namespace: YEditor.States
+Bases: UIControl
+Properties:
+  - OnSimpleSelected
+  - OnPBRSelected
+  - OnPostProcessSelected
+  - OnRaytracerSelected
+Methods:
+  - InitState()
+  - Close()
+  - OnRender(Draw2D renderer, Font? font)
+  - ProcessInput(bool inputConsumed = false)
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - DestroyState()
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SMaterialTest
+Type: class
+Path: States\SMaterialTest.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SPathFinding
+Type: class
+Path: States\SPathFinding.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SPhysicsTest1
+Type: class
+Path: States\SPhysicsTest1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SPickTest
+Type: class
+Path: States\SPickTest.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SPostProcessDesigner
+Type: class
+Path: States\SPostProcessDesigner.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: DropTargetInput
+Type: class
+Path: States\SProjectManager.cs
+Namespace: YEditor.States
+Bases: TextInput
+Properties:
+  - OnFileDrop
+  - OnFileDrop
+Methods:
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, Font? font)
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, Font? font)
+----------------------------------------
+
+Feature: SProjectManager
+Type: class
+Path: States\SProjectManager.cs
+Namespace: YEditor.States
+Bases: State
+Properties:
+  - OnFileDrop
+  - OnFileDrop
+Methods:
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, Font? font)
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, Font? font)
+----------------------------------------
+
+Feature: StatesListDropTarget
+Type: class
+Path: States\SProjectManager.cs
+Namespace: YEditor.States
+Bases: IVBox
+Properties:
+  - OnFileDrop
+  - OnFileDrop
+Methods:
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, Font? font)
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, Font? font)
+----------------------------------------
+
+Feature: SRaycastEditor
+Type: class
+Path: States\SRaycastEditor.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+----------------------------------------
+
+Feature: SRayTracingTest1
+Type: class
+Path: States\SRayTracingTest1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SScreenSpaceReflections
+Type: class
+Path: States\SScreenSpaceReflections.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: STestLogicGraph1
+Type: class
+Path: States\STestLogicGraph1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SVideoPlayback
+Type: class
+Path: States\SVideoPlayback.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SVulkanTest1
+Type: class
+Path: States\SVulkanTest1.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: SWaterSim
+Type: class
+Path: States\SWaterSim.cs
+Namespace: YEditor.States
+Bases: State
+Methods:
+  - InitState()
+  - UpdateState(FrameEventArgs args)
+  - RenderState(FrameEventArgs args)
+  - ResizeState(ResizeEventArgs e)
+  - DestroyState()
+----------------------------------------
+
+Feature: GUIDesignerGizmo
+Type: class
+Path: UI\GUIDesignerGizmo.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Methods:
+  - OnUpdate(FrameEventArgs args)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - ProcessInput(bool inputConsumed = false)
+----------------------------------------
+
+Feature: ResizeHandle
+Type: enum
+Path: UI\GUIDesignerGizmo.cs
+Namespace: YEditor.UI
+Bases: None
+Methods:
+  - OnUpdate(FrameEventArgs args)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - ProcessInput(bool inputConsumed = false)
+----------------------------------------
+
+Feature: ICinematicEditor
+Type: class
+Path: UI\ICinematicEditor.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - CurrentCine
+  - TargetCamera
+Methods:
+  - NewCinematic()
+  - SetCinematic(GameCine cine)
+  - StopPlayback()
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - AddTrack(CineTrackBase track)
+  - SaveCinematic()
+  - LoadCinematic()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: CineTrackList
+Type: class
+Path: UI\ICinematicEditor.cs
+Namespace: YEditor.UI
+Bases: IVBox
+Properties:
+  - CurrentCine
+  - TargetCamera
+Methods:
+  - NewCinematic()
+  - SetCinematic(GameCine cine)
+  - StopPlayback()
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - AddTrack(CineTrackBase track)
+  - SaveCinematic()
+  - LoadCinematic()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: ICinematicEditorMainMenu
+Type: class
+Path: UI\ICinematicEditorMainMenu.cs
+Namespace: YEditor.UI
+Bases: IMainMenu
+Properties:
+  - OnNew
+  - OnLoad
+  - OnSave
+  - OnAddSpriteTrack
+  - OnAddAudioTrack
+  - OnAddCameraTrack
+  - OnAddPostProcessTrack
+  - OnAddScriptTrack
+  - OnAddNarrationTrack
+----------------------------------------
+
+Feature: ICinematicTimeline
+Type: class
+Path: UI\ICinematicTimeline.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Properties:
+  - Cinematic
+  - ZoomScale
+  - TimeOffset
+  - TimeGuideHeight
+  - TrackHeight
+  - HorizontalPadding
+  - OnRecordRequest
+  - OnAnimRecordRequest
+  - OnScriptRecordRequest
+  - OnSetDurationRequest
+  - OnSeek
+  - OnKeyframeSelected
+  - GuideColor
+  - TickColor
+  - LabelColor
+  - KeyframeColor
+  - WorkspaceColor
+  - EndLineColor
+Methods:
+  - RequestRebuild()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseMove(Vector2 _)
+  - OnMouseUp(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDrop(object data)
+  - OnMouseWheel(Vector2 scroll)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: SelectedKeyframe
+Type: class
+Path: UI\ICinematicTimeline.cs
+Namespace: YEditor.UI
+Bases: None
+Properties:
+  - Cinematic
+  - ZoomScale
+  - TimeOffset
+  - TimeGuideHeight
+  - TrackHeight
+  - HorizontalPadding
+  - OnRecordRequest
+  - OnAnimRecordRequest
+  - OnScriptRecordRequest
+  - OnSetDurationRequest
+  - OnSeek
+  - OnKeyframeSelected
+  - GuideColor
+  - TickColor
+  - LabelColor
+  - KeyframeColor
+  - WorkspaceColor
+  - EndLineColor
+Methods:
+  - RequestRebuild()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseMove(Vector2 _)
+  - OnMouseUp(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDrop(object data)
+  - OnMouseWheel(Vector2 scroll)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: for
+Type: interface
+Path: UI\ICinematicTimeline.cs
+Namespace: YEditor.UI
+Bases: None
+Properties:
+  - Cinematic
+  - ZoomScale
+  - TimeOffset
+  - TimeGuideHeight
+  - TrackHeight
+  - HorizontalPadding
+  - OnRecordRequest
+  - OnAnimRecordRequest
+  - OnScriptRecordRequest
+  - OnSetDurationRequest
+  - OnSeek
+  - OnKeyframeSelected
+  - GuideColor
+  - TickColor
+  - LabelColor
+  - KeyframeColor
+  - WorkspaceColor
+  - EndLineColor
+Methods:
+  - RequestRebuild()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseMove(Vector2 _)
+  - OnMouseUp(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDrop(object data)
+  - OnMouseWheel(Vector2 scroll)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: ICineTrackNode
+Type: class
+Path: UI\ICineTrackNode.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Properties:
+  - Track
+  - IsSelected
+  - SelectedColor
+  - HoverColor
+  - GradientTop
+  - GradientBottom
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+----------------------------------------
+
+Feature: IContent
+Type: class
+Path: UI\IContent.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: ContentItem
+Type: class
+Path: UI\IContentBrowserGrid.cs
+Namespace: YEditor.UI
+Bases: None
+Properties:
+  - Name
+  - Path
+  - IsFolder
+  - Thumbnail
+  - IconColor
+  - Items
+  - OnItemSelected
+  - OnItemDoubleClicked
+  - OnFolderModified
+  - CurrentPath
+  - ItemSize
+  - Padding
+  - Spacing
+Methods:
+  - GetContentHeight()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseMove(Vector2 position)
+  - OnMouseLeave()
+  - OnMouseDown(MouseButton button)
+  - OnMouseUp(MouseButton button)
+  - OnDoubleClick(MouseButton button)
+  - OnDragEnter(object data)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: IContentBrowserGrid
+Type: class
+Path: UI\IContentBrowserGrid.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Properties:
+  - Name
+  - Path
+  - IsFolder
+  - Thumbnail
+  - IconColor
+  - Items
+  - OnItemSelected
+  - OnItemDoubleClicked
+  - OnFolderModified
+  - CurrentPath
+  - ItemSize
+  - Padding
+  - Spacing
+Methods:
+  - GetContentHeight()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseMove(Vector2 position)
+  - OnMouseLeave()
+  - OnMouseDown(MouseButton button)
+  - OnMouseUp(MouseButton button)
+  - OnDoubleClick(MouseButton button)
+  - OnDragEnter(object data)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: IConversationEditor
+Type: class
+Path: UI\IConversationEditor.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - GetLabel(ConversationNode item)
+  - GetChildren(ConversationNode item)
+  - IsExpanded(ConversationNode item)
+  - SetExpanded(ConversationNode item, bool expanded)
+  - HasChildren(ConversationNode item)
+  - GetIcon(ConversationNode item)
+  - LoadFile(string path)
+  - NewConversation()
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: ConversationTreeProvider
+Type: class
+Path: UI\IConversationEditor.cs
+Namespace: YEditor.UI
+Bases: ITreeProvider<ConversationNode>
+Methods:
+  - GetLabel(ConversationNode item)
+  - GetChildren(ConversationNode item)
+  - IsExpanded(ConversationNode item)
+  - SetExpanded(ConversationNode item, bool expanded)
+  - HasChildren(ConversationNode item)
+  - GetIcon(ConversationNode item)
+  - LoadFile(string path)
+  - NewConversation()
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: IDesignerBoard
+Type: class
+Path: UI\IDesignerBoard.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Methods:
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: IEventEditor
+Type: class
+Path: UI\IEventEditor.cs
+Namespace: YEditor.UI
+Bases: IWindow
+----------------------------------------
+
+Feature: list
+Type: struct
+Path: UI\IEventEditor.cs
+Namespace: YEditor.UI
+Bases: None
+----------------------------------------
+
+Feature: IFXDesignerMainMenu
+Type: class
+Path: UI\IFXDesignerMainMenu.cs
+Namespace: YEditor.UI
+Bases: IMainMenu
+Properties:
+  - OnBackToEditor
+  - OnNewFX
+  - OnLoadFX
+  - OnSaveFX
+  - OnSetTestMap
+----------------------------------------
+
+Feature: IGamePreview
+Type: class
+Path: UI\IGamePreview.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnStopClicked
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnRender(Draw2D renderer, Font? font)
+  - Dispose()
+----------------------------------------
+
+Feature: IUITreeView
+Type: class
+Path: UI\IGameUITree.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Properties:
+  - OnItemSelected
+  - SelectedControl
+  - MinHeight
+  - SearchQuery
+  - TreeView
+Methods:
+  - SetRoots(IEnumerable<UIControl> roots)
+  - GetContentHeight()
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - OnMouseDown(MouseButton button)
+  - SetSelected(UIControl? control)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - SetTargetUI(GameUI ui)
+  - Refresh()
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: IGameUITree
+Type: class
+Path: UI\IGameUITree.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnItemSelected
+  - SelectedControl
+  - MinHeight
+  - SearchQuery
+  - TreeView
+Methods:
+  - SetRoots(IEnumerable<UIControl> roots)
+  - GetContentHeight()
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - OnMouseDown(MouseButton button)
+  - SetSelected(UIControl? control)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - SetTargetUI(GameUI ui)
+  - Refresh()
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: ITreeProvider
+Type: interface
+Path: UI\IGenericTreeView.cs
+Namespace: YEditor.UI
+Bases: None
+Properties:
+  - SolidBackground
+  - OnItemSelected
+  - OnItemDoubleClicked
+  - OnRightClick
+  - SelectedItem
+  - MinHeight
+  - RowHeight
+Methods:
+  - SetRoots(IEnumerable<T> roots)
+  - RequestRebuild()
+  - GetContentHeight()
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - OnMouseDown(MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseUp(MouseButton button)
+  - OnDoubleClick(MouseButton button)
+  - GetNodeAtPosition(Vector2 localMouse)
+  - SetSelected(T? item)
+----------------------------------------
+
+Feature: IGenericTreeView
+Type: class
+Path: UI\IGenericTreeView.cs
+Namespace: YEditor.UI
+Bases: None
+Properties:
+  - SolidBackground
+  - OnItemSelected
+  - OnItemDoubleClicked
+  - OnRightClick
+  - SelectedItem
+  - MinHeight
+  - RowHeight
+Methods:
+  - SetRoots(IEnumerable<T> roots)
+  - RequestRebuild()
+  - GetContentHeight()
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - OnMouseDown(MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseUp(MouseButton button)
+  - OnDoubleClick(MouseButton button)
+  - GetNodeAtPosition(Vector2 localMouse)
+  - SetSelected(T? item)
+----------------------------------------
+
+Feature: IGUIViewport
+Type: class
+Path: UI\IGUIViewport.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnControlSelected
+Methods:
+  - AddControlToViewport(Type controlType, Vector2? screenPosition = null)
+  - SetSelectedControl(UIControl? control)
+  - OnDrop(object data)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - ProcessInput(bool inputConsumed = false)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - Dispose()
+----------------------------------------
+
+Feature: IImageGizmo
+Type: class
+Path: UI\IImageGizmo.cs
+Namespace: YEditor.UI
+Bases: GUIDesignerGizmo
+Methods:
+  - OnRender(Draw2D renderer, Font? font)
+  - ProcessInput(bool inputConsumed = false)
+----------------------------------------
+
+Feature: ILightmapperDialog
+Type: class
+Path: UI\ILightmapperDialog.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnCreate
+----------------------------------------
+
+Feature: ILogicGraphEditor
+Type: class
+Path: UI\ILogicGraphEditor.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OpenNodeSelector()
+----------------------------------------
+
+Feature: ILogicVars
+Type: class
+Path: UI\ILogicVars.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - RebuildList()
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IMapEditorMainMenu
+Type: class
+Path: UI\IMapEditorMainMenu.cs
+Namespace: YEditor.UI
+Bases: IMainMenu
+Properties:
+  - OnBackToEditor
+  - OnTileManagerClicked
+  - OnPostProcessClicked
+  - OnAddPointLight
+  - OnAddSpotLight
+  - OnSaveMap
+  - OnLoadMap
+  - OnUpdatePhysics
+  - OnMapSettingsClicked
+  - OnConversationEditorClicked
+  - OnEventEditorClicked
+  - OnCinematicEditorClicked
+  - OnUndo
+  - OnRedo
+  - OnNewMap
+  - OnCut
+  - OnCopy
+  - OnPaste
+----------------------------------------
+
+Feature: IMapGraph
+Type: class
+Path: UI\IMapGraph.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - TreeView
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IMaterialGraph
+Type: class
+Path: UI\IMaterialGraph.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - Editor
+Methods:
+  - SetGraph(EditorGraph graph)
+  - SetGraphAnimated(EditorGraph graph)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: MaterialGraphEditor
+Type: class
+Path: UI\IMaterialGraph.cs
+Namespace: YEditor.UI
+Bases: IGraphEditor
+Properties:
+  - Editor
+Methods:
+  - SetGraph(EditorGraph graph)
+  - SetGraphAnimated(EditorGraph graph)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: IMaterialNodeSelector
+Type: class
+Path: UI\IMaterialNodeSelector.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Properties:
+  - OnNodeSelected
+  - BaseNodeType
+Methods:
+  - OnFocused()
+  - ProcessInput(bool inputConsumed = false)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: IMaterialPreview
+Type: class
+Path: UI\IMaterialPreview.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IMaterialVars
+Type: class
+Path: UI\IMaterialVars.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnChanged
+Methods:
+  - SetGraph(EditorGraph graph)
+  - RebuildList()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: TextureSlot
+Type: class
+Path: UI\IMaterialVars.cs
+Namespace: YEditor.UI
+Bases: UIControl
+Properties:
+  - OnChanged
+Methods:
+  - SetGraph(EditorGraph graph)
+  - RebuildList()
+  - OnRender(Draw2D renderer, Font? font)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: INewMapDialog
+Type: class
+Path: UI\INewMapDialog.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnCreate
+----------------------------------------
+
+Feature: IPostProcessEditor
+Type: class
+Path: UI\IPostProcessEditor.cs
+Namespace: LightFolds.UI
+Bases: IWindow
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IPostProcessGraph
+Type: class
+Path: UI\IPostProcessGraph.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - Editor
+Methods:
+  - SetGraph(EditorGraph graph)
+  - SetGraphAnimated(EditorGraph graph)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: PostProcessGraphEditor
+Type: class
+Path: UI\IPostProcessGraph.cs
+Namespace: YEditor.UI
+Bases: IGraphEditor
+Properties:
+  - Editor
+Methods:
+  - SetGraph(EditorGraph graph)
+  - SetGraphAnimated(EditorGraph graph)
+  - OnDrop(object data)
+----------------------------------------
+
+Feature: IPreviewView
+Type: class
+Path: UI\IPreviewView.cs
+Namespace: YEditor.UI
+Bases: I3DView
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseUp(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseWheel(Vector2 offset)
+  - SetTargetNode(GraphNode node)
+  - ApplyMaterial(Material mat)
+  - Dispose()
+----------------------------------------
+
+Feature: IProjectManagerMenu
+Type: class
+Path: UI\IProjectManagerMenu.cs
+Namespace: YEditor.UI
+Bases: IMainMenu
+Properties:
+  - OnBackToEditor
+  - OnLoadProject
+  - OnSaveProject
+----------------------------------------
+
+Feature: IProperties
+Type: class
+Path: UI\IProperties.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - GlobalProperties
+Methods:
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IRaycastEditorMainMenu
+Type: class
+Path: UI\IRaycastEditorMainMenu.cs
+Namespace: YEditor.UI
+Bases: IMainMenu
+Properties:
+  - OnBackToEditor
+  - OnSetTestMap
+  - OnConfigure
+----------------------------------------
+
+Feature: IRaycastViewport
+Type: class
+Path: UI\IRaycastViewport.cs
+Namespace: YEditor.UI
+Bases: IViewport
+Properties:
+  - RaycastTexture
+Methods:
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnRender(Draw2D renderer, Font? font)
+----------------------------------------
+
+Feature: SceneGraphProvider
+Type: class
+Path: UI\ISceneGraph.cs
+Namespace: YEditor.UI
+Bases: ITreeProvider<GraphNode>
+Properties:
+  - Filter
+Methods:
+  - GetLabel(GraphNode item)
+  - GetChildren(GraphNode item)
+  - IsExpanded(GraphNode item)
+  - SetExpanded(GraphNode item, bool expanded)
+  - HasChildren(GraphNode item)
+  - GetIcon(GraphNode item)
+  - NodeMatchesFilter(GraphNode node, string query)
+  - AutoExpandMatching(IEnumerable<GraphNode> nodes, string query)
+  - OnUpdate(FrameEventArgs args)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: ISceneGraph
+Type: class
+Path: UI\ISceneGraph.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - Filter
+Methods:
+  - GetLabel(GraphNode item)
+  - GetChildren(GraphNode item)
+  - IsExpanded(GraphNode item)
+  - SetExpanded(GraphNode item, bool expanded)
+  - HasChildren(GraphNode item)
+  - GetIcon(GraphNode item)
+  - NodeMatchesFilter(GraphNode node, string query)
+  - AutoExpandMatching(IEnumerable<GraphNode> nodes, string query)
+  - OnUpdate(FrameEventArgs args)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - OnRender(Draw2D renderer, LightFolds.Draw.Font? font)
+----------------------------------------
+
+Feature: TileCategory
+Type: class
+Path: UI\ITileManager.cs
+Namespace: YEditor.UI
+Bases: GameObject
+Properties:
+  - Tiles
+  - SourcePath
+  - Categories
+  - LastPath
+Methods:
+  - GetLabel(TileCategory item)
+  - GetChildren(TileCategory item)
+  - IsExpanded(TileCategory item)
+  - SetExpanded(TileCategory item, bool expanded)
+  - HasChildren(TileCategory item)
+  - GetIcon(TileCategory item)
+  - Dispose()
+----------------------------------------
+
+Feature: TileCategoryProvider
+Type: class
+Path: UI\ITileManager.cs
+Namespace: YEditor.UI
+Bases: ITreeProvider<TileCategory>
+Properties:
+  - Tiles
+  - SourcePath
+  - Categories
+  - LastPath
+Methods:
+  - GetLabel(TileCategory item)
+  - GetChildren(TileCategory item)
+  - IsExpanded(TileCategory item)
+  - SetExpanded(TileCategory item, bool expanded)
+  - HasChildren(TileCategory item)
+  - GetIcon(TileCategory item)
+  - Dispose()
+----------------------------------------
+
+Feature: TileManagerData
+Type: class
+Path: UI\ITileManager.cs
+Namespace: YEditor.UI
+Bases: None
+Properties:
+  - Tiles
+  - SourcePath
+  - Categories
+  - LastPath
+Methods:
+  - GetLabel(TileCategory item)
+  - GetChildren(TileCategory item)
+  - IsExpanded(TileCategory item)
+  - SetExpanded(TileCategory item, bool expanded)
+  - HasChildren(TileCategory item)
+  - GetIcon(TileCategory item)
+  - Dispose()
+----------------------------------------
+
+Feature: ITileManager
+Type: class
+Path: UI\ITileManager.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - Tiles
+  - SourcePath
+  - Categories
+  - LastPath
+Methods:
+  - GetLabel(TileCategory item)
+  - GetChildren(TileCategory item)
+  - IsExpanded(TileCategory item)
+  - SetExpanded(TileCategory item, bool expanded)
+  - HasChildren(TileCategory item)
+  - GetIcon(TileCategory item)
+  - Dispose()
+----------------------------------------
+
+Feature: ITileSelector
+Type: class
+Path: UI\ITileSelector.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - GetSelectedTile()
+  - Dispose()
+----------------------------------------
+
+Feature: IToolBarGizmo
+Type: class
+Path: UI\IToolBarGizmo.cs
+Namespace: YEditor.UI
+Bases: GUIDesignerGizmo
+Methods:
+  - OnRender(Draw2D renderer, Font? font)
+  - ProcessInput(bool inputConsumed = false)
+----------------------------------------
+
+Feature: IUIControls
+Type: class
+Path: UI\IUIControls.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - OnControlTypeSelected
+  - ControlType
+  - OnSelected
+Methods:
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: UIControlTypeButton
+Type: class
+Path: UI\IUIControls.cs
+Namespace: YEditor.UI
+Bases: TextButton
+Properties:
+  - OnControlTypeSelected
+  - ControlType
+  - OnSelected
+Methods:
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IUIProperties
+Type: class
+Path: UI\IUIProperties.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Methods:
+  - SetTarget(UIControl? control)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+----------------------------------------
+
+Feature: IViewport
+Type: class
+Path: UI\IViewport.cs
+Namespace: YEditor.UI
+Bases: IWindow
+Properties:
+  - CurrentMode
+  - CinematicRendering
+  - Map
+  - Camera
+  - AllowEditing
+  - AllowTileEditing
+  - ShowGrid
+  - ForceNoLighting
+Methods:
+  - CenterCameraOn(Vector2 worldPos)
+  - ProcessInput(bool inputConsumed = false)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - GetCenterWorldPos()
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseUp(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseWheel(Vector2 offset)
+  - OnRender(Draw2D renderer, Font? font)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - Dispose()
+----------------------------------------
+
+Feature: OverlayContainer
+Type: class
+Path: UI\IViewport.cs
+Namespace: YEditor.UI
+Bases: IScrollContainer
+Properties:
+  - CurrentMode
+  - CinematicRendering
+  - Map
+  - Camera
+  - AllowEditing
+  - AllowTileEditing
+  - ShowGrid
+  - ForceNoLighting
+Methods:
+  - CenterCameraOn(Vector2 worldPos)
+  - ProcessInput(bool inputConsumed = false)
+  - OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+  - GetCenterWorldPos()
+  - OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseUp(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnDoubleClick(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseWheel(Vector2 offset)
+  - OnRender(Draw2D renderer, Font? font)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - Dispose()
+----------------------------------------
+
+Feature: SceneView
+Type: class
+Path: UI\SceneView.cs
+Namespace: YEditor.UI
+Bases: IWindow, IDisposable
+Properties:
+  - GameRenderer
+  - EditorCameraNode
+  - EditorCamera
+Methods:
+  - ProcessInput(bool inputConsumed = false)
+  - OnUpdate(FrameEventArgs args)
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseDown(MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseUp(MouseButton button)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - Dispose()
+----------------------------------------
+
+Feature: OverlayContainer
+Type: class
+Path: UI\SceneView.cs
+Namespace: YEditor.UI
+Bases: IScrollContainer
+Properties:
+  - GameRenderer
+  - EditorCameraNode
+  - EditorCamera
+Methods:
+  - ProcessInput(bool inputConsumed = false)
+  - OnUpdate(FrameEventArgs args)
+  - OnRender(Draw2D renderer, Font? font)
+  - OnMouseDown(MouseButton button)
+  - OnMouseMove(Vector2 position)
+  - OnMouseUp(MouseButton button)
+  - OnDragEnter(object data)
+  - OnDragLeave(object data)
+  - OnDrop(object data)
+  - Dispose()
+----------------------------------------
+
+Feature: for
+Type: class
+Path: Utils\Notifications.cs
+Namespace: YEditor.Utils
+Bases: None
+Methods:
+  - Send(string title, string content)
+----------------------------------------
+
+Feature: Notifications
+Type: class
+Path: Utils\Notifications.cs
+Namespace: YEditor.Utils
+Bases: None
+Methods:
+  - Send(string title, string content)
+----------------------------------------
+
+Feature: RCMapRenderer
+Type: class
+Path: Utils\RCMapRenderer.cs
+Namespace: YEditor.Utils
+Bases: None
+Properties:
+  - Width
+  - Height
+Methods:
+  - SetMap(GameMap map)
+  - Render(Vector2 camPos, float camRot, byte[] outputBuffer)
+----------------------------------------
+
+Feature: TileCutter
+Type: class
+Path: Utils\TileCutter.cs
+Namespace: YEditor.Utils
+Bases: None
+Methods:
+  - CutTiles(string imagePath)
+----------------------------------------
+
+Feature: VSProjectGenerator
+Type: class
+Path: Utils\VSProjectGenerator.cs
+Namespace: YEditor.Utils
+Bases: None
+Methods:
+  - Generate(string projectPath)
+----------------------------------------

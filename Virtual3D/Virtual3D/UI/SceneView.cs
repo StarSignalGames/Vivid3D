@@ -7,6 +7,7 @@ using Virtual3D.Input;
 using VirtualEditor.Gizmos;
 using VirtualEditor.Navigation;
 using VirtualEditor.Rendering;
+using VirtualEditor;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -242,11 +243,7 @@ namespace VirtualEditor.UI
                 FxAssetPath = ResourceManager.NormalizePath(filePath)
             };
             node.BindParticleSystem(TryGetParticleSystem());
-
-            EditorGlobals.CurrentGraph.AddRoot(node);
-            EditorGlobals.SelectedNode = node;
-            EditorGlobals.SelectedObject = node;
-            RequestDeferredBake(EditorGlobals.CurrentGraph);
+            EditorNodeCommands.AddCreatedNode(node);
             Console.WriteLine($"[SceneView] ParticleFXNode '{node.Name}' at {node.LocalPosition} ({node.Effects.Count} FX layer(s))");
         }
 
@@ -262,11 +259,7 @@ namespace VirtualEditor.UI
                 LocalPosition = ResolveDropSpawnPosition(),
                 AudioPath = ResourceManager.NormalizePath(filePath)
             };
-
-            EditorGlobals.CurrentGraph.AddRoot(node);
-            EditorGlobals.SelectedNode = node;
-            EditorGlobals.SelectedObject = node;
-            RequestDeferredBake(EditorGlobals.CurrentGraph);
+            EditorNodeCommands.AddCreatedNode(node);
             Console.WriteLine($"[SceneView] SoundNode '{node.Name}' at {node.LocalPosition}");
         }
 
@@ -284,10 +277,7 @@ namespace VirtualEditor.UI
             }
 
             node.LocalPosition = ResolveDropSpawnPosition();
-            EditorGlobals.CurrentGraph.AddRoot(node);
-            EditorGlobals.SelectedNode = node;
-            EditorGlobals.SelectedObject = node;
-            RequestDeferredBake(EditorGlobals.CurrentGraph);
+            EditorNodeCommands.AddCreatedNode(node);
 
             // Bake creates the particle system; bind FX on next frame via deferred bake callback path.
             // Also bind immediately if a system already exists.
@@ -540,6 +530,7 @@ namespace VirtualEditor.UI
                 Host = OwnerUI?.Host,
                 HandleGlobalDragEnd = false,
                 HandleInputInUpdate = true,
+                HandleGlobalUndoRedo = false,
                 AllowInputDuringPlay = true,
                 UseGameChrome = true,
                 ScreenOffset = GetAbsolutePosition() + new Vector2(0f, GetPlayTitleHeight()),
@@ -2115,11 +2106,7 @@ namespace VirtualEditor.UI
                             model.RootNode.Name = System.IO.Path.GetFileNameWithoutExtension(dragContent.FilePath);
                         }
 
-                        EditorGlobals.CurrentGraph.AddRoot(model.RootNode);
-                        EditorGlobals.SelectedNode = model.RootNode;
-                        EditorGlobals.SelectedObject = model.RootNode;
-
-                        RequestDeferredBake(EditorGlobals.CurrentGraph);
+                        EditorNodeCommands.AddCreatedNode(model.RootNode);
                     }
                     else
                     {
@@ -2162,7 +2149,7 @@ namespace VirtualEditor.UI
                         {
                             root.LocalPosition += spawnPos;
                             root.EnvironmentMapping = true;
-                            EditorGlobals.CurrentGraph.AddRoot(root);
+                            EditorNodeCommands.AddCreatedNode(root, select: firstRoot == null);
                             firstRoot ??= root;
                         }
 
@@ -2208,12 +2195,7 @@ namespace VirtualEditor.UI
 
                     var nodeInstance = result.Node!;
                     nodeInstance.LocalPosition = spawnPos;
-
-                    EditorGlobals.CurrentGraph.AddRoot(nodeInstance);
-                    EditorGlobals.SelectedNode = nodeInstance;
-                    EditorGlobals.SelectedObject = nodeInstance;
-
-                    RequestDeferredBake(EditorGlobals.CurrentGraph);
+                    EditorNodeCommands.AddCreatedNode(nodeInstance);
                     Console.WriteLine($"[SceneView] Successfully dropped GameNode script: {nodeInstance.Name} at {spawnPos}");
                 }
                 else if (dragContent.Extension == ".node")
@@ -2299,11 +2281,7 @@ namespace VirtualEditor.UI
                                     Console.WriteLine($"[SceneView] Failed to write entity log: {fileEx.Message}");
                                 }
 
-                                EditorGlobals.CurrentGraph.AddRoot(mapNode);
-                                EditorGlobals.SelectedNode = mapNode;
-                                EditorGlobals.SelectedObject = mapNode;
-
-                                RequestDeferredBake(EditorGlobals.CurrentGraph);
+                                EditorNodeCommands.AddCreatedNode(mapNode);
                                 Console.WriteLine($"[SceneView] Successfully loaded BSP Map: {mapNode.Name}");
 
                                 if (failedTextures.Count > 0)
@@ -2377,6 +2355,17 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new RotateGizmo();
                 }
             }
+            else if (EditorGlobals.EditMode == ObjectEditMode.Scale)
+            {
+                if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is ScaleGizmo))
+                {
+                    if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    {
+                        EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                    }
+                    EditorGlobals.CurrentGizmo = new ScaleGizmo();
+                }
+            }
             else
             {
                 if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
@@ -2405,7 +2394,7 @@ namespace VirtualEditor.UI
         private static bool IsGizmoPickNode(GraphNode node)
         {
             if (IsGizmoAxisNode(node)) return true;
-            return node.Name is "Translation Gizmo" or "Rotation Gizmo";
+            return node.Name is "Translation Gizmo" or "Rotation Gizmo" or "Omni Gizmo" or "Scale Gizmo";
         }
 
         private static bool IsLightOrCameraNode(GraphNode node)

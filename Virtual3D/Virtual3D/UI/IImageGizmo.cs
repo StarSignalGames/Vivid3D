@@ -128,7 +128,7 @@ namespace VirtualEditor.UI
                 if (target.Parent != board)
                 {
                     if (target.Parent != null) target.Parent.RemoveChild(target);
-                    else OwnerUI?.RemoveControl(target);
+                    else OwnerUI?.DetachControl(target);
                     board.AddChild(target);
                 }
                 target.Position = Vector2.Zero;

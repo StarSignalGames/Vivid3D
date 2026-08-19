@@ -592,6 +592,15 @@ namespace Virtual3D.UI
             _selectedNodes.Remove(nodeCtrl);
         }
 
+        public void DeleteSelectedNodes()
+        {
+            if (_selectedNodes.Count == 0) return;
+            var targets = _selectedNodes.ToList();
+            foreach (var nodeCtrl in targets)
+                DeleteNode(nodeCtrl);
+            OnSelectionChanged?.Invoke(Enumerable.Empty<EditorNode>());
+        }
+
         private void ApplySelectionRect()
         {
             Vector2 min = new Vector2(MathHelper.Min(_selectionStart.X, _selectionEnd.X), MathHelper.Min(_selectionStart.Y, _selectionEnd.Y));

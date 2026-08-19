@@ -38,6 +38,7 @@ namespace VirtualEditor.UI
 
         private readonly IStateHost _host;
         private readonly Action _browseProject;
+        private readonly Action? _newProject;
         private readonly List<WorkspaceDef> _workspaces;
         private readonly HashSet<string> _pinnedWorkspaceIds;
         private readonly List<EditorHubSidebarItem> _sidebarItems = new();
@@ -61,10 +62,11 @@ namespace VirtualEditor.UI
         public EnumSelector? ThemeSelector => _themeSelector;
         public EnumSelector? BackendSelector => _backendSelector;
 
-        public EditorHubView(IStateHost host, Action browseProject)
+        public EditorHubView(IStateHost host, Action browseProject, Action? newProject = null)
         {
             _host = host;
             _browseProject = browseProject;
+            _newProject = newProject;
             AcceptsChildren = true;
             CanBeEdited = true;
 
@@ -213,6 +215,8 @@ namespace VirtualEditor.UI
             for (int i = 0; i < sidebarLabels.Length; i++)
             {
                 var cat = categories[i];
+                if (cat != EditorHubCategory.All && !_workspaces.Any(w => w.Category == cat))
+                    continue;
                 var item = new EditorHubSidebarItem
                 {
                     Label = sidebarLabels[i],
@@ -260,6 +264,21 @@ namespace VirtualEditor.UI
             };
             browseBtn.OnClick = _browseProject;
             _footerBar.AddChild(browseBtn);
+
+            if (_newProject != null)
+            {
+                var newBtn = new TextButton
+                {
+                    Text = "New Project…",
+                    Size = new Vector2(132, 28),
+                    TextScale = 0.78f,
+                    ShowBody = true,
+                    HorizontalAlignment = UIAlignment.Center,
+                    Tooltip = "Create a new project folder with a starter scene and GameMain state"
+                };
+                newBtn.OnClick = _newProject;
+                _footerBar.AddChild(newBtn);
+            }
 
             _projectPathLabel = new TextLabel
             {
@@ -556,10 +575,6 @@ namespace VirtualEditor.UI
                     EditorHubCategory.Scene, false,
                     ProceduralIcons.Clean32, new Vector4(0.25f, 0.72f, 0.55f, 1f),
                     () => new SMapEditor(), "map", "2d", "tile"),
-                new("raycast-editor", "Raycast Editor", "Debug physics queries, traces, and collision tests.",
-                    EditorHubCategory.Scene, false,
-                    ProceduralIcons.SceneView, new Vector4(0.90f, 0.35f, 0.40f, 1f),
-                    () => new SRaycastEditor(), "physics", "raycast", "collision"),
                 new("fx-designer", "FX Designer", "Author particle systems, visual effects, and emitters.",
                     EditorHubCategory.Shading, false,
                     ProceduralIcons.PFX32, new Vector4(0.95f, 0.55f, 0.25f, 1f),
@@ -583,15 +598,7 @@ namespace VirtualEditor.UI
                 new("code-editor", "Code Editor", "Edit C# gameplay scripts with syntax highlighting.",
                     EditorHubCategory.UI, false,
                     ProceduralIcons.Clean32, new Vector4(0.40f, 0.75f, 0.45f, 1f),
-                    () => new SCodeEditor(), "code", "csharp", "script"),
-                new("engine-test", "Engine Test", "Internal 3D engine experiments and renderer benchmarks.",
-                    EditorHubCategory.Development, false,
-                    ProceduralIcons.Physics, new Vector4(0.55f, 0.55f, 0.60f, 1f),
-                    () => new SEngineTestSelector(), "test", "engine", "debug"),
-                new("docking-test", "Docking Test", "Prototype multi-panel docking and window layout.",
-                    EditorHubCategory.Development, false,
-                    ProceduralIcons.Window32, new Vector4(0.45f, 0.45f, 0.50f, 1f),
-                    () => new SDockingWindowsTest(), "docking", "layout", "test")
+                    () => new SCodeEditor(), "code", "csharp", "script")
             };
         }
 

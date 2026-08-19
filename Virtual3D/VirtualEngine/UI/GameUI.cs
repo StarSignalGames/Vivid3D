@@ -258,6 +258,11 @@ namespace Virtual3D.UI
         public bool HandleGlobalDragEnd { get; set; } = true;
         public bool HandleInputInUpdate { get; set; } = true;
         /// <summary>
+        /// Nested designer/play UIs must leave this false so Ctrl+Z/Y is not applied twice
+        /// (once here and once on the host editor GameUI) in the same keypress.
+        /// </summary>
+        public bool HandleGlobalUndoRedo { get; set; } = true;
+        /// <summary>
         /// When true, this GameUI keeps receiving input during play (e.g. Scene View play HUD).
         /// Editor chrome UIs leave this false so an invisible game cursor cannot hover tooltips.
         /// </summary>
@@ -343,6 +348,21 @@ namespace Virtual3D.UI
             control.Dispose();
             control.OwnerUI = null;
             Roots.Remove(control);
+        }
+
+        /// <summary>
+        /// Removes a control from this UI (roots or parent) without disposing it,
+        /// so undo/redo can put the same instance back.
+        /// </summary>
+        public void DetachControl(UIControl control)
+        {
+            if (control == null) return;
+            if (GameUI.MouseLockedControl == control) GameUI.MouseLockedControl = null;
+            if (control.Parent is UIControl parent)
+                parent.RemoveChild(control);
+            Roots.Remove(control);
+            EditorRoots.Remove(control);
+            control.OwnerUI = null;
         }
 
         public void RemoveEditorControl(UIControl control)
@@ -612,7 +632,8 @@ namespace Virtual3D.UI
                 }
 
                 // Global Undo/Redo
-                if (Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl))
+                if (HandleGlobalUndoRedo &&
+                    (Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl)))
                 {
                     if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Z))
                     {
@@ -726,9 +747,14 @@ namespace Virtual3D.UI
             // Handle context menu auto-close
             ProcessActiveContextMenu(ref inputConsumed);
 
-            // Safety: if a slider still owns the mouse lock but LMB is up, end it immediately.
-            if (MouseLockedControl is ISlider lockedSlider && !Virtual3D.Input.GameInput.IsButtonDown((int)MouseButton.Left))
-                lockedSlider.ForceEndDrag();
+            // Safety: if a drag still owns the mouse lock but LMB is up, end it immediately.
+            if (!Virtual3D.Input.GameInput.IsButtonDown((int)MouseButton.Left))
+            {
+                if (MouseLockedControl is ISlider lockedSlider)
+                    lockedSlider.ForceEndDrag();
+                if (MouseLockedControl is IVerticalScroller lockedScroller)
+                    lockedScroller.ForceEndDrag();
+            }
 
             // Clear focus if clicking empty space
             if (!inputConsumed && Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left))
@@ -777,6 +803,8 @@ namespace Virtual3D.UI
 
         public void Render(Draw2D renderer, bool includePlayOverlays = true)
         {
+            SuppressInCanvasDragVisual = false;
+
             // Render background docking layout first
             Dock?.Render(renderer, CurrentFont);
 
@@ -825,16 +853,20 @@ namespace Virtual3D.UI
 
             // Drag ghost: OS layered window when DragPreviewManager is active (floating OS panels on),
             // otherwise the same DragVisualRenderer is drawn in-canvas on the main UI.
-            if (RenderDragVisual && !DragPreviewManager.IsActive && DragData != null && DragVisualRenderer != null)
+            if (RenderDragVisual && !SuppressInCanvasDragVisual && !DragPreviewManager.IsActive && DragData != null && DragVisualRenderer != null)
             {
                 Vector2 mouse = UiCoordinates.GetMainWindowClientMouse();
                 DragVisualRenderer(renderer, mouse - DragPreviewAnchor);
             }
 
-            // Render Tooltip (main window only — OS floating panels draw their own in FloatingWindowHost)
-            if (_tooltipVisible && _tooltipControl != null && _tooltipControl.FindExternalFloatingWindow() == null)
+            // Render Tooltip only in the GameUI that owns the hovered control.
+            // Nested canvases (GUI designer viewport) share static tooltip state and would
+            // otherwise draw a second copy inside their transformed scissor.
+            if (_tooltipVisible && _tooltipControl != null
+                && _tooltipControl.OwnerUI == this
+                && _tooltipControl.FindExternalFloatingWindow() == null)
             {
-                DrawTooltip(renderer, _tooltipControl, GameInput.MousePosition);
+                DrawTooltip(renderer, _tooltipControl, LocalMousePosition);
             }
 
             if (includePlayOverlays)
@@ -1067,5 +1099,10 @@ namespace Virtual3D.UI
         public static UIControl? DragSource { get; internal set; }
         public static Action<Draw2D, OpenTK.Mathematics.Vector2>? DragVisualRenderer { get; private set; }
         public static Vector2 DragPreviewAnchor { get; private set; }
+        /// <summary>
+        /// Set during a nested canvas render (e.g. GUI designer) that already drew the drop ghost,
+        /// so the host UI does not draw a second, wrongly placed silhouette.
+        /// </summary>
+        public static bool SuppressInCanvasDragVisual { get; set; }
     }
 }

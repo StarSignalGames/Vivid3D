@@ -558,8 +558,6 @@ namespace Virtual3D.UI
 
             float viewportW = _scrollContainer.ContentViewportWidth;
             float viewportH = _scrollContainer.Size.Y;
-            float contentH = _contentRoot.GetContentHeight();
-            _contentRoot.Size = new Vector2(viewportW, Math.Max(viewportH, contentH));
 
             foreach (var child in _contentRoot.Children)
             {
@@ -568,10 +566,32 @@ namespace Virtual3D.UI
                 if (ui.ManagesOwnSize)
                     continue;
 
+                // Auto-size boxes fill the client area and split it among children.
+                // Growing them to GetContentHeight() after a child is added races with
+                // that split (old child still has full height + new child) and the box
+                // stays taller than the window forever.
+                if (IsFillLayoutBox(ui))
+                {
+                    if (Math.Abs(ui.Size.X - viewportW) > 0.5f || Math.Abs(ui.Size.Y - viewportH) > 0.5f)
+                        ui.Size = new Vector2(viewportW, viewportH);
+                    if (ui is IVBox vbox) vbox.RecalculateLayout();
+                    else if (ui is IHBox hbox) hbox.RecalculateLayout();
+                    continue;
+                }
+
                 float childH = Math.Max(ui.Size.Y, ui.GetContentHeight());
                 if (Math.Abs(ui.Size.X - viewportW) > 0.5f || childH > ui.Size.Y + 0.5f)
                     ui.Size = new Vector2(viewportW, childH);
             }
+
+            float contentH = _contentRoot.GetContentHeight();
+            _contentRoot.Size = new Vector2(viewportW, Math.Max(viewportH, contentH));
+        }
+
+        private static bool IsFillLayoutBox(UIControl ui)
+        {
+            return (ui is IVBox vbox && vbox.AutoSizeChildren)
+                || (ui is IHBox hbox && hbox.AutoSizeChildren);
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
@@ -663,7 +683,8 @@ namespace Virtual3D.UI
             // Priority 2: Edge/corner resize. Title-bar interior is not a Top grip (corners still are).
             // Interactive controls under the pointer (buttons, inputs, …) win over edge grips so
             // bottom/side controls near the frame stay clickable.
-            if (!inputConsumed && CanUseEdgeResize())
+            // Designer-canvas windows (GUI designer) use the transform gizmo instead.
+            if (!inputConsumed && CanUseEdgeResize() && !IsDesignerCanvasWindow())
             {
                 WindowResizeEdges edges = HitTestResizeEdges(LocalMouseHit);
                 if (edges != WindowResizeEdges.None)
@@ -738,6 +759,12 @@ namespace Virtual3D.UI
 
                     if (GameInput.IsButtonPressed((int)MouseButton.Left))
                     {
+                        if (IsDesignerCanvasWindow())
+                        {
+                            OwnerUI?.OnControlSelected?.Invoke(this);
+                            return true;
+                        }
+
                         if (IsDraggable)
                         {
                             _isDragging = true;
@@ -882,6 +909,12 @@ namespace Virtual3D.UI
 
         private bool CanUseEdgeResize() =>
             !NoResizing && (IsResizable || IsExternalFloating) && !IsTabbed && !IsDockedGuest;
+
+        /// <summary>
+        /// True when this window lives on a GUI-designer canvas. Native title-bar drag
+        /// uses screen mouse coords and jumps; move/resize go through the designer gizmo.
+        /// </summary>
+        private bool IsDesignerCanvasWindow() => OwnerUI != null && OwnerUI.IsEditorMode;
 
         private WindowResizeEdges HitTestResizeEdges(Vector2 local)
         {

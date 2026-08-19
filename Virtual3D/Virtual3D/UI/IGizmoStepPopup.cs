@@ -17,7 +17,7 @@ namespace VirtualEditor.UI
         public Action<float>? OnApply { get; set; }
         public Action? OnClosed { get; set; }
 
-        public IGizmoStepPopup(string title, float currentStep, bool isRotation)
+        public IGizmoStepPopup(string title, float currentStep, bool isRotation, string? hintOverride = null)
         {
             Size = new Vector2(188, 78);
             BackgroundColor = new Vector4(0.14f, 0.14f, 0.17f, 0.98f);
@@ -68,7 +68,7 @@ namespace VirtualEditor.UI
 
             _hintLabel = new TextLabel
             {
-                Text = isRotation ? "Degrees per snap step" : "World units per snap step",
+                Text = hintOverride ?? (isRotation ? "Degrees per snap step" : "World units per snap step"),
                 Size = new Vector2(172, 14),
                 TextScale = 0.52f,
                 TextColor = new Vector4(0.62f, 0.65f, 0.72f, 1.0f)

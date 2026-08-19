@@ -113,6 +113,7 @@ namespace VirtualEditor.Gizmos
             _previousActiveAxis = _activeAxis;
             _isDragging         = true;
             CaptureRotateBaseline(mousePos, camera, viewportSize);
+            GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Rotate");
             return true;
         }
 
@@ -372,7 +373,10 @@ namespace VirtualEditor.Gizmos
         public override void OnMouseUp(MouseButton button)
         {
             if (button == MouseButton.Left)
+            {
+                GizmoTransformHistory.Commit();
                 CancelDrag();
+            }
         }
 
         private void UpdateRingVisibility()

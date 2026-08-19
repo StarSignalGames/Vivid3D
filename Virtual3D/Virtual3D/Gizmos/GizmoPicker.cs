@@ -201,5 +201,58 @@ namespace VirtualEditor.Gizmos
             axis = bestAxis;
             return bestAxis != null;
         }
+
+        public static bool TryPickScaleAxis(
+            Vector2 mousePos,
+            GraphNode rootNode,
+            CameraComponent camera,
+            Vector2 viewportSize,
+            out string? axis,
+            float hitRadiusPx = AxisHitRadiusPx)
+        {
+            axis = null;
+            Vector3 origin = rootNode.WorldPosition;
+            float scale = rootNode.LocalScale.X;
+            float axisLength = scale * 1.0f;
+
+            Vector3 axisX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
+            Vector3 axisY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
+            Vector3 axisZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
+
+            if (TryProjectToScreen(origin, camera, viewportSize, out Vector2 originScreen)
+                && (mousePos - originScreen).Length < hitRadiusPx)
+            {
+                axis = "XYZ";
+                return true;
+            }
+
+            string? bestAxis = null;
+            float bestDist = hitRadiusPx;
+
+            void TestTip(string name, Vector3 dir)
+            {
+                if (!TryProjectToScreen(origin + dir * axisLength, camera, viewportSize, out Vector2 tip))
+                    return;
+                float d = (mousePos - tip).Length;
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestAxis = name;
+                }
+            }
+
+            TestTip("X", axisX);
+            TestTip("Y", axisY);
+            TestTip("Z", axisZ);
+
+            if (bestAxis == null
+                && TryPickTranslateAxis(mousePos, rootNode, camera, viewportSize, 1.0f, false, out string? shaft, hitRadiusPx))
+            {
+                bestAxis = shaft;
+            }
+
+            axis = bestAxis;
+            return bestAxis != null;
+        }
     }
 }

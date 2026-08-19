@@ -14,6 +14,7 @@ namespace VirtualEditor.UI
         private List<UIControl> _roots = new List<UIControl>();
         private Dictionary<UIControl, bool> _expandedStates = new Dictionary<UIControl, bool>();
         public Action<UIControl>? OnItemSelected { get; set; }
+        public Action<UIControl, Vector2>? OnItemContextMenu { get; set; }
         public UIControl? SelectedControl { get; set; }
         public float MinHeight { get; set; } = 100f;
         public string SearchQuery { get; set; } = "";
@@ -152,31 +153,35 @@ namespace VirtualEditor.UI
         public override void OnMouseDown(MouseButton button)
         {
             base.OnMouseDown(button);
+            if (button != MouseButton.Left && button != MouseButton.Right)
+                return;
+
+            Vector2 localMouse = (OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition) - GetAbsolutePosition();
+            
+            float currentY = 0;
+            UIControl? clickedControl = null;
+            bool clickedToggle = false;
+
+            foreach (var root in _roots)
+            {
+                if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedControl, out clickedToggle)) break;
+            }
+
+            if (clickedControl == null)
+                return;
+
             if (button == MouseButton.Left)
             {
-                Vector2 localMouse = (OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition) - GetAbsolutePosition();
-                
-                float currentY = 0;
-                UIControl? clickedControl = null;
-                bool clickedToggle = false;
-
-                foreach (var root in _roots)
-                {
-                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedControl, out clickedToggle)) break;
-                }
-
-                if (clickedControl != null)
-                {
-                    if (clickedToggle)
-                    {
-                        SetExpanded(clickedControl, !GetExpandedState(clickedControl));
-                    }
-                    else
-                    {
-                        OnItemSelected?.Invoke(clickedControl);
-                    }
-                }
+                if (clickedToggle)
+                    SetExpanded(clickedControl, !GetExpandedState(clickedControl));
+                else
+                    OnItemSelected?.Invoke(clickedControl);
+                return;
             }
+
+            OnItemSelected?.Invoke(clickedControl);
+            Vector2 screenPos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+            OnItemContextMenu?.Invoke(clickedControl, screenPos);
         }
 
         private bool FindClickedNode(UIControl control, int depth, ref float currentY, Vector2 localMouse, out UIControl? clicked, out bool toggle)
@@ -228,6 +233,7 @@ namespace VirtualEditor.UI
     {
         public IUITreeView TreeView { get; private set; }
         private GameUI? _targetUI;
+        private IVerticalMenu? _contextMenu;
 
         public IGameUITree()
         {
@@ -242,6 +248,7 @@ namespace VirtualEditor.UI
                     OwnerUI.OnControlSelected?.Invoke(control);
                 }
             };
+            TreeView.OnItemContextMenu = ShowContextMenu;
             
             // TreeView should start at top of content area (IWindow handles offset)
             TreeView.Position = new Vector2(0, 0);
@@ -257,6 +264,29 @@ namespace VirtualEditor.UI
             searchBar.OnTextChanged = (t) => TreeView.SearchQuery = t;
             toolBar.AddTool(searchBar);
             ToolBar = toolBar;
+        }
+
+        private void ShowContextMenu(UIControl control, Vector2 screenPos)
+        {
+            if (control is IDesignerBoard || control.IsInternal)
+                return;
+
+            if (_contextMenu == null)
+                _contextMenu = new IVerticalMenu();
+
+            _contextMenu.ClearChildren();
+            _contextMenu.AddItem(new IMenuItem("Delete", () =>
+            {
+                if (GUIDesignerGlobals.ActiveViewport is IGUIViewport vp)
+                    vp.TryDeleteControl(control);
+                GameUI.ActiveContextMenu = null;
+            }));
+
+            if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
+                OwnerUI.AddControl(_contextMenu);
+
+            _contextMenu.Open(screenPos);
+            _contextMenu.Focus();
         }
 
         public void SetTargetUI(GameUI ui)

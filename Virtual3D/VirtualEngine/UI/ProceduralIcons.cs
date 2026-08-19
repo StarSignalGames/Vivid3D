@@ -48,6 +48,7 @@ namespace Virtual3D.UI
         private static Tex2D? _rotate32;
         private static Tex2D? _translateStep32;
         private static Tex2D? _rotateStep32;
+        private static Tex2D? _resizeStep32;
         private static Tex2D? _scale32;
         private static Tex2D? _play32;
         private static Tex2D? _stop32;
@@ -151,6 +152,7 @@ namespace Virtual3D.UI
         public static Tex2D Rotate32 => _rotate32 ??= CreateRotateIcon32();
         public static Tex2D TranslateStep32 => _translateStep32 ??= CreateTranslateStepIcon32();
         public static Tex2D RotateStep32 => _rotateStep32 ??= CreateRotateStepIcon32();
+        public static Tex2D ResizeStep32 => _resizeStep32 ??= CreateResizeStepIcon32();
         public static Tex2D Scale32 => _scale32 ??= CreateScaleIcon32();
         public static Tex2D Play32
         {
@@ -1357,6 +1359,33 @@ namespace Virtual3D.UI
                         if (d <= 2.2) PutPixel32(data, x, y, 235, 235, 240, 255);
                     }
                 }
+            }, 255, 255, 255);
+        }
+
+        private static Tex2D CreateResizeStepIcon32()
+        {
+            return CreateIcon32(data =>
+            {
+                // Outer box
+                DrawRectFilled32(data, 7, 8, 18, 2, 80, 170, 255, 255);
+                DrawRectFilled32(data, 7, 22, 18, 2, 80, 170, 255, 255);
+                DrawRectFilled32(data, 7, 8, 2, 16, 80, 170, 255, 255);
+                DrawRectFilled32(data, 23, 8, 2, 16, 80, 170, 255, 255);
+
+                // Inner fill hint
+                DrawRectFilled32(data, 10, 11, 12, 10, 80, 170, 255, 50);
+
+                // Step ticks along bottom and right (resize increments)
+                for (int i = 0; i < 4; i++)
+                {
+                    int x = 9 + i * 4;
+                    DrawLine32(data, x, 25, x, 29, 255, 210, 70, 255);
+                    int y = 10 + i * 4;
+                    DrawLine32(data, 26, y, 30, y, 255, 210, 70, 255);
+                }
+
+                // Corner handle
+                DrawRectFilled32(data, 21, 20, 6, 6, 255, 210, 70, 255);
             }, 255, 255, 255);
         }
 

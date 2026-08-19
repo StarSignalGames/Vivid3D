@@ -22,6 +22,21 @@ namespace Virtual3D.Core
             OnHistoryChanged?.Invoke();
         }
 
+        /// <summary>
+        /// Records a command whose <see cref="ICommand.Execute"/> already ran
+        /// (live gizmo drags). Undo/redo still call Undo/Execute.
+        /// </summary>
+        public static void PushExecuted(ICommand command)
+        {
+            if (command == null) return;
+
+            _undoStack.Push(command);
+            _redoStack.Clear();
+
+            Console.WriteLine($"[History] Recorded: {command.Description} (Undo: {_undoStack.Count}, Redo: {_redoStack.Count})");
+            OnHistoryChanged?.Invoke();
+        }
+
         public static void Undo()
         {
             if (_undoStack.Count > 0)
@@ -50,6 +65,7 @@ namespace Virtual3D.Core
         {
             _undoStack.Clear();
             _redoStack.Clear();
+            _savedUndoCount = 0;
             OnHistoryChanged?.Invoke();
         }
 

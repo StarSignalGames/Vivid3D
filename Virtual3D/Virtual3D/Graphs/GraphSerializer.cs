@@ -90,6 +90,78 @@ namespace VirtualEditor.Graphs
             return JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
         }
 
+        public static string SerializeSelection(IEnumerable<EditorNode> nodes, IEnumerable<EditorLink> allLinks)
+        {
+            var selected = nodes.ToList();
+            var ids = selected.Select(n => n.Id).ToHashSet();
+            var data = new GraphGraphData();
+
+            foreach (var node in selected)
+                data.Nodes.Add(BuildNodeData(node));
+
+            foreach (var link in allLinks)
+            {
+                if (link.Start?.Owner == null || link.End?.Owner == null)
+                    continue;
+                if (!ids.Contains(link.Start.Owner.Id) || !ids.Contains(link.End.Owner.Id))
+                    continue;
+                data.Links.Add(new GraphLinkData
+                {
+                    StartNodeId = link.Start.Owner.Id,
+                    StartNode = link.Start.Owner.Name,
+                    StartPin = link.Start.Name,
+                    EndNodeId = link.End.Owner.Id,
+                    EndNode = link.End.Owner.Name,
+                    EndPin = link.End.Name
+                });
+            }
+
+            return JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+        }
+
+        private static GraphNodeData BuildNodeData(EditorNode node)
+        {
+            var nodeData = new GraphNodeData
+            {
+                Id = node.Id,
+                Name = node.Name,
+                TypeName = node.GetType().FullName ?? node.GetType().Name,
+                X = node.Position.X,
+                Y = node.Position.Y
+            };
+
+            foreach (var input in node.Inputs)
+                nodeData.Inputs.Add(new GraphPinData { Name = input.Name, Type = input.Type, Direction = input.Direction });
+
+            foreach (var output in node.Outputs)
+                nodeData.Outputs.Add(new GraphPinData { Name = output.Name, Type = output.Type, Direction = output.Direction });
+
+            var props = node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
+            foreach (var p in props)
+            {
+                if (p.CanRead && p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsPrimitive))
+                {
+                    var val = p.GetValue(node);
+                    if (val != null) nodeData.Properties[p.Name] = val.ToString() ?? "";
+                }
+            }
+
+            if (node is PPPassNode ppNode && ppNode.Material != null)
+            {
+                var matProps = ppNode.Material.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
+                foreach (var p in matProps)
+                {
+                    if (p.CanRead && p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsPrimitive))
+                    {
+                        var val = p.GetValue(ppNode.Material);
+                        if (val != null) nodeData.Properties[p.Name] = val.ToString() ?? "";
+                    }
+                }
+            }
+
+            return nodeData;
+        }
+
         public static EditorGraph Deserialize(string json)
         {
             var data = JsonSerializer.Deserialize<GraphGraphData>(json) ?? new GraphGraphData();

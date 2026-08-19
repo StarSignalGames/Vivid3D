@@ -463,16 +463,46 @@ namespace Virtual3D.Draw
 
         private float[] TransformScissor(float x, float y, float w, float h)
         {
-            float[] v1 = TransformPoint(_currentTransform, x, y, 0, 1);
-            float[] v2 = TransformPoint(_currentTransform, x + w, y + h, 0, 1);
-            float p1x = v1[0] / v1[3];
-            float p1y = v1[1] / v1[3];
-            float p2x = v2[0] / v2[3];
-            float p2y = v2[1] / v2[3];
-            float sx = MathF.Floor(MathF.Min(p1x, p2x));
-            float sy = MathF.Floor(MathF.Min(p1y, p2y));
-            float ex = MathF.Ceiling(MathF.Max(p1x, p2x));
-            float ey = MathF.Ceiling(MathF.Max(p1y, p2y));
+            // GPU scissors are axis-aligned. Bound all four local corners so 3D-rotated
+            // (perspective) controls are not clipped to the TL–BR diagonal.
+            Span<(float lx, float ly)> corners =
+            [
+                (x, y),
+                (x + w, y),
+                (x, y + h),
+                (x + w, y + h)
+            ];
+
+            float sx = float.PositiveInfinity;
+            float sy = float.PositiveInfinity;
+            float ex = float.NegativeInfinity;
+            float ey = float.NegativeInfinity;
+            int valid = 0;
+            for (int i = 0; i < corners.Length; i++)
+            {
+                float[] v = TransformPoint(_currentTransform, corners[i].lx, corners[i].ly, 0, 1);
+                if (MathF.Abs(v[3]) < 1e-5f)
+                    continue;
+                float px = v[0] / v[3];
+                float py = v[1] / v[3];
+                if (!float.IsFinite(px) || !float.IsFinite(py))
+                    continue;
+                sx = MathF.Min(sx, px);
+                sy = MathF.Min(sy, py);
+                ex = MathF.Max(ex, px);
+                ey = MathF.Max(ey, py);
+                valid++;
+            }
+
+            if (valid == 0)
+            {
+                return [0, 0, _currentWidth, _currentHeight];
+            }
+
+            sx = MathF.Floor(sx);
+            sy = MathF.Floor(sy);
+            ex = MathF.Ceiling(ex);
+            ey = MathF.Ceiling(ey);
             float clampedSx = Math.Clamp(sx, 0, _currentWidth);
             float clampedSy = Math.Clamp(sy, 0, _currentHeight);
             float clampedEx = Math.Clamp(ex, 0, _currentWidth);

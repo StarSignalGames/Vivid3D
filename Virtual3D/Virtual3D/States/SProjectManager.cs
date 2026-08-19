@@ -13,6 +13,7 @@ using System.Linq;
 using Virtual3D.Scripting;
 using VirtualEditor.UI;
 using VirtualEditor.Runtime;
+using VirtualEditor.Utils;
 
 namespace VirtualEditor.States
 {
@@ -116,7 +117,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(Window.ClientSize.X, 30),
                 Position = Vector2.Zero,
                 OnBackToEditor = () => Window.PopState(),
-                OnLoadProject = () => Console.WriteLine("Load Project (stub)"),
+                OnLoadProject = () => LoadProjectFolder(),
                 OnSaveProject = () => SaveProjectInfo()
             };
             // _bgWindow.MainMenu will be set in ResizeState or right after _bgWindow creation
@@ -318,6 +319,31 @@ namespace VirtualEditor.States
 
             // Load or create project.info
             LoadOrCreateProjectInfo();
+        }
+
+        private void LoadProjectFolder()
+        {
+            FolderBrowser.Show(UI, new FolderBrowserOptions
+            {
+                MemoryKey = "SProjectManager.LoadProject",
+                Title = "Load Project Folder",
+                Description = "Choose the root folder of your game project",
+                InitialPath = ProjectInfo.CurrentProjectPath,
+                SelectButtonText = "Load Project",
+                HighlightProjectRoots = true
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    return;
+
+                ProjectInfo.CurrentProjectPath = path;
+                EditorGlobals.RefreshGameProject(path);
+                EditorGlobals.SaveEditorConfig();
+                LoadOrCreateProjectInfo();
+                if (_bgWindow != null)
+                    _bgWindow.Title = "Project Manager — " + path;
+                Notifications.Send("Project Loaded", path);
+            });
         }
 
         private void TestProject()

@@ -684,6 +684,7 @@ namespace Virtual3D.Core
             {
                 // Skip editor camera and gizmos during serialization
                 if (root.Name == "Editor Camera" || root.Name == "Translation Gizmo" || root.Name == "Rotation Gizmo"
+                    || root.Name == "Omni Gizmo" || root.Name == "Scale Gizmo"
                     || root.Name == "NavMesh_Debug" || root.IsEditorTransient)
                     continue;
 
@@ -848,6 +849,30 @@ namespace Virtual3D.Core
                 _deferredReferences.Clear();
                 return null;
             }
+        }
+
+        /// <summary>Deep-clone a node subtree through the scene JSON path (new stable ids).</summary>
+        public static GraphNode? CloneNode(GraphNode node)
+        {
+            if (node == null)
+                return null;
+            try
+            {
+                var data = SerializeNode(node);
+                string json = JsonSerializer.Serialize(data);
+                return LoadNodeFromJson(json, assignNewStableIds: true);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] CloneNode failed: {ex.Message}");
+                return null;
+            }
+        }
+
+        public static string NodeToJson(GraphNode node)
+        {
+            var data = SerializeNode(node);
+            return JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
         }
 
         private static void AssignNewStableIdsRecursive(GraphNode node)

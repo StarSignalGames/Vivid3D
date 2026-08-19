@@ -18,7 +18,9 @@ using VirtualEditor.Navigation;
 using VirtualEditor;
 using VirtualEditor.EditorPlugins;
 using VirtualEditor.Docs;
+using VirtualEditor.Utils;
 using Font = Virtual3D.Draw.Font;
+using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
 
 namespace VirtualEditor.States
 {
@@ -735,12 +737,25 @@ namespace VirtualEditor.States
         {
             // --- Main Menu ---
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New 3D Scene", Icon = ProceduralIcons.New, OnClick = () => NewScene() });
-            fileMenu.AddItem(new IMenuItem { Text = "Open 3D Scene", Icon = ProceduralIcons.Load, OnClick = () => LoadScene() });
-            fileMenu.AddItem(new IMenuItem { Text = "Save 3D Scene", Icon = ProceduralIcons.Save, OnClick = () => SaveScene() });
+            fileMenu.AddItem(new IMenuItem { Text = "New 3D Scene", Icon = ProceduralIcons.New, OnClick = () => ConfirmIfUnsaved(NewScene) });
+            fileMenu.AddItem(new IMenuItem { Text = "Open 3D Scene", Icon = ProceduralIcons.Load, OnClick = () => ConfirmIfUnsaved(LoadScene) });
+            fileMenu.AddItem(new IMenuItem { Text = "Save 3D Scene", Icon = ProceduralIcons.Save, OnClick = () => SaveScene(), ShortcutText = "Ctrl+S" });
+            fileMenu.AddItem(new IMenuItem { Text = "Save 3D Scene As...", Icon = ProceduralIcons.Save, OnClick = () => SaveSceneAs() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Exit Editor", Icon = ProceduralIcons.Exit, OnClick = () => ExitEditor() });
+            fileMenu.AddItem(new IMenuItem { Text = "Exit Editor", Icon = ProceduralIcons.Exit, OnClick = () => ConfirmIfUnsaved(ExitEditor) });
             var fileTab = new IMenuItem("File", null) { SubMenu = fileMenu };
+
+            var editMenu = new IVerticalMenu();
+            editMenu.AddItem(new IMenuItem { Text = "Undo", OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
+            editMenu.AddItem(new IMenuItem { Text = "Redo", OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
+            editMenu.AddItem(new IMenuItem { IsSeparator = true });
+            editMenu.AddItem(new IMenuItem { Text = "Cut", OnClick = () => { EditorNodeCommands.CopySelectedNode(); EditorNodeCommands.DeleteSelectedNode(); }, ShortcutText = "Ctrl+X" });
+            editMenu.AddItem(new IMenuItem { Text = "Copy", OnClick = () => EditorNodeCommands.CopySelectedNode(), ShortcutText = "Ctrl+C" });
+            editMenu.AddItem(new IMenuItem { Text = "Paste", OnClick = () => EditorNodeCommands.PasteNode(), ShortcutText = "Ctrl+V" });
+            editMenu.AddItem(new IMenuItem { Text = "Duplicate", OnClick = () => EditorNodeCommands.DuplicateSelectedNode(), ShortcutText = "Ctrl+D" });
+            editMenu.AddItem(new IMenuItem { IsSeparator = true });
+            editMenu.AddItem(new IMenuItem { Text = "Delete", OnClick = () => EditorNodeCommands.DeleteSelectedNode(), ShortcutText = "Del" });
+            var editTab = new IMenuItem("Edit", null) { SubMenu = editMenu };
 
             // --- Windows Menu ---
             var windowsMenu = new IVerticalMenu();
@@ -837,6 +852,12 @@ namespace VirtualEditor.States
             nodeMenu.AddItem(new IMenuItem { IsSeparator = true });
             nodeMenu.AddItem(new IMenuItem
             {
+                Text = "Duplicate Node",
+                OnClick = () => EditorNodeCommands.DuplicateSelectedNode(),
+                ShortcutText = "Ctrl+D"
+            });
+            nodeMenu.AddItem(new IMenuItem
+            {
                 Text = "Delete Node",
                 OnClick = () => EditorNodeCommands.DeleteSelectedNode()
             });
@@ -851,6 +872,7 @@ namespace VirtualEditor.States
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
             _mainMenu.Position = new Vector2(0, 0);
             _mainMenu.AddItem(fileTab);
+            _mainMenu.AddItem(editTab);
             _mainMenu.AddItem(createTab);
             _mainMenu.AddItem(nodeTab);
             _mainMenu.AddItem(viewTab);
@@ -1074,6 +1096,27 @@ namespace VirtualEditor.States
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
         }
 
+        private void ConfirmIfUnsaved(Action proceed)
+        {
+            if (!HistoryManager.IsModified)
+            {
+                proceed();
+                return;
+            }
+
+            IUnsavedChangesDialog.Show(UI, "This scene has unsaved changes. Save before continuing?", choice =>
+            {
+                if (choice == UnsavedChangesChoice.Cancel)
+                    return;
+                if (choice == UnsavedChangesChoice.Save)
+                {
+                    SaveScene(() => proceed());
+                    return;
+                }
+                proceed();
+            });
+        }
+
         private void NewScene()
         {
             if (EditorGlobals.CurrentGraph == null)
@@ -1100,6 +1143,7 @@ namespace VirtualEditor.States
             EditorGlobals.ClearSelection();
             EditorGlobals.CurrentScenePath = null;
             HistoryManager.Clear();
+            HistoryManager.MarkSaved();
 
             graph.IsDirty = true;
             graph.StructureDirty = true;
@@ -1108,7 +1152,19 @@ namespace VirtualEditor.States
             _sceneViewWindow?.GameRenderer?.Bake(graph);
         }
 
-        private void SaveScene()
+        private void SaveScene(Action? afterSave = null)
+        {
+            if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
+            {
+                WriteSceneToPath(EditorGlobals.CurrentScenePath);
+                afterSave?.Invoke();
+                return;
+            }
+
+            SaveSceneAs(afterSave);
+        }
+
+        private void SaveSceneAs(Action? afterSave = null)
         {
             if (EditorGlobals.CurrentGraph == null) return;
 
@@ -1136,16 +1192,26 @@ namespace VirtualEditor.States
                 if (string.IsNullOrWhiteSpace(path) || EditorGlobals.CurrentGraph == null)
                     return;
 
-                Virtual3D.Core.SceneSerializer.SaveScene(
-                    EditorGlobals.CurrentGraph,
-                    path,
-                    EditorGlobals.ActiveGameCamera,
-                    _sceneViewWindow?.EditorCameraNode,
-                    EditorGlobals.EditorCameraYaw,
-                    EditorGlobals.EditorCameraPitch,
-                    NavigationEditor.Settings);
-                EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+                WriteSceneToPath(path);
+                afterSave?.Invoke();
             });
+        }
+
+        private void WriteSceneToPath(string path)
+        {
+            if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(path))
+                return;
+
+            Virtual3D.Core.SceneSerializer.SaveScene(
+                EditorGlobals.CurrentGraph,
+                path,
+                EditorGlobals.ActiveGameCamera,
+                _sceneViewWindow?.EditorCameraNode,
+                EditorGlobals.EditorCameraYaw,
+                EditorGlobals.EditorCameraPitch,
+                NavigationEditor.Settings);
+            EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            HistoryManager.MarkSaved();
         }
 
         private void LoadScene()
@@ -1215,6 +1281,8 @@ namespace VirtualEditor.States
 
                 Console.WriteLine($"[S3DEditor] Opened scene: {path}");
                 _sceneViewWindow?.NotifySceneEnvironmentChanged();
+                HistoryManager.Clear();
+                HistoryManager.MarkSaved();
             }
         }
 
@@ -1574,6 +1642,8 @@ namespace VirtualEditor.States
 
             float dt = (float)args.Time;
 
+            HandleSceneHotkeys();
+
             // Update ScriptManager to process file system watcher compile events
             Virtual3D.Scripting.ScriptManager.Instance.Update();
 
@@ -1643,6 +1713,47 @@ namespace VirtualEditor.States
             UpdateCameraSelector();
         }
 
+        private void HandleSceneHotkeys()
+        {
+            if (ProjectInfo.IsPlaySession || EditorHotkeys.IsTyping())
+                return;
+
+            if (GameInput.IsKeyPressed(Keys.Delete))
+            {
+                EditorNodeCommands.DeleteSelectedNode();
+                return;
+            }
+
+            if (!EditorHotkeys.ControlDown)
+                return;
+
+            if (GameInput.IsKeyPressed(Keys.S))
+            {
+                SaveScene();
+                return;
+            }
+            if (GameInput.IsKeyPressed(Keys.D))
+            {
+                EditorNodeCommands.DuplicateSelectedNode();
+                return;
+            }
+            if (GameInput.IsKeyPressed(Keys.C))
+            {
+                EditorNodeCommands.CopySelectedNode();
+                return;
+            }
+            if (GameInput.IsKeyPressed(Keys.X))
+            {
+                EditorNodeCommands.CopySelectedNode();
+                EditorNodeCommands.DeleteSelectedNode();
+                return;
+            }
+            if (GameInput.IsKeyPressed(Keys.V))
+            {
+                EditorNodeCommands.PasteNode();
+            }
+        }
+
         private void ShowGizmoStepPopup(UIControl anchor, bool isRotation)
         {
             _activeStepPopup?.Close();
@@ -1702,15 +1813,8 @@ namespace VirtualEditor.States
                 camNode.LocalPosition = new Vector3(0, 2, 5);
             }
 
-            var camComp = camNode.AddComponent<CameraComponent>();
-            EditorGlobals.CurrentGraph.AddRoot(camNode);
-
-            // Invalidate cache to force renderer update
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
-
-            EditorGlobals.SelectedNode = camNode;
-            EditorGlobals.SelectedObject = camNode;
+            camNode.AddComponent<CameraComponent>();
+            EditorNodeCommands.AddCreatedNode(camNode);
         }
 
         private void CreateSoundNode()
@@ -1722,13 +1826,7 @@ namespace VirtualEditor.States
                 Name = "Sound",
                 LocalPosition = GetSpawnPosition(false)
             };
-
-            EditorGlobals.CurrentGraph.AddRoot(soundNode);
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
-
-            EditorGlobals.SelectedNode = soundNode;
-            EditorGlobals.SelectedObject = soundNode;
+            EditorNodeCommands.AddCreatedNode(soundNode);
         }
 
         private void CreateFPSControllerNode()
@@ -1748,13 +1846,7 @@ namespace VirtualEditor.States
             Vector3 spawn = GetSpawnPosition(true);
             spawn.Y = fps.CapsuleHalfHeight;
             fps.LocalPosition = spawn;
-
-            EditorGlobals.CurrentGraph.AddRoot(fps);
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
-
-            EditorGlobals.SelectedNode = fps;
-            EditorGlobals.SelectedObject = fps;
+            EditorNodeCommands.AddCreatedNode(fps);
 
             var cam = fps.GetCamera();
             if (cam != null)
@@ -1814,12 +1906,7 @@ namespace VirtualEditor.States
                     OpenTK.Mathematics.MathHelper.DegreesToRadians(-45f));
             }
 
-            EditorGlobals.CurrentGraph.AddRoot(lightNode);
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
-
-            EditorGlobals.SelectedNode = lightNode;
-            EditorGlobals.SelectedObject = lightNode;
+            EditorNodeCommands.AddCreatedNode(lightNode);
         }
 
         private void CreatePrimitiveNode(string type)
@@ -1837,13 +1924,7 @@ namespace VirtualEditor.States
             if (primNode == null) return;
 
             primNode.LocalPosition = GetSpawnPosition(true);
-
-            EditorGlobals.CurrentGraph.AddRoot(primNode);
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
-
-            EditorGlobals.SelectedNode = primNode;
-            EditorGlobals.SelectedObject = primNode;
+            EditorNodeCommands.AddCreatedNode(primNode);
         }
 
         // -----------------------------------------------------------------------
@@ -1900,11 +1981,7 @@ namespace VirtualEditor.States
         {
             terrain.Name = "Terrain";
             terrain.LocalPosition = Vector3.Zero;
-            EditorGlobals.CurrentGraph!.AddRoot(terrain);
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
-            EditorGlobals.SelectedNode   = terrain;
-            EditorGlobals.SelectedObject = terrain;
+            EditorNodeCommands.AddCreatedNode(terrain);
         }
 
         private void UpdateCameraSelector()

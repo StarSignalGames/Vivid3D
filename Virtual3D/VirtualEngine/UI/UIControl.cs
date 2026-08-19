@@ -422,9 +422,38 @@ namespace Virtual3D.UI
                 return false;
 
             Vector2 mouse = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
-            Vector2 pos = GetAbsolutePosition();
-            return mouse.X >= pos.X && mouse.X <= pos.X + Size.X &&
-                   mouse.Y >= pos.Y && mouse.Y <= pos.Y + Size.Y;
+            return HitTestAt(mouse, out _);
+        }
+
+        /// <summary>
+        /// Inverse-projects <paramref name="mousePos"/> onto this control's world plane
+        /// (includes 3D rotation / perspective). True when the hit is inside Size.
+        /// </summary>
+        public bool HitTestAt(Vector2 mousePos, out Vector2 localHit)
+        {
+            Matrix4 m = GetWorldMatrix();
+
+            float Sx = mousePos.X;
+            float Sy = mousePos.Y;
+
+            float a = m.M11 - Sx * m.M14;
+            float b = m.M21 - Sx * m.M24;
+            float e = Sx * m.M44 - m.M41;
+
+            float c = m.M12 - Sy * m.M14;
+            float d = m.M22 - Sy * m.M24;
+            float f = Sy * m.M44 - m.M42;
+
+            float det = a * d - b * c;
+            if (Math.Abs(det) < 1e-6)
+            {
+                localHit = new Vector2(-1000, -1000);
+                return false;
+            }
+
+            localHit = new Vector2((e * d - b * f) / det, (a * f - e * c) / det);
+            return localHit.X >= 0.0f && localHit.X <= Size.X &&
+                   localHit.Y >= 0.0f && localHit.Y <= Size.Y;
         }
 
         public static UIControl? FindDeepestControlAt(UIControl root, Vector2 screenMousePos, Func<UIControl, bool> filter, UIControl? exclude = null)
@@ -442,9 +471,7 @@ namespace Virtual3D.UI
             // If no child matched, check if THIS control matches
             // NEW: Skip controls marked as internal for selection/hit-testing if they shouldn't be picked
             if (root.IsInternal) return null;
-            Vector2 absPos = root.GetAbsolutePosition();
-            bool isInside = screenMousePos.X >= absPos.X && screenMousePos.X <= absPos.X + root.Size.X &&
-                            screenMousePos.Y >= absPos.Y && screenMousePos.Y <= absPos.Y + root.Size.Y;
+            bool isInside = root.HitTestAt(screenMousePos, out _);
 
             if (isInside && filter(root))
             {
@@ -538,9 +565,10 @@ namespace Virtual3D.UI
         public void Render(Draw2D renderer, Font? font)
         {
             if (!IsVisible) return;
-            // Zero-size clipped panels (collapsed property categories) still walked every
-            // child and burned the Draw2D VBO — composite FX then blanked the rest of the UI.
-            if (Size.X <= 0.5f || Size.Y <= 0.5f)
+            // Collapsed clipped panels (e.g. property categories) previously still walked
+            // every child and burned the Draw2D VBO. Overlay controls such as GUI designer
+            // gizmos intentionally have zero layout size and still need OnRender.
+            if (ClipsContent && (Size.X <= 0.5f || Size.Y <= 0.5f))
                 return;
 
             Matrix4 localMatrix = GetLocalMatrix();
@@ -673,40 +701,9 @@ namespace Virtual3D.UI
             if (!IsVisible || !IsEnabled) return false;
 
             Vector2 mousePos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
-            
-            // Perspective-Correct 3D Hit Testing
-            // We want to find (lx, ly) such that Project((lx, ly, 0, 1) * WorldM) == MousePos
-            Matrix4 m = GetWorldMatrix();
-            
-            // X' = (lx*M11 + ly*M21 + M41) / (lx*M14 + ly*M24 + M44) = Sx
-            // Y' = (lx*M12 + ly*M22 + M42) / (lx*M14 + ly*M24 + M44) = Sy
-            
-            // lx(M11 - Sx*M14) + ly(M21 - Sx*M24) = Sx*M44 - M41
-            // lx(M12 - Sy*M14) + ly(M22 - Sy*M24) = Sy*M44 - M42
-            
-            float Sx = mousePos.X;
-            float Sy = mousePos.Y;
-            
-            float a = m.M11 - Sx * m.M14;
-            float b = m.M21 - Sx * m.M24;
-            float e = Sx * m.M44 - m.M41;
-            
-            float c = m.M12 - Sy * m.M14;
-            float d = m.M22 - Sy * m.M24;
-            float f = Sy * m.M44 - m.M42;
-            
-            float det = a * d - b * c;
-            if (Math.Abs(det) < 1e-6)
-            {
-                // Singular matrix (e.g. plane viewed edge-on)
-                LocalMouseHit = new Vector2(-1000, -1000);
-                return false;
-            }
-            
-            LocalMouseHit = new Vector2((e * d - b * f) / det, (a * f - e * c) / det);
-            
-            return LocalMouseHit.X >= 0.0f && LocalMouseHit.X <= Size.X &&
-                   LocalMouseHit.Y >= 0.0f && LocalMouseHit.Y <= Size.Y;
+            bool inside = HitTestAt(mousePos, out Vector2 localHit);
+            LocalMouseHit = localHit;
+            return inside;
         }
 
         public virtual bool ProcessInput(bool inputConsumed = false)
@@ -777,6 +774,11 @@ namespace Virtual3D.UI
                     // this parent gets a chance to handle it. We must NOT handle it if inputConsumed was true (e.g. parent clipped).
                     if (!inputConsumed && anyChildConsumed && GameInput.IsButtonReleased((int)MouseButton.Left) && GameUI.DragData != null)
                     {
+                        if (GameUI.DragData is Type dragType && dragType.IsSubclassOf(typeof(UIControl)))
+                        {
+                            return true;
+                        }
+
                         if (GetType().Name.Contains("Grid") || GetType().Name.Contains("SceneView") || GetType().Name.Contains("TreeView") || GetType().Name.Contains("SceneGraph"))
                         {
                             Console.WriteLine($"[UIControl] Drop Release check: {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");
@@ -865,6 +867,13 @@ namespace Virtual3D.UI
                     {
                         if (GameInput.IsButtonReleased((int)MouseButton.Left) && GameUI.DragData != null)
                         {
+                            // GUI designer palette drops (Type) are completed by IGUIViewport.
+                            // Generic OnDrop + EndDrag here races dock chrome and often cancels the drag.
+                            if (GameUI.DragData is Type dragType && dragType.IsSubclassOf(typeof(UIControl)))
+                            {
+                                return true;
+                            }
+
                             if (GetType().Name.Contains("Grid") || GetType().Name.Contains("SceneView") || GetType().Name.Contains("TreeView") || GetType().Name.Contains("SceneGraph"))
                             {
                                 Console.WriteLine($"[UIControl] Drop Release check (Primary): {GetType().Name} ({Name}) -> isInside={isInside}, mousePos={mousePos}, absPos={GetAbsolutePosition()}, size={Size}, localHit={LocalMouseHit}");

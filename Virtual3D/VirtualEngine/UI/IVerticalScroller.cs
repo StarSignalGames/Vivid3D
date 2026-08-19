@@ -40,6 +40,8 @@ namespace Virtual3D.UI
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
+            if (_isDragging && !GameInput.IsButtonDown((int)MouseButton.Left))
+                EndDrag();
             _wheelHold = Math.Max(0f, _wheelHold - (float)args.Time);
             float target = (_isHovered || _isDragging || _wheelHold > 0f) ? 1f : 0f;
             float blend = 1f - MathF.Exp(-ExpandSpeed * Math.Max(0f, (float)args.Time));
@@ -90,7 +92,16 @@ namespace Virtual3D.UI
         {
             base.OnMouseUp(button);
             if (button == MouseButton.Left)
-                _isDragging = false;
+                EndDrag();
+        }
+
+        public void ForceEndDrag() => EndDrag();
+
+        private void EndDrag()
+        {
+            _isDragging = false;
+            if (GameUI.MouseLockedControl == this)
+                GameUI.MouseLockedControl = null;
         }
 
         public override bool ProcessInput(bool inputConsumed = false)
@@ -101,12 +112,13 @@ namespace Virtual3D.UI
 
             if (_isDragging)
             {
-                OnMouseMove(LocalMouseHit);
-                if (GameInput.IsButtonReleased((int)MouseButton.Left))
+                if (!GameInput.IsButtonDown((int)MouseButton.Left))
                 {
-                    OnMouseUp(MouseButton.Left);
-                    if (GameUI.MouseLockedControl == this) GameUI.MouseLockedControl = null;
+                    EndDrag();
+                    return true;
                 }
+
+                OnMouseMove(LocalMouseHit);
                 return true;
             }
 

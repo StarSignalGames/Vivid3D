@@ -181,6 +181,7 @@ namespace VirtualEditor.Gizmos
                 _activeAxis = pickedAxis;
                 _isDragging = true;
                 CaptureOmniTranslateBaseline(mousePos, camera, viewportSize);
+                GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Move");
                 UpdateGizmoVisibility();
                 return true;
             }
@@ -196,6 +197,7 @@ namespace VirtualEditor.Gizmos
                 _dragGizmoRotation = RootNode.LocalRotation;
 
                 BeginRotateDragSession(mousePos, camera, viewportSize);
+                GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Rotate");
                 return true;
             }
 
@@ -387,7 +389,10 @@ namespace VirtualEditor.Gizmos
         public override void OnMouseUp(MouseButton button)
         {
             if (button == MouseButton.Left)
+            {
+                GizmoTransformHistory.Commit();
                 CancelDrag();
+            }
         }
 
         private void ReorderRingNodes()

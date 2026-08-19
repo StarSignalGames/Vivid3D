@@ -447,9 +447,60 @@ namespace VirtualEditor.States
 
         private void BuildProject()
         {
-            Console.WriteLine("[SCodeEditor] Triggering project build (stub)...");
-            // If there's an editor build system, we can invoke it. For now, log the action.
-            Notifications.Send("Build Project:", "Action started");
+            string projectPath = ProjectInfo.CurrentProjectPath;
+            if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
+            {
+                Notifications.Send("Build Project:", "No project folder selected.");
+                return;
+            }
+
+            EditorGlobals.RefreshGameProject(projectPath);
+
+            string projectName = new DirectoryInfo(projectPath).Name;
+            string csprojPath = Path.Combine(projectPath, projectName + ".csproj");
+            if (!File.Exists(csprojPath))
+            {
+                Notifications.Send("Build Project:", "Generated project file is missing.");
+                return;
+            }
+
+            Notifications.Send("Build Project:", "dotnet build started…");
+            try
+            {
+                var start = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "dotnet",
+                    Arguments = $"build \"{csprojPath}\" --nologo",
+                    WorkingDirectory = projectPath,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                var proc = System.Diagnostics.Process.Start(start);
+                if (proc == null)
+                {
+                    Notifications.Send("Build Project:", "Failed to start dotnet.");
+                    return;
+                }
+
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+                if (_consoleEditor != null)
+                {
+                    _consoleEditor.FullText += stdout + stderr + Environment.NewLine;
+                }
+
+                if (proc.ExitCode == 0)
+                    Notifications.Send("Build Project:", "Build succeeded.");
+                else
+                    Notifications.Send("Build Project:", $"Build failed (exit {proc.ExitCode}).");
+            }
+            catch (Exception ex)
+            {
+                Notifications.Send("Build Project:", ex.Message);
+            }
         }
 
         private void CloseEditor()

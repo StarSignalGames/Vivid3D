@@ -1,0 +1,89 @@
+=========================================================
+                 VIRTUAL3D ENGINE & EDITOR FEATURE LIST
+=========================================================
+
+---------------------------------------------------------
+                     GAME ENGINE CORE
+---------------------------------------------------------
+
+[ Vulkan Graphics & Hardware Ray Tracing ]
+• Hardware Ray Tracing: Full support for GPU-accelerated ray tracing using Vulkan. Constructs Bottom-Level and Top-Level Acceleration Structures (BLAS/TLAS) and handles Shader Binding Tables (SBT) to run custom ray-gen, closest-hit, and miss shaders.
+• Hybrid Render Pipeline: Combines traditional rasterized passes with ray-traced effects, giving you ultra-realistic shadows and reflections without tanking your framerate.
+• Dynamic Shader Compiler: Compiles GLSL shader code straight into binary SPIR-V at runtime, allowing rapid prototyping and hot-swapping visual assets.
+• Triple-Buffered Swapchain: Low-latency frame presenting with automated surface format matching, frame syncing, and synchronization semaphores.
+• DLSS, FSR 3 & TSR Upscaling: Built-in support for NVIDIA DLSS and AMD FidelityFX FSR 3, alongside our own custom Temporal Super Resolution (TSR) upscaler that uses motion vectors and sub-pixel jitter to reconstruct details.
+• Automatic Mesh Simplification & LOD System: Integrates C++ meshoptimizer via native bindings to automatically generate optimized Level of Detail (LOD) groups for static 3D meshes. Swaps levels dynamically at runtime using distance thresholds to minimize poly count and draw calls. Includes a session-based diagnostics logger that records LOD level transitions, camera distances, and fallback occurrences in real time to optimize asset budgets.
+
+[ OpenCL Retro Raycasting Engine ]
+• 2.5D Raycasting Pipeline: A retro-style 3D rendering pipeline capable of rendering textured walls, floors, ceilings, and dynamic lighting.
+• OpenCL GPU Acceleration: High-performance GPU-accelerated raycasting powered by OpenCL. Parallelizes column casting on the GPU using custom OpenCL kernels, texture atlases, and tile-map metadata buffers.
+• Multi-Threaded CPU Fallback: A robust, multi-threaded CPU fallback renderer that utilizes a concurrent texture cache and scales across available processor cores.
+
+[ Lighting & Global Illumination ]
+• Volumetric Fog & Atmospheric Lighting: Simulates physical light scattering through air and dust using a 3D Froxel grid (160x90x64), creating beautiful light shafts and foggy environments.
+• Dynamic Point & Spot Lights: Lightweight, fully dynamic light sources with real-time shadow mapping, customizable ranges, color blending, and spot angle controls.
+• OpenCL GPU Lightmap Baker: A blazing-fast, built-in light baker that calculates direct shadows and multi-bounce global illumination using native OpenCL GPU raycasting and automatic xatlas UV unwrapping.
+• Image-Based Lighting (IBL): Generates realistic environmental reflections and diffuse ambient light using high-dynamic-range (HDR) skybox cubemaps.
+
+[ Real-Time Post-Processing ]
+• Screen-Space Reflections (SSR): Computes high-fidelity reflections dynamically from the depth buffer and material properties, polished with bilateral blur filters.
+• Screen-Space Global Illumination (SSGI): Adds soft, natural ambient occlusion and indirect light bounces in screen space to make crevices and corners pop.
+• Cinematic Color Grading & Tone Mapping: Includes ACES film-style tone mapping, exposure control, saturation adjustments, and custom color wheels to establish your game's unique aesthetic.
+• Atmospheric Scattering & Fog: Recreates physical sunlight scatter for realistic sky gradients, horizon haze, and depth-based distance fog.
+• Defocus Depth of Field: Simulates physical camera lenses by splitting foreground/background layers and applying a smooth bilateral depth-weighted bokeh blur.
+• Motion Blur & Lens Flares: Renders smooth velocity-based motion blur alongside anamorphic flares that react dynamically to bright light sources.
+
+[ Entity Component System & World Management ]
+• Modular ECS Framework: A decoupled, memory-friendly architecture that keeps game data and logic systems separate for maximum CPU cache efficiency.
+• 3D Navigation & Pathfinding: Bakes walking meshes directly from scene geometry, supports custom agent settings, and maps dynamic navigation path searches.
+• Bounding Volume Hierarchies (BVH): Builds accelerated spatial index trees for meshes and scene objects to speed up line-of-sight raycasts and frustum culling.
+• Particle Systems: Spawns and simulates massive batches of CPU/GPU particles (sparks, smoke, explosions) with custom sprite sheet animations.
+• Skeletal Animations & 2D Blend Spaces: Decoupled skeletal system that deforms mesh vertices using interpolated bone weights. Supports 2D blend spaces that interpolate dynamically between multiple skeletal animations (e.g. idle, walk, run) based on 2D parameter coordinates (speed, direction) with configurable coordinate smoothing.
+• Water Simulation Component: A grid-based water rendering system with customizable dimensions and subdivisions. Features a specialized PBR water shader with dual scrolled normal maps for dynamic surface ripples, real-time depth-fade light absorption, and screen-space refraction.
+• Quake 3 BSP Level Loader: Imports and parses legacy Quake 3 BSP level structures. Rebuilds mesh faces, bezier patches, billboards, lightmap coordinates, entities, and collision brush boundaries directly into engine world coordinates.
+• V3D Proprietary Scene Format: A binary scene serializer (`V3D1`) that packages hierarchy structures, meshes, skeletons, animations, PBR materials, and camera settings into a compact, unified file format.
+
+[ Audio & Sound Design ]
+• 3D Spatial Audio: An OpenAL-based audio engine that positions sound effects dynamically in 3D space relative to the listener.
+• Software DSP Filters: Applies real-time digital signal processing directly to audio streams to create effects like echoes, delay loops, and environmental reverb.
+• Audio Streamer: Handles multi-channel music files, loops background tracks, and supports smooth volume cross-fades.
+
+[ Visual Shader Nodes & Logic Scripting ]
+• Visual Material Compiler: Compiles visual node trees into optimized shader code on the fly.
+• Math & Texture Mapping Nodes: Provides a rich library of mathematical functions, vector math, procedurally generated noise, and dynamic UV coordinate offsets.
+• Logic Graph Runtime: Evaluates custom node graphs, handles global/local variables, and runs conditional checks to control interactive events.
+
+[ User Interface System ]
+• Modular UI Toolkit: A core library of flexible layout controls (VBox, HBox, scrollboxes, dropdowns, and text boxes) to build game menus and editor panels.
+• Custom Styling & Theme Engine: Supports hot-swappable interface skins, including Arcade, Dark, Light, Sky, Station, and Beauty presets.
+• Procedural Vector Icon Library: A built-in repository of over 60 programmatically generated high-resolution vector icons (representing actions, tools, transport controls, and entities) that scale and recolor dynamically according to the active UI theme.
+
+
+---------------------------------------------------------
+                     GAME EDITOR TOOLSET
+---------------------------------------------------------
+
+[ Workspace & Project Management ]
+• Unified Editor Workspace: A multi-window docking environment with tab groups, customized hotkeys, and automated notifications to keep your workflow clean.
+• Project Manager & Launcher Hub: A standalone registry manager that discovers the engine editor, tracks active projects (names, authors, descriptions, and custom thumbnail covers), runs templates, configures workspace asset directories, and generates C# Visual Studio solutions.
+• Virtual File System (VFS) Browser: An asset manager with drag-and-drop support, showing models, materials, textures, and maps at a glance.
+• Secure Asset Packaging (YPAK): A resource pack system that bundles project files into highly optimized `data.content` and `data.index` archives. Supports Deflate compression and robust AES-GCM cryptographic encryption with embedded engine and project-specific keys to secure assets in shipped builds.
+
+[ Visual Designers & Graph Editors ]
+• Material Graph Designer: Wire up PBR textures and math nodes in a visual grid, with real-time preview rendering on 3D meshes.
+• Logic Flow Scripting: Build interactive game events, narrative choices, and triggers using visual node paths instead of writing raw code.
+• Post-Process Designer: An interactive interface to reorder, tweak, and stack camera post-effects in real time.
+• 2D Blend Space Editor: Map skeletal animations to a 2D coordinate grid and preview blended poses dynamically on character models in real time.
+• Dialogue & Conversation Editor: A branching conversation builder featuring a tree-based dialogue node structure. Developers can design complex narrative choices, input text lines, configure duration timing, and link audio paths directly to specific conversation nodes.
+• Integrated Scripting IDE: A built-in code editor window featuring real-time C# compilation and semantic analysis powered by Roslyn. Provides semantic syntax highlighting, an interactive IntelliSense autocomplete popup, and error diagnosis for rapid gameplay scripting.
+
+[ World Building & Level Design ]
+• 3D Level Designer: Place tiles, sculpt layouts, paint textures, and position meshes using a grid-snapping viewport.
+• 3D Gizmos: Interactive viewport overlays to grab, rotate, and scale models naturally in 3D space.
+• Constructive Solid Geometry (CSG) Brushes: Build complex architectural layouts directly in the editor using boolean operations (Add, Cut, Intersect, Split, and Carve) to sculpt, carve, and combine static mesh geometry.
+• Retro 2.5D Raycast Editor: A dedicated design environment for creating classic 2.5D grid-based levels, featuring texture mapping, real-time light placement, and hot-swappable CPU/GPU render previewing.
+• AI & Physics Preview: Test navigation meshes, bake collision boundaries, and adjust active pathfinding setups directly inside the editor.
+
+[ Cinematics & Special Effects ]
+• Cinematic Timeline & Narration System: Arrange camera paths, audio cues, actor skeletal animations, and post-processing properties along a visual multi-track time grid. Features an advanced narration track capable of rendering typewriter-style scrolling subtitles with character-by-character fading and alignment controls.
+• FX Studio & Lightmapper: Tweak particle behaviors and configure GPU lightmap bakes with real-time progress updates.

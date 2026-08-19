@@ -65,7 +65,7 @@ namespace VirtualEditor.States
                 DisableScrollbar = true
             };
 
-            _hubView = new EditorHubView(Window, SelectProjectPath)
+            _hubView = new EditorHubView(Window, SelectProjectPath, CreateNewProject)
             {
                 Size = _editorWindow.Size,
                 Position = Vector2.Zero
@@ -299,6 +299,42 @@ namespace VirtualEditor.States
                     "Project Path Updated",
                     path,
                     image: ProjectIcons.V3DProject);
+            });
+        }
+
+        private void CreateNewProject()
+        {
+            FolderBrowser.Show(UI, new FolderBrowserOptions
+            {
+                MemoryKey = "SEditorMain.NewProject",
+                Title = "New Project Folder",
+                Description = "Choose an empty folder (or a new folder name) for the project.",
+                InitialPath = ProjectInfo.CurrentProjectPath,
+                SelectButtonText = "Create Project",
+                HighlightProjectRoots = true
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    return;
+
+                if (Directory.Exists(path) && Directory.GetFileSystemEntries(path).Length > 0
+                    && !File.Exists(Path.Combine(path, "project.info")))
+                {
+                    IMessageBox.Show(UI, "Folder Not Empty",
+                        "Choose an empty folder, or a folder that already has project.info.");
+                    return;
+                }
+
+                if (!ProjectTemplate.Create(path, out string error))
+                {
+                    IMessageBox.Show(UI, "New Project Failed", error);
+                    return;
+                }
+
+                ProjectInfo.CurrentProjectPath = path;
+                _hubView?.SetProjectPath(path);
+                EditorGlobals.SaveEditorConfig();
+                Notifications.Send("Project Created", path, image: ProjectIcons.V3DProject);
             });
         }
 

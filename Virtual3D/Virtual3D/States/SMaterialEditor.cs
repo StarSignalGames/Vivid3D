@@ -20,6 +20,7 @@ using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
 using Virtual3D.Scripting;
 using Font = Virtual3D.Draw.Font;
 using VirtualEditor.Graphs;
+using VirtualEditor.Utils;
 
 namespace VirtualEditor.States
 {
@@ -67,9 +68,9 @@ namespace VirtualEditor.States
 
             // Edit Menu
             var editMenu = new IVerticalMenu();
-            editMenu.AddItem(new IMenuItem { Text = "Cut", Icon = ProceduralIcons.Cut, OnClick = () => { /* TODO */ }, ShortcutText = "Ctrl+X" });
-            editMenu.AddItem(new IMenuItem { Text = "Copy", Icon = ProceduralIcons.Copy, OnClick = () => { /* TODO */ }, ShortcutText = "Ctrl+C" });
-            editMenu.AddItem(new IMenuItem { Text = "Paste", Icon = ProceduralIcons.Paste, OnClick = () => { /* TODO */ }, ShortcutText = "Ctrl+V" });
+            editMenu.AddItem(new IMenuItem { Text = "Cut", Icon = ProceduralIcons.Cut, OnClick = () => GraphClipboard.Cut(_materialGraph?.Editor), ShortcutText = "Ctrl+X" });
+            editMenu.AddItem(new IMenuItem { Text = "Copy", Icon = ProceduralIcons.Copy, OnClick = () => GraphClipboard.Copy(_materialGraph?.Editor), ShortcutText = "Ctrl+C" });
+            editMenu.AddItem(new IMenuItem { Text = "Paste", Icon = ProceduralIcons.Paste, OnClick = () => GraphClipboard.Paste(_materialGraph?.Editor), ShortcutText = "Ctrl+V" });
 
             var editItem = new IMenuItem("Edit", null) { SubMenu = editMenu };
             _mainMenu.AddItem(editItem);
@@ -817,6 +818,16 @@ namespace VirtualEditor.States
             {
                 DocsCaptureSession.Tick(() => Window?.Close());
                 return;
+            }
+
+            if (EditorHotkeys.ControlDown && !EditorHotkeys.IsTyping())
+            {
+                if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.C))
+                    GraphClipboard.Copy(_materialGraph?.Editor);
+                else if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.X))
+                    GraphClipboard.Cut(_materialGraph?.Editor);
+                else if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.V))
+                    GraphClipboard.Paste(_materialGraph?.Editor);
             }
 
             if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space))

@@ -60,6 +60,9 @@ namespace Virtual3D.UI
 
         public override float GetContentHeight()
         {
+            if (AutoSizeChildren)
+                return Size.Y;
+
             if (Children.Count == 0) return Padding.Y + Padding.W;
             
             float h = Padding.Y;

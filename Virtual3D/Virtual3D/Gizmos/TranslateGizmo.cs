@@ -68,6 +68,7 @@ namespace VirtualEditor.Gizmos
             _isDragging = true;
             _initialMousePos = mousePos;
             CaptureTranslateBaseline(mousePos, camera, viewportSize);
+            GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Move");
             return true;
         }
 
@@ -261,7 +262,10 @@ namespace VirtualEditor.Gizmos
         public override void OnMouseUp(MouseButton button)
         {
             if (button == MouseButton.Left)
+            {
+                GizmoTransformHistory.Commit();
                 CancelDrag();
+            }
         }
 
         private static void TransformVertex(Vector3 localPos, Vector3 localNormal, string planeType, out Vector3 worldPos, out Vector3 worldNormal)

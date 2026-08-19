@@ -48,6 +48,12 @@ namespace Virtual3D.Core
 
         public void Execute()
         {
+            if (_ui != null && _obj is Virtual3D.UI.UIControl ctrl)
+            {
+                _ui.DetachControl(ctrl);
+                return;
+            }
+
             if (_parent != null)
             {
                 _parent.RemoveChild(_obj);
@@ -56,10 +62,6 @@ namespace Virtual3D.Core
             {
                 if (_obj is ParticleEmitter emitter) _map.ParticleEmitters.Remove(emitter);
                 else _map.Objects.Remove(_obj);
-            }
-            else if (_ui != null && _obj is Virtual3D.UI.UIControl ctrl)
-            {
-                _ui.RemoveControl(ctrl);
             }
         }
 

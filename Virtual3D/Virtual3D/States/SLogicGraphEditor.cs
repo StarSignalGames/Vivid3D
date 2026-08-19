@@ -11,8 +11,10 @@ using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 using Font = Virtual3D.Draw.Font;
 using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
+using VirtualEditor.Utils;
 
 namespace VirtualEditor.States
 {
@@ -66,6 +68,15 @@ namespace VirtualEditor.States
             }
 
             Console.WriteLine("[SLogicGraphEditor] Workspace initialized.");
+        }
+
+        private static string GraphsDirectory()
+        {
+            string project = ProjectInfo.CurrentProjectPath ?? "";
+            string dir = Path.Combine(project, "graphs");
+            if (!string.IsNullOrWhiteSpace(project))
+                Directory.CreateDirectory(dir);
+            return Directory.Exists(dir) ? dir : project;
         }
 
         private static void EnsureUiFonts()
@@ -212,9 +223,7 @@ namespace VirtualEditor.States
 
         private void LoadGraph()
         {
-            string initialDir = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", "test/graphs");
-            if (!Directory.Exists(initialDir))
-                initialDir = ProjectInfo.CurrentProjectPath ?? "";
+            string initialDir = GraphsDirectory();
 
             FileBrowser.Show(UI, new FileBrowserOptions
             {
@@ -253,9 +262,7 @@ namespace VirtualEditor.States
         {
             if (_graph == null) return;
 
-            string initialDir = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", "test/graphs");
-            if (!Directory.Exists(initialDir))
-                initialDir = ProjectInfo.CurrentProjectPath ?? "";
+            string initialDir = GraphsDirectory();
 
             FileBrowser.Show(UI, new FileBrowserOptions
             {
@@ -264,7 +271,7 @@ namespace VirtualEditor.States
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = initialDir,
                 InitialFileName = string.IsNullOrWhiteSpace(_currentFilePath)
-                    ? "test_logic.lgraph"
+                    ? "logic.lgraph"
                     : Path.GetFileName(LogicGraphSerializer.EnsureExtension(_currentFilePath)),
                 Filter = "*.lgraph",
                 FilterDisplayName = "Logic Graph",
@@ -295,8 +302,7 @@ namespace VirtualEditor.States
             string? savePath = _currentFilePath;
             if (string.IsNullOrEmpty(savePath))
             {
-                string dir = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", "test/graphs");
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                string dir = GraphsDirectory();
                 savePath = Path.Combine(dir, "autosave_logic.lgraph");
             }
             else
@@ -318,7 +324,41 @@ namespace VirtualEditor.States
 
         private void CompileGraph()
         {
-            Console.WriteLine("[SLogicGraphEditor] Compiling Logic Graph... (Not implemented)");
+            if (_graph == null)
+            {
+                Notifications.Send("Logic Graph:", "No graph to compile.");
+                return;
+            }
+
+            var errors = new List<string>();
+            foreach (var link in _graph.Links)
+            {
+                if (link.Start?.Owner == null || link.End?.Owner == null
+                    || !_graph.Nodes.Contains(link.Start.Owner)
+                    || !_graph.Nodes.Contains(link.End.Owner))
+                {
+                    errors.Add("Dangling link between missing nodes.");
+                }
+            }
+
+            try
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "v3d_logic_compile.lgraph");
+                LogicGraphSerializer.Save(tmp, _graph);
+                _ = LogicGraphSerializer.Load(tmp);
+            }
+            catch (Exception ex)
+            {
+                errors.Add(ex.Message);
+            }
+
+            if (errors.Count > 0)
+            {
+                IMessageBox.Show(UI, "Logic Graph Compile Failed", string.Join("\n", errors));
+                return;
+            }
+
+            Notifications.Send("Logic Graph:", $"{_graph.Nodes.Count} nodes, {_graph.Links.Count} links — valid.");
         }
 
         private void AutoClean()

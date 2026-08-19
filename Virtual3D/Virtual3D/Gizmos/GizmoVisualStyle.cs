@@ -332,6 +332,27 @@ namespace VirtualEditor.Gizmos
             return new Mesh(vertices.ToArray(), indices.ToArray());
         }
 
+        public static Mesh CreateScaleHandle(Vector4 outlineColor)
+        {
+            var vertices = new List<Vertex>();
+            var indices = new List<uint>();
+
+            Vector3 shaftStart = Vector3.Zero;
+            Vector3 shaftEnd = new Vector3(0, TranslateHeadStart, 0);
+            AddSegment(shaftStart, shaftEnd, OuterThickness, outlineColor, vertices, indices);
+            AddSegment(shaftStart, shaftEnd, InnerThickness, InnerFill, vertices, indices);
+            AppendSolidCube(new Vector3(0, TranslateHeadEnd, 0), OmniAxisCubeHalfSize * 1.65f, outlineColor, vertices, indices);
+            return new Mesh(vertices.ToArray(), indices.ToArray());
+        }
+
+        public static Mesh CreateScaleUniformHandle()
+        {
+            var vertices = new List<Vertex>();
+            var indices = new List<uint>();
+            AppendSolidCube(Vector3.Zero, OmniAxisCubeHalfSize * 1.9f, OmniCenterColor, vertices, indices);
+            return new Mesh(vertices.ToArray(), indices.ToArray());
+        }
+
         public static Mesh CreateLowPolySphereMesh(Vector3 center, float radius, Vector4 color)
         {
             var vertices = new List<Vertex>();

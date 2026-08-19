@@ -191,6 +191,9 @@ namespace Virtual3D.UI
             if (!IsVisible || !IsEnabled) return false;
             UpdateLocalMouseHit();
 
+            if (GameUI.DragData != null && GameUI.DragData is not IWindow)
+                return base.ProcessInput(inputConsumed);
+
             Vector2 mouse = LocalMouseHit;
             _hoveredCloseTabIndex = -1;
 

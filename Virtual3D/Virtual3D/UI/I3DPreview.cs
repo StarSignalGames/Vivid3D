@@ -633,6 +633,14 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new RotateGizmo();
                 }
             }
+            else if (EditorGlobals.EditMode == ObjectEditMode.Scale)
+            {
+                if (EditorGlobals.CurrentGizmo is not ScaleGizmo)
+                {
+                    RemoveCurrentGizmoRoot();
+                    EditorGlobals.CurrentGizmo = new ScaleGizmo();
+                }
+            }
             else
             {
                 RemoveCurrentGizmoRoot();

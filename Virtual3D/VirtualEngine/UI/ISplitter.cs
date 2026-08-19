@@ -420,6 +420,17 @@ namespace Virtual3D.UI
                 return true;
             }
 
+            // Grip hover consumes the whole subtree. If another control already owns the
+            // mouse (scrollbar, slider), or a palette/content drag is in progress, that
+            // would drop mouse-up and leave the drag unhandled.
+            if ((GameUI.MouseLockedControl != null && GameUI.MouseLockedControl != this)
+                || (GameUI.DragData != null && GameUI.DragData is not IWindow))
+            {
+                _isPaneHovered = false;
+                CursorKind = null;
+                return base.ProcessInput(inputConsumed);
+            }
+
             // High priority: check if we are over the pane.
             // If we are, we should get the click BEFORE children to prevent overlap issues
             bool overPane = !inputConsumed && isInside && IsMouseOverPane();

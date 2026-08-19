@@ -18,11 +18,9 @@ namespace VirtualEditor.UI
         private struct GuideCandidate
         {
             public UIControl Control;
-            public GuideEdge Edge;
             public float Value;
-            public bool IsVertical; // true = X axis (left/right), false = Y axis (top/bottom)
-            public Vector2 AbsPos;
-            public Vector2 Size;
+            public bool IsVertical;
+            public Vector2 Vertex;
         }
 
         private struct ActiveGuideLine
@@ -71,19 +69,18 @@ namespace VirtualEditor.UI
 
         private bool _hasSnapLockX;
         private float _snapLockXValue;
-        private GuideEdge _snapLockXMovingEdge;
+        private int _snapLockXMovingVertex;
         private UIControl? _snapLockXPartner;
-        private GuideEdge _snapLockXPartnerEdge;
 
         private bool _hasSnapLockY;
         private float _snapLockYValue;
-        private GuideEdge _snapLockYMovingEdge;
+        private int _snapLockYMovingVertex;
         private UIControl? _snapLockYPartner;
-        private GuideEdge _snapLockYPartnerEdge;
 
         public GUIDesignerGizmo()
         {
             IsVisible = true;
+            IsInternal = true;
         }
 
         public override void OnUpdate(FrameEventArgs args)
@@ -104,8 +101,8 @@ namespace VirtualEditor.UI
                 _rotationGizmoAlpha = 0f;
             }
 
-            bool ctrlHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl);
-            bool inGizmoArea = ctrlHeld && IsMouseInGizmoBounds(target);
+            bool rotModHeld = IsRotationModifierDown();
+            bool inGizmoArea = rotModHeld && IsMouseInGizmoBounds(target);
             bool keepVisible = GameUI.MouseLockedControl == this
                 && _activeHandle is ResizeHandle.RotateX or ResizeHandle.RotateY or ResizeHandle.RotateZ;
             float targetAlpha = (inGizmoArea || keepVisible) ? 1f : 0f;
@@ -344,7 +341,7 @@ namespace VirtualEditor.UI
                             ResizeHandle.RotateZ => "Rotate Z",
                             _ => "Resize"
                         };
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.UIControlTransformCommand(
+                        Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.UIControlTransformCommand(
                             target,
                             _controlStartPos, target.Position,
                             _controlStartSize, target.Size,
@@ -365,6 +362,7 @@ namespace VirtualEditor.UI
                         Vector2 currentParentMouse = GetLocalMouseHitOnPlane(parentWorldM, localMousePos);
                         Vector2 parentDelta = currentParentMouse - _parentDragStartPos;
                         target.Position = _controlStartPos + parentDelta;
+                        ApplyTranslateStep(target);
                         ApplySmartGuides(target, isMove: true);
                     }
                     else if (_activeHandle is ResizeHandle.RotateX or ResizeHandle.RotateY or ResizeHandle.RotateZ)
@@ -375,6 +373,7 @@ namespace VirtualEditor.UI
                     else
                     {
                         ApplyResizeFromMouse(target, localMousePos);
+                        ApplyResizeStep(target);
                         ApplySmartGuides(target, isMove: false);
                     }
                 }
@@ -435,8 +434,7 @@ namespace VirtualEditor.UI
 
             _hoveredRotationHandle = ResizeHandle.None;
             var hoverTarget = GUIDesignerGlobals.CurrentControl;
-            bool ctrlHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl);
-            if (ctrlHeld && hoverTarget != null && SupportsRotationHandle(hoverTarget))
+            if (IsRotationModifierDown() && hoverTarget != null && SupportsRotationHandle(hoverTarget))
                 _hoveredRotationHandle = PickRotationHandle(localMouse, size);
 
             // In selection/editor mode, if we are NOT interacting with gizmo,
@@ -447,8 +445,7 @@ namespace VirtualEditor.UI
         protected virtual ResizeHandle GetHandleAt(Vector2 localMouse, Vector2 size, float hs)
         {
             var target = GUIDesignerGlobals.CurrentControl;
-            bool ctrlHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl);
-            if (ctrlHeld && target != null && SupportsRotationHandle(target))
+            if (IsRotationModifierDown() && target != null && SupportsRotationHandle(target))
             {
                 ResizeHandle rot = PickRotationHandle(localMouse, size);
                 if (rot != ResizeHandle.None) return rot;
@@ -484,6 +481,14 @@ namespace VirtualEditor.UI
             return p.W != 0f ? p.Xy / p.W : p.Xy;
         }
 
+        protected static bool IsRotationModifierDown()
+        {
+            return GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl)
+                || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl)
+                || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftAlt)
+                || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightAlt);
+        }
+
         protected static void ConsolidateRotationToTd(UIControl target)
         {
             if (Math.Abs(target.Rotation) > 0.001f)
@@ -515,12 +520,13 @@ namespace VirtualEditor.UI
             {
                 case ResizeHandle.RotateX:
                     // Vertical mouse motion -> pitch (X axis); 1 px always = DegreesPerPixel
-                    td.X = _controlStartTdRotation.X - dragPx.Y * DegreesPerPixel;
+                    td.X = _controlStartTdRotation.X + dragPx.Y * DegreesPerPixel;
                     break;
 
                 case ResizeHandle.RotateY:
-                    // Horizontal mouse motion -> yaw (Y axis)
-                    td.Y = _controlStartTdRotation.Y + dragPx.X * DegreesPerPixel;
+                    // Horizontal mouse motion -> yaw (Y axis). Screen-space X is inverted vs
+                    // CreateRotationY so dragging right turns the control the same way it looks.
+                    td.Y = _controlStartTdRotation.Y - dragPx.X * DegreesPerPixel;
                     break;
 
                 case ResizeHandle.RotateZ:
@@ -539,9 +545,37 @@ namespace VirtualEditor.UI
                 td.Y = MathF.Round(td.Y / 15f) * 15f;
                 td.Z = MathF.Round(td.Z / 15f) * 15f;
             }
+            else if (GUIDesignerGlobals.RotateStepMode)
+            {
+                float step = GUIDesignerGlobals.RotateStepDegrees;
+                td.X = GUIDesignerGlobals.SnapDelta(_controlStartTdRotation.X, td.X, step);
+                td.Y = GUIDesignerGlobals.SnapDelta(_controlStartTdRotation.Y, td.Y, step);
+                td.Z = GUIDesignerGlobals.SnapDelta(_controlStartTdRotation.Z, td.Z, step);
+            }
 
             target.Rotation = 0f;
             target.TDRotation = td;
+        }
+
+        private void ApplyTranslateStep(UIControl target)
+        {
+            if (!GUIDesignerGlobals.TranslateStepMode) return;
+            float step = GUIDesignerGlobals.TranslateStepPx;
+            target.Position = new Vector2(
+                GUIDesignerGlobals.SnapDelta(_controlStartPos.X, target.Position.X, step),
+                GUIDesignerGlobals.SnapDelta(_controlStartPos.Y, target.Position.Y, step));
+        }
+
+        private void ApplyResizeStep(UIControl target)
+        {
+            if (!GUIDesignerGlobals.ResizeStepMode) return;
+            float step = GUIDesignerGlobals.ResizeStepPx;
+            target.Position = new Vector2(
+                GUIDesignerGlobals.SnapDelta(_controlStartPos.X, target.Position.X, step),
+                GUIDesignerGlobals.SnapDelta(_controlStartPos.Y, target.Position.Y, step));
+            target.Size = new Vector2(
+                Math.Max(1f, GUIDesignerGlobals.SnapDelta(_controlStartSize.X, target.Size.X, step)),
+                Math.Max(1f, GUIDesignerGlobals.SnapDelta(_controlStartSize.Y, target.Size.Y, step)));
         }
 
         protected Matrix4 BuildLocalMatrix(UIControl target, Vector2 size, Vector2 position)
@@ -872,8 +906,8 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>
-        /// Snap moving/resized edges to nearby control edges (L/R/T/B), with hysteresis release
-        /// and guide lines drawn to the closest matching control.
+        /// Snap to projected vertices of sibling/parent controls (rotation-aware).
+        /// Axis-aligned magenta guides pass through those corners.
         /// </summary>
         private void ApplySmartGuides(UIControl target, bool isMove)
         {
@@ -889,7 +923,7 @@ namespace VirtualEditor.UI
                 return;
 
             _guideScratch.Clear();
-            CollectGuideCandidates(OwnerUI, target, _guideScratch);
+            CollectGuideCandidates(target, _guideScratch);
             if (_guideScratch.Count == 0)
             {
                 _hasSnapLockX = false;
@@ -897,18 +931,15 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            Vector2 abs = target.GetAbsolutePosition();
-            Vector2 size = target.Size;
-
             if (isMove)
             {
-                ApplyMoveAxisSnap(target, ref abs, size, vertical: true, affectL, affectR);
-                abs = target.GetAbsolutePosition();
-                size = target.Size;
-                ApplyMoveAxisSnap(target, ref abs, size, vertical: false, affectT, affectB);
+                ApplyMoveAxisSnap(target, vertical: true);
+                ApplyMoveAxisSnap(target, vertical: false);
             }
-            else
+            else if (IsAxisAligned(target))
             {
+                Vector2 abs = target.GetAbsolutePosition();
+                Vector2 size = target.Size;
                 ApplyResizeEdgeSnap(target, ref abs, ref size, GuideEdge.Left, affectL);
                 abs = target.GetAbsolutePosition();
                 size = target.Size;
@@ -922,37 +953,22 @@ namespace VirtualEditor.UI
             }
         }
 
-        private void ApplyMoveAxisSnap(
-            UIControl target,
-            ref Vector2 abs,
-            Vector2 size,
-            bool vertical,
-            bool affectPrimary,
-            bool affectSecondary)
+        private void ApplyMoveAxisSnap(UIControl target, bool vertical)
         {
-            GuideEdge primaryEdge = vertical ? GuideEdge.Left : GuideEdge.Top;
-            GuideEdge secondaryEdge = vertical ? GuideEdge.Right : GuideEdge.Bottom;
+            Vector2[] movingCorners = GetProjectedCorners(target);
             bool hasLock = vertical ? _hasSnapLockX : _hasSnapLockY;
 
-            // Hysteresis: stay locked until raw edge drifts past release distance.
             if (hasLock)
             {
-                GuideEdge lockedEdge = vertical ? _snapLockXMovingEdge : _snapLockYMovingEdge;
+                int lockedVertex = vertical ? _snapLockXMovingVertex : _snapLockYMovingVertex;
                 float lockValue = vertical ? _snapLockXValue : _snapLockYValue;
                 UIControl? partner = vertical ? _snapLockXPartner : _snapLockYPartner;
-                GuideEdge partnerEdge = vertical ? _snapLockXPartnerEdge : _snapLockYPartnerEdge;
-
-                float rawEdge = GetEdgeValue(abs, size, lockedEdge);
-                if (Math.Abs(rawEdge - lockValue) <= GuideReleasePx && partner != null)
+                lockedVertex = Math.Clamp(lockedVertex, 0, 3);
+                float raw = vertical ? movingCorners[lockedVertex].X : movingCorners[lockedVertex].Y;
+                if (Math.Abs(raw - lockValue) <= GuideReleasePx && partner != null)
                 {
-                    float delta = lockValue - rawEdge;
-                    if (vertical)
-                        target.Position = new Vector2(target.Position.X + delta, target.Position.Y);
-                    else
-                        target.Position = new Vector2(target.Position.X, target.Position.Y + delta);
-
-                    abs = target.GetAbsolutePosition();
-                    AddGuideLine(abs, size, lockedEdge, partner, partnerEdge, vertical);
+                    ApplyCanvasAxisDelta(target, vertical, lockValue - raw);
+                    AddGuideLine(target, partner, lockValue, vertical);
                     return;
                 }
 
@@ -960,67 +976,49 @@ namespace VirtualEditor.UI
                 else { _hasSnapLockY = false; _snapLockYPartner = null; }
             }
 
-            if (!TryFindBestMoveSnap(abs, size, vertical, affectPrimary, primaryEdge, affectSecondary, secondaryEdge,
-                    out GuideEdge movingEdge, out float guideValue, out GuideCandidate partnerCand, out float bestDelta))
+            if (!TryFindBestVertexSnap(movingCorners, vertical, out int movingVertex, out float guideValue, out GuideCandidate partnerCand))
                 return;
+
+            float current = vertical ? movingCorners[movingVertex].X : movingCorners[movingVertex].Y;
+            ApplyCanvasAxisDelta(target, vertical, guideValue - current);
 
             if (vertical)
             {
-                target.Position = new Vector2(target.Position.X + bestDelta, target.Position.Y);
                 _hasSnapLockX = true;
                 _snapLockXValue = guideValue;
-                _snapLockXMovingEdge = movingEdge;
+                _snapLockXMovingVertex = movingVertex;
                 _snapLockXPartner = partnerCand.Control;
-                _snapLockXPartnerEdge = partnerCand.Edge;
             }
             else
             {
-                target.Position = new Vector2(target.Position.X, target.Position.Y + bestDelta);
                 _hasSnapLockY = true;
                 _snapLockYValue = guideValue;
-                _snapLockYMovingEdge = movingEdge;
+                _snapLockYMovingVertex = movingVertex;
                 _snapLockYPartner = partnerCand.Control;
-                _snapLockYPartnerEdge = partnerCand.Edge;
             }
 
-            abs = target.GetAbsolutePosition();
-            AddGuideLine(abs, size, movingEdge, partnerCand.Control, partnerCand.Edge, vertical);
+            AddGuideLine(target, partnerCand.Control, guideValue, vertical);
         }
 
-        private bool TryFindBestMoveSnap(
-            Vector2 abs,
-            Vector2 size,
+        private bool TryFindBestVertexSnap(
+            Vector2[] movingCorners,
             bool vertical,
-            bool affectPrimary,
-            GuideEdge primaryEdge,
-            bool affectSecondary,
-            GuideEdge secondaryEdge,
-            out GuideEdge movingEdge,
+            out int movingVertex,
             out float guideValue,
-            out GuideCandidate partner,
-            out float bestDelta)
+            out GuideCandidate partner)
         {
-            movingEdge = primaryEdge;
+            movingVertex = 0;
             guideValue = 0f;
             partner = default;
-            bestDelta = 0f;
 
-            float bestEdgeDist = float.MaxValue;
+            GetCornerBounds(movingCorners, out Vector2 moveMin, out Vector2 moveMax);
+            float bestDist = float.MaxValue;
             float bestSpatial = float.MaxValue;
             bool found = false;
 
-            GuideEdge bestMovingEdge = primaryEdge;
-            float bestGuideValue = 0f;
-            GuideCandidate bestPartner = default;
-            float bestD = 0f;
-
-            for (int pass = 0; pass < 2; pass++)
+            for (int v = 0; v < movingCorners.Length; v++)
             {
-                GuideEdge edge = pass == 0 ? primaryEdge : secondaryEdge;
-                bool enabled = pass == 0 ? affectPrimary : affectSecondary;
-                if (!enabled) continue;
-
-                float edgeVal = GetEdgeValue(abs, size, edge);
+                float edgeVal = vertical ? movingCorners[v].X : movingCorners[v].Y;
                 for (int i = 0; i < _guideScratch.Count; i++)
                 {
                     var cand = _guideScratch[i];
@@ -1029,27 +1027,20 @@ namespace VirtualEditor.UI
                     float dist = Math.Abs(edgeVal - cand.Value);
                     if (dist > GuideSnapPx) continue;
 
-                    float spatial = PerpendicularDistance(abs, size, cand.AbsPos, cand.Size, vertical);
-                    if (dist < bestEdgeDist - 0.01f
-                        || (Math.Abs(dist - bestEdgeDist) <= 0.01f && spatial < bestSpatial))
+                    Vector2[] pCorners = GetProjectedCorners(cand.Control);
+                    GetCornerBounds(pCorners, out Vector2 pMin, out Vector2 pMax);
+                    float spatial = PerpendicularBoundsDistance(moveMin, moveMax, pMin, pMax, vertical);
+                    if (dist < bestDist - 0.01f
+                        || (Math.Abs(dist - bestDist) <= 0.01f && spatial < bestSpatial))
                     {
-                        bestEdgeDist = dist;
+                        bestDist = dist;
                         bestSpatial = spatial;
-                        bestMovingEdge = edge;
-                        bestGuideValue = cand.Value;
-                        bestPartner = cand;
-                        bestD = cand.Value - edgeVal;
+                        movingVertex = v;
+                        guideValue = cand.Value;
+                        partner = cand;
                         found = true;
                     }
                 }
-            }
-
-            if (found)
-            {
-                movingEdge = bestMovingEdge;
-                guideValue = bestGuideValue;
-                partner = bestPartner;
-                bestDelta = bestD;
             }
 
             return found;
@@ -1065,37 +1056,13 @@ namespace VirtualEditor.UI
             if (!enabled) return;
 
             bool vertical = movingEdge is GuideEdge.Left or GuideEdge.Right;
-            bool hasLock = vertical ? _hasSnapLockX : _hasSnapLockY;
-            GuideEdge lockMovingEdge = vertical ? _snapLockXMovingEdge : _snapLockYMovingEdge;
-
-            // Only keep hysteresis lock if it matches this moving edge.
-            if (hasLock && lockMovingEdge == movingEdge)
-            {
-                float lockValue = vertical ? _snapLockXValue : _snapLockYValue;
-                UIControl? partner = vertical ? _snapLockXPartner : _snapLockYPartner;
-                GuideEdge partnerEdge = vertical ? _snapLockXPartnerEdge : _snapLockYPartnerEdge;
-                float rawEdge = GetEdgeValue(abs, size, movingEdge);
-
-                if (Math.Abs(rawEdge - lockValue) <= GuideReleasePx && partner != null)
-                {
-                    ApplyResizeToEdge(target, ref abs, ref size, movingEdge, lockValue);
-                    AddGuideLine(abs, size, movingEdge, partner, partnerEdge, vertical);
-                    return;
-                }
-
-                if (vertical) { _hasSnapLockX = false; _snapLockXPartner = null; }
-                else { _hasSnapLockY = false; _snapLockYPartner = null; }
-            }
-            else if (hasLock && lockMovingEdge != movingEdge && vertical == (lockMovingEdge is GuideEdge.Left or GuideEdge.Right))
-            {
-                // Different edge on same axis is handled by its own call; don't clear here.
-            }
-
             float edgeVal = GetEdgeValue(abs, size, movingEdge);
             float bestDist = float.MaxValue;
             float bestSpatial = float.MaxValue;
             GuideCandidate best = default;
             bool found = false;
+
+            GetCornerBounds(GetProjectedCorners(target), out Vector2 moveMin, out Vector2 moveMax);
 
             for (int i = 0; i < _guideScratch.Count; i++)
             {
@@ -1105,7 +1072,9 @@ namespace VirtualEditor.UI
                 float dist = Math.Abs(edgeVal - cand.Value);
                 if (dist > GuideSnapPx) continue;
 
-                float spatial = PerpendicularDistance(abs, size, cand.AbsPos, cand.Size, vertical);
+                Vector2[] pCorners = GetProjectedCorners(cand.Control);
+                GetCornerBounds(pCorners, out Vector2 pMin, out Vector2 pMax);
+                float spatial = PerpendicularBoundsDistance(moveMin, moveMax, pMin, pMax, vertical);
                 if (dist < bestDist - 0.01f
                     || (Math.Abs(dist - bestDist) <= 0.01f && spatial < bestSpatial))
                 {
@@ -1119,25 +1088,7 @@ namespace VirtualEditor.UI
             if (!found) return;
 
             ApplyResizeToEdge(target, ref abs, ref size, movingEdge, best.Value);
-
-            if (vertical)
-            {
-                _hasSnapLockX = true;
-                _snapLockXValue = best.Value;
-                _snapLockXMovingEdge = movingEdge;
-                _snapLockXPartner = best.Control;
-                _snapLockXPartnerEdge = best.Edge;
-            }
-            else
-            {
-                _hasSnapLockY = true;
-                _snapLockYValue = best.Value;
-                _snapLockYMovingEdge = movingEdge;
-                _snapLockYPartner = best.Control;
-                _snapLockYPartnerEdge = best.Edge;
-            }
-
-            AddGuideLine(abs, size, movingEdge, best.Control, best.Edge, vertical);
+            AddGuideLine(target, best.Control, best.Value, vertical);
         }
 
         private void ApplyResizeToEdge(
@@ -1185,42 +1136,31 @@ namespace VirtualEditor.UI
             size = target.Size;
         }
 
-        private void AddGuideLine(
-            Vector2 movingAbs,
-            Vector2 movingSize,
-            GuideEdge movingEdge,
-            UIControl partner,
-            GuideEdge partnerEdge,
-            bool vertical)
+        private void AddGuideLine(UIControl moving, UIControl partner, float axis, bool vertical)
         {
-            Vector2 pAbs = partner.GetAbsolutePosition();
-            Vector2 pSize = partner.Size;
+            GetCornerBounds(GetProjectedCorners(moving), out Vector2 aMin, out Vector2 aMax);
+            GetCornerBounds(GetProjectedCorners(partner), out Vector2 bMin, out Vector2 bMax);
 
-            Vector2 from = GetEdgeMidpoint(movingAbs, movingSize, movingEdge);
-            Vector2 to = GetEdgeMidpoint(pAbs, pSize, partnerEdge);
-
-            // Span the full overlapping range so the guide visually bridges both controls.
+            Vector2 from, to;
             if (vertical)
             {
-                float y0 = Math.Min(movingAbs.Y, pAbs.Y);
-                float y1 = Math.Max(movingAbs.Y + movingSize.Y, pAbs.Y + pSize.Y);
-                float x = GetEdgeValue(movingAbs, movingSize, movingEdge);
-                from = new Vector2(x, y0);
-                to = new Vector2(x, y1);
+                float y0 = Math.Min(aMin.Y, bMin.Y);
+                float y1 = Math.Max(aMax.Y, bMax.Y);
+                from = new Vector2(axis, y0);
+                to = new Vector2(axis, y1);
             }
             else
             {
-                float x0 = Math.Min(movingAbs.X, pAbs.X);
-                float x1 = Math.Max(movingAbs.X + movingSize.X, pAbs.X + pSize.X);
-                float y = GetEdgeValue(movingAbs, movingSize, movingEdge);
-                from = new Vector2(x0, y);
-                to = new Vector2(x1, y);
+                float x0 = Math.Min(aMin.X, bMin.X);
+                float x1 = Math.Max(aMax.X, bMax.X);
+                from = new Vector2(x0, axis);
+                to = new Vector2(x1, axis);
             }
 
             _activeGuideLines.Add(new ActiveGuideLine
             {
                 IsVertical = vertical,
-                Axis = vertical ? from.X : from.Y,
+                Axis = axis,
                 From = from,
                 To = to
             });
@@ -1235,75 +1175,129 @@ namespace VirtualEditor.UI
             _ => abs.X
         };
 
-        private static Vector2 GetEdgeMidpoint(Vector2 abs, Vector2 size, GuideEdge edge) => edge switch
-        {
-            GuideEdge.Left => new Vector2(abs.X, abs.Y + size.Y * 0.5f),
-            GuideEdge.Right => new Vector2(abs.X + size.X, abs.Y + size.Y * 0.5f),
-            GuideEdge.Top => new Vector2(abs.X + size.X * 0.5f, abs.Y),
-            GuideEdge.Bottom => new Vector2(abs.X + size.X * 0.5f, abs.Y + size.Y),
-            _ => abs
-        };
+        private static bool IsAxisAligned(UIControl control) =>
+            control.Rotation == 0f && control.TDRotation == Vector3.Zero;
 
-        /// <summary>
-        /// Distance along the axis perpendicular to the guide (Y for vertical/X guides, X for horizontal/Y guides).
-        /// Overlapping rects score 0 so they win closeness ties.
-        /// </summary>
-        private static float PerpendicularDistance(
-            Vector2 aPos, Vector2 aSize,
-            Vector2 bPos, Vector2 bSize,
-            bool verticalGuide)
+        private static Vector2 ProjectLocalToCanvas(UIControl control, Vector2 local)
+        {
+            Vector4 p = new Vector4(local.X, local.Y, 0f, 1f) * control.GetWorldMatrix();
+            return p.W != 0f ? p.Xy / p.W : p.Xy;
+        }
+
+        private static Vector2[] GetProjectedCorners(UIControl control)
+        {
+            Vector2 s = control.Size;
+            return new[]
+            {
+                ProjectLocalToCanvas(control, Vector2.Zero),
+                ProjectLocalToCanvas(control, new Vector2(s.X, 0f)),
+                ProjectLocalToCanvas(control, s),
+                ProjectLocalToCanvas(control, new Vector2(0f, s.Y))
+            };
+        }
+
+        private static void GetCornerBounds(Vector2[] corners, out Vector2 min, out Vector2 max)
+        {
+            min = max = corners[0];
+            for (int i = 1; i < corners.Length; i++)
+            {
+                min = Vector2.ComponentMin(min, corners[i]);
+                max = Vector2.ComponentMax(max, corners[i]);
+            }
+        }
+
+        private static float PerpendicularBoundsDistance(
+            Vector2 aMin, Vector2 aMax, Vector2 bMin, Vector2 bMax, bool verticalGuide)
         {
             if (verticalGuide)
             {
-                float a0 = aPos.Y, a1 = aPos.Y + aSize.Y;
-                float b0 = bPos.Y, b1 = bPos.Y + bSize.Y;
-                if (a1 < b0) return b0 - a1;
-                if (b1 < a0) return a0 - b1;
+                if (aMax.Y < bMin.Y) return bMin.Y - aMax.Y;
+                if (bMax.Y < aMin.Y) return aMin.Y - bMax.Y;
                 return 0f;
             }
-            else
-            {
-                float a0 = aPos.X, a1 = aPos.X + aSize.X;
-                float b0 = bPos.X, b1 = bPos.X + bSize.X;
-                if (a1 < b0) return b0 - a1;
-                if (b1 < a0) return a0 - b1;
-                return 0f;
-            }
+
+            if (aMax.X < bMin.X) return bMin.X - aMax.X;
+            if (bMax.X < aMin.X) return aMin.X - bMax.X;
+            return 0f;
         }
 
-        private void CollectGuideCandidates(GameUI ui, UIControl moving, List<GuideCandidate> into)
+        private static void ApplyCanvasAxisDelta(UIControl target, bool vertical, float canvasDelta)
         {
-            for (int i = 0; i < ui.Roots.Count; i++)
-                CollectGuideCandidatesRecursive(ui.Roots[i], moving, into);
+            if (MathF.Abs(canvasDelta) < 0.0001f) return;
+            Vector2 canvas = vertical ? new Vector2(canvasDelta, 0f) : new Vector2(0f, canvasDelta);
+            target.Position += CanvasDeltaToParent(target, canvas);
         }
 
-        private void CollectGuideCandidatesRecursive(UIControl control, UIControl moving, List<GuideCandidate> into)
+        private static Vector2 CanvasDeltaToParent(UIControl target, Vector2 canvasDelta)
         {
-            if (control == null || !control.IsVisible) return;
-            if (control == moving) return;
-            if (IsDescendantOf(control, moving)) return; // moving with parent
-            if (control is GUIDesignerGizmo || control.IsInternal) return;
+            Matrix4 m = target.Parent != null ? target.Parent.GetWorldMatrix() : Matrix4.Identity;
+            Vector4 o = new Vector4(0f, 0f, 0f, 1f) * m;
+            Vector4 x = new Vector4(1f, 0f, 0f, 1f) * m;
+            Vector4 y = new Vector4(0f, 1f, 0f, 1f) * m;
+            Vector2 origin = o.W != 0f ? o.Xy / o.W : o.Xy;
+            Vector2 ax = (x.W != 0f ? x.Xy / x.W : x.Xy) - origin;
+            Vector2 ay = (y.W != 0f ? y.Xy / y.W : y.Xy) - origin;
+            float det = ax.X * ay.Y - ax.Y * ay.X;
+            if (MathF.Abs(det) < 1e-6f)
+                return canvasDelta;
+            return new Vector2(
+                (canvasDelta.X * ay.Y - canvasDelta.Y * ay.X) / det,
+                (ax.X * canvasDelta.Y - ax.Y * canvasDelta.X) / det);
+        }
 
-            // Board is the canvas — skip its edges (everything overlaps it) but still walk children.
-            bool skipSelfEdges = control is IDesignerBoard;
+        private void CollectGuideCandidates(UIControl moving, List<GuideCandidate> into)
+        {
+            UIControl? parent = moving.Parent;
 
-            if (!skipSelfEdges)
+            if (parent == null)
             {
-                Vector2 abs = control.GetAbsolutePosition();
-                Vector2 size = control.Size;
-                if (size.X > 0.5f && size.Y > 0.5f)
+                if (OwnerUI == null) return;
+                for (int i = 0; i < OwnerUI.Roots.Count; i++)
                 {
-                    into.Add(new GuideCandidate { Control = control, Edge = GuideEdge.Left, Value = abs.X, IsVertical = true, AbsPos = abs, Size = size });
-                    into.Add(new GuideCandidate { Control = control, Edge = GuideEdge.Right, Value = abs.X + size.X, IsVertical = true, AbsPos = abs, Size = size });
-                    into.Add(new GuideCandidate { Control = control, Edge = GuideEdge.Top, Value = abs.Y, IsVertical = false, AbsPos = abs, Size = size });
-                    into.Add(new GuideCandidate { Control = control, Edge = GuideEdge.Bottom, Value = abs.Y + size.Y, IsVertical = false, AbsPos = abs, Size = size });
+                    if (OwnerUI.Roots[i] is UIControl root)
+                        TryAddControlGuides(root, moving, into);
                 }
+                return;
             }
 
-            for (int i = 0; i < control.Children.Count; i++)
+            if (parent is not IDesignerBoard)
             {
-                if (control.Children[i] is UIControl child)
-                    CollectGuideCandidatesRecursive(child, moving, into);
+                for (UIControl? ancestor = parent; ancestor != null && ancestor is not IDesignerBoard; ancestor = ancestor.Parent)
+                    TryAddControlGuides(ancestor, moving, into);
+            }
+
+            for (int i = 0; i < parent.Children.Count; i++)
+            {
+                if (parent.Children[i] is UIControl sibling)
+                    TryAddControlGuides(sibling, moving, into);
+            }
+        }
+
+        private static void TryAddControlGuides(UIControl control, UIControl moving, List<GuideCandidate> into)
+        {
+            if (control == null || control == moving || !control.IsVisible) return;
+            if (control is GUIDesignerGizmo || control.IsInternal) return;
+            if (control is IDesignerBoard) return;
+            if (IsDescendantOf(control, moving)) return;
+            if (control.Size.X <= 0.5f || control.Size.Y <= 0.5f) return;
+
+            Vector2[] corners = GetProjectedCorners(control);
+            for (int i = 0; i < corners.Length; i++)
+            {
+                into.Add(new GuideCandidate
+                {
+                    Control = control,
+                    Value = corners[i].X,
+                    IsVertical = true,
+                    Vertex = corners[i]
+                });
+                into.Add(new GuideCandidate
+                {
+                    Control = control,
+                    Value = corners[i].Y,
+                    IsVertical = false,
+                    Vertex = corners[i]
+                });
             }
         }
 
@@ -1353,7 +1347,7 @@ namespace VirtualEditor.UI
                         
                         // Unparent from current parent (could be a regular parent or another window's ToolBar setter)
                         if (target.Parent != null) target.Parent.RemoveChild(target);
-                        else OwnerUI.RemoveControl(target);
+                        else OwnerUI.DetachControl(target);
                         
                         // Assigning to window.ToolBar handles the AddChild internally in IWindow.ToolBar setter
                         window.ToolBar = toolBar;
@@ -1366,13 +1360,11 @@ namespace VirtualEditor.UI
                     Console.WriteLine($"[Gizmo] Reparenting {target.Name} to {potentialParent.Name}");
                     
                     var oldParent = target.Parent;
-                    Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, potentialParent));
-
-                    // Reparent
                     if (target.Parent != null) target.Parent.RemoveChild(target);
-                    else OwnerUI.RemoveControl(target);
+                    else OwnerUI.DetachControl(target);
 
                     potentialParent.AddChild(target);
+                    Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, potentialParent));
                     
                     // Preserve position (All in Viewport-Local space)
                     Vector2 basePos = potentialParent.GetChildBasePosition(target);
@@ -1387,9 +1379,6 @@ namespace VirtualEditor.UI
                 Vector2 targetAbs = target.GetAbsolutePosition();
                 
                 var oldParent = target.Parent;
-                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, null));
-
-                // If it was a ToolBar in a Window, the setter handles removal from hierarchy
                 if (target is IToolBar tb && target.Parent is IWindow win && win.ToolBar == tb)
                 {
                     win.ToolBar = null;
@@ -1400,6 +1389,7 @@ namespace VirtualEditor.UI
                 }
 
                 OwnerUI.AddControl(target);
+                Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, null));
                 target.Position = targetAbs; // Remains relative to viewport origin
                 Console.WriteLine($"[Gizmo] Moved {target.Name} to Root. New LocalPos: {target.Position}");
             }

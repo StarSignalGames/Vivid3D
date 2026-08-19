@@ -51,7 +51,7 @@ namespace Virtual3D.Core
             }
             else if (_ui != null && _obj is Virtual3D.UI.UIControl ctrl)
             {
-                _ui.RemoveControl(ctrl);
+                _ui.DetachControl(ctrl);
             }
 
             if (to != null)
