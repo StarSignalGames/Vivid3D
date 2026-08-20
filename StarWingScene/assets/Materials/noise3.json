@@ -1,0 +1,152 @@
+{
+  "Nodes": [
+    {
+      "Id": "600d7cda-0af4-4b27-842e-8c1a1e8fe6b5",
+      "Name": "Material Output (Simple)",
+      "TypeName": "Virtual3D.Graphs.MaterialOutputSimple",
+      "X": 759,
+      "Y": 377,
+      "Inputs": [
+        {
+          "Name": "Color",
+          "Type": 5,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [],
+      "Properties": {
+        "TransparentPath": "True",
+        "CullBackface": "True",
+        "Name": "Material Output (Simple)",
+        "Description": "A simplified terminal node for unlit or testing materials.",
+        "SideBySideLayout": "False"
+      }
+    },
+    {
+      "Id": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "Name": "Make Vec4",
+      "TypeName": "Virtual3D.Graphs.MakeVec4Node",
+      "X": 701,
+      "Y": 247.5,
+      "Inputs": [
+        {
+          "Name": "X",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Y",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Z",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "W",
+          "Type": 2,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [
+        {
+          "Name": "Out",
+          "Type": 5,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "Name": "Make Vec4",
+        "Description": "Creates a Vector4 from four float inputs.",
+        "SideBySideLayout": "False"
+      }
+    },
+    {
+      "Id": "2ab1c58f-0477-41f4-bace-5caf274552f0",
+      "Name": "Texture Sample",
+      "TypeName": "Virtual3D.Graphs.Texture2DNode",
+      "X": 237.5,
+      "Y": 208,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "RGBA",
+          "Type": 5,
+          "Direction": 1
+        },
+        {
+          "Name": "R",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "G",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "B",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "A",
+          "Type": 2,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\StarWingScene\\tex2.png",
+        "IsSRGB": "True",
+        "Name": "Texture Sample",
+        "Description": "Samples a 2D texture at the current texture coordinates.",
+        "SideBySideLayout": "True"
+      }
+    }
+  ],
+  "Links": [
+    {
+      "StartNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "StartNode": "Make Vec4",
+      "StartPin": "Out",
+      "EndNodeId": "600d7cda-0af4-4b27-842e-8c1a1e8fe6b5",
+      "EndNode": "Material Output (Simple)",
+      "EndPin": "Color"
+    },
+    {
+      "StartNodeId": "2ab1c58f-0477-41f4-bace-5caf274552f0",
+      "StartNode": "Texture Sample",
+      "StartPin": "R",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "X"
+    },
+    {
+      "StartNodeId": "2ab1c58f-0477-41f4-bace-5caf274552f0",
+      "StartNode": "Texture Sample",
+      "StartPin": "G",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "Y"
+    },
+    {
+      "StartNodeId": "2ab1c58f-0477-41f4-bace-5caf274552f0",
+      "StartNode": "Texture Sample",
+      "StartPin": "B",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "Z"
+    },
+    {
+      "StartNodeId": "2ab1c58f-0477-41f4-bace-5caf274552f0",
+      "StartNode": "Texture Sample",
+      "StartPin": "A",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "W"
+    }
+  ],
+  "Variables": []
+}

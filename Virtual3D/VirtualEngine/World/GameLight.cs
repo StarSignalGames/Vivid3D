@@ -101,6 +101,21 @@ namespace Virtual3D.World
                 if (propertyName == nameof(Direction) || propertyName == nameof(SpotAngle))
                     return false;
             }
+
+            if (!Flicker && (propertyName == nameof(FlickerSpeed) || propertyName == nameof(FlickerIntensity)))
+                return false;
+
+            if (!Pulse && (propertyName == nameof(PulseSpeed) || propertyName == nameof(PulseIntensity)))
+                return false;
+
+            if (InfiniteShadows && propertyName == nameof(ShadowLength))
+                return false;
+
+            if (!CastShadows && (propertyName == nameof(ShadowSoftness) ||
+                                 propertyName == nameof(InfiniteShadows) ||
+                                 propertyName == nameof(ShadowLength)))
+                return false;
+
             return base.IsPropertyVisible(propertyName);
         }
 

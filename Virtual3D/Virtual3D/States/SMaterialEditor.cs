@@ -619,6 +619,52 @@ namespace VirtualEditor.States
                         return;
                     }
 
+                    bool wantsTransparentPath =
+                        (_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.TransparentPath ?? false)
+                        || (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.TransparentPath ?? false);
+                    bool wantsCullBackface =
+                        (_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.CullBackface ?? true)
+                        && (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.CullBackface ?? true);
+                    string? alphaSpvPath = null;
+                    string? shadowColorSpvPath = null;
+                    if (wantsTransparentPath)
+                    {
+                        string alphaFragPath = Path.Combine(previewDir, PreviewMaterialClassName + "_alpha.frag");
+                        string alphaVertPath = Path.Combine(previewDir, PreviewMaterialClassName + "_alpha.vert");
+                        alphaSpvPath = alphaFragPath + ".spv";
+                        string alphaVertSpvPath = alphaVertPath + ".spv";
+                        if (!File.Exists(alphaFragPath) || !File.Exists(alphaVertPath))
+                        {
+                            IMessageBox.Show(UI, "Shader Compile Error",
+                                $"Transparent Path shaders missing.\nFrag: {alphaFragPath}\nVert: {alphaVertPath}");
+                            return;
+                        }
+                        if (!VulkanShaderCompiler.CompileShader(alphaVertPath, alphaVertSpvPath, out string alphaVertErrors))
+                        {
+                            IMessageBox.Show(UI, "Shader Compile Error", alphaVertErrors);
+                            return;
+                        }
+                        if (!VulkanShaderCompiler.CompileShader(alphaFragPath, alphaSpvPath, out string alphaCompileErrors))
+                        {
+                            IMessageBox.Show(UI, "Shader Compile Error", alphaCompileErrors);
+                            return;
+                        }
+
+                        string shadowFragPath = Path.Combine(previewDir, PreviewMaterialClassName + "_shadow.frag");
+                        shadowColorSpvPath = shadowFragPath + ".spv";
+                        if (!File.Exists(shadowFragPath))
+                        {
+                            IMessageBox.Show(UI, "Shader Compile Error",
+                                $"Colored shadow shader missing.\nFrag: {shadowFragPath}");
+                            return;
+                        }
+                        if (!VulkanShaderCompiler.CompileShader(shadowFragPath, shadowColorSpvPath, out string shadowCompileErrors))
+                        {
+                            IMessageBox.Show(UI, "Shader Compile Error", shadowCompileErrors);
+                            return;
+                        }
+                    }
+
                     bool isRaytracer = _currentGraph.Nodes.OfType<MaterialOutputRaytracer>().Any()
                         || _currentGraph.Nodes.OfType<MaterialOutputRaytracerSimple>().Any();
                     Type? materialType = ScriptManager.Instance.CompilePreviewSource(csharpSource, PreviewMaterialClassName);
@@ -648,6 +694,14 @@ namespace VirtualEditor.States
                         Console.WriteLine("[SMaterialEditor] Warning: Could not instantiate generated class, falling back to base UserMaterial.");
                         userMat = isRaytracer ? new UserMaterial(null, spvPath) : new UserMaterial(spvPath);
                         userMat.Name = "CompiledGraphMaterial";
+                        userMat.CullBackface = wantsCullBackface;
+                        if (wantsTransparentPath && alphaSpvPath != null)
+                        {
+                            userMat.UsesAlphaBlend = true;
+                            userMat.VulkanForwardAlphaSpvPath = alphaSpvPath;
+                            if (shadowColorSpvPath != null)
+                                userMat.VulkanShadowColorSpvPath = shadowColorSpvPath;
+                        }
 
                         foreach (var sampler in samplers)
                         {
@@ -730,6 +784,32 @@ namespace VirtualEditor.States
                         {
                             IMessageBox.Show(UI, "Shader Compile Error", vkCompileErrors);
                             return;
+                        }
+
+                        string alphaFragPath = Path.Combine(exportDir, exportName + "_alpha.frag");
+                        string alphaVertPath = Path.Combine(exportDir, exportName + "_alpha.vert");
+                        if (File.Exists(alphaFragPath) && File.Exists(alphaVertPath))
+                        {
+                            if (!VulkanShaderCompiler.CompileShader(alphaVertPath, alphaVertPath + ".spv", out string alphaVertErrors))
+                            {
+                                IMessageBox.Show(UI, "Shader Compile Error", alphaVertErrors);
+                                return;
+                            }
+                            if (!VulkanShaderCompiler.CompileShader(alphaFragPath, alphaFragPath + ".spv", out string alphaFragErrors))
+                            {
+                                IMessageBox.Show(UI, "Shader Compile Error", alphaFragErrors);
+                                return;
+                            }
+                        }
+
+                        string shadowFragPath = Path.Combine(exportDir, exportName + "_shadow.frag");
+                        if (File.Exists(shadowFragPath))
+                        {
+                            if (!VulkanShaderCompiler.CompileShader(shadowFragPath, shadowFragPath + ".spv", out string shadowFragErrors))
+                            {
+                                IMessageBox.Show(UI, "Shader Compile Error", shadowFragErrors);
+                                return;
+                            }
                         }
 
                         string csPath = Path.Combine(exportDir, exportName + ".cs");

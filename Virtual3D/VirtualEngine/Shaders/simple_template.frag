@@ -47,6 +47,8 @@ void main()
 
     // [USER_GRAPH_CODE]
 
+    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+
     // Final color for simple_template is just albedo (Base pass only)
     if (uIsAdditivePass) {
         FragColor = vec4(0.0, 0.0, 0.0, 0.0);

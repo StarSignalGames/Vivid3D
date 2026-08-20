@@ -342,11 +342,12 @@ namespace Virtual3D.World
         }
 
         [ShowInEditor]
-        [Category("General")]
+        [Category("Physics")]
+        [Description("When false, no physics body is created for this node even if Physics Type is set.")]
         public bool PhysicsEnabled { get; set; } = true;
 
-        [ShowInEditor]
-        [Category("General")]
+        /// <summary>When false, <see cref="OnUpdate"/> is skipped. Hidden from the editor — prefer scripts / IsActive.</summary>
+        [Browsable(false)]
         public bool UpdateEnabled { get; set; } = true;
 
         private HashSet<string>? _gameplayTags;
@@ -824,6 +825,39 @@ namespace Virtual3D.World
         {
             Name = "Node";
             Category = "3D";
+        }
+
+        public override bool IsPropertyVisible(string propertyName)
+        {
+            // Interaction extras only when Interaction is enabled.
+            if (!Interaction &&
+                (propertyName == nameof(InteractionRange) || propertyName == nameof(InteractionCollision)))
+                return false;
+
+            // Physics extras only when a collider is configured.
+            if (PhysicsType == PhysicsType.None)
+            {
+                if (propertyName == nameof(PhysicsEnabled) ||
+                    propertyName == nameof(IsStatic) ||
+                    propertyName == nameof(Friction) ||
+                    propertyName == nameof(Restitution) ||
+                    propertyName == nameof(CapsuleRadius) ||
+                    propertyName == nameof(CapsuleCylinderHeight))
+                    return false;
+            }
+            else
+            {
+                // Capsule dimensions only for capsule colliders.
+                if (PhysicsType != PhysicsType.Capsule &&
+                    (propertyName == nameof(CapsuleRadius) || propertyName == nameof(CapsuleCylinderHeight)))
+                    return false;
+
+                // Terrain colliders are always static.
+                if (PhysicsType == PhysicsType.Terrain && propertyName == nameof(IsStatic))
+                    return false;
+            }
+
+            return base.IsPropertyVisible(propertyName);
         }
 
         /// <summary>Attach an interaction script to this node (does not create a new scene child).</summary>

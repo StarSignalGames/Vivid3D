@@ -216,8 +216,13 @@ namespace Virtual3D.Draw
         /// </summary>
         public void RenderToneMapAfterPostProcessing(CommandBuffer cmd)
         {
+            var outlineIds = ((uint)_frameIndex < (uint)_outlineEntitySnapshots.Length)
+                ? _outlineEntitySnapshots[_frameIndex]
+                : null;
+            if (outlineIds != null && outlineIds.Count > 0)
+                RecordSelectionOutlinePass?.Invoke(cmd, _outlineView, _outlineProj, _frameIndex, outlineIds);
+
             RenderToneMapPass(cmd, _frameIndex + 2);
-            // Post chain rewrites SDR from HDR — redraw gizmos on top.
             if (_gizmoMatricesValid && !Renderer.EmissiveBloomDebugViewActive)
                 RenderGizmo(cmd, _gizmoProj, _gizmoView);
         }

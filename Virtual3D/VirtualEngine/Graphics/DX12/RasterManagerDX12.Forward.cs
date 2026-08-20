@@ -23,6 +23,7 @@ namespace Virtual3D.Graphics.DX12
             public Vector4 Parameter1;
             public Vector4 Parameter2;
             public Vector4 Parameter3;
+            public Matrix4 PrevView;
         }
 
         private readonly record struct ForwardPipelineKey(
@@ -35,6 +36,7 @@ namespace Virtual3D.Graphics.DX12
         private DescriptorSetLayout? _forwardEmptyLayout;
         private int _forwardLightCount;
         private bool _loggedUnsupportedForwardShadowMode;
+        private Matrix4 _forwardPrevView = Matrix4.Identity;
         private static readonly long ForwardStartTimestamp = Stopwatch.GetTimestamp();
 
         private static bool IsForwardRenderable(in ERenderable renderable) =>
@@ -202,7 +204,8 @@ namespace Virtual3D.Graphics.DX12
                     Parameter0 = material.Parameter0,
                     Parameter1 = material.Parameter1,
                     Parameter2 = material.Parameter2,
-                    Parameter3 = material.Parameter3
+                    Parameter3 = material.Parameter3,
+                    PrevView = _forwardPrevView
                 };
                 cmd.PushConstants(
                     pipeline,
@@ -220,6 +223,7 @@ namespace Virtual3D.Graphics.DX12
             cmd.EndRendering();
             cmd.TransitionTexture(gb.Color, ResourceState.ColorAttachment, ResourceState.ShaderRead);
             cmd.TransitionTexture(gb.Depth, ResourceState.DepthAttachment, ResourceState.ShaderRead);
+            _forwardPrevView = view;
         }
 
         private void DisposeForwardResources()

@@ -29,7 +29,7 @@ namespace VirtualEditor.UI
 
         private GraphNode? _cameraNode;
         private GraphNode? _floorNode;
-        private GraphNode[]? _previewLights;
+        protected GraphNode[]? _previewLights;
         private GraphNode? _targetNode;
 
         private float _orbitYaw = -90.0f;
@@ -136,8 +136,16 @@ namespace VirtualEditor.UI
             _floorNode.LocalPosition = new Vector3(0, 0, 0);
             Graph.AddRoot(_floorNode);
 
-            // Single key light — tool previews must stay cheap (no 3-point / IBL / sky / shadows).
-            // CastShadows=true forced traditional 1024³ cubemaps on the shared queue and tanked SceneView to ~4 FPS.
+            CreatePreviewLights();
+            SetTargetNode(PrefabGen.CreateSphere(1.0f), fitCamera: true);
+        }
+
+        /// <summary>
+        /// Default single key light for generic tool previews (blend space, FX, etc.).
+        /// CastShadows=true forced traditional 1024³ cubemaps on the shared queue and tanked SceneView to ~4 FPS.
+        /// </summary>
+        protected virtual void CreatePreviewLights()
+        {
             _previewLights = new GraphNode[1];
             var lightNode = new GraphNode { Name = "PreviewLight_0" };
             lightNode.AddComponent(new GameLight3D
@@ -150,8 +158,26 @@ namespace VirtualEditor.UI
             });
             Graph.AddRoot(lightNode);
             _previewLights[0] = lightNode;
+        }
 
-            SetTargetNode(PrefabGen.CreateSphere(1.0f), fitCamera: true);
+        /// <summary>Reposition preview lights after the target mesh bounds change.</summary>
+        protected virtual void LayoutPreviewLights(Vector3 center, float modelRadius)
+        {
+            if (_previewLights == null || _previewLights.Length == 0)
+                return;
+
+            float lightDistance = Math.Max(5.0f, modelRadius * 3.0f);
+            float lightHeight = center.Y + modelRadius * 1.2f;
+
+            // Key light above-front of the subject.
+            _previewLights[0].LocalPosition = new Vector3(
+                center.X + lightDistance * 0.55f,
+                lightHeight,
+                center.Z + lightDistance * 0.55f);
+
+            var lightComponent = _previewLights[0].GetComponent<GameLight3D>();
+            if (lightComponent != null)
+                lightComponent.Range = lightDistance * 3.0f;
         }
 
         private float _previewRenderAccumulator;
@@ -886,21 +912,7 @@ namespace VirtualEditor.UI
                 _floorNode.LocalPosition = new Vector3(center.X, bounds.Min.Y - 1.5f - 0.05f, center.Z);
             }
 
-            if (_previewLights != null && _previewLights.Length > 0)
-            {
-                float lightDistance = Math.Max(5.0f, modelRadius * 3.0f);
-                float lightHeight = center.Y + modelRadius * 1.2f;
-
-                // Key light above-front of the subject.
-                _previewLights[0].LocalPosition = new Vector3(
-                    center.X + lightDistance * 0.55f,
-                    lightHeight,
-                    center.Z + lightDistance * 0.55f);
-
-                var lightComponent = _previewLights[0].GetComponent<GameLight3D>();
-                if (lightComponent != null)
-                    lightComponent.Range = lightDistance * 3.0f;
-            }
+            LayoutPreviewLights(center, modelRadius);
 
             Graph.BeginSimulationFrame();
             Graph.UpdateAnimationMatrices();

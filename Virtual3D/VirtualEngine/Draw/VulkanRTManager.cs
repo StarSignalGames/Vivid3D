@@ -3376,6 +3376,10 @@ namespace Virtual3D.Draw
 
             if (GameRenderer.EnableVirtualShadowMaps)
             {
+                // Transparent Path casters need RGB transmittance cubes — VSM is depth-only.
+                if (GameRenderer.ForceTraditionalPointShadowCubes && type == Light3DType.Point)
+                    return 0;
+
                 if (GameRenderer.VsmPointLightsOnly)
                 {
                     if (type == Light3DType.Point)

@@ -32,6 +32,7 @@ layout(push_constant) uniform Constants {
     int vsmTilePass;
     uint vsmVirtTileXY;
     uint vsmVirtualParams;
+    int translucentCaster;
 } push;
 
 void main() {

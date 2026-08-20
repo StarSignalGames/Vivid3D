@@ -146,6 +146,12 @@ namespace Virtual3D.Draw
         /// <summary>Skip shadow map re-render when light parameters and casters are unchanged.</summary>
         public static bool EnableShadowMapCache { get; set; } = true;
 
+        /// <summary>
+        /// When true, point lights use traditional depth+color cubemaps instead of VSM.
+        /// Set automatically when translucent (Transparent Path) shadow casters are present.
+        /// </summary>
+        public static bool ForceTraditionalPointShadowCubes { get; set; }
+
         /// <summary>GPU-driven virtual shadow maps for directional and spot lights.</summary>
         public static bool EnableVirtualShadowMaps { get; set; } = true;
 
@@ -736,24 +742,26 @@ namespace Virtual3D.Draw
             var gizmoRoots = VulkanRasterManager.GetGizmoRoots?.Invoke();
             if (gizmoRoots == null) return;
 
-            foreach (var root in gizmoRoots.ToArray())
-                PrewarmGizmoMeshesRecursive(root, rt);
+            for (int i = 0; i < gizmoRoots.Count; i++)
+                PrewarmGizmoMeshesRecursive(gizmoRoots[i], rt);
         }
 
         private static void PrewarmGizmoMeshesRecursive(GraphNode node, VulkanRTManager rt)
         {
             if (!node.IsActive || !node.IsVisible) return;
-            var kids = node.Children.ToArray();
-            foreach (var child in kids)
+            var kids = node.Children;
+            int count = kids.Count;
+            for (int i = 0; i < count; i++)
             {
+                var child = kids[i];
                 if (child is StaticMeshComponent sm && sm.Mesh != null)
                     rt.GetOrImportMesh(sm.Mesh);
                 else if (child is SkeletalMeshComponent sk && sk.Mesh != null)
                     rt.GetOrImportMesh(sk.Mesh);
             }
-            foreach (var child in kids)
+            for (int i = 0; i < count; i++)
             {
-                if (child is GraphNode gn)
+                if (kids[i] is GraphNode gn)
                     PrewarmGizmoMeshesRecursive(gn, rt);
             }
         }

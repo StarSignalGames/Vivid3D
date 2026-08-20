@@ -40,6 +40,27 @@ namespace Virtual3D.Draw
         /// </summary>
         public string? VulkanChitSpvPath { get; set; }
 
+        /// <summary>
+        /// When true, this material uses Material Output (Simple) and is alpha-blended after
+        /// deferred lighting instead of G-buffer cutout/dither.
+        /// </summary>
+        public bool UsesAlphaBlend { get; set; }
+
+        /// <summary>SPIR-V for the forward alpha-blend pass (Simple materials only).</summary>
+        public string? VulkanForwardAlphaSpvPath { get; set; }
+
+        /// <summary>
+        /// SPIR-V for point-light cubemap colored-shadow transmittance (Transparent Path).
+        /// Writes tinted T into the color cube alongside D32 depth.
+        /// </summary>
+        public string? VulkanShadowColorSpvPath { get; set; }
+
+        /// <summary>
+        /// When true, back faces are culled in raster/forward paths.
+        /// When false, material is rendered double-sided.
+        /// </summary>
+        public bool CullBackface { get; set; } = true;
+
         // -----------------------------------------------------------------------
         // Constructors
         // -----------------------------------------------------------------------

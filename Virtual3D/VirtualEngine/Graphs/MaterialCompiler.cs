@@ -131,6 +131,27 @@ namespace Virtual3D.Graphs
                 // 6. Save Fragment/Chit Shader
                 File.WriteAllText(fragPath, fragSource);
 
+                string? relativeAlphaFrag = null;
+                string? relativeShadowColorFrag = null;
+                if (WantsTransparentPath(outputNode) && Renderer.IsVulkan && !isRaytracer)
+                {
+                    string alphaFragPath = Path.Combine(projectMaterialsDir, $"{className}_alpha.frag");
+                    File.WriteAllText(alphaFragPath, BuildVulkanMeshForwardAlphaFrag(graph, context));
+                    relativeAlphaFrag = ResourceManager.NormalizePath(alphaFragPath);
+
+                    string alphaVertPath = Path.Combine(projectMaterialsDir, $"{className}_alpha.vert");
+                    string alphaVertSrc = VulkanShaderCompiler.ResolveShaderSourcePath("user_mat_forward_alpha.vert");
+                    if (File.Exists(alphaVertSrc))
+                        File.Copy(alphaVertSrc, alphaVertPath, true);
+
+                    string shadowColorFragPath = Path.Combine(projectMaterialsDir, $"{className}_shadow.frag");
+                    File.WriteAllText(shadowColorFragPath, BuildVulkanShadowColorFrag(graph, context));
+                    relativeShadowColorFrag = ResourceManager.NormalizePath(shadowColorFragPath);
+
+                    Console.WriteLine($"[MaterialCompiler] Generated mesh forward alpha shaders: {alphaFragPath}");
+                    Console.WriteLine($"[MaterialCompiler] Generated colored shadow transmittance shader: {shadowColorFragPath}");
+                }
+
                 // 7. Copy Vertex Shader (Rasterizer only)
                 if (!isRaytracer)
                 {
@@ -167,7 +188,18 @@ namespace Virtual3D.Graphs
                 // 8. Generate C# Source
                 string relativeVert = string.IsNullOrEmpty(vertPath) ? "" : ResourceManager.NormalizePath(vertPath);
                 string relativeFrag = ResourceManager.NormalizePath(fragPath);
-                csharpSource = GenerateCSharp(className, samplers, graph.Variables, outputNode is MaterialOutputPostProcess, inlineShaderLoading, relativeVert, relativeFrag, isRaytracer);
+                csharpSource = GenerateCSharp(
+                    className,
+                    samplers,
+                    graph.Variables,
+                    outputNode is MaterialOutputPostProcess,
+                    inlineShaderLoading,
+                    relativeVert,
+                    relativeFrag,
+                    isRaytracer,
+                    relativeAlphaFrag,
+                    WantsCullBackface(outputNode),
+                    relativeShadowColorFrag);
 
                 return true;
             }
@@ -231,10 +263,35 @@ namespace Virtual3D.Graphs
         private static string GetVulkanResolveTemplatePath()
             => VulkanShaderCompiler.ResolveShaderSourcePath("vis_resolve_template.frag");
 
-        private static string BuildVulkanResolveFrag(EditorGraph graph, CompilerContext context)
-        {
-            string fragSource = File.ReadAllText(GetVulkanResolveTemplatePath());
+        private static string GetVulkanMeshForwardAlphaTemplatePath()
+            => VulkanShaderCompiler.ResolveShaderSourcePath("user_mat_forward_alpha_template.frag");
 
+        private static string BuildVulkanMeshForwardAlphaFrag(EditorGraph graph, CompilerContext context)
+        {
+            string fragSource = File.ReadAllText(GetVulkanMeshForwardAlphaTemplatePath());
+            return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 0);
+        }
+
+        private static string GetVulkanShadowColorTemplatePath()
+            => VulkanShaderCompiler.ResolveShaderSourcePath("user_mat_shadow_color_template.frag");
+
+        private static string BuildVulkanShadowColorFrag(EditorGraph graph, CompilerContext context)
+        {
+            string fragSource = File.ReadAllText(GetVulkanShadowColorTemplatePath());
+            return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 0);
+        }
+
+        private static string GetVulkanForwardAlphaTemplatePath()
+            => VulkanShaderCompiler.ResolveShaderSourcePath("vis_forward_alpha_template.frag");
+
+        private static string BuildVulkanForwardAlphaFrag(EditorGraph graph, CompilerContext context)
+        {
+            string fragSource = File.ReadAllText(GetVulkanForwardAlphaTemplatePath());
+            return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 3);
+        }
+
+        private static string InjectVulkanGraphIntoResolveTemplate(string fragSource, EditorGraph graph, CompilerContext context, int descriptorSet = 3)
+        {
             var allSamplers = new Dictionary<string, string>();
             foreach (var kvp in context.Samplers)
             {
@@ -252,7 +309,7 @@ namespace Virtual3D.Graphs
             int binding = 0;
             foreach (var samplerName in allSamplers.Keys.OrderBy(k => k, StringComparer.Ordinal))
             {
-                samplerDecls += $"layout(set = 3, binding = {binding}) uniform sampler2D {samplerName};\n";
+                samplerDecls += $"layout(set = {descriptorSet}, binding = {binding}) uniform sampler2D {samplerName};\n";
                 binding++;
             }
 
@@ -285,7 +342,7 @@ namespace Virtual3D.Graphs
             string uniformDecls = "";
             if (customUniformsList.Count > 0)
             {
-                uniformDecls += $"layout(set = 3, binding = {binding}) uniform MaterialParams {{\n";
+                uniformDecls += $"layout(set = {descriptorSet}, binding = {binding}) uniform MaterialParams {{\n";
                 foreach (var line in customUniformsList)
                 {
                     uniformDecls += line + "\n";
@@ -300,10 +357,30 @@ namespace Virtual3D.Graphs
             }
 
             fragSource = fragSource.Replace("// [USER_GRAPH_UNIFORMS]", samplerDecls + uniformDecls);
-fragSource = fragSource.Replace("// [USER_GRAPH_FUNCTIONS]", functionDecls);
+            fragSource = fragSource.Replace("// [USER_GRAPH_FUNCTIONS]", functionDecls);
             fragSource = fragSource.Replace("// [USER_GRAPH_CODE]", context.GetFinalCode());
             return fragSource;
         }
+
+        private static string BuildVulkanResolveFrag(EditorGraph graph, CompilerContext context)
+        {
+            string fragSource = File.ReadAllText(GetVulkanResolveTemplatePath());
+            return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 3);
+        }
+
+        private static bool WantsTransparentPath(MaterialNode? outputNode) =>
+            outputNode is MaterialOutputSimple simple && simple.TransparentPath
+            || outputNode is MaterialOutputNode full && full.TransparentPath;
+
+        private static bool WantsCullBackface(MaterialNode? outputNode) =>
+            outputNode switch
+            {
+                MaterialOutputSimple simple => simple.CullBackface,
+                MaterialOutputNode full => full.CullBackface,
+                MaterialOutputRaytracer rt => rt.CullBackface,
+                MaterialOutputRaytracerSimple rtSimple => rtSimple.CullBackface,
+                _ => true
+            };
 
         /// <summary>
         /// Rebuilds a pre-ODO custom resolve .frag from the current template, preserving set=3 samplers
@@ -374,7 +451,7 @@ fragSource = fragSource.Replace("// [USER_GRAPH_FUNCTIONS]", functionDecls);
             return null;
         }
 
-        public static string GenerateCSharp(string className, Dictionary<string, string> samplers, List<GraphVariable> variables, bool isPostProcess = false, bool inlineShaderLoading = false, string? vertPath = null, string? fragPath = null, bool isRaytracer = false)
+        public static string GenerateCSharp(string className, Dictionary<string, string> samplers, List<GraphVariable> variables, bool isPostProcess = false, bool inlineShaderLoading = false, string? vertPath = null, string? fragPath = null, bool isRaytracer = false, string? alphaFragPath = null, bool cullBackface = true, string? shadowColorFragPath = null)
         {
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("using Virtual3D.Draw;");
@@ -432,6 +509,18 @@ fragSource = fragSource.Replace("// [USER_GRAPH_FUNCTIONS]", functionDecls);
             {
                 sb.AppendLine("        IsPostProcess = true;");
             }
+            if (!string.IsNullOrEmpty(alphaFragPath))
+            {
+                string alphaSpvPath = ResourceManager.NormalizePath(alphaFragPath + ".spv");
+                sb.AppendLine("        UsesAlphaBlend = true;");
+                sb.AppendLine($"        VulkanForwardAlphaSpvPath = @\"{alphaSpvPath}\";");
+            }
+            if (!string.IsNullOrEmpty(shadowColorFragPath))
+            {
+                string shadowSpvPath = ResourceManager.NormalizePath(shadowColorFragPath + ".spv");
+                sb.AppendLine($"        VulkanShadowColorSpvPath = @\"{shadowSpvPath}\";");
+            }
+            sb.AppendLine($"        CullBackface = {(cullBackface ? "true" : "false")};");
             
             if (variables.Count > 0)
             {

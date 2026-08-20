@@ -12,6 +12,8 @@ namespace VirtualEditor.Gizmos
     public static class GizmoOverlayRenderer
     {
         private static readonly Vector4 LabelColor = new Vector4(1f, 1f, 1f, 1f);
+        /// <summary>Displacement arrow while translating — not axis-colored (Y guides are already green).</summary>
+        public static readonly Vector4 TranslateDeltaColor = new Vector4(0.86f, 0.86f, 0.90f, 1f);
 
         public static Vector4 AxisColor(string axisLabel)
         {

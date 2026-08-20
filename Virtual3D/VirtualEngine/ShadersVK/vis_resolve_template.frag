@@ -402,9 +402,9 @@ void main() {
     // [USER_GRAPH_CODE]
     }
 
+    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     if ((instanceFlags & 1u) == 0u && alpha < 0.1) discard;
 
-    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     albedo += (dither - 0.5) / 255.0;
 
     outLitColor = vec4(emissive, 1.0);

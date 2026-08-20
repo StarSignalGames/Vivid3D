@@ -119,6 +119,7 @@ layout(push_constant) uniform Constants {
 
 layout(rg32ui, set = 2, binding = 0) uniform readonly uimage2D uVisBuffer;
 
+layout(set = 3, binding = 0) uniform sampler2D u_tex_tex2_A8B1B67;
 
 
 struct ResolvedVertex {
@@ -171,33 +172,6 @@ vec2 GetUV(vec2 pixelPos, vec2 res, mat4 invProj, vec3 v0vs, vec3 v1vs, vec3 v2v
     return uv0 * b0 + uv1 * b1 + uv2 * b2;
 }
 
-
-float node_hash(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-vec3 node_voronoi(vec2 x) {
-    vec2 n = floor(x);
-    vec2 f = fract(x);
-    vec2 mg, mr;
-    float md = 8.0;
-    for (int j=-1; j<=1; j++) {
-        for (int i=-1; i<=1; i++) {
-            vec2 g = vec2(float(i),float(j));
-            vec2 o = vec2(node_hash(n + g));
-            vec2 r = g + o - f;
-            float d = dot(r,r);
-            if (d < md) {
-                md = d;
-                mr = r;
-                mg = g;
-            }
-        }
-    }
-    return vec3(sqrt(md), mr);
-}
 
 
 void main() {
@@ -427,22 +401,26 @@ void main() {
     if ((mat.flags & 2) != 0)
     {
     
-    // --- Graph Output Overrides ---
-    vec2 node_make2_54628881 = vec2(vWorldPos.r, vWorldPos.g);
-    float node_f_39086815 = 1;
-    vec3 node_vor_42727729_raw = node_voronoi(node_make2_54628881 * node_f_39086815);
-    float node_vor_42727729_dist = node_vor_42727729_raw.x;
-    vec2 node_vor_42727729_cells = node_vor_42727729_raw.yz;
-    vec4 node_make4_38366550 = vec4(node_vor_42727729_dist, node_vor_42727729_dist, node_vor_42727729_dist, node_f_39086815);
-    albedo = node_make4_38366550.rgb;
-    alpha = node_make4_38366550.a;
-    if (alpha < 0.001) discard;
+    // --- Graph Output Overrides (Simple) ---
+    vec4 texColor_A8B1B67 = textureGrad(u_tex_tex2_A8B1B67, vTexCoord, duv_dx, duv_dy);
+    texColor_A8B1B67.rgb = pow(texColor_A8B1B67.rgb, vec3(2.2));
+    ivec2 texColor_A8B1B67_size = textureSize(u_tex_tex2_A8B1B67, 0);
+    vec2 texColor_A8B1B67_dx = duv_dx * vec2(texColor_A8B1B67_size);
+    vec2 texColor_A8B1B67_dy = duv_dy * vec2(texColor_A8B1B67_size);
+    float texColor_A8B1B67_maxD = max(dot(texColor_A8B1B67_dx, texColor_A8B1B67_dx), dot(texColor_A8B1B67_dy, texColor_A8B1B67_dy));
+    float texColor_A8B1B67_lod = max(0.0, 0.5 * log2(texColor_A8B1B67_maxD));
+    texColor_A8B1B67.a = clamp(texColor_A8B1B67.a * (1.0 + texColor_A8B1B67_lod * 0.75), 0.0, 1.0);
+    vec4 node_make4_56781915 = vec4(texColor_A8B1B67.r, texColor_A8B1B67.g, texColor_A8B1B67.b, texColor_A8B1B67.a);
+    albedo = node_make4_56781915.rgb;
+    alpha = node_make4_56781915.a;
+    emissive = node_make4_56781915.rgb;
+    metallic = -2.0;
 
     }
 
+    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     if ((instanceFlags & 1u) == 0u && alpha < 0.1) discard;
 
-    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     albedo += (dither - 0.5) / 255.0;
 
     outLitColor = vec4(emissive, 1.0);

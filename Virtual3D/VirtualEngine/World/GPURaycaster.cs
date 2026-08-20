@@ -488,6 +488,223 @@ __kernel void raycast_batch_kernel(
             return finalResults;
         }
 
+        private sealed class OverlayGroup
+        {
+            public MeshBuffers Buffers = null!;
+            public readonly List<GPUInstance> Build = new();
+            public GPUInstance[] Instances = Array.Empty<GPUInstance>();
+        }
+
+        private readonly List<OverlayGroup> _overlayGroups = new();
+        private readonly List<NodeComponent> _overlayCollect = new();
+        private readonly Dictionary<int, GraphNode> _overlayNodes = new();
+        private GameGraph? _overlayGraph;
+        private GraphNode? _overlayIgnoreRoot;
+        private int _overlayRootCount;
+        private int _overlayIgnoreCount;
+        private readonly Vector4[] _overlayRayStarts = new Vector4[8];
+        private readonly Vector4[] _overlayRayDirs = new Vector4[8];
+        private readonly float[] _overlayRayMax = new float[8];
+        private readonly int[] _overlayResT = new int[8];
+        private readonly int[] _overlayResN = new int[8];
+        private readonly Vector4[] _overlayResNrm = new Vector4[8];
+
+        /// <summary>
+        /// 6-axis editor guides: snapshot static instances when the ignore set / graph
+        /// topology changes, then only upload rays and dispatch. Does not walk WorldMatrix
+        /// every mouse sample.
+        /// </summary>
+        public RayCastHit[] RayCastOverlayBatch(
+            GameGraph graph,
+            Vector3[] starts,
+            Vector3[] ends,
+            IReadOnlyCollection<GraphNode>? ignoreNodes,
+            bool ignoreSubtrees)
+        {
+            int rayCount = starts.Length;
+            var finalResults = new RayCastHit[rayCount];
+            if (rayCount == 0 || !_isInitialized || _batchKernel == 0)
+                return finalResults;
+
+            GraphNode? ignoreRoot = null;
+            if (ignoreNodes != null)
+            {
+                foreach (var n in ignoreNodes)
+                {
+                    ignoreRoot = n;
+                    break;
+                }
+            }
+
+            int ignoreCount = ignoreNodes?.Count ?? 0;
+            bool rebuild = !ReferenceEquals(_overlayGraph, graph)
+                || _overlayRootCount != graph.Roots.Count
+                || !ReferenceEquals(_overlayIgnoreRoot, ignoreRoot)
+                || _overlayIgnoreCount != ignoreCount
+                || _overlayGroups.Count == 0;
+
+            if (rebuild)
+                RebuildOverlayCache(graph, ignoreNodes, ignoreSubtrees, ignoreRoot, ignoreCount);
+
+            if (_overlayGroups.Count == 0)
+                return finalResults;
+
+            int nRays = Math.Min(rayCount, _maxBatchSize);
+            if (nRays > _overlayRayStarts.Length)
+                nRays = _overlayRayStarts.Length;
+
+            for (int i = 0; i < nRays; i++)
+            {
+                Vector3 dir = ends[i] - starts[i];
+                float d = dir.Length;
+                _overlayRayStarts[i] = new Vector4(starts[i], 1.0f);
+                _overlayRayDirs[i] = new Vector4(d > 0.0001f ? dir / d : Vector3.Zero, 0.0f);
+                _overlayRayMax[i] = d;
+                finalResults[i] = new RayCastHit { Hit = false };
+            }
+
+            int infBits = as_int(1e10f);
+            for (int i = 0; i < nRays; i++)
+            {
+                _overlayResT[i] = infBits;
+                _overlayResN[i] = -1;
+                _overlayResNrm[i] = default;
+            }
+
+            fixed (Vector4* pS = _overlayRayStarts) _cl.EnqueueWriteBuffer(_queue, _batchStartBuf, true, 0, (nuint)(sizeof(Vector4) * nRays), pS, 0, null, null);
+            fixed (Vector4* pD = _overlayRayDirs) _cl.EnqueueWriteBuffer(_queue, _batchDirBuf, true, 0, (nuint)(sizeof(Vector4) * nRays), pD, 0, null, null);
+            fixed (int* pR = _overlayResT) _cl.EnqueueWriteBuffer(_queue, _batchResBuf, true, 0, (nuint)(sizeof(int) * nRays), pR, 0, null, null);
+            fixed (int* pN = _overlayResN) _cl.EnqueueWriteBuffer(_queue, _batchNodeBuf, true, 0, (nuint)(sizeof(int) * nRays), pN, 0, null, null);
+            fixed (Vector4* pNorm = _overlayResNrm) _cl.EnqueueWriteBuffer(_queue, _batchNormalBuf, true, 0, (nuint)(sizeof(Vector4) * nRays), pNorm, 0, null, null);
+
+            for (int g = 0; g < _overlayGroups.Count; g++)
+            {
+                var group = _overlayGroups[g];
+                var insts = group.Instances;
+                for (int i = 0; i < insts.Length; i += _maxInsts)
+                {
+                    int count = Math.Min(insts.Length - i, _maxInsts);
+                    RunOverlayKernel(group.Buffers, insts, i, count, nRays);
+                }
+            }
+
+            fixed (int* pT = _overlayResT) _cl.EnqueueReadBuffer(_queue, _batchResBuf, true, 0, (nuint)(sizeof(int) * nRays), pT, 0, null, null);
+            fixed (int* pN = _overlayResN) _cl.EnqueueReadBuffer(_queue, _batchNodeBuf, true, 0, (nuint)(sizeof(int) * nRays), pN, 0, null, null);
+            fixed (Vector4* pNorm = _overlayResNrm) _cl.EnqueueReadBuffer(_queue, _batchNormalBuf, true, 0, (nuint)(sizeof(Vector4) * nRays), pNorm, 0, null, null);
+
+            for (int i = 0; i < nRays; i++)
+            {
+                float t = as_float(_overlayResT[i]);
+                int nid = _overlayResN[i];
+                if (nid != -1 && t <= _overlayRayMax[i] + 0.01f)
+                {
+                    finalResults[i].Hit = true;
+                    finalResults[i].Distance = t;
+                    finalResults[i].Position = _overlayRayStarts[i].Xyz + _overlayRayDirs[i].Xyz * t;
+                    if (_overlayNodes.TryGetValue(nid, out var node))
+                        finalResults[i].HitNode = node;
+                    Vector3 nrm = _overlayResNrm[i].Xyz;
+                    if (nrm.LengthSquared > 1e-8f)
+                        finalResults[i].Normal = nrm.Normalized();
+                }
+            }
+
+            return finalResults;
+        }
+
+        private void RebuildOverlayCache(
+            GameGraph graph,
+            IReadOnlyCollection<GraphNode>? ignoreNodes,
+            bool ignoreSubtrees,
+            GraphNode? ignoreRoot,
+            int ignoreCount)
+        {
+            _overlayGraph = graph;
+            _overlayIgnoreRoot = ignoreRoot;
+            _overlayIgnoreCount = ignoreCount;
+            _overlayRootCount = graph.Roots.Count;
+            _overlayGroups.Clear();
+            _overlayNodes.Clear();
+            _overlayCollect.Clear();
+
+            var roots = graph.Roots;
+            for (int r = 0; r < roots.Count; r++)
+                CollectStaticRenderablesRecursive(roots[r], _overlayCollect);
+
+            var groupsByMesh = new Dictionary<int, OverlayGroup>();
+            for (int c = 0; c < _overlayCollect.Count; c++)
+            {
+                var comp = _overlayCollect[c];
+                if (ignoreNodes != null && GameGraph.IsIgnoredComponent(comp, ignoreNodes, ignoreSubtrees))
+                    continue;
+                if (comp is not StaticMeshComponent sm || sm.Mesh == null || comp.Owner == null)
+                    continue;
+
+                int meshId = sm.Mesh.MeshId;
+                if (!groupsByMesh.TryGetValue(meshId, out var group))
+                {
+                    group = new OverlayGroup { Buffers = GetMeshBuffers(sm.Mesh) };
+                    groupsByMesh[meshId] = group;
+                    _overlayGroups.Add(group);
+                }
+
+                var owner = comp.Owner;
+                int id = owner.GetHashCode();
+                Matrix4 world = MeshPickUtility.GetPickWorldMatrix(comp);
+                group.Build.Add(new GPUInstance
+                {
+                    WorldMatrix = world,
+                    InvWorldMatrix = Matrix4.Invert(world),
+                    NodeId = id
+                });
+                _overlayNodes[id] = owner;
+            }
+
+            for (int i = 0; i < _overlayGroups.Count; i++)
+            {
+                var group = _overlayGroups[i];
+                group.Instances = group.Build.ToArray();
+                group.Build.Clear();
+            }
+        }
+
+        private void RunOverlayKernel(MeshBuffers mb, GPUInstance[] instances, int offset, int count, int rayCount)
+        {
+            for (int i = 0; i < count; i++)
+                _hostInstBuffer[i] = instances[offset + i];
+
+            fixed (GPUInstance* pI = _hostInstBuffer)
+                _cl.EnqueueWriteBuffer(_queue, _instBuffer, true, 0, (nuint)(sizeof(GPUInstance) * count), pI, 0, null, null);
+
+            int vertexStride = Vertex.SizeInBytes / sizeof(float);
+            int vertexCount = mb.Mesh.Vertices.Length;
+            int triCount = mb.Mesh.Indices.Length / 3;
+
+            nint vB = mb.VertexBuffer; nint iB = mb.IndexBuffer; nint iI = _instBuffer;
+            nint bN = mb.BVHBuffer; nint tI = mb.TriIndexBuffer;
+            nint resT = _batchResBuf; nint resN = _batchNodeBuf; nint resNorm = _batchNormalBuf;
+            nint bStarts = _batchStartBuf; nint bDirs = _batchDirBuf;
+
+            _cl.SetKernelArg(_batchKernel, 0, (nuint)sizeof(nint), &bStarts);
+            _cl.SetKernelArg(_batchKernel, 1, (nuint)sizeof(nint), &bDirs);
+            _cl.SetKernelArg(_batchKernel, 2, (nuint)sizeof(int), &rayCount);
+            _cl.SetKernelArg(_batchKernel, 3, (nuint)sizeof(nint), &vB);
+            _cl.SetKernelArg(_batchKernel, 4, (nuint)sizeof(int), &vertexStride);
+            _cl.SetKernelArg(_batchKernel, 5, (nuint)sizeof(int), &vertexCount);
+            _cl.SetKernelArg(_batchKernel, 6, (nuint)sizeof(nint), &iB);
+            _cl.SetKernelArg(_batchKernel, 7, (nuint)sizeof(int), &triCount);
+            _cl.SetKernelArg(_batchKernel, 8, (nuint)sizeof(nint), &iI);
+            _cl.SetKernelArg(_batchKernel, 9, (nuint)sizeof(int), &count);
+            _cl.SetKernelArg(_batchKernel, 10, (nuint)sizeof(nint), &bN);
+            _cl.SetKernelArg(_batchKernel, 11, (nuint)sizeof(nint), &tI);
+            _cl.SetKernelArg(_batchKernel, 12, (nuint)sizeof(nint), &resT);
+            _cl.SetKernelArg(_batchKernel, 13, (nuint)sizeof(nint), &resN);
+            _cl.SetKernelArg(_batchKernel, 14, (nuint)sizeof(nint), &resNorm);
+
+            nuint lS = 32; nuint gS = (((nuint)rayCount + lS - 1) / lS * lS);
+            _cl.EnqueueNdrangeKernel(_queue, _batchKernel, 1, null, &gS, &lS, 0, null, null);
+        }
+
         private void RunBatchKernel(MeshBuffers mb, List<NodeComponent> instances, int rayCount)
         {
             // Same world matrix path as single-ray OpenCL picks.

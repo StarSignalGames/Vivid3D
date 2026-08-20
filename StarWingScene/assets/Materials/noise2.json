@@ -1,0 +1,188 @@
+{
+  "Nodes": [
+    {
+      "Id": "600d7cda-0af4-4b27-842e-8c1a1e8fe6b5",
+      "Name": "Material Output (Simple)",
+      "TypeName": "Virtual3D.Graphs.MaterialOutputSimple",
+      "X": 759,
+      "Y": 377,
+      "Inputs": [
+        {
+          "Name": "Color",
+          "Type": 5,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [],
+      "Properties": {
+        "TransparentPath": "True",
+        "CullBackface": "True",
+        "Name": "Material Output (Simple)",
+        "Description": "A simplified terminal node for unlit or testing materials.",
+        "SideBySideLayout": "False"
+      }
+    },
+    {
+      "Id": "fb8d4421-a0cd-4d59-a121-a2d7d784a6ba",
+      "Name": "Voronoi Noise",
+      "TypeName": "Virtual3D.Graphs.VoronoiNoiseNode",
+      "X": 224,
+      "Y": 387.5,
+      "Inputs": [
+        {
+          "Name": "UV",
+          "Type": 3,
+          "Direction": 0
+        },
+        {
+          "Name": "Scale",
+          "Type": 2,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [
+        {
+          "Name": "Out",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "Cells",
+          "Type": 3,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "Name": "Voronoi Noise",
+        "Description": "Generates a cellular noise pattern based on the distance to random points.",
+        "SideBySideLayout": "False"
+      }
+    },
+    {
+      "Id": "c7da0a35-1fca-4614-9de9-ec28943b81f5",
+      "Name": "Texture Sample",
+      "TypeName": "Virtual3D.Graphs.Texture2DNode",
+      "X": 343,
+      "Y": 220.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "RGBA",
+          "Type": 5,
+          "Direction": 1
+        },
+        {
+          "Name": "R",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "G",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "B",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "A",
+          "Type": 2,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\StarWingScene\\tex1.png",
+        "IsSRGB": "True",
+        "Name": "Texture Sample",
+        "Description": "Samples a 2D texture at the current texture coordinates.",
+        "SideBySideLayout": "True"
+      }
+    },
+    {
+      "Id": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "Name": "Make Vec4",
+      "TypeName": "Virtual3D.Graphs.MakeVec4Node",
+      "X": 701,
+      "Y": 247.5,
+      "Inputs": [
+        {
+          "Name": "X",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Y",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Z",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "W",
+          "Type": 2,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [
+        {
+          "Name": "Out",
+          "Type": 5,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "Name": "Make Vec4",
+        "Description": "Creates a Vector4 from four float inputs.",
+        "SideBySideLayout": "False"
+      }
+    }
+  ],
+  "Links": [
+    {
+      "StartNodeId": "fb8d4421-a0cd-4d59-a121-a2d7d784a6ba",
+      "StartNode": "Voronoi Noise",
+      "StartPin": "Out",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "W"
+    },
+    {
+      "StartNodeId": "c7da0a35-1fca-4614-9de9-ec28943b81f5",
+      "StartNode": "Texture Sample",
+      "StartPin": "R",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "X"
+    },
+    {
+      "StartNodeId": "c7da0a35-1fca-4614-9de9-ec28943b81f5",
+      "StartNode": "Texture Sample",
+      "StartPin": "G",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "Y"
+    },
+    {
+      "StartNodeId": "c7da0a35-1fca-4614-9de9-ec28943b81f5",
+      "StartNode": "Texture Sample",
+      "StartPin": "B",
+      "EndNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "EndNode": "Make Vec4",
+      "EndPin": "Z"
+    },
+    {
+      "StartNodeId": "c6b89553-b488-454e-8d6e-6a35df6d68cf",
+      "StartNode": "Make Vec4",
+      "StartPin": "Out",
+      "EndNodeId": "600d7cda-0af4-4b27-842e-8c1a1e8fe6b5",
+      "EndNode": "Material Output (Simple)",
+      "EndPin": "Color"
+    }
+  ],
+  "Variables": []
+}

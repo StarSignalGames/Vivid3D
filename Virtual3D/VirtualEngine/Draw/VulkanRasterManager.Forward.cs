@@ -23,6 +23,7 @@ namespace Virtual3D.Draw
             public Vector4 Parameter1;
             public Vector4 Parameter2;
             public Vector4 Parameter3;
+            public Matrix4 PrevView;
         }
 
         private readonly record struct ForwardPipelineKey(
@@ -44,6 +45,17 @@ namespace Virtual3D.Draw
             !renderable.IsSkeletal
             && renderable.Mesh != null
             && renderable.Material is MaterialForward;
+
+        private static bool IsTransparentUserMaterial(in ERenderable renderable) =>
+            !renderable.IsSkeletal
+            && renderable.Mesh != null
+            && renderable.Material is UserMaterial um
+            && um.UsesAlphaBlend
+            && !string.IsNullOrEmpty(um.VulkanForwardAlphaSpvPath);
+
+        /// <summary>Excluded from opaque vis / G-buffer — drawn after deferred lighting.</summary>
+        private static bool IsDeferredVisExcluded(in ERenderable renderable) =>
+            IsForwardRenderable(renderable) || IsTransparentUserMaterial(renderable);
 
         private void GatherForwardEntities(
             ECSRegistry registry,
@@ -196,7 +208,8 @@ namespace Virtual3D.Draw
                     Parameter0 = material.Parameter0,
                     Parameter1 = material.Parameter1,
                     Parameter2 = material.Parameter2,
-                    Parameter3 = material.Parameter3
+                    Parameter3 = material.Parameter3,
+                    PrevView = _rt.PrevView
                 });
             }
 

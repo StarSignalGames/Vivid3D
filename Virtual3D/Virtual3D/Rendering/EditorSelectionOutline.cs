@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
@@ -37,8 +38,10 @@ namespace VirtualEditor.Rendering
         private PipelineLayout _pipelineLayout;
         private DescriptorSetLayout _descriptorLayout;
         private DescriptorSet _descriptorSet;
+        private readonly DescriptorSet[] _descriptorSets = new DescriptorSet[2];
         private Sampler _sampler;
         private bool _initialized;
+        private readonly int[] _collectScratch = new int[MaxSelectedEntities];
 
         private VkImage _selectionDepthImage;
         private DeviceMemory _selectionDepthMemory;
@@ -53,26 +56,27 @@ namespace VirtualEditor.Rendering
         public Vector4 OutlineColor { get; set; } = new Vector4(0.1f, 1.0f, 0.2f, 1.0f);
         public float DepthThreshold { get; set; } = DefaultDepthThreshold;
 
-        public void Apply(VulkanRTManager rt, GraphNode? selectedNode, CameraComponent camera)
+        public void CollectEntityIds(List<int> destination)
         {
-            if (selectedNode == null || ProjectInfo.CurrentRunMode == RunMode.Playing)
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
                 return;
 
-            Span<int> selectedEntities = stackalloc int[MaxSelectedEntities];
-            int selectedCount = CollectRenderableEntityIds(selectedNode, selectedEntities);
-            Apply(rt, camera, selectedEntities.Slice(0, selectedCount));
+            int count = ResolveOutlineEntityIds(_collectScratch);
+            for (int i = 0; i < count; i++)
+                destination.Add(_collectScratch[i]);
         }
 
-        public void Apply(VulkanRTManager rt, CameraComponent camera, ReadOnlySpan<int> selectedEntityIds)
+        /// <summary>
+        /// Record selection depth + outline compute into the in-flight command buffer
+        /// (on HDR scene color, before ACES).
+        /// </summary>
+        public void RecordInCommandBuffer(CommandBuffer cmd, Matrix4 view, Matrix4 proj, int frameIdx, List<int> selectedEntityIds)
         {
-            if (selectedEntityIds.Length == 0 || ProjectInfo.CurrentRunMode == RunMode.Playing)
+            if (selectedEntityIds.Count == 0 || ProjectInfo.CurrentRunMode == RunMode.Playing)
                 return;
 
-            int selectedCount = Math.Min(selectedEntityIds.Length, MaxSelectedEntities);
-            Span<int> selectedEntities = stackalloc int[selectedCount];
-            selectedEntityIds.Slice(0, selectedCount).CopyTo(selectedEntities);
-
-            if (selectedCount == 0)
+            var rt = VulkanRTManager.Current;
+            if (rt == null)
                 return;
 
             if (!_initialized)
@@ -83,110 +87,92 @@ namespace VirtualEditor.Rendering
             if (width <= 0 || height <= 0)
                 return;
 
-            EnsureSelectionDepthTargets(rt, width, height);
+            EnsureSelectionDepthTargets(rt, width, height, cmd);
 
-            VkImage colorImage = ResolveCompositeColorImage(rt);
-            if (colorImage.Handle == 0)
+            // Same HDR target the raster pass just shaded (R16G16B16A16). Hybrid is composed
+            // later and would wipe an outline written there from this command buffer.
+            VkImage colorImage = rt.RenderColorImage;
+            ImageView colorView = rt.RenderColorView;
+            if (colorImage.Handle == 0 || colorView.Handle == 0 ||
+                _selectionDepthView.Handle == 0 || _sampler.Handle == 0)
                 return;
 
-            ImageView colorView = ResolveCompositeColorView(rt, colorImage);
-            // Null ImageViews crash the Vulkan loader with ExecutionEngineException
-            // (managed-to-native) inside vkUpdateDescriptorSets.
-            if (colorView.Handle == 0 || _selectionDepthView.Handle == 0 ||
-                _descriptorSet.Handle == 0 || _sampler.Handle == 0)
+            int dsIdx = frameIdx & 1;
+            if (_descriptorSets[dsIdx].Handle == 0)
                 return;
 
-            Matrix4 view = camera.GetViewMatrix();
-            Matrix4 proj = camera.GetProjectionMatrix();
             var raster = VulkanRasterManager.Instance;
             var registry = GameRenderer.Current?.World?.Registry;
 
-            int[] selectedEntityArray = new int[selectedCount];
-            selectedEntities.Slice(0, selectedCount).CopyTo(selectedEntityArray);
+            EnsureSelectionDepthStencilAttachmentLayout(cmd, rt);
 
-            int frameIdx = (Virtual3D.Draw.GameRenderer.Current as Virtual3D.Draw.GameRenderer)?.LastSubmitFrameIndex ?? 0;
+            raster.RenderEditorSelectionDepth(
+                cmd,
+                CollectionsMarshal.AsSpan(selectedEntityIds),
+                _selectionDepthView,
+                _selectionDepthImage,
+                _selectionDepthStencilImage,
+                _selectionDepthStencilView,
+                view,
+                proj,
+                registry,
+                dsIdx);
 
-            // Present thread must not vkWaitForFences raster/PP fences — overlapped
-            // RenderECS resets those. Skip unless GPU is already idle, and never pass
-            // a scene fence into ExecuteOneTimeCommands.
-            var renderer = Virtual3D.Draw.GameRenderer.Current as Virtual3D.Draw.GameRenderer;
-            if (renderer != null && !renderer.IsGpuFrameComplete())
-                return;
+            UpdateDescriptors(rt, colorView, dsIdx);
 
-            rt.ExecuteOneTimeCommands(cmd =>
+            var push = new OutlinePushConstants
             {
-                EnsureSelectionDepthStencilAttachmentLayout(cmd, rt);
+                InvResolution = new Vector2(1.0f / width, 1.0f / height),
+                DepthThreshold = DepthThreshold,
+                DepthClear = SelectionDepthClear,
+                OutlineColor = OutlineColor
+            };
 
-                raster.RenderEditorSelectionDepth(
-                    cmd,
-                    selectedEntityArray,
-                    _selectionDepthView,
-                    _selectionDepthImage,
-                    _selectionDepthStencilImage,
-                    _selectionDepthStencilView,
-                    view,
-                    proj,
-                    registry,
-                    frameIdx);
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
+                OldLayout = Silk.NET.Vulkan.ImageLayout.General,
+                NewLayout = Silk.NET.Vulkan.ImageLayout.General,
+                Image = colorImage,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            barriers[1] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                SrcAccessMask = AccessFlags.ColorAttachmentWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit,
+                OldLayout = Silk.NET.Vulkan.ImageLayout.General,
+                NewLayout = Silk.NET.Vulkan.ImageLayout.General,
+                Image = _selectionDepthImage,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
 
-                UpdateDescriptors(rt, colorView);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
 
-                var push = new OutlinePushConstants
-                {
-                    InvResolution = new Vector2(1.0f / width, 1.0f / height),
-                    DepthThreshold = DepthThreshold,
-                    DepthClear = SelectionDepthClear,
-                    OutlineColor = OutlineColor
-                };
-                OutlinePushConstants[] pushBox = { push };
+            rt.Context.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _pipeline);
 
-                var barriers = stackalloc ImageMemoryBarrier[2];
-                barriers[0] = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferWriteBit,
-                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit,
-                    OldLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    NewLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    Image = colorImage,
-                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-                };
-                barriers[1] = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    SrcAccessMask = AccessFlags.ColorAttachmentWriteBit,
-                    DstAccessMask = AccessFlags.ShaderReadBit,
-                    OldLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    NewLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    Image = _selectionDepthImage,
-                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-                };
+            var set = _descriptorSets[dsIdx];
+            rt.Context.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _pipelineLayout, 0, 1, &set, 0, null);
+            rt.Context.Vk.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(OutlinePushConstants), &push);
+            rt.Context.Vk.CmdDispatch(cmd, (uint)((width + 7) / 8), (uint)((height + 7) / 8), 1);
 
-                VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
-
-                rt.Context.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _pipeline);
-
-                var set = _descriptorSet;
-                rt.Context.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _pipelineLayout, 0, 1, &set, 0, null);
-                fixed (OutlinePushConstants* pPush = pushBox)
-                    rt.Context.Vk.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(OutlinePushConstants), pPush);
-                rt.Context.Vk.CmdDispatch(cmd, (uint)((width + 7) / 8), (uint)((height + 7) / 8), 1);
-
-                var restore = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    SrcAccessMask = AccessFlags.ShaderWriteBit,
-                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.TransferReadBit,
-                    OldLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    NewLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    Image = colorImage,
-                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-                };
-                VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
-            });
+            var restore = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferReadBit,
+                OldLayout = Silk.NET.Vulkan.ImageLayout.General,
+                NewLayout = Silk.NET.Vulkan.ImageLayout.General,
+                Image = colorImage,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
         }
 
-        private void EnsureSelectionDepthTargets(VulkanRTManager rt, int width, int height)
+        private void EnsureSelectionDepthTargets(VulkanRTManager rt, int width, int height, CommandBuffer layoutCmd)
         {
             if (_selectionDepthImage.Handle != 0 && _selectionDepthWidth == width && _selectionDepthHeight == height)
                 return;
@@ -211,29 +197,26 @@ namespace VirtualEditor.Rendering
             _selectionDepthView = rt.CreatePublicView(_selectionDepthImage, Format.R32Sfloat);
             _selectionDepthStencilView = CreateDepthView(rt, _selectionDepthStencilImage);
 
-            rt.ExecuteOneTimeCommands(cmd =>
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = new ImageMemoryBarrier
             {
-                var barriers = stackalloc ImageMemoryBarrier[2];
-                barriers[0] = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    OldLayout = Silk.NET.Vulkan.ImageLayout.Undefined,
-                    NewLayout = Silk.NET.Vulkan.ImageLayout.General,
-                    Image = _selectionDepthImage,
-                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
-                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ColorAttachmentWriteBit
-                };
-                barriers[1] = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    OldLayout = Silk.NET.Vulkan.ImageLayout.Undefined,
-                    NewLayout = Silk.NET.Vulkan.ImageLayout.DepthStencilAttachmentOptimal,
-                    Image = _selectionDepthStencilImage,
-                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1),
-                    DstAccessMask = AccessFlags.DepthStencilAttachmentWriteBit
-                };
-                VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
-            });
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = Silk.NET.Vulkan.ImageLayout.Undefined,
+                NewLayout = Silk.NET.Vulkan.ImageLayout.General,
+                Image = _selectionDepthImage,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ColorAttachmentWriteBit
+            };
+            barriers[1] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = Silk.NET.Vulkan.ImageLayout.Undefined,
+                NewLayout = Silk.NET.Vulkan.ImageLayout.DepthStencilAttachmentOptimal,
+                Image = _selectionDepthStencilImage,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1),
+                DstAccessMask = AccessFlags.DepthStencilAttachmentWriteBit
+            };
+            VulkanSync.SubmitBarriers(rt.Context.Vk, layoutCmd, 0, 0, null, 0, null, 2, barriers);
 
             _selectionDepthStencilLayout = Silk.NET.Vulkan.ImageLayout.DepthStencilAttachmentOptimal;
         }
@@ -285,23 +268,11 @@ namespace VirtualEditor.Rendering
             _selectionDepthStencilLayout = Silk.NET.Vulkan.ImageLayout.Undefined;
         }
 
-        private static VkImage ResolveCompositeColorImage(VulkanRTManager rt)
+        private void UpdateDescriptors(VulkanRTManager rt, ImageView colorView, int frameIdx)
         {
-            if (GameRenderer.Current != null && GameRenderer.Current.HasAnyRTNodes && rt.HybridHdrImage.Handle != 0)
-                return rt.HybridHdrImage;
-            return rt.RenderColorImage;
-        }
-
-        private static ImageView ResolveCompositeColorView(VulkanRTManager rt, VkImage colorImage)
-        {
-            if (colorImage.Handle != 0 && colorImage.Handle == rt.HybridHdrImage.Handle && rt.HybridHdrView.Handle != 0)
-                return rt.HybridHdrView;
-            return rt.RenderColorView;
-        }
-
-        private void UpdateDescriptors(VulkanRTManager rt, ImageView colorView)
-        {
-            if (_descriptorSet.Handle == 0 || colorView.Handle == 0 ||
+            int dsIdx = frameIdx & 1;
+            var dest = _descriptorSets[dsIdx];
+            if (dest.Handle == 0 || colorView.Handle == 0 ||
                 _selectionDepthView.Handle == 0 || _sampler.Handle == 0)
                 return;
 
@@ -327,7 +298,7 @@ namespace VirtualEditor.Rendering
             writes[0] = new WriteDescriptorSet
             {
                 SType = StructureType.WriteDescriptorSet,
-                DstSet = _descriptorSet,
+                DstSet = dest,
                 DstBinding = 0,
                 DescriptorCount = 1,
                 DescriptorType = DescriptorType.StorageImage,
@@ -336,7 +307,7 @@ namespace VirtualEditor.Rendering
             writes[1] = new WriteDescriptorSet
             {
                 SType = StructureType.WriteDescriptorSet,
-                DstSet = _descriptorSet,
+                DstSet = dest,
                 DstBinding = 1,
                 DescriptorCount = 1,
                 DescriptorType = DescriptorType.CombinedImageSampler,
@@ -392,6 +363,7 @@ namespace VirtualEditor.Rendering
             };
             vk.CreatePipelineLayout(device, &pipeLayoutInfo, null, out _pipelineLayout);
 
+            VulkanShaderCompiler.ClearShaderPathCache();
             byte[] shaderCode = File.ReadAllBytes(ResolveShaderPath("editor_selection_outline.comp.spv"));
             var module = rt.CreatePublicShaderModule(shaderCode);
             var entryPoint = Silk.NET.Core.Native.SilkMarshal.StringToPtr("main");
@@ -412,8 +384,12 @@ namespace VirtualEditor.Rendering
             vk.CreateComputePipelines(device, default, 1, &pipeInfo, null, out _pipeline);
             vk.DestroyShaderModule(device, module, null);
             Silk.NET.Core.Native.SilkMarshal.Free(entryPoint);
+            if (_pipeline.Handle == 0)
+                throw new InvalidOperationException("Failed to create editor selection outline compute pipeline.");
 
-            _descriptorSet = rt.AllocatePublicSet(_descriptorLayout);
+            _descriptorSets[0] = rt.AllocatePublicSet(_descriptorLayout);
+            _descriptorSets[1] = rt.AllocatePublicSet(_descriptorLayout);
+            _descriptorSet = _descriptorSets[0];
             _initialized = true;
         }
 

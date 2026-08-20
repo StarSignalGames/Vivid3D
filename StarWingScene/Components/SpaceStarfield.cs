@@ -6,9 +6,9 @@ using Virtual3D.UI;
 using Virtual3D.World;
 
 /// <summary>
-/// Camera-relative infinite star field for space scenes. Stars are hash-stable inside
-/// wrapping cell lattices (near + far) so they never crawl. Screen-space sizing stops
-/// distant sub-pixel flicker; a dense near layer provides fly-by stars.
+/// Camera-relative infinite star field. Stars stay hashed in a wrapping lattice so they
+/// do not crawl, remain dots while the camera is still, and stretch into multi-color
+/// warp trails when the camera moves.
 /// </summary>
 public class SpaceStarfield : GameComponent
 {
@@ -27,25 +27,33 @@ public class SpaceStarfield : GameComponent
     private int _nearCellY = int.MinValue;
     private int _nearCellZ = int.MinValue;
 
-    // Far backdrop lattice
-    private float _cellSize = 320f;
-    private int _cellRadius = 3;
-    private int _starsPerCell = 10;
+    private Vector3 _prevCameraPos;
+    private bool _hasPrevCamera;
 
-    // Dense near lattice (fly-bys)
-    private float _nearCellSize = 36f;
+    private float _cellSize = 360f;
+    private int _cellRadius = 4;
+    private int _starsPerCell = 12;
+
+    private float _nearCellSize = 48f;
     private int _nearCellRadius = 3;
-    private int _nearStarsPerCell = 6;
+    private int _nearStarsPerCell = 0;
 
-    private float _starSize = 0.35f;
-    private float _nearStarSize = 0.55f;
-    private float _maxStarSize = 1.25f;
-    /// <summary>Approx. half-extent in clip space so distant stars stay a few pixels wide.</summary>
-    private float _angularSize = 0.0032f;
-    private float _brightness = 1.35f;
+    private float _starSize = 0.08f;
+    private float _nearStarSize = 0.08f;
+    private float _maxStarSize = 8f;
+    private float _angularSize = 0.0028f;
+    private float _brightness = 1.8f;
     private Vector4 _starColor = new(0.92f, 0.95f, 1f, 1f);
     private int _seed = 1337;
-    private float _fadeStart = 0.82f;
+    private float _fadeStart = 0.94f;
+    /// <summary>Screen-space streak length multiplier at full throttle (1 ≈ ~25% of view width).</summary>
+    private float _streakScale = 1f;
+    private float _streakThreshold = 0.08f;
+    private float _minAheadDistance = 720f;
+    private float _lastDt = 1f / 60f;
+    private float _smoothedSpeed01;
+    private Vector3 _smoothedCamMove;
+    private float _smoothedDt = 1f / 60f;
 
     [UserProperty]
     public float CellSize
@@ -66,7 +74,7 @@ public class SpaceStarfield : GameComponent
         get => _cellRadius;
         set
         {
-            int next = Math.Clamp(value, 1, 5);
+            int next = Math.Clamp(value, 1, 6);
             if (_cellRadius == next) return;
             _cellRadius = next;
             _needsRebuild = true;
@@ -86,7 +94,6 @@ public class SpaceStarfield : GameComponent
         }
     }
 
-    /// <summary>Near-field cell size — smaller = more close fly-by stars.</summary>
     [UserProperty]
     public float NearCellSize
     {
@@ -126,40 +133,34 @@ public class SpaceStarfield : GameComponent
         }
     }
 
-    /// <summary>Minimum world half-extent (far layer uses screen-space size on top of this).</summary>
     [UserProperty]
     public float StarSize
     {
         get => _starSize;
-        set => _starSize = Math.Clamp(value, 0.05f, 20f);
+        set => _starSize = Math.Clamp(value, 0.01f, 4f);
     }
 
     [UserProperty]
     public float NearStarSize
     {
         get => _nearStarSize;
-        set => _nearStarSize = Math.Clamp(value, 0.05f, 20f);
+        set => _nearStarSize = Math.Clamp(value, 0.01f, 4f);
     }
 
-    /// <summary>
-    /// Hard cap on billboard half-extent (world units). Close stars keep parallax but
-    /// never fill the screen.
-    /// </summary>
+    /// <summary>Hard cap on billboard half-extent so stars stay dots, not blocks.</summary>
     [UserProperty]
     public float MaxStarSize
     {
         get => _maxStarSize;
-        set => _maxStarSize = Math.Clamp(value, 0.1f, 50f);
+        set => _maxStarSize = Math.Clamp(value, 0.5f, 40f);
     }
 
-    /// <summary>
-    /// Clip-space half-size floor for distant stars (~0.002–0.005). Prevents sub-pixel flicker.
-    /// </summary>
+    /// <summary>Clip-space half-size for distant dots (~0.0005–0.0015).</summary>
     [UserProperty]
     public float AngularSize
     {
         get => _angularSize;
-        set => _angularSize = Math.Clamp(value, 0.0005f, 0.02f);
+        set => _angularSize = Math.Clamp(value, 0.0008f, 0.012f);
     }
 
     [UserProperty]
@@ -188,12 +189,42 @@ public class SpaceStarfield : GameComponent
         }
     }
 
-    /// <summary>Brightness fade starts at this fraction of the far bubble radius (keep high to avoid side flicker).</summary>
+    /// <summary>Only the last slice of the wrap bubble fades (keep high so in-view stars persist).</summary>
     [UserProperty]
     public float FadeStart
     {
         get => _fadeStart;
-        set => _fadeStart = Math.Clamp(value, 0.5f, 0.98f);
+        set => _fadeStart = Math.Clamp(value, 0.75f, 0.99f);
+    }
+
+    /// <summary>Cinematic shutter for warp trails, in seconds at scale 1 (length is velocity × shutter).</summary>
+    [UserProperty]
+    public float StreakScale
+    {
+        get => _streakScale;
+        set => _streakScale = Math.Clamp(value, 0.25f, 4f);
+    }
+
+    /// <summary>Speed fraction of max ship speed before dots become streaks.</summary>
+    [UserProperty]
+    public float StreakThreshold
+    {
+        get => _streakThreshold;
+        set => _streakThreshold = Math.Clamp(value, 0.005f, 0.5f);
+    }
+
+    /// <summary>Stars in front of the camera closer than this are not spawned (wrap-ins stay far).</summary>
+    [UserProperty]
+    public float MinAheadDistance
+    {
+        get => _minAheadDistance;
+        set
+        {
+            float next = Math.Clamp(value, 80f, 5000f);
+            if (Math.Abs(_minAheadDistance - next) < 0.01f) return;
+            _minAheadDistance = next;
+            _needsRebuild = true;
+        }
     }
 
     [UserProperty]
@@ -202,6 +233,10 @@ public class SpaceStarfield : GameComponent
     public override void OnAttach()
     {
         base.OnAttach();
+        _hasPrevCamera = false;
+        _smoothedSpeed01 = 0f;
+        _smoothedCamMove = Vector3.Zero;
+        _smoothedDt = 1f / 60f;
         EnsurePlane();
         RebuildMesh();
         UpdateFollow();
@@ -224,6 +259,7 @@ public class SpaceStarfield : GameComponent
         if (Owner == null)
             return;
 
+        _lastDt = Math.Clamp(dt, 1f / 240f, 0.1f);
         EnsurePlane();
 
         if (FollowCamera)
@@ -274,8 +310,12 @@ public class SpaceStarfield : GameComponent
 
         if (_planeNode == null)
         {
-            _planeNode = new GraphNode { Name = PlaneNodeName };
+            _planeNode = new GraphNode { Name = PlaneNodeName, RenderKind = RenderKind.Rasterizer };
             Owner.AddChild(_planeNode, false);
+        }
+        else
+        {
+            _planeNode.RenderKind = RenderKind.Rasterizer;
         }
 
         _meshComponent ??= _planeNode.GetComponent<StaticMeshComponent>();
@@ -290,8 +330,7 @@ public class SpaceStarfield : GameComponent
             _material = new MaterialForward(ShaderStem)
             {
                 Name = "SpaceStarfield",
-                DepthMode = ForwardDepthMode.TestAndWrite,
-                // Opaque + brightness fade (not alpha) avoids translucent depth flicker.
+                DepthMode = ForwardDepthMode.TestOnly,
                 BlendMode = ForwardBlendMode.Opaque,
                 DoubleSided = true,
                 ReceiveShadows = false
@@ -301,7 +340,7 @@ public class SpaceStarfield : GameComponent
         }
         else
         {
-            _material.DepthMode = ForwardDepthMode.TestAndWrite;
+            _material.DepthMode = ForwardDepthMode.TestOnly;
             _material.BlendMode = ForwardBlendMode.Opaque;
             if (_meshComponent.Material != _material)
                 _meshComponent.Material = _material;
@@ -314,7 +353,6 @@ public class SpaceStarfield : GameComponent
         if (_planeNode == null || Owner == null)
             return;
 
-        // Anchor at the far-lattice cell origin — all verts are relative to this.
         Vector3 worldOrigin = new(_cellX * _cellSize, _cellY * _cellSize, _cellZ * _cellSize);
         Matrix4 parent = Owner.WorldMatrix;
         Vector3 localTarget = Math.Abs(parent.Determinant) > 1e-6f
@@ -354,11 +392,15 @@ public class SpaceStarfield : GameComponent
         var vertices = new List<Vertex>(starCount * 4);
         var indices = new List<uint>(starCount * 6);
 
+        Vector3 camPos = GameRenderer.CameraPosition;
+        Vector3 camForward = GetCameraForward();
+        float minAhead = MathF.Max(_minAheadDistance, (_cellRadius + 0.5f) * _cellSize * 0.55f);
+
         AppendLayer(
             vertices, indices, origin,
             _cellX, _cellY, _cellZ,
             _cellSize, _cellRadius, _starsPerCell, _seed,
-            layerNear: false);
+            camPos, camForward, minAhead);
 
         if (_nearStarsPerCell > 0)
         {
@@ -366,10 +408,11 @@ public class SpaceStarfield : GameComponent
                 vertices, indices, origin,
                 _nearCellX, _nearCellY, _nearCellZ,
                 _nearCellSize, _nearCellRadius, _nearStarsPerCell, _seed ^ unchecked((int)0xC0FFEE),
-                layerNear: true);
+                camPos, camForward, minAhead);
         }
 
-        _meshComponent.Mesh = new Mesh(vertices.ToArray(), indices.ToArray());
+        var mesh = new Mesh(vertices.ToArray(), indices.ToArray()) { ExcludeFromShadows = true };
+        _meshComponent.Mesh = mesh;
 
         if (Owner?.Graph is { } graph)
         {
@@ -388,18 +431,14 @@ public class SpaceStarfield : GameComponent
         int radius,
         int starsPerCell,
         int seed,
-        bool layerNear)
+        Vector3 camPos,
+        Vector3 camForward,
+        float minAhead)
     {
         Vector2 c0 = new(-1f, -1f);
         Vector2 c1 = new(1f, -1f);
         Vector2 c2 = new(1f, 1f);
         Vector2 c3 = new(-1f, 1f);
-
-        // Far layer: skip stars extremely close to the camera (near layer owns those).
-        float minDist = layerNear ? 1.5f : MathF.Max(12f, _nearCellSize * (_nearCellRadius + 0.5f) * 0.85f);
-        float maxDist = layerNear
-            ? (_nearCellRadius + 0.55f) * cellSize
-            : (_cellRadius + 0.55f) * cellSize;
 
         for (int dz = -radius; dz <= radius; dz++)
         for (int dy = -radius; dy <= radius; dy++)
@@ -416,46 +455,40 @@ public class SpaceStarfield : GameComponent
                 uint h1 = Hash(cx, cy, cz, s, seed ^ unchecked((int)0xA5A5A5A5));
                 uint h2 = Hash(cx, cy, cz, s, seed ^ unchecked((int)0x3C6EF372));
                 uint h3 = Hash(cx, cy, cz, s, seed ^ unchecked((int)0x1F123BB5));
+                uint h4 = Hash(cx, cy, cz, s, seed ^ unchecked((int)0x9E3779B9));
 
                 Vector3 world = cellMin + new Vector3(
                     Hash01(h0) * cellSize,
                     Hash01(h1) * cellSize,
                     Hash01(h2) * cellSize);
 
-                float distFromCam = (world - GameRenderer.CameraPosition).Length;
-                if (distFromCam < minDist || distFromCam > maxDist)
+                Vector3 toStar = world - camPos;
+                float dist = toStar.Length;
+                if (dist > 1e-4f && Vector3.Dot(toStar / dist, camForward) > 0.12f && dist < minAhead)
                     continue;
 
                 Vector3 local = world - meshOrigin;
 
-                float bri = 0.5f + 0.5f * Hash01(h3);
-                float cool = Hash01(h0 ^ h2);
-                // A encodes brightness; B channel low bit via blue channel stores near/far
-                // (shader uses color.a for bri; near flagged by packing 1 into unused — use
-                // color and let Parameter distinguish: encode near as color.a > 0 with
-                // UV sign... Simpler: pack layer in color: near gets a in [0.5,1], and
-                // we pass nearStarSize via params. Shader uses aColor.a as bri only;
-                // layer size chosen by comparing — actually pass layer flag in UV by
-                // using corner.x and encode layer in sign of a unused channel.
-                // Use: tint.a = bri; and set normal... Easiest: two size params, and
-                // encode layer in vertex color blue slightly — no, use UV.y of center?
-                // Corners are ±1. Pack layer into color: for near, bri in [0,1] but
-                // we add 0 to a and set Parameter. Shader picks size from
-                // aColor.a >= 0 always; encode near as bri' = bri * 0.5 + 0.5 for near
-                // and bri * 0.5 for far — then shader: isNear = a > 0.5, bri = isNear ? (a-0.5)*2 : a*2.
-                float packedBri = layerNear ? (0.5f + 0.5f * bri) : (0.5f * bri);
+                float bri = 0.35f + 0.65f * Hash01(h3);
+                float spectral = Hash01(h4);
+                // Hot blue-white / cool yellow-white variation (still stars stay mostly white).
+                Vector3 tint = spectral < 0.55f
+                    ? new Vector3(0.78f + 0.12f * spectral, 0.88f, 1f)
+                    : spectral < 0.82f
+                        ? new Vector3(1f, 0.96f, 0.88f)
+                        : new Vector3(1f, 0.82f, 0.62f);
 
-                Vector4 tint = new(
-                    MathHelper.Clamp(_starColor.X * (0.85f + 0.2f * cool), 0f, 1f),
-                    MathHelper.Clamp(_starColor.Y * (0.9f + 0.1f * bri), 0f, 1f),
-                    MathHelper.Clamp(_starColor.Z, 0f, 1f),
-                    MathHelper.Clamp(packedBri, 0f, 1f));
+                Vector4 color = new(
+                    MathHelper.Clamp(_starColor.X * tint.X, 0f, 1f),
+                    MathHelper.Clamp(_starColor.Y * tint.Y, 0f, 1f),
+                    MathHelper.Clamp(_starColor.Z * tint.Z, 0f, 1f),
+                    MathHelper.Clamp(bri, 0f, 1f));
 
                 uint baseV = (uint)vertices.Count;
-                vertices.Add(new Vertex(local, Vector3.UnitY, c0, Vector3.UnitX, tint));
-                vertices.Add(new Vertex(local, Vector3.UnitY, c1, Vector3.UnitX, tint));
-                vertices.Add(new Vertex(local, Vector3.UnitY, c2, Vector3.UnitX, tint));
-                vertices.Add(new Vertex(local, Vector3.UnitY, c3, Vector3.UnitX, tint));
+                vertices.Add(new Vertex(local, Vector3.UnitY, c0, Vector3.UnitX, color));
+                vertices.Add(new Vertex(local, Vector3.UnitY, c1, Vector3.UnitX, color));
+                vertices.Add(new Vertex(local, Vector3.UnitY, c2, Vector3.UnitX, color));
+                vertices.Add(new Vertex(local, Vector3.UnitY, c3, Vector3.UnitX, color));
 
                 indices.Add(baseV + 0);
                 indices.Add(baseV + 1);
@@ -472,15 +505,81 @@ public class SpaceStarfield : GameComponent
         if (_material == null)
             return;
 
+        Vector3 cam = GameRenderer.CameraPosition;
         float bubbleRadius = (_cellRadius + 0.5f) * _cellSize;
+        float maxShipSpeed = ResolveMaxShipSpeed();
+        Vector3 frameMove = Vector3.Zero;
+        if (_hasPrevCamera)
+            frameMove = cam - _prevCameraPos;
+        frameMove = PreferShipTravel(frameMove);
+        float speed = frameMove.Length / _lastDt;
+        float speed01 = Math.Clamp(speed / Math.Max(maxShipSpeed, 1f), 0f, 1.25f);
+        float follow = 1f - MathF.Exp(-_lastDt / 0.2f);
+        _smoothedSpeed01 += (speed01 - _smoothedSpeed01) * follow;
+        _smoothedCamMove += (frameMove - _smoothedCamMove) * follow;
+        float dtFollow = 1f - MathF.Exp(-_lastDt / 0.08f);
+        _smoothedDt += (_lastDt - _smoothedDt) * dtFollow;
+        _smoothedDt = Math.Clamp(_smoothedDt, 1f / 1000f, 0.08f);
+        // ~1/8s shutter at scale 1: trail length = screen velocity × shutter (FPS-independent).
+        float shutter = 0.125f * _streakScale;
+
         _material.Parameter0 = new Vector4(_starColor.X, _starColor.Y, _starColor.Z, _brightness);
         _material.Parameter1 = new Vector4(
             _starSize,
             bubbleRadius * _fadeStart,
             bubbleRadius,
             _angularSize);
-        _material.Parameter2 = new Vector4(_nearStarSize, _maxStarSize, 0f, 0f);
-        _material.Parameter3 = Vector4.Zero;
+        _material.Parameter2 = new Vector4(shutter, _maxStarSize, _smoothedSpeed01, _streakThreshold);
+        _material.Parameter3 = new Vector4(_smoothedDt, 0f, 0f, _hasPrevCamera ? 1f : 0f);
+
+        _prevCameraPos = cam;
+        _hasPrevCamera = true;
+    }
+
+    private static float ResolveMaxShipSpeed()
+    {
+        float thrust = 18f;
+        try
+        {
+            var ship = CurrentScene.FindNode<StarshipNode>();
+            if (ship != null && ship.ThrustSpeed > 0.01f)
+                thrust = ship.ThrustSpeed;
+        }
+        catch
+        {
+            // Editor preview may not have a live scene graph.
+        }
+        return StarshipNode.MaxAcceleration * thrust;
+    }
+
+    private Vector3 PreferShipTravel(Vector3 cameraMove)
+    {
+        try
+        {
+            var ship = CurrentScene.FindNode<StarshipNode>();
+            if (ship == null || StarshipNode.Acceleration <= 0.01f || ship.ThrustSpeed <= 0.01f)
+                return cameraMove;
+            Vector3 nose = Vector3.TransformVector(StarshipNode.NoseLocal, ship.WorldMatrix);
+            if (nose.LengthSquared < 1e-8f)
+                return cameraMove;
+            nose.Normalize();
+            Vector3 shipMove = nose * (StarshipNode.Acceleration * ship.ThrustSpeed * _lastDt);
+            if (shipMove.LengthSquared >= cameraMove.LengthSquared * 0.25f)
+                return shipMove;
+        }
+        catch
+        {
+        }
+        return cameraMove;
+    }
+
+    private static Vector3 GetCameraForward()
+    {
+        Matrix4 view = GameRenderer.ViewMatrix;
+        if (Math.Abs(view.Determinant) < 1e-8f)
+            return Vector3.UnitZ;
+        Vector3 forward = -view.Inverted().Column2.Xyz;
+        return forward.LengthSquared > 1e-8f ? Vector3.Normalize(forward) : Vector3.UnitZ;
     }
 
     private static uint Hash(int x, int y, int z, int i, int seed)

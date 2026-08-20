@@ -22,6 +22,9 @@ namespace Virtual3D.Graphs
             return new System.Collections.Generic.List<UIControl>();
         }
 
+        [NodeProperty]
+        public bool CullBackface { get; set; } = true;
+
         public override string Compile(CompilerContext context)
         {
             if (context.IsCompiled(this)) return "";

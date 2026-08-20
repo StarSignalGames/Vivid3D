@@ -78,8 +78,8 @@ namespace VirtualEditor.UI
         private const float AxisProbeLineThickness = 2.5f;
         private const float AxisProbeOriginEpsSq = 1e-6f;
         /// <summary>
-        /// Axis guides (+/-X/Y/Z) from the dragged node to nearby meshes. Uses CPU
-        /// <see cref="RayCastQuery.EditorOverlayProbe"/> — OpenCL batch picks abort during drag.
+        /// Axis guides (+/-X/Y/Z) from the dragged node to nearby meshes. OpenCL batch
+        /// on the present thread after the GPU slot wait (cached static instances).
         /// </summary>
         private const bool EnableAxisProbeGuideLines = true;
         private static readonly Vector4 AxisProbeColorX = new(1.0f, 0.2f, 0.2f, 1.0f);
@@ -795,6 +795,19 @@ namespace VirtualEditor.UI
                 EditorCamera.AspectRatio = (float)width / height;
             }
 
+            _selectionOutline ??= new EditorSelectionOutline();
+            Virtual3D.Draw.VulkanRasterManager.GetGizmoRoots ??= () =>
+            {
+                if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                    return null;
+                return EditorGlobals.CurrentGraph?.GizmoRoots;
+            };
+            Virtual3D.Draw.VulkanRasterManager.CollectSelectionOutlineEntities = ids =>
+                _selectionOutline?.CollectEntityIds(ids);
+            Virtual3D.Draw.VulkanRasterManager.RecordSelectionOutlinePass = (cmd, view, proj, frameIdx, ids) =>
+                _selectionOutline?.RecordInCommandBuffer(cmd, view, proj, frameIdx, ids);
+            Virtual3D.Draw.VulkanRasterManager.CaptureEditorOverlayProbes = CaptureAxisProbesForFrame;
+
             GameRenderer.Bake(EditorGlobals.CurrentGraph);
 
             // Wait for textures to finish background loading
@@ -1282,9 +1295,6 @@ namespace VirtualEditor.UI
                         renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Audio128, Vector2.Zero, Vector2.One);
                     }
 
-                    DrawSelectedLightCameraAxisProbes(renderer, activeCam, viewportSize, titleHeight);
-                    DrawTranslateDragAxisProbes(renderer, activeCam, viewportSize, titleHeight);
-
                     NavigationEditor.RenderInfluenceOverlay(
                         renderer,
                         font,
@@ -1307,6 +1317,9 @@ namespace VirtualEditor.UI
                     {
                         GizmoOverlayRenderer.Draw(renderer, font, activeCam, viewportSize, titleHeight, EditorGlobals.CurrentGizmo.DragVisual);
                     }
+
+                    DrawSelectedLightCameraAxisProbes(renderer, activeCam, viewportSize, titleHeight);
+                    DrawTranslateDragAxisProbes(renderer, activeCam, viewportSize, titleHeight);
                 }
 
                 if (_isDropTarget)
@@ -2607,13 +2620,49 @@ namespace VirtualEditor.UI
             if (!EnableAxisProbeGuideLines)
                 return;
 
-            ResolveAxisProbeHits(EditorGlobals.CurrentGraph!, origin, excludeNode);
             for (int i = 0; i < AxisProbeDirections.Length; i++)
             {
                 if (!_axisProbeHasHit[i])
                     continue;
                 DrawAxisProbeSegment(renderer, activeCam, viewportSize, titleHeight, origin, _axisProbeEnds[i], AxisProbeColors[i]);
             }
+        }
+
+        private void CaptureAxisProbesForFrame()
+        {
+            if (!EnableAxisProbeGuideLines)
+            {
+                ClearAxisProbeHits();
+                return;
+            }
+
+            var graph = EditorGlobals.CurrentGraph;
+            var selected = EditorGlobals.SelectedNode;
+            if (graph == null || selected == null)
+            {
+                ClearAxisProbeHits();
+                return;
+            }
+
+            var gizmo = EditorGlobals.CurrentGizmo;
+            bool dragTranslate = gizmo != null && gizmo.IsDragging && gizmo.DragVisual.Kind == GizmoDragKind.Translate;
+            bool lightOrCamera = IsLightOrCameraNode(selected) && selected.Name != "Editor Camera";
+            if (!dragTranslate && !lightOrCamera)
+            {
+                ClearAxisProbeHits();
+                return;
+            }
+
+            Vector3 origin = dragTranslate
+                ? GizmoDragMath.ComposeWorldTranslation(selected)
+                : selected.WorldPosition;
+            ResolveAxisProbeHits(graph, origin, selected);
+        }
+
+        private void ClearAxisProbeHits()
+        {
+            _axisProbeCacheNode = null;
+            Array.Clear(_axisProbeHasHit, 0, _axisProbeHasHit.Length);
         }
 
         private void ResolveAxisProbeHits(GameGraph graph, Vector3 origin, GraphNode selectedNode)
@@ -2640,10 +2689,9 @@ namespace VirtualEditor.UI
             }
 
             // Meshes only (terrain is ignored). Heightfield handles the floor line.
-            // CPU overlay probe: OpenCL RayCastBatch here is what aborted during gizmo drag.
             RayCastHit[] meshHits = graph.RayCastBatch(
                 _axisProbeStarts, _axisProbeFarPoints, _axisProbeIgnore,
-                ignoreSubtrees: true, RayCastQuery.EditorOverlayProbe);
+                ignoreSubtrees: true, RayCastQuery.EditorOverlayGpu);
             for (int i = 0; i < meshHits.Length && i < _axisProbeHasHit.Length; i++)
             {
                 if (!meshHits[i].Hit || !IsValidAxisProbeHit(meshHits[i], selectedNode))
@@ -3296,25 +3344,16 @@ namespace VirtualEditor.UI
 
         private void TryApplySelectionOutline(bool useDx12, VulkanRTManager? rt, CameraComponent activeCam)
         {
-            if (useDx12 || rt == null || ProjectInfo.CurrentRunMode == RunMode.Playing)
-                return;
-            if (EditorGlobals.CurrentGizmo?.IsDragging == true)
-                return;
-            if (GameRenderer is GameRenderer csharp && !csharp.IsGpuFrameComplete())
-                return;
-            _selectionOutline ??= new EditorSelectionOutline();
-            Span<int> outlineEntities = stackalloc int[EditorSelectionOutline.MaxOutlineEntities];
-            int outlineCount = EditorSelectionOutline.ResolveOutlineEntityIds(outlineEntities);
-            if (outlineCount > 0)
-                _selectionOutline.Apply(rt, activeCam, outlineEntities.Slice(0, outlineCount));
+            // Outline is recorded in the main Vulkan frame after ACES (see VulkanRasterManager).
         }
 
         public void Dispose()
         {
             Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
             LightWindow.AfterSwapchainPresent -= PumpDeferred3dAfterPresent;
-            _selectionOutline?.Dispose();
-            _selectionOutline = null;
+            Virtual3D.Draw.VulkanRasterManager.CollectSelectionOutlineEntities = null;
+            Virtual3D.Draw.VulkanRasterManager.RecordSelectionOutlinePass = null;
+            Virtual3D.Draw.VulkanRasterManager.CaptureEditorOverlayProbes = null;
 
             try
             {
@@ -3325,6 +3364,9 @@ namespace VirtualEditor.UI
                 }
             }
             catch { }
+
+            _selectionOutline?.Dispose();
+            _selectionOutline = null;
 
             GameRenderer?.Dispose();
             GameRenderer = null;

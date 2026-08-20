@@ -42,7 +42,7 @@ namespace VirtualEditor.Gizmos
                 Value = deltaDistance,
                 DisplayValue = deltaDistance,
                 ValueText = $"{deltaDistance:+0.##;-0.##;0}",
-                Color = GizmoOverlayRenderer.AxisColor(axisLabel),
+                Color = GizmoOverlayRenderer.TranslateDeltaColor,
                 StepMode = stepMode
             };
         }

@@ -18,6 +18,7 @@ layout(push_constant) uniform Constants {
     int vsmTilePass;
     uint vsmVirtTileXY;
     uint vsmVirtualParams;
+    int translucentCaster;
 } push;
 
 layout(set = 0, binding = 0) uniform sampler2D uTextures[];

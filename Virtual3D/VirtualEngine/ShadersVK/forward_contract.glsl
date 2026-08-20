@@ -11,6 +11,7 @@ struct VEForwardData {
     vec4 uCameraNear;       // xyz camera world position, w near plane
     vec4 uFarTimeReceive;   // x far plane, y seconds, z receive-shadows, w light count
     vec4 uParams[4];
+    mat4 uPrevView;
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer VEForwardDataBuffer {
@@ -25,6 +26,7 @@ layout(push_constant) uniform VEForwardDraw {
 #define VE_FORWARD_VIEW veForward.uView
 #define VE_FORWARD_PROJECTION veForward.uProjection
 #define VE_FORWARD_VIEW_PROJECTION (veForward.uProjection * veForward.uView)
+#define VE_FORWARD_PREV_VIEW veForward.uPrevView
 #define VE_FORWARD_CAMERA_POSITION veForward.uCameraNear.xyz
 #define VE_FORWARD_NEAR veForward.uCameraNear.w
 #define VE_FORWARD_FAR veForward.uFarTimeReceive.x

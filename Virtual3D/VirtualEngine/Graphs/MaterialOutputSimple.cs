@@ -15,6 +15,16 @@ namespace Virtual3D.Graphs
             AddInput("Color", PinType.Vec4);
         }
 
+        /// <summary>
+        /// When true, Color.a is blended in a forward transparent pass after deferred lighting.
+        /// When false, alpha is ignored / cutout in the deferred path.
+        /// </summary>
+        [NodeProperty]
+        public bool TransparentPath { get; set; } = false;
+
+        [NodeProperty]
+        public bool CullBackface { get; set; } = true;
+
         public override System.Collections.Generic.List<UIControl> CreateInlineControls(float nodeWidth)
         {
             return new System.Collections.Generic.List<UIControl>();

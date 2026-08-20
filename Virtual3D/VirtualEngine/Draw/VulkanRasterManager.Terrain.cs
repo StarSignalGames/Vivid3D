@@ -295,6 +295,13 @@ namespace Virtual3D.Draw
                     }
                 },
                 cull: Virtual3D.Graphics.CullMode.Back,
+                additiveBlend: false,
+                colorFormats: new[]
+                {
+                    Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat, Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat,
+                    Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat, Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat,
+                    Virtual3D.Graphics.GPUFormat.R32Sfloat
+                },
                 dynamicDepthCull: true);
             _terrainPipeline = ((PipelineStateVK)_halTerrainPipeline).VkPipeline;
 

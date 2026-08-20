@@ -628,8 +628,12 @@ namespace Virtual3D.Draw
                     return OdoEligibilityResult.DisableCullingMaterial;
                 return OdoEligibilityResult.Eligible;
             }
-            if (renderable.Material is UserMaterial)
+            if (renderable.Material is UserMaterial userMat)
+            {
+                if (userMat.UsesAlphaBlend)
+                    return OdoEligibilityResult.Disabled;
                 return OdoEligibilityResult.Eligible;
+            }
             return OdoEligibilityResult.NonPbrMaterial;
         }
 

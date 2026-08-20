@@ -184,6 +184,8 @@ namespace Virtual3D.Draw
 
                 // In mixed mode, VSM handles only point lights; directional/spot use traditional maps.
                 if (mixedMode && light.Type != Light3DType.Point) continue;
+                // Colored translucent shadows use traditional cubemaps for points.
+                if (GameRenderer.ForceTraditionalPointShadowCubes && light.Type == Light3DType.Point) continue;
 
                 int slot = light.ShadowMapIdx;
                 var transform = registry.Transforms[entityIdx];

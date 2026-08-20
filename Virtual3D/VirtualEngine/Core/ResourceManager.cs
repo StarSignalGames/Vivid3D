@@ -1362,6 +1362,8 @@ namespace Virtual3D.Core
                 VulkanRasterManager.QueueUserMaterialPipelineBuildAll(material);
             }
 
+            EnsureTransparentPathShadowShaders(material);
+
             if (!string.IsNullOrEmpty(material.VulkanChitSpvPath))
             {
                 string chitSpvPath = GetPath(material.VulkanChitSpvPath);
@@ -1386,6 +1388,84 @@ namespace Virtual3D.Core
 
                 material.VulkanChitSpvPath = chitSpvPath;
             }
+        }
+
+        /// <summary>
+        /// Compiles Transparent Path forward-alpha / colored-shadow siblings next to the resolve shader.
+        /// Older exports may lack <see cref="UserMaterial.VulkanShadowColorSpvPath"/>.
+        /// </summary>
+        private static void EnsureTransparentPathShadowShaders(UserMaterial material)
+        {
+            string? alphaSpv = material.VulkanForwardAlphaSpvPath;
+            if (string.IsNullOrEmpty(alphaSpv) && !string.IsNullOrEmpty(material.VulkanResolveSpvPath))
+            {
+                string resolve = GetPath(material.VulkanResolveSpvPath);
+                string guess = resolve.Replace(".frag.spv", "_alpha.frag.spv", StringComparison.OrdinalIgnoreCase);
+                if (!string.Equals(guess, resolve, StringComparison.OrdinalIgnoreCase)
+                    && (File.Exists(guess) || File.Exists(guess.EndsWith(".spv", StringComparison.OrdinalIgnoreCase) ? guess[..^4] : guess)))
+                {
+                    alphaSpv = guess;
+                    material.VulkanForwardAlphaSpvPath = guess;
+                    material.UsesAlphaBlend = true;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(alphaSpv))
+            {
+                string alphaSpvPath = GetPath(alphaSpv);
+                string alphaFrag = alphaSpvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase)
+                    ? alphaSpvPath[..^4]
+                    : alphaSpvPath;
+                if (File.Exists(alphaFrag)
+                    && (!File.Exists(alphaSpvPath) || File.GetLastWriteTimeUtc(alphaSpvPath) < File.GetLastWriteTimeUtc(alphaFrag)))
+                {
+                    if (VulkanShaderCompiler.CompileShader(alphaFrag, alphaSpvPath, out string alphaErrors))
+                        Console.WriteLine($"[ResourceManager] Compiled forward alpha shader: {alphaSpvPath}");
+                    else
+                        Console.WriteLine($"[ResourceManager] Failed to compile forward alpha '{alphaFrag}': {alphaErrors}");
+                }
+                if (File.Exists(alphaSpvPath))
+                {
+                    material.VulkanForwardAlphaSpvPath = alphaSpvPath;
+                    material.UsesAlphaBlend = true;
+                }
+            }
+
+            string? shadowSpv = material.VulkanShadowColorSpvPath;
+            if (string.IsNullOrEmpty(shadowSpv) && !string.IsNullOrEmpty(material.VulkanForwardAlphaSpvPath))
+            {
+                string alpha = GetPath(material.VulkanForwardAlphaSpvPath);
+                shadowSpv = alpha.Replace("_alpha.frag.spv", "_shadow.frag.spv", StringComparison.OrdinalIgnoreCase);
+                if (string.Equals(shadowSpv, alpha, StringComparison.OrdinalIgnoreCase))
+                    shadowSpv = null;
+            }
+
+            if (string.IsNullOrEmpty(shadowSpv) && !string.IsNullOrEmpty(material.VulkanResolveSpvPath))
+            {
+                string resolve = GetPath(material.VulkanResolveSpvPath);
+                string guess = resolve.Replace(".frag.spv", "_shadow.frag.spv", StringComparison.OrdinalIgnoreCase);
+                if (!string.Equals(guess, resolve, StringComparison.OrdinalIgnoreCase))
+                    shadowSpv = guess;
+            }
+
+            if (string.IsNullOrEmpty(shadowSpv))
+                return;
+
+            string shadowSpvPath = GetPath(shadowSpv);
+            string shadowFrag = shadowSpvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase)
+                ? shadowSpvPath[..^4]
+                : shadowSpvPath;
+            if (File.Exists(shadowFrag)
+                && (!File.Exists(shadowSpvPath) || File.GetLastWriteTimeUtc(shadowSpvPath) < File.GetLastWriteTimeUtc(shadowFrag)))
+            {
+                if (VulkanShaderCompiler.CompileShader(shadowFrag, shadowSpvPath, out string shadowErrors))
+                    Console.WriteLine($"[ResourceManager] Compiled colored shadow shader: {shadowSpvPath}");
+                else
+                    Console.WriteLine($"[ResourceManager] Failed to compile colored shadow '{shadowFrag}': {shadowErrors}");
+            }
+
+            if (File.Exists(shadowSpvPath))
+                material.VulkanShadowColorSpvPath = shadowSpvPath;
         }
 
         /// <summary>

@@ -34,6 +34,16 @@ namespace Virtual3D.Graphs
         [NodeProperty]
         public bool FlipNormalY { get; set; } = false;
 
+        /// <summary>
+        /// When true, alpha is blended in a forward transparent pass after deferred lighting.
+        /// When false, alpha is a deferred cutout (discard).
+        /// </summary>
+        [NodeProperty]
+        public bool TransparentPath { get; set; } = false;
+
+        [NodeProperty]
+        public bool CullBackface { get; set; } = true;
+
         public override string Compile(CompilerContext context)
         {
             if (context.IsCompiled(this)) return ""; // Terminal node
@@ -55,8 +65,9 @@ namespace Virtual3D.Graphs
             if (Inputs[5].Links.Count > 0) context.AddCode($"    ao = {context.GetConnectedVariable(Inputs[5])};");
             if (Inputs[4].Links.Count > 0) context.AddCode($"    emissive = {context.GetConnectedVariable(Inputs[4])};");
             if (Inputs[6].Links.Count > 0) context.AddCode($"    alpha = {context.GetConnectedVariable(Inputs[6])};");
-            
-            context.AddCode($"    if (alpha < {DiscardThreshold.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)}) discard;");
+
+            if (!TransparentPath)
+                context.AddCode($"    if (alpha < {DiscardThreshold.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)}) discard;");
             
             // Handle normal override if connected
             if (Inputs[3].Links.Count > 0)

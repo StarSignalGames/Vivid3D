@@ -60,13 +60,18 @@ namespace Virtual3D.Draw
         private Pipeline _shadow2DPipeline;
         private Virtual3D.Graphics.PipelineState _halShadowPipeline = null!;
         private Virtual3D.Graphics.PipelineState _halShadow2DPipeline = null!;
+        private Virtual3D.Graphics.PipelineState _halShadowCubeColorPipeline = null!;
         private List<VulkanShadowCubemap> _shadowCubemaps = new List<VulkanShadowCubemap>();
         private List<ImageLayout> _shadowCubemapLayouts = new List<ImageLayout>();
+        private List<ImageLayout> _shadowColorCubemapLayouts = new List<ImageLayout>();
         private List<VulkanShadow2DMap> _shadow2DMaps = new List<VulkanShadow2DMap>();
         private bool _loggedDirectionalCsmOnce;
         private List<ImageLayout> _shadow2DLayouts = new List<ImageLayout>();
         private VulkanShadowCubemap? _dummyShadowCubemap;
         private VulkanShadow2DMap? _dummyShadow2D;
+        private readonly System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customShadowColorPipelines
+            = new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>();
+        private bool _drawingColoredPointShadows;
         private readonly int _mainThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
         private Sampler _shadowSampler;
         private DescriptorSet[] _shadowDescriptorSets = new DescriptorSet[2];
@@ -121,6 +126,7 @@ namespace Virtual3D.Draw
         private UserMaterial? _customUserMaterial = null;
         // Per-material pipeline cache: keyed by spv path, each has its own pipeline/layout/descriptors
         private System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customResolvePipelines = new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>();
+        private System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customForwardAlphaPipelines = new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>();
         private System.Collections.Generic.List<(UserMaterial mat, uint index)> _activeUserMaterials = new System.Collections.Generic.List<(UserMaterial mat, uint index)>();
         // Legacy single-material custom resolve (kept for SMaterialEditor preview compat)
         private DescriptorSetLayout _customDescriptorSetLayout;
@@ -544,7 +550,7 @@ namespace Virtual3D.Draw
                 if (!registry.EntityActive[entityIdx])
                     continue;
                 if (!IsRasterVisibleKind(registry.Renderables[entityIdx].RenderKind)
-                    || IsForwardRenderable(registry.Renderables[entityIdx]))
+                    || IsDeferredVisExcluded(registry.Renderables[entityIdx]))
                     return true;
             }
 
@@ -554,7 +560,7 @@ namespace Virtual3D.Draw
                 if ((uint)entityIdx >= (uint)registry.EntityCount)
                     return true;
                 if (!IsRasterVisibleKind(registry.Renderables[entityIdx].RenderKind)
-                    || IsForwardRenderable(registry.Renderables[entityIdx]))
+                    || IsDeferredVisExcluded(registry.Renderables[entityIdx]))
                     return true;
             }
 
@@ -606,6 +612,14 @@ namespace Virtual3D.Draw
         private Pipeline            _gizmoPipeline;
         private Virtual3D.Graphics.PipelineState _halGizmoPipeline = null!;
         public static Func<System.Collections.Generic.List<GraphNode>>? GetGizmoRoots;
+        /// <summary>Present-thread: fill entity IDs that should receive the editor selection outline.</summary>
+        public static Action<System.Collections.Generic.List<int>>? CollectSelectionOutlineEntities;
+        /// <summary>Record-thread: composite selection outline into the in-flight command buffer.</summary>
+        public static Action<CommandBuffer, Matrix4, Matrix4, int, System.Collections.Generic.List<int>>? RecordSelectionOutlinePass;
+        /// <summary>Present-thread (after GPU slot wait): OpenCL axis-guide probes.</summary>
+        public static Action? CaptureEditorOverlayProbes;
+
+        private readonly System.Collections.Generic.List<int>?[] _outlineEntitySnapshots = { null, null };
 
         public readonly struct GizmoDrawSnapshot
         {
@@ -1011,6 +1025,8 @@ namespace Virtual3D.Draw
 
         private Matrix4 _gizmoView;
         private Matrix4 _gizmoProj;
+        private Matrix4 _outlineView;
+        private Matrix4 _outlineProj;
         private bool _gizmoMatricesValid;
 
         private void RenderGizmo(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
@@ -1089,20 +1105,31 @@ namespace Virtual3D.Draw
             var roots = GetGizmoRoots?.Invoke();
             if (roots != null && roots.Count > 0)
             {
-                var rootSnapshot = roots.ToArray();
-                foreach (var root in rootSnapshot)
-                    CaptureGizmoDrawsRecursive(root, list);
+                for (int i = 0; i < roots.Count; i++)
+                    CaptureGizmoDrawsRecursive(roots[i], list);
             }
 
             _gizmoDrawSnapshots[frameIdx] = list;
+
+            var outlineIds = _outlineEntitySnapshots[frameIdx] ?? new List<int>(16);
+            outlineIds.Clear();
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                && GameRenderer.Current is GameRenderer { SkipRaytracePass: false })
+            {
+                CollectSelectionOutlineEntities?.Invoke(outlineIds);
+                CaptureEditorOverlayProbes?.Invoke();
+            }
+            _outlineEntitySnapshots[frameIdx] = outlineIds;
         }
 
         private static void CaptureGizmoDrawsRecursive(GraphNode node, List<GizmoDrawSnapshot> dst)
         {
             if (!node.IsActive || !node.IsVisible) return;
-            var kids = node.Children.ToArray();
-            foreach (var child in kids)
+            var kids = node.Children;
+            int count = kids.Count;
+            for (int i = 0; i < count; i++)
             {
+                var child = kids[i];
                 if (child is not NodeComponent comp || !comp.IsEnabled || !comp.IsVisible || comp.Owner == null)
                     continue;
                 Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
@@ -1110,9 +1137,9 @@ namespace Virtual3D.Draw
                 if (mesh != null)
                     dst.Add(new GizmoDrawSnapshot(mesh, comp.Owner.WorldMatrix));
             }
-            foreach (var child in kids)
+            for (int i = 0; i < count; i++)
             {
-                if (child is GraphNode cn)
+                if (kids[i] is GraphNode cn)
                     CaptureGizmoDrawsRecursive(cn, dst);
             }
         }
@@ -2121,6 +2148,8 @@ namespace Virtual3D.Draw
             public int VsmTilePass;
             public uint VsmVirtTileXY;      // low 16 = tile X, high 16 = tile Y
             public uint VsmVirtualParams; // low 16 = virtual res, high 16 = tiles per axis
+            /// <summary>0 = opaque (write white T), 1 = transparent tinted transmittance.</summary>
+            public int TranslucentCaster;
         }
 
         public static uint PackVsmVirtTileXY(uint x, uint y) => x | (y << 16);
@@ -2516,7 +2545,8 @@ namespace Virtual3D.Draw
 
             // Descriptor Set Layout for Shadow Maps (Set 2)
             // Binding 0: point cubemaps, 1: 2D maps, 2-4: VSM, 5-6: VSM globals + point faces, 7: directional CSM
-            var shadowBindings = stackalloc DescriptorSetLayoutBinding[10];
+            // Binding 8-9: cloud cookie, 10: point color/transmittance cubemaps
+            var shadowBindings = stackalloc DescriptorSetLayoutBinding[11];
             shadowBindings[0] = new DescriptorSetLayoutBinding
             {
                 Binding = 0,
@@ -2590,9 +2620,18 @@ namespace Virtual3D.Draw
                 DescriptorCount = 1,
                 StageFlags = ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit
             };
-
-            var shadowFlags = stackalloc DescriptorBindingFlags[10]
+            shadowBindings[10] = new DescriptorSetLayoutBinding
             {
+                Binding = 10,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                DescriptorCount = 16,
+                StageFlags = ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit,
+                PImmutableSamplers = null
+            };
+
+            var shadowFlags = stackalloc DescriptorBindingFlags[11]
+            {
+                DescriptorBindingFlags.UpdateAfterBindBit,
                 DescriptorBindingFlags.UpdateAfterBindBit,
                 DescriptorBindingFlags.UpdateAfterBindBit,
                 DescriptorBindingFlags.UpdateAfterBindBit,
@@ -2607,7 +2646,7 @@ namespace Virtual3D.Draw
             var shadowBindingFlagsInfo = new DescriptorSetLayoutBindingFlagsCreateInfo
             {
                 SType = StructureType.DescriptorSetLayoutBindingFlagsCreateInfo,
-                BindingCount = 10,
+                BindingCount = 11,
                 PBindingFlags = shadowFlags
             };
 
@@ -2615,7 +2654,7 @@ namespace Virtual3D.Draw
             {
                 SType = StructureType.DescriptorSetLayoutCreateInfo,
                 PNext = &shadowBindingFlagsInfo,
-                BindingCount = 10,
+                BindingCount = 11,
                 PBindings = shadowBindings,
                 Flags = DescriptorSetLayoutCreateFlags.UpdateAfterBindPoolBit // Allow dynamic updates
             };
@@ -3193,6 +3232,10 @@ namespace Virtual3D.Draw
                 Hal(cmd).ClearDepthImage((nint)(long)_dummyShadowCubemap.Image.Handle, Virtual3D.Graphics.ResourceState.TransferDst, 1.0f, 0, 6);
                 TransitionImageLayout(cmd, _dummyShadowCubemap.Image, Format.D32Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
 
+                TransitionImageLayout(cmd, _dummyShadowCubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.TransferDstOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                ClearColorImageWhite(cmd, _dummyShadowCubemap.ColorImage, 6);
+                TransitionImageLayout(cmd, _dummyShadowCubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
+
                 TransitionImageLayout(cmd, _dummyShadow2D.Image, Format.D32Sfloat, ImageLayout.Undefined, ImageLayout.TransferDstOptimal, ImageAspectFlags.DepthBit);
                 Hal(cmd).ClearDepthImage((nint)(long)_dummyShadow2D.Image.Handle, Virtual3D.Graphics.ResourceState.TransferDst, 1.0f);
                 TransitionImageLayout(cmd, _dummyShadow2D.Image, Format.D32Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
@@ -3281,10 +3324,28 @@ namespace Virtual3D.Draw
                 cull: Virtual3D.Graphics.CullMode.None);
             _shadow2DPipeline = ((PipelineStateVK)_halShadow2DPipeline).VkPipeline;
 
+            // Point-light colored transmittance: depth + RGB color cube
+            var colorFragCode = VulkanShaderCompiler.LoadShaderBytes("shadow_bf_color.frag.spv");
+            _halShadowCubeColorPipeline = CreateGraphicsPipeline(vertCode, colorFragCode, new[] { _rt.TextureDescriptorSetLayout }, 1, true, true,
+                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ShadowPushConstants) } },
+                writeAlpha: true,
+                additiveBlend: false,
+                colorFormat: Format.R16G16B16A16Sfloat,
+                cull: Virtual3D.Graphics.CullMode.None,
+                colorBlends: [Virtual3D.Graphics.BlendState.Opaque],
+                depthCompare: Virtual3D.Graphics.CompareOp.Less);
+
             _vk.DestroyShaderModule(_device, vertModule, null);
             _vk.DestroyShaderModule(_device, vert2DModule, null);
             _vk.DestroyShaderModule(_device, fragModule, null);
             SilkMarshal.FreeString(entryPoint);
+        }
+
+        private void ClearColorImageWhite(CommandBuffer cmd, Image image, uint layerCount)
+        {
+            var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, layerCount);
+            var clear = new ClearColorValue(1f, 1f, 1f, 1f);
+            _vk.CmdClearColorImage(cmd, image, ImageLayout.TransferDstOptimal, &clear, 1, &range);
         }
 
         private VulkanShadowCubemap CreateShadowCubemap(uint size)
@@ -3325,7 +3386,75 @@ namespace Virtual3D.Draw
                 var faceViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = cubemap.Image, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, i, 1) };
                 _vk.CreateImageView(_device, &faceViewInfo, null, out cubemap.FaceViews[i]);
             }
+
+            var colorInfo = imageInfo;
+            colorInfo.Format = Format.R16G16B16A16Sfloat;
+            colorInfo.Usage = ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit;
+            res = _vk.CreateImage(_device, &colorInfo, null, out cubemap.ColorImage);
+            if (res != Result.Success)
+                throw new Exception($"Failed to create shadow color cubemap image: {res}");
+
+            _vk.GetImageMemoryRequirements(_device, cubemap.ColorImage, out memReqs);
+            allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = memReqs.Size, MemoryTypeIndex = _rt.Context.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
+            _vk.AllocateMemory(_device, &allocInfo, null, out cubemap.ColorMemory);
+            _vk.BindImageMemory(_device, cubemap.ColorImage, cubemap.ColorMemory, 0);
+
+            var colorCubeViewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = cubemap.ColorImage,
+                ViewType = ImageViewType.TypeCube,
+                Format = Format.R16G16B16A16Sfloat,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 6)
+            };
+            _vk.CreateImageView(_device, &colorCubeViewInfo, null, out cubemap.ColorCubeView);
+
+            for (uint i = 0; i < 6; i++)
+            {
+                var faceViewInfo = new ImageViewCreateInfo
+                {
+                    SType = StructureType.ImageViewCreateInfo,
+                    Image = cubemap.ColorImage,
+                    ViewType = ImageViewType.Type2D,
+                    Format = Format.R16G16B16A16Sfloat,
+                    SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, i, 1)
+                };
+                _vk.CreateImageView(_device, &faceViewInfo, null, out cubemap.ColorFaceViews[i]);
+            }
+
             return cubemap;
+        }
+
+        private void DestroyShadowCubemap(VulkanShadowCubemap map)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                if (map.FaceViews[i].Handle != 0)
+                    _vk.DestroyImageView(_device, map.FaceViews[i], null);
+                if (map.ColorFaceViews[i].Handle != 0)
+                    _vk.DestroyImageView(_device, map.ColorFaceViews[i], null);
+                map.FaceViews[i] = default;
+                map.ColorFaceViews[i] = default;
+            }
+            if (map.CubeView.Handle != 0)
+                _vk.DestroyImageView(_device, map.CubeView, null);
+            if (map.ColorCubeView.Handle != 0)
+                _vk.DestroyImageView(_device, map.ColorCubeView, null);
+            if (map.Image.Handle != 0)
+                _vk.DestroyImage(_device, map.Image, null);
+            if (map.ColorImage.Handle != 0)
+                _vk.DestroyImage(_device, map.ColorImage, null);
+            if (map.Memory.Handle != 0)
+                _vk.FreeMemory(_device, map.Memory, null);
+            if (map.ColorMemory.Handle != 0)
+                _vk.FreeMemory(_device, map.ColorMemory, null);
+            map.CubeView = default;
+            map.ColorCubeView = default;
+            map.Image = default;
+            map.ColorImage = default;
+            map.Memory = default;
+            map.ColorMemory = default;
+            map.Size = 0;
         }
 
         private VulkanShadow2DMap CreateShadow2DMap(uint size)
@@ -3587,11 +3716,11 @@ namespace Virtual3D.Draw
         private bool ShouldRunEmissiveBloom() =>
             Renderer.EnableEmissiveBloom && SceneHasEmissive;
         private readonly HashSet<int> _activeLodLevelScratch = new HashSet<int>();
-        private Virtual3D.Graphics.GPUBuffer? _editorSelInstanceDataBuffer;
-        private Virtual3D.Graphics.GPUBuffer? _editorSelCulledBuffer;
-        private Virtual3D.Graphics.GPUBuffer? _editorSelNoCullBuffer;
-        private Virtual3D.Graphics.GPUBuffer? _editorSelIndirectBuffer;
-        private Virtual3D.Graphics.GPUBuffer? _editorSelNoCullIndirectBuffer;
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _editorSelInstanceDataBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _editorSelCulledBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _editorSelNoCullBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _editorSelIndirectBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _editorSelNoCullIndirectBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
         private DescriptorSet[] _editorSelDescriptorSets = new DescriptorSet[2];
         private Pipeline _editorSelectionDepthPipeline;
         private PipelineLayout _editorSelectionDepthPipelineLayout;
@@ -4355,7 +4484,7 @@ namespace Virtual3D.Draw
                     ref var renderable = ref registry.Renderables[entityIdx];
                     if (renderable.Mesh == null)
                         continue;
-                    if (IsForwardRenderable(renderable))
+                    if (IsDeferredVisExcluded(renderable))
                         continue;
 
                     if (_cachedStructureRenderables.ContainsKey(entityIdx))
@@ -4995,7 +5124,7 @@ namespace Virtual3D.Draw
                     ref var renderable = ref registry.Renderables[i];
                     if (renderable.Mesh == null)
                         continue;
-                    if (IsForwardRenderable(renderable))
+                    if (IsDeferredVisExcluded(renderable))
                         continue;
 
                     var rKind = renderable.RenderKind;
@@ -5026,7 +5155,7 @@ namespace Virtual3D.Draw
                         continue;
                     if (!IsRasterVisibleKind(registry.Renderables[entityIdx].RenderKind))
                         continue;
-                    if (IsForwardRenderable(registry.Renderables[entityIdx]))
+                    if (IsDeferredVisExcluded(registry.Renderables[entityIdx]))
                         continue;
                     outEntities.Add(entityIdx);
                 }
@@ -5293,7 +5422,9 @@ namespace Virtual3D.Draw
                     var r = registry.Renderables[idx];
                     if (r.Mesh != null)
                     {
-                        bool noCull = r.Material is MaterialPBR pbrCheck && pbrCheck.DisableCulling;
+                        bool noCull =
+                            (r.Material is MaterialPBR pbrCheck && pbrCheck.DisableCulling)
+                            || (r.Material is UserMaterial umCheck && !umCheck.CullBackface);
                         _sortedRenderablesScratch.Add((idx, r, noCull));
                     }
                 }
@@ -5806,6 +5937,8 @@ namespace Virtual3D.Draw
             Profiler.SetContext("ResolveDraws", 1 + customResolveDraws.Count);
             foreach (var draw in customResolveDraws)
             {
+                if (draw.mat.UsesAlphaBlend)
+                    continue;
                 var userMat = draw.mat;
                 var matIdx = draw.matIdx;
                 var spvPath = draw.spvPath;
@@ -6400,6 +6533,7 @@ namespace Virtual3D.Draw
             Profiler.SetContext("ActiveLights", _currentLightCount);
 
             GatherForwardEntities(registry, visibleEntities);
+            GatherTransparentUserEntities(registry, visibleEntities);
             _rasterVisibleEntitiesScratch.Clear();
             if (visibleEntities != null)
             {
@@ -6408,7 +6542,7 @@ namespace Virtual3D.Draw
                     int e = visibleEntities[i];
                     var rKind = registry.Renderables[e].RenderKind;
                     if ((rKind == RenderKind.Rasterizer || rKind == RenderKind.RasterizerRT)
-                        && !IsForwardRenderable(registry.Renderables[e]))
+                        && !IsDeferredVisExcluded(registry.Renderables[e]))
                     {
                         _rasterVisibleEntitiesScratch.Add(e);
                     }
@@ -6751,12 +6885,33 @@ namespace Virtual3D.Draw
                 RecordCloudShadowApply(cmd, invView, invProj, near, far);
             Profiler.EndSample("VK: Cloud Terrain Shadow");
 
-            // The viewport samples the SDR result; never present scene-linear HDR directly.
+            // Transparent last: opaque+sky+clouds already in HDR, depth from vis still valid.
+            // Depth test on / depth write off so soft alpha sorts into the scene.
+            Profiler.BeginSample("VK: Transparent User Materials");
+            if (hasSceneGeo)
+                RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
+            Profiler.EndSample("VK: Transparent User Materials");
+
+            // Selection outline on HDR, then ACES, then gizmos on SDR.
+            if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
+            {
+                var outlineIds = ((uint)_frameIndex < (uint)_outlineEntitySnapshots.Length)
+                    ? _outlineEntitySnapshots[_frameIndex]
+                    : null;
+                if (outlineIds != null && outlineIds.Count > 0)
+                {
+                    Profiler.BeginSample("VK: Selection Outline");
+                    _outlineView = view;
+                    _outlineProj = proj;
+                    RecordSelectionOutlinePass?.Invoke(cmd, view, proj, _frameIndex, outlineIds);
+                    Profiler.EndSample("VK: Selection Outline");
+                }
+            }
+
             Profiler.BeginSample("VK: ACES Tone Map");
             RenderToneMapPass(cmd);
             Profiler.EndSample("VK: ACES Tone Map");
 
-            // Gizmos after tonemap so axis R/G/B stay display-referred (not ACES-washed).
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RenderGizmo(cmd, vulkanProj, view);
 
@@ -7381,10 +7536,16 @@ namespace Virtual3D.Draw
                 var light = lights[i];
                 if (!light.CastShadows) continue;
 
-                while (_shadowCubemaps.Count <= i) _shadowCubemaps.Add(CreateShadowCubemap(1024));
+                while (_shadowCubemaps.Count <= i)
+                {
+                    EnsureShadowCubemap(i, 1024);
+                }
                 var cubemap = _shadowCubemaps[i];
 
-                TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.Undefined, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit, 1, 6);
+                TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, _shadowCubemapLayouts[i], ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit, 1, 6);
+                _shadowCubemapLayouts[i] = ImageLayout.DepthStencilAttachmentOptimal;
+                TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, _shadowColorCubemapLayouts[i], ImageLayout.ColorAttachmentOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                _shadowColorCubemapLayouts[i] = ImageLayout.ColorAttachmentOptimal;
 
                 var lightPos = light.Owner?.WorldPosition ?? Vector3.Zero;
                 float far = Math.Max(light.Range, 0.11f);
@@ -7410,13 +7571,30 @@ namespace Virtual3D.Draw
                 for (int f = 0; f < 6; f++)
                 {
                     var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
+                    var colorAttachment = new RenderingAttachmentInfo
+                    {
+                        SType = StructureType.RenderingAttachmentInfo,
+                        ImageView = cubemap.ColorFaceViews[f],
+                        ImageLayout = ImageLayout.ColorAttachmentOptimal,
+                        LoadOp = AttachmentLoadOp.Clear,
+                        StoreOp = AttachmentStoreOp.Store,
+                        ClearValue = new ClearValue { Color = new ClearColorValue(1f, 1f, 1f, 1f) }
+                    };
                     var depthAttachment = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = cubemap.FaceViews[f], ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) } };
-                    var renderingInfo = new RenderingInfo { SType = StructureType.RenderingInfo, RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024)), LayerCount = 1, PDepthAttachment = &depthAttachment };
+                    var renderingInfo = new RenderingInfo
+                    {
+                        SType = StructureType.RenderingInfo,
+                        RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024)),
+                        LayerCount = 1,
+                        ColorAttachmentCount = 1,
+                        PColorAttachments = &colorAttachment,
+                        PDepthAttachment = &depthAttachment
+                    };
 
                     BeginHalRendering(cmd, &renderingInfo);
-                    Hal(cmd).BindPipeline(_halShadowPipeline);
+                    Hal(cmd).BindPipeline(_halShadowCubeColorPipeline);
                     var texDS = _rt.TextureDescriptorSet;
-                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDS);
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeColorPipeline, 0, 1, &texDS);
 
                     var viewport = new Viewport(0, 0, 1024, 1024, 0, 1);
                     SetViewport(cmd, in viewport);
@@ -7430,6 +7608,9 @@ namespace Virtual3D.Draw
                     Hal(cmd).EndRendering();
                 }
                 TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
+                _shadowCubemapLayouts[i] = ImageLayout.ShaderReadOnlyOptimal;
+                TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.ColorAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                _shadowColorCubemapLayouts[i] = ImageLayout.ShaderReadOnlyOptimal;
                 _shadowsDirty[0] = true;
                 _shadowsDirty[1] = true;
             }
@@ -7468,6 +7649,8 @@ namespace Virtual3D.Draw
                 _shadowFrustumKey = viewProj;
             }
 
+            DescriptorSet* customDsScratch = stackalloc DescriptorSet[1];
+
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
             {
                 int e = _shadowCasterEntitiesScratch[i];
@@ -7492,6 +7675,13 @@ namespace Virtual3D.Draw
                 var currentPush = basePush;
                 currentPush.Model = entityTransform.WorldMatrix;
 
+                // Transparent Path: only cast into the colored point-cubemap pass. Depth-only
+                // VSM/CSM/2D would produce hard black shadows that ignore alpha/tint.
+                if (!_drawingColoredPointShadows
+                    && renderable.Material is UserMaterial skipUm
+                    && skipUm.UsesAlphaBlend)
+                    continue;
+
                 uint indexCount;
                 uint firstIndex;
                 Virtual3D.Graphics.GPUBuffer indexBufferHandle;
@@ -7504,7 +7694,10 @@ namespace Virtual3D.Draw
 
                 int albedoMapIdx = -1;
                 Vector4 albedoColor = Vector4.One;
+                int translucentCaster = 0;
                 Material? mat = renderable.Material;
+                CustomResolvePipelineData? customShadowPipe = null;
+                UserMaterial? translucentUserMat = null;
                 if (mat is MaterialPBR pbr)
                 {
                     albedoColor = pbr.AlbedoColor;
@@ -7522,46 +7715,257 @@ namespace Virtual3D.Draw
                 }
                 else if (mat is UserMaterial userMat)
                 {
-                    if (userMat.Textures.TryGetValue("AlbedoMap", out var texVal) && texVal != null)
-                        albedoMapIdx = _rt.GetOrImportTexture(texVal);
-                    else if (userMat.Textures.TryGetValue("uAlbedoMap", out texVal) && texVal != null)
-                        albedoMapIdx = _rt.GetOrImportTexture(texVal);
-                    else
+                    ResolveUserMaterialShadowAlbedo(userMat, out albedoMapIdx, out albedoColor);
+                    if (_drawingColoredPointShadows && userMat.UsesAlphaBlend)
                     {
-                        foreach (var kvp in userMat.Textures)
-                        {
-                            if (kvp.Value != null && (kvp.Key.Contains("Albedo") || kvp.Key.Contains("Diffuse") || kvp.Key.Contains("tex") || kvp.Key.Contains("Tex")))
-                            {
-                                albedoMapIdx = _rt.GetOrImportTexture(kvp.Value);
-                                break;
-                            }
-                        }
-                        if (albedoMapIdx == -1)
-                        {
-                            foreach (var kvp in userMat.Textures)
-                            {
-                                if (kvp.Value != null)
-                                {
-                                    albedoMapIdx = _rt.GetOrImportTexture(kvp.Value);
-                                    break;
-                                }
-                            }
-                        }
+                        customShadowPipe = TryGetShadowColorPipeline(userMat);
+                        // Without a graph shadow shader, texture/push alpha is usually 1 → T=0
+                        // (solid black). Skip casting until the material is recompiled.
+                        if (customShadowPipe == null)
+                            continue;
+                        translucentCaster = 1;
+                        translucentUserMat = userMat;
                     }
-
-                    var type = userMat.GetType();
-                    var albedoProp = type.GetProperty("AlbedoColor") ?? type.GetProperty("uAlbedoColor");
-                    if (albedoProp != null) albedoColor = (Vector4)(albedoProp.GetValue(userMat) ?? Vector4.One);
                 }
                 currentPush.AlbedoMapIdx = albedoMapIdx;
                 currentPush.AlbedoColor = albedoColor;
+                currentPush.TranslucentCaster = translucentCaster;
 
-                Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
-                Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
-                // shadow_bf_2d.vert indexes vBuf[gl_VertexIndex] with VertexAddress already pointing at mesh base — baseVertex must stay 0.
-                Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                if (customShadowPipe != null && translucentUserMat != null)
+                {
+                    var spvPath = ResolveUserMaterialSpvPath(translucentUserMat.VulkanShadowColorSpvPath);
+                    var matDS = customShadowPipe.DescriptorSets[_frameIndex];
+                    UpdateCustomDescriptorSetsForMaterial(_frameIndex, translucentUserMat, spvPath!, matDS);
+                    Hal(cmd).BindPipeline(customShadowPipe.HalPipeline);
+                    if (customShadowPipe.DescriptorSetLayout.Handle != 0)
+                    {
+                        customDsScratch[0] = matDS;
+                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, customShadowPipe.HalPipeline, 0, 1, customDsScratch);
+                    }
+                    Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
+                    Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
+                    Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                    // Restore default colored cube pipeline for subsequent opaque casters.
+                    Hal(cmd).BindPipeline(_halShadowCubeColorPipeline);
+                    var texDS = _rt.TextureDescriptorSet;
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeColorPipeline, 0, 1, &texDS);
+                }
+                else
+                {
+                    Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
+                    Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
+                    // shadow_bf_2d.vert indexes vBuf[gl_VertexIndex] with VertexAddress already pointing at mesh base — baseVertex must stay 0.
+                    Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
+                }
                 Profiler.AddCount("VK: Shadow Draws");
             }
+        }
+
+        private void ResolveUserMaterialShadowAlbedo(UserMaterial userMat, out int albedoMapIdx, out Vector4 albedoColor)
+        {
+            albedoMapIdx = -1;
+            albedoColor = Vector4.One;
+            if (userMat.Textures.TryGetValue("AlbedoMap", out var texVal) && texVal != null)
+                albedoMapIdx = _rt.GetOrImportTexture(texVal);
+            else if (userMat.Textures.TryGetValue("uAlbedoMap", out texVal) && texVal != null)
+                albedoMapIdx = _rt.GetOrImportTexture(texVal);
+            else
+            {
+                foreach (var kvp in userMat.Textures)
+                {
+                    if (kvp.Value != null && (kvp.Key.Contains("Albedo") || kvp.Key.Contains("Diffuse") || kvp.Key.Contains("tex") || kvp.Key.Contains("Tex")))
+                    {
+                        albedoMapIdx = _rt.GetOrImportTexture(kvp.Value);
+                        break;
+                    }
+                }
+                if (albedoMapIdx == -1)
+                {
+                    foreach (var kvp in userMat.Textures)
+                    {
+                        if (kvp.Value != null)
+                        {
+                            albedoMapIdx = _rt.GetOrImportTexture(kvp.Value);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            var type = userMat.GetType();
+            var albedoProp = type.GetProperty("AlbedoColor") ?? type.GetProperty("uAlbedoColor");
+            if (albedoProp != null) albedoColor = (Vector4)(albedoProp.GetValue(userMat) ?? Vector4.One);
+        }
+
+        private CustomResolvePipelineData? TryGetShadowColorPipeline(UserMaterial userMat)
+        {
+            EnsureUserMaterialShadowColorSpv(userMat);
+            var spvPath = ResolveUserMaterialSpvPath(userMat.VulkanShadowColorSpvPath);
+            if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                return null;
+            try
+            {
+                return GetOrCreateCustomShadowColorPipeline(spvPath, userMat);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRasterManager] Shadow color pipeline failed for {spvPath}: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Fills <see cref="UserMaterial.VulkanShadowColorSpvPath"/> from a sibling of the
+        /// forward-alpha SPV when the material was exported before colored shadows existed.
+        /// Compiles <c>*_shadow.frag</c> on demand if the source is present.
+        /// </summary>
+        private static void EnsureUserMaterialShadowColorSpv(UserMaterial userMat)
+        {
+            var existing = ResolveUserMaterialSpvPath(userMat.VulkanShadowColorSpvPath);
+            if (!string.IsNullOrEmpty(existing) && File.Exists(existing))
+            {
+                userMat.VulkanShadowColorSpvPath = existing;
+                return;
+            }
+
+            string? alpha = ResolveUserMaterialSpvPath(userMat.VulkanForwardAlphaSpvPath);
+            if (string.IsNullOrEmpty(alpha))
+                return;
+
+            string shadowSpv = alpha
+                .Replace("_alpha.frag.spv", "_shadow.frag.spv", StringComparison.OrdinalIgnoreCase)
+                .Replace("_alpha.frag.SPV", "_shadow.frag.spv", StringComparison.OrdinalIgnoreCase);
+            if (string.Equals(shadowSpv, alpha, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            string shadowFrag = shadowSpv.EndsWith(".spv", StringComparison.OrdinalIgnoreCase)
+                ? shadowSpv[..^4]
+                : shadowSpv;
+
+            if (!File.Exists(shadowSpv) && File.Exists(shadowFrag))
+            {
+                if (!VulkanShaderCompiler.CompileShader(shadowFrag, shadowSpv, out string errors))
+                {
+                    Console.WriteLine($"[VulkanRasterManager] Failed to compile colored shadow shader: {errors}");
+                    return;
+                }
+            }
+
+            if (File.Exists(shadowSpv))
+                userMat.VulkanShadowColorSpvPath = shadowSpv;
+        }
+
+        private unsafe CustomResolvePipelineData GetOrCreateCustomShadowColorPipeline(string spvPath, UserMaterial userMat)
+        {
+            if (_customShadowColorPipelines.TryGetValue(spvPath, out var existing))
+                return existing;
+
+            var data = new CustomResolvePipelineData();
+            string fragSourcePath = ResourceManager.GetPath(spvPath.Replace(".frag.spv", ".frag"));
+            if (!File.Exists(fragSourcePath))
+                fragSourcePath = spvPath.Replace(".frag.spv", ".frag");
+            var shaderBindings = ParseShaderBindings(fragSourcePath, userMat);
+            int numBindings = shaderBindings.TextureBindings.Count + (shaderBindings.UniformBlockBinding.HasValue ? 1 : 0);
+
+            if (numBindings > 0)
+            {
+                var bindings = stackalloc DescriptorSetLayoutBinding[numBindings];
+                int bIdx = 0;
+                foreach (var kvp in shaderBindings.TextureBindings)
+                {
+                    bindings[bIdx++] = new DescriptorSetLayoutBinding
+                    {
+                        Binding = kvp.Value,
+                        DescriptorType = DescriptorType.CombinedImageSampler,
+                        DescriptorCount = 1,
+                        StageFlags = ShaderStageFlags.FragmentBit
+                    };
+                }
+                if (shaderBindings.UniformBlockBinding.HasValue)
+                {
+                    bindings[bIdx++] = new DescriptorSetLayoutBinding
+                    {
+                        Binding = shaderBindings.UniformBlockBinding.Value,
+                        DescriptorType = DescriptorType.UniformBuffer,
+                        DescriptorCount = 1,
+                        StageFlags = ShaderStageFlags.FragmentBit
+                    };
+                }
+
+                var layoutInfo = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    BindingCount = (uint)numBindings,
+                    PBindings = bindings
+                };
+                if (_vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out data.DescriptorSetLayout) != Result.Success)
+                    throw new InvalidOperationException("Failed to create shadow color descriptor layout.");
+
+                var dsLayouts = stackalloc DescriptorSetLayout[2] { data.DescriptorSetLayout, data.DescriptorSetLayout };
+                var allocInfo = new DescriptorSetAllocateInfo
+                {
+                    SType = StructureType.DescriptorSetAllocateInfo,
+                    DescriptorPool = _descriptorPool,
+                    DescriptorSetCount = 2,
+                    PSetLayouts = dsLayouts
+                };
+                fixed (DescriptorSet* sets = data.DescriptorSets)
+                {
+                    if (_vk.AllocateDescriptorSets(_device, &allocInfo, sets) != Result.Success)
+                        throw new InvalidOperationException("Failed to allocate shadow color descriptor sets.");
+                }
+            }
+
+            var pushRange = new PushConstantRange
+            {
+                StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit,
+                Offset = 0,
+                Size = (uint)sizeof(ShadowPushConstants)
+            };
+            int numLayouts = numBindings > 0 ? 1 : 0;
+            var layouts = stackalloc DescriptorSetLayout[1];
+            if (numLayouts == 1)
+                layouts[0] = data.DescriptorSetLayout;
+
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo
+            {
+                SType = StructureType.PipelineLayoutCreateInfo,
+                SetLayoutCount = (uint)numLayouts,
+                PSetLayouts = numLayouts > 0 ? layouts : null,
+                PushConstantRangeCount = 1,
+                PPushConstantRanges = &pushRange
+            };
+            if (_vk.CreatePipelineLayout(_device, &pipelineLayoutInfo, null, out data.PipelineLayout) != Result.Success)
+                throw new InvalidOperationException("Failed to create shadow color pipeline layout.");
+
+            var vertCode = VulkanShaderCompiler.LoadShaderBytes("shadow_bf.vert.spv");
+            var fragCode = File.ReadAllBytes(spvPath);
+            data.HalPipeline = CreateGraphicsPipeline(
+                vertCode,
+                fragCode,
+                numLayouts == 1 ? new[] { data.DescriptorSetLayout } : Array.Empty<DescriptorSetLayout>(),
+                1,
+                depthTest: true,
+                depthWrite: true,
+                new[]
+                {
+                    new Virtual3D.Graphics.PushConstantRangeDesc
+                    {
+                        Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                        Offset = 0,
+                        Size = (uint)sizeof(ShadowPushConstants)
+                    }
+                },
+                writeAlpha: true,
+                additiveBlend: false,
+                colorFormat: Format.R16G16B16A16Sfloat,
+                cull: Virtual3D.Graphics.CullMode.None,
+                colorBlends: [Virtual3D.Graphics.BlendState.Opaque],
+                depthCompare: Virtual3D.Graphics.CompareOp.Less,
+                hasDepthAttachment: true);
+
+            _customShadowColorPipelines[spvPath] = data;
+            return data;
         }
 
         private void DrawShadowCastersPreCulledECS(
@@ -7585,6 +7989,10 @@ namespace Virtual3D.Draw
                 var entityTransform = registry.Transforms[e];
 
                 Mesh drawMesh = ResolveShadowLodMesh(renderable.Mesh!, entityTransform.WorldMatrix, basePush.View, out _);
+
+                // Transparent Path only casts into colored point cubemaps (see DrawShadowCastersECS).
+                if (renderable.Material is UserMaterial skipUm && skipUm.UsesAlphaBlend)
+                    continue;
 
                 var currentPush = basePush;
                 currentPush.Model = entityTransform.WorldMatrix;
@@ -7666,7 +8074,19 @@ namespace Virtual3D.Draw
             {
                 _shadowCubemaps.Add(CreateShadowCubemap(size));
                 _shadowCubemapLayouts.Add(ImageLayout.Undefined);
+                _shadowColorCubemapLayouts.Add(ImageLayout.Undefined);
             }
+
+            if (_shadowCubemaps[slot].Size != size || _shadowCubemaps[slot].ColorImage.Handle == 0)
+            {
+                DestroyShadowCubemap(_shadowCubemaps[slot]);
+                _shadowCubemaps[slot] = CreateShadowCubemap(size);
+                _shadowCubemapLayouts[slot] = ImageLayout.Undefined;
+                _shadowColorCubemapLayouts[slot] = ImageLayout.Undefined;
+                _shadowsDirty[0] = true;
+                _shadowsDirty[1] = true;
+            }
+
             return _shadowCubemaps[slot];
         }
 
@@ -7738,8 +8158,9 @@ namespace Virtual3D.Draw
                 if (!light.CastShadows || light.ShadowMapIdx < 0)
                     continue;
 
-                // In mixed/full-VSM+CSM mode, point lights are handled by VSM — skip them here.
-                if (vsmEnabled && light.Type == Light3DType.Point)
+                // In mixed/full-VSM+CSM mode, point lights are handled by VSM — unless translucent
+                // casters force traditional colored cubemaps.
+                if (vsmEnabled && light.Type == Light3DType.Point && !GameRenderer.ForceTraditionalPointShadowCubes)
                     continue;
 
                 // Full VSM without CSM: skip non-directional traditional maps.
@@ -7782,42 +8203,67 @@ namespace Virtual3D.Draw
                     TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, shadowOldLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit, 1, 6);
                     _shadowCubemapLayouts[slot] = ImageLayout.DepthStencilAttachmentOptimal;
 
+                    var colorOldLayout = _shadowColorCubemapLayouts[slot];
+                    TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, colorOldLayout, ImageLayout.ColorAttachmentOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                    _shadowColorCubemapLayouts[slot] = ImageLayout.ColorAttachmentOptimal;
+
                     var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, 0.1f, far * 1.5f) * zRemap;
                     Vector3[] targets = { lightPos + Vector3.UnitX, lightPos - Vector3.UnitX, lightPos + Vector3.UnitY, lightPos - Vector3.UnitY, lightPos + Vector3.UnitZ, lightPos - Vector3.UnitZ };
                     Vector3[] ups = { -Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitY, -Vector3.UnitY };
 
-                    bool renderedByRust = false;
-                    if (_rustRasterDispatchReady && GameRendererRust.Current != null)
+                    // Colored transmittance requires depth+color attachments — always use the C# path.
+                    for (int f = 0; f < 6; f++)
                     {
-                        renderedByRust = TryRecordPointShadowRust(cmd, cubemap, shadowRes, proj, targets, ups, lightPos, far, registry);
-                    }
-
-                    if (!renderedByRust)
-                    {
-                        for (int f = 0; f < 6; f++)
+                        var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
+                        var colorAttachment = new RenderingAttachmentInfo
                         {
-                            var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
-                            var depthAttachment = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = cubemap.FaceViews[f], ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) } };
-                            var renderingInfo = new RenderingInfo { SType = StructureType.RenderingInfo, RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes)), LayerCount = 1, PDepthAttachment = &depthAttachment };
+                            SType = StructureType.RenderingAttachmentInfo,
+                            ImageView = cubemap.ColorFaceViews[f],
+                            ImageLayout = ImageLayout.ColorAttachmentOptimal,
+                            LoadOp = AttachmentLoadOp.Clear,
+                            StoreOp = AttachmentStoreOp.Store,
+                            ClearValue = new ClearValue { Color = new ClearColorValue(1f, 1f, 1f, 1f) }
+                        };
+                        var depthAttachment = new RenderingAttachmentInfo
+                        {
+                            SType = StructureType.RenderingAttachmentInfo,
+                            ImageView = cubemap.FaceViews[f],
+                            ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                            LoadOp = AttachmentLoadOp.Clear,
+                            StoreOp = AttachmentStoreOp.Store,
+                            ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
+                        };
+                        var renderingInfo = new RenderingInfo
+                        {
+                            SType = StructureType.RenderingInfo,
+                            RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes)),
+                            LayerCount = 1,
+                            ColorAttachmentCount = 1,
+                            PColorAttachments = &colorAttachment,
+                            PDepthAttachment = &depthAttachment
+                        };
 
-                            BeginHalRendering(cmd, &renderingInfo);
-                            Hal(cmd).BindPipeline(_halShadowPipeline);
-                            var texDS2 = _rt.TextureDescriptorSet;
-                            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDS2);
+                        BeginHalRendering(cmd, &renderingInfo);
+                        Hal(cmd).BindPipeline(_halShadowCubeColorPipeline);
+                        var texDS2 = _rt.TextureDescriptorSet;
+                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeColorPipeline, 0, 1, &texDS2);
 
-                            var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
-                            SetViewport(cmd, in viewport2);
-                            var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
-                            SetScissor(cmd, in scissor2);
+                        var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
+                        SetViewport(cmd, in viewport2);
+                        var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
+                        SetScissor(cmd, in scissor2);
 
-                            var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
-                            DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
-                            Hal(cmd).EndRendering();
-                        }
+                        var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
+                        _drawingColoredPointShadows = true;
+                        DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
+                        _drawingColoredPointShadows = false;
+                        Hal(cmd).EndRendering();
                     }
 
                     TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
                     _shadowCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
+                    TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.ColorAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                    _shadowColorCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
                 }
                 else
                 {
@@ -7922,6 +8368,9 @@ namespace Virtual3D.Draw
             bool mixedMode = vsmEnabled && GameRenderer.VsmPointLightsOnly;
             int maxSlots = vsmEnabled ? (int)VsmSettings.MaxLights : 16;
 
+            // Transparent Path materials need colored cubemap point shadows (VSM is depth-only).
+            GameRenderer.ForceTraditionalPointShadowCubes = HasTranslucentShadowCasters(registry);
+
             for (int i = 0; i < lightIndices.Count; i++)
             {
                 int entityIdx = lightIndices[i];
@@ -7936,7 +8385,9 @@ namespace Virtual3D.Draw
                     light.ShadowMapIdx = shadowIdx++;
                     // In mixed mode only point lights go through VSM;
                     // directional/spot use the traditional shadow map path.
-                    if (vsmEnabled && (!mixedMode || light.Type == Light3DType.Point))
+                    bool pointUsesCubemap = GameRenderer.ForceTraditionalPointShadowCubes
+                        && light.Type == Light3DType.Point;
+                    if (vsmEnabled && !pointUsesCubemap && (!mixedMode || light.Type == Light3DType.Point))
                         _vsmShadowLightCount++;
                 }
 
@@ -7944,6 +8395,19 @@ namespace Virtual3D.Draw
             }
 
             Profiler.SetContext("VsmShadowLights", _vsmShadowLightCount);
+            Profiler.SetContext("ColoredPointShadows", GameRenderer.ForceTraditionalPointShadowCubes ? "on" : "off");
+        }
+
+        private bool HasTranslucentShadowCasters(ECSRegistry registry)
+        {
+            EnsureShadowCasterEntityList(registry);
+            for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
+            {
+                int e = _shadowCasterEntitiesScratch[i];
+                if (registry.Renderables[e].Material is UserMaterial um && um.UsesAlphaBlend)
+                    return true;
+            }
+            return false;
         }
 
         private void RenderNodeShadowRecursive(CommandBuffer cmd, GraphNode currentNode, ShadowPushConstants push)
@@ -8658,7 +9122,7 @@ namespace Virtual3D.Draw
             bool bindReal2DMaps = !UseVirtualShadowMaps
                 || GameRenderer.VsmPointLightsOnly
                 || GameRenderer.EnableDirectionalCSM;
-            bool bindRealCubeMaps = !UseVirtualShadowMaps;
+            bool bindRealCubeMaps = !UseVirtualShadowMaps || GameRenderer.ForceTraditionalPointShadowCubes;
             bool vsmPointActive = UseVirtualShadowMaps && _vsmShadowLightCount > 0;
 
             var imageInfos = stackalloc DescriptorImageInfo[16];
@@ -8725,6 +9189,36 @@ namespace Virtual3D.Draw
 
             // Always bind cloud shadow slots (white dummy when inactive) so set 2 stays valid.
             UpdateCloudShadowDescriptors(frameIdx);
+
+            var imageInfosColor = stackalloc DescriptorImageInfo[16];
+            var dummyColorCube = _dummyShadowCubemap?.ColorCubeView ?? _rt.DummyCubeView;
+            for (int i = 0; i < 16; i++)
+            {
+                var view = bindRealCubeMaps
+                    ? ((i < _shadowCubemaps.Count && _shadowCubemaps[i].ColorCubeView.Handle != 0)
+                        ? _shadowCubemaps[i].ColorCubeView
+                        : dummyColorCube)
+                    : dummyColorCube;
+
+                imageInfosColor[i] = new DescriptorImageInfo
+                {
+                    Sampler = _shadowSampler,
+                    ImageView = view,
+                    ImageLayout = ImageLayout.ShaderReadOnlyOptimal
+                };
+            }
+
+            var writeColorCube = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = targetSet,
+                DstBinding = 10,
+                DstArrayElement = 0,
+                DescriptorCount = 16,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                PImageInfo = imageInfosColor
+            };
+            UpdateDeferredDescriptorSet(targetSet, new ReadOnlySpan<WriteDescriptorSet>(&writeColorCube, 1));
 
             _shadowsInitialized = true;
         }
@@ -8850,15 +9344,17 @@ namespace Virtual3D.Draw
 
                 if (hasDraws)
                 {
-                    UpdateBuffer(ref _editorSelInstanceDataBuffer, _editorSelInstanceData, BufferUsageFlags.StorageBufferBit);
-                    UpdateBuffer(ref _editorSelCulledBuffer, _editorSelCulledInstances, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
-                    UpdateBuffer(ref _editorSelNoCullBuffer, _editorSelNoCullInstances, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
-                    UpdateBuffer(ref _editorSelIndirectBuffer, _editorSelIndirect, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
-                    UpdateBuffer(ref _editorSelNoCullIndirectBuffer, _editorSelNoCullIndirect, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
+                    int slot = frameIdx & 1;
+                    UpdateBuffer(ref _editorSelInstanceDataBuffers[slot], _editorSelInstanceData, BufferUsageFlags.StorageBufferBit);
+                    UpdateBuffer(ref _editorSelCulledBuffers[slot], _editorSelCulledInstances, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
+                    UpdateBuffer(ref _editorSelNoCullBuffers[slot], _editorSelNoCullInstances, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
+                    UpdateBuffer(ref _editorSelIndirectBuffers[slot], _editorSelIndirect, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
+                    UpdateBuffer(ref _editorSelNoCullIndirectBuffers[slot], _editorSelNoCullIndirect, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
                     if (!TryUpdateEditorSelectionDescriptorSet(ref frameIdx))
                         hasDraws = false;
 
-                    if (_editorSelIndirectBuffer == null || _editorSelIndirectBuffer.NativeHandle == 0)
+                    slot = frameIdx & 1;
+                    if (_editorSelIndirectBuffers[slot] == null || _editorSelIndirectBuffers[slot]!.NativeHandle == 0)
                         hasDraws = false;
                 }
 
@@ -8906,7 +9402,7 @@ namespace Virtual3D.Draw
 
                 if (hasDraws
                     && _halEditorSelectionDepthPipeline != null
-                    && _editorSelCulledBuffer != null
+                    && _editorSelCulledBuffers[frameIdx & 1] != null
                     && (_editorSelIndirect.Count > 0 || _editorSelNoCullIndirect.Count > 0))
                 {
                     var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
@@ -8925,17 +9421,18 @@ namespace Virtual3D.Draw
                     BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halEditorSelectionDepthPipeline, 0, 2, dsArr);
                     Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(EditorSelectionDepthPushConstants), &push);
 
-                    if (_editorSelIndirect.Count > 0 && _editorSelCulledInstances.Count > 0 && _editorSelIndirectBuffer != null)
+                    int slot = frameIdx & 1;
+                    if (_editorSelIndirect.Count > 0 && _editorSelCulledInstances.Count > 0 && _editorSelIndirectBuffers[slot] != null)
                     {
-                        Hal(cmd).BindVertexBuffer(1, _editorSelCulledBuffer!, 0);
-                        Hal(cmd).DrawIndexedIndirect(_editorSelIndirectBuffer, 0, (uint)_editorSelIndirect.Count, (uint)sizeof(DrawIndexedIndirectCommand));
+                        Hal(cmd).BindVertexBuffer(1, _editorSelCulledBuffers[slot]!, 0);
+                        Hal(cmd).DrawIndexedIndirect(_editorSelIndirectBuffers[slot]!, 0, (uint)_editorSelIndirect.Count, (uint)sizeof(DrawIndexedIndirectCommand));
                     }
 
                     if (_editorSelNoCullIndirect.Count > 0 && _editorSelNoCullInstances.Count > 0
-                        && _editorSelNoCullBuffer != null && _editorSelNoCullIndirectBuffer != null)
+                        && _editorSelNoCullBuffers[slot] != null && _editorSelNoCullIndirectBuffers[slot] != null)
                     {
-                        Hal(cmd).BindVertexBuffer(1, _editorSelNoCullBuffer, 0);
-                        Hal(cmd).DrawIndexedIndirect(_editorSelNoCullIndirectBuffer, 0, (uint)_editorSelNoCullIndirect.Count, (uint)sizeof(DrawIndexedIndirectCommand));
+                        Hal(cmd).BindVertexBuffer(1, _editorSelNoCullBuffers[slot]!, 0);
+                        Hal(cmd).DrawIndexedIndirect(_editorSelNoCullIndirectBuffers[slot]!, 0, (uint)_editorSelNoCullIndirect.Count, (uint)sizeof(DrawIndexedIndirectCommand));
                     }
                 }
 
@@ -9069,7 +9566,8 @@ namespace Virtual3D.Draw
                 new[] { _resolveDescriptorSetLayout, _rt.TextureDescriptorSetLayout }, 1, true, true,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(EditorSelectionDepthPushConstants) } },
                 colorFormat: Format.R32Sfloat, vertexLayout: editorSelectionVertexLayout,
-                cull: Virtual3D.Graphics.CullMode.None);
+                cull: Virtual3D.Graphics.CullMode.None,
+                additiveBlend: false);
             _editorSelectionDepthPipeline = ((PipelineStateVK)_halEditorSelectionDepthPipeline).VkPipeline;
 
             fixed (DescriptorSet* editorSelSets = _editorSelDescriptorSets)
@@ -9130,24 +9628,13 @@ namespace Virtual3D.Draw
                 || Graphics == null
                 || _meshDataBuffer is not GPUBufferVK meshBuf || meshBuf.NativeHandle == 0
                 || _globalIndexBuffer is not GPUBufferVK indexBuf || indexBuf.NativeHandle == 0
-                || _editorSelInstanceDataBuffer is not GPUBufferVK instBuf || instBuf.NativeHandle == 0)
+                || _editorSelInstanceDataBuffers[frameIdx] is not GPUBufferVK instBuf || instBuf.NativeHandle == 0)
                 return false;
 
             if (_materialDataBuffers[frameIdx] is not GPUBufferVK matBuf || matBuf.NativeHandle == 0
                 || _resolveDataBuffers[frameIdx] is not GPUBufferVK resolveBuf || resolveBuf.NativeHandle == 0
                 || _editorSelDescriptorSets[frameIdx].Handle == 0)
-            {
-                // Prefer the other ping-pong slot if this frame's UBOs were torn down mid-edit.
-                int alt = frameIdx ^ 1;
-                if (_materialDataBuffers[alt] is not GPUBufferVK matAlt || matAlt.NativeHandle == 0
-                    || _resolveDataBuffers[alt] is not GPUBufferVK resolveAlt || resolveAlt.NativeHandle == 0
-                    || _editorSelDescriptorSets[alt].Handle == 0)
-                    return false;
-
-                frameIdx = alt;
-                matBuf = matAlt;
-                resolveBuf = resolveAlt;
-            }
+                return false;
 
             var bufferInfos = stackalloc DescriptorBufferInfo[7];
             bufferInfos[0] = new DescriptorBufferInfo { Buffer = meshBuf.Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
@@ -9543,11 +10030,14 @@ namespace Virtual3D.Draw
 
                 if (_editorSelectionDepthPipeline.Handle != 0) _vk.DestroyPipeline(_device, _editorSelectionDepthPipeline, null);
                 if (_editorSelectionDepthPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _editorSelectionDepthPipelineLayout, null);
-                _editorSelInstanceDataBuffer?.Dispose();
-                _editorSelCulledBuffer?.Dispose();
-                _editorSelNoCullBuffer?.Dispose();
-                _editorSelIndirectBuffer?.Dispose();
-                _editorSelNoCullIndirectBuffer?.Dispose();
+                for (int i = 0; i < 2; i++)
+                {
+                    _editorSelInstanceDataBuffers[i]?.Dispose();
+                    _editorSelCulledBuffers[i]?.Dispose();
+                    _editorSelNoCullBuffers[i]?.Dispose();
+                    _editorSelIndirectBuffers[i]?.Dispose();
+                    _editorSelNoCullIndirectBuffers[i]?.Dispose();
+                }
 
                 _vk.DestroyPipeline(_device, _visPipeline, null);
                 if (_visPipelineNoCull.Handle != 0) _vk.DestroyPipeline(_device, _visPipelineNoCull, null);
@@ -9688,12 +10178,64 @@ namespace Virtual3D.Draw
                 try
                 {
                     GetOrCreateCustomResolvePipeline(spvPath, userMat);
+                    if (userMat.UsesAlphaBlend && !string.IsNullOrEmpty(userMat.VulkanForwardAlphaSpvPath))
+                    {
+                        InvalidateForwardAlphaPipelinesFor(userMat.VulkanForwardAlphaSpvPath);
+                        QueueUserMaterialForwardAlphaPipelineBuild(userMat);
+                    }
+                    if (userMat.UsesAlphaBlend && !string.IsNullOrEmpty(userMat.VulkanShadowColorSpvPath))
+                    {
+                        InvalidateShadowColorPipelinesFor(userMat.VulkanShadowColorSpvPath);
+                    }
                     GameRenderer.InvalidateAllCaches();
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[VulkanRasterManager] Failed to build custom pipeline for {spvPath}: {ex.Message}");
                 }
+            }
+        }
+
+        private void InvalidateForwardAlphaPipelinesFor(string? alphaSpvPath)
+        {
+            if (string.IsNullOrEmpty(alphaSpvPath))
+                return;
+
+            string resolved = ResolveUserMaterialSpvPath(alphaSpvPath) ?? alphaSpvPath;
+            var toRemove = new System.Collections.Generic.List<string>();
+            foreach (var key in _customForwardAlphaPipelines.Keys)
+            {
+                if (key.StartsWith(resolved, StringComparison.OrdinalIgnoreCase)
+                    || key.StartsWith(alphaSpvPath, StringComparison.OrdinalIgnoreCase))
+                    toRemove.Add(key);
+            }
+
+            foreach (var key in toRemove)
+            {
+                if (_customForwardAlphaPipelines.TryGetValue(key, out var old))
+                {
+                    _deferredDestroyQueue.Enqueue((2, old));
+                    _customForwardAlphaPipelines.Remove(key);
+                }
+            }
+        }
+
+        private void InvalidateShadowColorPipelinesFor(string? shadowSpvPath)
+        {
+            if (string.IsNullOrEmpty(shadowSpvPath))
+                return;
+
+            string resolved = ResolveUserMaterialSpvPath(shadowSpvPath) ?? shadowSpvPath;
+            if (_customShadowColorPipelines.TryGetValue(resolved, out var old))
+            {
+                _deferredDestroyQueue.Enqueue((2, old));
+                _customShadowColorPipelines.Remove(resolved);
+            }
+            if (!string.Equals(resolved, shadowSpvPath, StringComparison.OrdinalIgnoreCase)
+                && _customShadowColorPipelines.TryGetValue(shadowSpvPath, out var old2))
+            {
+                _deferredDestroyQueue.Enqueue((2, old2));
+                _customShadowColorPipelines.Remove(shadowSpvPath);
             }
         }
 
@@ -9733,6 +10275,20 @@ namespace Virtual3D.Draw
                 }
             }
             _customResolvePipelines.Clear();
+
+            foreach (var kvp in _customForwardAlphaPipelines)
+            {
+                var data = kvp.Value;
+                if (data.Pipeline.Handle != 0) _vk.DestroyPipeline(_device, data.Pipeline, null);
+                if (data.PipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, data.PipelineLayout, null);
+                if (data.DescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, data.DescriptorSetLayout, null);
+                if (data.UniformBuffers != null)
+                {
+                    for (int i = 0; i < 2; i++)
+                        data.UniformBuffers[i]?.Dispose();
+                }
+            }
+            _customForwardAlphaPipelines.Clear();
 
             for (int i = 0; i < 2; i++)
             {
@@ -9826,6 +10382,9 @@ namespace Virtual3D.Draw
             return Path.IsPathRooted(spvPath) && File.Exists(spvPath) ? spvPath : resolved;
         }
 
+        private static string MakeForwardAlphaPipelineKey(string spvPath, bool cullBackface) =>
+            spvPath + (cullBackface ? "|cull|straight" : "|nocull|straight");
+
         public void QueueUserMaterialPipelineBuild(UserMaterial userMat)
         {
             string spvPath = ResolveUserMaterialSpvPath(userMat.VulkanResolveSpvPath);
@@ -9883,7 +10442,7 @@ namespace Virtual3D.Draw
                 foreach (var line in lines)
                 {
                     var trimmed = line.Trim();
-                    if (!trimmed.Contains("set = 3")) continue;
+                    if (!trimmed.Contains("set = 3") && !trimmed.Contains("set = 0")) continue;
 
                     // Parse binding index
                     // E.g. layout(set = 3, binding = 2)
@@ -10110,6 +10669,337 @@ namespace Virtual3D.Draw
 
             _customResolvePipelines[spvPath] = data;
             Console.WriteLine($"[VulkanRasterManager] Created custom resolve pipeline for: {System.IO.Path.GetFileName(spvPath)}");
+            return data;
+        }
+
+        private readonly List<int> _transparentUserEntities = new(64);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct UserMatForwardAlphaPush
+        {
+            public Matrix4 Model;
+            public Matrix4 View;
+            public Matrix4 Proj;
+            public Vector4 CamPosPad;
+        }
+
+        private void GatherTransparentUserEntities(
+            ECSRegistry registry,
+            IReadOnlyList<int>? visibleEntities)
+        {
+            _transparentUserEntities.Clear();
+            if (visibleEntities == null)
+                return;
+
+            for (int i = 0; i < visibleEntities.Count; i++)
+            {
+                int entity = visibleEntities[i];
+                if ((uint)entity >= (uint)registry.EntityCount
+                    || !registry.EntityActive[entity]
+                    || (registry.ComponentMask[entity] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                ref var renderable = ref registry.Renderables[entity];
+                if (IsRasterVisibleKind(renderable.RenderKind)
+                    && IsTransparentUserMaterial(renderable))
+                {
+                    _transparentUserEntities.Add(entity);
+                    if (renderable.Material is UserMaterial um)
+                        QueueUserMaterialForwardAlphaPipelineBuild(um);
+                }
+            }
+        }
+
+        private unsafe void RenderTransparentUserMaterials(
+            CommandBuffer cmd,
+            ECSRegistry registry,
+            Matrix4 view,
+            Matrix4 vulkanProj)
+        {
+            if (_transparentUserEntities.Count == 0)
+                return;
+
+            TransitionTrackedLayout(
+                cmd,
+                _rt.MainDepthImage,
+                Format.D32Sfloat,
+                ref _mainDepthLayout,
+                ImageLayout.DepthStencilAttachmentOptimal,
+                ImageAspectFlags.DepthBit);
+
+            var colorAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = _rt.RenderColorView,
+                ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.DepthView),
+                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
+                LayerCount = 1,
+                ColorAttachmentCount = 1,
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment
+            };
+
+            BeginHalRendering(cmd, &renderingInfo);
+            var viewport = new Viewport(0, _rt.RenderHeight, _rt.RenderWidth, -_rt.RenderHeight, 0, 1);
+            SetViewport(cmd, in viewport);
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+            SetScissor(cmd, in scissor);
+            SetGraphicsDepthCullState(cmd, true, false, CullModeFlags.None);
+
+            Vector3 camPos = view.Inverted().ExtractTranslation();
+
+            for (int i = 0; i < _transparentUserEntities.Count; i++)
+            {
+                int entity = _transparentUserEntities[i];
+                ref var renderable = ref registry.Renderables[entity];
+                if (renderable.Material is not UserMaterial userMat || renderable.Mesh == null)
+                    continue;
+
+                var spvPath = ResolveUserMaterialSpvPath(userMat.VulkanForwardAlphaSpvPath);
+                if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                    continue;
+
+                string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, userMat.CullBackface);
+                if (!_customForwardAlphaPipelines.TryGetValue(pipelineKey, out var matPipeline))
+                {
+                    try { matPipeline = GetOrCreateCustomForwardAlphaPipeline(spvPath, userMat, userMat.CullBackface); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[VulkanRasterManager] Forward alpha pipeline failed for {spvPath}: {ex.Message}");
+                        continue;
+                    }
+                }
+
+                var matDS = matPipeline.DescriptorSets[_frameIndex];
+                UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath, matDS);
+
+                Hal(cmd).BindPipeline(matPipeline.HalPipeline);
+                if (matPipeline.DescriptorSetLayout.Handle != 0)
+                {
+                    DescriptorSet* dsArr = stackalloc DescriptorSet[1] { matDS };
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, matPipeline.HalPipeline, 0, 1, dsArr);
+                }
+
+                var push = new UserMatForwardAlphaPush
+                {
+                    Model = registry.Transforms[entity].WorldMatrix,
+                    View = view,
+                    Proj = vulkanProj,
+                    CamPosPad = new Vector4(camPos, 0f)
+                };
+                Hal(cmd).PushConstants(
+                    matPipeline.HalPipeline,
+                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    0,
+                    (uint)sizeof(UserMatForwardAlphaPush),
+                    &push);
+
+                var meshResource = _rt.GetOrImportMesh(renderable.Mesh);
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+            }
+
+            Hal(cmd).EndRendering();
+
+            TransitionTrackedLayout(
+                cmd,
+                _rt.MainDepthImage,
+                Format.D32Sfloat,
+                ref _mainDepthLayout,
+                ImageLayout.ShaderReadOnlyOptimal,
+                ImageAspectFlags.DepthBit);
+        }
+
+        private void QueueUserMaterialForwardAlphaPipelineBuild(UserMaterial userMat)
+        {
+            string spvPath = ResolveUserMaterialSpvPath(userMat.VulkanForwardAlphaSpvPath);
+            if (string.IsNullOrEmpty(spvPath) || !spvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase) || !File.Exists(spvPath))
+                return;
+            string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, userMat.CullBackface);
+            if (_customForwardAlphaPipelines.ContainsKey(pipelineKey))
+                return;
+
+            try
+            {
+                GetOrCreateCustomForwardAlphaPipeline(spvPath, userMat, userMat.CullBackface);
+                GameRenderer.InvalidateAllCaches();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRasterManager] Failed to build forward alpha pipeline for {spvPath}: {ex.Message}");
+            }
+        }
+
+        private unsafe CustomResolvePipelineData GetOrCreateCustomForwardAlphaPipeline(string spvPath, UserMaterial userMat, bool cullBackface)
+        {
+            string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, cullBackface);
+            if (_customForwardAlphaPipelines.TryGetValue(pipelineKey, out var existing))
+                return existing;
+
+            var data = new CustomResolvePipelineData();
+            string fragSourcePath = ResourceManager.GetPath(spvPath.Replace(".frag.spv", ".frag"));
+            if (!File.Exists(fragSourcePath))
+                fragSourcePath = spvPath.Replace(".frag.spv", ".frag");
+            var shaderBindings = ParseShaderBindings(fragSourcePath, userMat);
+            int numBindings = shaderBindings.TextureBindings.Count + (shaderBindings.UniformBlockBinding.HasValue ? 1 : 0);
+
+            if (numBindings > 0)
+            {
+                var bindings = stackalloc DescriptorSetLayoutBinding[numBindings];
+                int bIdx = 0;
+                foreach (var kvp in shaderBindings.TextureBindings)
+                {
+                    bindings[bIdx++] = new DescriptorSetLayoutBinding
+                    {
+                        Binding = kvp.Value,
+                        DescriptorType = DescriptorType.CombinedImageSampler,
+                        DescriptorCount = 1,
+                        StageFlags = ShaderStageFlags.FragmentBit
+                    };
+                }
+                if (shaderBindings.UniformBlockBinding.HasValue)
+                {
+                    bindings[bIdx++] = new DescriptorSetLayoutBinding
+                    {
+                        Binding = shaderBindings.UniformBlockBinding.Value,
+                        DescriptorType = DescriptorType.UniformBuffer,
+                        DescriptorCount = 1,
+                        StageFlags = ShaderStageFlags.FragmentBit
+                    };
+                }
+
+                var layoutInfo = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    BindingCount = (uint)numBindings,
+                    PBindings = bindings
+                };
+                if (_vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out data.DescriptorSetLayout) != Result.Success)
+                    throw new InvalidOperationException("Failed to create forward alpha descriptor layout.");
+
+                var dsLayouts = stackalloc DescriptorSetLayout[2] { data.DescriptorSetLayout, data.DescriptorSetLayout };
+                var allocInfo = new DescriptorSetAllocateInfo
+                {
+                    SType = StructureType.DescriptorSetAllocateInfo,
+                    DescriptorPool = _descriptorPool,
+                    DescriptorSetCount = 2,
+                    PSetLayouts = dsLayouts
+                };
+                fixed (DescriptorSet* pSets = data.DescriptorSets)
+                {
+                    if (_vk.AllocateDescriptorSets(_device, &allocInfo, pSets) != Result.Success)
+                        throw new InvalidOperationException("Failed to allocate forward alpha descriptor sets.");
+                }
+
+                data.HasUniforms = shaderBindings.UniformBlockBinding.HasValue;
+                if (data.HasUniforms)
+                {
+                    for (int i = 0; i < 2; i++)
+                        data.UniformBuffers[i] = CreateBuffer(1024, BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
+                }
+            }
+
+            var pushRange = new PushConstantRange
+            {
+                StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit,
+                Offset = 0,
+                Size = (uint)sizeof(UserMatForwardAlphaPush)
+            };
+            int numLayouts = numBindings > 0 ? 1 : 0;
+            var layouts = stackalloc DescriptorSetLayout[1];
+            if (numLayouts == 1)
+                layouts[0] = data.DescriptorSetLayout;
+
+            var pipelineLayoutInfo = new PipelineLayoutCreateInfo
+            {
+                SType = StructureType.PipelineLayoutCreateInfo,
+                SetLayoutCount = (uint)numLayouts,
+                PSetLayouts = numLayouts > 0 ? layouts : null,
+                PushConstantRangeCount = 1,
+                PPushConstantRanges = &pushRange
+            };
+            if (_vk.CreatePipelineLayout(_device, &pipelineLayoutInfo, null, out data.PipelineLayout) != Result.Success)
+                throw new InvalidOperationException("Failed to create forward alpha pipeline layout.");
+
+            string vertSpvPath = spvPath.Replace(".frag.spv", ".vert.spv", StringComparison.OrdinalIgnoreCase);
+            if (!File.Exists(vertSpvPath))
+            {
+                string alt = ResourceManager.GetPath(vertSpvPath);
+                if (File.Exists(alt))
+                    vertSpvPath = alt;
+            }
+            if (!File.Exists(vertSpvPath))
+                throw new FileNotFoundException($"Forward alpha vertex SPV missing: {vertSpvPath}");
+
+            var vertCode = File.ReadAllBytes(vertSpvPath);
+            var fragCode = File.ReadAllBytes(spvPath);
+            var vertexLayout = new Virtual3D.Graphics.VertexLayout
+            {
+                Bindings =
+                [
+                    new Virtual3D.Graphics.VertexBindingDesc
+                    {
+                        Binding = 0,
+                        Stride = (uint)sizeof(RTVertex),
+                        PerInstance = false
+                    }
+                ],
+                Attributes =
+                [
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 0, Format = Virtual3D.Graphics.GPUFormat.R32G32B32Sfloat, Offset = 0 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 1, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 12 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 2, Format = Virtual3D.Graphics.GPUFormat.R32G32Sfloat, Offset = 16 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 3, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 24 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 4, Format = Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm, Offset = 28 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 5, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sint, Offset = 32 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 6, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sfloat, Offset = 48 }
+                ]
+            };
+
+            data.HalPipeline = CreateGraphicsPipeline(
+                vertCode,
+                fragCode,
+                numLayouts == 1 ? new[] { data.DescriptorSetLayout } : Array.Empty<DescriptorSetLayout>(),
+                1,
+                depthTest: true,
+                depthWrite: false,
+                new[]
+                {
+                    new Virtual3D.Graphics.PushConstantRangeDesc
+                    {
+                        Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                        Offset = 0,
+                        Size = (uint)sizeof(UserMatForwardAlphaPush)
+                    }
+                },
+                writeAlpha: true,
+                additiveBlend: false,
+                vertexLayout: vertexLayout,
+                cull: cullBackface ? Virtual3D.Graphics.CullMode.Back : Virtual3D.Graphics.CullMode.None,
+                colorBlends: [Virtual3D.Graphics.BlendState.Alpha],
+                colorFormats: [Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat],
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true,
+                dynamicDepthCull: true);
+            data.Pipeline = ((PipelineStateVK)data.HalPipeline).VkPipeline;
+
+            _customForwardAlphaPipelines[pipelineKey] = data;
+            Console.WriteLine($"[VulkanRasterManager] Created mesh forward alpha pipeline for: {System.IO.Path.GetFileName(spvPath)}");
             return data;
         }
 
@@ -10469,14 +11359,12 @@ namespace Virtual3D.Draw
                 }
 
                 Virtual3D.Graphics.GPUBuffer? uBuf = null;
-                if (_customResolvePipelines.TryGetValue(customShaderPath, out var pipelineData))
-                {
+                if (_customForwardAlphaPipelines.TryGetValue(MakeForwardAlphaPipelineKey(customShaderPath, userMat.CullBackface), out var forwardPipelineData))
+                    uBuf = forwardPipelineData.UniformBuffers[frameIdx];
+                else if (_customResolvePipelines.TryGetValue(customShaderPath, out var pipelineData))
                     uBuf = pipelineData.UniformBuffers[frameIdx];
-                }
                 else
-                {
                     uBuf = _customUniformBuffers[frameIdx];
-                }
 
                 if (uBuf != null)
                 {

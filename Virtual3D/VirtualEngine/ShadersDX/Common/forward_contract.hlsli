@@ -12,12 +12,14 @@ cbuffer VEForwardConstants : register(b0)
     float4 uCameraNear;
     float4 uFarTimeReceive;
     float4 uParams[4];
+    column_major float4x4 uPrevView;
 };
 
 #define VE_FORWARD_MODEL uModel
 #define VE_FORWARD_VIEW uView
 #define VE_FORWARD_PROJECTION uProjection
 #define VE_FORWARD_VIEW_PROJECTION mul(uProjection, uView)
+#define VE_FORWARD_PREV_VIEW uPrevView
 #define VE_FORWARD_CAMERA_POSITION uCameraNear.xyz
 #define VE_FORWARD_NEAR uCameraNear.w
 #define VE_FORWARD_FAR uFarTimeReceive.x

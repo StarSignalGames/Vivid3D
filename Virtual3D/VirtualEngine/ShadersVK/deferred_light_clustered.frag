@@ -70,6 +70,8 @@ layout(std140, set = 2, binding = 9) uniform CloudShadowParams {
     vec3 uCloudShadowSunDir;
     float uCloudShadowPad1;
 } cloudShadow;
+// Set 2, binding 10: Point light RGB transmittance cubemaps (opaque=1,1,1; transparent=tinted T)
+layout(set = 2, binding = 10) uniform samplerCube uShadowColorMaps[16];
 
 #include "cloud_shadow_cookie.glsl"
 
@@ -262,8 +264,8 @@ vec3 skyShIrradiance(vec3 n) {
          + 2.0 * c2 * (L11 * x + L1_1 * y + L10 * z);
 }
 
-float ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
-    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
+vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return vec3(1.0);
 
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     float bias_world = max(0.18 * (1.0 - cosTheta), 0.05);
@@ -273,7 +275,19 @@ float ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float currentDepth = length(fragToLight) / max(light.Range, 0.01);
     vec3 dir = normalize(fragToLight);
     float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], dir).r;
-    return (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
+    if (currentDepth - bias <= closestDepth)
+        return vec3(1.0);
+
+    // Occluded: white T = opaque full block; otherwise multiply tinted transmittance.
+    vec3 T = texture(uShadowColorMaps[light.ShadowMapIdx], dir).rgb;
+    if (all(greaterThanEqual(T, vec3(0.999))))
+        return vec3(0.0);
+    // Lift crushed midtones so caster hue reads on the receiver (helps older
+    // shadow encodes that used linear *(1-a) as well as the softer write path).
+    float lum = max(dot(T, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    vec3 chroma = T / lum;
+    float lifted = pow(lum, 0.55);
+    return clamp(mix(vec3(lifted), chroma * max(lifted, 0.35), 0.9), 0.0, 1.5);
 }
 
 float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
@@ -299,13 +313,13 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     return 1.0 - (shadow / 9.0);
 }
 
-float ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, mat4 viewMat) {
-    if (light.ShadowMapIdx < 0) return 1.0;
-    if (light.Pad2 == 1) return ShadowVsm(fragWorldPos, N, L_world, light);
-    if (light.Pad2 == 2) return ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewMat);
-    return isPoint
-        ? ShadowPoint(fragWorldPos, N, L_world, light)
-        : Shadow2D(fragWorldPos, N, L_world, light);
+vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, mat4 viewMat) {
+    if (light.ShadowMapIdx < 0) return vec3(1.0);
+    if (light.Pad2 == 1) return vec3(ShadowVsm(fragWorldPos, N, L_world, light));
+    if (light.Pad2 == 2) return vec3(ShadowDirectionalCsm(fragWorldPos, N, L_world, light, viewMat));
+    if (isPoint)
+        return ShadowPoint(fragWorldPos, N, L_world, light);
+    return vec3(Shadow2D(fragWorldPos, N, L_world, light));
 }
 
 /// Deferred surface cloud attenuation (separate strength from froxel shafts).
@@ -398,7 +412,7 @@ void main()
             L = normalize((push.uView * vec4(L_world, 0.0)).xyz);
             // Skip shadow and PBR for backfacing geometry — NdotL will be 0 anyway
             if (dot(N_vs, L) <= 0.0) continue;
-            float shadow = ShadowForLight(vWorldPos, N, L_world, light, false, push.uView);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, push.uView);
             // Cloud cookies modulate direct sun only (same place as CSM)
             shadow *= SampleCloudShadow(vWorldPos);
             radiance = light.Color.rgb * light.Intensity * shadow;
@@ -420,7 +434,7 @@ void main()
             if (coneAtten <= 0.0) continue;
 
             if (dot(N_vs, L) <= 0.0) continue;
-            float shadow = ShadowForLight(vWorldPos, N, L_world, light, false, push.uView);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, false, push.uView);
             radiance = light.Color.rgb * light.Intensity * distAtten * coneAtten * shadow;
 
         } else {
@@ -436,7 +450,7 @@ void main()
 
             if (dot(N_vs, L) <= 0.0) continue;
             L_world = normalize(light.Position - vWorldPos);
-            float shadow = ShadowForLight(vWorldPos, N, L_world, light, true, push.uView);
+            vec3 shadow = ShadowForLight(vWorldPos, N, L_world, light, true, push.uView);
             radiance = light.Color.rgb * light.Intensity * attenuation * shadow;
         }
 

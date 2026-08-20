@@ -13,6 +13,8 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Materials")]
+        [DisplayName("Custom Rasterizer")]
+        [Description("Optional .cs material override for deferred / raster rendering.")]
         public Material? Material { get; set; }
 
         [Browsable(false)]
@@ -28,6 +30,8 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Materials")]
+        [DisplayName("Custom Raytraced Material")]
+        [Description("Optional .cs material override for ray-traced rendering (chit shader).")]
         public Material? RaytracedMaterial { get; set; }
 
         /// <summary>When false, this mesh is skipped by shadow-map casters.</summary>

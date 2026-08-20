@@ -25,6 +25,51 @@ namespace VirtualEditor.UI
             LoadTestPostProcessTexture();
         }
 
+        /// <summary>
+        /// Four directional lights — one from each side — with cinematic color washes so
+        /// materials read clearly without shadows / IBL (MinimalToolPreview stays cheap).
+        /// </summary>
+        protected override void CreatePreviewLights()
+        {
+            _previewLights = new GraphNode[4];
+
+            var lights = new (string name, Vector3 color, float intensity, Vector3 shineDir)[]
+            {
+                ("PreviewLight_Right", new Vector3(1.00f, 0.50f, 0.32f), 3.2f, -Vector3.UnitX),
+                ("PreviewLight_Left",  new Vector3(0.32f, 0.58f, 1.00f), 2.8f,  Vector3.UnitX),
+                ("PreviewLight_Front", new Vector3(0.90f, 0.93f, 1.00f), 3.0f, -Vector3.UnitZ),
+                ("PreviewLight_Back",  new Vector3(0.70f, 0.38f, 0.92f), 2.4f,  Vector3.UnitZ),
+            };
+
+            for (int i = 0; i < lights.Length; i++)
+            {
+                var (name, color, intensity, shineDir) = lights[i];
+                var lightNode = new GraphNode { Name = name };
+                lightNode.AddComponent(new GameLight3D
+                {
+                    Type = Light3DType.Directional,
+                    Color = color,
+                    Intensity = intensity,
+                    CastShadows = false,
+                    EnableVolumetric = false
+                });
+
+                // Slight downward tilt wraps the subject instead of grazing across the equator.
+                Vector3 dir = shineDir + new Vector3(0f, -0.35f, 0f);
+                dir.Normalize();
+                Vector3 up = Vector3.UnitY;
+                if (Math.Abs(Vector3.Dot(dir, up)) > 0.99f)
+                    up = Vector3.UnitZ;
+                lightNode.LocalRotation = Matrix4.LookAt(Vector3.Zero, dir, up).Inverted().ClearTranslation();
+
+                Graph.AddRoot(lightNode);
+                _previewLights[i] = lightNode;
+            }
+        }
+
+        // Directional lights are infinite — orientation is fixed at creation.
+        protected override void LayoutPreviewLights(Vector3 center, float modelRadius) { }
+
         public override void SetTargetNode(GraphNode node, bool fitCamera = true)
         {
             base.SetTargetNode(node, fitCamera);

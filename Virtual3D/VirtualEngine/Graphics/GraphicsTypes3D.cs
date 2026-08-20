@@ -410,6 +410,18 @@ namespace Virtual3D.Graphics
             SrcAlpha = BlendFactor.One, DstAlpha = BlendFactor.OneMinusSrcAlpha, AlphaOp = BlendOp.Add
         };
 
+        /// <summary>
+        /// Premultiplied alpha: shader must output <c>rgb * a</c>. Prefer this for soft masks —
+        /// avoids dark fringes if RGB is already scaled by alpha.
+        /// </summary>
+        public static BlendState PremultipliedAlpha => new BlendState
+        {
+            Enable = true,
+            WriteR = true, WriteG = true, WriteB = true, WriteA = true,
+            SrcColor = BlendFactor.One, DstColor = BlendFactor.OneMinusSrcAlpha, ColorOp = BlendOp.Add,
+            SrcAlpha = BlendFactor.One, DstAlpha = BlendFactor.OneMinusSrcAlpha, AlphaOp = BlendOp.Add
+        };
+
         public static BlendState Additive => new BlendState
         {
             Enable = true,

@@ -1642,8 +1642,20 @@ namespace Virtual3D.UI
             OwnerUI?.AddEditorControl(picker);
         }
 
-        private static void MarkMeshMaterialOverride(object targetObj, Virtual3D.Draw.Material? material)
+        private static string GetPropertyDisplayName(PropertyData prop)
         {
+            var displayName = prop.Info?.GetCustomAttribute<System.ComponentModel.DisplayNameAttribute>()?.DisplayName;
+            if (!string.IsNullOrWhiteSpace(displayName))
+                return displayName;
+            return Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+        }
+
+        private static void MarkMeshMaterialOverride(object targetObj, Virtual3D.Draw.Material? material, string propertyName)
+        {
+            if (propertyName != nameof(StaticMeshComponent.Material) &&
+                propertyName != nameof(SkeletalMeshComponent.Material))
+                return;
+
             if (targetObj is StaticMeshComponent sm)
                 sm.HasCustomMaterial = material != null;
             else if (targetObj is SkeletalMeshComponent sk)
@@ -1693,7 +1705,7 @@ namespace Virtual3D.UI
 
             Virtual3D.Core.HistoryManager.Push(
                 new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, matProp, oldVal, loadedMat));
-            MarkMeshMaterialOverride(meshComp, loadedMat);
+            MarkMeshMaterialOverride(meshComp, loadedMat, matProp.Name);
             OnMeshMaterialAssigned?.Invoke(meshComp);
 
             _defaultValues[(targetObjLocal, matProp.Name)] = loadedMat;
@@ -2117,7 +2129,7 @@ namespace Virtual3D.UI
             
 
             // Label column (fixed width)
-            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+            string formattedName = GetPropertyDisplayName(prop);
             float labelY = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D))
                 ? (rowHeight - 18) / 2f
                 : 3;
@@ -2729,7 +2741,7 @@ namespace Virtual3D.UI
         private void AddListPropertyRow(PropertyData prop, UIControl targetContainer, List<PropertyBinder> binders)
         {
             float w = _propertiesContainer.Size.X - 14;
-            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+            string formattedName = GetPropertyDisplayName(prop);
             var list = prop.GetValue(_target) as System.Collections.IList;
             if (list == null) return;
 

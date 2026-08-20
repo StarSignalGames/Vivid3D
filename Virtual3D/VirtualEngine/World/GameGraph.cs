@@ -60,8 +60,20 @@ namespace Virtual3D.World
         };
 
         /// <summary>
-        /// Viewport axis-guide rays during gizmo drag. CPU only, existing BVH, no OpenCL
-        /// and no transform/BVH rebuild (those abort while Vulkan is recording).
+        /// Viewport axis-guide rays during gizmo drag. Static OpenCL batch only;
+        /// no BVH rebuild / skeletal refresh (those race overlapped Vulkan).
+        /// </summary>
+        public static RayCastQuery EditorOverlayGpu => new()
+        {
+            IncludeSkeletalMeshes = false,
+            RefreshAnimation = false,
+            RefreshSkeletalPickCache = false,
+            PreferOpenCL = true,
+            RebuildAcceleration = false
+        };
+
+        /// <summary>
+        /// CPU fallback for overlay probes if OpenCL is unavailable.
         /// </summary>
         public static RayCastQuery EditorOverlayProbe => new()
         {
@@ -322,7 +334,8 @@ namespace Virtual3D.World
         public void PreloadGpuPickMeshes()
         {
             PickingMode = PickingType.GPU;
-            if (_gpuRaycaster == null)
+            _gpuRaycaster ??= new GPURaycaster();
+            if (!_gpuRaycaster.IsInitialized)
                 return;
             foreach (var root in Roots)
                 _gpuRaycaster.PreloadNode(root);
@@ -1091,7 +1104,9 @@ namespace Virtual3D.World
                 if (_gpuRaycaster == null) _gpuRaycaster = new GPURaycaster();
                 if (_gpuRaycaster.IsInitialized)
                 {
-                    var hits = _gpuRaycaster.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
+                    var hits = (!query.RebuildAcceleration && !query.IncludeSkeletalMeshes)
+                        ? _gpuRaycaster.RayCastOverlayBatch(this, starts, ends, ignoreSet, ignoreSubtrees)
+                        : _gpuRaycaster.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
                     for (int i = 0; i < hits.Length; i++)
                         hits[i] = FinalizeHit(hits[i], starts[i], ends[i]);
                     return hits;

@@ -279,6 +279,11 @@ namespace Virtual3D.Draw
         public DeviceMemory Memory;
         public ImageView CubeView;
         public ImageView[] FaceViews = new ImageView[6];
+        /// <summary>RGB transmittance cube (opaque writes 1,1,1; transparent writes tinted T).</summary>
+        public Image ColorImage;
+        public DeviceMemory ColorMemory;
+        public ImageView ColorCubeView;
+        public ImageView[] ColorFaceViews = new ImageView[6];
         public uint Size;
 
         public void Dispose()

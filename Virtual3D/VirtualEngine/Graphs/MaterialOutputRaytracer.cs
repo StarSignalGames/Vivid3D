@@ -30,6 +30,9 @@ namespace Virtual3D.Graphs
         [NodeProperty]
         public float DiscardThreshold { get; set; } = 0.001f;
 
+        [NodeProperty]
+        public bool CullBackface { get; set; } = true;
+
         public override string Compile(CompilerContext context)
         {
             if (context.IsCompiled(this)) return ""; // Terminal node
