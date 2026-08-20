@@ -274,20 +274,20 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     vec3 fragToLight = fragWorldPos - light.Position;
     float currentDepth = length(fragToLight) / max(light.Range, 0.01);
     vec3 dir = normalize(fragToLight);
-    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], dir).r;
-    if (currentDepth - bias <= closestDepth)
-        return vec3(1.0);
 
-    // Occluded: white T = opaque full block; otherwise multiply tinted transmittance.
-    vec3 T = texture(uShadowColorMaps[light.ShadowMapIdx], dir).rgb;
-    if (all(greaterThanEqual(T, vec3(0.999))))
+    // Dual maps: opaque depth cube × translucent RGB transmittance.
+    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], dir).r;
+    float opaqueVis = (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
+    if (opaqueVis <= 0.0)
         return vec3(0.0);
-    // Lift crushed midtones so caster hue reads on the receiver (helps older
-    // shadow encodes that used linear *(1-a) as well as the softer write path).
+
+    vec3 T = texture(uShadowColorMaps[light.ShadowMapIdx], dir).rgb;
+    // Clear color is white (no glass). Lift midtones so caster hue stays readable.
     float lum = max(dot(T, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
     vec3 chroma = T / lum;
     float lifted = pow(lum, 0.55);
-    return clamp(mix(vec3(lifted), chroma * max(lifted, 0.35), 0.9), 0.0, 1.5);
+    T = clamp(mix(vec3(lifted), chroma * max(lifted, 0.35), 0.9), 0.0, 1.5);
+    return opaqueVis * T;
 }
 
 float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {

@@ -73,7 +73,7 @@ namespace VirtualEditor.UI
         private const float OrbitMouseSensitivity = 0.002f;
 
         private const float IconDisplaySize = 80f;
-        private const float IconPickRadius = 128f * 0.7f; // 70% of prior 128 px radius (~90 px, ~180 px diameter)
+        private const float IconPickRadius = 128f * 0.7f * 0.5f; // half of prior ~90 px radius (~45 px)
         private const float AxisProbeMaxDistance = 100f;
         private const float AxisProbeLineThickness = 2.5f;
         private const float AxisProbeOriginEpsSq = 1e-6f;

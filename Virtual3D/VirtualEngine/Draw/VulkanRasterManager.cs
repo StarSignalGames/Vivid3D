@@ -71,7 +71,18 @@ namespace Virtual3D.Draw
         private VulkanShadow2DMap? _dummyShadow2D;
         private readonly System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customShadowColorPipelines
             = new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>();
-        private bool _drawingColoredPointShadows;
+        /// <summary>Point-cubemap dual maps: which caster subset the current draw is filling.</summary>
+        private enum PointShadowCasterFilter
+        {
+            /// <summary>2D/CSM/VSM: skip Transparent Path (they only cast on color cubes).</summary>
+            SkipTranslucent = 0,
+            /// <summary>Opaque-only depth cube.</summary>
+            OpaqueOnly = 1,
+            /// <summary>Transparent Path color/transmittance cube only.</summary>
+            TranslucentOnly = 2,
+        }
+        private PointShadowCasterFilter _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
+        private Virtual3D.Graphics.PipelineState _halShadowCubeTranslucentPipeline = null!;
         private readonly int _mainThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
         private Sampler _shadowSampler;
         private DescriptorSet[] _shadowDescriptorSets = new DescriptorSet[2];
@@ -3324,16 +3335,19 @@ namespace Virtual3D.Draw
                 cull: Virtual3D.Graphics.CullMode.None);
             _shadow2DPipeline = ((PipelineStateVK)_halShadow2DPipeline).VkPipeline;
 
-            // Point-light colored transmittance: depth + RGB color cube
+            // Point-light translucent RGB transmittance (dual-map pass 2). Depth write off so
+            // opaque depth from pass 1 is preserved; depth test off so glass always writes T.
             var colorFragCode = VulkanShaderCompiler.LoadShaderBytes("shadow_bf_color.frag.spv");
-            _halShadowCubeColorPipeline = CreateGraphicsPipeline(vertCode, colorFragCode, new[] { _rt.TextureDescriptorSetLayout }, 1, true, true,
+            _halShadowCubeColorPipeline = CreateGraphicsPipeline(vertCode, colorFragCode, new[] { _rt.TextureDescriptorSetLayout }, 1, false, false,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ShadowPushConstants) } },
                 writeAlpha: true,
                 additiveBlend: false,
                 colorFormat: Format.R16G16B16A16Sfloat,
                 cull: Virtual3D.Graphics.CullMode.None,
                 colorBlends: [Virtual3D.Graphics.BlendState.Opaque],
-                depthCompare: Virtual3D.Graphics.CompareOp.Less);
+                depthCompare: Virtual3D.Graphics.CompareOp.Less,
+                hasDepthAttachment: true);
+            _halShadowCubeTranslucentPipeline = _halShadowCubeColorPipeline;
 
             _vk.DestroyShaderModule(_device, vertModule, null);
             _vk.DestroyShaderModule(_device, vert2DModule, null);
@@ -7571,6 +7585,21 @@ namespace Virtual3D.Draw
                 for (int f = 0; f < 6; f++)
                 {
                     var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
+                    var push = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far };
+                    var viewport = new Viewport(0, 0, 1024, 1024, 0, 1);
+                    var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024));
+
+                    var depthAttachment = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = cubemap.FaceViews[f], ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) } };
+                    var depthOnlyInfo = new RenderingInfo { SType = StructureType.RenderingInfo, RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024)), LayerCount = 1, PDepthAttachment = &depthAttachment };
+                    BeginHalRendering(cmd, &depthOnlyInfo);
+                    Hal(cmd).BindPipeline(_halShadowPipeline);
+                    var texDS = _rt.TextureDescriptorSet;
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDS);
+                    SetViewport(cmd, in viewport);
+                    SetScissor(cmd, in scissor);
+                    foreach (var root in graph.Roots) RenderNodeShadowRecursive(cmd, root, push);
+                    Hal(cmd).EndRendering();
+
                     var colorAttachment = new RenderingAttachmentInfo
                     {
                         SType = StructureType.RenderingAttachmentInfo,
@@ -7580,31 +7609,18 @@ namespace Virtual3D.Draw
                         StoreOp = AttachmentStoreOp.Store,
                         ClearValue = new ClearValue { Color = new ClearColorValue(1f, 1f, 1f, 1f) }
                     };
-                    var depthAttachment = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = cubemap.FaceViews[f], ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) } };
-                    var renderingInfo = new RenderingInfo
+                    var depthLoad = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = cubemap.FaceViews[f], ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Load, StoreOp = AttachmentStoreOp.Store, ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) } };
+                    var colorInfo = new RenderingInfo
                     {
                         SType = StructureType.RenderingInfo,
                         RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024)),
                         LayerCount = 1,
                         ColorAttachmentCount = 1,
                         PColorAttachments = &colorAttachment,
-                        PDepthAttachment = &depthAttachment
+                        PDepthAttachment = &depthLoad
                     };
-
-                    BeginHalRendering(cmd, &renderingInfo);
-                    Hal(cmd).BindPipeline(_halShadowCubeColorPipeline);
-                    var texDS = _rt.TextureDescriptorSet;
-                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeColorPipeline, 0, 1, &texDS);
-
-                    var viewport = new Viewport(0, 0, 1024, 1024, 0, 1);
-                    SetViewport(cmd, in viewport);
-                    var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024));
-                    SetScissor(cmd, in scissor);
-
-                    var push = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far };
-
-                    foreach (var root in graph.Roots) RenderNodeShadowRecursive(cmd, root, push);
-
+                    BeginHalRendering(cmd, &colorInfo);
+                    // Legacy graph path has no Transparent Path casters — leave color white.
                     Hal(cmd).EndRendering();
                 }
                 TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
@@ -7675,11 +7691,13 @@ namespace Virtual3D.Draw
                 var currentPush = basePush;
                 currentPush.Model = entityTransform.WorldMatrix;
 
-                // Transparent Path: only cast into the colored point-cubemap pass. Depth-only
-                // VSM/CSM/2D would produce hard black shadows that ignore alpha/tint.
-                if (!_drawingColoredPointShadows
-                    && renderable.Material is UserMaterial skipUm
-                    && skipUm.UsesAlphaBlend)
+                // Dual-map filter: opaque depth vs translucent color vs skip-translucent for CSM/VSM.
+                bool isTranslucent = renderable.Material is UserMaterial umFilter && umFilter.UsesAlphaBlend;
+                if (_pointShadowCasterFilter == PointShadowCasterFilter.OpaqueOnly && isTranslucent)
+                    continue;
+                if (_pointShadowCasterFilter == PointShadowCasterFilter.TranslucentOnly && !isTranslucent)
+                    continue;
+                if (_pointShadowCasterFilter == PointShadowCasterFilter.SkipTranslucent && isTranslucent)
                     continue;
 
                 uint indexCount;
@@ -7716,11 +7734,9 @@ namespace Virtual3D.Draw
                 else if (mat is UserMaterial userMat)
                 {
                     ResolveUserMaterialShadowAlbedo(userMat, out albedoMapIdx, out albedoColor);
-                    if (_drawingColoredPointShadows && userMat.UsesAlphaBlend)
+                    if (_pointShadowCasterFilter == PointShadowCasterFilter.TranslucentOnly && userMat.UsesAlphaBlend)
                     {
                         customShadowPipe = TryGetShadowColorPipeline(userMat);
-                        // Without a graph shadow shader, texture/push alpha is usually 1 → T=0
-                        // (solid black). Skip casting until the material is recompiled.
                         if (customShadowPipe == null)
                             continue;
                         translucentCaster = 1;
@@ -7745,16 +7761,14 @@ namespace Virtual3D.Draw
                     Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
                     Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
                     Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
-                    // Restore default colored cube pipeline for subsequent opaque casters.
-                    Hal(cmd).BindPipeline(_halShadowCubeColorPipeline);
+                    Hal(cmd).BindPipeline(_halShadowCubeTranslucentPipeline);
                     var texDS = _rt.TextureDescriptorSet;
-                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeColorPipeline, 0, 1, &texDS);
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeTranslucentPipeline, 0, 1, &texDS);
                 }
                 else
                 {
                     Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
                     Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
-                    // shadow_bf_2d.vert indexes vBuf[gl_VertexIndex] with VertexAddress already pointing at mesh base — baseVertex must stay 0.
                     Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
                 }
                 Profiler.AddCount("VK: Shadow Draws");
@@ -7945,8 +7959,8 @@ namespace Virtual3D.Draw
                 fragCode,
                 numLayouts == 1 ? new[] { data.DescriptorSetLayout } : Array.Empty<DescriptorSetLayout>(),
                 1,
-                depthTest: true,
-                depthWrite: true,
+                depthTest: false,
+                depthWrite: false,
                 new[]
                 {
                     new Virtual3D.Graphics.PushConstantRangeDesc
@@ -7990,7 +8004,7 @@ namespace Virtual3D.Draw
 
                 Mesh drawMesh = ResolveShadowLodMesh(renderable.Mesh!, entityTransform.WorldMatrix, basePush.View, out _);
 
-                // Transparent Path only casts into colored point cubemaps (see DrawShadowCastersECS).
+                // Transparent Path only casts into translucent color cubes (dual-map pass 2).
                 if (renderable.Material is UserMaterial skipUm && skipUm.UsesAlphaBlend)
                     continue;
 
@@ -8211,19 +8225,14 @@ namespace Virtual3D.Draw
                     Vector3[] targets = { lightPos + Vector3.UnitX, lightPos - Vector3.UnitX, lightPos + Vector3.UnitY, lightPos - Vector3.UnitY, lightPos + Vector3.UnitZ, lightPos - Vector3.UnitZ };
                     Vector3[] ups = { -Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitY, -Vector3.UnitY };
 
-                    // Colored transmittance requires depth+color attachments — always use the C# path.
+                    // Dual maps: (1) opaque-only depth cube (2) translucent-only RGB T cube.
+                    // Multiply at shade time so objects behind glass still cast hard umbras.
                     for (int f = 0; f < 6; f++)
                     {
                         var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
-                        var colorAttachment = new RenderingAttachmentInfo
-                        {
-                            SType = StructureType.RenderingAttachmentInfo,
-                            ImageView = cubemap.ColorFaceViews[f],
-                            ImageLayout = ImageLayout.ColorAttachmentOptimal,
-                            LoadOp = AttachmentLoadOp.Clear,
-                            StoreOp = AttachmentStoreOp.Store,
-                            ClearValue = new ClearValue { Color = new ClearColorValue(1f, 1f, 1f, 1f) }
-                        };
+                        var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
+
+                        // Pass 1 — opaque depth
                         var depthAttachment = new RenderingAttachmentInfo
                         {
                             SType = StructureType.RenderingAttachmentInfo,
@@ -8233,30 +8242,62 @@ namespace Virtual3D.Draw
                             StoreOp = AttachmentStoreOp.Store,
                             ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
                         };
-                        var renderingInfo = new RenderingInfo
+                        var depthOnlyInfo = new RenderingInfo
+                        {
+                            SType = StructureType.RenderingInfo,
+                            RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes)),
+                            LayerCount = 1,
+                            PDepthAttachment = &depthAttachment
+                        };
+                        BeginHalRendering(cmd, &depthOnlyInfo);
+                        Hal(cmd).BindPipeline(_halShadowPipeline);
+                        var texDSDepth = _rt.TextureDescriptorSet;
+                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDSDepth);
+                        var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
+                        SetViewport(cmd, in viewport2);
+                        var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
+                        SetScissor(cmd, in scissor2);
+                        _pointShadowCasterFilter = PointShadowCasterFilter.OpaqueOnly;
+                        DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
+                        Hal(cmd).EndRendering();
+
+                        // Pass 2 — translucent color (preserve opaque depth; no depth writes)
+                        var colorAttachment = new RenderingAttachmentInfo
+                        {
+                            SType = StructureType.RenderingAttachmentInfo,
+                            ImageView = cubemap.ColorFaceViews[f],
+                            ImageLayout = ImageLayout.ColorAttachmentOptimal,
+                            LoadOp = AttachmentLoadOp.Clear,
+                            StoreOp = AttachmentStoreOp.Store,
+                            ClearValue = new ClearValue { Color = new ClearColorValue(1f, 1f, 1f, 1f) }
+                        };
+                        var depthLoad = new RenderingAttachmentInfo
+                        {
+                            SType = StructureType.RenderingAttachmentInfo,
+                            ImageView = cubemap.FaceViews[f],
+                            ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                            LoadOp = AttachmentLoadOp.Load,
+                            StoreOp = AttachmentStoreOp.Store,
+                            ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
+                        };
+                        var colorInfo = new RenderingInfo
                         {
                             SType = StructureType.RenderingInfo,
                             RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes)),
                             LayerCount = 1,
                             ColorAttachmentCount = 1,
                             PColorAttachments = &colorAttachment,
-                            PDepthAttachment = &depthAttachment
+                            PDepthAttachment = &depthLoad
                         };
-
-                        BeginHalRendering(cmd, &renderingInfo);
-                        Hal(cmd).BindPipeline(_halShadowCubeColorPipeline);
-                        var texDS2 = _rt.TextureDescriptorSet;
-                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeColorPipeline, 0, 1, &texDS2);
-
-                        var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
+                        BeginHalRendering(cmd, &colorInfo);
+                        Hal(cmd).BindPipeline(_halShadowCubeTranslucentPipeline);
+                        var texDSColor = _rt.TextureDescriptorSet;
+                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeTranslucentPipeline, 0, 1, &texDSColor);
                         SetViewport(cmd, in viewport2);
-                        var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
                         SetScissor(cmd, in scissor2);
-
-                        var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
-                        _drawingColoredPointShadows = true;
+                        _pointShadowCasterFilter = PointShadowCasterFilter.TranslucentOnly;
                         DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
-                        _drawingColoredPointShadows = false;
+                        _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
                         Hal(cmd).EndRendering();
                     }
 

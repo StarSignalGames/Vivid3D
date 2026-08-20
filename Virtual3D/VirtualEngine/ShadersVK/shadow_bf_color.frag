@@ -46,7 +46,8 @@ void main() {
         vec3 T = filtered * (1.0 - a * a);
         outTransmittance = vec4(T, 1.0);
     } else {
-        // Opaque marker: lighting treats exact white T + depth hit as full occlusion.
+        // Dual-map: opaque casters do not write the color cube (pass skips them).
+        // Keep white so accidental draws leave transmittance clear.
         outTransmittance = vec4(1.0);
     }
 
