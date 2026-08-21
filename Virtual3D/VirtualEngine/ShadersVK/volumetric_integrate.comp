@@ -13,8 +13,9 @@ layout(std430, set = 1, binding = 0) readonly buffer LightBuffer { RTLight light
 layout(set = 2, binding = 0, rgba16f) uniform image3D uIntegratedVolume;
 layout(set = 2, binding = 1) uniform sampler2D uDepthMap;
 layout(set = 2, binding = 2) uniform sampler3D uInjectVolume;
+layout(set = 2, binding = 3) uniform sampler2D uBlueNoise;
 
-#include "volumetric_lights.glsl"
+#define VOLUMETRIC_HAS_BLUE_NOISE 1
 
 layout(push_constant) uniform Constants {
     mat4 uInverseProjection;
@@ -22,15 +23,17 @@ layout(push_constant) uniform Constants {
     mat4 uInverseView;
     vec3 uCamPos;
     float uNear;
-    float uFar;
+    float uFar;              // volumetric: scattering scale
     int uLightCount;
     vec2 uResolution;
-    vec2 uJitter;
+    vec2 uJitter;            // .y = shadowSoftness (contrast packed in uGridSize.y)
     layout(offset = 232) float uVolNear;
     layout(offset = 236) float uVolFar;
-    layout(offset = 240) ivec3 uGridSize;
+    layout(offset = 240) ivec3 uGridSize; // .x=frame .y=contrast*100 .z=floor*1000
     layout(offset = 252) int uFroxelGridZ;
 } push;
+
+#include "volumetric_lights.glsl"
 
 vec4 sampleInjectSegment(vec2 uv, float linearStart, float linearEnd, float linearMid) {
     float t0 = linearDepthToFroxelT(linearStart, push.uVolNear, push.uVolFar);
@@ -42,14 +45,33 @@ vec4 sampleInjectSegment(vec2 uv, float linearStart, float linearEnd, float line
     return (i0 + i1 + im) / 3.0;
 }
 
-float segmentOcclusion(vec2 uv, float linearStart, float linearEnd, float linearMid) {
-    vec3 w0 = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, linearStart);
-    vec3 w1 = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, linearEnd);
-    vec3 wm = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, linearMid);
-    float o0 = volumetricOcclusionAt(w0, push.uCamPos, push.uLightCount, push.uVolFar);
-    float o1 = volumetricOcclusionAt(w1, push.uCamPos, push.uLightCount, push.uVolFar);
-    float om = volumetricOcclusionAt(wm, push.uCamPos, push.uLightCount, push.uVolFar);
-    return (o0 + o1 + om) / 3.0;
+float segmentOcclusion(vec2 uv, float linearStart, float linearEnd, float linearMid, ivec2 froxelCoord, int sliceZ) {
+    float contrast = float(push.uGridSize.y) * 0.01;
+    contrast = clamp(contrast, 0.5, 4.0);
+    float soft = clamp(push.uJitter.y, 0.0, 1.0);
+    float floorOcc = clamp(float(push.uGridSize.z) / 1000.0, 0.0, 0.15);
+    uint frameIndex = uint(max(push.uGridSize.x, 0));
+
+    // 5 stratified samples along the froxel Z slab (Halton + blue noise).
+    // More depth samples = smoother shaft interiors (Wronski / Frostbite advice).
+    float occSum = 0.0;
+    float occMin = 1.0;
+    const int N = 5;
+    for (int s = 0; s < N; s++) {
+        float h = volumetricHalton(frameIndex * 5u + uint(s) + 1u, 2u);
+        float bn = volumetricBlueNoise(froxelCoord + ivec2(s * 19, sliceZ), int(frameIndex), sliceZ + s);
+        float t = clamp((float(s) + mix(0.15, 0.85, bn)) / float(N), 0.05, 0.95);
+        t = mix(t, h, 0.35);
+        float z = mix(linearStart, linearEnd, t);
+        vec3 w = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, z);
+        vec2 d = vec2(bn, fract(bn * 7.13 + float(s) * 0.17));
+        float o = volumetricOcclusionAt(w, push.uCamPos, push.uLightCount, push.uVolFar, d, soft, contrast, floorOcc);
+        occSum += o;
+        occMin = min(occMin, o);
+    }
+    float avg = occSum / float(N);
+    // Softness favors average (solid fill); low soft keeps sharper min for crisp shafts.
+    return mix(occMin, avg, mix(0.25, 0.85, soft));
 }
 
 void main() {
@@ -72,6 +94,7 @@ void main() {
 
     vec3 accumLight = vec3(0.0);
     float accumTransmittance = 1.0;
+    float scatterScale = max(push.uFar, 0.05);
 
     for (int z = 0; z < push.uFroxelGridZ; z++) {
         float nextZ = exp(logNear + (float(z + 1) / float(push.uFroxelGridZ)) * (logFar - logNear));
@@ -84,12 +107,12 @@ void main() {
         if (visibleDs > 0.0) {
             float midLinearZ = lastZ + visibleDs * 0.5;
             vec4 inject = sampleInjectSegment(uv, lastZ, visibleEnd, midLinearZ);
-            float occ = segmentOcclusion(uv, lastZ, visibleEnd, midLinearZ);
+            float occ = segmentOcclusion(uv, lastZ, visibleEnd, midLinearZ, froxelCoord, z);
 
             float sigmaT = inject.a * visibleDs;
             float sliceT = exp(-sigmaT);
 
-            vec3 S = inject.rgb * occ;
+            vec3 S = inject.rgb * scatterScale * occ;
             voxelScattering = S * (1.0 - sliceT) / max(inject.a, 1e-4);
             sampleExtinction = sigmaT;
         }

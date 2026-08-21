@@ -19,6 +19,7 @@ namespace VirtualEditor.UI
             RayTracing,
             Environment,
             PostProcessing,
+            Volumetrics,
             Performance,
             Viewport,
             Advanced
@@ -46,6 +47,13 @@ namespace VirtualEditor.UI
         private ICheckbox _chkOdo = null!;
         private ICheckbox _chkDisableCommandCache = null!;
         private ICheckbox _chkVolumetricFog = null!;
+        private NumberInput _txtVolShadowContrast = null!;
+        private NumberInput _txtVolShadowSoftness = null!;
+        private NumberInput _txtVolScatteringScale = null!;
+        private NumberInput _txtVolShadowFloor = null!;
+        private ICheckbox _chkVolTemporal = null!;
+        private NumberInput _txtVolTemporalBlend = null!;
+        private UIControl[] _volumetricControls = Array.Empty<UIControl>();
         private ICheckbox _chkEmissiveBloom = null!;
         private ICheckbox _chkGtao = null!;
         private NumberInput _txtGtaoRadius = null!;
@@ -178,6 +186,7 @@ namespace VirtualEditor.UI
             SelectCategory(RenderSettingsCategory.Shadows);
             UpdateVsmSectionEnabled();
             UpdateBloomSectionEnabled();
+            UpdateVolumetricSectionEnabled();
             UpdateEnvironmentColorVisibility();
             UpdateHdrSkyboxVisibility();
             UpdatePbrSkyVisibility();
@@ -636,8 +645,6 @@ namespace VirtualEditor.UI
             _txtGtaoQuality.OnTextChanged = _ => ApplyGtaoFields();
 
             post.AddChild(SectionLabel("Lighting Effects"));
-            _chkVolumetricFog = AddCheckbox(post, "Volumetric Fog", GameRenderer.EnableVolumetricFog);
-            _chkVolumetricFog.OnValueChanged = v => { GameRenderer.EnableVolumetricFog = v; InvalidateRenderer(); };
             _chkEmissiveBloom = AddCheckbox(post, "Emissive Bloom (disable to skip pass)", GameRenderer.EnableEmissiveBloom);
             _chkEmissiveBloom.OnValueChanged = v =>
             {
@@ -659,6 +666,40 @@ namespace VirtualEditor.UI
             {
                 _txtBloomIntensity, _txtBloomBlurRadius, _txtBloomPasses, _txtBloomBoost, _txtBloomThreshold
             };
+
+            var volumetrics = CreateCategoryPanel(RenderSettingsCategory.Volumetrics);
+            volumetrics.AddChild(SectionLabel("Froxel Volumetrics"));
+            volumetrics.AddChild(HintLabel("Global fog pass. Per-light Volumetric still selects which lights scatter. Softness vs Contrast trade banding for shaft depth. Halton froxel jitter is applied each frame."));
+            _chkVolumetricFog = AddCheckbox(volumetrics, "Enable Volumetric Fog", GameRenderer.EnableVolumetricFog);
+            _chkVolumetricFog.OnValueChanged = v =>
+            {
+                GameRenderer.EnableVolumetricFog = v;
+                UpdateVolumetricSectionEnabled();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtVolShadowContrast = AddFloatField(volumetrics, "Shadow Contrast", GameRenderer.VolumetricShadowContrast, 0.5f, 4f);
+            _txtVolShadowContrast.OnTextChanged = _ => ApplyVolumetricFields();
+            _txtVolShadowSoftness = AddFloatField(volumetrics, "Shadow Softness", GameRenderer.VolumetricShadowSoftness, 0f, 1f);
+            _txtVolShadowSoftness.OnTextChanged = _ => ApplyVolumetricFields();
+            _txtVolShadowFloor = AddFloatField(volumetrics, "Shadow Floor", GameRenderer.VolumetricShadowFloor, 0f, 0.15f);
+            _txtVolShadowFloor.OnTextChanged = _ => ApplyVolumetricFields();
+            _txtVolScatteringScale = AddFloatField(volumetrics, "Scattering Scale", GameRenderer.VolumetricScatteringScale, 0.05f, 8f);
+            _txtVolScatteringScale.OnTextChanged = _ => ApplyVolumetricFields();
+            _chkVolTemporal = AddCheckbox(volumetrics, "Temporal Froxel History", GameRenderer.EnableVolumetricTemporal);
+            _chkVolTemporal.OnValueChanged = v =>
+            {
+                GameRenderer.EnableVolumetricTemporal = v;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtVolTemporalBlend = AddFloatField(volumetrics, "Temporal Blend (current)", GameRenderer.VolumetricTemporalBlend, 0.04f, 0.5f);
+            _txtVolTemporalBlend.OnTextChanged = _ => ApplyVolumetricFields();
+            _volumetricControls = new UIControl[]
+            {
+                _txtVolShadowContrast, _txtVolShadowSoftness, _txtVolShadowFloor, _txtVolScatteringScale, _txtVolTemporalBlend
+            };
+            UpdateVolumetricSectionEnabled();
 
             var performance = CreateCategoryPanel(RenderSettingsCategory.Performance);
             performance.AddChild(SectionLabel("Resolution Paths"));
@@ -846,6 +887,19 @@ namespace VirtualEditor.UI
             _chkOdo.IsChecked = GameRenderer.OdoEnabled;
             _chkDisableCommandCache.IsChecked = GameRenderer.DisableCommandCache;
             _chkVolumetricFog.IsChecked = GameRenderer.EnableVolumetricFog;
+            if (_txtVolShadowContrast != null && !_txtVolShadowContrast.IsEditing)
+                _txtVolShadowContrast.SetValue(GameRenderer.VolumetricShadowContrast, notify: false);
+            if (_txtVolShadowSoftness != null && !_txtVolShadowSoftness.IsEditing)
+                _txtVolShadowSoftness.SetValue(GameRenderer.VolumetricShadowSoftness, notify: false);
+            if (_txtVolShadowFloor != null && !_txtVolShadowFloor.IsEditing)
+                _txtVolShadowFloor.SetValue(GameRenderer.VolumetricShadowFloor, notify: false);
+            if (_txtVolScatteringScale != null && !_txtVolScatteringScale.IsEditing)
+                _txtVolScatteringScale.SetValue(GameRenderer.VolumetricScatteringScale, notify: false);
+            if (_chkVolTemporal != null)
+                _chkVolTemporal.IsChecked = GameRenderer.EnableVolumetricTemporal;
+            if (_txtVolTemporalBlend != null && !_txtVolTemporalBlend.IsEditing)
+                _txtVolTemporalBlend.SetValue(GameRenderer.VolumetricTemporalBlend, notify: false);
+            UpdateVolumetricSectionEnabled();
             _chkEmissiveBloom.IsChecked = GameRenderer.EnableEmissiveBloom;
             _chkGtao.IsChecked = GameRenderer.EnableGtao;
             _upscaleSelector.SelectedValue = CurrentUpscale();
@@ -1143,12 +1197,18 @@ namespace VirtualEditor.UI
             GameRenderer.ResolveTileSkip = false;
             GameRenderer.GpuDrivenInstances = true;
             GameRenderer.EnableEditorGpuCull = false;
-            EditorGlobals.ShowViewportGrid = false;
+            EditorGlobals.ShowViewportGrid = true;
             EditorGlobals.SaveEditorConfig();
             GameRenderer.MeshLodEnabled = true;
             GameRenderer.OdoEnabled = false;
             GameRenderer.DisableCommandCache = false;
             GameRenderer.EnableVolumetricFog = true;
+            GameRenderer.VolumetricShadowContrast = 1.85f;
+            GameRenderer.VolumetricShadowSoftness = 0.72f;
+            GameRenderer.VolumetricShadowFloor = 0.04f;
+            GameRenderer.VolumetricScatteringScale = 1.0f;
+            GameRenderer.EnableVolumetricTemporal = true;
+            GameRenderer.VolumetricTemporalBlend = 0.07f;
             GameRenderer.EnableGtao = false;
             GameRenderer.GtaoRadius = 1.25f;
             GameRenderer.GtaoIntensity = 1.0f;
@@ -1249,6 +1309,7 @@ namespace VirtualEditor.UI
             RenderSettingsCategory.RayTracing => "Ray Tracing",
             RenderSettingsCategory.Environment => "Environment",
             RenderSettingsCategory.PostProcessing => "Post Processes",
+            RenderSettingsCategory.Volumetrics => "Volumetrics",
             RenderSettingsCategory.Performance => "Performance",
             RenderSettingsCategory.Viewport => "Viewport",
             RenderSettingsCategory.Advanced => "Advanced",
@@ -1268,6 +1329,24 @@ namespace VirtualEditor.UI
             bool enabled = _chkEmissiveBloom.IsChecked;
             foreach (var control in _bloomControls)
                 control.IsEnabled = enabled;
+        }
+
+        private void UpdateVolumetricSectionEnabled()
+        {
+            bool enabled = _chkVolumetricFog != null && _chkVolumetricFog.IsChecked;
+            foreach (var control in _volumetricControls)
+                control.IsEnabled = enabled;
+        }
+
+        private void ApplyVolumetricFields()
+        {
+            GameRenderer.VolumetricShadowContrast = (float)_txtVolShadowContrast.Value;
+            GameRenderer.VolumetricShadowSoftness = (float)_txtVolShadowSoftness.Value;
+            GameRenderer.VolumetricShadowFloor = (float)_txtVolShadowFloor.Value;
+            GameRenderer.VolumetricScatteringScale = (float)_txtVolScatteringScale.Value;
+            GameRenderer.VolumetricTemporalBlend = (float)_txtVolTemporalBlend.Value;
+            MarkSceneRenderSettingsDirty();
+            InvalidateRenderer();
         }
 
         private void UpdateShaftStrengthRowEnabled()

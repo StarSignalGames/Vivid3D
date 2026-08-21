@@ -174,6 +174,12 @@ namespace Virtual3D.Core
             public float OdoRefineHysteresisPixels { get; set; } = 0.125f;
             public bool DisableCommandCache { get; set; }
             public bool EnableVolumetricFog { get; set; } = true;
+            public float VolumetricShadowContrast { get; set; } = 1.85f;
+            public float VolumetricShadowSoftness { get; set; } = 0.72f;
+            public float VolumetricShadowFloor { get; set; } = 0.04f;
+            public float VolumetricScatteringScale { get; set; } = 1.0f;
+            public bool EnableVolumetricTemporal { get; set; } = true;
+            public float VolumetricTemporalBlend { get; set; } = 0.07f;
             public bool EnableEmissiveBloom { get; set; } = true;
             public float EmissiveBloomIntensity { get; set; } = 1.35f;
             public float EmissiveBloomBlurRadius { get; set; } = 2.0f;
@@ -818,6 +824,12 @@ namespace Virtual3D.Core
                 OdoRefineHysteresisPixels = GameRenderer.OdoRefineHysteresisPixels,
                 DisableCommandCache = GameRenderer.DisableCommandCache,
                 EnableVolumetricFog = GameRenderer.EnableVolumetricFog,
+                VolumetricShadowContrast = GameRenderer.VolumetricShadowContrast,
+                VolumetricShadowSoftness = GameRenderer.VolumetricShadowSoftness,
+                VolumetricShadowFloor = GameRenderer.VolumetricShadowFloor,
+                VolumetricScatteringScale = GameRenderer.VolumetricScatteringScale,
+                EnableVolumetricTemporal = GameRenderer.EnableVolumetricTemporal,
+                VolumetricTemporalBlend = GameRenderer.VolumetricTemporalBlend,
                 EnableEmissiveBloom = GameRenderer.EnableEmissiveBloom,
                 EmissiveBloomIntensity = GameRenderer.EmissiveBloomIntensity,
                 EmissiveBloomBlurRadius = GameRenderer.EmissiveBloomBlurRadius,
@@ -1175,6 +1187,15 @@ namespace Virtual3D.Core
                     GameRenderer.OdoRefineHysteresisPixels = scene.RenderSettings.OdoRefineHysteresisPixels;
                     GameRenderer.DisableCommandCache = scene.RenderSettings.DisableCommandCache;
                     GameRenderer.EnableVolumetricFog = scene.RenderSettings.EnableVolumetricFog;
+                    GameRenderer.VolumetricShadowContrast = scene.RenderSettings.VolumetricShadowContrast > 0.1f
+                        ? Math.Clamp(scene.RenderSettings.VolumetricShadowContrast, 0.5f, 4f) : 1.85f;
+                    GameRenderer.VolumetricShadowSoftness = Math.Clamp(scene.RenderSettings.VolumetricShadowSoftness, 0f, 1f);
+                    GameRenderer.VolumetricShadowFloor = Math.Clamp(scene.RenderSettings.VolumetricShadowFloor, 0f, 0.15f);
+                    GameRenderer.VolumetricScatteringScale = scene.RenderSettings.VolumetricScatteringScale > 0.01f
+                        ? Math.Clamp(scene.RenderSettings.VolumetricScatteringScale, 0.05f, 8f) : 1f;
+                    GameRenderer.EnableVolumetricTemporal = scene.RenderSettings.EnableVolumetricTemporal;
+                    GameRenderer.VolumetricTemporalBlend = scene.RenderSettings.VolumetricTemporalBlend > 0.01f
+                        ? Math.Clamp(scene.RenderSettings.VolumetricTemporalBlend, 0.04f, 0.5f) : 0.07f;
                     GameRenderer.EnableEmissiveBloom = scene.RenderSettings.EnableEmissiveBloom;
                     GameRenderer.EmissiveBloomIntensity = scene.RenderSettings.EmissiveBloomIntensity;
                     GameRenderer.EmissiveBloomBlurRadius = scene.RenderSettings.EmissiveBloomBlurRadius;

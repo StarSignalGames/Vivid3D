@@ -122,7 +122,7 @@ namespace VirtualEditor.States
             // Apply global HDR from editor_config (may recreate swapchain to scRGB/HDR10).
             HdrDisplay.Apply(recreateSwapchain: HdrDisplay.Enable);
 
-            // Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
 
             // 2. Scene Graph Setup
             // Scene graph initialization and IBL setup moved to SceneView

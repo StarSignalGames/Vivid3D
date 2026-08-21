@@ -39,12 +39,17 @@ layout(push_constant) uniform Constants {
     layout(offset = 252) int uFroxelGridZ;
 } push;
 
-void froxelCellCenter(ivec3 coord, out vec3 worldPos) {
+void froxelCellSample(ivec3 coord, uint frameIndex, out vec3 worldPos) {
     ivec2 grid = froxelGridXY(push.uResolution);
-    vec2 uv = (vec2(coord.xy) + vec2(0.5)) / vec2(grid);
+    // Sub-froxel XY jitter (Halton 3,5) + shared Z jitter — Frostbite/Flax pattern.
+    float jx = volumetricHalton((frameIndex % 16u) + 1u, 3u) - 0.5;
+    float jy = volumetricHalton((frameIndex % 16u) + 1u, 5u) - 0.5;
+    float jz = volumetricFroxelZJitter(frameIndex);
+    vec2 uv = (vec2(coord.xy) + vec2(0.5) + vec2(jx, jy) * 0.85) / vec2(grid);
     float zNear, zFar;
     froxelSliceLinearDepths(coord.z, push.uFroxelGridZ, push.uVolNear, push.uVolFar, zNear, zFar);
-    worldPos = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, (zNear + zFar) * 0.5);
+    float linearZ = mix(zNear, zFar, jz);
+    worldPos = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, linearZ);
 }
 
 void main() {
@@ -52,8 +57,10 @@ void main() {
     ivec2 grid = froxelGridXY(push.uResolution);
     if (coord.x >= grid.x || coord.y >= grid.y || coord.z >= push.uFroxelGridZ) return;
 
+    // uGridSize.x packs volumetric frame index for Halton (cluster XY unused here).
+    uint frameIndex = uint(max(push.uGridSize.x, 0));
     vec3 worldPos;
-    froxelCellCenter(coord, worldPos);
+    froxelCellSample(coord, frameIndex, worldPos);
 
     vec3 scatterSource = vec3(0.0);
     for (int i = 0; i < push.uLightCount; i++) {

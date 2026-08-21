@@ -15,6 +15,13 @@ void main() {
     ivec3 gridSize = textureSize(uInputVolume, 0);
     if (any(greaterThanEqual(froxelCoord, gridSize))) return;
 
+    // Z pass is a ping-pong copy only: depth blur bleeds lit scatter into shadow
+    // shafts and washes god-ray contrast (Frostbite keeps shadowing sharp in Z).
+    if (push.uBlurAxis == 2) {
+        imageStore(uOutputVolume, froxelCoord, texelFetch(uInputVolume, froxelCoord, 0));
+        return;
+    }
+
     ivec3 maxBounds = gridSize - ivec3(1);
 
     float weights[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
@@ -23,8 +30,7 @@ void main() {
     for (int i = -2; i <= 2; i++) {
         ivec3 offset = ivec3(0);
         if (push.uBlurAxis == 0) offset.x = i;
-        else if (push.uBlurAxis == 1) offset.y = i;
-        else offset.z = i;
+        else offset.y = i;
 
         ivec3 samplePos = clamp(froxelCoord + offset, ivec3(0), maxBounds);
         vec4 val = texelFetch(uInputVolume, samplePos, 0);

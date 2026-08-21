@@ -434,54 +434,9 @@ namespace Virtual3D.Draw
             Matrix4 view, Matrix4 invProj, Matrix4 invView,
             Vector3 cameraPos, int frameIdx)
         {
-            if (!RustRasterRecordingEnabled)
-                return false;
-
-            var p = new VirtualRustIO.VolumetricFogPassParams
-            {
-                Cmd     = (ulong)cmd.Handle,
-                FroxelW = (uint)_rt.FroxelWidth,
-                FroxelH = (uint)_rt.FroxelHeight,
-                FroxelD = (uint)VulkanRTManager.FroxelDepth,
-                Pad     = 0,
-
-                InjectPipeline        = (ulong)_volumetricInjectPipeline.Handle,
-                InjectPipelineLayout  = (ulong)_volumetricPipelineLayout.Handle,
-                InjectDs0             = (ulong)_volumetricLightDescriptorSets[frameIdx].Handle,
-                InjectDs1             = (ulong)_volumetricDescriptorSets[frameIdx].Handle,
-
-                BlurPipeline          = (ulong)_volumetricBlurPipeline.Handle,
-                BlurPipelineLayout    = (ulong)_volumetricBlurPipelineLayout.Handle,
-                BlurHorizDs           = (ulong)_volumetricBlurHorizDescriptorSets[frameIdx].Handle,
-                BlurVertDs            = (ulong)_volumetricBlurVertDescriptorSets[frameIdx].Handle,
-
-                IntegratePipeline        = (ulong)_volumetricIntegratePipeline.Handle,
-                IntegratePipelineLayout  = (ulong)_volumetricIntegratePipelineLayout.Handle,
-                IntegrateDs0             = (ulong)_shadowDescriptorSets[frameIdx].Handle,
-                IntegrateDs1             = (ulong)_volumetricLightDescriptorSets[frameIdx].Handle,
-                IntegrateDs2             = (ulong)_volumetricIntegrateDescriptorSets[frameIdx].Handle,
-
-                FroxelImage        = (ulong)_rt.FroxelImage.Handle,
-                FroxelBlurredImage = (ulong)_rt.FroxelBlurredImage.Handle,
-
-                Push = new VirtualRustIO.ClusterPushConstantsRust
-                {
-                    InverseProjection = invProj,
-                    View              = view,
-                    InverseView       = invView,
-                    CamPos            = cameraPos,
-                    Near              = _currentNear,
-                    Far               = _currentFar,
-                    LightCount        = _currentLightCount,
-                    Resolution        = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                    Jitter            = Renderer.CurrentJitter,
-                    VolNear           = VulkanRTManager.VolNear,
-                    VolFar            = EffectiveVolFar(),
-                    GridSize          = _gridSize,
-                    FroxelGridZ       = VulkanRTManager.FroxelDepth,
-                },
-            };
-            return VirtualRustIO.Raster_RecordVolumetricFog(&p) != 0;
+            // Temporal froxel history / blue-noise path is C#-only for now.
+            _ = (cmd, view, invProj, invView, cameraPos, frameIdx);
+            return false;
         }
 
         internal unsafe bool TryRecordVisBufferRust(

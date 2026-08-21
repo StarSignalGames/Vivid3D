@@ -222,11 +222,11 @@ namespace VirtualEditor
 
         public static EditorGrid Grid { get; } = new EditorGrid();
 
-        /// <summary>Show the floor reference grid in the 3D scene view (overlay only; off by default).</summary>
-        public static bool ShowViewportGrid { get; set; }
+        /// <summary>Show the floor reference grid in the 3D scene view (overlay only).</summary>
+        public static bool ShowViewportGrid { get; set; } = true;
 
-        public static Virtual3D.Draw.Mesh? GetViewportGridMesh() => null;
-        // ShowViewportGrid ? Grid.GetMesh() : null;
+        public static Virtual3D.Draw.Mesh? GetViewportGridMesh() =>
+            ShowViewportGrid ? Grid.GetMesh() : null;
 
         private static string ConfigFilePath =>
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor_config.json");

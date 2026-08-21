@@ -12,6 +12,23 @@ ivec2 froxelGridXY(vec2 resolution) {
     return clamp(ivec2(floor(resolution / 4.0 + 0.5)), FROXEL_GRID_MIN, FROXEL_GRID_MAX);
 }
 
+// Radical-inverse Halton (Frostbite / Flax froxel temporal jitter).
+float volumetricHalton(uint i, uint base) {
+    float f = 1.0;
+    float r = 0.0;
+    while (i > 0u) {
+        f /= float(base);
+        r += f * float(i % base);
+        i /= base;
+    }
+    return r;
+}
+
+// Same Z jitter for all samples this frame (Hillaire SIGGRAPH 2015).
+float volumetricFroxelZJitter(uint frameIndex) {
+    return volumetricHalton((frameIndex % 16u) + 1u, 2u);
+}
+
 vec3 froxelViewToWorld(mat4 invProj, mat4 invView, vec2 froxelUV, float linearZ) {
     vec2 ndc = vec2(froxelUV.x * 2.0 - 1.0, 1.0 - froxelUV.y * 2.0);
     vec4 viewRay = invProj * vec4(ndc.x, ndc.y, 0.5, 1.0);

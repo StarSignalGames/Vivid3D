@@ -27,7 +27,6 @@ namespace Virtual3D.Draw
         private volatile int _frameCount = 0;
         private float _renderScale = 1.0f;
         private Vector2 _currentJitter = Vector2.Zero;
-        private bool _enableVolumetricFog = true;
         private IUpscaler? _currentUpscaler;
         private System.Threading.Tasks.Task? _activeRenderTask = null;
         // Overlaps GPU fence waits with CPU setup; must be awaited before RenderECS/DispatchPostProcessing reset those fences.
@@ -359,11 +358,25 @@ namespace Virtual3D.Draw
             set { if (Current != null) Current._currentJitter = value; }
         }
 
-        public static bool EnableVolumetricFog
-        {
-            get => Current != null ? Current._enableVolumetricFog : true;
-            set { if (Current != null) Current._enableVolumetricFog = value; }
-        }
+        public static bool EnableVolumetricFog { get; set; } = true;
+
+        /// <summary>Darkens mid-occlusion in froxel shafts (&gt;1 = deeper shafts). Typical 1–4.</summary>
+        public static float VolumetricShadowContrast { get; set; } = 1.85f;
+
+        /// <summary>0 = hard volumetric shadows, 1 = soft PCF (reduces froxel banding).</summary>
+        public static float VolumetricShadowSoftness { get; set; } = 0.72f;
+
+        /// <summary>Scales σs in froxel inject (beam brightness). 1 = default.</summary>
+        public static float VolumetricScatteringScale { get; set; } = 1.0f;
+
+        /// <summary>Residual scatter in full shadow (0–0.15). Tiny values avoid pure black holes.</summary>
+        public static float VolumetricShadowFloor { get; set; } = 0.04f;
+
+        /// <summary>Current-frame weight for froxel temporal EMA (Frostbite/Flax ~0.05–0.07).</summary>
+        public static float VolumetricTemporalBlend { get; set; } = 0.07f;
+
+        /// <summary>Enable froxel history reprojection + variance clip.</summary>
+        public static bool EnableVolumetricTemporal { get; set; } = true;
 
         /// <summary>
         /// HDR emissive bloom (dual-filter). Applied after deferred lighting, before skybox/volumetrics composite.
@@ -580,23 +593,6 @@ namespace Virtual3D.Draw
             Current = this;
         }
 
-        private void SyncVolumetricFogFromScene()
-        {
-            var reg = _ecsWorld.Registry;
-            bool anyVolumetric = false;
-            for (int i = 0; i < reg.EntityCount; i++)
-            {
-                if (!reg.EntityActive[i] || (reg.ComponentMask[i] & ECSRegistry.MaskLight) == 0)
-                    continue;
-                if (reg.Lights[i].EnableVolumetric)
-                {
-                    anyVolumetric = true;
-                    break;
-                }
-            }
-            _enableVolumetricFog = anyVolumetric;
-        }
-
         public void Bake(GameGraph graph)
         {
             Bake(graph, VulkanRTManager.Current);
@@ -634,7 +630,6 @@ namespace Virtual3D.Draw
 
             graph.UpdateAnimationMatrices();
             graph.BakeToECS(_ecsWorld.Registry);
-            SyncVolumetricFogFromScene();
             PrewarmGpuMeshes(_ecsWorld.Registry);
 
             if (rt != null)
@@ -662,7 +657,6 @@ namespace Virtual3D.Draw
             try
             {
                 graph.BakeToECS(_ecsWorld.Registry);
-                SyncVolumetricFogFromScene();
                 PrewarmRenderGpuResources(_ecsWorld.Registry);
             }
             finally
@@ -1194,8 +1188,6 @@ namespace Virtual3D.Draw
             // 1. Perform ECS culling and updates synchronously on Gameplay/Main thread
             Profiler.BeginSample("CPU: ECS Cull + Update");
             _ecsWorld.Render(camera);
-            if (!SkipRaytracePass)
-                SyncVolumetricFogFromScene();
             Profiler.EndSample("CPU: ECS Cull + Update");
 
             Profiler.BeginSample("CPU: Bone Matrix Update");
@@ -1378,7 +1370,7 @@ namespace Virtual3D.Draw
             Profiler.SetContext("StaticInstancePool", StaticInstancePool ? "on" : "off");
             Profiler.SetContext("GpuCull", gpuCullActive ? "on" : "off (CPU path)");
             Profiler.SetContext("MeshLod", MeshLodEnabled ? "on" : "off");
-            Profiler.SetContext("VolumetricFog", _enableVolumetricFog ? "on" : "off");
+            Profiler.SetContext("VolumetricFog", EnableVolumetricFog ? "on" : "off");
             Profiler.SetContext("Upscaling", Upscaling.ToString());
             Profiler.SetContext("VSM", GameRenderer.EnableVirtualShadowMaps ? "on" : "off");
             Profiler.SetContext("VsmDebug", GameRenderer.VsmDebugVisualize ? "on" : "off");

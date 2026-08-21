@@ -1,131 +1,93 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-// Temporal froxel accumulation — reproject world-space froxel centers and blend with history.
+// Temporal froxel inject: Halton-stable EMA + reprojection + variance clip (Frostbite / Flax / TLOU2).
+#include "volumetric_common.glsl"
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) uniform sampler3D uCurrentVolume;
-layout(set = 0, binding = 1) uniform sampler3D uHistoryVolume;
-layout(set = 0, binding = 2) uniform sampler2D uDepthMap;
-layout(set = 0, binding = 3, rgba16f) uniform image3D uOutputVolume;
+layout(set = 0, binding = 0) uniform sampler3D uCurrentInject;
+layout(set = 0, binding = 1) uniform sampler3D uHistoryInject;
+layout(set = 0, binding = 2, rgba16f) uniform image3D uOutputInject;
+layout(set = 0, binding = 3) uniform sampler2D uBlueNoise;
 
-layout(set = 0, binding = 4) uniform TemporalCB {
-    mat4 uPrevViewProj;
+layout(std140, set = 0, binding = 4) uniform TemporalParams {
     mat4 uPrevView;
-    float uHistoryWeight;
-    float _pad0;
-    float _pad1;
-    float _pad2;
-} temporal;
+    mat4 uPrevProj;
+    mat4 uCurrInvProj;
+    mat4 uCurrInvView;
+    vec4 uVolNearFarBlendHasHist; // x=near y=far z=blend(current weight) w=hasHistory
+    vec4 uResolutionFrame;        // xy=render res, z=frame, w=pad
+} params;
 
-layout(push_constant) uniform Constants {
-    mat4 uInverseProjection;
-    mat4 uView;
-    mat4 uInverseView;
-    vec3 uCamPos;
-    float uNear;
-    float uFar;
-    int uLightCount;
-    vec2 uResolution;
-    vec2 uJitter;
-    ivec2 uFroxelGridXY;
-    ivec3 uGridSize;
-    int uFroxelGridZ;
-} push;
-
-const float VOL_NEAR = 0.5;
-const float VOL_FAR  = 145.0;
-
-void froxelCellCenter(ivec3 coord, out vec3 worldPos, out float sliceDepth) {
-    vec2 uv = (vec2(coord.xy) + vec2(0.5)) / vec2(push.uFroxelGridXY);
-    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-
-    vec4 viewRay = push.uInverseProjection * vec4(ndc.x, ndc.y, 0.5, 1.0);
-    vec3 rayDirView = normalize(viewRay.xyz / viewRay.w);
-
-    float logNear = log(VOL_NEAR);
-    float logFar  = log(VOL_FAR);
-    float z0 = exp(logNear + (float(coord.z)       / float(push.uFroxelGridZ)) * (logFar - logNear));
-    float z1 = exp(logNear + (float(coord.z + 1)   / float(push.uFroxelGridZ)) * (logFar - logNear));
-    sliceDepth = (z0 + z1) * 0.5;
-
-    vec3 vViewPos = rayDirView * (sliceDepth / abs(rayDirView.z));
-    worldPos = (push.uInverseView * vec4(vViewPos, 1.0)).xyz;
+vec3 froxelCoordToWorld(ivec3 coord, ivec3 grid) {
+    vec2 uv = (vec2(coord.xy) + vec2(0.5)) / vec2(grid.xy);
+    float zNear, zFar;
+    froxelSliceLinearDepths(coord.z, grid.z, params.uVolNearFarBlendHasHist.x, params.uVolNearFarBlendHasHist.y, zNear, zFar);
+    float jz = volumetricFroxelZJitter(uint(params.uResolutionFrame.z));
+    float linearZ = mix(zNear, zFar, jz);
+    return froxelViewToWorld(params.uCurrInvProj, params.uCurrInvView, uv, linearZ);
 }
 
-float linearDepthToFroxelZ(float linearDepth) {
-    float logNear = log(VOL_NEAR);
-    float logFar  = log(VOL_FAR);
-    linearDepth = clamp(linearDepth, VOL_NEAR, VOL_FAR);
-    float t = (log(linearDepth) - logNear) / (logFar - logNear);
-    return t * float(push.uFroxelGridZ) - 0.5;
+bool worldToPrevFroxel(vec3 worldPos, out vec3 histUVW) {
+    vec4 prevClip = params.uPrevProj * params.uPrevView * vec4(worldPos, 1.0);
+    if (prevClip.w <= 1e-4) return false;
+    vec3 ndc = prevClip.xyz / prevClip.w;
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, 1.0 - (ndc.y * 0.5 + 0.5));
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return false;
+
+    vec4 prevViewPos = params.uPrevView * vec4(worldPos, 1.0);
+    float prevLinearZ = abs(prevViewPos.z);
+    float t = linearDepthToFroxelT(prevLinearZ, params.uVolNearFarBlendHasHist.x, params.uVolNearFarBlendHasHist.y);
+    histUVW = vec3(uv, t);
+    return true;
 }
 
-vec4 sampleHistory(vec3 gridCoordF) {
-    vec3 uvw = (gridCoordF + vec3(0.5)) / vec3(vec2(push.uFroxelGridXY), float(push.uFroxelGridZ));
-    return texture(uHistoryVolume, uvw);
+vec4 varianceClipHistory(vec4 history, ivec3 coord, ivec3 grid) {
+    vec4 m1 = vec4(0.0);
+    vec4 m2 = vec4(0.0);
+    ivec3 offs[7] = ivec3[7](
+        ivec3(0, 0, 0),
+        ivec3(1, 0, 0), ivec3(-1, 0, 0),
+        ivec3(0, 1, 0), ivec3(0, -1, 0),
+        ivec3(0, 0, 1), ivec3(0, 0, -1)
+    );
+    for (int i = 0; i < 7; i++) {
+        ivec3 p = clamp(coord + offs[i], ivec3(0), grid - ivec3(1));
+        vec4 c = texelFetch(uCurrentInject, p, 0);
+        m1 += c;
+        m2 += c * c;
+    }
+    float inv = 1.0 / 7.0;
+    vec4 mu = m1 * inv;
+    vec4 sigma = sqrt(max(m2 * inv - mu * mu, vec4(0.0)));
+    float gamma = 1.25;
+    return clamp(history, mu - gamma * sigma, mu + gamma * sigma);
 }
 
 void main() {
     ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
-    if (coord.x >= push.uFroxelGridXY.x || coord.y >= push.uFroxelGridXY.y || coord.z >= push.uFroxelGridZ) return;
+    ivec3 grid = textureSize(uCurrentInject, 0);
+    if (any(greaterThanEqual(coord, grid))) return;
 
-    vec4 current = texelFetch(uCurrentVolume, coord, 0);
+    vec4 current = texelFetch(uCurrentInject, coord, 0);
+    float blend = clamp(params.uVolNearFarBlendHasHist.z, 0.04, 1.0);
+    float hasHist = params.uVolNearFarBlendHasHist.w;
 
-    vec3 worldPos;
-    float sliceDepth;
-    froxelCellCenter(coord, worldPos, sliceDepth);
+    vec4 result = current;
+    if (hasHist > 0.5) {
+        vec3 worldPos = froxelCoordToWorld(coord, grid);
+        vec3 histUVW;
+        if (worldToPrevFroxel(worldPos, histUVW)) {
+            vec4 history = texture(uHistoryInject, histUVW);
+            history = varianceClipHistory(history, coord, grid);
 
-    vec4 prevClip = temporal.uPrevViewProj * vec4(worldPos, 1.0);
-    if (prevClip.w <= 0.0) {
-        imageStore(uOutputVolume, coord, current);
-        return;
-    }
-
-    vec3 prevNdc = prevClip.xyz / prevClip.w;
-    vec2 prevUv = vec2(prevNdc.x * 0.5 + 0.5, 1.0 - (prevNdc.y * 0.5 + 0.5));
-
-    float alpha = temporal.uHistoryWeight;
-    if (prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0 || prevNdc.z < 0.0 || prevNdc.z > 1.0) {
-        alpha = 0.0;
-    }
-
-    vec4 prevViewPos = temporal.uPrevView * vec4(worldPos, 1.0);
-    float prevLinearDepth = max(-prevViewPos.z, VOL_NEAR);
-    float depthDiff = abs(prevLinearDepth - sliceDepth) / max(sliceDepth, 0.5);
-    if (depthDiff > 0.08) alpha = 0.0;
-
-    vec2 froxelUv = (vec2(coord.xy) + vec2(0.5)) / vec2(push.uFroxelGridXY);
-    float rawDepth = texture(uDepthMap, froxelUv).r;
-    vec2 ndc = vec2(froxelUv.x * 2.0 - 1.0, 1.0 - froxelUv.y * 2.0);
-    vec4 depthView = push.uInverseProjection * vec4(ndc.x, ndc.y, rawDepth, 1.0);
-    float sceneLinearDepth = max(-depthView.z / depthView.w, push.uNear + 0.01);
-    if (sliceDepth > sceneLinearDepth + 0.5) alpha = 0.0;
-
-    vec2 prevFroxelXY = prevUv * vec2(push.uFroxelGridXY) - vec2(0.5);
-    float prevZ = linearDepthToFroxelZ(prevLinearDepth);
-    vec4 history = sampleHistory(vec3(prevFroxelXY.x, prevFroxelXY.y, prevZ));
-
-    // Neighborhood clamp (XY) on inscattered rgb to reduce ghosting fireflies
-    vec3 minRgb = current.rgb;
-    vec3 maxRgb = current.rgb;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            ivec3 nCoord = clamp(coord + ivec3(x, y, 0), ivec3(0), ivec3(push.uFroxelGridXY, push.uFroxelGridZ) - ivec3(1));
-            vec3 nRgb = texelFetch(uCurrentVolume, nCoord, 0).rgb;
-            minRgb = min(minRgb, nRgb);
-            maxRgb = max(maxRgb, nRgb);
+            ivec2 bnCoord = (coord.xy + ivec2(coord.z * 13, int(params.uResolutionFrame.z))) & 63;
+            float bn = texelFetch(uBlueNoise, bnCoord, 0).r;
+            float w = clamp(blend * mix(0.85, 1.15, bn), 0.04, 1.0);
+            result = mix(history, current, w);
         }
     }
-    vec3 extent = max(maxRgb - minRgb, vec3(0.001));
-    history.rgb = clamp(history.rgb, minRgb - extent * 0.5, maxRgb + extent * 0.5);
 
-    float currentLuma = dot(current.rgb, vec3(0.299, 0.587, 0.114));
-    float historyLuma = dot(history.rgb, vec3(0.299, 0.587, 0.114));
-    if (currentLuma > 1e-5 && historyLuma < currentLuma * 0.05) {
-        alpha = 0.0;
-    }
-
-    vec3 blendedRgb = mix(current.rgb, history.rgb, alpha);
-    float blendedT = mix(current.a, history.a, alpha);
-    imageStore(uOutputVolume, coord, vec4(blendedRgb, blendedT));
+    imageStore(uOutputInject, coord, result);
 }

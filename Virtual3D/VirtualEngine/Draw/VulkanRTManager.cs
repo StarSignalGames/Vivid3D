@@ -494,11 +494,24 @@ namespace Virtual3D.Draw
         private DeviceMemory _froxelBlurredMemory;
         private ImageView _froxelBlurredView;
 
+        private Image _froxelHistoryImage;
+        private DeviceMemory _froxelHistoryMemory;
+        private ImageView _froxelHistoryView;
+
+        private Image _volBlueNoiseImage;
+        private DeviceMemory _volBlueNoiseMemory;
+        private ImageView _volBlueNoiseView;
+
         public Image FroxelImage => _froxelImage;
         public ImageView FroxelView => _froxelView;
 
         public Image FroxelBlurredImage => _froxelBlurredImage;
         public ImageView FroxelBlurredView => _froxelBlurredView;
+
+        public Image FroxelHistoryImage => _froxelHistoryImage;
+        public ImageView FroxelHistoryView => _froxelHistoryView;
+        public ImageView VolBlueNoiseView => _volBlueNoiseView;
+        public const int VolBlueNoiseSize = 64;
 
         // The final HDR target after composition
         public Image MainColorImage => _renderColorImage; 
@@ -1034,6 +1047,16 @@ namespace Virtual3D.Draw
             if (_froxelBlurredImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelBlurredImage, null);
             if (_froxelBlurredMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelBlurredMemory, null);
             _froxelBlurredView = default; _froxelBlurredImage = default; _froxelBlurredMemory = default;
+
+            if (_froxelHistoryView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelHistoryView, null);
+            if (_froxelHistoryImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelHistoryImage, null);
+            if (_froxelHistoryMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelHistoryMemory, null);
+            _froxelHistoryView = default; _froxelHistoryImage = default; _froxelHistoryMemory = default;
+
+            if (_volBlueNoiseView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _volBlueNoiseView, null);
+            if (_volBlueNoiseImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _volBlueNoiseImage, null);
+            if (_volBlueNoiseMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _volBlueNoiseMemory, null);
+            _volBlueNoiseView = default; _volBlueNoiseImage = default; _volBlueNoiseMemory = default;
 
             if (_renderAlbedoView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderAlbedoView, null);
             if (_renderAlbedoImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderAlbedoImage, null);
@@ -2128,7 +2151,7 @@ namespace Virtual3D.Draw
         private void CreateFroxelImage()
         {
             ComputeFroxelDimensions(_renderWidth, _renderHeight, out _froxelWidth, out _froxelHeight);
-            var froxelUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit;
+            var froxelUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit;
 
             (_froxelImage, _froxelMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
             _froxelView = CreateView3D(_froxelImage, Format.R16G16B16A16Sfloat);
@@ -2139,7 +2162,63 @@ namespace Virtual3D.Draw
             _froxelBlurredView = CreateView3D(_froxelBlurredImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelBlurredImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
             Console.WriteLine($"[VulkanRTManager] FroxelBlurredImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelBlurredImage.Handle:x}");
+
+            (_froxelHistoryImage, _froxelHistoryMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
+            _froxelHistoryView = CreateView3D(_froxelHistoryImage, Format.R16G16B16A16Sfloat);
+            ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelHistoryImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
+            Console.WriteLine($"[VulkanRTManager] FroxelHistoryImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelHistoryImage.Handle:x}");
+
+            EnsureVolBlueNoise();
         }
+
+        private void EnsureVolBlueNoise()
+        {
+            if (_volBlueNoiseView.Handle != 0) return;
+
+            const int n = VolBlueNoiseSize;
+            byte[] data = new byte[n * n];
+            for (int y = 0; y < n; y++)
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    float v = Fract(52.9829189f * Fract(0.06711056f * x + 0.00583715f * y));
+                    uint h = (uint)(x * 374761393 + y * 668265263 + 1013904223);
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    float h01 = (h & 0xFFFF) / 65535f;
+                    v = Fract(v + h01 * 0.37f);
+                    data[y * n + x] = (byte)(v * 255f);
+                }
+            }
+
+            (_volBlueNoiseImage, _volBlueNoiseMemory, _) = CreateInternalImage(
+                (uint)n, (uint)n, Format.R8Unorm,
+                ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+            _volBlueNoiseView = CreateView(_volBlueNoiseImage, Format.R8Unorm);
+
+            ulong size = (ulong)data.Length;
+            using var staging = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, size,
+                BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+            fixed (byte* p = data)
+                staging.CopyFrom(p, size);
+
+            ExecuteOneTimeCommands(cmd =>
+            {
+                TransitionImageLayout(cmd, _volBlueNoiseImage, Format.R8Unorm, ImageLayout.Undefined, ImageLayout.TransferDstOptimal);
+                var region = new BufferImageCopy
+                {
+                    BufferOffset = 0,
+                    BufferRowLength = 0,
+                    BufferImageHeight = 0,
+                    ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                    ImageOffset = new Offset3D(0, 0, 0),
+                    ImageExtent = new Extent3D((uint)n, (uint)n, 1)
+                };
+                _ctx.Vk.CmdCopyBufferToImage(cmd, staging.Buffer, _volBlueNoiseImage, ImageLayout.TransferDstOptimal, 1, &region);
+                TransitionImageLayout(cmd, _volBlueNoiseImage, Format.R8Unorm, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal);
+            });
+        }
+
+        private static float Fract(float x) => x - MathF.Floor(x);
 
         private void CreateMainImage()
         {

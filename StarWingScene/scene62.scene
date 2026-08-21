@@ -8,12 +8,12 @@
   "GuiFontPath": "assets/Oxanium-Light.ttf",
   "NavigationPath": null,
   "EditorCameraPosition": {
-    "X": -10.15012,
-    "Y": 4.0938807,
-    "Z": 6.38958
+    "X": -3.1763365,
+    "Y": 4.850424,
+    "Z": 9.224209
   },
-  "EditorCameraYaw": 5.427311,
-  "EditorCameraPitch": -0.28439698,
+  "EditorCameraYaw": 6.0833144,
+  "EditorCameraPitch": -0.37039712,
   "EditorCameraSettings": {
     "FieldOfView": 60,
     "NearPlane": 0.1,
@@ -53,7 +53,11 @@
     "OdoTargetErrorPixels": 0.5,
     "OdoRefineHysteresisPixels": 0.125,
     "DisableCommandCache": false,
-    "EnableVolumetricFog": false,
+    "EnableVolumetricFog": true,
+    "VolumetricShadowContrast": 4,
+    "VolumetricShadowSoftness": 1,
+    "VolumetricShadowFloor": 0.15,
+    "VolumetricScatteringScale": 0.8,
     "EnableEmissiveBloom": true,
     "EmissiveBloomIntensity": 1.35,
     "EmissiveBloomBlurRadius": 2,
@@ -210,64 +214,7 @@
       "Properties": {},
       "Components": [],
       "Interactions": [],
-      "Children": [
-        {
-          "Name": "tripo_node_987188c4",
-          "StableId": "aa2d0bd5281f4a06bfa3c23627070b85",
-          "Type": "GraphNode",
-          "IsActive": true,
-          "LocalPosition": {
-            "X": -1.9723651,
-            "Y": -0.10230267,
-            "Z": 0
-          },
-          "EulerRotation": {
-            "X": -90,
-            "Y": 0,
-            "Z": 0
-          },
-          "RotationQuat": {
-            "X": -0.7071068,
-            "Y": 0,
-            "Z": 0,
-            "W": 0.7071068
-          },
-          "LocalScale": {
-            "X": 4,
-            "Y": 4,
-            "Z": 4
-          },
-          "RenderKind": "Rasterizer",
-          "PhysicsType": "TriMesh",
-          "IsStatic": false,
-          "Friction": 0.2,
-          "Restitution": 0.6,
-          "UseODO": false,
-          "EnvironmentMapping": true,
-          "CastShadows": true,
-          "Interaction": false,
-          "InteractionRange": 3,
-          "InteractionCollision": "Tris",
-          "CollisionLayer": 1,
-          "Properties": {},
-          "Components": [
-            {
-              "Type": "StaticMeshComponent",
-              "IsEnabled": true,
-              "CameraSettings": null,
-              "Properties": {
-                "ModelPath": "3D/ControlTower.fbx",
-                "MeshIndex": 0,
-                "HasCustomMaterial": false
-              }
-            }
-          ],
-          "Interactions": [],
-          "Children": [],
-          "MeshAttachments": null,
-          "MeshRenderKinds": null
-        }
-      ],
+      "Children": [],
       "MeshAttachments": null,
       "MeshRenderKinds": null
     },
@@ -426,15 +373,15 @@
             "Z": 0.07554581
           },
           "EulerRotation": {
-            "X": 6.856947E-07,
+            "X": 2.6971105E-12,
             "Y": -4.5459013,
-            "Z": -179.99998
+            "Z": 179.99998
           },
           "RotationQuat": {
             "X": -0.03966007,
-            "Y": -2.9942757E-09,
+            "Y": -2.9942762E-09,
             "Z": 0.99921334,
-            "W": 7.543851E-08
+            "W": -7.543851E-08
           },
           "LocalScale": {
             "X": 1,
@@ -1795,9 +1742,9 @@
       },
       "RotationQuat": {
         "X": 0,
-        "Y": 0.99679554,
+        "Y": 0.9967954,
         "Z": 0,
-        "W": 0.0799929
+        "W": 0.079992816
       },
       "LocalScale": {
         "X": 0.2,
@@ -4605,14 +4552,14 @@
         "Z": -12.498308
       },
       "EulerRotation": {
-        "X": -58.148376,
+        "X": -58.14838,
         "Y": 177.8285,
         "Z": -177.44402
       },
       "RotationQuat": {
-        "X": -0.8738223,
-        "Y": 0.01028364,
-        "Z": -0.0057207444,
+        "X": -0.87382233,
+        "Y": 0.010283641,
+        "Z": -0.005720746,
         "W": 0.48610303
       },
       "LocalScale": {
@@ -4930,14 +4877,14 @@
           },
           "EulerRotation": {
             "X": -21.3599,
-            "Y": -177.18076,
-            "Z": 0.00023892634
+            "Y": -177.18083,
+            "Z": 0.0002671162
           },
           "RotationQuat": {
-            "X": -0.0045610904,
-            "Y": -0.9823803,
+            "X": -0.0045612277,
+            "Y": -0.9823804,
             "Z": -0.18526661,
-            "W": 0.024173563
+            "W": 0.024173059
           },
           "LocalScale": {
             "X": 1,
@@ -4991,12 +4938,12 @@
       "Type": "GraphNode",
       "IsActive": true,
       "LocalPosition": {
-        "X": -7.9911556,
+        "X": -6.929734,
         "Y": 2.5920408,
-        "Z": -0.5208068
+        "Z": 0.17869043
       },
       "EulerRotation": {
-        "X": -0,
+        "X": 0,
         "Y": -123.38564,
         "Z": 0
       },
@@ -5004,7 +4951,7 @@
         "X": 0,
         "Y": -0.88041794,
         "Z": 0,
-        "W": 0.4741985
+        "W": 0.47419843
       },
       "LocalScale": {
         "X": 1,
@@ -5038,14 +4985,70 @@
             },
             "Intensity": 5,
             "Range": 20,
-            "InnerAngle": 25,
-            "OuterAngle": 35,
+            "InnerAngle": 10,
+            "OuterAngle": 24.869232,
             "CastShadows": true,
             "HasSpecular": true,
             "ShadowResolution": 2048,
             "ShadowBias": 0.005,
             "SourceRadius": 0,
-            "EnableVolumetric": false
+            "EnableVolumetric": true
+          }
+        }
+      ],
+      "Interactions": [],
+      "Children": [],
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
+    },
+    {
+      "Name": "Cube",
+      "StableId": "79cb626bc847406e9f4ee268b1e34fcc",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": -3.0699039,
+        "Y": 2.5084424,
+        "Z": 2.6055632
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "StaticMeshComponent",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "ModelPath": "",
+            "MeshIndex": 0,
+            "HasCustomMaterial": false
           }
         }
       ],

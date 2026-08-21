@@ -193,9 +193,34 @@ namespace Virtual3D.Draw
         private DescriptorSetLayout _volumetricBlurDescriptorSetLayout;
         private DescriptorSet[] _volumetricBlurHorizDescriptorSets = new DescriptorSet[2];
         private DescriptorSet[] _volumetricBlurVertDescriptorSets = new DescriptorSet[2];
+        private DescriptorSet[] _volumetricBlurCopyDescriptorSets = new DescriptorSet[2]; // Image → Blurred after temporal
+        private DescriptorSet[] _volumetricBlurHistoryCopyDescriptorSets = new DescriptorSet[2]; // Image → History
         private PipelineLayout _volumetricBlurPipelineLayout;
         private Pipeline _volumetricBlurPipeline;
         private Virtual3D.Graphics.PipelineState _halVolumetricBlurPipeline = null!;
+
+        private DescriptorSetLayout _volumetricTemporalDescriptorSetLayout;
+        private DescriptorSet[] _volumetricTemporalDescriptorSets = new DescriptorSet[2];
+        private PipelineLayout _volumetricTemporalPipelineLayout;
+        private Pipeline _volumetricTemporalPipeline;
+        private Virtual3D.Graphics.PipelineState _halVolumetricTemporalPipeline = null!;
+        private Virtual3D.Graphics.GPUBuffer?[] _volumetricTemporalParamBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private ImageLayout _froxelHistoryLayout = ImageLayout.Undefined;
+        private Matrix4 _volPrevView = Matrix4.Identity;
+        private Matrix4 _volPrevProj = Matrix4.Identity;
+        private bool _volHistoryValid;
+        private bool _volFroxelClearPending = true;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct VolumetricTemporalUBO
+        {
+            public Matrix4 PrevView;
+            public Matrix4 PrevProj;
+            public Matrix4 CurrInvProj;
+            public Matrix4 CurrInvView;
+            public Vector4 VolNearFarBlendHasHist;
+            public Vector4 ResolutionFrame;
+        }
 
         private Virtual3D.Graphics.GPUBuffer?[] _clusterAABBBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
         private Virtual3D.Graphics.GPUBuffer?[] _lightIndexListBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
@@ -240,6 +265,7 @@ namespace Virtual3D.Draw
         private int _sortedEntityCount = 0;
 
         private int _frameIndex = 0;
+        private int _volumetricFrameIndex = 0;
 
         /// <summary>
         /// When false, raster does not signal the frame timeline (embedded previews that skip PP).
@@ -977,8 +1003,6 @@ namespace Virtual3D.Draw
 
         private void RenderGrid(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
-            return; // Editor floor grid disabled for VSM debugging.
-            /*
             var mesh = GetGridMesh?.Invoke();
             if (mesh == null) return;
 
@@ -1037,7 +1061,6 @@ namespace Virtual3D.Draw
             Hal(cmd).DrawIndexed(res.IndexCount, 1, 0, 0, 0);
 
             Hal(cmd).EndRendering();
-            */
         }
 
         private Matrix4 _gizmoView;
@@ -1316,6 +1339,9 @@ namespace Virtual3D.Draw
             };
             BeginHalRendering(cmd, &renderingInfo);
             Hal(cmd).EndRendering();
+
+            // Empty scene still composites froxels when fog is enabled — wipe ghost volumes.
+            ClearVolumetricFroxels(cmd);
         }
 
         private void RenderSkybox(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
@@ -1965,11 +1991,12 @@ namespace Virtual3D.Draw
             }
 
             // Volumetric integrate pipeline (reads blurred inject volume, writes integrated froxels)
-            var intBindings = stackalloc DescriptorSetLayoutBinding[3];
+            var intBindings = stackalloc DescriptorSetLayoutBinding[4];
             intBindings[0] = new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
             intBindings[1] = new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
             intBindings[2] = new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
-            var intLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 3, PBindings = intBindings };
+            intBindings[3] = new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            var intLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 4, PBindings = intBindings };
             _vk.CreateDescriptorSetLayout(_device, &intLayoutInfo, null, out _volumetricIntegrateDescriptorSetLayout);
 
             var intPipeLayouts = stackalloc DescriptorSetLayout[3];
@@ -2020,6 +2047,46 @@ namespace Virtual3D.Draw
             fixed (DescriptorSet* vSets = _volumetricBlurVertDescriptorSets)
             {
                 _vk.AllocateDescriptorSets(_device, &blurVertAllocInfo, vSets);
+            }
+
+            var blurCopyAllocLayouts = stackalloc DescriptorSetLayout[2] { _volumetricBlurDescriptorSetLayout, _volumetricBlurDescriptorSetLayout };
+            var blurCopyAllocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 2, PSetLayouts = blurCopyAllocLayouts };
+            fixed (DescriptorSet* cSets = _volumetricBlurCopyDescriptorSets)
+            {
+                _vk.AllocateDescriptorSets(_device, &blurCopyAllocInfo, cSets);
+            }
+
+            var blurHistAllocLayouts = stackalloc DescriptorSetLayout[2] { _volumetricBlurDescriptorSetLayout, _volumetricBlurDescriptorSetLayout };
+            var blurHistAllocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 2, PSetLayouts = blurHistAllocLayouts };
+            fixed (DescriptorSet* hCopySets = _volumetricBlurHistoryCopyDescriptorSets)
+            {
+                _vk.AllocateDescriptorSets(_device, &blurHistAllocInfo, hCopySets);
+            }
+
+            // Temporal froxel inject (history + variance clip)
+            var tempBindings = stackalloc DescriptorSetLayoutBinding[5];
+            tempBindings[0] = new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            tempBindings[1] = new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            tempBindings[2] = new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.StorageImage, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            tempBindings[3] = new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            tempBindings[4] = new DescriptorSetLayoutBinding { Binding = 4, DescriptorType = DescriptorType.UniformBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            var tempLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 5, PBindings = tempBindings };
+            _vk.CreateDescriptorSetLayout(_device, &tempLayoutInfo, null, out _volumetricTemporalDescriptorSetLayout);
+
+            var tempPipeLayouts = stackalloc DescriptorSetLayout[1] { _volumetricTemporalDescriptorSetLayout };
+            var tempPipeLayoutInfo = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = tempPipeLayouts };
+            _vk.CreatePipelineLayout(_device, &tempPipeLayoutInfo, null, out _volumetricTemporalPipelineLayout);
+
+            var tempCode = VulkanShaderCompiler.LoadShaderBytes("volumetric_temporal.comp.spv");
+            _halVolumetricTemporalPipeline = CreateComputePipeline(tempCode, new[] { _volumetricTemporalDescriptorSetLayout },
+                Array.Empty<Virtual3D.Graphics.PushConstantRangeDesc>());
+            _volumetricTemporalPipeline = ((PipelineStateVK)_halVolumetricTemporalPipeline).VkPipeline;
+
+            var tempAllocLayouts = stackalloc DescriptorSetLayout[2] { _volumetricTemporalDescriptorSetLayout, _volumetricTemporalDescriptorSetLayout };
+            var tempAllocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 2, PSetLayouts = tempAllocLayouts };
+            fixed (DescriptorSet* tSets = _volumetricTemporalDescriptorSets)
+            {
+                _vk.AllocateDescriptorSets(_device, &tempAllocInfo, tSets);
             }
 
             // 6. Create Buffers (Double-Buffered)
@@ -2379,6 +2446,8 @@ namespace Virtual3D.Draw
         public void OnRenderTargetsRecreated()
         {
             ResetRenderTargetLayoutTracking();
+            _volHistoryValid = false;
+            _froxelHistoryLayout = ImageLayout.Undefined;
             _clustersGenerated = false;
             _bypassHiZFrames = 2;
             _rasterDescriptorDirty[0] = RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG | RasterDescriptorDirty.Skybox | RasterDescriptorDirty.VRS;
@@ -4124,6 +4193,37 @@ namespace Virtual3D.Draw
             _clusterDataValidMask = 0;
             ClearResolveInstancePool();
             ClearOdoCandidates();
+            InvalidateVolumetricState();
+        }
+
+        /// <summary>
+        /// Drops temporal froxel history and schedules a GPU clear of all froxel volumes.
+        /// Call on New Scene / Load Scene so previous god-rays cannot ghost into an empty viewport.
+        /// </summary>
+        public void InvalidateVolumetricState()
+        {
+            _volHistoryValid = false;
+            _volFroxelClearPending = true;
+        }
+
+        private void ClearVolumetricFroxels(CommandBuffer cmd)
+        {
+            ClearFroxelVolume(cmd, _rt.FroxelImage, ref _froxelImageLayout);
+            ClearFroxelVolume(cmd, _rt.FroxelBlurredImage, ref _froxelBlurredLayout);
+            if (_rt.FroxelHistoryImage.Handle != 0)
+                ClearFroxelVolume(cmd, _rt.FroxelHistoryImage, ref _froxelHistoryLayout);
+            _volHistoryValid = false;
+            _volFroxelClearPending = false;
+        }
+
+        private void ClearFroxelVolume(CommandBuffer cmd, Image image, ref ImageLayout layout)
+        {
+            if (image.Handle == 0) return;
+            TransitionTrackedLayout(cmd, image, Format.R16G16B16A16Sfloat, ref layout, ImageLayout.TransferDstOptimal);
+            var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+            var clear = new ClearColorValue(0f, 0f, 0f, 0f);
+            _vk.CmdClearColorImage(cmd, image, ImageLayout.TransferDstOptimal, &clear, 1, &range);
+            TransitionTrackedLayout(cmd, image, Format.R16G16B16A16Sfloat, ref layout, ImageLayout.ShaderReadOnlyOptimal);
         }
 
         /// <summary>
@@ -6951,7 +7051,7 @@ namespace Virtual3D.Draw
             {
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
                 RenderSkybox(cmd, vulkanProj, view);
-                // RenderGrid(cmd, vulkanProj, view);
+                RenderGrid(cmd, vulkanProj, view);
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
             }
             Profiler.EndSample("VK: Skybox Pass");
@@ -9089,8 +9189,9 @@ namespace Virtual3D.Draw
             var integratedInfo = new DescriptorImageInfo { Sampler = default, ImageView = _rt.FroxelBlurredView, ImageLayout = ImageLayout.General };
             var depthInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = HalImageView(GBuffer.DepthView), ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
             var injectInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = _rt.FroxelView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var blueNoiseInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = _rt.VolBlueNoiseView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
 
-            var writes = stackalloc WriteDescriptorSet[3];
+            var writes = stackalloc WriteDescriptorSet[4];
             writes[0] = new WriteDescriptorSet
             {
                 SType = StructureType.WriteDescriptorSet,
@@ -9118,7 +9219,16 @@ namespace Virtual3D.Draw
                 DescriptorType = DescriptorType.CombinedImageSampler,
                 PImageInfo = &injectInfo
             };
-            UpdateDeferredDescriptorSet(_volumetricIntegrateDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 3));
+            writes[3] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = _volumetricIntegrateDescriptorSets[frameIdx],
+                DstBinding = 3,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                PImageInfo = &blueNoiseInfo
+            };
+            UpdateDeferredDescriptorSet(_volumetricIntegrateDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 4));
         }
 
         private void UpdateVolumetricBlurDescriptorSet(int frameIdx)
@@ -9136,6 +9246,69 @@ namespace Virtual3D.Draw
             vertWrites[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricBlurVertDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &vertInput };
             vertWrites[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricBlurVertDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &vertOutput };
             UpdateDeferredDescriptorSet(_volumetricBlurVertDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(vertWrites, 2));
+
+            // After temporal: copy FroxelImage → FroxelBlurred so the blur chain starts as before.
+            var copyInput = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = _rt.FroxelView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var copyOutput = new DescriptorImageInfo { Sampler = default, ImageView = _rt.FroxelBlurredView, ImageLayout = ImageLayout.General };
+            var copyWrites = stackalloc WriteDescriptorSet[2];
+            copyWrites[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricBlurCopyDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &copyInput };
+            copyWrites[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricBlurCopyDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &copyOutput };
+            UpdateDeferredDescriptorSet(_volumetricBlurCopyDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(copyWrites, 2));
+
+            var histOut = new DescriptorImageInfo { Sampler = default, ImageView = _rt.FroxelHistoryView, ImageLayout = ImageLayout.General };
+            var histWrites = stackalloc WriteDescriptorSet[2];
+            histWrites[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricBlurHistoryCopyDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &copyInput };
+            histWrites[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricBlurHistoryCopyDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &histOut };
+            UpdateDeferredDescriptorSet(_volumetricBlurHistoryCopyDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(histWrites, 2));
+        }
+
+        private void EnsureVolumetricTemporalParamBuffer(int frameIdx)
+        {
+            ulong size = (ulong)sizeof(VolumetricTemporalUBO);
+            var existing = _volumetricTemporalParamBuffers[frameIdx];
+            if (existing != null && existing.SizeBytes >= size) return;
+            existing?.Dispose();
+            _volumetricTemporalParamBuffers[frameIdx] = CreateBuffer(
+                size, BufferUsageFlags.UniformBufferBit,
+                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+        }
+
+        private void UpdateVolumetricTemporalDescriptorSet(int frameIdx, Matrix4 invProj, Matrix4 invView, Matrix4 view, Matrix4 vulkanProj)
+        {
+            EnsureVolumetricTemporalParamBuffer(frameIdx);
+            var paramsBuffer = _volumetricTemporalParamBuffers[frameIdx]!;
+            float blend = Math.Clamp(GameRenderer.VolumetricTemporalBlend, 0.04f, 1f);
+            var ubo = new VolumetricTemporalUBO
+            {
+                PrevView = _volPrevView,
+                PrevProj = _volPrevProj,
+                CurrInvProj = invProj,
+                CurrInvView = invView,
+                VolNearFarBlendHasHist = new Vector4(
+                    VulkanRTManager.VolNear,
+                    EffectiveVolFar(),
+                    blend,
+                    _volHistoryValid && GameRenderer.EnableVolumetricTemporal ? 1f : 0f),
+                ResolutionFrame = new Vector4(_rt.RenderWidth, _rt.RenderHeight, _volumetricFrameIndex, 0f)
+            };
+            paramsBuffer.Write(0, &ubo, (ulong)sizeof(VolumetricTemporalUBO));
+
+            var currentInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = _rt.FroxelBlurredView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var historyInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = _rt.FroxelHistoryView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var outputInfo = new DescriptorImageInfo { Sampler = default, ImageView = _rt.FroxelView, ImageLayout = ImageLayout.General };
+            var blueNoiseInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = _rt.VolBlueNoiseView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var bufInfo = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)paramsBuffer).Inner.Buffer, Offset = 0, Range = (ulong)sizeof(VolumetricTemporalUBO) };
+
+            var writes = stackalloc WriteDescriptorSet[5];
+            writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricTemporalDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &currentInfo };
+            writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricTemporalDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &historyInfo };
+            writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricTemporalDescriptorSets[frameIdx], DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &outputInfo };
+            writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricTemporalDescriptorSets[frameIdx], DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &blueNoiseInfo };
+            writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _volumetricTemporalDescriptorSets[frameIdx], DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.UniformBuffer, PBufferInfo = &bufInfo };
+            UpdateDeferredDescriptorSet(_volumetricTemporalDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 5));
+
+            _volPrevView = view;
+            _volPrevProj = vulkanProj;
         }
 
         private void RenderVolumetricFogECS(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj, Matrix4 invProj, Matrix4 invView, Vector3 cameraPos)
@@ -9155,6 +9328,9 @@ namespace Virtual3D.Draw
             };
             Hal(cmd).TransitionImage((nint)(long)_rt.MainDepthImage.Handle, Virtual3D.Graphics.ResourceState.DepthRead, Virtual3D.Graphics.ResourceState.DepthRead, depthAspect: true);
 
+            if (_volFroxelClearPending)
+                ClearVolumetricFroxels(cmd);
+
             if (TryRecordVolumetricFogRust(cmd, view, invProj, invView, invView.ExtractTranslation(), _frameIndex))
             {
                 // Rust recorded all five passes; update tracked layouts to match.
@@ -9164,6 +9340,8 @@ namespace Virtual3D.Draw
                 return;
             }
 
+            int volFrame = unchecked(_volumetricFrameIndex++) & 0xFFFF;
+            float contrast = Math.Clamp(GameRenderer.VolumetricShadowContrast, 0.5f, 4f);
             var push = new ClusterPushConstants
             {
                 InverseProjection = invProj,
@@ -9171,14 +9349,18 @@ namespace Virtual3D.Draw
                 InverseView = invView,
                 CamPos = cameraPos,
                 Near = _currentNear,
-                Far = _currentFar,
+                Far = Math.Clamp(GameRenderer.VolumetricScatteringScale, 0.05f, 8f),
                 LightCount = _currentLightCount,
                 Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                Jitter = Renderer.CurrentJitter,
-                GridSize = _gridSize,
+                Jitter = new Vector2(contrast, Math.Clamp(GameRenderer.VolumetricShadowSoftness, 0f, 1f)),
                 FroxelGridZ = VulkanRTManager.FroxelDepth,
                 VolNear = VulkanRTManager.VolNear,
-                VolFar = EffectiveVolFar()
+                VolFar = EffectiveVolFar(),
+                // .x=frame .y=contrast*100 (authoritative) .z=floor*1000
+                GridSize = new Vector3i(
+                    volFrame,
+                    (int)(contrast * 100f + 0.5f),
+                    (int)Math.Clamp(GameRenderer.VolumetricShadowFloor * 1000f, 0f, 150f))
             };
 
             int froxelW = _rt.FroxelWidth;
@@ -9187,7 +9369,11 @@ namespace Virtual3D.Draw
             uint dispatchX = (uint)Math.Ceiling(froxelW / 8.0);
             uint dispatchY = (uint)Math.Ceiling(froxelH / 8.0);
 
-            // Pass 1: Light injection into froxel grid (view-independent, Frostbite-style)
+            UpdateVolumetricTemporalDescriptorSet(_frameIndex, invProj, invView, view, vulkanProj);
+            UpdateVolumetricBlurDescriptorSet(_frameIndex);
+            UpdateVolumetricIntegrateDescriptorSet(_frameIndex);
+
+            // Pass 1: Light injection into froxel grid
             TransitionTrackedLayout(cmd, _rt.FroxelBlurredImage, Format.R16G16B16A16Sfloat, ref _froxelBlurredLayout, ImageLayout.General);
 
             Hal(cmd).BindComputePipeline(_halVolumetricInjectPipeline);
@@ -9201,6 +9387,43 @@ namespace Virtual3D.Draw
             Hal(cmd).Dispatch(dispatchX, dispatchY, (uint)froxelD);
 
             TransitionTrackedLayout(cmd, _rt.FroxelBlurredImage, Format.R16G16B16A16Sfloat, ref _froxelBlurredLayout, ImageLayout.ShaderReadOnlyOptimal);
+
+            // Pass 1b: Temporal EMA + variance clip → FroxelImage, then copy to History + Blurred
+            if (GameRenderer.EnableVolumetricTemporal && _halVolumetricTemporalPipeline != null)
+            {
+                TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.General);
+                // History must be readable for temporal sample
+                if (_froxelHistoryLayout == ImageLayout.Undefined)
+                    TransitionTrackedLayout(cmd, _rt.FroxelHistoryImage, Format.R16G16B16A16Sfloat, ref _froxelHistoryLayout, ImageLayout.ShaderReadOnlyOptimal);
+                else
+                    TransitionTrackedLayout(cmd, _rt.FroxelHistoryImage, Format.R16G16B16A16Sfloat, ref _froxelHistoryLayout, ImageLayout.ShaderReadOnlyOptimal);
+
+                Hal(cmd).BindComputePipeline(_halVolumetricTemporalPipeline);
+                var tempSet = _volumetricTemporalDescriptorSets[_frameIndex];
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halVolumetricTemporalPipeline, 0, 1, &tempSet);
+                Hal(cmd).Dispatch(dispatchX, dispatchY, (uint)froxelD);
+
+                TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
+
+                // Copy blended inject → history
+                TransitionTrackedLayout(cmd, _rt.FroxelHistoryImage, Format.R16G16B16A16Sfloat, ref _froxelHistoryLayout, ImageLayout.General);
+                Hal(cmd).BindComputePipeline(_halVolumetricBlurPipeline);
+                var histCopyPush = new VolumetricBlurPushConstants { BlurAxis = 2 };
+                var histCopySet = _volumetricBlurHistoryCopyDescriptorSets[_frameIndex];
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halVolumetricBlurPipeline, 0, 1, &histCopySet);
+                Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Compute, 0, (uint)sizeof(VolumetricBlurPushConstants), &histCopyPush);
+                Hal(cmd).Dispatch(dispatchX, dispatchY, (uint)froxelD);
+                TransitionTrackedLayout(cmd, _rt.FroxelHistoryImage, Format.R16G16B16A16Sfloat, ref _froxelHistoryLayout, ImageLayout.ShaderReadOnlyOptimal);
+                _volHistoryValid = true;
+
+                // Copy blended inject → Blurred (blur chain input)
+                TransitionTrackedLayout(cmd, _rt.FroxelBlurredImage, Format.R16G16B16A16Sfloat, ref _froxelBlurredLayout, ImageLayout.General);
+                var blurCopySet = _volumetricBlurCopyDescriptorSets[_frameIndex];
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halVolumetricBlurPipeline, 0, 1, &blurCopySet);
+                Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Compute, 0, (uint)sizeof(VolumetricBlurPushConstants), &histCopyPush);
+                Hal(cmd).Dispatch(dispatchX, dispatchY, (uint)froxelD);
+                TransitionTrackedLayout(cmd, _rt.FroxelBlurredImage, Format.R16G16B16A16Sfloat, ref _froxelBlurredLayout, ImageLayout.ShaderReadOnlyOptimal);
+            }
 
             // Pass 2: Separable 5-tap Gaussian blur of inject field (H then V)
             TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.General);
@@ -10220,6 +10443,14 @@ namespace Virtual3D.Draw
                 _vk.DestroyPipeline(_device, _volumetricBlurPipeline, null);
                 _vk.DestroyPipelineLayout(_device, _volumetricBlurPipelineLayout, null);
                 _vk.DestroyDescriptorSetLayout(_device, _volumetricBlurDescriptorSetLayout, null);
+                if (_volumetricTemporalPipeline.Handle != 0) _vk.DestroyPipeline(_device, _volumetricTemporalPipeline, null);
+                if (_volumetricTemporalPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _volumetricTemporalPipelineLayout, null);
+                if (_volumetricTemporalDescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _volumetricTemporalDescriptorSetLayout, null);
+                for (int i = 0; i < _volumetricTemporalParamBuffers.Length; i++)
+                {
+                    _volumetricTemporalParamBuffers[i]?.Dispose();
+                    _volumetricTemporalParamBuffers[i] = null;
+                }
 
                 _vk.DestroyPipeline(_device, _cullPipeline, null);
                 _vk.DestroyPipelineLayout(_device, _cullPipelineLayout, null);
