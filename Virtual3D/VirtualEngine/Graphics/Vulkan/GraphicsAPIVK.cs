@@ -375,7 +375,11 @@ namespace Virtual3D.Graphics.Vulkan
                     new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit, Offset = 0, Size = 64 },
                     new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 40 }
                 },
-                _ => null
+                // Default: projection (vert) + HDR UI encode params (frag) in one push block
+                _ => new[]
+                {
+                    new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, Offset = 0, Size = 80 }
+                }
             };
 
             var pipeline = new VulkanPipeline(

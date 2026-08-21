@@ -23,8 +23,14 @@ namespace Virtual3D.Vulkan
         private Image[] _images;
         private ImageView[] _imageViews;
         private Format _imageFormat;
+        private ColorSpaceKHR _colorSpace = ColorSpaceKHR.SpaceSrgbNonlinearKhr;
         private Extent2D _extent;
         private bool _preferTransparentAlpha;
+
+        /// <summary>When true, CreateOrRecreate prefers HDR surface formats.</summary>
+        public bool PreferHdr { get; set; }
+        public Format PreferredHdrFormat { get; set; } = Format.R16G16B16A16Sfloat;
+        public ColorSpaceKHR PreferredHdrColorSpace { get; set; } = ColorSpaceKHR.SpaceExtendedSrgbLinearExt;
 
         // Synchronization primitives for async rendering
         private Silk.NET.Vulkan.Semaphore[] _imageAvailableSemaphores;
@@ -47,7 +53,54 @@ namespace Virtual3D.Vulkan
         public Image[] Images => _images;
         public ImageView[] ImageViews => _imageViews;
         public Format ImageFormat => _imageFormat;
+        public ColorSpaceKHR ColorSpace => _colorSpace;
+        public bool IsHdrSwapchain => _colorSpace != ColorSpaceKHR.SpaceSrgbNonlinearKhr;
         public Extent2D Extent => _extent;
+
+        public bool SupportsHdrFormat(Format format, ColorSpaceKHR colorSpace)
+        {
+            try
+            {
+                uint formatCount = 0;
+                _khrSurface.GetPhysicalDeviceSurfaceFormats(_ctx.PhysicalDevice, _surface, &formatCount, null);
+                if (formatCount == 0) return false;
+                var formats = stackalloc SurfaceFormatKHR[(int)formatCount];
+                _khrSurface.GetPhysicalDeviceSurfaceFormats(_ctx.PhysicalDevice, _surface, &formatCount, formats);
+                for (int i = 0; i < formatCount; i++)
+                {
+                    if (formats[i].Format == format && formats[i].ColorSpace == colorSpace)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private SurfaceFormatKHR ChooseSurfaceFormat(SurfaceFormatKHR* formats, uint formatCount)
+        {
+            if (PreferHdr)
+            {
+                for (int i = 0; i < formatCount; i++)
+                {
+                    if (formats[i].Format == PreferredHdrFormat && formats[i].ColorSpace == PreferredHdrColorSpace)
+                        return formats[i];
+                }
+                // Fall through to SDR if preferred HDR pair missing.
+            }
+
+            SurfaceFormatKHR surfaceFormat = formats[0];
+            for (int i = 0; i < formatCount; i++)
+            {
+                if (formats[i].Format == Format.B8G8R8A8Unorm && formats[i].ColorSpace == ColorSpaceKHR.SpaceSrgbNonlinearKhr)
+                    return formats[i];
+            }
+            for (int i = 0; i < formatCount; i++)
+            {
+                if (formats[i].Format == Format.R8G8B8A8Unorm && formats[i].ColorSpace == ColorSpaceKHR.SpaceSrgbNonlinearKhr)
+                    return formats[i];
+            }
+            return surfaceFormat;
+        }
 
         public unsafe VulkanSwapchain(Draw.VulkanRTContext ctx, Window* window, uint width, uint height, bool preferTransparentAlpha = false)
         {
@@ -110,15 +163,7 @@ namespace Virtual3D.Vulkan
             var formats = stackalloc SurfaceFormatKHR[(int)formatCount];
             _khrSurface.GetPhysicalDeviceSurfaceFormats(_ctx.PhysicalDevice, _surface, &formatCount, formats);
 
-            SurfaceFormatKHR surfaceFormat = formats[0];
-            for (int i = 0; i < formatCount; i++)
-            {
-                if (formats[i].Format == Format.B8G8R8A8Unorm && formats[i].ColorSpace == ColorSpaceKHR.SpaceSrgbNonlinearKhr)
-                {
-                    surfaceFormat = formats[i];
-                    break;
-                }
-            }
+            SurfaceFormatKHR surfaceFormat = ChooseSurfaceFormat(formats, formatCount);
 
             uint presentModeCount = 0;
             _khrSurface.GetPhysicalDeviceSurfacePresentModes(_ctx.PhysicalDevice, _surface, &presentModeCount, null);
@@ -160,6 +205,8 @@ namespace Virtual3D.Vulkan
             }
             _extent = actualExtent;
             _imageFormat = surfaceFormat.Format;
+            _colorSpace = surfaceFormat.ColorSpace;
+            Console.WriteLine($"[Vulkan] Swapchain format={_imageFormat} colorSpace={_colorSpace} hdrPrefer={PreferHdr}");
 
             uint imageCount = Math.Max(capabilities.MinImageCount + 1, 3u);
             if (capabilities.MaxImageCount > 0 && imageCount > capabilities.MaxImageCount)

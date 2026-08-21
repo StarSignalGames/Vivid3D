@@ -1,44 +1,49 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using OpenTK.Mathematics;
 using Virtual3D.World;
 using Virtual3D.Core;
+using Virtual3D.Draw;
 
 namespace Virtual3D.UI
 {
+    /// <summary>
+    /// Floating post-process settings: effect list (left) + public properties of the
+    /// selected effect (right). Binds to <see cref="GameRenderer.InstancePostProcesses"/>
+    /// in the 3D editor, or the map <see cref="PostProcessManager"/> in the map editor.
+    /// </summary>
     public class IPostProcessEditor : IWindow
     {
         private ICategorySelector _categorySelector;
         private IPropertiesEditor _propEditor;
-        private PostProcessManager? _manager;
         private PostProcess? _selectedEffect;
+        private IReadOnlyList<PostProcess>? _boundList;
+        private PostProcessManager? _boundMapManager;
 
         private ISplitter _splitter;
 
-        // Right-side container: preset bar on top, properties below
         private UIControl _rightPanel;
         private TextLabel _presetLabel;
-        private IButton _presetButton;  // Click to open a Dropdown overlay
+        private IButton _presetButton;
         private const float PRESET_BAR_HEIGHT = 36f;
 
         public IPostProcessEditor()
         {
-            Title = "Post Processing";
-            Size = new Vector2(450, 400);
+            Title = "Post Processes";
+            Size = new Vector2(520, 420);
             EnableScrollbar = false;
             ShowCloseButton = true;
 
             _splitter = new ISplitter
             {
                 Orientation = SplitterOrientation.Horizontal,
-                SplitPoint = 130
+                SplitPoint = 160
             };
 
-            // Left side: effect list
             _categorySelector = new ICategorySelector();
             _splitter.Control1 = _categorySelector;
 
-            // Right side: transparent container
             _rightPanel = new UIControl
             {
                 BackgroundColor = new Vector4(0, 0, 0, 0),
@@ -75,11 +80,10 @@ namespace Virtual3D.UI
         {
             if (_selectedEffect == null || _selectedEffect.Presets.Count == 0) return;
 
-            // Calculate screen-space position using world matrix to support 3D transformation
             Matrix4 worldM = _presetButton.GetWorldMatrix();
             Vector4 localOffset = new Vector4(0, _presetButton.Size.Y + 2, 0, 1);
             Vector4 screenPos4 = localOffset * worldM;
-            
+
             float invW = 1.0f / (screenPos4.W != 0 ? screenPos4.W : 1.0f);
             Vector2 finalPos = new Vector2(screenPos4.X * invW, screenPos4.Y * invW);
 
@@ -116,7 +120,7 @@ namespace Virtual3D.UI
             float rightWidth = _splitter.Size.X - _splitter.SplitPoint - 4;
             float rightHeight = _splitter.Size.Y;
             _rightPanel.Size = new Vector2(rightWidth, rightHeight);
-            _presetButton.Size = new Vector2(rightWidth - 62, 26);
+            _presetButton.Size = new Vector2(Math.Max(80f, rightWidth - 62), 26);
             _propEditor.Size = new Vector2(rightWidth, rightHeight - PRESET_BAR_HEIGHT);
 
             bool hasPresets = (_selectedEffect?.Presets?.Count ?? 0) > 0;
@@ -124,23 +128,54 @@ namespace Virtual3D.UI
             _presetButton.IsVisible = hasPresets;
             _propEditor.Position = new Vector2(0, hasPresets ? PRESET_BAR_HEIGHT : 0f);
 
-            if (_manager != GameManager.CurrentMap?.PostProcesses)
-            {
-                _manager = GameManager.CurrentMap?.PostProcesses;
+            if (TryRefreshBinding())
                 RefreshList();
-            }
 
-            if (_manager != null)
+            foreach (var item in _categorySelector.Items)
             {
-                foreach (var item in _categorySelector.Items)
+                if (item.Tag is PostProcess effect && item.Checkbox != null)
                 {
-                    if (item.Tag is PostProcess effect && item.Checkbox != null)
-                    {
-                        if (item.Checkbox.IsChecked != effect.Enabled)
-                            item.Checkbox.IsChecked = effect.Enabled;
-                    }
+                    if (item.Checkbox.IsChecked != effect.Enabled)
+                        item.Checkbox.IsChecked = effect.Enabled;
                 }
             }
+        }
+
+        /// <summary>
+        /// Prefer the active 3D <see cref="GameRenderer"/> post stack; otherwise the map manager.
+        /// Returns true when the bound source changed and the list must rebuild.
+        /// </summary>
+        private bool TryRefreshBinding()
+        {
+            var rendererList = GameRenderer.PostProcesses;
+            if (rendererList != null)
+            {
+                if (!ReferenceEquals(_boundList, rendererList) || _boundMapManager != null)
+                {
+                    _boundList = rendererList;
+                    _boundMapManager = null;
+                    return true;
+                }
+                return false;
+            }
+
+            var mapManager = GameManager.CurrentMap?.PostProcesses;
+            if (!ReferenceEquals(_boundMapManager, mapManager) || _boundList != null)
+            {
+                _boundMapManager = mapManager;
+                _boundList = null;
+                return true;
+            }
+            return false;
+        }
+
+        private IEnumerable<PostProcess> EnumerateEffects()
+        {
+            if (_boundList != null)
+                return _boundList;
+            if (_boundMapManager != null)
+                return _boundMapManager.GetAll();
+            return Array.Empty<PostProcess>();
         }
 
         private void SelectEffect(PostProcess effect)
@@ -157,15 +192,13 @@ namespace Virtual3D.UI
             _selectedEffect = null;
             _presetButton.Text = "— Select Preset —";
 
-            if (_manager == null) return;
-
-            foreach (var effect in _manager.GetAll())
+            foreach (var effect in EnumerateEffects())
             {
                 var item = _categorySelector.AddItem(effect.Name, () => SelectEffect(effect));
                 item.Tag = effect;
 
                 var cb = new ICheckbox { IsChecked = effect.Enabled, Size = new Vector2(16, 16) };
-                cb.OnValueChanged = (v) => effect.Enabled = v;
+                cb.OnValueChanged = (v) => { effect.Enabled = v; };
                 item.Checkbox = cb;
             }
         }

@@ -47,7 +47,6 @@ namespace VirtualEditor.UI
         private ICheckbox _chkDisableCommandCache = null!;
         private ICheckbox _chkVolumetricFog = null!;
         private ICheckbox _chkEmissiveBloom = null!;
-        private ICheckbox _chkCinematicSSR = null!;
         private ICheckbox _chkGtao = null!;
         private NumberInput _txtGtaoRadius = null!;
         private NumberInput _txtGtaoIntensity = null!;
@@ -622,12 +621,7 @@ namespace VirtualEditor.UI
 
             var post = CreateCategoryPanel(RenderSettingsCategory.PostProcessing);
             post.AddChild(SectionLabel("Screen-Space Effects"));
-            _chkCinematicSSR = AddCheckbox(post, "Cinematic Screen-Space Reflections", GameRenderer.EnableCinematicSSR);
-            _chkCinematicSSR.OnValueChanged = v =>
-            {
-                GameRenderer.EnableCinematicSSR = v;
-                InvalidateRenderer();
-            };
+            // Cinematic SSR is toggled in Tools → Post Processes (list checkbox), not here.
             _chkGtao = AddCheckbox(post, "Ground-Truth Ambient Occlusion (GTAO)", GameRenderer.EnableGtao);
             _chkGtao.OnValueChanged = v =>
             {
@@ -853,7 +847,6 @@ namespace VirtualEditor.UI
             _chkDisableCommandCache.IsChecked = GameRenderer.DisableCommandCache;
             _chkVolumetricFog.IsChecked = GameRenderer.EnableVolumetricFog;
             _chkEmissiveBloom.IsChecked = GameRenderer.EnableEmissiveBloom;
-            _chkCinematicSSR.IsChecked = GameRenderer.EnableCinematicSSR;
             _chkGtao.IsChecked = GameRenderer.EnableGtao;
             _upscaleSelector.SelectedValue = CurrentUpscale();
             if (!Equals(_selectEnvironmentType.SelectedValue, GameRenderer.ActiveEnvironmentType))
@@ -1156,7 +1149,6 @@ namespace VirtualEditor.UI
             GameRenderer.OdoEnabled = false;
             GameRenderer.DisableCommandCache = false;
             GameRenderer.EnableVolumetricFog = true;
-            GameRenderer.EnableCinematicSSR = false;
             GameRenderer.EnableGtao = false;
             GameRenderer.GtaoRadius = 1.25f;
             GameRenderer.GtaoIntensity = 1.0f;

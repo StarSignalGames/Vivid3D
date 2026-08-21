@@ -62,9 +62,9 @@ namespace Virtual3D.Draw
         /// </summary>
         private readonly Virtual3D.Graphics.GPUBuffer[] _halVbos;
         private readonly Virtual3D.Graphics.Texture _halWhite;
-        private readonly Virtual3D.Graphics.PipelineState _halPipelineDefault;
-        private readonly Virtual3D.Graphics.PipelineState? _halPipelineBlur;
-        private readonly Virtual3D.Graphics.PipelineState? _halPipelineRounded;
+        private Virtual3D.Graphics.PipelineState _halPipelineDefault;
+        private Virtual3D.Graphics.PipelineState? _halPipelineBlur;
+        private Virtual3D.Graphics.PipelineState? _halPipelineRounded;
         private Matrix4 _projection;
 
         private readonly Draw2DState _state;
@@ -143,6 +143,10 @@ namespace Virtual3D.Draw
         private ulong _lastDescriptorSet;
         private Matrix4 _lastProjection;
         private bool _stateReset = true;
+        private float _lastContentHdr = -1f;
+        private float _lastHdrPaperWhite = -1f;
+        private float _lastHdrUiBrightness = -1f;
+        private int _lastHdrOutputMode = -1;
 
         private float _perspectiveDepth = 1000.0f;
         public float PerspectiveDepth
@@ -205,6 +209,13 @@ namespace Virtual3D.Draw
                 $"Create ok (managed) size={width}x{height} vboBytes={CurrentHalVbo.SizeBytes} frames={_halVbos.Length} mapped=0x{(IntPtr)CurrentHalVbo.MappedData:X} backend={_api.Backend}");
 
             Resize(width, height);
+        }
+
+        private static bool IsHdrPresentTexture(Virtual3D.Graphics.Texture texture)
+        {
+            var fmt = texture.Format;
+            return fmt is Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat
+                or Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32;
         }
 
         private static void CopyMatrix(Matrix4 m, Span<float> dst)
@@ -866,11 +877,37 @@ namespace Virtual3D.Draw
                 _lastPipeline != (ulong)activePipeline.NativeHandle ||
                 _lastLayout != (ulong)activePipeline.NativeLayoutHandle;
             bool pipelineChanged = pipelineOrLayoutChanged || _lastProjection != _projection;
-            if (pipelineChanged)
+            bool isDefaultPipe = activePipeline == _halPipelineDefault;
+            float contentHdr = IsHdrPresentTexture(texture) ? 1f : 0f;
+            bool needHdrPush = isDefaultPipe && (pipelineChanged || _lastContentHdr != contentHdr
+                || Math.Abs(_lastHdrPaperWhite - HdrDisplay.PaperWhiteNits) > 0.01f
+                || Math.Abs(_lastHdrUiBrightness - HdrDisplay.UiBrightness) > 0.01f
+                || _lastHdrOutputMode != HdrDisplay.TonemapOutputMode);
+
+            if (pipelineChanged || needHdrPush)
             {
-                cmd.BindPipeline(activePipeline);
-                fixed (float* projection = projectionValues)
-                    cmd.PushConstants(0, 64, projection);
+                if (pipelineChanged)
+                    cmd.BindPipeline(activePipeline);
+                if (isDefaultPipe)
+                {
+                    Span<float> push = stackalloc float[20];
+                    CopyMatrix(_projection, push);
+                    push[16] = HdrDisplay.TonemapOutputMode;
+                    push[17] = HdrDisplay.PaperWhiteNits;
+                    push[18] = HdrDisplay.UiBrightness;
+                    push[19] = contentHdr;
+                    fixed (float* p = push)
+                        cmd.PushConstants(0, 80, p);
+                    _lastContentHdr = contentHdr;
+                    _lastHdrPaperWhite = HdrDisplay.PaperWhiteNits;
+                    _lastHdrUiBrightness = HdrDisplay.UiBrightness;
+                    _lastHdrOutputMode = HdrDisplay.TonemapOutputMode;
+                }
+                else if (pipelineChanged)
+                {
+                    fixed (float* projection = projectionValues)
+                        cmd.PushConstants(0, 64, projection);
+                }
             }
 
             if (activePipeline == _halPipelineBlur)
@@ -1133,6 +1170,24 @@ namespace Virtual3D.Draw
 
         public void DrawFBOToScreen(RenderTarget2D fbo, Vector2 position, Vector2 size, BlendMode mode = BlendMode.Solid)
         {
+        }
+
+        /// <summary>
+        /// Rebuild 2D pipelines after the swapchain color format changes (SDR ↔ HDR).
+        /// </summary>
+        public void RecreateSwapchainPipelines()
+        {
+            try { _halPipelineDefault?.Dispose(); } catch { }
+            try { _halPipelineBlur?.Dispose(); } catch { }
+            try { _halPipelineRounded?.Dispose(); } catch { }
+            _halPipelineDefault = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Default);
+            try
+            {
+                _halPipelineBlur = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Blur);
+                _halPipelineRounded = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.RoundedRect);
+            }
+            catch (Exception ex) { Console.WriteLine($"Warning: Could not reload optional 2D shaders: {ex.Message}"); }
+            _currentPipeline = _halPipelineDefault;
         }
 
         public void Dispose()

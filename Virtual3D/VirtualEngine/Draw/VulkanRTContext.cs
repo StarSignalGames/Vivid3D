@@ -166,6 +166,8 @@ namespace Virtual3D.Draw
                 KhrGetPhysicalDeviceProperties2.ExtensionName,
                 "VK_EXT_debug_utils"
             };
+            // Optional: HDR color spaces (scRGB / HDR10). Missing on some ICDs — try, don't require.
+            extensions.Add("VK_EXT_swapchain_colorspace");
             foreach (string extension in GLFW.GetRequiredInstanceExtensions())
             {
                 if (!extensions.Contains(extension, StringComparer.Ordinal))
@@ -190,7 +192,19 @@ namespace Virtual3D.Draw
                 PpEnabledLayerNames = pLayers
             };
 
-            if (_vk.CreateInstance(&createInfo, null, out _instance) != Result.Success)
+            Result instResult = _vk.CreateInstance(&createInfo, null, out _instance);
+            if (instResult != Result.Success && extensions.Remove("VK_EXT_swapchain_colorspace"))
+            {
+                for (int i = 0; i < extensions.Count; i++) SilkMarshal.Free((IntPtr)pExtensions[i]);
+                SilkMarshal.Free((IntPtr)pExtensions);
+                pExtensions = (byte**)SilkMarshal.StringArrayToPtr(extensions);
+                createInfo.EnabledExtensionCount = (uint)extensions.Count;
+                createInfo.PpEnabledExtensionNames = pExtensions;
+                Console.WriteLine("[Vulkan] VK_EXT_swapchain_colorspace unavailable — HDR surface color spaces disabled.");
+                instResult = _vk.CreateInstance(&createInfo, null, out _instance);
+            }
+
+            if (instResult != Result.Success)
             {
                 throw new Exception("Failed to create Vulkan instance.");
             }

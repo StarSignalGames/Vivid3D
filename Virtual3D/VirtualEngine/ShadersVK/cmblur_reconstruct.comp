@@ -1,10 +1,10 @@
 #version 450
 layout(local_size_x = 16, local_size_y = 16) in;
 
-// uColorMap    : RGBA16F color buffer (hybridHdr output)
-// uDepthMap    : R32Sfloat LINEAR depth in meters (vis_resolve outLinearDepth = currClip.w)
-// uVelocityMap : RG16F screen-space velocity in UV-space (vel from vis_resolve)
-// uDilatedVelocityMap : RG16F dilated/max-neighborhood velocity in UV-space
+// uColorMap    : RGBA16F color buffer
+// uDepthMap    : R32Sfloat LINEAR depth in meters
+// uVelocityMap : RG screen-space velocity in UV-space (currUV - prevUV)
+// uDilatedVelocityMap : RG dilated max-neighborhood velocity in UV-space
 layout(binding = 0) uniform sampler2D uColorMap;
 layout(binding = 1) uniform sampler2D uDepthMap;
 layout(binding = 2) uniform sampler2D uVelocityMap;
@@ -27,27 +27,11 @@ float getDepth(vec2 uv) {
 }
 
 float R2_noise(ivec2 p) {
-    // R2 Sequence (Roberts 2018) - State-of-the-art procedural blue noise approximation
-    // Much better distribution than IGN, without the bandwidth cost of a texture.
-    float x = fract(float(p.x) * 0.7548776662466927 + float(p.y) * 0.5698402909980532);
-    return x;
-}
-
-float velMagPixels(vec2 vel) {
-    return length(vel / push.uTexelSize);
+    return fract(float(p.x) * 0.7548776662466927 + float(p.y) * 0.5698402909980532);
 }
 
 float cone(float dist, float mag) {
     return clamp(1.0 - dist / max(mag, 0.001), 0.0, 1.0);
-}
-
-float cylinder(float dist, float mag) {
-    return 1.0 - smoothstep(0.95 * mag, 1.05 * mag, dist);
-}
-
-float softDepthCompare(float zA, float zB) {
-    const float EXTENT = 0.5; // 0.5 meter tolerance
-    return clamp(1.0 - (zA - zB) / EXTENT, 0.0, 1.0);
 }
 
 void main()
@@ -56,31 +40,34 @@ void main()
     ivec2 size = imageSize(uReconstructOutput);
     if (coords.x >= size.x || coords.y >= size.y) return;
 
-    vec2 uv = (vec2(coords) + 0.5) / vec2(size);
+    // Prefer the storage image extent for UVs/texels so dispatch always matches the
+    // buffer we write (avoids partial-screen blur when push texel size drifts).
+    vec2 texel = 1.0 / vec2(size);
+    vec2 uv = (vec2(coords) + 0.5) * texel;
 
-    float speedMult = push.uShutterAngle * push.uStrength * push.uFpsScale;
+    float speedMult = max(push.uShutterAngle, 0.0) * max(push.uStrength, 0.0) * max(push.uFpsScale, 0.0) * 2.0;
 
-    // Fetch motion guides
-    vec2  vC    = textureLod(uVelocityMap, uv, 0.0).rg * speedMult;
-    float vCMag = velMagPixels(vC);
+    vec2 vC   = textureLod(uVelocityMap, uv, 0.0).rg * speedMult;
+    vec2 vMax = textureLod(uDilatedVelocityMap, uv, 0.0).rg * speedMult;
 
-    vec2  vMax    = textureLod(uDilatedVelocityMap, uv, 0.0).rg * speedMult;
-    float vMaxMag = velMagPixels(vMax);
+    vec2  vCPix   = vC / texel;
+    vec2  vMaxPix = vMax / texel;
+    float vCMag   = length(vCPix);
+    float vMaxMag = length(vMaxPix);
 
-    // Diagnostic Debug Modes
-    if (push.uDebugMode == 1) { 
-        imageStore(uReconstructOutput, coords, vec4(abs(vC) / push.uTexelSize / 20.0, 0.0, 1.0));
+    if (push.uDebugMode == 1) {
+        imageStore(uReconstructOutput, coords, vec4(abs(vCPix) / 20.0, 0.0, 1.0));
         return;
     }
-    if (push.uDebugMode == 2) { 
-        imageStore(uReconstructOutput, coords, vec4(abs(vMax) / push.uTexelSize / 20.0, 0.0, 1.0));
+    if (push.uDebugMode == 2) {
+        imageStore(uReconstructOutput, coords, vec4(abs(vMaxPix) / 20.0, 0.0, 1.0));
         return;
     }
-    if (push.uDebugMode == 3) { 
+    if (push.uDebugMode == 3) {
         imageStore(uReconstructOutput, coords, textureLod(uColorMap, uv, 0.0));
         return;
     }
-    if (push.uDebugMode == 4) { 
+    if (push.uDebugMode == 4) {
         float d = getDepth(uv);
         float vis = clamp(d / 50.0, 0.0, 1.0);
         imageStore(uReconstructOutput, coords, vec4(vis, vis * 0.5, 0.0, 1.0));
@@ -92,82 +79,73 @@ void main()
         return;
     }
 
-    // Stationary bypass
-    if (vMaxMag < 0.5) {
-        imageStore(uReconstructOutput, coords, textureLod(uColorMap, uv, 0.0));
+    vec4 colorC = textureLod(uColorMap, uv, 0.0);
+    if (any(isnan(colorC)) || any(isinf(colorC))) colorC = vec4(0.0);
+
+    if (vMaxMag < 0.35) {
+        imageStore(uReconstructOutput, coords, colorC);
         return;
     }
 
-    // The center pixel might be sky, but a moving foreground object could blur OVER it.
-    // So we don't early-return here. Instead, we zero out the sky's own velocity
-    // so it doesn't blur itself, but still allows gathering from foreground objects.
-    float zC = getDepth(uv);
-    if (zC > push.uFar * 0.95) {
-        vC = vec2(0.0);
-        vCMag = 0.0;
-    }
+    vec2 dirPix = vMaxPix / vMaxMag;
+    vec2 dirUV  = dirPix * texel;
 
-    vec4  colorC = textureLod(uColorMap, uv, 0.0);
-    // Safety check on center color
-    if (any(isnan(colorC)) || any(isinf(colorC))) colorC = vec4(0.0);
-
-    // 1. Procedural Blue Noise (R2 Sequence)
     float noise = R2_noise(coords);
-    
-    // 2. Velocity-Adaptive Sampling
-    // Scale sample count based on the max neighborhood velocity magnitude.
-    // 1.5 samples per pixel of motion is a good cinematic target.
-    int dynamicSamples = clamp(int(vMaxMag * 1.5), 4, push.uSampleCount);
-    int N = dynamicSamples;
+    // Cap radius so a bad velocity spike cannot paint half the screen.
+    int maxRadius = clamp(push.uSampleCount, 8, 48);
+    int radius = clamp(int(ceil(vMaxMag * 0.5)), 1, maxRadius);
 
     vec4  totalColor  = colorC;
     float totalWeight = 1.0;
 
-    for (int i = 0; i < N; i++)
+    float zC = getDepth(uv);
+    float skyZ = push.uFar * 0.95;
+    bool centerSky = zC > skyZ;
+    const float softZ = 3.0; // meters
+
+    for (int i = 1; i <= radius; i++)
     {
-        float t   = (float(i) + noise) / float(N) - 0.5;
-        vec2  uvS = uv + vMax * t;
+        float t = (float(i) - 0.5 + noise) / float(radius);
+        float distPix = t * float(radius);
+        float w = max(0.0, 1.0 - t);
+        w *= w;
+        if (w <= 0.001) continue;
 
-        if (any(lessThan(uvS, vec2(0.0))) || any(greaterThan(uvS, vec2(1.0)))) continue;
+        // Weight by center velocity length so over-dilated neighbors don't dominate
+        float shutter = cone(distPix, max(vMaxMag, 1.0));
 
-        float dist  = abs(t) * vMaxMag;
-        float zS    = getDepth(uvS);
-        vec2  vS    = textureLod(uVelocityMap, uvS, 0.0).rg * speedMult;
-        float vSMag = velMagPixels(vS);
+        vec2 offsets[2] = vec2[2](uv + dirUV * distPix, uv - dirUV * distPix);
+        for (int s = 0; s < 2; s++)
+        {
+            vec2 uvS = offsets[s];
+            if (any(lessThan(uvS, vec2(0.0))) || any(greaterThan(uvS, vec2(1.0))))
+                continue;
 
-        if (zS > push.uFar * 0.95) continue;
+            float zS = getDepth(uvS);
+            bool sampleSky = zS > skyZ;
 
-        // 3. Advanced Foreground/Background Separation (Ghosting Reduction)
-        // softDepthCompare(A, B) returns 1 if A is in front of B
-        float f = softDepthCompare(zS, zC); // Sample is in front of Center
-        float b = softDepthCompare(zC, zS); // Center is in front of Sample
+            // Never pull sky color onto solid geometry (fixes sky flicker over meshes).
+            if (sampleSky && !centerSky)
+                continue;
 
-        // wA: Sample is moving foreground, blurs into our center pixel
-        float wA = f * cone(dist, vSMag);
-        
-        // wB: Center is moving foreground, background sample blurs into it
-        // We add a strict velocity check to prevent background objects from bleeding
-        // into the empty space left behind by a fast-moving foreground object.
-        float backgroundBleedLimit = clamp((vCMag - dist) / max(vCMag, 1.0), 0.0, 1.0);
-        float wB = b * cone(dist, vCMag) * backgroundBleedLimit;
-        
-        // wC: Both are on the same surface
-        float wC_term = cylinder(dist, vSMag) * 2.0;
+            // Soft depth separation: reject samples far behind the center surface.
+            if (!sampleSky && !centerSky && (zS - zC) > softZ)
+                continue;
 
-        float weight = wA + wB + wC_term;
-        float shutter = max(0.0, cos(t * 3.14159265));
-        weight *= shutter;
-
-        if (weight > 0.0) {
-            vec4 sampleColor = textureLod(uColorMap, uvS, 0.0);
-            
-            // CRITICAL: NaN Infection Defense
-            if (any(isnan(sampleColor)) || any(isinf(sampleColor))) {
-                sampleColor = vec4(0.0);
+            float wS = w * shutter;
+            if (!centerSky && !sampleSky)
+            {
+                // Prefer samples near the same depth layer
+                float depthW = clamp(1.0 - abs(zS - zC) / softZ, 0.15, 1.0);
+                wS *= depthW;
             }
-            
-            totalColor  += sampleColor * weight;
-            totalWeight += weight;
+
+            vec4 sampleColor = textureLod(uColorMap, uvS, 0.0);
+            if (any(isnan(sampleColor)) || any(isinf(sampleColor)))
+                continue;
+
+            totalColor  += sampleColor * wS;
+            totalWeight += wS;
         }
     }
 

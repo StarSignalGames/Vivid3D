@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using OpenTK.Mathematics;
 using Virtual3D.Draw;
 using Silk.NET.Vulkan;
@@ -40,7 +41,7 @@ namespace Virtual3D.World
 
         [Category("Motion Blur")]
         [Description("Diagnostic mode to visualize internal motion data.")]
-        public CMBlurDebugMode DebugMode { get; set; } = CMBlurDebugMode.Velocity;
+        public CMBlurDebugMode DebugMode { get; set; } = CMBlurDebugMode.Off;
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         public struct DilateConstants
@@ -79,11 +80,6 @@ namespace Virtual3D.World
         private ImageView[] _vkDilateViews = new ImageView[2];
         private int _vkWidth, _vkHeight;
 
-        public CinematicMotionBlur()
-        {
-            Enabled = true;
-        }
-
         public override void Resize(int width, int height)
         {
         }
@@ -99,34 +95,86 @@ namespace Virtual3D.World
 
             int width = rt.RenderWidth;
             int height = rt.RenderHeight;
+            if (width <= 0 || height <= 0 ||
+                sourceImage.Handle == 0 || dstImage.Handle == 0 ||
+                rt.RenderVelocityImage.Handle == 0 || rt.MainLinearDepthImage.Handle == 0 ||
+                rt.RenderVelocityView.Handle == 0 || rt.RenderLinearDepthView.Handle == 0)
+            {
+                CopyThrough(rt, cmd, sourceImage, dstImage, width, height);
+                return;
+            }
 
             uint tw = (uint)(width / 2);
             uint th = (uint)(height / 2);
             if (tw == 0) tw = 1; if (th == 0) th = 1;
 
-            int fIdx = Virtual3D.Draw.GameRenderer.FrameIndex;
+            int fIdx = Virtual3D.Draw.GameRenderer.FrameIndex & 1;
+            int otherIdx = fIdx ^ 1;
 
-            if (_vkWidth != width || _vkHeight != height || _vkDilateImages[fIdx].Handle == 0)
+            // Keep both frame slots in sync. NEVER destroy dilate images while the
+            // OTHER post-process CB may still reference them.
+            // Do NOT WaitForPostProcessGpuComplete(fIdx) here: DispatchPostProcessing
+            // already waited+reset that fence before recording — waiting again deadlocks
+            // (resize hang after RT recreate).
+            bool needDilate = _vkWidth != width || _vkHeight != height
+                || _vkDilateImages[0].Handle == 0 || _vkDilateImages[1].Handle == 0;
+            if (needDilate)
             {
+                bool hadOld = _vkDilateImages[0].Handle != 0 || _vkDilateImages[1].Handle != 0;
+                if (hadOld)
+                {
+                    try { rt.WaitForPostProcessGpuComplete(otherIdx); }
+                    catch { /* fences may not exist yet on first frames */ }
+                }
+
                 _vkWidth = width;
                 _vkHeight = height;
 
-                if (_vkDilateImages[fIdx].Handle != 0) rt.DestroyPublicImage(_vkDilateImages[fIdx], _vkDilateMemories[fIdx], _vkDilateViews[fIdx]);
+                for (int i = 0; i < 2; i++)
+                {
+                    if (_vkDilateImages[i].Handle != 0)
+                    {
+                        rt.DestroyPublicImage(_vkDilateImages[i], _vkDilateMemories[i], _vkDilateViews[i]);
+                        _vkDilateImages[i] = default;
+                        _vkDilateMemories[i] = default;
+                        _vkDilateViews[i] = default;
+                    }
 
-                (_vkDilateImages[fIdx], _vkDilateMemories[fIdx], _) = rt.CreatePublicInternalImage(tw, th, Format.R16G16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit);
-                _vkDilateViews[fIdx] = rt.CreatePublicView(_vkDilateImages[fIdx], Format.R16G16Sfloat);
-
-                rt.TransitionPublicImageLayout(cmd, _vkDilateImages[fIdx], Format.R16G16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                    (_vkDilateImages[i], _vkDilateMemories[i], _) = rt.CreatePublicInternalImage(tw, th, Format.R16G16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit);
+                    _vkDilateViews[i] = rt.CreatePublicView(_vkDilateImages[i], Format.R16G16Sfloat);
+                    if (_vkDilateImages[i].Handle == 0 || _vkDilateViews[i].Handle == 0)
+                    {
+                        CopyThrough(rt, cmd, sourceImage, dstImage, width, height);
+                        return;
+                    }
+                    rt.TransitionPublicImageLayout(cmd, _vkDilateImages[i], Format.R16G16Sfloat, ImageLayout.Undefined, ImageLayout.General);
+                }
             }
 
-            if (_dilatePipeline.Handle == 0) InitVulkanPipelines(rt);
+            // Recreate compute pipelines when SPIR-V on disk is newer (dev iteration).
+            if (!EnsureVulkanPipelines(rt, otherIdx))
+            {
+                CopyThrough(rt, cmd, sourceImage, dstImage, width, height);
+                return;
+            }
 
             // Update Descriptors
             UpdateVulkanDescriptors(rt, sourceView, dstView);
 
-            float dt = Virtual3D.Core.GameManager.DeltaTime;
-            if (dt < 0.0001f) dt = 0.0166667f;
-            float fpsScale = Math.Clamp((1.0f / 60.0f) / dt, 0.2f, 5.0f);
+            // Wall-clock dt between ApplyVulkan calls — GameManager.DeltaTime can disagree
+            // with the editor's uncapped 300+ FPS present loop, which under-scales shutter.
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            float dt;
+            if (_lastApplyTimestamp == 0)
+                dt = 1f / 60f;
+            else
+                dt = (float)(now - _lastApplyTimestamp) / System.Diagnostics.Stopwatch.Frequency;
+            _lastApplyTimestamp = now;
+            if (dt < 0.00005f) dt = 0.00005f;
+            if (dt > 0.1f) dt = 0.1f;
+            // Normalize exposure to 60 Hz. Uncapped at high FPS so 300 FPS pans still blur.
+            float fpsScale = (1.0f / 60.0f) / dt;
+            fpsScale = Math.Clamp(fpsScale, 0.5f, 8.0f);
 
             float near = camera?.NearPlane ?? 0.1f;
             float far  = camera?.FarPlane  ?? 1000.0f;
@@ -153,8 +201,8 @@ namespace Virtual3D.World
 
                     DilateDispatchX     = (tw + 15) / 16,
                     DilateDispatchY     = (th + 15) / 16,
-                    ReconstructDispatchX = (uint)(_vkWidth  + 15) / 16,
-                    ReconstructDispatchY = (uint)(_vkHeight + 15) / 16,
+                    ReconstructDispatchX = (uint)(width + 15) / 16,
+                    ReconstructDispatchY = (uint)(height + 15) / 16,
 
                     DilatePush = new VirtualRustIO.CMBlurDilatePushRust
                     {
@@ -171,22 +219,22 @@ namespace Virtual3D.World
                         Near         = near,
                         Far          = far,
                         FpsScale     = fpsScale,
-                        TexelSizeX   = 1.0f / _vkWidth,
-                        TexelSizeY   = 1.0f / _vkHeight,
+                        TexelSizeX   = 1.0f / width,
+                        TexelSizeY   = 1.0f / height,
                         DebugMode    = (int)DebugMode,
                     },
                 };
-                VirtualRustIO.Raster_RecordCinematicMotionBlur(&p);
-                return;
+                if (VirtualRustIO.Raster_RecordCinematicMotionBlur(&p) != 0)
+                    return;
             }
 
             // ── C# fallback ───────────────────────────────────────────────────
 
             // 1. Dilate Pass
             var dilateBarriers = stackalloc ImageMemoryBarrier[3];
-            dilateBarriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = rt.RenderVelocityImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
-            dilateBarriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = rt.MainLinearDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
-            dilateBarriers[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _vkDilateImages[fIdx], SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderReadBit, DstAccessMask = AccessFlags.ShaderWriteBit };
+            dilateBarriers[0] = Barrier(rt.RenderVelocityImage, AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit);
+            dilateBarriers[1] = Barrier(rt.MainLinearDepthImage, AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit);
+            dilateBarriers[2] = Barrier(_vkDilateImages[fIdx], AccessFlags.ShaderReadBit, AccessFlags.ShaderWriteBit);
             VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 3, dilateBarriers);
 
             rt.Context.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _dilatePipeline);
@@ -199,10 +247,10 @@ namespace Virtual3D.World
 
             // 2. Reconstruct Pass
             var reconBarriers = stackalloc ImageMemoryBarrier[4];
-            reconBarriers[0] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _vkDilateImages[fIdx], SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
-            reconBarriers[1] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = sourceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
-            reconBarriers[2] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = rt.MainLinearDepthImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.ShaderReadBit };
-            reconBarriers[3] = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = dstImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderReadBit, DstAccessMask = AccessFlags.ShaderWriteBit };
+            reconBarriers[0] = Barrier(_vkDilateImages[fIdx], AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit);
+            reconBarriers[1] = Barrier(sourceImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit);
+            reconBarriers[2] = Barrier(rt.MainLinearDepthImage, AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit);
+            reconBarriers[3] = Barrier(dstImage, AccessFlags.ShaderReadBit, AccessFlags.ShaderWriteBit);
             VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 4, reconBarriers);
 
             rt.Context.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _reconstructPipeline);
@@ -212,11 +260,139 @@ namespace Virtual3D.World
             var reconConsts = new ReconstructConstants {
                 uShutterAngle = ShutterAngle, uStrength = Strength, uSampleCount = SampleCount,
                 uNear = near, uFar = far, uFpsScale = fpsScale,
-                uTexelSize = new Vector2(1.0f / _vkWidth, 1.0f / _vkHeight),
+                uTexelSize = new Vector2(1.0f / width, 1.0f / height),
                 uDebugMode = (int)DebugMode
             };
             rt.Context.Vk.CmdPushConstants(cmd, _reconstructPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(ReconstructConstants), &reconConsts);
-            rt.Context.Vk.CmdDispatch(cmd, (uint)(_vkWidth + 15) / 16, (uint)(_vkHeight + 15) / 16, 1);
+            rt.Context.Vk.CmdDispatch(cmd, (uint)(width + 15) / 16, (uint)(height + 15) / 16, 1);
+        }
+
+        private static ImageMemoryBarrier Barrier(Image image, AccessFlags src, AccessFlags dst) =>
+            new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.General,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Image = image,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                SrcAccessMask = src,
+                DstAccessMask = dst,
+            };
+
+        private static unsafe void CopyThrough(VulkanRTManager rt, CommandBuffer cmd, Image sourceImage, Image dstImage, int width, int height)
+        {
+            if (sourceImage.Handle == 0 || dstImage.Handle == 0 || width <= 0 || height <= 0)
+                return;
+            if (sourceImage.Handle == dstImage.Handle)
+                return;
+
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = Barrier(sourceImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferReadBit);
+            barriers[1] = Barrier(dstImage, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, AccessFlags.TransferWriteBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+            var subresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1);
+            var region = new ImageCopy
+            {
+                SrcSubresource = subresource,
+                DstSubresource = subresource,
+                Extent = new Extent3D((uint)width, (uint)height, 1)
+            };
+            rt.Context.Vk.CmdCopyImage(cmd, sourceImage, ImageLayout.General, dstImage, ImageLayout.General, 1, &region);
+
+            var restore = Barrier(dstImage, AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
+        }
+
+        private long _loadedReconstructSpvTicks;
+        private long _loadedDilateSpvTicks;
+        private long _lastApplyTimestamp;
+
+        private unsafe bool EnsureVulkanPipelines(VulkanRTManager rt, int otherFrameIdx)
+        {
+            // Hot-reload: recompile .comp → .spv when source is newer, then rebuild pipelines.
+            try
+            {
+                string dilateComp = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "cmblur_dilate.comp");
+                string reconComp = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "cmblur_reconstruct.comp");
+                string dilateSpv = dilateComp + ".spv";
+                string reconSpv = reconComp + ".spv";
+                if (File.Exists(dilateComp) && (!File.Exists(dilateSpv) || File.GetLastWriteTimeUtc(dilateComp) > File.GetLastWriteTimeUtc(dilateSpv)))
+                    VulkanShaderCompiler.CompileShader(dilateComp, dilateSpv, out _);
+                if (File.Exists(reconComp) && (!File.Exists(reconSpv) || File.GetLastWriteTimeUtc(reconComp) > File.GetLastWriteTimeUtc(reconSpv)))
+                    VulkanShaderCompiler.CompileShader(reconComp, reconSpv, out _);
+            }
+            catch { /* keep existing pipelines */ }
+
+            long dilateTicks = 0, reconTicks = 0;
+            string? dilatePath = FindSpvPath("cmblur_dilate.comp.spv");
+            string? reconPath = FindSpvPath("cmblur_reconstruct.comp.spv");
+            if (dilatePath != null && File.Exists(dilatePath))
+                dilateTicks = File.GetLastWriteTimeUtc(dilatePath).Ticks;
+            if (reconPath != null && File.Exists(reconPath))
+                reconTicks = File.GetLastWriteTimeUtc(reconPath).Ticks;
+
+            bool needInit = _dilatePipeline.Handle == 0 || _reconstructPipeline.Handle == 0
+                || dilateTicks != _loadedDilateSpvTicks || reconTicks != _loadedReconstructSpvTicks;
+
+            if (!needInit)
+                return _dilatePipeline.Handle != 0 && _reconstructPipeline.Handle != 0;
+
+            bool hadPipelines = _dilatePipeline.Handle != 0 || _reconstructPipeline.Handle != 0;
+            if (hadPipelines)
+            {
+                // Only the other frame's fence — current was already reset for this CB.
+                try { rt.WaitForPostProcessGpuComplete(otherFrameIdx); }
+                catch { }
+            }
+
+            DestroyVulkanPipelines(rt);
+            try
+            {
+                InitVulkanPipelines(rt);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CinematicMotionBlur] Pipeline init failed: {ex.Message}");
+                DestroyVulkanPipelines(rt);
+                return false;
+            }
+
+            _loadedDilateSpvTicks = dilateTicks;
+            _loadedReconstructSpvTicks = reconTicks;
+            return _dilatePipeline.Handle != 0 && _reconstructPipeline.Handle != 0;
+        }
+
+        private static string? FindSpvPath(string fileName)
+        {
+            try
+            {
+                string dev = Path.Combine(VulkanShaderCompiler.SHADER_DIR, fileName);
+                if (File.Exists(dev)) return dev;
+                string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK", fileName);
+                if (File.Exists(local)) return local;
+            }
+            catch { }
+            return null;
+        }
+
+        private unsafe void DestroyVulkanPipelines(VulkanRTManager rt)
+        {
+            var vk = rt.Context.Vk;
+            var device = rt.Context.Device;
+            if (_dilatePipeline.Handle != 0) { vk.DestroyPipeline(device, _dilatePipeline, null); _dilatePipeline = default; }
+            if (_reconstructPipeline.Handle != 0) { vk.DestroyPipeline(device, _reconstructPipeline, null); _reconstructPipeline = default; }
+            if (_dilatePipelineLayout.Handle != 0) { vk.DestroyPipelineLayout(device, _dilatePipelineLayout, null); _dilatePipelineLayout = default; }
+            if (_reconstructPipelineLayout.Handle != 0) { vk.DestroyPipelineLayout(device, _reconstructPipelineLayout, null); _reconstructPipelineLayout = default; }
+            if (_dilateDescriptorLayout.Handle != 0) { vk.DestroyDescriptorSetLayout(device, _dilateDescriptorLayout, null); _dilateDescriptorLayout = default; }
+            if (_reconstructDescriptorLayout.Handle != 0) { vk.DestroyDescriptorSetLayout(device, _reconstructDescriptorLayout, null); _reconstructDescriptorLayout = default; }
+            if (_sampler.Handle != 0) { vk.DestroySampler(device, _sampler, null); _sampler = default; }
+            _dilateDescriptorSets[0] = default;
+            _dilateDescriptorSets[1] = default;
+            _reconstructDescriptorSets[0] = default;
+            _reconstructDescriptorSets[1] = default;
         }
 
         private unsafe void InitVulkanPipelines(VulkanRTManager rt)
@@ -301,7 +477,7 @@ namespace Virtual3D.World
 
         private unsafe void UpdateVulkanDescriptors(VulkanRTManager rt, ImageView sourceView, ImageView dstView)
         {
-            int fIdx = Virtual3D.Draw.GameRenderer.FrameIndex;
+            int fIdx = Virtual3D.Draw.GameRenderer.FrameIndex & 1;
             var sampler = _sampler;
             // Use the pre-linearized R32Sfloat depth image (safe to sample as float)
             // NOT the raw D32Sfloat depth-stencil image which cannot be sampled as sampler2D
@@ -346,8 +522,7 @@ namespace Virtual3D.World
 
             if (_sampler.Handle != 0 && VulkanRTManager.Current != null)
             {
-                VulkanRTManager.Current.Context.Vk.DestroySampler(VulkanRTManager.Current.Context.Device, _sampler, null);
-                _sampler = default;
+                DestroyVulkanPipelines(VulkanRTManager.Current);
             }
         }
     }

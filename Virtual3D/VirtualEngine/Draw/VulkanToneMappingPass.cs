@@ -22,6 +22,7 @@ namespace Virtual3D.Draw
         // They require distinct descriptor sets per frame slot.
         private readonly DescriptorSet[] _toneMapDescriptorSets = new DescriptorSet[4];
         private bool _toneMapReady;
+        private Format _toneMapPresentFormat = Format.R8G8B8A8Unorm;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct ToneMapPush
@@ -29,13 +30,27 @@ namespace Virtual3D.Draw
             public float Exposure;
             public float Contrast;
             public float Saturation;
-            public float Pad0;
+            public float OutputMode;
+            public float PaperWhite;
+            public float MaxNits;
+            public float Pad1;
+            public float Pad2;
+        }
+
+        private void EnsureToneMapPipelineForPresentFormat()
+        {
+            Format want = HdrDisplay.PresentColorFormat;
+            if (_toneMapReady && _toneMapPresentFormat == want && _toneMapPipeline.Handle != 0)
+                return;
+            DestroyToneMapResources();
+            InitToneMapPipeline();
         }
 
         private void InitToneMapPipeline()
         {
             try
             {
+                Format presentFormat = HdrDisplay.PresentColorFormat;
                 var binding = new DescriptorSetLayoutBinding
                 {
                     Binding = 0,
@@ -96,7 +111,7 @@ namespace Virtual3D.Draw
                         }
                     },
                     additiveBlend: false,
-                    colorFormat: Format.R8G8B8A8Unorm)).VkPipeline;
+                    colorFormat: presentFormat)).VkPipeline;
                 if (_toneMapPipeline.Handle == 0)
                     return;
 
@@ -115,6 +130,7 @@ namespace Virtual3D.Draw
                 fixed (DescriptorSet* sets = _toneMapDescriptorSets)
                     _vk.AllocateDescriptorSets(_device, &allocation, sets);
 
+                _toneMapPresentFormat = presentFormat;
                 _toneMapReady = true;
             }
             catch (Exception ex)
@@ -123,8 +139,9 @@ namespace Virtual3D.Draw
             }
         }
 
-        private void RenderToneMapPass(CommandBuffer cmd, int descriptorSetIndex = -1)
+        private void RenderToneMapPass(CommandBuffer cmd, int descriptorSetIndex = -1, float exposure = 1.0f, float contrast = 1.0f, float saturation = 1.0f)
         {
+            EnsureToneMapPipelineForPresentFormat();
             if (!_toneMapReady || _toneMapPipeline.Handle == 0)
                 return;
 
@@ -191,7 +208,15 @@ namespace Virtual3D.Draw
             Hal(cmd).SetScissorRaw(0, 1, &scissor);
             var set = _toneMapDescriptorSets[descriptorSetIndex];
             Hal(cmd).BindDescriptorSetsRaw(PipelineBindPoint.Graphics, _toneMapLayout, 0, 1, &set);
-            var push = new ToneMapPush { Exposure = 1.0f, Contrast = 1.0f, Saturation = 1.0f };
+            var push = new ToneMapPush
+            {
+                Exposure = exposure,
+                Contrast = contrast,
+                Saturation = saturation,
+                OutputMode = HdrDisplay.TonemapOutputMode,
+                PaperWhite = HdrDisplay.PaperWhiteNits,
+                MaxNits = HdrDisplay.MaxNits
+            };
             Hal(cmd).PushConstantsRaw(_toneMapLayout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(ToneMapPush), &push);
             Hal(cmd).DrawRaw(3, 1, 0, 0);
             Hal(cmd).EndRendering();
@@ -210,11 +235,10 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Re-tonemap the HDR scene after a Vulkan post-process has written back to it.
-        /// The editor presents MainSdrColorImage, so effects applied after the raster
-        /// command buffer must refresh that display target.
+        /// Rebuild MainSdr after HDR post-processes (or when ACES is the only PP).
+        /// Outline + gizmos land on SDR after the tone map.
         /// </summary>
-        public void RenderToneMapAfterPostProcessing(CommandBuffer cmd)
+        public void RenderToneMapAfterPostProcessing(CommandBuffer cmd, float exposure = 1.0f, float contrast = 1.0f, float saturation = 1.0f)
         {
             var outlineIds = ((uint)_frameIndex < (uint)_outlineEntitySnapshots.Length)
                 ? _outlineEntitySnapshots[_frameIndex]
@@ -222,7 +246,7 @@ namespace Virtual3D.Draw
             if (outlineIds != null && outlineIds.Count > 0)
                 RecordSelectionOutlinePass?.Invoke(cmd, _outlineView, _outlineProj, _frameIndex, outlineIds);
 
-            RenderToneMapPass(cmd, _frameIndex + 2);
+            RenderToneMapPass(cmd, _frameIndex + 2, exposure, contrast, saturation);
             if (_gizmoMatricesValid && !Renderer.EmissiveBloomDebugViewActive)
                 RenderGizmo(cmd, _gizmoProj, _gizmoView);
         }
@@ -230,9 +254,10 @@ namespace Virtual3D.Draw
         private void DestroyToneMapResources()
         {
             _toneMapReady = false;
-            if (_toneMapPipeline.Handle != 0) _vk.DestroyPipeline(_device, _toneMapPipeline, null);
-            if (_toneMapLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _toneMapLayout, null);
-            if (_toneMapDescriptorLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _toneMapDescriptorLayout, null);
+            _toneMapPresentFormat = Format.Undefined;
+            if (_toneMapPipeline.Handle != 0) { _vk.DestroyPipeline(_device, _toneMapPipeline, null); _toneMapPipeline = default; }
+            if (_toneMapLayout.Handle != 0) { _vk.DestroyPipelineLayout(_device, _toneMapLayout, null); _toneMapLayout = default; }
+            if (_toneMapDescriptorLayout.Handle != 0) { _vk.DestroyDescriptorSetLayout(_device, _toneMapDescriptorLayout, null); _toneMapDescriptorLayout = default; }
         }
     }
 }

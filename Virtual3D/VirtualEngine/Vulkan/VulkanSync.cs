@@ -233,6 +233,16 @@ namespace Virtual3D.Vulkan
             var oldLayout = NormalizeLayout(barrier.OldLayout);
             var newLayout = NormalizeLayout(barrier.NewLayout);
 
+            // Default C# structs leave queue-family indices at 0. For non-transfer barriers
+            // Vulkan expects IGNORE; leaving 0 can be misread as a transfer involving QF 0.
+            uint srcQf = barrier.SrcQueueFamilyIndex;
+            uint dstQf = barrier.DstQueueFamilyIndex;
+            if (srcQf == 0 && dstQf == 0)
+            {
+                srcQf = Vk.QueueFamilyIgnored;
+                dstQf = Vk.QueueFamilyIgnored;
+            }
+
             return new ImageMemoryBarrier2
             {
                 SType = StructureType.ImageMemoryBarrier2,
@@ -242,8 +252,8 @@ namespace Virtual3D.Vulkan
                 DstAccessMask = dstAccess,
                 OldLayout = oldLayout,
                 NewLayout = newLayout,
-                SrcQueueFamilyIndex = barrier.SrcQueueFamilyIndex,
-                DstQueueFamilyIndex = barrier.DstQueueFamilyIndex,
+                SrcQueueFamilyIndex = srcQf,
+                DstQueueFamilyIndex = dstQf,
                 Image = barrier.Image,
                 SubresourceRange = barrier.SubresourceRange,
             };
@@ -328,9 +338,18 @@ namespace Virtual3D.Vulkan
             if (imageMemoryBarrierCount > 0)
             {
                 imageSpan = stackalloc ImageMemoryBarrier2[(int)imageMemoryBarrierCount];
+                int written = 0;
                 for (uint i = 0; i < imageMemoryBarrierCount; i++)
-                    imageSpan[(int)i] = BuildImageBarrier2(pImageMemoryBarriers[i]);
+                {
+                    if (pImageMemoryBarriers[i].Image.Handle == 0)
+                        continue;
+                    imageSpan[written++] = BuildImageBarrier2(pImageMemoryBarriers[i]);
+                }
+                imageSpan = imageSpan.Slice(0, written);
             }
+
+            if (imageSpan.Length == 0 && memorySpan.Length == 0 && bufferSpan.Length == 0)
+                return;
 
             PipelineBarrier2(vk, cmd, dependencyFlags, memorySpan, bufferSpan, imageSpan);
         }

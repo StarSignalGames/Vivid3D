@@ -244,6 +244,14 @@ namespace Virtual3D.Core
             public float RtTemporalHistory { get; set; } = 0.92f;
         }
 
+        /// <summary>Serialized post-process instance (type + Enabled + all writable public properties).</summary>
+        public class PostProcessData
+        {
+            public string TypeName { get; set; } = "";
+            public bool Enabled { get; set; }
+            public Dictionary<string, object?> Properties { get; set; } = new Dictionary<string, object?>();
+        }
+
         public class SceneData
         {
             public int Version { get; set; } = 3;
@@ -259,6 +267,7 @@ namespace Virtual3D.Core
             public float EditorCameraPitch { get; set; }
             public CameraComponentData? EditorCameraSettings { get; set; }
             public RenderSettingsData? RenderSettings { get; set; }
+            public List<PostProcessData>? PostProcesses { get; set; }
             public List<NodeData> Roots { get; set; } = new List<NodeData>();
         }
 
@@ -550,7 +559,223 @@ namespace Virtual3D.Core
                 string ownerId = nix.Node?.StableId ?? "";
                 return "ref_ix:id:" + ownerId + "#" + nix.GetType().Name;
             }
+            if (val is Enum)
+                return Convert.ToInt32(val);
             return val;
+        }
+
+        private static readonly HashSet<string> PostProcessSkipProps = new(StringComparer.Ordinal)
+        {
+            "Name", "Presets", "IsAltered", "Enabled"
+        };
+
+        private static bool IsPostProcessPropertySerializable(Type type)
+        {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal))
+                return true;
+            if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4))
+                return true;
+            return false;
+        }
+
+        private static List<PostProcessData> SerializePostProcesses(IReadOnlyList<PostProcess>? list)
+        {
+            var result = new List<PostProcessData>();
+            if (list == null) return result;
+
+            foreach (var pp in list)
+            {
+                var data = new PostProcessData
+                {
+                    TypeName = pp.GetType().FullName ?? pp.GetType().Name,
+                    Enabled = pp.Enabled
+                };
+
+                var props = pp.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .GroupBy(p => p.Name)
+                    .Select(g => g.First());
+
+                foreach (var prop in props)
+                {
+                    if (!prop.CanRead || !prop.CanWrite) continue;
+                    if (PostProcessSkipProps.Contains(prop.Name)) continue;
+                    if (prop.GetIndexParameters().Length > 0) continue;
+                    if (!IsPostProcessPropertySerializable(prop.PropertyType)) continue;
+
+                    try
+                    {
+                        object? val = prop.GetValue(pp);
+                        if (val == null) continue;
+
+                        data.Properties[prop.Name] = SerializePropertyVal(val);
+                    }
+                    catch { /* skip unreadable */ }
+                }
+
+                result.Add(data);
+            }
+
+            return result;
+        }
+
+        private static List<PostProcessData>? _pendingPostProcessLoad;
+        private static bool? _pendingLegacyEnableSsr;
+
+        /// <summary>
+        /// Apply any post-process settings deferred because the live stack was empty at load time
+        /// (e.g. scene opened before SceneView finished creating InstancePostProcesses).
+        /// </summary>
+        public static void ApplyPendingPostProcesses(IList<PostProcess>? live)
+        {
+            if (_pendingPostProcessLoad == null && !_pendingLegacyEnableSsr.HasValue)
+                return;
+            ApplyPostProcesses(_pendingPostProcessLoad, live, _pendingLegacyEnableSsr);
+            _pendingPostProcessLoad = null;
+            _pendingLegacyEnableSsr = null;
+        }
+
+        private static void ApplyPostProcesses(List<PostProcessData>? saved, IList<PostProcess>? live, bool? legacyEnableSsr)
+        {
+            if (live == null || live.Count == 0)
+            {
+                _pendingPostProcessLoad = saved;
+                _pendingLegacyEnableSsr = legacyEnableSsr;
+                return;
+            }
+
+            if (saved != null && saved.Count > 0)
+            {
+                foreach (var data in saved)
+                {
+                    PostProcess? match = null;
+                    foreach (var pp in live)
+                    {
+                        string full = pp.GetType().FullName ?? "";
+                        string name = pp.GetType().Name;
+                        if (string.Equals(full, data.TypeName, StringComparison.Ordinal)
+                            || string.Equals(name, data.TypeName, StringComparison.Ordinal)
+                            || full.EndsWith("." + data.TypeName, StringComparison.Ordinal))
+                        {
+                            match = pp;
+                            break;
+                        }
+                    }
+                    if (match == null) continue;
+
+                    match.Enabled = data.Enabled;
+                    ApplyPostProcessProperties(match, data.Properties);
+                }
+            }
+            else if (legacyEnableSsr.HasValue)
+            {
+                // Older scenes only stored EnableCinematicSSR in RenderSettings.
+                foreach (var pp in live)
+                {
+                    if (pp is CinematicSSR)
+                        pp.Enabled = legacyEnableSsr.Value;
+                }
+            }
+
+            _pendingPostProcessLoad = null;
+            _pendingLegacyEnableSsr = null;
+        }
+
+        private static void ApplyPostProcessProperties(PostProcess target, Dictionary<string, object?>? properties)
+        {
+            if (properties == null || properties.Count == 0) return;
+
+            var type = target.GetType();
+            foreach (var kv in properties)
+            {
+                var prop = type.GetProperty(kv.Key, BindingFlags.Public | BindingFlags.Instance);
+                if (prop == null || !prop.CanWrite) continue;
+
+                try
+                {
+                    object? raw = kv.Value;
+                    if (raw is JsonElement je)
+                        raw = ConvertJsonElement(je, prop.PropertyType);
+                    if (raw == null) continue;
+
+                    if (prop.PropertyType.IsEnum)
+                    {
+                        if (raw is string es)
+                            prop.SetValue(target, Enum.Parse(prop.PropertyType, es, ignoreCase: true));
+                        else
+                            prop.SetValue(target, Enum.ToObject(prop.PropertyType, Convert.ToInt32(raw)));
+                        continue;
+                    }
+
+                    if (prop.PropertyType == typeof(Vector2) && raw is Vector2Data v2d)
+                    {
+                        prop.SetValue(target, v2d.ToVector2());
+                        continue;
+                    }
+                    if (prop.PropertyType == typeof(Vector3) && raw is Vector3Data v3d)
+                    {
+                        prop.SetValue(target, v3d.ToVector3());
+                        continue;
+                    }
+                    if (prop.PropertyType == typeof(Vector4) && raw is Vector4Data v4d)
+                    {
+                        prop.SetValue(target, v4d.ToVector4());
+                        continue;
+                    }
+
+                    // JsonElement → Dictionary round-trip may yield JsonElement for nested Vector*Data
+                    if (raw is JsonElement nested)
+                        raw = ConvertJsonElement(nested, prop.PropertyType);
+
+                    prop.SetValue(target, Convert.ChangeType(raw, prop.PropertyType));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneSerializer] PostProcess property '{kv.Key}' on {type.Name}: {ex.Message}");
+                }
+            }
+        }
+
+        private static object? ConvertJsonElement(JsonElement je, Type targetType)
+        {
+            if (je.ValueKind == JsonValueKind.Null || je.ValueKind == JsonValueKind.Undefined)
+                return null;
+
+            if (targetType == typeof(string))
+                return je.GetString();
+            if (targetType == typeof(bool))
+                return je.GetBoolean();
+            if (targetType == typeof(int) || targetType == typeof(int?))
+                return je.TryGetInt32(out int i) ? i : Convert.ToInt32(je.GetDouble());
+            if (targetType == typeof(float) || targetType == typeof(float?))
+                return (float)je.GetDouble();
+            if (targetType == typeof(double) || targetType == typeof(double?))
+                return je.GetDouble();
+            if (targetType == typeof(long) || targetType == typeof(long?))
+                return je.TryGetInt64(out long l) ? l : (long)je.GetDouble();
+            if (targetType.IsEnum)
+            {
+                if (je.ValueKind == JsonValueKind.String)
+                    return Enum.Parse(targetType, je.GetString()!, ignoreCase: true);
+                return Enum.ToObject(targetType, je.GetInt32());
+            }
+            if (targetType == typeof(Vector2))
+            {
+                var d = JsonSerializer.Deserialize<Vector2Data>(je.GetRawText());
+                return d?.ToVector2();
+            }
+            if (targetType == typeof(Vector3))
+            {
+                var d = JsonSerializer.Deserialize<Vector3Data>(je.GetRawText());
+                return d?.ToVector3();
+            }
+            if (targetType == typeof(Vector4))
+            {
+                var d = JsonSerializer.Deserialize<Vector4Data>(je.GetRawText());
+                return d?.ToVector4();
+            }
+
+            return JsonSerializer.Deserialize(je.GetRawText(), targetType);
         }
 
         public static string SaveSceneToString(GameGraph graph, CameraComponent? activeGameCamera = null, GraphNode? editorCameraNode = null, float editorCameraYaw = 0f, float editorCameraPitch = 0f, string? navigationPath = null)
@@ -661,6 +886,22 @@ namespace Virtual3D.Core
                 RtEnableTemporal = RtSettings.EnableTemporal,
                 RtTemporalHistory = RtSettings.TemporalHistory
             };
+
+            scene.PostProcesses = SerializePostProcesses(GameRenderer.PostProcesses);
+
+            // Legacy flag: keep in sync with the Cinematic SSR list entry when present.
+            if (scene.PostProcesses != null)
+            {
+                foreach (var pp in scene.PostProcesses)
+                {
+                    if (pp.TypeName.EndsWith(".CinematicSSR", StringComparison.Ordinal) ||
+                        pp.TypeName.Equals("CinematicSSR", StringComparison.Ordinal))
+                    {
+                        scene.RenderSettings.EnableCinematicSSR = pp.Enabled;
+                        break;
+                    }
+                }
+            }
             
             // Save active camera reference
             if (activeGameCamera != null)
@@ -1050,6 +1291,8 @@ namespace Virtual3D.Core
                         Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
                     }
                 }
+
+                ApplyPostProcesses(scene.PostProcesses, GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
 
                 graph.NavMesh = null;
                 graph.Influences.Clear();

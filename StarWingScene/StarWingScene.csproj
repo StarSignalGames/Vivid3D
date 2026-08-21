@@ -278,6 +278,7 @@
     <Compile Include="Components\PilotNode.cs" Link="Nodes\PilotNode.cs" />
     <Compile Include="Components\SpaceStarfieldNode.cs" Link="Nodes\SpaceStarfieldNode.cs" />
     <Compile Include="Components\StarshipNode.cs" Link="Nodes\StarshipNode.cs" />
+    <Compile Include="assets\Materials\ssr1.cs" Link="Materials\ssr1.cs" />
     <Compile Include="assets\Materials\test1.cs" Link="Materials\test1.cs" />
     <Compile Include="assets\Materials\test2.cs" Link="Materials\test2.cs" />
     <Compile Include="assets\Materials\test3.cs" Link="Materials\test3.cs" />

@@ -46,6 +46,8 @@ namespace VirtualEditor.States
         private ICinematicEditor? _cinematicEditor;
         private INavigationDialog? _navigationDialog;
         private IRenderSettingsDialog? _renderSettingsDialog;
+        private IGlobalSettingsDialog? _globalSettingsDialog;
+        private IPostProcessEditor? _postProcessEditor;
         private readonly GuiSettingsSheet _guiSettingsSheet = new GuiSettingsSheet();
         private IConsoleWindow? _consoleWindow;
         private IInternetRadioWindow? _radioWindow;
@@ -115,6 +117,10 @@ namespace VirtualEditor.States
             int fbH = Window.FramebufferSize.Y;
 
             _uiRenderer = new Draw2D(fbW, fbH);
+            HdrDisplay.OnPresentModeChanged -= OnHdrPresentModeChanged;
+            HdrDisplay.OnPresentModeChanged += OnHdrPresentModeChanged;
+            // Apply global HDR from editor_config (may recreate swapchain to scRGB/HDR10).
+            HdrDisplay.Apply(recreateSwapchain: HdrDisplay.Enable);
 
             // Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
 
@@ -783,6 +789,8 @@ namespace VirtualEditor.States
             // --- Tools Menu ---
             var toolsMenu = new IVerticalMenu();
             toolsMenu.AddItem(new IMenuItem { Text = "Render Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenRenderSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = "Global Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenGlobalSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = "Post Processes", Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
             toolsMenu.AddItem(new IMenuItem { Text = "Scene Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = "GUI Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -2083,6 +2091,19 @@ namespace VirtualEditor.States
             }
         }
 
+        private void OnHdrPresentModeChanged()
+        {
+            try
+            {
+                _uiRenderer?.RecreateSwapchainPipelines();
+                VulkanRTManager.Current?.EnsurePresentTargetFormat();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] HDR present mode change: {ex.Message}");
+            }
+        }
+
         public override void ResizeState(ResizeEventArgs e)
         {
             base.ResizeState(e);
@@ -2231,6 +2252,7 @@ namespace VirtualEditor.States
 
             _uiRenderer?.Dispose();
             _uiRenderer = null;
+            HdrDisplay.OnPresentModeChanged -= OnHdrPresentModeChanged;
 
 
 
@@ -2348,6 +2370,36 @@ namespace VirtualEditor.States
             {
                 _renderSettingsDialog.IsVisible = !_renderSettingsDialog.IsVisible;
                 _renderSettingsDialog.IsEnabled = _renderSettingsDialog.IsVisible;
+            }
+        }
+
+        private void OpenGlobalSettings()
+        {
+            if (_globalSettingsDialog == null)
+            {
+                _globalSettingsDialog = new IGlobalSettingsDialog();
+                _globalSettingsDialog.Position = new Vector2(Window.ClientSize.X / 2 - 320, Window.ClientSize.Y / 2 - 210);
+                UI.AddControl(_globalSettingsDialog);
+            }
+            else
+            {
+                _globalSettingsDialog.IsVisible = !_globalSettingsDialog.IsVisible;
+                _globalSettingsDialog.IsEnabled = _globalSettingsDialog.IsVisible;
+            }
+        }
+
+        private void OpenPostProcesses()
+        {
+            if (_postProcessEditor == null)
+            {
+                _postProcessEditor = new IPostProcessEditor();
+                _postProcessEditor.Position = new Vector2(Window.ClientSize.X / 2f - 260f, Window.ClientSize.Y / 2f - 210f);
+                UI.AddControl(_postProcessEditor);
+            }
+            else
+            {
+                _postProcessEditor.IsVisible = !_postProcessEditor.IsVisible;
+                _postProcessEditor.IsEnabled = _postProcessEditor.IsVisible;
             }
         }
 

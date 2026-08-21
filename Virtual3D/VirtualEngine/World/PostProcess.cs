@@ -43,8 +43,8 @@ namespace Virtual3D.World
         [Browsable(false)]
         public abstract string Name { get; }
 
-        [Category("General")]
-        [Description("Whether this effect is currently active.")]
+        /// <summary>Toggled only via the Post Processes list checkbox — not shown in the property grid.</summary>
+        [Browsable(false)]
         public bool Enabled { get; set; } = false;
         
         [Browsable(false)]

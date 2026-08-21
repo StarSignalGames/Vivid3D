@@ -119,7 +119,10 @@ layout(push_constant) uniform Constants {
 
 layout(rg32ui, set = 2, binding = 0) uniform readonly uimage2D uVisBuffer;
 
-layout(set = 3, binding = 0) uniform sampler2D u_tex_tex2_A8B1B67;
+layout(set = 3, binding = 0) uniform sampler2D u_norm_MS_normal_4A16D429;
+layout(set = 3, binding = 1) uniform sampler2D u_tex_MS_basecolor_34B6371F;
+layout(set = 3, binding = 2) uniform sampler2D u_tex_MS_metallic_47A0A7E;
+layout(set = 3, binding = 3) uniform sampler2D u_tex_MS_roughness_4A578ED6;
 
 
 struct ResolvedVertex {
@@ -401,20 +404,37 @@ void main() {
     if ((mat.flags & 2) != 0)
     {
     
-    // --- Graph Output Overrides (Simple) ---
-    vec4 texColor_A8B1B67 = textureGrad(u_tex_tex2_A8B1B67, vTexCoord, duv_dx, duv_dy);
-    texColor_A8B1B67.rgb = pow(texColor_A8B1B67.rgb, vec3(2.2));
-    ivec2 texColor_A8B1B67_size = textureSize(u_tex_tex2_A8B1B67, 0);
-    vec2 texColor_A8B1B67_dx = duv_dx * vec2(texColor_A8B1B67_size);
-    vec2 texColor_A8B1B67_dy = duv_dy * vec2(texColor_A8B1B67_size);
-    float texColor_A8B1B67_maxD = max(dot(texColor_A8B1B67_dx, texColor_A8B1B67_dx), dot(texColor_A8B1B67_dy, texColor_A8B1B67_dy));
-    float texColor_A8B1B67_lod = max(0.0, 0.5 * log2(texColor_A8B1B67_maxD));
-    texColor_A8B1B67.a = clamp(texColor_A8B1B67.a * (1.0 + texColor_A8B1B67_lod * 0.75), 0.0, 1.0);
-    vec4 node_make4_56781915 = vec4(texColor_A8B1B67.r, texColor_A8B1B67.g, texColor_A8B1B67.b, texColor_A8B1B67.a);
-    albedo = node_make4_56781915.rgb;
-    alpha = node_make4_56781915.a;
-    emissive = node_make4_56781915.rgb;
-    metallic = -2.0;
+    // --- Graph Output Overrides ---
+    vec4 texColor_34B6371F = textureGrad(u_tex_MS_basecolor_34B6371F, vTexCoord, duv_dx, duv_dy);
+    texColor_34B6371F.rgb = pow(texColor_34B6371F.rgb, vec3(2.2));
+    ivec2 texColor_34B6371F_size = textureSize(u_tex_MS_basecolor_34B6371F, 0);
+    vec2 texColor_34B6371F_dx = duv_dx * vec2(texColor_34B6371F_size);
+    vec2 texColor_34B6371F_dy = duv_dy * vec2(texColor_34B6371F_size);
+    float texColor_34B6371F_maxD = max(dot(texColor_34B6371F_dx, texColor_34B6371F_dx), dot(texColor_34B6371F_dy, texColor_34B6371F_dy));
+    float texColor_34B6371F_lod = max(0.0, 0.5 * log2(texColor_34B6371F_maxD));
+    texColor_34B6371F.a = clamp(texColor_34B6371F.a * (1.0 + texColor_34B6371F_lod * 0.75), 0.0, 1.0);
+    albedo = texColor_34B6371F.rgb;
+    alpha = texColor_34B6371F.a;
+    vec4 texColor_47A0A7E = textureGrad(u_tex_MS_metallic_47A0A7E, vTexCoord, duv_dx, duv_dy);
+    ivec2 texColor_47A0A7E_size = textureSize(u_tex_MS_metallic_47A0A7E, 0);
+    vec2 texColor_47A0A7E_dx = duv_dx * vec2(texColor_47A0A7E_size);
+    vec2 texColor_47A0A7E_dy = duv_dy * vec2(texColor_47A0A7E_size);
+    float texColor_47A0A7E_maxD = max(dot(texColor_47A0A7E_dx, texColor_47A0A7E_dx), dot(texColor_47A0A7E_dy, texColor_47A0A7E_dy));
+    float texColor_47A0A7E_lod = max(0.0, 0.5 * log2(texColor_47A0A7E_maxD));
+    texColor_47A0A7E.a = clamp(texColor_47A0A7E.a * (1.0 + texColor_47A0A7E_lod * 0.75), 0.0, 1.0);
+    metallic = texColor_47A0A7E.r;
+    vec4 texColor_4A578ED6 = textureGrad(u_tex_MS_roughness_4A578ED6, vTexCoord, duv_dx, duv_dy);
+    ivec2 texColor_4A578ED6_size = textureSize(u_tex_MS_roughness_4A578ED6, 0);
+    vec2 texColor_4A578ED6_dx = duv_dx * vec2(texColor_4A578ED6_size);
+    vec2 texColor_4A578ED6_dy = duv_dy * vec2(texColor_4A578ED6_size);
+    float texColor_4A578ED6_maxD = max(dot(texColor_4A578ED6_dx, texColor_4A578ED6_dx), dot(texColor_4A578ED6_dy, texColor_4A578ED6_dy));
+    float texColor_4A578ED6_lod = max(0.0, 0.5 * log2(texColor_4A578ED6_maxD));
+    texColor_4A578ED6.a = clamp(texColor_4A578ED6.a * (1.0 + texColor_4A578ED6_lod * 0.75), 0.0, 1.0);
+    roughness = texColor_4A578ED6.r;
+    if (alpha < 0.001) discard;
+    vec3 normalSample_4A16D429 = textureGrad(u_norm_MS_normal_4A16D429, vTexCoord, duv_dx, duv_dy).rgb;
+    normalSample_4A16D429 = normalize(normalSample_4A16D429 * 2.0 - 1.0);
+    N = normalize(vTBN * normalSample_4A16D429);
 
     }
 

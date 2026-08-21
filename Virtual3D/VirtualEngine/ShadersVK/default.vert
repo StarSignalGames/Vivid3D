@@ -8,6 +8,10 @@ layout (location = 1) out vec4 Color;
 
 layout(push_constant) uniform PushConstants {
     mat4 projection;
+    float outputMode;
+    float paperWhite;
+    float uiBrightness;
+    float contentHdr;
 } push;
 
 void main()

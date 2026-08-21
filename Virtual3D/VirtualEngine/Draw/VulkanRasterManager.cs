@@ -622,6 +622,7 @@ namespace Virtual3D.Draw
 
         private Pipeline            _gizmoPipeline;
         private Virtual3D.Graphics.PipelineState _halGizmoPipeline = null!;
+        private Format _gizmoPresentFormat = Format.Undefined;
         public static Func<System.Collections.Generic.List<GraphNode>>? GetGizmoRoots;
         /// <summary>Present-thread: fill entity IDs that should receive the editor selection outline.</summary>
         public static Action<System.Collections.Generic.List<int>>? CollectSelectionOutlineEntities;
@@ -952,17 +953,19 @@ namespace Virtual3D.Draw
                 vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None, colorFormats: gridFormats, colorBlends: gridBlends);
             _gridPipeline = ((PipelineStateVK)_halGridPipeline).VkPipeline;
 
-            // Create gizmo pipeline: SDR UNORM after tonemap (HDR+ACES washes axis RGB).
+            // Create gizmo pipeline: after tonemap on the SceneView present target (SDR or HDR).
             var gizmoVertCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.vert.spv");
             var gizmoFragCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.frag.spv");
-            var gizmoFormats = new[] { Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm };
+            Format gizmoFmt = HdrDisplay.PresentColorFormat;
+            var gizmoFormats = new[] { VulkanConversions.FromVk(gizmoFmt) };
             var gizmoBlends = new[] { Virtual3D.Graphics.BlendState.Alpha };
             _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, false, false,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
                 vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
-                colorFormat: Format.R8G8B8A8Unorm, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
+                colorFormat: gizmoFmt, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
                 hasDepthAttachment: false, additiveBlend: false);
             _gizmoPipeline = ((PipelineStateVK)_halGizmoPipeline).VkPipeline;
+            _gizmoPresentFormat = gizmoFmt;
 
             _vk.DestroyShaderModule(_device, vertModule, null);
             _vk.DestroyShaderModule(_device, fragModule, null);
@@ -1040,8 +1043,75 @@ namespace Virtual3D.Draw
         private Matrix4 _outlineProj;
         private bool _gizmoMatricesValid;
 
+        /// <summary>
+        /// True when ACES (or any HDR post) lives on the post-process CB — raster skips
+        /// its own tonemap so SceneView does not blit a stale pre-PP SDR.
+        /// </summary>
+        private static bool ShouldDeferToneMapToPostProcess()
+        {
+            var gr = GameRenderer.Current;
+            if (gr == null)
+                return false;
+
+            var pps = gr.InstancePostProcesses;
+            for (int i = 0; i < pps.Count; i++)
+            {
+                // ACES is always the presentation tonemap when present in the stack.
+                if (pps[i] is AcesTonemapPostProcess)
+                    return true;
+                if (pps[i].Enabled)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private void EnsureGizmoPipelineForPresentFormat()
+        {
+            Format want = HdrDisplay.PresentColorFormat;
+            if (_halGizmoPipeline != null && _gizmoPresentFormat == want)
+                return;
+
+            try
+            {
+                _halGizmoPipeline?.Dispose();
+            }
+            catch { }
+            _halGizmoPipeline = null!;
+            _gizmoPipeline = default;
+
+            try
+            {
+                var gridVertexLayout = new Virtual3D.Graphics.VertexLayout
+                {
+                    Bindings = new[] { new Virtual3D.Graphics.VertexBindingDesc { Binding = 0, Stride = 64, PerInstance = false } },
+                    Attributes = new[]
+                    {
+                        new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 0, Format = Virtual3D.Graphics.GPUFormat.R32G32B32Sfloat, Offset = 0 },
+                        new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 4, Format = Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm, Offset = 28 }
+                    }
+                };
+                var gizmoVertCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.vert.spv");
+                var gizmoFragCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.frag.spv");
+                var gizmoFormats = new[] { VulkanConversions.FromVk(want) };
+                var gizmoBlends = new[] { Virtual3D.Graphics.BlendState.Alpha };
+                _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, false, false,
+                    new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
+                    vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                    colorFormat: want, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
+                    hasDepthAttachment: false, additiveBlend: false);
+                _gizmoPipeline = ((PipelineStateVK)_halGizmoPipeline).VkPipeline;
+                _gizmoPresentFormat = want;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRaster] Gizmo pipeline recreate failed: {ex.Message}");
+            }
+        }
+
         private void RenderGizmo(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
+            EnsureGizmoPipelineForPresentFormat();
             if (_halGizmoPipeline == null || _rt.MainSdrColorView.Handle == 0) return;
 
             List<GizmoDrawSnapshot>? draws = null;
@@ -6907,6 +6977,13 @@ namespace Virtual3D.Draw
             Profiler.EndSample("VK: Transparent User Materials");
 
             // Selection outline on HDR, then ACES, then gizmos on SDR.
+            // When a Vulkan post-process (motion blur, SSR, DoF, …) will rebuild SDR on the
+            // separate PP command buffer, skip raster tonemap/gizmos here. SceneView blits
+            // MainSdr without waiting for PP; at high FPS it almost always sampled the
+            // pre-PP tonemap and motion blur looked like a no-op (debug modes still "worked"
+            // because they replace the image with something obviously different when PP lands).
+            bool deferSdrToPostProcess = ShouldDeferToneMapToPostProcess();
+
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
                 var outlineIds = ((uint)_frameIndex < (uint)_outlineEntitySnapshots.Length)
@@ -6923,11 +7000,24 @@ namespace Virtual3D.Draw
             }
 
             Profiler.BeginSample("VK: ACES Tone Map");
-            RenderToneMapPass(cmd);
+            if (!deferSdrToPostProcess)
+                RenderToneMapPass(cmd);
             Profiler.EndSample("VK: ACES Tone Map");
 
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
-                RenderGizmo(cmd, vulkanProj, view);
+            {
+                if (deferSdrToPostProcess)
+                {
+                    // PP path re-tonemaps then draws gizmos via RenderToneMapAfterPostProcessing.
+                    _gizmoView = view;
+                    _gizmoProj = vulkanProj;
+                    _gizmoMatricesValid = true;
+                }
+                else
+                {
+                    RenderGizmo(cmd, vulkanProj, view);
+                }
+            }
 
             // Ensure HDR color output is readable by the UI blit (Draw2D samples this image)
             var uiColorBarrier = new ImageMemoryBarrier

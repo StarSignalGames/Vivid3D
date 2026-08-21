@@ -696,11 +696,26 @@ namespace VirtualEditor.UI
             }
 
             Console.WriteLine($"[SceneView] Active renderer backend: {GameRenderer.BackendName} (IsRustBackend={GameRenderer.IsRustBackend}, Graphics={Virtual3D.Graphics.Graphics.Backend})");
+            // 3D Vulkan post stack (editable via Tools → Post Processes). All off by default;
+            // enable only via the list toggle beside each effect name.
             GameRenderer.InstancePostProcesses.Add(new CinematicSSR
             {
-                Enabled = !useDx12 && Virtual3D.Draw.GameRenderer.EnableCinematicSSR,
+                Enabled = false,
                 DebugMode = 0
             });
+            if (!useDx12)
+            {
+                GameRenderer.InstancePostProcesses.Add(new CinematicMotionBlur
+                {
+                    Enabled = false,
+                    ShutterAngle = 0.5f,
+                    SampleCount = 64,
+                    Strength = 1.0f,
+                    DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
+                });
+            }
+            GameRenderer.InstancePostProcesses.Add(new AcesTonemapPostProcess { Enabled = false });
+            Virtual3D.Core.SceneSerializer.ApplyPendingPostProcesses(GameRenderer.InstancePostProcesses);
             if (useDx12)
             {
                 // GTAO/SSR are not parity-ready on DX12 — they only add noise/corruption over IBL.
@@ -719,17 +734,6 @@ namespace VirtualEditor.UI
             // Mid-play OpenScene applies HdrPath via SceneSerializer — restart IBL when it changes.
             Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
             Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied += NotifySceneEnvironmentChanged;
-
-            // Add standard Post Processes
-            var mblur = new CinematicMotionBlur
-            {
-                Enabled = true,
-                ShutterAngle = 0.5f,
-                SampleCount = 72,
-                Strength = 50,
-                DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
-            };
-   //         GameRenderer.InstancePostProcesses.Add(mblur);
 
             if (EditorGlobals.CurrentGraph == null)
             {
@@ -891,12 +895,6 @@ namespace VirtualEditor.UI
             // GameRenderer is created lazily on first OnRender — skip until then.
             if (GameRenderer == null)
                 return;
-
-            foreach (var postProcess in GameRenderer.InstancePostProcesses)
-            {
-                if (postProcess is CinematicSSR ssr)
-                    ssr.Enabled = Virtual3D.Draw.GameRenderer.EnableCinematicSSR;
-            }
 
             if (GameInput.IsKeyPressed(Keys.F10))
             {

@@ -2,7 +2,7 @@
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarWingScene", "StarWingScene.csproj", "{81759AD6-D73C-4609-8305-C984B4C9A638}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarWingScene", "StarWingScene.csproj", "{AF21D285-81D8-49C7-B8A0-2AADEECC886F}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -10,9 +10,9 @@ Global
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{81759AD6-D73C-4609-8305-C984B4C9A638}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{81759AD6-D73C-4609-8305-C984B4C9A638}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{81759AD6-D73C-4609-8305-C984B4C9A638}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{81759AD6-D73C-4609-8305-C984B4C9A638}.Release|Any CPU.Build.0 = Release|Any CPU
+		{AF21D285-81D8-49C7-B8A0-2AADEECC886F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AF21D285-81D8-49C7-B8A0-2AADEECC886F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AF21D285-81D8-49C7-B8A0-2AADEECC886F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AF21D285-81D8-49C7-B8A0-2AADEECC886F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

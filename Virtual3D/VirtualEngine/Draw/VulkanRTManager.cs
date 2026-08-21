@@ -323,6 +323,7 @@ namespace Virtual3D.Draw
         private DeviceMemory _mainSdrColorMemory;
         private ulong _mainSdrColorSize;
         private ImageView _mainSdrColorView;
+        private Format _mainSdrPresentFormat = Format.R8G8B8A8Unorm;
         // Stable copy for editor Game Preview: tonemap DontCares MainSdr every frame, but the
         // editor Draw2D submit that samples it may still be in flight — blit from this instead.
         private Image _uiStableSdrImage;
@@ -701,15 +702,36 @@ namespace Virtual3D.Draw
         {
             get
             {
+                EnsurePresentTargetFormat();
                 if (_sdrOutputTex == null || _sdrOutputTex.Width != _width || _sdrOutputTex.Height != _height)
                 {
                     _sdrOutputTex?.Dispose();
-                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _mainSdrColorImage, _mainSdrColorView, _sampler, Format.R8G8B8A8Unorm);
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _mainSdrColorImage, _mainSdrColorView, _sampler, _mainSdrPresentFormat);
                     vkTex.PreferredLayout = ImageLayout.General;
                     _sdrOutputTex = new Tex2D(vkTex);
                 }
                 return _sdrOutputTex;
             }
+        }
+
+        /// <summary>Recreate the SceneView present target when HDR mode changes format.</summary>
+        public void EnsurePresentTargetFormat()
+        {
+            Format want = HdrDisplay.PresentColorFormat;
+            if (_mainSdrColorImage.Handle != 0 && _mainSdrPresentFormat == want)
+                return;
+            if (_width <= 0 || _height <= 0)
+                return;
+
+            try { WaitForPostProcessGpuComplete(0); WaitForPostProcessGpuComplete(1); } catch { }
+            if (_mainSdrColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainSdrColorView, null);
+            if (_mainSdrColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainSdrColorImage, null);
+            if (_mainSdrColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainSdrColorMemory, null);
+            _mainSdrColorView = default; _mainSdrColorImage = default; _mainSdrColorMemory = default;
+            _sdrOutputTex?.Dispose();
+            _sdrOutputTex = null;
+            DestroyUiStableSdr();
+            CreateMainSdrColorImage();
         }
 
         /// <summary>
@@ -796,20 +818,21 @@ namespace Virtual3D.Draw
                 return;
 
             DestroyUiStableSdr();
+            Format fmt = _mainSdrPresentFormat != default ? _mainSdrPresentFormat : HdrDisplay.PresentColorFormat;
             (_uiStableSdrImage, _uiStableSdrMemory, _) = CreateInternalImage(
-                (uint)_width, (uint)_height, Format.R8G8B8A8Unorm,
+                (uint)_width, (uint)_height, fmt,
                 ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
             var viewInfo = new ImageViewCreateInfo
             {
                 SType = StructureType.ImageViewCreateInfo,
                 Image = _uiStableSdrImage,
                 ViewType = ImageViewType.Type2D,
-                Format = Format.R8G8B8A8Unorm,
+                Format = fmt,
                 SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
             };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _uiStableSdrView);
             var vkTex = new Virtual3D.Vulkan.VulkanTexture(
-                _ctx, (uint)_width, (uint)_height, _uiStableSdrImage, _uiStableSdrView, _sampler, Format.R8G8B8A8Unorm);
+                _ctx, (uint)_width, (uint)_height, _uiStableSdrImage, _uiStableSdrView, _sampler, fmt);
             vkTex.PreferredLayout = ImageLayout.General;
             _uiStableSdrTex = new Tex2D(vkTex);
         }
@@ -2299,6 +2322,10 @@ namespace Virtual3D.Draw
 
         private void CreateMainVelocityImage()
         {
+            if (_renderVelocityView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null); _renderVelocityView = default; }
+            if (_renderVelocityImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null); _renderVelocityImage = default; }
+            if (_renderVelocityMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null); _renderVelocityMemory = default; }
+
             (_renderVelocityImage, _renderVelocityMemory, _renderVelocitySize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
             Console.WriteLine($"[VulkanRTManager] MainVelocityImage handle: 0x{_renderVelocityImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVelocityImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
@@ -2332,10 +2359,14 @@ namespace Virtual3D.Draw
 
         private void CreateMainSdrColorImage()
         {
-            (_mainSdrColorImage, _mainSdrColorMemory, _mainSdrColorSize) = CreateInternalImage((uint)_width, (uint)_height, Format.R8G8B8A8Unorm, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x}");
-            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainSdrColorImage, ViewType = ImageViewType.Type2D, Format = Format.R8G8B8A8Unorm, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
+            Format presentFormat = HdrDisplay.PresentColorFormat;
+            (_mainSdrColorImage, _mainSdrColorMemory, _mainSdrColorSize) = CreateInternalImage((uint)_width, (uint)_height, presentFormat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x} format={presentFormat}");
+            var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainSdrColorImage, ViewType = ImageViewType.Type2D, Format = presentFormat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _mainSdrColorView);
+            _mainSdrPresentFormat = presentFormat;
+            _sdrOutputTex?.Dispose();
+            _sdrOutputTex = null;
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _mainSdrColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
         }
 
@@ -2407,26 +2438,32 @@ namespace Virtual3D.Draw
                 if (_renderColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderColorView, null);
                 if (_renderColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderColorImage, null);
                 if (_renderColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderColorMemory, null);
+                _renderColorView = default; _renderColorImage = default; _renderColorMemory = default;
 
                 if (_renderVelocityView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null);
                 if (_renderVelocityImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null);
                 if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
+                _renderVelocityView = default; _renderVelocityImage = default; _renderVelocityMemory = default;
 
                 if (_renderDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderDepthView, null);
                 if (_renderDepthImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderDepthImage, null);
                 if (_renderDepthMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderDepthMemory, null);
+                _renderDepthView = default; _renderDepthImage = default; _renderDepthMemory = default;
 
                 if (_renderNormalView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderNormalView, null);
                 if (_renderNormalImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderNormalImage, null);
                 if (_renderNormalMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderNormalMemory, null);
+                _renderNormalView = default; _renderNormalImage = default; _renderNormalMemory = default;
 
                 if (_renderAlbedoView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderAlbedoView, null);
                 if (_renderAlbedoImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderAlbedoImage, null);
                 if (_renderAlbedoMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderAlbedoMemory, null);
+                _renderAlbedoView = default; _renderAlbedoImage = default; _renderAlbedoMemory = default;
                 
                 if (_hybridHdrView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _hybridHdrView, null);
                 if (_hybridHdrImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _hybridHdrImage, null);
                 if (_hybridHdrMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _hybridHdrMemory, null);
+                _hybridHdrView = default; _hybridHdrImage = default; _hybridHdrMemory = default;
 
                 for (int i = 0; i < 2; i++)
                 {
@@ -2439,19 +2476,18 @@ namespace Virtual3D.Draw
                 if (_rayResultView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _rayResultView, null);
                 if (_rayResultImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _rayResultImage, null);
                 if (_rayResultMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _rayResultMemory, null);
+                _rayResultView = default; _rayResultImage = default; _rayResultMemory = default;
 
                 // Output Targets
                 if (_mainSdrColorView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainSdrColorView, null);
                 if (_mainSdrColorImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainSdrColorImage, null);
                 if (_mainSdrColorMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainSdrColorMemory, null);
-
-                if (_renderVelocityView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderVelocityView, null);
-                if (_renderVelocityImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVelocityImage, null);
-                if (_renderVelocityMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVelocityMemory, null);
+                _mainSdrColorView = default; _mainSdrColorImage = default; _mainSdrColorMemory = default;
 
                 if (_mainUpscaleOutputView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _mainUpscaleOutputView, null);
                 if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
                 if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
+                _mainUpscaleOutputView = default; _mainUpscaleOutputImage = default; _mainUpscaleOutputMemory = default;
             }
 
             // Create Color
@@ -2469,10 +2505,6 @@ namespace Virtual3D.Draw
             // Create Normal
             (_renderNormalImage, _renderNormalMemory, _renderNormalSize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
             _renderNormalView = CreateView(_renderNormalImage, Format.R16G16B16A16Sfloat);
-
-            // Create Velocity
-            (_renderVelocityImage, _renderVelocityMemory, _renderVelocitySize) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            _renderVelocityView = CreateView(_renderVelocityImage, Format.R16G16B16A16Sfloat);
             
             // Create Hybrid HDR (New)
             (_hybridHdrImage, _hybridHdrMemory, _) = CreateInternalImage((uint)w, (uint)h, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
@@ -2482,7 +2514,6 @@ namespace Virtual3D.Draw
                 TransitionImageLayout(cmd, _renderColorImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
                 TransitionImageLayout(cmd, _renderAlbedoImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
                 TransitionImageLayout(cmd, _renderNormalImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
-                TransitionImageLayout(cmd, _renderVelocityImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
                 TransitionImageLayout(cmd, _rayResultImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
                 TransitionImageLayout(cmd, _hybridHdrImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General);
             });
@@ -4492,8 +4523,15 @@ namespace Virtual3D.Draw
 
             if (wantsPostChain && postProcesses != null)
             {
+                AcesTonemapPostProcess? aces = null;
                 foreach (var pp in postProcesses)
                 {
+                    if (pp is AcesTonemapPostProcess tonemap)
+                    {
+                        aces = tonemap;
+                        continue; // ACES is HDR→SDR present, not an HDR ping-pong pass
+                    }
+
                     if (pp.Enabled)
                     {
                         pp.ApplyVulkan(this, _renderCommandBuffer, currentSrc, currentSrcView, currentDst, currentDstView, camera!);
@@ -4503,28 +4541,36 @@ namespace Virtual3D.Draw
                         var tmpView = currentSrcView; currentSrcView = currentDstView; currentDstView = tmpView;
                     }
                 }
-            }
 
-            if (anyApplied && currentSrc.Handle == _postProcessImages[fIdx].Handle)
+                if (anyApplied && currentSrc.Handle == _postProcessImages[fIdx].Handle)
+                {
+                    var copyBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _postProcessImages[fIdx], SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
+                    var dstBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = targetImg, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferWriteBit };
+                    var barriersCopy = stackalloc ImageMemoryBarrier[2] { copyBarrier, dstBarrier };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 2, barriersCopy);
+
+                    var subresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1);
+                    var region = new ImageCopy { SrcSubresource = subresource, DstSubresource = subresource, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1) };
+                    _ctx.Vk.CmdCopyImage(_renderCommandBuffer, _postProcessImages[fIdx], ImageLayout.General, targetImg, ImageLayout.General, 1, &region);
+
+                    var restoreBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = targetImg, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 1, &restoreBarrier);
+                }
+
+                // Presentation tonemap always runs when ACES is on the stack (raster deferred).
+                // Enabled ACES uses its Exposure/Contrast/Saturation; otherwise default present.
+                if (GameRenderer.Current?.RasterManager is VulkanRasterManager raster)
+                {
+                    if (aces != null && aces.Enabled)
+                        aces.ApplyVulkan(this, _renderCommandBuffer, targetImg, targetView, targetImg, targetView, camera!);
+                    else
+                        raster.RenderToneMapAfterPostProcessing(_renderCommandBuffer);
+                }
+            }
+            else if (anyApplied && GameRenderer.Current?.RasterManager is VulkanRasterManager rasterOnlyDof)
             {
-                var copyBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = _postProcessImages[fIdx], SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferReadBit };
-                var dstBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = targetImg, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, DstAccessMask = AccessFlags.TransferWriteBit };
-                var barriersCopy = stackalloc ImageMemoryBarrier[2] { copyBarrier, dstBarrier };
-                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 2, barriersCopy);
-
-                var subresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1);
-                var region = new ImageCopy { SrcSubresource = subresource, DstSubresource = subresource, Extent = new Extent3D((uint)_renderWidth, (uint)_renderHeight, 1) };
-                _ctx.Vk.CmdCopyImage(_renderCommandBuffer, _postProcessImages[fIdx], ImageLayout.General, targetImg, ImageLayout.General, 1, &region);
-
-                var restoreBarrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.General, NewLayout = ImageLayout.General, Image = targetImg, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), SrcAccessMask = AccessFlags.TransferWriteBit, DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit };
-                VulkanSync.SubmitBarriers(_ctx.Vk, _renderCommandBuffer, 0, 0, null, 0, null, 1, &restoreBarrier);
+                rasterOnlyDof.RenderToneMapAfterPostProcessing(_renderCommandBuffer);
             }
-
-            // Raster tone mapping ran before this independent post-process command
-            // buffer. Rebuild the SDR presentation image after an HDR effect such as
-            // CinematicSSR has been copied back into the scene color target.
-            if (anyApplied && GameRenderer.Current?.RasterManager is VulkanRasterManager raster)
-                raster.RenderToneMapAfterPostProcessing(_renderCommandBuffer);
         }
 
         public Tex2D GetNonGuiTexture(Tex2D tex)

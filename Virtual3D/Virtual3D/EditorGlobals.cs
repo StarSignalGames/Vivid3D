@@ -69,6 +69,13 @@ namespace VirtualEditor
     {
         public string ProjectPath { get; set; } = "";
         public bool ShowViewportGrid { get; set; }
+
+        // Display HDR (editor-global, Vulkan)
+        public bool EnableDisplayHdr { get; set; }
+        public string HdrOutputMode { get; set; } = "Auto";
+        public float HdrPaperWhiteNits { get; set; } = 200f;
+        public float HdrMaxNits { get; set; } = 1000f;
+        public float HdrUiBrightness { get; set; } = 1f;
     }
 
     public static class EditorGlobals
@@ -231,7 +238,12 @@ namespace VirtualEditor
                 var config = new EditorConfig
                 {
                     ProjectPath = ProjectInfo.CurrentProjectPath,
-                    ShowViewportGrid = ShowViewportGrid
+                    ShowViewportGrid = ShowViewportGrid,
+                    EnableDisplayHdr = Virtual3D.Draw.HdrDisplay.Enable,
+                    HdrOutputMode = Virtual3D.Draw.HdrDisplay.PreferredMode.ToString(),
+                    HdrPaperWhiteNits = Virtual3D.Draw.HdrDisplay.PaperWhiteNits,
+                    HdrMaxNits = Virtual3D.Draw.HdrDisplay.MaxNits,
+                    HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness
                 };
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(ConfigFilePath, json);
@@ -261,6 +273,14 @@ namespace VirtualEditor
                         {
                             ProjectInfo.CurrentProjectPath = config.ProjectPath;
                         }
+
+                        Virtual3D.Draw.HdrDisplay.Enable = config.EnableDisplayHdr;
+                        if (Enum.TryParse<Virtual3D.Draw.HdrOutputMode>(config.HdrOutputMode ?? "Auto", out var hdrMode))
+                            Virtual3D.Draw.HdrDisplay.PreferredMode = hdrMode;
+                        Virtual3D.Draw.HdrDisplay.PaperWhiteNits = config.HdrPaperWhiteNits > 1f ? config.HdrPaperWhiteNits : 200f;
+                        Virtual3D.Draw.HdrDisplay.MaxNits = config.HdrMaxNits > 1f ? config.HdrMaxNits : 1000f;
+                        Virtual3D.Draw.HdrDisplay.UiBrightness = config.HdrUiBrightness > 0.01f ? config.HdrUiBrightness : 1f;
+                        Virtual3D.Draw.HdrDisplay.ClampSettings();
                     }
                 }
             }
