@@ -100,6 +100,9 @@ namespace Virtual3D.Draw
         private Matrix4[] _lastShadowView = new Matrix4[MaxShadowSlots];
         private Matrix4[] _lastShadowProj = new Matrix4[MaxShadowSlots];
         private bool[] _shadowMapValid = new bool[MaxShadowSlots];
+        /// <summary>Bumped when 2D shadow raster Y convention changes; forces remap rebuild.</summary>
+        private const int Shadow2DViewportConvention = 2;
+        private int _appliedShadow2DViewportConvention;
         private uint _shadowGeometryEpoch = 0;
         private uint[] _shadowGeometryEpochAtRender = new uint[MaxShadowSlots];
         private uint _lastVsmDemandGeometryEpoch = uint.MaxValue;
@@ -3393,7 +3396,7 @@ namespace Virtual3D.Draw
                 cull: Virtual3D.Graphics.CullMode.None);
             _shadowPipeline = ((PipelineStateVK)_halShadowPipeline).VkPipeline;
 
-            // Spot / directional 2D shadows: view*proj + flipped viewport (matches main Vulkan passes)
+            // Spot / directional 2D shadows: separate view+proj + flipped viewport
             var vert2DCode = VulkanShaderCompiler.LoadShaderBytes("shadow_bf_2d.vert.spv");
             var vert2DModule = CreateShaderModule(vert2DCode);
             var shaderStages2D = stackalloc PipelineShaderStageCreateInfo[2];
@@ -8230,6 +8233,12 @@ namespace Virtual3D.Draw
 
         private void RenderShadowsECS(CommandBuffer cmd, List<int> lightIndices, ECSRegistry registry)
         {
+            if (_appliedShadow2DViewportConvention != Shadow2DViewportConvention)
+            {
+                Array.Fill(_shadowMapValid, false);
+                _appliedShadow2DViewportConvention = Shadow2DViewportConvention;
+            }
+
             bool vsmEnabled = UseVirtualShadowMaps;
             bool mixedMode = vsmEnabled && GameRenderer.VsmPointLightsOnly;
             bool csmDirectional = !_minimalToolPreview && GameRenderer.EnableDirectionalCSM;
@@ -8444,8 +8453,10 @@ namespace Virtual3D.Draw
                         far = orthoSize * 4f;
                     }
 
-                    light.ShadowView = view * proj;
-                    light.ShadowProj = Matrix4.Identity;
+                    // Keep view/proj separate (same as VSM / shadow_bf_2d.vert). Combined packing
+                    // fights OpenTK row-major → GLSL column-major upload and breaks spot shadows.
+                    light.ShadowView = view;
+                    light.ShadowProj = proj;
                     _lastShadowView[slot] = light.ShadowView;
                     _lastShadowProj[slot] = light.ShadowProj;
                     registry.Lights[entityIdx] = light;
@@ -8466,10 +8477,10 @@ namespace Virtual3D.Draw
                         var texDS = _rt.TextureDescriptorSet;
                         BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadow2DPipeline, 0, 1, &texDS);
 
-                        // Match clustered Shadow2D's ndc*0.5+0.5 sampling convention.
-                        // A positive-height viewport mirrors the stored blocker rows, making
-                        // perspective spot shadows appear increasingly detached with distance.
-                        var viewport = new Viewport(0, shadowRes, shadowRes, -(float)shadowRes, 0, 1);
+                        // Positive viewport matches Shadow2D sampling (ndc * 0.5 + 0.5).
+                        // A flipped viewport was inverting blocker rows vs. projective UVs and
+                        // produced streaky/sheared spot shadows (CSM uses positive too).
+                        var viewport = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
                         SetViewport(cmd, in viewport);
                         var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
                         SetScissor(cmd, in scissor);

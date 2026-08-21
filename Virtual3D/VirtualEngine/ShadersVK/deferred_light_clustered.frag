@@ -293,14 +293,24 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
 float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
 
-    vec4 lightSpace = light.ShadowView * vec4(fragWorldPos, 1.0);
+    // Match shadow_bf_2d.vert / VSM: proj * view (matrices uploaded separately).
+    vec4 lightSpace = light.ShadowProj * light.ShadowView * vec4(fragWorldPos, 1.0);
     vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
     projCoords.xy = projCoords.xy * 0.5 + 0.5;
     projCoords.z = clamp(projCoords.z, 0.0, 1.0);
     if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0) return 1.0;
 
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
-    float bias = max(0.002 * (1.0 - cosTheta), 0.0005);
+    float bias;
+    if (light.Type == 2) {
+        // Perspective depth is non-linear — fixed depth bias opens a growing contact gap.
+        const float spotNear = 0.1;
+        float viewDepth = max(abs(lightSpace.w), spotNear);
+        float worldBias = max(0.04 * (1.0 - cosTheta), 0.003);
+        bias = max(worldBias * spotNear / (viewDepth * viewDepth), 1e-7);
+    } else {
+        bias = max(0.002 * (1.0 - cosTheta), 0.0005);
+    }
     float shadow = 0.0;
     // Use CPU-precomputed texel size — avoids dynamic textureSize() query inside the per-light loop
     vec2 texelSize = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);

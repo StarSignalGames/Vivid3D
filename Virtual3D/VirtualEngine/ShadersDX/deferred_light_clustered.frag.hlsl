@@ -370,7 +370,8 @@ float Shadow2D(float3 fragWorldPos, float3 N, float3 L_world, RTLight light)
 {
     if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
 
-    float4 lightSpace = mul(light.ShadowView, float4(fragWorldPos, 1.0));
+    // Match shadow raster / VSM: proj * view (uploaded separately).
+    float4 lightSpace = mul(light.ShadowProj, mul(light.ShadowView, float4(fragWorldPos, 1.0)));
     float3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
     projCoords.xy = projCoords.xy * 0.5 + 0.5;
     projCoords.z = clamp(projCoords.z, 0.0, 1.0);

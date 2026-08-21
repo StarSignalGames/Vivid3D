@@ -1134,9 +1134,8 @@ namespace Virtual3D.Graphics.DX12
                             shadowView = Matrix4.LookAt(pos, pos + lightDir, up);
                             shadowProj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.DegreesToRadians(Math.Max(l.OuterAngle * 2f, 1f)), 1f, 0.1f, Math.Max(l.Range, 1f)) * zR;
                         }
+                        // Raster with combined VP; upload view/proj separately for Shadow2D sampling.
                         RecordShadowMap(cmd, registry, map, shadowView * shadowProj);
-                        shadowView = shadowView * shadowProj;
-                        shadowProj = Matrix4.Identity;
                     }
 
                     l.ShadowView = shadowView;
@@ -1281,11 +1280,8 @@ namespace Virtual3D.Graphics.DX12
                 Height = map.Height,
                 LayerCount = 1
             });
-            // Same Y convention as RecordDirectionalCsm: D3D12 clip +Y maps to the top of a
-            // positive-height viewport, while clustered Shadow2D samples with Vulkan-style
-            // ndc*0.5+0.5 (Y+ → high V). Negative-height viewport flips the raster so spot/
-            // directional maps match sampling (avoids head-at-feet inverted silhouettes).
-            cmd.SetViewport(Viewport.FromSizeYFlipped(map.Width, map.Height));
+            // Positive viewport matches clustered Shadow2D ndc*0.5+0.5 sampling (same as CSM).
+            cmd.SetViewport(Viewport.FromSize(map.Width, map.Height));
             cmd.SetScissor(ScissorRect.FromSize((int)map.Width, (int)map.Height));
             cmd.BindPipeline(_shadowPipeline);
             DrawShadowCasters(cmd, registry, lightViewProj);

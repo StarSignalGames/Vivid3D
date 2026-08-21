@@ -40,7 +40,7 @@ float Shadow2DVolumetric(vec3 worldPos, vec3 L_world, RTLight light) {
     const float biasWorld = 0.05;
     vec3 biasedPos = worldPos + toLight * biasWorld;
 
-    vec4 lightSpace = light.ShadowView * vec4(biasedPos, 1.0);
+    vec4 lightSpace = light.ShadowProj * light.ShadowView * vec4(biasedPos, 1.0);
     vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
     projCoords.xy = projCoords.xy * 0.5 + 0.5;
     projCoords.z = clamp(projCoords.z, 0.0, 1.0);
