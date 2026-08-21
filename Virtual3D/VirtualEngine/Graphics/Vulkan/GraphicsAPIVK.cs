@@ -544,7 +544,11 @@ namespace Virtual3D.Graphics.Vulkan
                         DepthBiasSlopeFactor = desc.DepthBiasSlope,
                         DepthBiasClamp = desc.DepthBiasClamp
                     };
-                    var multisample = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = SampleCountFlags.Count1Bit };
+                    var multisample = new PipelineMultisampleStateCreateInfo
+                    {
+                        SType = StructureType.PipelineMultisampleStateCreateInfo,
+                        RasterizationSamples = VulkanConversions.ToVkSampleCount(desc.SampleCount > 0 ? desc.SampleCount : 1)
+                    };
                     var depth = new PipelineDepthStencilStateCreateInfo
                     {
                         SType = StructureType.PipelineDepthStencilStateCreateInfo,

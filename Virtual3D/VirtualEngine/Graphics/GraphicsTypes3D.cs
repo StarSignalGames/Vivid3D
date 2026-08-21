@@ -473,6 +473,8 @@ namespace Virtual3D.Graphics
         /// lighting so the BRDF LUT does not wrap at NdotV≈1 (Vulkan uses Clamp for the LUT).
         /// </summary>
         public bool BindlessWrapAnisoSamplers;
+        /// <summary>Rasterization sample count (1 = no MSAA). Must match the bound attachments.</summary>
+        public int SampleCount;
     }
 
     public struct ComputePipelineDesc

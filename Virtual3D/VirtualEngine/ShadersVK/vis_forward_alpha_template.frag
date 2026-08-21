@@ -5,6 +5,8 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_GOOGLE_include_directive : require
+#include "specular_aa.glsl"
 
 layout(location = 0) out vec4 outColor;
 
@@ -341,7 +343,7 @@ void main() {
         roughness = textureGrad(uTextures[nonuniformEXT(mat.roughnessMapIdx)], uv, duv_dx, duv_dy).r;
     }
     if ((mat.flags & 1) != 0) roughness = 1.0 - roughness;
-    roughness = clamp(roughness, 0.04, 1.0);
+    roughness = SpecularAARoughness(N, roughness);
 
     float metallic = mat.metallic;
     if (mat.metallicMapIdx >= 0) {

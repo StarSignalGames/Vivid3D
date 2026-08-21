@@ -28,6 +28,7 @@ void main()
     vRayDir = pos;
     
     gl_Position = push.uProjection * push.uView * vec4(pos, 1.0);
-    gl_Position.y = -gl_Position.y; // Flip Y for Vulkan
+    // Viewport is Y-flipped to match the rest of the scene (vis/terrain), so do NOT
+    // negate clip.y here — that would invert TAA jitter relative to the geometry.
     gl_Position.z = gl_Position.w; // Force to far plane
 }

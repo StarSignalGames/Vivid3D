@@ -36,6 +36,8 @@ namespace Virtual3D.Draw
         {
             public Matrix4 View;
             public Matrix4 PrevViewProj;
+            /// <summary>xy = this frame's projection jitter in NDC; removed from the velocity clip.</summary>
+            public Vector4 Jitter;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -477,10 +479,12 @@ namespace Virtual3D.Draw
 
         private void UpdateTerrainFrameUniforms(int frameIdx, Matrix4 view)
         {
+            var jitter = Renderer.CurrentJitter;
             var frameUniforms = new TerrainFrameUniforms
             {
                 View = view,
-                PrevViewProj = _rt.PrevViewProj
+                PrevViewProj = _rt.PrevViewProj,
+                Jitter = new Vector4(jitter.X, jitter.Y, 0f, 0f)
             };
             _terrainFrameUniformBuffers[frameIdx]!.Write(0, &frameUniforms, (ulong)sizeof(TerrainFrameUniforms));
         }
@@ -519,6 +523,12 @@ namespace Virtual3D.Draw
             _rt.GetOrImportMesh(renderable.Mesh);
             if (!_rt.TryGetCachedMesh(renderable.Mesh, out var meshRes))
                 return;
+
+            if (TerrainMsaaReady)
+            {
+                RenderTerrainPassMsaa(cmd, registry, entityIdx, terrain, meshRes, view, proj);
+                return;
+            }
 
             UpdateTerrainDescriptors(_frameIndex, terrain);
             UpdateTerrainFrameUniforms(_frameIndex, view);

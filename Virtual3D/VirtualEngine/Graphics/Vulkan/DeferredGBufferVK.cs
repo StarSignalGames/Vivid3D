@@ -88,7 +88,7 @@ namespace Virtual3D.Graphics.Vulkan
                 usage: TextureUsage.DepthStencil | TextureUsage.Sampled, depthAspect: true);
             Gtao = Wrap(rt.GtaoImage, rt.GtaoView, Math.Max(1u, Width / 2), Math.Max(1u, Height / 2), Format.R16Sfloat,
                 usage: TextureUsage.Sampled | TextureUsage.Storage);
-            SdrColor = Wrap(rt.MainSdrColorImage, rt.MainSdrColorView, (uint)Math.Max(1, rt.Width), (uint)Math.Max(1, rt.Height), Format.R8G8B8A8Unorm);
+            SdrColor = Wrap(rt.MainSdrColorImage, rt.MainSdrColorView, Width, Height, Format.R8G8B8A8Unorm);
 
             HalfAlbedo = Wrap(rt.HalfAlbedoImage, rt.HalfAlbedoView, HalfWidth, HalfHeight, Format.R16G16B16A16Sfloat);
             HalfNormal = Wrap(rt.HalfNormalImage, rt.HalfNormalView, HalfWidth, HalfHeight, Format.R16G16B16A16Sfloat);

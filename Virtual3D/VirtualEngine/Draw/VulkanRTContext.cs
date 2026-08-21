@@ -343,6 +343,18 @@ namespace Virtual3D.Draw
             var queueFamilies = stackalloc QueueFamilyProperties[(int)queueFamilyCount];
             _vk.GetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &queueFamilyCount, queueFamilies);
 
+            PhysicalDeviceProperties deviceProps;
+            _vk.GetPhysicalDeviceProperties(_physicalDevice, out deviceProps);
+            SampleCountFlags colorSamples = deviceProps.Limits.FramebufferColorSampleCounts;
+            SampleCountFlags depthSamples = deviceProps.Limits.FramebufferDepthSampleCounts;
+            SampleCountFlags supported = colorSamples & depthSamples;
+            int mask = 1;
+            if ((supported & SampleCountFlags.Count2Bit) != 0) mask |= 2;
+            if ((supported & SampleCountFlags.Count4Bit) != 0) mask |= 4;
+            if ((supported & SampleCountFlags.Count8Bit) != 0) mask |= 8;
+            GameRenderer.SupportedMsaaSampleMask = mask;
+            Console.WriteLine($"[Vulkan] MSAA sample mask: 0x{mask:X} (color={colorSamples}, depth={depthSamples})");
+
             _queueFamilyIndex = uint.MaxValue;
             _computeQueueFamilyIndex = uint.MaxValue;
             for (uint i = 0; i < queueFamilyCount; i++)

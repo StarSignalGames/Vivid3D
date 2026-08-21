@@ -1389,8 +1389,9 @@ namespace Virtual3D.World
             return set.Count == 0 ? null : set;
         }
 
-        private static RayCastHit FinalizeHit(RayCastHit hit, Vector3 start, Vector3 end)
+        private static RayCastHit FinalizeHit(RayCastHit? hit, Vector3 start, Vector3 end)
         {
+            hit ??= new RayCastHit { Hit = false };
             Vector3 delta = end - start;
             float len = delta.Length;
             Vector3 dir = len > 1e-8f ? delta / len : Vector3.Zero;

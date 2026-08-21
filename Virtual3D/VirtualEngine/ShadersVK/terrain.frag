@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "specular_aa.glsl"
 
 layout(location = 0) in vec2 vLayerUV;
 layout(location = 1) in vec3 vViewNormal;
@@ -87,22 +89,23 @@ void main() {
         // Roughness = base * (1 - smoothness * 0.7) keeps a sensible range [0.27, 0.9]
         // with the default white specular (spec=1), avoiding the mirror-like 0.04 behaviour.
         float spec = specularAccum / weightSum;
-        roughness = clamp(params.uSurface.x * (1.0 - spec * 0.7), 0.04, 1.0);
+        roughness = SpecularAARoughness(N, clamp(params.uSurface.x * (1.0 - spec * 0.7), 0.04, 1.0));
     } else {
         albedo = vec3(0.54, 0.58, 0.44);
         N = normalize(vViewNormal);
-        roughness = clamp(params.uSurface.x, 0.04, 1.0);
+        roughness = SpecularAARoughness(N, clamp(params.uSurface.x, 0.04, 1.0));
     }
 
     vec2 currNdc = vCurrClip.xy / max(vCurrClip.w, 1e-5);
     vec2 prevNdc = vPrevClip.xy / max(vPrevClip.w, 1e-5);
     vec2 vel = (currNdc - prevNdc) * 0.5;
+    vel.y = -vel.y; // Match Vulkan compute UV space (Y points down), same as the vis resolve
 
     float linearDepth = length(vViewPos);
 
     outLitColor = vec4(0.0, 0.0, 0.0, 1.0);
     outAlbedoRough = vec4(pow(albedo, vec3(2.2)), roughness);
     outNormalMetallic = vec4(N * 0.5 + 0.5, metallic);
-    outVelocityAO = vec4(vel, 0.0, ao);
+    outVelocityAO = vec4(vel, 1.0, ao);
     outLinearDepth = linearDepth;
 }

@@ -40,6 +40,10 @@ namespace VirtualEditor.UI
         private ICheckbox _chkHalfResShading = null!;
         private ICheckbox _chkHalfResResolve = null!;
         private ICheckbox _chkResolveTileSkip = null!;
+        private EnumSelector _selectSceneMsaa = null!;
+        private TextLabel _lblSceneMsaa = null!;
+        private EnumSelector _selectOverlayMsaa = null!;
+        private TextLabel _lblOverlayMsaa = null!;
         private ICheckbox _chkGpuDrivenInstances = null!;
         private ICheckbox _chkEditorGpuCull = null!;
         private ICheckbox _chkShowViewportGrid = null!;
@@ -702,6 +706,25 @@ namespace VirtualEditor.UI
             UpdateVolumetricSectionEnabled();
 
             var performance = CreateCategoryPanel(RenderSettingsCategory.Performance);
+            performance.AddChild(SectionLabel("Anti-Aliasing"));
+            _ = AddEnumSelectorRow(performance, "Scene MSAA", typeof(GameRenderer.MsaaQuality),
+                GameRenderer.SceneMsaaQuality, out _selectSceneMsaa, out _lblSceneMsaa);
+            _selectSceneMsaa.OnValueChanged = _ =>
+            {
+                if (_selectSceneMsaa.SelectedValue is GameRenderer.MsaaQuality q)
+                    GameRenderer.SceneMsaaQuality = q;
+                InvalidateRenderer();
+            };
+            var overlayMsaaRow = AddEnumSelectorRow(performance, "Overlay MSAA", typeof(GameRenderer.MsaaQuality),
+                GameRenderer.OverlayMsaaQuality, out _selectOverlayMsaa, out _lblOverlayMsaa);
+            _ = overlayMsaaRow;
+            _selectOverlayMsaa.OnValueChanged = _ =>
+            {
+                if (_selectOverlayMsaa.SelectedValue is GameRenderer.MsaaQuality q)
+                    GameRenderer.OverlayMsaaQuality = q;
+                InvalidateRenderer();
+            };
+
             performance.AddChild(SectionLabel("Resolution Paths"));
             _chkHalfResShading = AddCheckbox(performance, "Half-Res Deferred Shading", GameRenderer.HalfResShading);
             _chkHalfResShading.OnValueChanged = v => { GameRenderer.HalfResShading = v; InvalidateRenderer(); };
@@ -880,6 +903,10 @@ namespace VirtualEditor.UI
             _chkHalfResShading.IsChecked = GameRenderer.HalfResShading;
             _chkHalfResResolve.IsChecked = GameRenderer.HalfResResolve;
             _chkResolveTileSkip.IsChecked = GameRenderer.ResolveTileSkip;
+            if (!Equals(_selectSceneMsaa.SelectedValue, GameRenderer.SceneMsaaQuality))
+                _selectSceneMsaa.SelectedValue = GameRenderer.SceneMsaaQuality;
+            if (!Equals(_selectOverlayMsaa.SelectedValue, GameRenderer.OverlayMsaaQuality))
+                _selectOverlayMsaa.SelectedValue = GameRenderer.OverlayMsaaQuality;
             _chkGpuDrivenInstances.IsChecked = GameRenderer.GpuDrivenInstances;
             _chkEditorGpuCull.IsChecked = GameRenderer.EnableEditorGpuCull;
             _chkShowViewportGrid.IsChecked = EditorGlobals.ShowViewportGrid;
@@ -1195,6 +1222,8 @@ namespace VirtualEditor.UI
             GameRenderer.HalfResShading = false;
             GameRenderer.HalfResResolve = false;
             GameRenderer.ResolveTileSkip = false;
+            GameRenderer.SceneMsaaQuality = GameRenderer.MsaaQuality.Off;
+            GameRenderer.OverlayMsaaQuality = GameRenderer.MsaaQuality.Off;
             GameRenderer.GpuDrivenInstances = true;
             GameRenderer.EnableEditorGpuCull = false;
             EditorGlobals.ShowViewportGrid = true;

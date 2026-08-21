@@ -396,7 +396,10 @@ __kernel void raycast_batch_kernel(
             var finalResults = new RayCastHit[rayCount];
             if (rayCount == 0) return finalResults;
             if (!_isInitialized || _batchKernel == 0)
+            {
+                FillMissHits(finalResults);
                 return finalResults;
+            }
 
             // 1. Collect static mesh components only (OpenCL uses bind-pose + mesh BVH cache).
             var allComponents = new List<NodeComponent>();
@@ -509,6 +512,12 @@ __kernel void raycast_batch_kernel(
         private readonly int[] _overlayResN = new int[8];
         private readonly Vector4[] _overlayResNrm = new Vector4[8];
 
+        private static void FillMissHits(RayCastHit[] hits)
+        {
+            for (int i = 0; i < hits.Length; i++)
+                hits[i] ??= new RayCastHit { Hit = false };
+        }
+
         /// <summary>
         /// 6-axis editor guides: snapshot static instances when the ignore set / graph
         /// topology changes, then only upload rays and dispatch. Does not walk WorldMatrix
@@ -524,7 +533,10 @@ __kernel void raycast_batch_kernel(
             int rayCount = starts.Length;
             var finalResults = new RayCastHit[rayCount];
             if (rayCount == 0 || !_isInitialized || _batchKernel == 0)
+            {
+                FillMissHits(finalResults);
                 return finalResults;
+            }
 
             GraphNode? ignoreRoot = null;
             if (ignoreNodes != null)
@@ -547,7 +559,10 @@ __kernel void raycast_batch_kernel(
                 RebuildOverlayCache(graph, ignoreNodes, ignoreSubtrees, ignoreRoot, ignoreCount);
 
             if (_overlayGroups.Count == 0)
+            {
+                FillMissHits(finalResults);
                 return finalResults;
+            }
 
             int nRays = Math.Min(rayCount, _maxBatchSize);
             if (nRays > _overlayRayStarts.Length)

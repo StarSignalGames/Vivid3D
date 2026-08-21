@@ -30,7 +30,8 @@ namespace Virtual3D.Draw
             string ShaderStem,
             ForwardDepthMode DepthMode,
             ForwardBlendMode BlendMode,
-            bool DoubleSided);
+            bool DoubleSided,
+            int SampleCount);
 
         private readonly Dictionary<ForwardPipelineKey, Virtual3D.Graphics.PipelineState> _forwardPipelines = new();
         private readonly List<int> _forwardEntities = new(64);
@@ -122,13 +123,14 @@ namespace Virtual3D.Draw
             _forwardResourcesInitialized = true;
         }
 
-        private Virtual3D.Graphics.PipelineState GetForwardPipeline(MaterialForward material)
+        private Virtual3D.Graphics.PipelineState GetForwardPipeline(MaterialForward material, int sampleCount = 1)
         {
             var key = new ForwardPipelineKey(
                 material.ShaderStem,
                 material.DepthMode,
                 material.BlendMode,
-                material.DoubleSided);
+                material.DoubleSided,
+                Math.Max(1, sampleCount));
             if (_forwardPipelines.TryGetValue(key, out var cached))
                 return cached;
 
@@ -184,7 +186,8 @@ namespace Virtual3D.Draw
                 cull: material.DoubleSided ? Virtual3D.Graphics.CullMode.None : Virtual3D.Graphics.CullMode.Back,
                 colorBlends: [blend],
                 depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
-                hasDepthAttachment: true);
+                hasDepthAttachment: true,
+                sampleCount: Math.Max(1, sampleCount));
             _forwardPipelines.Add(key, cached);
             return cached;
         }
@@ -246,6 +249,13 @@ namespace Virtual3D.Draw
 
             EnsureForwardResources();
             UploadForwardData(registry, view, vulkanProj);
+
+            if (ForwardMsaaReady)
+            {
+                RenderForwardPassMsaa(cmd, registry);
+                return;
+            }
+
             TransitionTrackedLayout(
                 cmd,
                 _rt.MainDepthImage,
@@ -323,6 +333,42 @@ namespace Virtual3D.Draw
                 ref _mainDepthLayout,
                 ImageLayout.ShaderReadOnlyOptimal,
                 ImageAspectFlags.DepthBit);
+        }
+
+        private void RenderForwardPassMsaa(CommandBuffer cmd, ECSRegistry registry)
+        {
+            BeginForwardMsaaColorDepth(cmd, depthWrite: true);
+            var globalSet = GetGlobalDescriptorSet();
+            var shadowSet = _shadowDescriptorSet;
+            int samples = ForwardMsaaSampleCount;
+            for (uint drawIndex = 0; drawIndex < (uint)_forwardEntities.Count; drawIndex++)
+            {
+                int entity = _forwardEntities[(int)drawIndex];
+                ref var renderable = ref registry.Renderables[entity];
+                var material = (MaterialForward)renderable.Material!;
+                var pipeline = GetForwardPipeline(material, samples);
+                Hal(cmd).BindPipeline(pipeline);
+
+                var forwardSet = _forwardDescriptorSets[_frameIndex];
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, &forwardSet);
+                if (globalSet.Handle != 0)
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 1, 1, &globalSet);
+                if (shadowSet.Handle != 0)
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 2, 1, &shadowSet);
+                Hal(cmd).PushConstants(
+                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    0,
+                    sizeof(uint),
+                    &drawIndex);
+
+                var mesh = renderable.Mesh!;
+                var meshResource = _rt.GetOrImportMesh(mesh);
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+            }
+            EndForwardMsaaAndComposite(cmd);
+            ResolveMsaaDepthMinToMain(cmd, _rt.RenderWidth, _rt.RenderHeight);
         }
 
         private void DisposeForwardResources()

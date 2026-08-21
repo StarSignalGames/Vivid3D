@@ -390,6 +390,11 @@ namespace Virtual3D.Draw
             if (!RustRasterRecordingEnabled)
                 return false;
 
+            // MSAA resolve samples usampler2DMS; keep the C# path that pushes uMsaaSamples
+            // and binds the MSAA vis descriptor.
+            if (_rt.HasSceneMsaa)
+                return false;
+
             var p = new VirtualRustIO.ResolvePassParams
             {
                 CmdBuffer = (ulong)cmd.Handle,
@@ -407,7 +412,7 @@ namespace Virtual3D.Draw
                     TargetMaterialIndex = uint.MaxValue,
                     VisSampleScale = visScale,
                     EnableTileSkip = tileSkip | (GameRenderer.OdoDebugWireframe ? 2u : 0u),
-                    Padding = 0u,
+                    Padding = (uint)Math.Max(1, _rt.SceneMsaaSamples),
                 },
                 Pad = 0,
             };
@@ -444,6 +449,10 @@ namespace Virtual3D.Draw
             Matrix4 view, Matrix4 vulkanProj)
         {
             if (!RustRasterRecordingEnabled)
+                return false;
+
+            // MSAA vis uses inline resolve attachments the Rust recorder does not set up.
+            if (_rt.HasSceneMsaa)
                 return false;
 
             // The Rust vis path currently records only pipeline binds + indirect draws.

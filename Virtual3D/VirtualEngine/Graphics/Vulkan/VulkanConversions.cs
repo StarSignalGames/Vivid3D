@@ -244,6 +244,14 @@ namespace Virtual3D.Graphics.Vulkan
         public static Silk.NET.Vulkan.FrontFace ToVk(FrontFace face)
             => face == FrontFace.Clockwise ? Silk.NET.Vulkan.FrontFace.Clockwise : Silk.NET.Vulkan.FrontFace.CounterClockwise;
 
+        public static SampleCountFlags ToVkSampleCount(int samples) => samples switch
+        {
+            >= 8 => SampleCountFlags.Count8Bit,
+            4 => SampleCountFlags.Count4Bit,
+            2 => SampleCountFlags.Count2Bit,
+            _ => SampleCountFlags.Count1Bit
+        };
+
         public static ImageAspectFlags AspectFor(GPUFormat format)
             => format is GPUFormat.D32Sfloat or GPUFormat.D24UnormS8Uint
                 ? ImageAspectFlags.DepthBit

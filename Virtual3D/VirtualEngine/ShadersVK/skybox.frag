@@ -10,6 +10,10 @@ layout (set = 0, binding = 0) uniform samplerCube uSkybox;
 layout (set = 0, binding = 1) uniform sampler3D uFroxelVolume;
 layout (set = 0, binding = 2) uniform sampler2D uTransmittance;
 layout (set = 0, binding = 3) uniform sampler2D uMultiScatter;
+// 1× depth — used when Scene MSAA is off.
+layout (set = 0, binding = 4) uniform sampler2D uDepth1x;
+// MSAA depth after all opaque (mesh + terrain). Clear samples = true sky.
+layout (set = 0, binding = 5) uniform sampler2DMS uDepthMS;
 
 layout(push_constant) uniform Constants {
     mat4 uProjection;
@@ -27,9 +31,30 @@ layout(push_constant) uniform Constants {
     float uMoonPhase;
     float uNightFactor;
     float uStarSeed;
-    float uPad0;
+    float uMsaaSamples; // 1 = off; 2/4/8 = scene MSAA
     float uPad1;
 } push;
+
+float SkyCoverage()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    int msaa = int(push.uMsaaSamples + 0.5);
+    if (msaa <= 1) {
+        float d = texelFetch(uDepth1x, p, 0).r;
+        return d >= 0.999999 ? 1.0 : 0.0;
+    }
+
+    // Constant bound — AMD hangs on non-uniform fragment loops.
+    const int kMaxMsaa = 8;
+    int n = min(msaa, kMaxMsaa);
+    float clear = 0.0;
+    for (int s = 0; s < kMaxMsaa; ++s) {
+        if (s >= n) break;
+        if (texelFetch(uDepthMS, p, s).r >= 0.999999)
+            clear += 1.0;
+    }
+    return clear / float(n);
+}
 
 void main()
 {
@@ -72,5 +97,11 @@ void main()
         transmittance = froxelSample.a;
     }
 
-    outColor = vec4(volumetricLight + skyColor * transmittance, 1.0);
+    float skyW = SkyCoverage();
+    if (skyW < 1e-4)
+        discard;
+
+    // Alpha = sky fraction of MSAA samples still clear after opaque (mesh + terrain).
+    // Blend: SrcAlpha / OneMinusSrcAlpha → lit*(1-skyW) + sky*skyW.
+    outColor = vec4(volumetricLight + skyColor * transmittance, skyW);
 }

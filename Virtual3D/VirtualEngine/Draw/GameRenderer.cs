@@ -229,6 +229,55 @@ namespace Virtual3D.Draw
                 VsmSettings.AutoConfigureAtlas(w, h, shadowLights, pagesPerLight);
         }
 
+        /// <summary>Hardware MSAA sample count for scene vis-buffer / overlay passes.</summary>
+        public enum MsaaQuality
+        {
+            Off = 0,
+            X2 = 2,
+            X4 = 4,
+            X8 = 8
+        }
+
+        /// <summary>
+        /// Device-supported MSAA sample counts as a bit mask (bit N set ⇒ N samples OK).
+        /// Intersection of color + depth framebuffer sample counts; updated at Vulkan init.
+        /// </summary>
+        public static int SupportedMsaaSampleMask { get; set; } = 1 | 2 | 4 | 8;
+
+        /// <summary>Geometric MSAA on the vis-buffer opaque path (Off until validated on the device).</summary>
+        public static MsaaQuality SceneMsaaQuality { get; set; } = MsaaQuality.Off;
+
+        /// <summary>Independent MSAA for editor grid / gizmo overlays.</summary>
+        public static MsaaQuality OverlayMsaaQuality { get; set; } = MsaaQuality.Off;
+
+        /// <summary>Resolved sample count for scene MSAA (1 when Off or unsupported).</summary>
+        public static int SceneMsaaSampleCount => GetMsaaSampleCount(SceneMsaaQuality);
+
+        /// <summary>Resolved sample count for overlay MSAA (1 when Off or unsupported).</summary>
+        public static int OverlayMsaaSampleCount => GetMsaaSampleCount(OverlayMsaaQuality);
+
+        public static int GetMsaaSampleCount(MsaaQuality quality)
+        {
+            int requested = quality == MsaaQuality.Off ? 1 : (int)quality;
+            return ClampMsaaSampleCount(requested);
+        }
+
+        public static int ClampMsaaSampleCount(int samples)
+        {
+            if (samples <= 1)
+                return 1;
+            int mask = SupportedMsaaSampleMask;
+            if (mask <= 0)
+                mask = 1;
+            // Prefer the highest supported power-of-two at or below the request.
+            foreach (int candidate in new[] { 8, 4, 2 })
+            {
+                if (candidate <= samples && (mask & candidate) != 0)
+                    return candidate;
+            }
+            return 1;
+        }
+
         /// <summary>Half-res deferred shading with edge-aware upsample (Phase 4).</summary>
         public static bool HalfResShading { get; set; } = false;
 
@@ -356,6 +405,68 @@ namespace Virtual3D.Draw
         {
             get => Current != null ? Current._currentJitter : Vector2.Zero;
             set { if (Current != null) Current._currentJitter = value; }
+        }
+
+        private int _jitterPhase;
+
+        private static float Halton(int index, int radix)
+        {
+            float result = 0f;
+            float fraction = 1f / radix;
+            while (index > 0)
+            {
+                result += (index % radix) * fraction;
+                index /= radix;
+                fraction /= radix;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Next sub-pixel camera offset in NDC (added to clip.xy), from a Halton(2,3) sequence.
+        /// Only meaningful when a temporal accumulator is resolving the extra samples.
+        /// </summary>
+        private Vector2 NextHaltonJitter(int renderW, int renderH)
+        {
+            if (renderW <= 0 || renderH <= 0)
+                return Vector2.Zero;
+
+            _jitterPhase = (_jitterPhase + 1) % 16;
+            float px = Halton(_jitterPhase + 1, 2) - 0.5f;
+            float py = Halton(_jitterPhase + 1, 3) - 0.5f;
+            return new Vector2(2f * px / renderW, 2f * py / renderH);
+        }
+
+        /// <summary>
+        /// Offsets a projection by a sub-pixel NDC amount: <c>clip.xy += jitter * clip.w</c>.
+        /// Matrices are uploaded row-major into GLSL column-major (implicit transpose), so
+        /// shaders effectively do row-vector clips (<c>eye * Proj</c>). That means we offset
+        /// <b>columns</b> 0/1 by jitter × column 3 — not OpenTK rows.
+        /// </summary>
+        public static Matrix4 ApplyProjectionJitter(Matrix4 proj, Vector2 jitterNdc)
+        {
+            if (jitterNdc == Vector2.Zero)
+                return proj;
+            float jx = jitterNdc.X, jy = jitterNdc.Y;
+            float c30 = proj.M14, c31 = proj.M24, c32 = proj.M34, c33 = proj.M44;
+            proj.M11 += jx * c30; proj.M21 += jx * c31; proj.M31 += jx * c32; proj.M41 += jx * c33;
+            proj.M12 += jy * c30; proj.M22 += jy * c31; proj.M32 += jy * c32; proj.M42 += jy * c33;
+            return proj;
+        }
+
+        /// <summary>
+        /// Inverse of <see cref="ApplyProjectionJitter"/>. Motion vectors must be built against
+        /// an unjittered previous frame, or the jitter sequence itself shows up as camera motion.
+        /// </summary>
+        public static Matrix4 RemoveProjectionJitter(Matrix4 proj, Vector2 jitterNdc)
+        {
+            if (jitterNdc == Vector2.Zero)
+                return proj;
+            float jx = jitterNdc.X, jy = jitterNdc.Y;
+            float c30 = proj.M14, c31 = proj.M24, c32 = proj.M34, c33 = proj.M44;
+            proj.M11 -= jx * c30; proj.M21 -= jx * c31; proj.M31 -= jx * c32; proj.M41 -= jx * c33;
+            proj.M12 -= jy * c30; proj.M22 -= jy * c31; proj.M32 -= jy * c32; proj.M42 -= jy * c33;
+            return proj;
         }
 
         public static bool EnableVolumetricFog { get; set; } = true;
@@ -1235,6 +1346,13 @@ namespace Virtual3D.Draw
 
             var editorKeys = GetEditorStateKeys?.Invoke() ?? (null, Vector3.Zero, 0, 0);
 
+            // Sub-pixel jitter only pays off when a temporal accumulator resolves it; without
+            // one it is just a wobbling image.
+            PrevJitter = _currentJitter;
+            _currentJitter = (Upscaling == UpScalingType.TSR3 && _currentUpscaler != null && !SkipRaytracePass)
+                ? NextHaltonJitter(_renderWidth, _renderHeight)
+                : Vector2.Zero;
+
             // Determine if we can use the cached command buffer for this FrameIndex
             var cached = System.Threading.Volatile.Read(ref _cachedSnapshots[FrameIndex]);
             bool record = true;
@@ -1297,10 +1415,16 @@ namespace Virtual3D.Draw
                     // Check registry match directly on the main thread (completely allocation-free!)
                     if (_ecsWorld.Registry.Matches(cached.RegistrySnapshot))
                     {
-                        // Scene is static! Force jitter to Zero for temporal convergence and buffer reuse
-                        _currentJitter = Vector2.Zero;
+                        bool tsrActive = Upscaling == UpScalingType.TSR3 && _currentUpscaler != null && !SkipRaytracePass;
 
-                        canReuseCachedCommands = _frameCount >= _cacheReuseAllowedAfterFrame
+                        // TSR needs a fresh Halton offset every frame — including parked cameras.
+                        // Zeroing jitter here was producing blur-only output: the accumulator still
+                        // neighborhood-clamped, but there were no new sub-pixel samples to resolve.
+                        if (!tsrActive)
+                            _currentJitter = Vector2.Zero;
+
+                        canReuseCachedCommands = !tsrActive
+                            && _frameCount >= _cacheReuseAllowedAfterFrame
                             && !hasSkeletal
                             && (_rasterManager?.HasPendingUserMaterialPipelines != true)
                             && (_rasterManager?.BypassHiZFrames == 0)
@@ -1339,6 +1463,8 @@ namespace Virtual3D.Draw
                 cached.VisibleEntitiesSnapshot.AddRange(_ecsWorld.VisibleEntities);
                 
                 cached.ViewMatrix = viewMatrix;
+                // Keep the lens unjittered in the snapshot; RasterManager applies Halton after
+                // the Vulkan Z remap so Apply/Remove stay symmetric on the same matrix.
                 cached.ProjMatrix = camera.GetProjectionMatrix();
                 cached.Near = camera.NearPlane;
                 cached.Far = camera.FarPlane;
@@ -1487,6 +1613,10 @@ namespace Virtual3D.Draw
             bool needsRtSubmit = needsFullRtPass;
             rt.LastOutputIsHybrid = needsFullRtPass && rt.HybridHdrImage.Handle != 0;
 
+            // Passes read Renderer.CurrentJitter while recording. Pin it to the snapshot so the
+            // pushed offsets always describe the projection this frame was actually drawn with.
+            _currentJitter = snapshot.Jitter;
+
             if (!record)
             {
                 // We are not recording! Simply wait for fences and submit the pre-recorded command buffers directly on this thread.
@@ -1506,12 +1636,7 @@ namespace Virtual3D.Draw
                 }
                 
                 // 4. Upscaling Dispatch (Native Vulkan: TSR3 or FSR3)
-                if (Upscaling != UpScalingType.None && _currentUpscaler != null)
-                {
-                    Profiler.BeginSample($"{Upscaling} - Total");
-                    bool success = _currentUpscaler.Upscale(null, null, null, null, snapshot.Jitter);
-                    Profiler.EndSample($"{Upscaling} - Total");
-                }
+                TryDispatchUpscaler(rt, snapshot.Jitter, allowNativeUpscalers: true);
                 return;
             }
 
@@ -1573,16 +1698,51 @@ namespace Virtual3D.Draw
             // 3. Submit Post-Processing (waits on raster finished semaphore)
             rt.SubmitPostProcessing(needsFullRtPass, submitFrameIdx);
 
-            // 4. Upscaling Dispatch — native vendor SDKs (FSR3, DLSS) are skipped in editor to reduce
-            //    GPU load / isolate TDR risk; TSR3 is our own compute shader and is safe in editor.
-            bool upscalerSafeInEditor = Upscaling == UpScalingType.TSR3;
-            if (Upscaling != UpScalingType.None && _currentUpscaler != null &&
-                (upscalerSafeInEditor || ProjectInfo.Mode != EngineMode.Editor))
+            // 4. Upscaling Dispatch
+            TryDispatchUpscaler(rt, snapshot.Jitter, allowNativeUpscalers: ProjectInfo.Mode != EngineMode.Editor);
+        }
+
+        private static bool _warnedTsrPresentFormat;
+
+        /// <summary>
+        /// Runs the active upscaler and keeps <see cref="VulkanRTManager.UpscalePresentWritten"/>
+        /// in step, so presentation falls back to the tone-mapped render-resolution target
+        /// whenever the upscale pass is skipped.
+        /// </summary>
+        private void TryDispatchUpscaler(VulkanRTManager rt, Vector2 jitter, bool allowNativeUpscalers)
+        {
+            if (Upscaling == UpScalingType.None || _currentUpscaler == null)
             {
-                Profiler.BeginSample($"{Upscaling} - Total");
-                _currentUpscaler.Upscale(null, null, null, null, snapshot.Jitter);
-                Profiler.EndSample($"{Upscaling} - Total");
+                rt.UpscalePresentWritten = false;
+                return;
             }
+
+            // Native vendor SDKs (FSR3, DLSS) are skipped in the editor to reduce GPU load and
+            // isolate TDR risk; TSR3 is our own compute shader and is safe there.
+            if (!allowNativeUpscalers && Upscaling != UpScalingType.TSR3)
+            {
+                rt.UpscalePresentWritten = false;
+                return;
+            }
+
+            // TSR reconstructs into an UNORM8 image, so it can only own presentation while the
+            // swapchain is SDR. On an HDR present format the tone-mapped scene stays presented.
+            if (Upscaling == UpScalingType.TSR3 &&
+                (rt.MainUpscaleOutputImage.Handle == 0 || HdrDisplay.PresentColorFormat != Silk.NET.Vulkan.Format.R8G8B8A8Unorm))
+            {
+                if (!_warnedTsrPresentFormat)
+                {
+                    _warnedTsrPresentFormat = true;
+                    Console.WriteLine($"[GameRenderer] TSR disabled — present format {HdrDisplay.PresentColorFormat} is not UNORM8 (HDR output).");
+                }
+                rt.UpscalePresentWritten = false;
+                return;
+            }
+
+            Profiler.BeginSample($"{Upscaling} - Total");
+            if (!_currentUpscaler.Upscale(null, null, null, null, jitter))
+                rt.UpscalePresentWritten = false;
+            Profiler.EndSample($"{Upscaling} - Total");
         }
 
         public void InvalidateCache()
@@ -1682,8 +1842,15 @@ namespace Virtual3D.Draw
                 }
             }
 
-            int renderW = (Upscaling == UpScalingType.None) ? w : (int)(w * _renderScale);
-            int renderH = (Upscaling == UpScalingType.None) ? h : (int)(h * _renderScale);
+            // Scale applies with or without an upscaler: the whole post-raster chain (tone map,
+            // outline, overlays) runs at render resolution and the present step resamples.
+            // Tool previews stay 1:1 — they share the ambient Current renderer that the Render
+            // Settings dialog writes to, and a scaled preview would just thrash its targets.
+            float scale = (SkipRaytracePass || MinimalToolPreview)
+                ? 1.0f
+                : Math.Clamp(_renderScale, 0.25f, 2.0f);
+            int renderW = Math.Max(1, (int)(w * scale));
+            int renderH = Math.Max(1, (int)(h * scale));
 
             if (rt != null)
             {

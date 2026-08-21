@@ -384,6 +384,7 @@ void main()
     if (isSkeletal || skipLighting) metallic = 0.0;
 
     vec4 velAO = texelFetch(uGVelocityAO, gbufCoord, 0);
+    bool skipEnv = velAO.z < 0.0;
 
     vec4 clip     = vec4(snc.x, snc.y, depth, 1.0);
     vec4 viewPos  = push.uInverseProjection * clip;
@@ -485,7 +486,6 @@ void main()
     // contact occlusion and is intentionally applied to ambient/IBL only.
     float gtao = texture(uGtao, (vec2(gbufCoord) + 0.5) / vec2(textureSize(uGAlbedoRough, 0))).r;
     float ao = velAO.a * gtao;
-    bool skipEnv = velAO.z > 0.5;
     metallic = clamp(metallic, 0.0, 1.0);
     roughness = clamp(roughness, 0.04, 1.0);
 

@@ -5,6 +5,8 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_GOOGLE_include_directive : require
+#include "specular_aa.glsl"
 
 layout(location = 0) out vec4 outLitColor;
 layout(location = 1) out vec4 outAlbedoRough;
@@ -114,10 +116,11 @@ layout(push_constant) uniform Constants {
     uint uTargetMaterialIndex;
     uint uVisSampleScale;
     uint uEnableTileSkip;
-    uint _padding;
+    uint uMsaaSamples;
 } push;
 
 layout(rg32ui, set = 2, binding = 0) uniform readonly uimage2D uVisBuffer;
+layout(set = 2, binding = 1) uniform usampler2DMS uVisBufferMS;
 
 struct ResolvedVertex {
     vec3 pos;
@@ -169,33 +172,19 @@ vec2 GetUV(vec2 pixelPos, vec2 res, mat4 invProj, vec3 v0vs, vec3 v1vs, vec3 v2v
     return uv0 * b0 + uv1 * b1 + uv2 * b2;
 }
 
-void main() {
+bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
+              out vec4 lit, out vec4 albedoRough, out vec4 normalMetallic,
+              out vec4 velocityAO, out float linearDepth) {
     const uint kOdoVisTag = 0x80000000u;
 
-    ivec2 visSize = imageSize(uVisBuffer);
-    vec2 resolveRes = max(push.uScreenSize, vec2(1.0));
-    // Map resolve pixel → full-res vis texel (matches deferred gbuf/depth ratio mapping).
-    ivec2 screenCoord = clamp(
-        ivec2((gl_FragCoord.xy + 0.5) * vec2(visSize) / resolveRes - 0.5),
-        ivec2(0), visSize - ivec2(1));
+    lit = vec4(0.0);
+    albedoRough = vec4(0.0);
+    normalMetallic = vec4(0.0);
+    velocityAO = vec4(0.0);
+    linearDepth = 0.0;
 
-    if ((push.uEnableTileSkip & 1u) != 0u) {
-        const int kTileSize = 8;
-        ivec2 tileBase = (screenCoord / kTileSize) * kTileSize;
-        ivec2 visMax = ivec2(imageSize(uVisBuffer)) - ivec2(1);
-        bool anyHit = false;
-        for (int i = 0; i < 4 && !anyHit; ++i) {
-            ivec2 corner = tileBase + ivec2((i & 1) * (kTileSize - 1), (i >> 1) * (kTileSize - 1));
-            corner = clamp(corner, ivec2(0), visMax);
-            if (imageLoad(uVisBuffer, corner).x != 0u)
-                anyHit = true;
-        }
-        if (!anyHit)
-            discard;
-    }
-
-    uvec2 vis = imageLoad(uVisBuffer, screenCoord).xy;
-    if (vis.x == 0) discard; 
+    if (vis.x == 0u)
+        return false;
 
     uint primitiveID = vis.y;
     bool isOdo = (vis.x & kOdoVisTag) != 0u;
@@ -227,7 +216,7 @@ void main() {
         morphFactor = clusterInst.morphFactor;
 
         if (clusterPrimitiveOffset + 2u >= cluster.indexCount)
-            discard;
+            return false;
 
         uint clusterFirstIndex = cluster.firstIndex + clusterPrimitiveOffset;
         i0 = odoIndices[clusterFirstIndex + 0u];
@@ -252,7 +241,8 @@ void main() {
         i2 = indices[meshFirstIndex + 2u];
     }
 
-    if ((mat.flags & 2) != 0) discard;
+    if ((mat.flags & 2) != 0)
+        return false;
 
     vec2 uv;
     f16vec3 N;
@@ -261,7 +251,6 @@ void main() {
     vec2 duv_dx;
     vec2 duv_dy;
     vec2 vel;
-    float linearDepth;
 
     ResolvedVertex v0;
     ResolvedVertex v1;
@@ -303,7 +292,8 @@ void main() {
     vec3 N_plane = triN / area;
 
     float denom = dot(viewRay, N_plane);
-    if (abs(denom) < 1e-6) discard;
+    if (abs(denom) < 1e-6)
+        return false;
 
     float t = dot(v0vs, N_plane) / denom;
     vec3 P = viewRay * t;
@@ -331,25 +321,29 @@ void main() {
     duv_dy = uv_dy - uv;
     linearDepth = abs(P.z);
 
-    // Velocity
+    // Velocity: current = this fragment's UV (raster lands on pixel centers even when the
+    // projection is jittered). Previous = unjittered PrevViewProj. Subtract this frame's
+    // jitter so static geometry reports ~0 motion — analytic currClip left a Halton-sized
+    // residual that shook the whole frame when upscaling (render scale < 1).
     vec3 PprevWorld = (prevModelMat * vec4(v0.pos * b0 + v1.pos * b1 + v2.pos * b2, 1.0)).xyz;
     vec4 prevClip = resData.uPrevViewProj * vec4(PprevWorld, 1.0);
-    vec4 currClip = resData.uProjection * vec4(P, 1.0);
 
     vel = vec2(0.0);
-    if (prevClip.w > 0.0001 && currClip.w > 0.0001) {
-        vel = (currClip.xy / currClip.w - prevClip.xy / prevClip.w) * 0.5;
-        vel.y = -vel.y; // Match Vulkan compute UV space (Y points down)
+    if (prevClip.w > 0.0001) {
+        vec2 currUv = pixelPos / res;
+        vec2 prevUv = (prevClip.xy / prevClip.w) * vec2(0.5, -0.5) + 0.5;
+        vel = currUv - prevUv;
+        vel -= vec2(push.uJitter.x * 0.5, -push.uJitter.y * 0.5);
     }
 
     if (isOdo && (push.uEnableTileSkip & 2u) != 0u) {
+        // ODO wireframe early-out: write debug color and skip material shading.
         vec3 wireColor = vec3(0.10, 1.00, 0.18);
-        outLitColor = vec4(wireColor, 1.0);
-        outAlbedoRough = vec4(wireColor, 1.0);
-        outNormalMetallic = vec4(normalize(vec3(N)) * 0.5 + 0.5, 0.0);
-        outVelocityAO = vec4(vel, 1.0, 1.0);
-        outLinearDepth = linearDepth;
-        return;
+        lit = vec4(wireColor, 1.0);
+        albedoRough = vec4(wireColor, 1.0);
+        normalMetallic = vec4(normalize(vec3(N)) * 0.5 + 0.5, 0.0);
+        velocityAO = vec4(vel, 1.0, 1.0);
+        return true;
     }
 
     if (mat.normalMapIdx >= 0) {
@@ -374,7 +368,8 @@ void main() {
         albedo.a = clamp(albedo.a * float16_t(1.0 + lod * 0.75), 0.0hf, 1.0hf);
     }
     
-    if ((instanceFlags & 1u) == 0u && albedo.a < 0.5hf) discard;
+    if ((instanceFlags & 1u) == 0u && albedo.a < 0.5hf)
+        return false;
     
     // Separate metal/rough maps: REPLACE scalar with .r (original VK). Do NOT use max(RGB) —
     // that inflates metalness when G/B carry color noise and blows IBL on characters.
@@ -383,6 +378,7 @@ void main() {
         roughness = float16_t(textureGrad(uTextures[nonuniformEXT(mat.roughnessMapIdx)], uv, duv_dx, duv_dy).r);
     }
     if ((mat.flags & 1) != 0) roughness = 1.0hf - roughness;
+    roughness = float16_t(SpecularAARoughness(vec3(N), float(roughness)));
     roughness = clamp(roughness, 0.04hf, 1.0hf);
 
     float16_t metallic = float16_t(mat.metallic);
@@ -422,11 +418,146 @@ void main() {
         metallic = -2.0hf;
     }
 
-    outLitColor = vec4(vec3(emissive), 1.0);
-    outAlbedoRough = vec4(vec3(albedo.rgb), float(roughness));
+    lit = vec4(vec3(emissive), 1.0);
+    albedoRough = vec4(vec3(albedo.rgb), float(roughness));
     // Keep authored metallic for skeletal — -1 sentinel skipped IBL (hemi@1 vs IBL@envIntensity).
-    outNormalMetallic = vec4(vec3(N) * 0.5 + 0.5, float(metallic));
+    normalMetallic = vec4(vec3(N) * 0.5 + 0.5, float(metallic));
     float skipEnv = ((instanceFlags & 2u) != 0u) ? 1.0 : 0.0;
-    outVelocityAO = vec4(vel, skipEnv, float(ao));
-    outLinearDepth = linearDepth;
+    velocityAO = vec4(vel, skipEnv, float(ao));
+    return true;
+}
+
+vec4 EncodeSkipEnvCoverage(vec4 velocityAO, float coverage)
+{
+    float skip = velocityAO.z > 0.5 ? 1.0 : 0.0;
+    velocityAO.z = (skip > 0.5 ? -1.0 : 1.0) * clamp(coverage, 0.0, 1.0);
+    return velocityAO;
+}
+
+void main() {
+    ivec2 visSize = imageSize(uVisBuffer);
+    vec2 resolveRes = max(push.uScreenSize, vec2(1.0));
+    // Map resolve pixel → full-res vis texel (matches deferred gbuf/depth ratio mapping).
+    ivec2 screenCoord = clamp(
+        ivec2((gl_FragCoord.xy + 0.5) * vec2(visSize) / resolveRes - 0.5),
+        ivec2(0), visSize - ivec2(1));
+
+    uint msaaSamples = push.uMsaaSamples;
+    bool useMsaa = msaaSamples > 1u;
+    // Constant bound — AMD hangs on non-uniform loop limits in fragment shaders.
+    const int kMaxMsaa = 8;
+    int sampleCount = useMsaa ? int(min(msaaSamples, uint(kMaxMsaa))) : 1;
+
+    if ((push.uEnableTileSkip & 1u) != 0u) {
+        const int kTileSize = 8;
+        ivec2 tileBase = (screenCoord / kTileSize) * kTileSize;
+        ivec2 visMax = visSize - ivec2(1);
+        bool anyHit = false;
+        for (int i = 0; i < 4 && !anyHit; ++i) {
+            ivec2 corner = tileBase + ivec2((i & 1) * (kTileSize - 1), (i >> 1) * (kTileSize - 1));
+            corner = clamp(corner, ivec2(0), visMax);
+            if (useMsaa) {
+                for (int s = 0; s < kMaxMsaa && !anyHit; ++s) {
+                    if (s >= sampleCount) break;
+                    if (texelFetch(uVisBufferMS, corner, s).x != 0u)
+                        anyHit = true;
+                }
+            } else if (imageLoad(uVisBuffer, corner).x != 0u) {
+                anyHit = true;
+            }
+        }
+        if (!anyHit)
+            discard;
+    }
+
+    if (!useMsaa) {
+        uvec2 vis = imageLoad(uVisBuffer, screenCoord).xy;
+        vec4 lit, albedoRough, normalMetallic, velocityAO;
+        float linearDepth;
+        if (!ShadeVis(vis, screenCoord, visSize, lit, albedoRough, normalMetallic, velocityAO, linearDepth))
+            discard;
+        outLitColor = lit;
+        outAlbedoRough = albedoRough;
+        outNormalMetallic = normalMetallic;
+        outVelocityAO = EncodeSkipEnvCoverage(velocityAO, 1.0);
+        outLinearDepth = linearDepth;
+        return;
+    }
+
+    // MSAA: collect unique non-zero vis.x with sample-count weights (cap 8).
+    // Do NOT encode empty samples as sky coverage — those samples are often terrain
+    // (drawn later). Sky AA uses post-opaque MSAA depth clear fraction in skybox.frag.
+    uvec2 uniqueVis[8];
+    uint uniqueWeights[8];
+    int uniqueCount = 0;
+
+    for (int s = 0; s < kMaxMsaa; ++s) {
+        if (s >= sampleCount) break;
+        uvec2 vis = texelFetch(uVisBufferMS, screenCoord, s).xy;
+        if (vis.x == 0u)
+            continue;
+
+        int found = -1;
+        for (int u = 0; u < uniqueCount; ++u) {
+            if (uniqueVis[u].x == vis.x) {
+                found = u;
+                break;
+            }
+        }
+        if (found >= 0) {
+            uniqueWeights[found] += 1u;
+        } else if (uniqueCount < 8) {
+            uniqueVis[uniqueCount] = vis;
+            uniqueWeights[uniqueCount] = 1u;
+            uniqueCount++;
+        }
+    }
+
+    if (uniqueCount == 0)
+        discard;
+
+    vec4 lit, albedoRough, normalMetallic, velocityAO;
+    float linearDepth;
+    if (uniqueCount == 1) {
+        if (!ShadeVis(uniqueVis[0], screenCoord, visSize, lit, albedoRough, normalMetallic, velocityAO, linearDepth))
+            discard;
+        outLitColor = lit;
+        outAlbedoRough = albedoRough;
+        outNormalMetallic = normalMetallic;
+        outVelocityAO = EncodeSkipEnvCoverage(velocityAO, 1.0);
+        outLinearDepth = linearDepth;
+        return;
+    }
+
+    vec4 accLit = vec4(0.0);
+    vec4 accAlbedoRough = vec4(0.0);
+    vec4 accNormalMetallic = vec4(0.0);
+    vec4 accVelocityAO = vec4(0.0);
+    float accLinearDepth = 0.0;
+    float totalHitWeight = 0.0;
+
+    for (int u = 0; u < 8; ++u) {
+        if (u >= uniqueCount) break;
+        if (!ShadeVis(uniqueVis[u], screenCoord, visSize, lit, albedoRough, normalMetallic, velocityAO, linearDepth))
+            continue;
+
+        float w = float(uniqueWeights[u]);
+        accLit += lit * w;
+        accAlbedoRough += albedoRough * w;
+        accNormalMetallic += normalMetallic * w;
+        accVelocityAO += velocityAO * w;
+        accLinearDepth += linearDepth * w;
+        totalHitWeight += w;
+    }
+
+    if (totalHitWeight <= 0.0)
+        discard;
+
+    float invW = 1.0 / totalHitWeight;
+    outLitColor = accLit * invW;
+    outAlbedoRough = accAlbedoRough * invW;
+    vec3 avgN = normalize(accNormalMetallic.xyz * invW * 2.0 - 1.0);
+    outNormalMetallic = vec4(avgN * 0.5 + 0.5, accNormalMetallic.w * invW);
+    outVelocityAO = EncodeSkipEnvCoverage(accVelocityAO * invW, 1.0);
+    outLinearDepth = accLinearDepth * invW;
 }

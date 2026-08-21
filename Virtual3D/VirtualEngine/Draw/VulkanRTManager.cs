@@ -268,6 +268,15 @@ namespace Virtual3D.Draw
         private ulong _renderVisSize;
         private ImageView _renderVisView;
 
+        // Scene MSAA vis + depth (when SceneMsaaSampleCount > 1); 1× MainVis/MainDepth stay for lighting.
+        private Image _renderVisMsaaImage;
+        private DeviceMemory _renderVisMsaaMemory;
+        private ImageView _renderVisMsaaView;
+        private Image _renderDepthMsaaImage;
+        private DeviceMemory _renderDepthMsaaMemory;
+        private ImageView _renderDepthMsaaView;
+        private int _sceneMsaaSamples = 1;
+
         // VRS Image
         private Image _vrsImage;
         private DeviceMemory _vrsMemory;
@@ -538,6 +547,13 @@ namespace Virtual3D.Draw
         public ImageView MainUpscaleOutputView => _mainUpscaleOutputView;
         public Image MainVisImage => _renderVisImage;
         public ImageView MainVisView => _renderVisView;
+        public Image MainVisMsaaImage => _renderVisMsaaImage;
+        public ImageView MainVisMsaaView => _renderVisMsaaView;
+        public Image MainDepthMsaaImage => _renderDepthMsaaImage;
+        public ImageView MainDepthMsaaView => _renderDepthMsaaView;
+        /// <summary>Actual sample count of the MSAA vis/depth images (1 when Off).</summary>
+        public int SceneMsaaSamples => _sceneMsaaSamples;
+        public bool HasSceneMsaa => _sceneMsaaSamples > 1 && _renderVisMsaaView.Handle != 0;
         public ImageView MainVelocityView => _renderVelocityView;
         public Image HalfAlbedoImage => _halfAlbedoImage;
         public ImageView HalfAlbedoView => _halfAlbedoView;
@@ -564,7 +580,8 @@ namespace Virtual3D.Draw
         public Image HybridHdrImage => _hybridHdrImage;
         public ImageView HybridHdrView => _hybridHdrView;
         public ImageView RenderLinearDepthView => _renderLinearDepthView;
-        public (Image image, DeviceMemory memory, ulong size) CreatePublicInternalImage(uint width, uint height, Format format, ImageUsageFlags usage) => CreateInternalImage(width, height, format, usage);
+        public (Image image, DeviceMemory memory, ulong size) CreatePublicInternalImage(uint width, uint height, Format format, ImageUsageFlags usage, SampleCountFlags samples = SampleCountFlags.Count1Bit)
+            => CreateInternalImage(width, height, format, usage, samples);
         public ImageView CreatePublicView(Image image, Format format) => CreateView(image, format);
         public void TransitionPublicImageLayout(CommandBuffer cmd, Image image, Format format, ImageLayout oldLayout, ImageLayout newLayout) => TransitionImageLayout(cmd, image, format, oldLayout, newLayout);
         public void TransitionPublicMipImageLayout(CommandBuffer cmd, Image image, Format format, ImageLayout oldLayout, ImageLayout newLayout, uint mipLevels) => TransitionImageLayout(cmd, image, format, oldLayout, newLayout, ImageAspectFlags.ColorBit, mipLevels, 1);
@@ -594,26 +611,31 @@ namespace Virtual3D.Draw
             {
                 var curMethod = GameRenderer.Current != null ? GameRenderer.Current.Upscaling : GameRenderer.UpScalingType.None;
                 bool useHybrid = LastOutputIsHybrid && _hybridHdrImage.Handle != 0;
-                if (_colorOutputTex == null || _colorOutputTex.Width != _width || _colorOutputTex.Height != _height || _lastUpscaleMethod != curMethod || _lastUsesHybridOutput != useHybrid)
+
+                // Prefer the hybrid composition result when RT or skeletal content was composed into HDR.
+                // Otherwise, bypass the compositor and use the rasterizer output directly.
+                var img = (_hybridHdrImage.Handle != 0 && useHybrid) ? _hybridHdrImage : _renderColorImage;
+                var view = (_hybridHdrView.Handle != 0 && useHybrid) ? _hybridHdrView : _renderColorView;
+                var format = Format.R16G16B16A16Sfloat;
+                // HDR targets live at render resolution; the upscale output is display sized.
+                int texW = _renderWidth, texH = _renderHeight;
+
+                // If FSR3 or TSR is enabled, GameRenderer will typically use UpscaleOutputTex directly,
+                // but we keep this as a robust fallback for the UI.
+                if (_mainUpscaleOutputImage.Handle != 0 && (curMethod == GameRenderer.UpScalingType.FSR3 || curMethod == GameRenderer.UpScalingType.TSR3))
+                {
+                    img = _mainUpscaleOutputImage;
+                    view = _mainUpscaleOutputView;
+                    format = Format.R8G8B8A8Unorm;
+                    texW = _width; texH = _height;
+                }
+
+                if (_colorOutputTex == null || _colorOutputTex.Width != texW || _colorOutputTex.Height != texH || _lastUpscaleMethod != curMethod || _lastUsesHybridOutput != useHybrid)
                 {
                     _colorOutputTex?.Dispose();
                     _lastUpscaleMethod = curMethod;
                     _lastUsesHybridOutput = useHybrid;
-                    // Prefer the hybrid composition result when RT or skeletal content was composed into HDR.
-                    // Otherwise, bypass the compositor and use the rasterizer output directly.
-                    var img = (_hybridHdrImage.Handle != 0 && useHybrid) ? _hybridHdrImage : _renderColorImage;
-                    var view = (_hybridHdrView.Handle != 0 && useHybrid) ? _hybridHdrView : _renderColorView;
-                    var format = Format.R16G16B16A16Sfloat;
-                    
-                    // If FSR3 or TSR is enabled, GameRenderer will typically use UpscaleOutputTex directly,
-                    // but we keep this as a robust fallback for the UI.
-                    if (_mainUpscaleOutputImage.Handle != 0 && (curMethod == GameRenderer.UpScalingType.FSR3 || curMethod == GameRenderer.UpScalingType.TSR3))
-                    {
-                        img = _mainUpscaleOutputImage;
-                        view = _mainUpscaleOutputView;
-                        format = Format.R8G8B8A8Unorm;
-                    }
-                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, img, view, _sampler, format);
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)texW, (uint)texH, img, view, _sampler, format);
                     vkTex.PreferredLayout = ImageLayout.General;
                     _colorOutputTex = new Tex2D(vkTex);
                 }
@@ -625,10 +647,10 @@ namespace Virtual3D.Draw
         {
             get
             {
-                if (_rasterColorOutputTex == null || _rasterColorOutputTex.Width != _width || _rasterColorOutputTex.Height != _height)
+                if (_rasterColorOutputTex == null || _rasterColorOutputTex.Width != _renderWidth || _rasterColorOutputTex.Height != _renderHeight)
                 {
                     _rasterColorOutputTex?.Dispose();
-                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _renderColorImage, _renderColorView, _sampler, Format.R16G16B16A16Sfloat);
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_renderWidth, (uint)_renderHeight, _renderColorImage, _renderColorView, _sampler, Format.R16G16B16A16Sfloat);
                     vkTex.PreferredLayout = ImageLayout.General;
                     _rasterColorOutputTex = new Tex2D(vkTex);
                 }
@@ -711,21 +733,48 @@ namespace Virtual3D.Draw
                 return _upscaleOutputTex;
             }
         }
+        /// <summary>
+        /// Set by the upscaler once it has written <see cref="MainUpscaleOutputImage"/>, cleared
+        /// when the frame presents the tone-mapped target directly. Latched rather than derived
+        /// from the ambient renderer so a tool preview cannot flip the Scene View's present source.
+        /// </summary>
+        public bool UpscalePresentWritten { get; set; }
+
+        /// <summary>
+        /// True when the upscaler owns the presented image. The tone-mapped SDR target lives at
+        /// render resolution; the upscaler reconstructs it into <see cref="MainUpscaleOutputImage"/>
+        /// at display resolution.
+        /// </summary>
+        public bool UpscalePresentActive => UpscalePresentWritten && _mainUpscaleOutputImage.Handle != 0;
+
+        /// <summary>Image the UI must sample this frame — TSR output when upscaling, else the SDR target.</summary>
+        public Image PresentImage => UpscalePresentActive ? _mainUpscaleOutputImage : _mainSdrColorImage;
+        public int PresentWidth => UpscalePresentActive ? _width : _renderWidth;
+        public int PresentHeight => UpscalePresentActive ? _height : _renderHeight;
+        public Format PresentImageFormat => UpscalePresentActive ? Format.R8G8B8A8Unorm : _mainSdrPresentFormat;
+
         public Tex2D? SdrOutputTex
         {
             get
             {
                 EnsurePresentTargetFormat();
-                if (_sdrOutputTex == null || _sdrOutputTex.Width != _width || _sdrOutputTex.Height != _height)
+                bool upscaled = UpscalePresentActive;
+                int w = PresentWidth;
+                int h = PresentHeight;
+                if (_sdrOutputTex == null || _sdrOutputTexUpscaled != upscaled || _sdrOutputTex.Width != w || _sdrOutputTex.Height != h)
                 {
                     _sdrOutputTex?.Dispose();
-                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)_width, (uint)_height, _mainSdrColorImage, _mainSdrColorView, _sampler, _mainSdrPresentFormat);
+                    var img = upscaled ? _mainUpscaleOutputImage : _mainSdrColorImage;
+                    var view = upscaled ? _mainUpscaleOutputView : _mainSdrColorView;
+                    var vkTex = new Virtual3D.Vulkan.VulkanTexture(_ctx, (uint)w, (uint)h, img, view, _sampler, PresentImageFormat);
                     vkTex.PreferredLayout = ImageLayout.General;
                     _sdrOutputTex = new Tex2D(vkTex);
+                    _sdrOutputTexUpscaled = upscaled;
                 }
                 return _sdrOutputTex;
             }
         }
+        private bool _sdrOutputTexUpscaled;
 
         /// <summary>Recreate the SceneView present target when HDR mode changes format.</summary>
         public void EnsurePresentTargetFormat()
@@ -761,7 +810,11 @@ namespace Virtual3D.Draw
             if (_mainSdrColorImage.Handle == 0 || _width <= 0 || _height <= 0)
                 return;
 
-            EnsureUiStableSdrImage();
+            // Copy whatever the UI is presenting — with TSR that is the display-res upscale output.
+            var srcImage = PresentImage;
+            uint srcW = (uint)Math.Max(1, PresentWidth);
+            uint srcH = (uint)Math.Max(1, PresentHeight);
+            EnsureUiStableSdrImage(srcW, srcH, PresentImageFormat);
 
             ExecuteOneTimeCommands(cmd =>
             {
@@ -772,7 +825,7 @@ namespace Virtual3D.Draw
                     SType = StructureType.ImageMemoryBarrier,
                     OldLayout = ImageLayout.General,
                     NewLayout = ImageLayout.TransferSrcOptimal,
-                    Image = _mainSdrColorImage,
+                    Image = srcImage,
                     SubresourceRange = range,
                     SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit,
                     DstAccessMask = AccessFlags.TransferReadBit
@@ -793,9 +846,9 @@ namespace Virtual3D.Draw
                 {
                     SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
                     DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                    Extent = new Extent3D((uint)_width, (uint)_height, 1)
+                    Extent = new Extent3D(srcW, srcH, 1)
                 };
-                _ctx.Vk.CmdCopyImage(cmd, _mainSdrColorImage, ImageLayout.TransferSrcOptimal,
+                _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.TransferSrcOptimal,
                     _uiStableSdrImage, ImageLayout.TransferDstOptimal, 1, &region);
 
                 barriers[0] = new ImageMemoryBarrier
@@ -803,7 +856,7 @@ namespace Virtual3D.Draw
                     SType = StructureType.ImageMemoryBarrier,
                     OldLayout = ImageLayout.TransferSrcOptimal,
                     NewLayout = ImageLayout.General,
-                    Image = _mainSdrColorImage,
+                    Image = srcImage,
                     SubresourceRange = range,
                     SrcAccessMask = AccessFlags.TransferReadBit,
                     DstAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit
@@ -822,18 +875,20 @@ namespace Virtual3D.Draw
             });
         }
 
-        private void EnsureUiStableSdrImage()
+        private void EnsureUiStableSdrImage(uint width, uint height, Format format)
         {
+            Format fmt = format != default ? format : HdrDisplay.PresentColorFormat;
             if (_uiStableSdrImage.Handle != 0
                 && _uiStableSdrTex != null
-                && _uiStableSdrTex.Width == _width
-                && _uiStableSdrTex.Height == _height)
+                && _uiStableSdrTex.Width == (int)width
+                && _uiStableSdrTex.Height == (int)height
+                && _uiStableSdrFormat == fmt)
                 return;
 
             DestroyUiStableSdr();
-            Format fmt = _mainSdrPresentFormat != default ? _mainSdrPresentFormat : HdrDisplay.PresentColorFormat;
+            _uiStableSdrFormat = fmt;
             (_uiStableSdrImage, _uiStableSdrMemory, _) = CreateInternalImage(
-                (uint)_width, (uint)_height, fmt,
+                width, height, fmt,
                 ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
             var viewInfo = new ImageViewCreateInfo
             {
@@ -845,7 +900,7 @@ namespace Virtual3D.Draw
             };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _uiStableSdrView);
             var vkTex = new Virtual3D.Vulkan.VulkanTexture(
-                _ctx, (uint)_width, (uint)_height, _uiStableSdrImage, _uiStableSdrView, _sampler, fmt);
+                _ctx, width, height, _uiStableSdrImage, _uiStableSdrView, _sampler, fmt);
             vkTex.PreferredLayout = ImageLayout.General;
             _uiStableSdrTex = new Tex2D(vkTex);
         }
@@ -860,7 +915,9 @@ namespace Virtual3D.Draw
             _uiStableSdrView = default;
             _uiStableSdrImage = default;
             _uiStableSdrMemory = default;
+            _uiStableSdrFormat = default;
         }
+        private Format _uiStableSdrFormat;
 
         public int DenoiserDebugMode { get; set; } = 0;
 
@@ -897,6 +954,7 @@ namespace Virtual3D.Draw
             CreateGtaoImage();
             CreateMainUpscaleOutputImage();
             CreateMainVisImage();
+            CreateSceneMsaaImages();
             CreateHalfResImages();
             CreateVRSImage();
             CreateDenoiseImage();
@@ -945,6 +1003,24 @@ namespace Virtual3D.Draw
         }
 
         public void WaitIdle() => _ctx.SafeDeviceWaitIdle();
+
+        /// <summary>
+        /// Display-size resize for the owning view, called every frame. Render resolution belongs
+        /// to <see cref="GameRenderer"/> (Internal Render Scale); forcing it to the display size
+        /// here would disagree with EnsureResources and rebuild every render target twice a frame.
+        /// </summary>
+        /// <summary>
+        /// Resizes the presented (display) size, e.g. when the Scene View panel is dragged.
+        /// Render targets are rebuilt at <paramref name="renderScale"/> of it so the owning
+        /// renderer's EnsureResources agrees with the new size instead of rebuilding again.
+        /// </summary>
+        public void ResizeDisplay(int width, int height, float renderScale = 1.0f)
+        {
+            if (width == _width && height == _height && _renderColorImage.Handle != 0)
+                return;
+            float s = Math.Clamp(renderScale, 0.25f, 2.0f);
+            Resize(width, height, Math.Max(1, (int)(width * s)), Math.Max(1, (int)(height * s)));
+        }
 
         public void Resize(int width, int height, int renderW = 0, int renderH = 0)
         {
@@ -998,6 +1074,7 @@ namespace Virtual3D.Draw
             CreateGtaoImage();
             CreateMainUpscaleOutputImage();
             CreateMainVisImage();
+            CreateSceneMsaaImages();
             CreateHalfResImages();
             CreateVRSImage();
             CreateDenoiseImage();
@@ -1074,6 +1151,7 @@ namespace Virtual3D.Draw
             if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
             if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
             _mainUpscaleOutputView = default; _mainUpscaleOutputImage = default; _mainUpscaleOutputMemory = default;
+            UpscalePresentWritten = false;
 
             if (_renderLinearDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthView, null);
             if (_renderLinearDepthFullView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _renderLinearDepthFullView, null);
@@ -1092,6 +1170,8 @@ namespace Virtual3D.Draw
             if (_renderVisImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _renderVisImage, null);
             if (_renderVisMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _renderVisMemory, null);
             _renderVisView = default; _renderVisImage = default; _renderVisMemory = default;
+
+            DisposeSceneMsaaImages();
 
             if (_denoiseImageView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _denoiseImageView, null);
             if (_denoiseImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _denoiseImage, null);
@@ -1987,7 +2067,9 @@ namespace Virtual3D.Draw
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
         }
 
-        private (Image image, DeviceMemory memory, ulong size) CreateInternalImage(uint width, uint height, Format format, ImageUsageFlags usage)
+        private (Image image, DeviceMemory memory, ulong size) CreateInternalImage(
+            uint width, uint height, Format format, ImageUsageFlags usage,
+            SampleCountFlags samples = SampleCountFlags.Count1Bit)
         {
             bool isConcurrent = _ctx.QueueFamilyIndex != _ctx.ComputeQueueFamilyIndex;
             uint* queueFamilyIndices = stackalloc uint[2];
@@ -2005,7 +2087,7 @@ namespace Virtual3D.Draw
                 Extent = new Extent3D(width, height, 1),
                 MipLevels = 1,
                 ArrayLayers = 1,
-                Samples = SampleCountFlags.Count1Bit,
+                Samples = samples,
                 Tiling = ImageTiling.Optimal,
                 Usage = usage,
                 SharingMode = isConcurrent ? SharingMode.Concurrent : SharingMode.Exclusive,
@@ -2335,6 +2417,83 @@ namespace Virtual3D.Draw
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVisImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
         }
 
+        private void DisposeSceneMsaaImages()
+        {
+            if (_renderVisMsaaView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _renderVisMsaaView, null); _renderVisMsaaView = default; }
+            if (_renderVisMsaaImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _renderVisMsaaImage, null); _renderVisMsaaImage = default; }
+            if (_renderVisMsaaMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _renderVisMsaaMemory, null); _renderVisMsaaMemory = default; }
+            if (_renderDepthMsaaView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _renderDepthMsaaView, null); _renderDepthMsaaView = default; }
+            if (_renderDepthMsaaImage.Handle != 0) { _ctx.Vk.DestroyImage(_ctx.Device, _renderDepthMsaaImage, null); _renderDepthMsaaImage = default; }
+            if (_renderDepthMsaaMemory.Handle != 0) { _ctx.Vk.FreeMemory(_ctx.Device, _renderDepthMsaaMemory, null); _renderDepthMsaaMemory = default; }
+            _sceneMsaaSamples = 1;
+        }
+
+        /// <summary>
+        /// Allocates MSAA vis + depth when Scene MSAA &gt; 1×. Safe to call after 1× MainVis/MainDepth exist.
+        /// </summary>
+        public void EnsureSceneMsaaImages()
+        {
+            int samples = GameRenderer.SceneMsaaSampleCount;
+            if (samples <= 1)
+            {
+                if (_sceneMsaaSamples > 1)
+                    DisposeSceneMsaaImages();
+                return;
+            }
+
+            if (_sceneMsaaSamples == samples
+                && _renderVisMsaaView.Handle != 0
+                && _renderDepthMsaaView.Handle != 0)
+                return;
+
+            DisposeSceneMsaaImages();
+            CreateSceneMsaaImages(samples);
+        }
+
+        private void CreateSceneMsaaImages(int samples = -1)
+        {
+            if (samples < 0)
+                samples = GameRenderer.SceneMsaaSampleCount;
+            if (samples <= 1)
+            {
+                _sceneMsaaSamples = 1;
+                return;
+            }
+
+            var sampleFlags = Virtual3D.Graphics.Vulkan.VulkanConversions.ToVkSampleCount(samples);
+            // Sampled for usampler2DMS resolve; TransferSrc for optional SAMPLE_ZERO resolve into 1× vis.
+            (_renderVisMsaaImage, _renderVisMsaaMemory, _) = CreateInternalImage(
+                (uint)_renderWidth, (uint)_renderHeight, Format.R32G32Uint,
+                ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit,
+                sampleFlags);
+            var visViewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = _renderVisMsaaImage,
+                ViewType = ImageViewType.Type2D,
+                Format = Format.R32G32Uint,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            _ctx.Vk.CreateImageView(_ctx.Device, &visViewInfo, null, out _renderVisMsaaView);
+
+            (_renderDepthMsaaImage, _renderDepthMsaaMemory, _) = CreateInternalImage(
+                (uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat,
+                ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit,
+                sampleFlags);
+            var depthViewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = _renderDepthMsaaImage,
+                ViewType = ImageViewType.Type2D,
+                Format = Format.D32Sfloat,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1)
+            };
+            _ctx.Vk.CreateImageView(_ctx.Device, &depthViewInfo, null, out _renderDepthMsaaView);
+
+            _sceneMsaaSamples = samples;
+            Console.WriteLine($"[VulkanRTManager] Scene MSAA {samples}× vis/depth allocated ({_renderWidth}x{_renderHeight}).");
+        }
+
         private void CreateHybridHdrImage()
         {
             if (_hybridHdrView.Handle != 0) { _ctx.Vk.DestroyImageView(_ctx.Device, _hybridHdrView, null); _hybridHdrView = default; }
@@ -2348,7 +2507,7 @@ namespace Virtual3D.Draw
 
         private void CreateMainDepthImage()
         {
-            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
+            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
             Console.WriteLine($"[VulkanRTManager] MainDepthImage handle: 0x{_renderDepthImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderDepthImage, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderDepthView);
@@ -2439,8 +2598,10 @@ namespace Virtual3D.Draw
         private void CreateMainSdrColorImage()
         {
             Format presentFormat = HdrDisplay.PresentColorFormat;
-            (_mainSdrColorImage, _mainSdrColorMemory, _mainSdrColorSize) = CreateInternalImage((uint)_width, (uint)_height, presentFormat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
-            Console.WriteLine($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x} format={presentFormat}");
+            // Render resolution, not display: tone map, selection outline, grid and gizmos all
+            // draw here with the render-res viewport. An upscaler lifts it to display size.
+            (_mainSdrColorImage, _mainSdrColorMemory, _mainSdrColorSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, presentFormat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
+            Console.WriteLine($"[VulkanRTManager] MainSdrColorImage handle: 0x{_mainSdrColorImage.Handle:x} format={presentFormat} {_renderWidth}x{_renderHeight}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _mainSdrColorImage, ViewType = ImageViewType.Type2D, Format = presentFormat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _mainSdrColorView);
             _mainSdrPresentFormat = presentFormat;
@@ -2567,6 +2728,7 @@ namespace Virtual3D.Draw
                 if (_mainUpscaleOutputImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _mainUpscaleOutputImage, null);
                 if (_mainUpscaleOutputMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _mainUpscaleOutputMemory, null);
                 _mainUpscaleOutputView = default; _mainUpscaleOutputImage = default; _mainUpscaleOutputMemory = default;
+                UpscalePresentWritten = false;
             }
 
             // Create Color
@@ -2605,6 +2767,7 @@ namespace Virtual3D.Draw
             // Create Additional Targets
             CreateMainLinearDepthImage();
             CreateMainVisImage();
+            CreateSceneMsaaImages();
             CreateDenoiseImage();
             CreateHistoryImage();
             CreateHistoryNormalImage();
@@ -4460,6 +4623,7 @@ namespace Virtual3D.Draw
                     var zRemap = Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
                     var vProj = projMatrix * zRemap;
 
+                    // Snapshot proj is unjittered; raster applies Halton after Z remap.
                     PrevViewProj = viewMatrix * vProj;
                     PrevView = viewMatrix;
                     PrevCamPos = camPos;

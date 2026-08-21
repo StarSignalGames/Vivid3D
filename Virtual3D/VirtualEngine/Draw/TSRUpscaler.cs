@@ -24,8 +24,10 @@ namespace Virtual3D.Draw
 
         private int _width, _height;
         private int _renderWidth, _renderHeight;
-        private float _temporalWeight = 0.95f;
+        private float _temporalWeight = 0.92f;
         private bool _initialized;
+        /// <summary>False after history recreate until one clean frame has been written.</summary>
+        private bool _historyValid;
 
         private Pipeline _pipeline;
         private PipelineLayout _pipelineLayout;
@@ -82,6 +84,7 @@ namespace Virtual3D.Draw
             if (_historyMemory.Handle != 0) mgr.Context.Vk.FreeMemory(mgr.Context.Device, _historyMemory, null);
 
             CreateHistoryImage(mgr);
+            _historyValid = false;
         }
 
         private unsafe void CreateHistoryImage(VulkanRTManager mgr)
@@ -152,10 +155,14 @@ namespace Virtual3D.Draw
                     NewLayout = ImageLayout.General,
                     Image = _historyImage,
                     SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
-                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit
+                    DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.TransferWriteBit
                 };
                 VulkanSync.SubmitBarriers(mgr.Context.Vk, cmd, 0, 0, null, 0, null, 1, &barrier);
+                var black = new ClearColorValue(0f, 0f, 0f, 1f);
+                var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+                mgr.Context.Vk.CmdClearColorImage(cmd, _historyImage, ImageLayout.General, &black, 1, &range);
             });
+            _historyValid = false;
         }
 
         private unsafe void InitializeVulkan(VulkanRTManager mgr)
@@ -261,6 +268,11 @@ namespace Virtual3D.Draw
                 if (!_initialized) return false;
             }
 
+            // Never begin the pass without a valid source/target: the fence below is reset up
+            // front, so an abort after that point would strand the next frame's wait.
+            if (mgr.MainSdrColorView.Handle == 0 || mgr.MainUpscaleOutputView.Handle == 0)
+                return false;
+
             unsafe
             {
                 var cmd = _commandBuffers[GameRenderer.FrameIndex];
@@ -275,8 +287,15 @@ namespace Virtual3D.Draw
                 var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
                 mgr.Context.Vk.BeginCommandBuffer(cmd, &beginInfo);
 
-                var colorImg  = mgr.MainOutputImage;
-                var colorView = mgr.MainColorView;
+                // Source is the tone-mapped render-resolution frame (scene + grid + gizmos), so
+                // the accumulator works in display-referred SDR and its output can be presented
+                // directly. Sampling it with a linear clamp sampler performs the spatial upscale.
+                var colorImg  = mgr.MainSdrColorImage;
+                var colorView = mgr.MainSdrColorView;
+
+                // Jitter arrives in NDC (added to clip.xy). The raster viewport is Y-flipped, so
+                // a +Y clip offset moves the image up in UV space.
+                var jitterUv = new Vector2(jitter.X * 0.5f, -jitter.Y * 0.5f);
 
                 // Update Descriptor Set (host-side, C# owns descriptor lifecycle)
                 var colorInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = colorView, ImageLayout = ImageLayout.General };
@@ -319,8 +338,8 @@ namespace Virtual3D.Draw
                         {
                             RenderSize     = new Vector2(mgr.RenderWidth, mgr.RenderHeight),
                             DisplaySize    = new Vector2(mgr.Width, mgr.Height),
-                            JitterOffset   = -jitter,
-                            TemporalWeight = _temporalWeight,
+                            JitterOffset   = -jitterUv,
+                            TemporalWeight = _historyValid ? _temporalWeight : 0f,
                         },
                     };
                     recordedByRust = VirtualRustIO.Raster_RecordTSRUpscale(&tsrParams) != 0;
@@ -344,8 +363,8 @@ namespace Virtual3D.Draw
                     {
                         uRenderSize    = new Vector2(mgr.RenderWidth, mgr.RenderHeight),
                         uDisplaySize   = new Vector2(mgr.Width, mgr.Height),
-                        uJitterOffset  = -jitter,
-                        uTemporalWeight = _temporalWeight,
+                        uJitterOffset  = -jitterUv,
+                        uTemporalWeight = _historyValid ? _temporalWeight : 0f,
                     };
                     mgr.Context.Vk.CmdPushConstants(cmd, _pipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(TSRConstants), &constants);
                     mgr.Context.Vk.CmdDispatch(cmd, groupsX, groupsY, 1);
@@ -391,6 +410,8 @@ namespace Virtual3D.Draw
                 mgr.Context.SafeSubmit(cmd, _fences[fIdx], waitInfos, signalInfos);
             }
 
+            _historyValid = true;
+            mgr.UpscalePresentWritten = true;
             return true;
         }
 

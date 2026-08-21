@@ -1116,7 +1116,8 @@ namespace VirtualEditor.UI
                     _wasHiddenFromRender = false;
                 }
 
-                rt.Resize((int)viewportSize.X, (int)viewportSize.Y);
+                float renderScale = GameRenderer is GameRenderer scaleSource ? scaleSource.RenderScale : 1.0f;
+                rt.ResizeDisplay((int)viewportSize.X, (int)viewportSize.Y, renderScale);
             }
             else if (useDx12 && GameRenderer is GameRenderer csharpForResize)
             {
@@ -2692,7 +2693,7 @@ namespace VirtualEditor.UI
                 ignoreSubtrees: true, RayCastQuery.EditorOverlayGpu);
             for (int i = 0; i < meshHits.Length && i < _axisProbeHasHit.Length; i++)
             {
-                if (!meshHits[i].Hit || !IsValidAxisProbeHit(meshHits[i], selectedNode))
+                if (meshHits[i] == null || !meshHits[i].Hit || !IsValidAxisProbeHit(meshHits[i], selectedNode))
                     continue;
                 _axisProbeHasHit[i] = true;
                 _axisProbeEnds[i] = meshHits[i].Position;

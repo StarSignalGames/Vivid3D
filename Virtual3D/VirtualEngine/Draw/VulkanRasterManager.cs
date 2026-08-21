@@ -126,6 +126,19 @@ namespace Virtual3D.Draw
         private Pipeline _visPipelineNoCull; // Same as _visPipeline but CullModeFlags.None for double-sided geometry
         private Virtual3D.Graphics.PipelineState _halVisPipeline = null!;
         private Virtual3D.Graphics.PipelineState _halVisPipelineNoCull = null!;
+        private int _appliedSceneMsaaSamples = 1;
+        private bool _pendingSceneMsaaPipelineRecreate;
+        private Sampler _visMsaaNearestSampler;
+        private ImageLayout _mainVisMsaaLayout = ImageLayout.Undefined;
+        private ImageLayout _mainDepthMsaaLayout = ImageLayout.Undefined;
+        /// <summary>1×1 2-sample dummy so set=2 binding=1 stays a valid usampler2DMS when scene MSAA is Off.</summary>
+        private Image _dummyVisMsaaImage;
+        private DeviceMemory _dummyVisMsaaMemory;
+        private ImageView _dummyVisMsaaView;
+        /// <summary>1×1 2-sample dummy depth for skybox sampler2DMS when scene MSAA is Off.</summary>
+        private Image _dummyDepthMsaaImage;
+        private DeviceMemory _dummyDepthMsaaMemory;
+        private ImageView _dummyDepthMsaaView;
 
         private PipelineLayout _resolvePipelineLayout;
         private Pipeline _resolvePipeline;
@@ -723,7 +736,7 @@ namespace Virtual3D.Draw
             public uint uTargetMaterialIndex;
             public uint uVisSampleScale;
             public uint uEnableTileSkip;
-            public uint _padding; // GLSL push block is padded to 32 bytes in SPIR-V
+            public uint uMsaaSamples; // Scene MSAA sample count (1 when Off); GLSL push block is 32 bytes in SPIR-V
         }
 
         public struct SkyboxPushConstants
@@ -744,7 +757,8 @@ namespace Virtual3D.Draw
             public float MoonPhase;
             public float NightFactor;
             public float StarSeed;
-            public float Pad0;
+            /// <summary>1 = no scene MSAA; otherwise sample count for depth-MS sky coverage.</summary>
+            public float MsaaSamples;
             public float Pad1;
         }
 
@@ -774,13 +788,15 @@ namespace Virtual3D.Draw
 
         private void InitSkyboxPipeline()
         {
-            // Descriptor Set Layout for Skybox (Set 0): cube, froxel, transmittance, multi-scatter
-            var bindings = stackalloc DescriptorSetLayoutBinding[4];
+            // Descriptor Set Layout for Skybox (Set 0): cube, froxel, transmittance, multi-scatter, depth1x, depthMS
+            var bindings = stackalloc DescriptorSetLayoutBinding[6];
             bindings[0] = new DescriptorSetLayoutBinding { Binding = 0, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[1] = new DescriptorSetLayoutBinding { Binding = 1, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[2] = new DescriptorSetLayoutBinding { Binding = 2, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
             bindings[3] = new DescriptorSetLayoutBinding { Binding = 3, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
-            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 4, PBindings = bindings };
+            bindings[4] = new DescriptorSetLayoutBinding { Binding = 4, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
+            bindings[5] = new DescriptorSetLayoutBinding { Binding = 5, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.FragmentBit };
+            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 6, PBindings = bindings };
             _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _skyboxDescriptorLayout);
 
             var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit, Offset = 0, Size = (uint)sizeof(SkyboxPushConstants) };
@@ -797,9 +813,10 @@ namespace Virtual3D.Draw
 
             var vertCode = VulkanShaderCompiler.LoadShaderBytes("skybox.vert.spv");
             var fragCode = VulkanShaderCompiler.LoadShaderBytes("skybox.frag.spv");
-            _halSkyboxPipeline = CreateGraphicsPipeline(vertCode, fragCode, new[] { _skyboxDescriptorLayout }, 1, true, false,
+            _halSkyboxPipeline = CreateGraphicsPipeline(vertCode, fragCode, new[] { _skyboxDescriptorLayout }, 1, false, false,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(SkyboxPushConstants) } },
-                writeAlpha: true);
+                writeAlpha: true, additiveBlend: false, hasDepthAttachment: false,
+                colorBlends: new[] { Virtual3D.Graphics.BlendState.Alpha });
             _skyboxPipeline = ((PipelineStateVK)_halSkyboxPipeline).VkPipeline;
         }
 
@@ -988,11 +1005,11 @@ namespace Virtual3D.Draw
             Format gizmoFmt = HdrDisplay.PresentColorFormat;
             var gizmoFormats = new[] { VulkanConversions.FromVk(gizmoFmt) };
             var gizmoBlends = new[] { Virtual3D.Graphics.BlendState.Alpha };
-            _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, false, false,
+            _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, true, false,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
                 vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                 colorFormat: gizmoFmt, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
-                hasDepthAttachment: false, additiveBlend: false);
+                hasDepthAttachment: true, additiveBlend: false);
             _gizmoPipeline = ((PipelineStateVK)_halGizmoPipeline).VkPipeline;
             _gizmoPresentFormat = gizmoFmt;
 
@@ -1003,6 +1020,12 @@ namespace Virtual3D.Draw
 
         private void RenderGrid(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
+            if (OverlayMsaaReady)
+            {
+                RenderGridMsaa(cmd, proj, view);
+                return;
+            }
+
             var mesh = GetGridMesh?.Invoke();
             if (mesh == null) return;
 
@@ -1121,11 +1144,11 @@ namespace Virtual3D.Draw
                 var gizmoFragCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.frag.spv");
                 var gizmoFormats = new[] { VulkanConversions.FromVk(want) };
                 var gizmoBlends = new[] { Virtual3D.Graphics.BlendState.Alpha };
-                _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, false, false,
+                _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, true, false,
                     new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
                     vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                     colorFormat: want, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
-                    hasDepthAttachment: false, additiveBlend: false);
+                    hasDepthAttachment: true, additiveBlend: false);
                 _gizmoPipeline = ((PipelineStateVK)_halGizmoPipeline).VkPipeline;
                 _gizmoPresentFormat = want;
             }
@@ -1137,6 +1160,12 @@ namespace Virtual3D.Draw
 
         private void RenderGizmo(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
+            if (OverlayMsaaReady)
+            {
+                RenderGizmoMsaa(cmd, proj, view);
+                return;
+            }
+
             EnsureGizmoPipelineForPresentFormat();
             if (_halGizmoPipeline == null || _rt.MainSdrColorView.Handle == 0) return;
 
@@ -1151,11 +1180,22 @@ namespace Virtual3D.Draw
             _gizmoMatricesValid = true;
 
             // After ACES into the SDR presentation target (not HDR scene color).
+            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
+
             var colorAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
                 ImageView = _rt.MainSdrColorView,
                 ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.DepthView),
+                ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal,
                 LoadOp = AttachmentLoadOp.Load,
                 StoreOp = AttachmentStoreOp.Store
             };
@@ -1166,7 +1206,8 @@ namespace Virtual3D.Draw
                 RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
                 LayerCount = 1,
                 ColorAttachmentCount = 1,
-                PColorAttachments = &colorAttachment
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment
             };
 
             BeginHalRendering(cmd, &renderingInfo);
@@ -1263,12 +1304,28 @@ namespace Virtual3D.Draw
             var transInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = transView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
             var multiInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = multiView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
 
-            var writes = stackalloc WriteDescriptorSet[4];
+            var covInfo = new DescriptorImageInfo
+            {
+                Sampler = _rt.NearestSampler,
+                ImageView = Sampled2DView(_rt.MainDepthView, _rt.Dummy2DView),
+                ImageLayout = ImageLayout.ShaderReadOnlyOptimal
+            };
+            EnsureDummyDepthMsaaImage();
+            var depthMsInfo = new DescriptorImageInfo
+            {
+                Sampler = _rt.NearestSampler,
+                ImageView = _rt.HasSceneMsaa ? _rt.MainDepthMsaaView : _dummyDepthMsaaView,
+                ImageLayout = ImageLayout.ShaderReadOnlyOptimal
+            };
+
+            var writes = stackalloc WriteDescriptorSet[6];
             writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &skyInfo };
             writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &froxelInfo };
             writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &transInfo };
             writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &multiInfo };
-            UpdateDeferredDescriptorSet(_skyboxDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 4));
+            writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &covInfo };
+            writes[5] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _skyboxDescriptorSets[frameIdx], DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &depthMsInfo };
+            UpdateDeferredDescriptorSet(_skyboxDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 6));
             if ((uint)frameIdx < 2)
                 _skyboxBoundEnvView[frameIdx] = envImageView.Handle;
             _skyboxBoundEnvType = Renderer.ActiveEnvironmentType;
@@ -1346,20 +1403,20 @@ namespace Virtual3D.Draw
 
         private void RenderSkybox(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
+            // Sky coverage samples depth — make both 1× and MSAA depth readable.
+            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
+            if (_rt.HasSceneMsaa && _rt.MainDepthMsaaView.Handle != 0)
+            {
+                TransitionTrackedLayout(cmd, _rt.MainDepthMsaaImage, Format.D32Sfloat, ref _mainDepthMsaaLayout,
+                    ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
+            }
+
             var colorAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
                 ImageView = HalImageView(GBuffer.ColorView),
                 ImageLayout = ImageLayout.General,
-                LoadOp = AttachmentLoadOp.Load,
-                StoreOp = AttachmentStoreOp.Store
-            };
-
-            var depthAttachment = new RenderingAttachmentInfo
-            {
-                SType = StructureType.RenderingAttachmentInfo,
-                ImageView = HalImageView(GBuffer.DepthView),
-                ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal,
                 LoadOp = AttachmentLoadOp.Load,
                 StoreOp = AttachmentStoreOp.Store
             };
@@ -1370,14 +1427,14 @@ namespace Virtual3D.Draw
                 RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
                 LayerCount = 1,
                 ColorAttachmentCount = 1,
-                PColorAttachments = &colorAttachment,
-                PDepthAttachment = &depthAttachment
+                PColorAttachments = &colorAttachment
             };
 
             BeginHalRendering(cmd, &renderingInfo);
             Hal(cmd).BindPipeline(_halSkyboxPipeline);
 
-            var viewport = new Viewport(0, 0, (float)_rt.RenderWidth, (float)_rt.RenderHeight, 0, 1);
+            // Same Y-flipped viewport as mesh/terrain so TAA projection jitter matches the scene.
+            var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
             SetViewport(cmd, in viewport);
             var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
             SetScissor(cmd, in scissor);
@@ -1409,7 +1466,8 @@ namespace Virtual3D.Draw
                 MoonTint = cel.MoonLightColor,
                 MoonPhase = cel.MoonPhase,
                 NightFactor = cel.NightFactor,
-                StarSeed = PbrSkySettings.StarSeed
+                StarSeed = PbrSkySettings.StarSeed,
+                MsaaSamples = _rt.HasSceneMsaa ? Math.Max(1, _rt.SceneMsaaSamples) : 1
             };
             Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(SkyboxPushConstants), &push);
 
@@ -1617,9 +1675,9 @@ namespace Virtual3D.Draw
             var resolveLayoutRes = _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _resolveDescriptorSetLayout);
             LogResolveStep($"05 resolve descriptor set layout result={resolveLayoutRes}, handle={_resolveDescriptorSetLayout.Handle}");
 
-            // Vis Buffer Layout (Set 2) — visibility buffer
+            // Vis Buffer Layout (Set 2) — 1× storage image + MSAA sampled vis (usampler2DMS)
             LogResolveStep("06 creating vis-buffer descriptor set layout");
-            var visBindings = stackalloc DescriptorSetLayoutBinding[1];
+            var visBindings = stackalloc DescriptorSetLayoutBinding[2];
             visBindings[0] = new DescriptorSetLayoutBinding
             {
                 Binding = 0,
@@ -1627,9 +1685,36 @@ namespace Virtual3D.Draw
                 DescriptorCount = 1,
                 StageFlags = ShaderStageFlags.FragmentBit
             };
-            var visLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 1, PBindings = visBindings };
+            visBindings[1] = new DescriptorSetLayoutBinding
+            {
+                Binding = 1,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                DescriptorCount = 1,
+                StageFlags = ShaderStageFlags.FragmentBit
+            };
+            var visLayoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 2, PBindings = visBindings };
             var visLayoutRes = _vk.CreateDescriptorSetLayout(_device, &visLayoutInfo, null, out _visBufferDescriptorSetLayout);
             LogResolveStep($"07 vis descriptor set layout result={visLayoutRes}, handle={_visBufferDescriptorSetLayout.Handle}");
+
+            if (_visMsaaNearestSampler.Handle == 0)
+            {
+                var nearestInfo = new SamplerCreateInfo
+                {
+                    SType = StructureType.SamplerCreateInfo,
+                    MagFilter = Filter.Nearest,
+                    MinFilter = Filter.Nearest,
+                    AddressModeU = SamplerAddressMode.ClampToEdge,
+                    AddressModeV = SamplerAddressMode.ClampToEdge,
+                    AddressModeW = SamplerAddressMode.ClampToEdge,
+                    MipmapMode = SamplerMipmapMode.Nearest,
+                    MinLod = 0,
+                    MaxLod = 0
+                };
+                _vk.CreateSampler(_device, &nearestInfo, null, out _visMsaaNearestSampler);
+            }
+
+            EnsureDummyVisMsaaImage();
+            EnsureDummyDepthMsaaImage();
 
             // Pipeline Layout
             LogResolveStep("08 creating pipeline layout (3 sets + push constants)");
@@ -2183,7 +2268,8 @@ namespace Virtual3D.Draw
             Virtual3D.Graphics.BlendState[]? colorBlends = null,
             Virtual3D.Graphics.CompareOp depthCompare = Virtual3D.Graphics.CompareOp.LessOrEqual,
             bool? hasDepthAttachment = null,
-            bool dynamicDepthCull = false)
+            bool dynamicDepthCull = false,
+            int sampleCount = 1)
         {
             using var vertModule = Graphics!.CreateShaderModule(vertCode);
             using var fragModule = Graphics.CreateShaderModule(fragCode);
@@ -2252,7 +2338,8 @@ namespace Virtual3D.Draw
                 Dynamic = dynamicFlags,
                 Topology = Virtual3D.Graphics.PrimitiveTopology.TriangleList,
                 PolygonMode = polygonMode,
-                FrontFace = Virtual3D.Graphics.FrontFace.CounterClockwise
+                FrontFace = Virtual3D.Graphics.FrontFace.CounterClockwise,
+                SampleCount = sampleCount > 0 ? sampleCount : 1
             });
         }
 
@@ -2458,6 +2545,7 @@ namespace Virtual3D.Draw
             _lastHeight = _rt.RenderHeight;
             InitClusteredPipelines();
             UpdateHiZDescriptorSets();
+            EnsureSceneMsaaVisPipelines();
             UpdateResolveDescriptorSet(0);
             UpdateResolveDescriptorSet(1);
             UpdateClusteredGDescriptors(0);
@@ -2479,6 +2567,8 @@ namespace Virtual3D.Draw
             _mainVelocityLayout = ImageLayout.General;
             _mainVisLayout = ImageLayout.General;
             _mainDepthLayout = ImageLayout.ShaderReadOnlyOptimal;
+            _mainVisMsaaLayout = ImageLayout.Undefined;
+            _mainDepthMsaaLayout = ImageLayout.Undefined;
             _froxelImageLayout = ImageLayout.General;
             _froxelBlurredLayout = ImageLayout.ShaderReadOnlyOptimal;
         }
@@ -3048,6 +3138,129 @@ namespace Virtual3D.Draw
         }
 
 
+        private void DestroyVisPipelines()
+        {
+            DestroyOdoVisPipelines();
+
+            _halVisPipeline?.Dispose();
+            _halVisPipeline = null!;
+            _halVisPipelineNoCull?.Dispose();
+            _halVisPipelineNoCull = null!;
+            _visPipeline = default;
+            _visPipelineNoCull = default;
+
+            if (_visPipelineLayout.Handle != 0)
+            {
+                _vk.DestroyPipelineLayout(_device, _visPipelineLayout, null);
+                _visPipelineLayout = default;
+            }
+        }
+
+        private void EnsureDummyVisMsaaImage()
+        {
+            if (_dummyVisMsaaView.Handle != 0)
+                return;
+
+            var (img, mem, _) = _rt.CreatePublicInternalImage(1, 1, Format.R32G32Uint,
+                ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit,
+                SampleCountFlags.Count2Bit);
+            _dummyVisMsaaImage = img;
+            _dummyVisMsaaMemory = mem;
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = _dummyVisMsaaImage,
+                ViewType = ImageViewType.Type2D,
+                Format = Format.R32G32Uint,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            _vk.CreateImageView(_device, &viewInfo, null, out _dummyVisMsaaView);
+            _rt.ExecuteOneTimeCommands(cmd =>
+            {
+                TransitionImageLayout(cmd, _dummyVisMsaaImage, Format.R32G32Uint, ImageLayout.Undefined, ImageLayout.TransferDstOptimal);
+                var clear = new ClearColorValue(0u, 0u, 0u, 0u);
+                var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+                _vk.CmdClearColorImage(cmd, _dummyVisMsaaImage, ImageLayout.TransferDstOptimal, &clear, 1, &range);
+                TransitionImageLayout(cmd, _dummyVisMsaaImage, Format.R32G32Uint, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal);
+            });
+        }
+
+        private void EnsureDummyDepthMsaaImage()
+        {
+            if (_dummyDepthMsaaView.Handle != 0)
+                return;
+
+            var (img, mem, _) = _rt.CreatePublicInternalImage(1, 1, Format.D32Sfloat,
+                ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.DepthStencilAttachmentBit,
+                SampleCountFlags.Count2Bit);
+            _dummyDepthMsaaImage = img;
+            _dummyDepthMsaaMemory = mem;
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = _dummyDepthMsaaImage,
+                ViewType = ImageViewType.Type2D,
+                Format = Format.D32Sfloat,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1)
+            };
+            _vk.CreateImageView(_device, &viewInfo, null, out _dummyDepthMsaaView);
+            _rt.ExecuteOneTimeCommands(cmd =>
+            {
+                TransitionImageLayout(cmd, _dummyDepthMsaaImage, Format.D32Sfloat, ImageLayout.Undefined, ImageLayout.TransferDstOptimal, ImageAspectFlags.DepthBit);
+                var clear = new ClearDepthStencilValue(0f, 0);
+                var range = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1);
+                _vk.CmdClearDepthStencilImage(cmd, _dummyDepthMsaaImage, ImageLayout.TransferDstOptimal, &clear, 1, &range);
+                TransitionImageLayout(cmd, _dummyDepthMsaaImage, Format.D32Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
+            });
+        }
+
+        private void EnsureSceneMsaaVisPipelines()
+        {
+            if (IsAnyHalGraphicsRecording())
+            {
+                _pendingSceneMsaaPipelineRecreate = true;
+                return;
+            }
+
+            int wanted = GameRenderer.SceneMsaaSampleCount;
+            bool imagesNeedChange = (wanted <= 1 && _rt.SceneMsaaSamples > 1)
+                || (wanted > 1 && (_rt.SceneMsaaSamples != wanted || !_rt.HasSceneMsaa));
+            bool pipelinesNeedChange = _pendingSceneMsaaPipelineRecreate
+                || imagesNeedChange
+                || wanted != _appliedSceneMsaaSamples
+                || _halVisPipeline == null;
+            if (!pipelinesNeedChange)
+                return;
+
+            // RenderECS already waited+reset the current slot. Waiting it again deadlocks
+            // the SceneView (same bug Overlay MSAA hit). Only wait the other in-flight slot
+            // before destroying vis images / pipelines.
+            WaitForFrameGpuComplete((_frameIndex + 1) & 1);
+
+            try
+            {
+                _rt.EnsureSceneMsaaImages();
+                _mainVisMsaaLayout = ImageLayout.Undefined;
+                _mainDepthMsaaLayout = ImageLayout.Undefined;
+                int samples = Math.Max(1, _rt.SceneMsaaSamples);
+                DestroyVisPipelines();
+                InitVisPipeline();
+                if (!_minimalToolPreview && GameRenderer.OdoRuntimeEnabled)
+                    InitOdoVisPipelines();
+                UpdateResolveDescriptorSet(0);
+                UpdateResolveDescriptorSet(1);
+                _rasterDescriptorDirty[0] |= RasterDescriptorDirty.Skybox;
+                _rasterDescriptorDirty[1] |= RasterDescriptorDirty.Skybox;
+                _pendingSceneMsaaPipelineRecreate = false;
+                Console.WriteLine($"[SceneMSAA] Vis pipelines ready at {samples}×.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneMSAA] Pipeline setup failed: {ex.Message}");
+                _pendingSceneMsaaPipelineRecreate = true;
+            }
+        }
+
         private void InitVisPipeline()
         {
             var pushRange = new PushConstantRange
@@ -3070,6 +3283,9 @@ namespace Virtual3D.Draw
             };
 
             _vk.CreatePipelineLayout(_device, &pipelineLayoutInfo, null, out _visPipelineLayout);
+
+            int samples = Math.Max(1, _rt.SceneMsaaSamples);
+            var sampleFlags = Virtual3D.Graphics.Vulkan.VulkanConversions.ToVkSampleCount(samples);
 
             var vertCode = VulkanShaderCompiler.LoadShaderBytes("vis_buffer.vert.spv");
             var fragCode = VulkanShaderCompiler.LoadShaderBytes("vis_buffer.frag.spv");
@@ -3096,7 +3312,7 @@ namespace Virtual3D.Draw
             var inputAssembly = new PipelineInputAssemblyStateCreateInfo { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };
             var viewportState = new PipelineViewportStateCreateInfo { SType = StructureType.PipelineViewportStateCreateInfo, ViewportCount = 1, ScissorCount = 1 };
             var rasterizer = new PipelineRasterizationStateCreateInfo { SType = StructureType.PipelineRasterizationStateCreateInfo, PolygonMode = PolygonMode.Fill, LineWidth = 1.0f, CullMode = CullModeFlags.None, FrontFace = FrontFace.CounterClockwise };
-            var multisampling = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = SampleCountFlags.Count1Bit };
+            var multisampling = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = sampleFlags };
             var depthStencil = new PipelineDepthStencilStateCreateInfo { SType = StructureType.PipelineDepthStencilStateCreateInfo, DepthTestEnable = true, DepthWriteEnable = true, DepthCompareOp = CompareOp.Less };
 
             var colorBlendAttachment = new PipelineColorBlendAttachmentState { ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit, BlendEnable = false };
@@ -3157,7 +3373,8 @@ namespace Virtual3D.Draw
                 visPushConstants, writeAlpha: true, additiveBlend: false, vertexLayout: visVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                 colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
                 depthCompare: Virtual3D.Graphics.CompareOp.Less,
-                dynamicDepthCull: true);
+                dynamicDepthCull: true,
+                sampleCount: samples);
             _visPipeline = ((PipelineStateVK)_halVisPipeline).VkPipeline;
 
             // Create no-cull variant for double-sided geometry (alpha cutout fences, BSP maps, etc.)
@@ -3167,12 +3384,15 @@ namespace Virtual3D.Draw
                 visPushConstants, writeAlpha: true, additiveBlend: false, vertexLayout: visVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                 colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
                 depthCompare: Virtual3D.Graphics.CompareOp.Less,
-                dynamicDepthCull: true);
+                dynamicDepthCull: true,
+                sampleCount: samples);
             _visPipelineNoCull = ((PipelineStateVK)_halVisPipelineNoCull).VkPipeline;
 
             _vk.DestroyShaderModule(_device, vertModule, null);
             _vk.DestroyShaderModule(_device, fragModule, null);
             SilkMarshal.FreeString(entryPoint);
+
+            _appliedSceneMsaaSamples = samples;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -3700,10 +3920,47 @@ namespace Virtual3D.Draw
 
             var depthClear = new ClearValue { DepthStencil = new ClearDepthStencilValue(1, 0) };
 
+            bool useMsaa = _rt.HasSceneMsaa;
             var basicAttachments = stackalloc RenderingAttachmentInfo[1];
-            basicAttachments[0] = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = HalImageView(GBuffer.VisView), ImageLayout = ImageLayout.General, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = clearVal };
+            RenderingAttachmentInfo depthAttachment;
+            if (useMsaa)
+            {
+                // Resolve targets must be in attachment layouts before inline SampleZero resolve.
+                TransitionTrackedLayout(cmd, _rt.MainVisImage, Format.R32G32Uint, ref _mainVisLayout, ImageLayout.ColorAttachmentOptimal);
+                TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
+                TransitionTrackedLayout(cmd, _rt.MainVisMsaaImage, Format.R32G32Uint, ref _mainVisMsaaLayout, ImageLayout.ColorAttachmentOptimal);
+                TransitionTrackedLayout(cmd, _rt.MainDepthMsaaImage, Format.D32Sfloat, ref _mainDepthMsaaLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
 
-            var depthAttachment = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = HalImageView(GBuffer.DepthView), ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = depthClear };
+                basicAttachments[0] = new RenderingAttachmentInfo
+                {
+                    SType = StructureType.RenderingAttachmentInfo,
+                    ImageView = _rt.MainVisMsaaView,
+                    ImageLayout = ImageLayout.ColorAttachmentOptimal,
+                    LoadOp = AttachmentLoadOp.Clear,
+                    StoreOp = AttachmentStoreOp.Store,
+                    ClearValue = clearVal,
+                    ResolveMode = ResolveModeFlags.SampleZeroBit,
+                    ResolveImageView = HalImageView(GBuffer.VisView),
+                    ResolveImageLayout = ImageLayout.ColorAttachmentOptimal
+                };
+                depthAttachment = new RenderingAttachmentInfo
+                {
+                    SType = StructureType.RenderingAttachmentInfo,
+                    ImageView = _rt.MainDepthMsaaView,
+                    ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                    LoadOp = AttachmentLoadOp.Clear,
+                    StoreOp = AttachmentStoreOp.Store,
+                    ClearValue = depthClear,
+                    ResolveMode = ResolveModeFlags.MinBit,
+                    ResolveImageView = HalImageView(GBuffer.DepthView),
+                    ResolveImageLayout = ImageLayout.DepthStencilAttachmentOptimal
+                };
+            }
+            else
+            {
+                basicAttachments[0] = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = HalImageView(GBuffer.VisView), ImageLayout = ImageLayout.General, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = clearVal };
+                depthAttachment = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = HalImageView(GBuffer.DepthView), ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Clear, StoreOp = AttachmentStoreOp.Store, ClearValue = depthClear };
+            }
 
             var renderingInfo = new RenderingInfo
             {
@@ -3736,11 +3993,15 @@ namespace Virtual3D.Draw
                //     // --- PASS 1: VisBuffer ---
                // Console.WriteLine($"[VulkanRaster] RenderECS: {visibleEntities?.Count ?? 0} visible entities.");
 
-                bool visRecordedByRust = !hasOdoDraws && TryRecordVisBufferRust(cmd, view, vulkanProj);
+                bool visRecordedByRust = !useMsaa && !hasOdoDraws && TryRecordVisBufferRust(cmd, view, vulkanProj);
 
                 if (!visRecordedByRust)
                 {
-                    BeginHalRendering(cmd, &renderingInfo);
+                    // MSAA vis uses inline SampleZero resolve — HAL BeginRendering drops Resolve* fields.
+                    if (useMsaa)
+                        Hal(cmd).BeginRenderingRaw(&renderingInfo);
+                    else
+                        BeginHalRendering(cmd, &renderingInfo);
 
                     var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
                     SetViewport(cmd, in viewport);
@@ -3804,10 +4065,24 @@ namespace Virtual3D.Draw
             }
             else
             {
-                // Empty pass — still need a valid render pass for transitions
-                BeginHalRendering(cmd, &renderingInfo);
+                // Empty pass — still need a valid render pass for transitions / clears.
+                if (useMsaa)
+                    Hal(cmd).BeginRenderingRaw(&renderingInfo);
+                else
+                    BeginHalRendering(cmd, &renderingInfo);
                 Hal(cmd).EndRendering();
                 _lastOdoRasterPath = "none";
+            }
+
+            if (useMsaa)
+            {
+                // Inline SampleZero wrote 1× vis/depth; keep MSAA vis for usampler2DMS.
+                _mainVisLayout = ImageLayout.ColorAttachmentOptimal;
+                _mainDepthLayout = ImageLayout.DepthStencilAttachmentOptimal;
+                _mainVisMsaaLayout = ImageLayout.ColorAttachmentOptimal;
+                _mainDepthMsaaLayout = ImageLayout.DepthStencilAttachmentOptimal;
+                TransitionTrackedLayout(cmd, _rt.MainVisMsaaImage, Format.R32G32Uint, ref _mainVisMsaaLayout, ImageLayout.ShaderReadOnlyOptimal);
+                TransitionTrackedLayout(cmd, _rt.MainVisImage, Format.R32G32Uint, ref _mainVisLayout, ImageLayout.General);
             }
 
             // Depth transitioned to ShaderReadOnly for Resolve pass
@@ -4474,6 +4749,9 @@ namespace Virtual3D.Draw
 
         private bool CanSkipClusterCompute(int frameIdx, Matrix4 view, Matrix4 vulkanProj, float near, float far, uint lightHash)
         {
+            // Compare without TAA jitter — a sub-pixel camera offset does not change the cluster
+            // grid, and treating it as a camera change would rebuild the clusters every frame.
+            vulkanProj = Renderer.RemoveProjectionJitter(vulkanProj, Renderer.CurrentJitter);
             return (_clusterDataValidMask & (1 << frameIdx)) != 0
                 && view == _lastClusterView
                 && vulkanProj == _lastClusterProj
@@ -4484,6 +4762,7 @@ namespace Virtual3D.Draw
 
         private void CommitClusterComputeCache(int frameIdx, Matrix4 view, Matrix4 vulkanProj, float near, float far, uint lightHash)
         {
+            vulkanProj = Renderer.RemoveProjectionJitter(vulkanProj, Renderer.CurrentJitter);
             if (view != _lastClusterView || vulkanProj != _lastClusterProj || near != _lastClusterNear || far != _lastClusterFar || lightHash != _lastClusterLightHash)
             {
                 _clusterDataValidMask = 0;
@@ -6013,10 +6292,19 @@ namespace Virtual3D.Draw
             UpdateDeferredDescriptorSet(_resolveDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(bufferWrites, 9));
 
             var visInfo = new DescriptorImageInfo { ImageView = HalImageView(GBuffer.VisView), ImageLayout = ImageLayout.General };
+            ImageView msaaVisView = _rt.HasSceneMsaa ? _rt.MainVisMsaaView : _dummyVisMsaaView;
+            ImageLayout msaaVisLayout = _rt.HasSceneMsaa ? ImageLayout.ShaderReadOnlyOptimal : ImageLayout.ShaderReadOnlyOptimal;
+            var msaaVisInfo = new DescriptorImageInfo
+            {
+                Sampler = _visMsaaNearestSampler,
+                ImageView = msaaVisView,
+                ImageLayout = msaaVisLayout
+            };
 
-            var visWrites = stackalloc WriteDescriptorSet[1];
+            var visWrites = stackalloc WriteDescriptorSet[2];
             visWrites[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _visBufferDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &visInfo };
-            UpdateDeferredDescriptorSet(_visBufferDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(visWrites, 1));
+            visWrites[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _visBufferDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &msaaVisInfo };
+            UpdateDeferredDescriptorSet(_visBufferDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(visWrites, 2));
         }
 
 
@@ -6065,7 +6353,7 @@ namespace Virtual3D.Draw
                 0,  0, 0.5f,   0,
                 0,  0, 0.5f,   1
             );
-            var vProj = proj * zRemap;
+            var vProj = Renderer.ApplyProjectionJitter(proj * zRemap, Renderer.CurrentJitter);
 
             var resolveData = new ResolveData
             {
@@ -6111,7 +6399,7 @@ namespace Virtual3D.Draw
                     uTargetMaterialIndex = uint.MaxValue,
                     uVisSampleScale = visScale,
                     uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u),
-                    _padding = 0u
+                    uMsaaSamples = (uint)Math.Max(1, _rt.SceneMsaaSamples)
                 };
                 Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ResolvePushConstants), &stdPush);
                 Hal(cmd).Draw(3, 1, 0, 0);
@@ -6181,7 +6469,7 @@ namespace Virtual3D.Draw
                     uTargetMaterialIndex = batchAllMaterials ? uint.MaxValue : matIdx,
                     uVisSampleScale = visScale,
                     uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u),
-                    _padding = 0u
+                    uMsaaSamples = (uint)Math.Max(1, _rt.SceneMsaaSamples)
                 };
                 Hal(cmd).PushConstants(matPipeline.HalPipeline, Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ResolvePushConstants), &customPush);
                 Hal(cmd).Draw(3, 1, 0, 0);
@@ -6655,7 +6943,8 @@ namespace Virtual3D.Draw
                     0,  0, 0.5f,   0,
                     0,  0, 0.5f,   1
                 );
-                var vProj = proj * zRemapResolve;
+                var vProjBase = proj * zRemapResolve;
+                var vProj = Renderer.ApplyProjectionJitter(vProjBase, Renderer.CurrentJitter);
                 var resolveData = new ResolveData
                 {
                     uView = view,
@@ -6665,7 +6954,7 @@ namespace Virtual3D.Draw
                 };
                 _resolveDataBuffers[_frameIndex]!.Write(0, &resolveData, (ulong)sizeof(ResolveData));
 
-                _rt.PrevViewProj = view * vProj;
+                _rt.PrevViewProj = view * vProjBase;
                 _rt.PrevView = view;
                 _rt.PrevCamPos = view.Inverted().ExtractTranslation();
 
@@ -6847,7 +7136,8 @@ namespace Virtual3D.Draw
                 0,  0, 0.5f,   0,
                 0,  0, 0.5f,   1
             );
-            var vulkanProj = proj * zRemap;
+            var vulkanProjBase = proj * zRemap;
+            var vulkanProj = Renderer.ApplyProjectionJitter(vulkanProjBase, Renderer.CurrentJitter);
             var invProj = vulkanProj.Inverted();
             var invView = view.Inverted();
             _rt.CurrentCamPos = invView.ExtractTranslation();
@@ -6855,7 +7145,7 @@ namespace Virtual3D.Draw
             // Pre-compute the non-jittered cull projection here so it is available for
             // the ODO cull pass that runs on the async compute queue (before the graphics
             // command buffer is even started).
-            var cullVulkanProj = view * proj * Matrix4.CreateScale(1, 1, 0.5f) * Matrix4.CreateTranslation(0, 0, 0.5f);
+            var cullVulkanProj = view * vulkanProjBase;
 
             var computeCmd = ((CommandBufferVK)_halComputeCommandBuffers[_frameIndex]).VkHandle;
 
@@ -6900,8 +7190,20 @@ namespace Virtual3D.Draw
             // while the editor UI keeps running at full speed on the other queue.
             EnsureToolPreviewComputeCompleteBeforeGraphics();
 
-            Hal(cmd).Begin();
+            // Recreate MSAA vis resources before opening the graphics CB.
+            EnsureSceneMsaaVisPipelines();
+            // Overlay MSAA: allocate/teardown only while the graphics CB is not recording.
+            if (!_graphicsCbRecording)
+            {
+                EnsureOverlayMsaaResources();
+                EnsureTerrainMsaaResources();
+                EnsureForwardMsaaResources();
+            }
 
+            Hal(cmd).Begin();
+            _graphicsCbRecording = true;
+            try
+            {
             // Raster skinning runs on the graphics queue (same CB as visibility + VSM shadows)
             // so skinned SSBO writes are visible without cross-queue sync. Async-compute skinning
             // was introduced during the render-graph work and broke skeletal draws on some paths.
@@ -6960,7 +7262,7 @@ namespace Virtual3D.Draw
             RenderResolveECS(cmd, registry, visibleEntities, view, proj, vulkanProj);
             Profiler.EndSample("VK: Resolve Draw");
 
-            bool terrainHalfResResolve = GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady;
+            bool terrainHalfResResolve = GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady && !_rt.HasSceneMsaa;
             Profiler.BeginSample("VK: Terrain Pass");
             RenderTerrainPass(cmd, registry, view, proj, vulkanProj, terrainHalfResResolve);
             Profiler.EndSample("VK: Terrain Pass");
@@ -7049,7 +7351,6 @@ namespace Virtual3D.Draw
             // Minimal tool preview: leave clear color (no PBR sky / IBL skybox).
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
-                TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
                 RenderSkybox(cmd, vulkanProj, view);
                 RenderGrid(cmd, vulkanProj, view);
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
@@ -7137,8 +7438,15 @@ namespace Virtual3D.Draw
             _renderColorLayout = ImageLayout.General;
 
             Hal(cmd).End();
+            }
+            finally
+            {
+                _graphicsCbRecording = false;
+            }
 
-            _rt.PrevViewProj = view * vulkanProj;
+            // Store the camera without this frame's sub-pixel jitter: motion vectors are the
+            // difference against it, and jitter must not read as scene motion.
+            _rt.PrevViewProj = view * vulkanProjBase;
             _rt.PrevView = view;
             _rt.PrevCamPos = invView.ExtractTranslation();
 
@@ -7467,7 +7775,7 @@ namespace Virtual3D.Draw
             var renderingInfo = new RenderingInfo
             {
                 SType = StructureType.RenderingInfo,
-                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.Width, (uint)_rt.Height)),
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
                 LayerCount = 1,
                 ColorAttachmentCount = 1,
                 PColorAttachments = &colorAttachment,
@@ -7479,9 +7787,9 @@ namespace Virtual3D.Draw
             BeginHalRendering(cmd, &renderingInfo);
             Hal(cmd).BindPipeline(_halPipeline);
 
-            var viewport = new Viewport(0, (float)_rt.Height, (float)_rt.Width, -(float)_rt.Height, 0, 1);
+            var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
             SetViewport(cmd, in viewport);
-            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.Width, (uint)_rt.Height));
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
             SetScissor(cmd, in scissor);
 
             var globalSet = GetGlobalDescriptorSet();
@@ -10384,11 +10692,34 @@ namespace Virtual3D.Draw
                 if (_skyboxLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _skyboxLayout, null);
                 if (_skyboxDescriptorLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _skyboxDescriptorLayout, null);
 
+                DestroyOverlayMsaaResources();
+                DestroyTerrainMsaaResources();
+                DestroyForwardMsaaResources();
+
                 if (_gridPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gridPipeline, null);
                 if (_gizmoPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gizmoPipeline, null);
                 if (_gridLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _gridLayout, null);
 
                 _vk.DestroySampler(_device, _shadowSampler, null);
+                if (_visMsaaNearestSampler.Handle != 0)
+                {
+                    _vk.DestroySampler(_device, _visMsaaNearestSampler, null);
+                    _visMsaaNearestSampler = default;
+                }
+                if (_dummyVisMsaaView.Handle != 0)
+                {
+                    _rt.DestroyPublicImage(_dummyVisMsaaImage, _dummyVisMsaaMemory, _dummyVisMsaaView);
+                    _dummyVisMsaaView = default;
+                    _dummyVisMsaaImage = default;
+                    _dummyVisMsaaMemory = default;
+                }
+                if (_dummyDepthMsaaView.Handle != 0)
+                {
+                    _rt.DestroyPublicImage(_dummyDepthMsaaImage, _dummyDepthMsaaMemory, _dummyDepthMsaaView);
+                    _dummyDepthMsaaView = default;
+                    _dummyDepthMsaaImage = default;
+                    _dummyDepthMsaaMemory = default;
+                }
                 _vk.DestroyPipeline(_device, _shadowPipeline, null);
                 _vk.DestroyPipeline(_device, _shadow2DPipeline, null);
                 _vk.DestroyPipelineLayout(_device, _shadowPipelineLayout, null);
@@ -10755,8 +11086,8 @@ namespace Virtual3D.Draw
             return Path.IsPathRooted(spvPath) && File.Exists(spvPath) ? spvPath : resolved;
         }
 
-        private static string MakeForwardAlphaPipelineKey(string spvPath, bool cullBackface) =>
-            spvPath + (cullBackface ? "|cull|straight" : "|nocull|straight");
+        private static string MakeForwardAlphaPipelineKey(string spvPath, bool cullBackface, int sampleCount = 1) =>
+            spvPath + (cullBackface ? "|cull|straight" : "|nocull|straight") + "|msaa" + Math.Max(1, sampleCount);
 
         public void QueueUserMaterialPipelineBuild(UserMaterial userMat)
         {
@@ -11092,6 +11423,12 @@ namespace Virtual3D.Draw
             if (_transparentUserEntities.Count == 0)
                 return;
 
+            if (ForwardMsaaReady)
+            {
+                RenderTransparentUserMaterialsMsaa(cmd, registry, view, vulkanProj);
+                return;
+            }
+
             TransitionTrackedLayout(
                 cmd,
                 _rt.MainDepthImage,
@@ -11198,6 +11535,72 @@ namespace Virtual3D.Draw
                 ImageAspectFlags.DepthBit);
         }
 
+        private void RenderTransparentUserMaterialsMsaa(
+            CommandBuffer cmd,
+            ECSRegistry registry,
+            Matrix4 view,
+            Matrix4 vulkanProj)
+        {
+            BeginForwardMsaaColorDepth(cmd, depthWrite: false);
+            SetGraphicsDepthCullState(cmd, true, false, CullModeFlags.None);
+            Vector3 camPos = view.Inverted().ExtractTranslation();
+            int samples = ForwardMsaaSampleCount;
+
+            for (int i = 0; i < _transparentUserEntities.Count; i++)
+            {
+                int entity = _transparentUserEntities[i];
+                ref var renderable = ref registry.Renderables[entity];
+                if (renderable.Material is not UserMaterial userMat || renderable.Mesh == null)
+                    continue;
+
+                var spvPath = ResolveUserMaterialSpvPath(userMat.VulkanForwardAlphaSpvPath);
+                if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                    continue;
+
+                string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, userMat.CullBackface, samples);
+                if (!_customForwardAlphaPipelines.TryGetValue(pipelineKey, out var matPipeline))
+                {
+                    try { matPipeline = GetOrCreateCustomForwardAlphaPipeline(spvPath, userMat, userMat.CullBackface, samples); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[VulkanRasterManager] Forward alpha MSAA pipeline failed for {spvPath}: {ex.Message}");
+                        continue;
+                    }
+                }
+
+                var matDS = matPipeline.DescriptorSets[_frameIndex];
+                UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath, matDS);
+
+                Hal(cmd).BindPipeline(matPipeline.HalPipeline);
+                if (matPipeline.DescriptorSetLayout.Handle != 0)
+                {
+                    DescriptorSet* dsArr = stackalloc DescriptorSet[1] { matDS };
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, matPipeline.HalPipeline, 0, 1, dsArr);
+                }
+
+                var push = new UserMatForwardAlphaPush
+                {
+                    Model = registry.Transforms[entity].WorldMatrix,
+                    View = view,
+                    Proj = vulkanProj,
+                    CamPosPad = new Vector4(camPos, 0f)
+                };
+                Hal(cmd).PushConstants(
+                    matPipeline.HalPipeline,
+                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    0,
+                    (uint)sizeof(UserMatForwardAlphaPush),
+                    &push);
+
+                var meshResource = _rt.GetOrImportMesh(renderable.Mesh);
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+            }
+
+            EndForwardMsaaAndComposite(cmd);
+        }
+
         private void QueueUserMaterialForwardAlphaPipelineBuild(UserMaterial userMat)
         {
             string spvPath = ResolveUserMaterialSpvPath(userMat.VulkanForwardAlphaSpvPath);
@@ -11218,9 +11621,9 @@ namespace Virtual3D.Draw
             }
         }
 
-        private unsafe CustomResolvePipelineData GetOrCreateCustomForwardAlphaPipeline(string spvPath, UserMaterial userMat, bool cullBackface)
+        private unsafe CustomResolvePipelineData GetOrCreateCustomForwardAlphaPipeline(string spvPath, UserMaterial userMat, bool cullBackface, int sampleCount = 1)
         {
-            string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, cullBackface);
+            string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, cullBackface, sampleCount);
             if (_customForwardAlphaPipelines.TryGetValue(pipelineKey, out var existing))
                 return existing;
 
@@ -11368,7 +11771,8 @@ namespace Virtual3D.Draw
                 colorFormats: [Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat],
                 depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
                 hasDepthAttachment: true,
-                dynamicDepthCull: true);
+                dynamicDepthCull: true,
+                sampleCount: Math.Max(1, sampleCount));
             data.Pipeline = ((PipelineStateVK)data.HalPipeline).VkPipeline;
 
             _customForwardAlphaPipelines[pipelineKey] = data;

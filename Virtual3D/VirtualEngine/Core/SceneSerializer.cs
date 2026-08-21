@@ -161,6 +161,10 @@ namespace Virtual3D.Core
             public bool HalfResShading { get; set; }
             public bool HalfResResolve { get; set; }
             public bool ResolveTileSkip { get; set; }
+            /// <summary><see cref="GameRenderer.MsaaQuality"/> as int (0/2/4/8).</summary>
+            public int SceneMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
+            /// <summary><see cref="GameRenderer.MsaaQuality"/> as int (0/2/4/8).</summary>
+            public int OverlayMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
             public bool EnableCinematicSSR { get; set; }
             public bool EnableGtao { get; set; }
             public float GtaoRadius { get; set; } = 1.25f;
@@ -811,6 +815,8 @@ namespace Virtual3D.Core
                 HalfResShading = GameRenderer.HalfResShading,
                 HalfResResolve = GameRenderer.HalfResResolve,
                 ResolveTileSkip = GameRenderer.ResolveTileSkip,
+                SceneMsaaQuality = (int)GameRenderer.SceneMsaaQuality,
+                OverlayMsaaQuality = (int)GameRenderer.OverlayMsaaQuality,
                 EnableCinematicSSR = GameRenderer.EnableCinematicSSR,
                 EnableGtao = GameRenderer.EnableGtao,
                 GtaoRadius = GameRenderer.GtaoRadius,
@@ -1174,6 +1180,8 @@ namespace Virtual3D.Core
                     GameRenderer.HalfResShading = scene.RenderSettings.HalfResShading;
                     GameRenderer.HalfResResolve = scene.RenderSettings.HalfResResolve;
                     GameRenderer.ResolveTileSkip = scene.RenderSettings.ResolveTileSkip;
+                    GameRenderer.SceneMsaaQuality = NormalizeMsaaQuality(scene.RenderSettings.SceneMsaaQuality);
+                    GameRenderer.OverlayMsaaQuality = NormalizeMsaaQuality(scene.RenderSettings.OverlayMsaaQuality);
                     GameRenderer.EnableCinematicSSR = scene.RenderSettings.EnableCinematicSSR;
                     GameRenderer.EnableGtao = scene.RenderSettings.EnableGtao;
                     GameRenderer.GtaoRadius = Math.Clamp(scene.RenderSettings.GtaoRadius, 0.05f, 8.0f);
@@ -3018,5 +3026,13 @@ namespace Virtual3D.Core
             cam.DoFIntensity = GetPropFloat(props, "DoFIntensity", 1.0f);
             cam.DoFSampleCount = GetPropInt(props, "DoFSampleCount", 32);
         }
+
+        private static GameRenderer.MsaaQuality NormalizeMsaaQuality(int value) => value switch
+        {
+            2 => GameRenderer.MsaaQuality.X2,
+            4 => GameRenderer.MsaaQuality.X4,
+            8 => GameRenderer.MsaaQuality.X8,
+            _ => GameRenderer.MsaaQuality.Off
+        };
     }
 }

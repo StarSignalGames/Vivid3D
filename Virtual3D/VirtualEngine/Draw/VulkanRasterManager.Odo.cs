@@ -275,12 +275,28 @@ namespace Virtual3D.Draw
                 VulkanShaderCompiler.CompileShader(srcPath, spvPath, out _);
         }
 
+        private void DestroyOdoVisPipelines()
+        {
+            _halOdoVisPipeline?.Dispose();
+            _halOdoVisPipeline = null!;
+            _halOdoVisWireframePipeline?.Dispose();
+            _halOdoVisWireframePipeline = null;
+            _halOdoVisMeshPipeline?.Dispose();
+            _halOdoVisMeshPipeline = null;
+            _odoVisPipeline = default;
+            _odoVisWireframePipeline = default;
+            _odoVisMeshPipeline = default;
+        }
+
         private void InitOdoVisPipelines()
         {
             var vertCode = VulkanShaderCompiler.LoadShaderBytes("odo_vis_buffer.vert.spv");
             var fragCode = VulkanShaderCompiler.LoadShaderBytes("odo_vis_buffer.frag.spv");
             var vertModule = CreateShaderModule(vertCode);
             var fragModule = CreateShaderModule(fragCode);
+
+            int samples = Math.Max(1, _rt.SceneMsaaSamples);
+            var sampleFlags = Virtual3D.Graphics.Vulkan.VulkanConversions.ToVkSampleCount(samples);
 
             var entryPoint = SilkMarshal.StringToPtr("main");
             try
@@ -322,7 +338,7 @@ namespace Virtual3D.Draw
                 };
                 var inputAssembly = new PipelineInputAssemblyStateCreateInfo { SType = StructureType.PipelineInputAssemblyStateCreateInfo, Topology = PrimitiveTopology.TriangleList };
                 var viewportState = new PipelineViewportStateCreateInfo { SType = StructureType.PipelineViewportStateCreateInfo, ViewportCount = 1, ScissorCount = 1 };
-                var multisampling = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = SampleCountFlags.Count1Bit };
+                var multisampling = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = sampleFlags };
                 var depthStencil = new PipelineDepthStencilStateCreateInfo { SType = StructureType.PipelineDepthStencilStateCreateInfo, DepthTestEnable = true, DepthWriteEnable = true, DepthCompareOp = CompareOp.Less };
                 var colorBlendAttachment = new PipelineColorBlendAttachmentState { ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit, BlendEnable = false };
                 var colorBlending = new PipelineColorBlendStateCreateInfo { SType = StructureType.PipelineColorBlendStateCreateInfo, AttachmentCount = 1, PAttachments = &colorBlendAttachment };
@@ -391,7 +407,8 @@ namespace Virtual3D.Draw
                     odoPushConstants, writeAlpha: true, additiveBlend: false, vertexLayout: odoVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                     colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
                     depthCompare: Virtual3D.Graphics.CompareOp.Less,
-                    dynamicDepthCull: true);
+                    dynamicDepthCull: true,
+                    sampleCount: samples);
                 _odoVisPipeline = ((PipelineStateVK)_halOdoVisPipeline).VkPipeline;
 
                 if (_rt.Context.SupportsFillModeNonSolid)
@@ -411,7 +428,8 @@ namespace Virtual3D.Draw
                         polygonMode: Virtual3D.Graphics.PolygonMode.Line,
                         colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
                         depthCompare: Virtual3D.Graphics.CompareOp.Less,
-                        dynamicDepthCull: true);
+                        dynamicDepthCull: true,
+                        sampleCount: samples);
                     _odoVisWireframePipeline = ((PipelineStateVK)_halOdoVisWireframePipeline).VkPipeline;
                 }
                 else
@@ -472,7 +490,7 @@ namespace Virtual3D.Draw
                 var multisampling = new PipelineMultisampleStateCreateInfo
                 {
                     SType = StructureType.PipelineMultisampleStateCreateInfo,
-                    RasterizationSamples = SampleCountFlags.Count1Bit
+                    RasterizationSamples = Virtual3D.Graphics.Vulkan.VulkanConversions.ToVkSampleCount(Math.Max(1, _rt.SceneMsaaSamples))
                 };
                 var depthStencil = new PipelineDepthStencilStateCreateInfo
                 {
@@ -563,7 +581,8 @@ namespace Virtual3D.Draw
                             : Virtual3D.Graphics.DynamicStateFlags.None,
                         Topology = Virtual3D.Graphics.PrimitiveTopology.TriangleList,
                         PolygonMode = Virtual3D.Graphics.PolygonMode.Fill,
-                        FrontFace = Virtual3D.Graphics.FrontFace.CounterClockwise
+                        FrontFace = Virtual3D.Graphics.FrontFace.CounterClockwise,
+                        SampleCount = Math.Max(1, _rt.SceneMsaaSamples)
                     });
                     _odoVisMeshPipeline = ((PipelineStateVK)_halOdoVisMeshPipeline).VkPipeline;
                 }

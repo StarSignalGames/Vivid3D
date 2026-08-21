@@ -18,6 +18,8 @@ namespace Virtual3D.Graphics.Vulkan
         private bool _inColorPass;
         private bool _disposed;
 
+        public bool IsRecording => _recording;
+
         private PipelineStateVK? _boundPipeline;
         private GPUBufferVK? _boundVbo;
         private ulong _boundVboOffset = ulong.MaxValue;

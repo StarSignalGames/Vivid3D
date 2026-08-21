@@ -445,6 +445,28 @@ namespace Virtual3D.Vulkan
             PipelineBarrier2(vk, cmd, dependencyFlags, default, bufferSpan, imageSpan);
         }
 
+        private static AccessFlags AccessForLayout(ImageLayout layout, bool write)
+        {
+            return layout switch
+            {
+                ImageLayout.Undefined => 0,
+                ImageLayout.ColorAttachmentOptimal => write
+                    ? AccessFlags.ColorAttachmentWriteBit
+                    : AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit,
+                ImageLayout.DepthStencilAttachmentOptimal => write
+                    ? AccessFlags.DepthStencilAttachmentWriteBit
+                    : AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit,
+                ImageLayout.DepthStencilReadOnlyOptimal => AccessFlags.DepthStencilAttachmentReadBit,
+                ImageLayout.TransferSrcOptimal => AccessFlags.TransferReadBit,
+                ImageLayout.TransferDstOptimal => AccessFlags.TransferWriteBit,
+                ImageLayout.ShaderReadOnlyOptimal => AccessFlags.ShaderReadBit,
+                ImageLayout.General => write
+                    ? AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit
+                    : AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentReadBit,
+                _ => write ? AccessFlags.MemoryWriteBit : AccessFlags.MemoryReadBit
+            };
+        }
+
         /// <summary>
         /// Shared image layout transition helper used by raster and RT paths.
         /// </summary>
@@ -527,6 +549,13 @@ namespace Virtual3D.Vulkan
                     ? PipelineStageFlags2.ComputeShaderBit
                     : PipelineStageFlags2.FragmentShaderBit | PipelineStageFlags2.ComputeShaderBit;
             }
+            else if (oldLayout == ImageLayout.General && newLayout == ImageLayout.ColorAttachmentOptimal)
+            {
+                barrier.SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit;
+                barrier.DstAccessMask = AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit;
+                srcOverride = PipelineStageFlags2.FragmentShaderBit | PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit;
+                dstOverride = PipelineStageFlags2.ColorAttachmentOutputBit;
+            }
             else if (oldLayout == ImageLayout.ColorAttachmentOptimal && newLayout == ImageLayout.General)
             {
                 barrier.SrcAccessMask = AccessFlags.ColorAttachmentWriteBit;
@@ -559,6 +588,39 @@ namespace Virtual3D.Vulkan
                 barrier.DstAccessMask = AccessFlags.ShaderReadBit;
                 srcOverride = PipelineStageFlags2.LateFragmentTestsBit;
                 dstOverride = PipelineStageFlags2.FragmentShaderBit | PipelineStageFlags2.ComputeShaderBit;
+            }
+            else if (oldLayout == ImageLayout.Undefined && newLayout == ImageLayout.ColorAttachmentOptimal)
+            {
+                barrier.SrcAccessMask = 0;
+                barrier.DstAccessMask = AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit;
+                dstOverride = PipelineStageFlags2.ColorAttachmentOutputBit;
+            }
+            else if (oldLayout == ImageLayout.ColorAttachmentOptimal && newLayout == ImageLayout.TransferSrcOptimal)
+            {
+                barrier.SrcAccessMask = AccessFlags.ColorAttachmentWriteBit;
+                barrier.DstAccessMask = AccessFlags.TransferReadBit;
+                srcOverride = PipelineStageFlags2.ColorAttachmentOutputBit;
+                dstOverride = PipelineStageFlags2.TransferBit;
+            }
+            else if (oldLayout == ImageLayout.TransferSrcOptimal && newLayout == ImageLayout.ColorAttachmentOptimal)
+            {
+                barrier.SrcAccessMask = AccessFlags.TransferReadBit;
+                barrier.DstAccessMask = AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit;
+                srcOverride = PipelineStageFlags2.TransferBit;
+                dstOverride = PipelineStageFlags2.ColorAttachmentOutputBit;
+            }
+            else if (oldLayout == ImageLayout.ShaderReadOnlyOptimal && newLayout == ImageLayout.TransferDstOptimal)
+            {
+                barrier.SrcAccessMask = AccessFlags.ShaderReadBit;
+                barrier.DstAccessMask = AccessFlags.TransferWriteBit;
+                srcOverride = PipelineStageFlags2.FragmentShaderBit | PipelineStageFlags2.ComputeShaderBit;
+                dstOverride = PipelineStageFlags2.TransferBit;
+            }
+            else
+            {
+                // Unmatched pairs used to emit 0/0 access — AMD hangs on those layout transitions.
+                barrier.SrcAccessMask = AccessForLayout(oldLayout, write: true);
+                barrier.DstAccessMask = AccessForLayout(newLayout, write: false);
             }
 
             ImageBarrier(vk, cmd, barrier, srcStageOverride: srcOverride, dstStageOverride: dstOverride);
