@@ -1,5 +1,7 @@
 using Virtual3D.Core;
 using Virtual3D.Draw;
+using Virtual3D.Draw.Particles;
+using Virtual3D.Audio;
 using OpenTK.Mathematics;
 using System;
 using System.Collections.Generic;
@@ -301,13 +303,43 @@ namespace Virtual3D.World
             {
                 string next = value ?? "";
                 if (next.Length == 0 || ParticleFXNode.IsParticleFxPath(next))
+                {
                     _collisionFxPath = next;
+                    if (next.Length > 0)
+                        ParticleFxDocumentSerializer.Precache(next);
+                }
                 else
                     Console.WriteLine(
                         $"[GraphNode] Rejected non-particle CollisionFxPath '{next}' on '{Name}'.");
             }
         }
         private string _collisionFxPath = "";
+
+        [ShowInEditor]
+        [AuthoringProperty]
+        [Category("Physics")]
+        [DisplayName("Collision Sound")]
+        [Description("One-shot 3D sound played at the contact point when this body collides. Drag a .wav or .mp3 from the content browser. Leave empty to disable.")]
+        public string CollisionSoundPath
+        {
+            get => _collisionSoundPath;
+            set
+            {
+                string next = value ?? "";
+                if (next.Length == 0 || SoundNode.IsAudioPath(next))
+                {
+                    _collisionSoundPath = next;
+                    if (next.Length > 0)
+                        GameSound.PrecacheShared(next);
+                }
+                else
+                {
+                    Console.WriteLine(
+                        $"[GraphNode] Rejected non-audio CollisionSoundPath '{next}' on '{Name}'.");
+                }
+            }
+        }
+        private string _collisionSoundPath = "";
 
         [ShowInEditor]
         [AuthoringProperty]
@@ -325,7 +357,7 @@ namespace Virtual3D.World
         [ShowInEditor]
         [AuthoringProperty]
         [Category("Physics")]
-        [Description("Minimum impact strength required to spawn collision FX, measured as closing speed along the contact normal in metres per second. 0 accepts every impact.")]
+        [Description("Minimum impact strength required to spawn collision particle FX, measured as closing speed in metres per second. Does not affect collision sound (sound always plays and is volume/pitch modulated). 0 accepts every FX impact.")]
         [Range(0.0f, 50.0f)]
         public float CollisionFxMinimumImpactStrength { get; set; }
 
@@ -462,8 +494,22 @@ namespace Virtual3D.World
 
         public virtual void OnCollisionEntered(GraphNode other, in CollisionContact contact)
         {
-            if (string.IsNullOrWhiteSpace(CollisionFxPath) || !PhysicsEnabled)
+            if (!PhysicsEnabled)
                 return;
+
+            bool wantsFx = !string.IsNullOrWhiteSpace(CollisionFxPath);
+            bool wantsSound = !string.IsNullOrWhiteSpace(CollisionSoundPath);
+            if (!wantsFx && !wantsSound)
+                return;
+
+            if (wantsSound)
+            {
+                CurrentScene.PlayCollisionSoundAt(CollisionSoundPath, contact.Point, contact.ImpactStrength);
+            }
+
+            if (!wantsFx)
+                return;
+
             if (contact.ImpactStrength < MathF.Max(0f, CollisionFxMinimumImpactStrength))
                 return;
             if (UseCollisionFxCooldown && _collisionFxCooldownRemaining > 0f)
@@ -476,12 +522,8 @@ namespace Virtual3D.World
                                   $"depth {contact.PenetrationDepth:0.####}) → {CollisionFxPath}");
             }
 
-            if (CurrentScene.PlayFX(CollisionFxPath, contact.Point) == null)
-                return;
-
-            _collisionFxCooldownRemaining = UseCollisionFxCooldown
-                ? MathF.Max(0f, CollisionFxCooldown)
-                : 0f;
+            if (CurrentScene.PlayFX(CollisionFxPath, contact.Point) != null && UseCollisionFxCooldown)
+                _collisionFxCooldownRemaining = MathF.Max(0f, CollisionFxCooldown);
         }
 
         [Browsable(false)]

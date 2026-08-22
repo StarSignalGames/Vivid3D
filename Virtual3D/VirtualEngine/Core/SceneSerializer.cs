@@ -1557,6 +1557,9 @@ namespace Virtual3D.Core
                     node.CollisionFxMinimumImpactStrength;
             }
 
+            if (!string.IsNullOrEmpty(node.CollisionSoundPath))
+                data.Properties["CollisionSoundPath"] = node.CollisionSoundPath;
+
             if (node.ProceduralPrimitive != ProceduralPrimitiveType.None)
             {
                 data.Properties["ProceduralPrimitive"] = node.ProceduralPrimitive.ToString();
@@ -2322,6 +2325,10 @@ namespace Virtual3D.Core
                 data.Properties, "UseCollisionFxCooldown", true);
             node.CollisionFxMinimumImpactStrength = GetPropFloat(
                 data.Properties, "CollisionFxMinimumImpactStrength", 0f);
+
+            string collisionSoundPath = GetPropString(data.Properties, "CollisionSoundPath");
+            if (!string.IsNullOrEmpty(collisionSoundPath))
+                node.CollisionSoundPath = collisionSoundPath;
 
             string proceduralPrimitive = GetPropString(data.Properties, "ProceduralPrimitive");
             if (!string.IsNullOrEmpty(proceduralPrimitive) &&

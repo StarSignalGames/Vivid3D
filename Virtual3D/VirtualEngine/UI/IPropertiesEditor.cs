@@ -1891,6 +1891,10 @@ namespace Virtual3D.UI
                 !Virtual3D.World.ParticleFXNode.IsParticleFxPath(path))
                 return;
 
+            if (prop.Name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase) &&
+                !Virtual3D.World.SoundNode.IsAudioPath(path))
+                return;
+
             object? oldVal = prop.GetValue(_target);
             string normalized = Virtual3D.Core.ResourceManager.NormalizePath(path);
             if (Equals(oldVal, normalized)) return;
@@ -1933,8 +1937,12 @@ namespace Virtual3D.UI
                 return new[] { ".fbx" };
 
             if (name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("PFXPath", StringComparison.OrdinalIgnoreCase))
+                name.Equals("PFXPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".particlefx.json", ".pfx", ".json" };
+
+            if (name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".wav", ".mp3" };
 
             if (name.Equals("CinematicPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".cine", ".json" };
@@ -2023,6 +2031,8 @@ namespace Virtual3D.UI
                 || prop.Name == "IconPath"
                 || prop.Name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "PFXPath"
+                || prop.Name == "CollisionFxPath"
+                || prop.Name == "CollisionSoundPath"
                 || prop.Name.EndsWith("EventPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "StartEvent"
                 || prop.Name == "MusicPath"

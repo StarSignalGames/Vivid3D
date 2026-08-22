@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -30,6 +31,12 @@ namespace Virtual3D.Draw.Particles
                 new Vector4Converter(),
             }
         };
+
+        private static readonly ConcurrentDictionary<string, string> JsonCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly ConcurrentDictionary<string, ParticleFxDocumentData> DocumentCache =
+            new(StringComparer.OrdinalIgnoreCase);
 
         public sealed class ParticleFxDocumentData
         {
@@ -134,19 +141,60 @@ namespace Virtual3D.Draw.Particles
                 return null;
 
             string normalized = ResourceManager.NormalizePath(path);
-            string? json = null;
+            if (DocumentCache.TryGetValue(normalized, out ParticleFxDocumentData? cached) && cached != null)
+                return Rebuild(cached);
 
-            string diskPath = ResourceManager.GetPath(normalized);
-            if (File.Exists(diskPath))
-                json = File.ReadAllText(diskPath);
-            else
-                json = ResourceManager.LoadVFileText(normalized);
-
+            string? json = LoadOrCacheJson(normalized);
             if (string.IsNullOrEmpty(json))
                 return null;
 
             var data = Deserialize(json);
-            return data == null ? null : Rebuild(data);
+            if (data == null)
+                return null;
+
+            DocumentCache[normalized] = data;
+            return Rebuild(data);
+        }
+
+        /// <summary>
+        /// Reads and caches a particle FX document so collision / one-shot spawns avoid disk I/O.
+        /// </summary>
+        public static void Precache(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+            if (!path.EndsWith(FileExtension, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            string normalized = ResourceManager.NormalizePath(path);
+            if (DocumentCache.ContainsKey(normalized))
+                return;
+
+            string? json = LoadOrCacheJson(normalized);
+            if (string.IsNullOrEmpty(json))
+                return;
+
+            var data = Deserialize(json);
+            if (data != null)
+                DocumentCache[normalized] = data;
+        }
+
+        private static string? LoadOrCacheJson(string normalizedPath)
+        {
+            if (JsonCache.TryGetValue(normalizedPath, out string? cached))
+                return cached;
+
+            string? json = null;
+            string diskPath = ResourceManager.GetPath(normalizedPath);
+            if (File.Exists(diskPath))
+                json = File.ReadAllText(diskPath);
+            else
+                json = ResourceManager.LoadVFileText(normalizedPath);
+
+            if (!string.IsNullOrEmpty(json))
+                JsonCache[normalizedPath] = json;
+
+            return json;
         }
 
         public static string ResolveDefaultDirectory()

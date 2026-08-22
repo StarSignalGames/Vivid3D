@@ -418,6 +418,46 @@ namespace Virtual3D.World
             return ch;
         }
 
+        /// <summary>
+        /// Plays a cached 3D collision one-shot at <paramref name="worldPosition"/>.
+        /// Volume and pitch follow <see cref="CollisionImpactAudio"/> from impact strength (m/s).
+        /// Not gated by collision FX minimum impact — every contact may play (possibly near-silent).
+        /// </summary>
+        public static Channel? PlayCollisionSoundAt(
+            string path,
+            Vector3 worldPosition,
+            float impactStrength,
+            float maxDistance = 50f)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !SoundNode.IsAudioPath(path))
+                return null;
+            if (!GameAudio.IsInitialized)
+                return null;
+
+            float volume = CollisionImpactAudio.MapVolume(impactStrength);
+            float pitch = CollisionImpactAudio.MapPitch(impactStrength);
+
+            try
+            {
+                if (!GameSound.TryGetShared(path, out var sound))
+                    return null;
+
+                var ch = new Channel();
+                ch.BindBuffer(sound.BufferId);
+                ch.Volume = volume;
+                ch.Pitch = pitch;
+                ch.AffectedByTimeTracks = false;
+                ch.SetWorldPosition(worldPosition, maxDistance);
+                ch.Play();
+                return ch;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CurrentScene.PlayCollisionSoundAt] {ex.Message}");
+                return null;
+            }
+        }
+
         public static bool IsActionDown(string action) => GameInput.IsActionDown(action);
         public static bool IsActionPressed(string action) => GameInput.IsActionPressed(action);
         public static Vector2 GetMoveAxes() => GameInput.GetMovement();

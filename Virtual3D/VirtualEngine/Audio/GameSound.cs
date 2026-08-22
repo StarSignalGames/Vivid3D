@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Concurrent;
 using Silk.NET.OpenAL;
 using NAudio.Wave;
 
@@ -11,6 +12,9 @@ namespace Virtual3D.Audio
     /// </summary>
     public class GameSound : IDisposable
     {
+        private static readonly ConcurrentDictionary<string, GameSound> SharedBuffers =
+            new(StringComparer.OrdinalIgnoreCase);
+
         private uint _bufferId;
         public uint BufferId => _bufferId;
 
@@ -106,6 +110,44 @@ namespace Virtual3D.Audio
             var sound = new GameSound();
             sound.Load(path);
             return sound;
+        }
+
+        /// <summary>
+        /// Returns a shared OpenAL buffer for one-shot playback (collision SFX, etc.).
+        /// </summary>
+        public static bool TryGetShared(string path, out GameSound sound)
+        {
+            sound = null!;
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            string key = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            if (SharedBuffers.TryGetValue(key, out GameSound? cached) && cached != null)
+            {
+                sound = cached;
+                return true;
+            }
+
+            try
+            {
+                if (!Virtual3D.Core.ResourceManager.VFileExists(key))
+                    return false;
+
+                sound = FromFile(key);
+                SharedBuffers[key] = sound;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameSound] TryGetShared failed for '{key}': {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Decode and upload a shared buffer ahead of time so runtime hits do not hitch.</summary>
+        public static void PrecacheShared(string path)
+        {
+            TryGetShared(path, out _);
         }
     }
 }

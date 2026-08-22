@@ -2,7 +2,7 @@
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PhysicsScene", "PhysicsScene.csproj", "{2DD6FA4F-7E77-426D-B418-4650B94C73DE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PhysicsScene", "PhysicsScene.csproj", "{16C7068B-D5D8-4A77-ABE8-35CDA0C5FD16}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -10,9 +10,9 @@ Global
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{2DD6FA4F-7E77-426D-B418-4650B94C73DE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{2DD6FA4F-7E77-426D-B418-4650B94C73DE}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{2DD6FA4F-7E77-426D-B418-4650B94C73DE}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{2DD6FA4F-7E77-426D-B418-4650B94C73DE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{16C7068B-D5D8-4A77-ABE8-35CDA0C5FD16}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{16C7068B-D5D8-4A77-ABE8-35CDA0C5FD16}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{16C7068B-D5D8-4A77-ABE8-35CDA0C5FD16}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{16C7068B-D5D8-4A77-ABE8-35CDA0C5FD16}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

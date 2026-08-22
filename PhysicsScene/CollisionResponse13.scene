@@ -8,17 +8,17 @@
   "GuiFontPath": null,
   "NavigationPath": null,
   "EditorCameraPosition": {
-    "X": 1.8772906,
-    "Y": 3.8283393,
-    "Z": 10.255891
+    "X": 2.118599,
+    "Y": 4.809154,
+    "Z": 14.272886
   },
-  "EditorCameraYaw": 0.059999753,
-  "EditorCameraPitch": -0.2390658,
+  "EditorCameraYaw": 0.119999714,
+  "EditorCameraPitch": -0.29506588,
   "EditorCameraSettings": {
     "FieldOfView": 60,
     "NearPlane": 0.1,
     "FarPlane": 1000,
-    "AspectRatio": 1.6070919,
+    "AspectRatio": 1.541342,
     "EnableDepthOfField": false,
     "FocusDistance": 5,
     "FocusRange": 2.5,
@@ -260,7 +260,7 @@
       "IsActive": true,
       "LocalPosition": {
         "X": 2.0437527,
-        "Y": 4.0023065,
+        "Y": 5.1830277,
         "Z": 5.765158
       },
       "EulerRotation": {
@@ -328,20 +328,20 @@
       "Type": "GraphNode",
       "IsActive": true,
       "LocalPosition": {
-        "X": 0,
-        "Y": 2.1891828,
+        "X": -1.6292596,
+        "Y": 2.8104606,
         "Z": 3.301537
       },
       "EulerRotation": {
-        "X": 0,
-        "Y": 0,
-        "Z": -41.202118
+        "X": 10.593917,
+        "Y": -0.33323425,
+        "Z": -32.08246
       },
       "RotationQuat": {
-        "X": 0,
-        "Y": 0,
-        "Z": -0.35185894,
-        "W": 0.93605304
+        "X": 0.08952293,
+        "Y": 0.022727113,
+        "Z": -0.27488983,
+        "W": 0.9570291
       },
       "LocalScale": {
         "X": 1,
@@ -365,6 +365,7 @@
         "CollisionFxCooldown": 0,
         "UseCollisionFxCooldown": false,
         "CollisionFxMinimumImpactStrength": 2.6389132,
+        "CollisionSoundPath": "assets/impact3.mp3",
         "ProceduralPrimitive": "Cube",
         "ProceduralRasterizerMaterialPath": "assets/mat1.cs"
       },
@@ -409,7 +410,7 @@
       "IsActive": true,
       "LocalPosition": {
         "X": 2.326462,
-        "Y": 3.150557,
+        "Y": 6.2731876,
         "Z": 5.706359
       },
       "EulerRotation": {
@@ -424,9 +425,9 @@
         "W": 1
       },
       "LocalScale": {
-        "X": 1,
-        "Y": 1,
-        "Z": 1
+        "X": 2,
+        "Y": 2,
+        "Z": 2
       },
       "RenderKind": "Rasterizer",
       "PhysicsType": "Sphere",
@@ -445,6 +446,7 @@
         "CollisionFxCooldown": 0.15,
         "UseCollisionFxCooldown": false,
         "CollisionFxMinimumImpactStrength": 2.6,
+        "CollisionSoundPath": "assets/impact2.mp3",
         "ProceduralPrimitive": "Sphere"
       },
       "Components": [
