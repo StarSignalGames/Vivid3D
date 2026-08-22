@@ -77,6 +77,14 @@ namespace Virtual3D.Draw.Particles
         private Pipeline _forceFieldMeshPipeline;
         private Pipeline _afterburnerPipelineAdditive;
         private Pipeline _afterburnerPipelineAlpha;
+        private Pipeline _billboardOverlayPipeline;
+        private Pipeline _ribbonOverlayPipeline;
+        private Pipeline _lightningOverlayPipeline;
+        private Pipeline _lightningOverlayPipelineDepthDebug;
+        private Pipeline _forceFieldOverlayPipeline;
+        private Pipeline _forceFieldMeshOverlayPipeline;
+        private Pipeline _afterburnerOverlayPipelineAdditive;
+        private Pipeline _afterburnerOverlayPipelineAlpha;
         private readonly Dictionary<int, ForceFieldMeshGpu> _forceFieldMeshCache = new();
 
         private PipelineLayout _computePipelineLayout;
@@ -146,6 +154,49 @@ namespace Virtual3D.Draw.Particles
             if (_counterBuffer?.MappedData == null)
                 return false;
             counters = *(ParticleCounterBlock*)_counterBuffer.MappedData;
+            return true;
+        }
+
+        /// <summary>
+        /// GPU sources for building billboard reflection BLAS (alive quad list after simulate).
+        /// </summary>
+        public bool TryGetRtBillboardReflectionSources(
+            out VulkanBuffer particlePool,
+            out VulkanBuffer aliveQuadIndices,
+            out VulkanBuffer simParams,
+            out VulkanBuffer counterBlock,
+            out uint aliveQuadCount,
+            out int simParamsSlot)
+        {
+            particlePool = null!;
+            aliveQuadIndices = null!;
+            simParams = null!;
+            counterBlock = null!;
+            aliveQuadCount = 0;
+            simParamsSlot = _inFlightSlot;
+
+            if (!_pipelinesReady || !Enabled)
+                return false;
+            if (_particlePools[0] == null || _aliveIndicesQuadRender == null || _simParamsBuffers[_inFlightSlot] == null || _counterBuffer == null)
+                return false;
+
+            uint alive = 0;
+            if (_counterBuffer.MappedData != null)
+            {
+                var counters = (ParticleCounterBlock*)_counterBuffer.MappedData;
+                alive = counters->AliveQuadCount;
+                if (alive == 0)
+                    alive = counters->PrevAliveQuadCount;
+            }
+
+            if (alive == 0)
+                return false;
+
+            particlePool = _particlePools[0]!;
+            aliveQuadIndices = _aliveIndicesQuadRender;
+            simParams = _simParamsBuffers[_inFlightSlot]!;
+            counterBlock = _counterBuffer;
+            aliveQuadCount = Math.Min(alive, _maxAliveIndices);
             return true;
         }
 
@@ -380,14 +431,14 @@ namespace Virtual3D.Draw.Particles
         /// Vertex-buffer-less indirect draws for quads, ribbons, and lightning.
         /// Must be recorded inside an already-started render pass subpass.
         /// </summary>
-        public void RecordGraphicsDraws(CommandBuffer cmd, Extent2D renderExtent)
+        public void RecordGraphicsDraws(CommandBuffer cmd, Extent2D renderExtent, bool hybridOverlayDepth = false)
         {
             if (!_pipelinesReady || !Enabled)
                 return;
 
             // Graphics uses the same in-flight slot as compute so ViewProj / spawn pose
             // match the mesh instance buffer recorded into this command buffer.
-            RecordGraphicsPhase(cmd, renderExtent);
+            RecordGraphicsPhase(cmd, renderExtent, hybridOverlayDepth);
         }
 
         /// <summary>Convenience wrapper: compute + barriers only (graphics requires an active render pass).</summary>
@@ -689,7 +740,7 @@ namespace Virtual3D.Draw.Particles
             };
         }
 
-        private void RecordGraphicsPhase(CommandBuffer cmd, Extent2D extent)
+        private void RecordGraphicsPhase(CommandBuffer cmd, Extent2D extent, bool hybridOverlayDepth)
         {
             var ds = _graphicsDescriptorSets[_inFlightSlot];
             var texSet = _textureDescriptorSet;
@@ -725,7 +776,7 @@ namespace Virtual3D.Draw.Particles
             _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _graphicsPipelineLayout, 0, 2, sets, 0, null);
 
             // Quads — VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP (4 procedural corners per instance)
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _billboardPipeline);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, hybridOverlayDepth ? _billboardOverlayPipeline : _billboardPipeline);
             _vk.CmdDrawIndirect(
                 cmd,
                 _indirectDrawBuffer!.Buffer,
@@ -734,7 +785,7 @@ namespace Virtual3D.Draw.Particles
                 ParticleIndirectOffsets.CommandStride);
 
             // Ribbons — triangle strip per ribbon chain
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _ribbonPipeline);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, hybridOverlayDepth ? _ribbonOverlayPipeline : _ribbonPipeline);
             _vk.CmdDrawIndirect(
                 cmd,
                 _indirectDrawBuffer.Buffer,
@@ -744,7 +795,9 @@ namespace Virtual3D.Draw.Particles
 
             // Lightning — triangle strip / segmented arcs
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics,
-                DebugLightningDepthWriteOpaque ? _lightningPipelineDepthDebug : _lightningPipeline);
+                DebugLightningDepthWriteOpaque
+                    ? (hybridOverlayDepth ? _lightningOverlayPipelineDepthDebug : _lightningPipelineDepthDebug)
+                    : (hybridOverlayDepth ? _lightningOverlayPipeline : _lightningPipeline));
             _vk.CmdDrawIndirect(
                 cmd,
                 _indirectDrawBuffer.Buffer,
@@ -753,7 +806,7 @@ namespace Virtual3D.Draw.Particles
                 ParticleIndirectOffsets.CommandStride);
 
             // Force field — UV-sphere triangle list (hex shell / impact ripple)
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _forceFieldPipeline);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, hybridOverlayDepth ? _forceFieldOverlayPipeline : _forceFieldPipeline);
             _vk.CmdDrawIndirect(
                 cmd,
                 _indirectDrawBuffer.Buffer,
@@ -762,13 +815,13 @@ namespace Virtual3D.Draw.Particles
                 ParticleIndirectOffsets.CommandStride);
 
             // Optional FBX mesh shields (same frag, CPU age + push constants)
-            RecordMeshForceFieldDraws(cmd, ds, texSet);
+            RecordMeshForceFieldDraws(cmd, ds, texSet, hybridOverlayDepth);
 
             // Afterburner — dual-shell tapered tubes (additive then alpha emitters)
-            RecordAfterburnerDraws(cmd);
+            RecordAfterburnerDraws(cmd, hybridOverlayDepth);
         }
 
-        private void RecordAfterburnerDraws(CommandBuffer cmd)
+        private void RecordAfterburnerDraws(CommandBuffer cmd, bool hybridOverlayDepth)
         {
             // Indirect draw covers all afterburner instances; select pipeline by majority
             // blend mode among active emitters (additive is the common jet look).
@@ -790,7 +843,8 @@ namespace Virtual3D.Draw.Particles
 
             if (anyAdditive && _afterburnerPipelineAdditive.Handle != 0)
             {
-                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _afterburnerPipelineAdditive);
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics,
+                    hybridOverlayDepth ? _afterburnerOverlayPipelineAdditive : _afterburnerPipelineAdditive);
                 _vk.CmdDrawIndirect(
                     cmd,
                     _indirectDrawBuffer!.Buffer,
@@ -806,7 +860,8 @@ namespace Virtual3D.Draw.Particles
             // pipeline switching would need a second alive list.
             if (anyAlpha && !anyAdditive && _afterburnerPipelineAlpha.Handle != 0)
             {
-                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _afterburnerPipelineAlpha);
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics,
+                    hybridOverlayDepth ? _afterburnerOverlayPipelineAlpha : _afterburnerPipelineAlpha);
                 _vk.CmdDrawIndirect(
                     cmd,
                     _indirectDrawBuffer!.Buffer,
@@ -816,7 +871,7 @@ namespace Virtual3D.Draw.Particles
             }
         }
 
-        private void RecordMeshForceFieldDraws(CommandBuffer cmd, DescriptorSet ds, DescriptorSet texSet)
+        private void RecordMeshForceFieldDraws(CommandBuffer cmd, DescriptorSet ds, DescriptorSet texSet, bool hybridOverlayDepth)
         {
             if (_forceFieldMeshPipeline.Handle == 0)
                 return;
@@ -839,7 +894,8 @@ namespace Virtual3D.Draw.Particles
                 {
                     sets[0] = ds;
                     sets[1] = texSet;
-                    _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _forceFieldMeshPipeline);
+                    _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics,
+                        hybridOverlayDepth ? _forceFieldMeshOverlayPipeline : _forceFieldMeshPipeline);
                     _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _graphicsPipelineLayout, 0, 2, sets, 0, null);
                     bound = true;
                 }

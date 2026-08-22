@@ -85,13 +85,7 @@ namespace Virtual3D.Draw
                     && _ctx.RTPipeline != null)
                 {
                     _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.RayTracingKhr, rtPipeline);
-                    var dsArr = stackalloc DescriptorSet[2]
-                    {
-                        _rtDescriptorSets[GameRenderer.FrameIndex],
-                        _textureDescriptorSet
-                    };
-                    _ctx.Vk.CmdBindDescriptorSets(
-                        cmd, PipelineBindPoint.RayTracingKhr, rtLayout, 0, 2, dsArr, 0, null);
+                    BindRtTraceDescriptorSets(cmd, GameRenderer.FrameIndex);
 
                     var constants = new RTConstants
                     {
@@ -128,6 +122,7 @@ namespace Virtual3D.Draw
             }
 
             ComposeHybrid(cmd, proj, near, far);
+            RenderHybridParticleOverlay(cmd, view, proj);
 
             InsertRTImageBarrier(cmd, _renderColorImage, ImageLayout.General, ImageLayout.General, memRw, memRw, ColorSubresource);
             InsertRTImageBarrier(cmd, _renderDepthImage, ImageLayout.ShaderReadOnlyOptimal, ImageLayout.ShaderReadOnlyOptimal, memRw, memRw, DepthSubresource);

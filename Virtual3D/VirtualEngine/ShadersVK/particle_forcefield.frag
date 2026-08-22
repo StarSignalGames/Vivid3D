@@ -28,6 +28,9 @@ layout(location = 9) in vec3 vLocalPos;  // object-space position (mesh)
 layout(location = 10) in vec2 vZBounds;  // mesh zMin, zMax
 
 layout(location = 0) out vec4 oColor;
+layout(location = 1) out float outOverlayLinearDepth;
+
+const float kOverlayDepthClear = 9999.0;
 
 layout(std140, set = 0, binding = 8) uniform SimParams
 {
@@ -45,6 +48,14 @@ layout(std140, set = 0, binding = 8) uniform SimParams
     uint  uParticleTextureIndex;
     uint  _pad1;
 } uSim;
+
+float particleLinearViewDepth()
+{
+    float near = max(1e-3, uSim.uCameraRight.w);
+    float far = max(near + 1e-3, uSim.uCameraUp.w);
+    float zNdc = gl_FragCoord.z * 2.0 - 1.0;
+    return (2.0 * near * far) / max(1e-4, (far + near - zNdc * (far - near)));
+}
 
 // Hex metric normalized so tessellating cells meet exactly at 0.5 (no gaps).
 float hexDist(vec2 p)
@@ -375,4 +386,5 @@ void main()
         discard;
 
     oColor = vec4(rgb, a);
+    outOverlayLinearDepth = particleLinearViewDepth();
 }

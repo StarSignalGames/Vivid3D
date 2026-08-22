@@ -268,6 +268,7 @@
     <Compile Include="States\SLogos.cs" Link="States\SLogos.cs" />
     <Compile Include="States\SMainMenu.cs" Link="States\SMainMenu.cs" />
     <Compile Include="GameHud.cs" Link="Nodes\GameHud.cs" />
+    <Compile Include="assets\Materials\matrt1.cs" Link="Materials\matrt1.cs" />
     <Compile Include="Interactions\DrobeInteraction.cs" Link="Interactions\DrobeInteraction.cs" />
     <Compile Include="Interactions\FanInteraction.cs" Link="Interactions\FanInteraction.cs" />
     <Compile Include="Interactions\FanSwitchInteraction.cs" Link="Interactions\FanSwitchInteraction.cs" />

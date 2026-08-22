@@ -134,6 +134,14 @@ namespace Virtual3D.World
                     Vector3 position = normal * radius;
                     Vector2 uv = new Vector2((float)s / segments, (float)r / rings);
                     Vector3 tangent = new Vector3(-sinTheta, 0, cosTheta);
+                    tangent -= normal * Vector3.Dot(normal, tangent);
+                    float tanLenSq = tangent.LengthSquared;
+                    if (tanLenSq > 1e-10f)
+                        tangent /= MathF.Sqrt(tanLenSq);
+                    else
+                        tangent = MathF.Abs(normal.Y) < 0.999f
+                            ? Vector3.Normalize(Vector3.Cross(Vector3.UnitY, normal))
+                            : Vector3.UnitX;
 
                     vertices.Add(new Vertex(position, normal, uv, tangent, Vector4.One));
                 }

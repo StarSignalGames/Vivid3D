@@ -376,9 +376,63 @@ namespace Virtual3D.Draw.Particles
                 depthCompare: CompareOp.LessOrEqual,
                 blendMode: ParticleBlendMode.Alpha,
                 cullMode: CullModeFlags.None);
+
+            _billboardOverlayPipeline = CreateGraphicsPipeline(
+                bytecode.BillboardVert!, bytecode.BillboardFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleStrip,
+                overlayLinearDepthOut: true);
+
+            _ribbonOverlayPipeline = CreateGraphicsPipeline(
+                bytecode.RibbonVert!, bytecode.RibbonFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleStrip,
+                overlayLinearDepthOut: true);
+
+            _lightningOverlayPipeline = CreateGraphicsPipeline(
+                bytecode.LightningVert!, bytecode.LightningFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleStrip,
+                depthTest: true,
+                depthCompare: CompareOp.Less,
+                overlayLinearDepthOut: true);
+
+            _lightningOverlayPipelineDepthDebug = CreateGraphicsPipeline(
+                bytecode.LightningVert!, bytecode.LightningFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleStrip,
+                depthTest: true,
+                depthWrite: true,
+                depthCompare: CompareOp.Less,
+                overlayLinearDepthOut: true);
+
+            _forceFieldOverlayPipeline = CreateGraphicsPipeline(
+                bytecode.ForceFieldVert!, bytecode.ForceFieldFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleList,
+                depthTest: true,
+                depthCompare: CompareOp.LessOrEqual,
+                overlayLinearDepthOut: true);
+
+            _forceFieldMeshOverlayPipeline = CreateForceFieldMeshPipeline(
+                bytecode.ForceFieldMeshVert!, bytecode.ForceFieldFrag!, _graphicsPipelineLayout,
+                overlayLinearDepthOut: true);
+
+            _afterburnerOverlayPipelineAdditive = CreateGraphicsPipeline(
+                bytecode.AfterburnerVert!, bytecode.AfterburnerFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleList,
+                depthTest: false,
+                depthCompare: CompareOp.LessOrEqual,
+                blendMode: ParticleBlendMode.Additive,
+                cullMode: CullModeFlags.None,
+                overlayLinearDepthOut: true);
+
+            _afterburnerOverlayPipelineAlpha = CreateGraphicsPipeline(
+                bytecode.AfterburnerVert!, bytecode.AfterburnerFrag!, _graphicsPipelineLayout,
+                PrimitiveTopology.TriangleList,
+                depthTest: false,
+                depthCompare: CompareOp.LessOrEqual,
+                blendMode: ParticleBlendMode.Alpha,
+                cullMode: CullModeFlags.None,
+                overlayLinearDepthOut: true);
         }
 
-        private Pipeline CreateForceFieldMeshPipeline(byte[] vertCode, byte[] fragCode, PipelineLayout layout)
+        private Pipeline CreateForceFieldMeshPipeline(byte[] vertCode, byte[] fragCode, PipelineLayout layout, bool overlayLinearDepthOut = false)
         {
             var binding = new VertexInputBindingDescription
             {
@@ -416,7 +470,8 @@ namespace Virtual3D.Draw.Particles
                 PrimitiveTopology.TriangleList,
                 depthTest: true,
                 depthCompare: CompareOp.LessOrEqual,
-                vertexInput: &vertexInput);
+                vertexInput: &vertexInput,
+                overlayLinearDepthOut: overlayLinearDepthOut);
         }
 
         private Pipeline CreateComputePipeline(byte[] code, PipelineLayout layout)
@@ -460,7 +515,8 @@ namespace Virtual3D.Draw.Particles
             CompareOp depthCompare = CompareOp.LessOrEqual,
             PipelineVertexInputStateCreateInfo* vertexInput = null,
             ParticleBlendMode blendMode = ParticleBlendMode.Additive,
-            CullModeFlags cullMode = CullModeFlags.None)
+            CullModeFlags cullMode = CullModeFlags.None,
+            bool overlayLinearDepthOut = false)
         {
             var vertModule = CreateShaderModule(vertCode);
             var fragModule = CreateShaderModule(fragCode);
@@ -556,12 +612,50 @@ namespace Virtual3D.Draw.Particles
                     };
                 }
 
-                var colorBlend = new PipelineColorBlendStateCreateInfo
+                var depthOutBlendAttachment = new PipelineColorBlendAttachmentState
                 {
-                    SType = StructureType.PipelineColorBlendStateCreateInfo,
-                    AttachmentCount = 1,
-                    PAttachments = &colorBlendAttachment,
+                    ColorWriteMask = ColorComponentFlags.RBit,
+                    BlendEnable = true,
+                    SrcColorBlendFactor = BlendFactor.One,
+                    DstColorBlendFactor = BlendFactor.One,
+                    ColorBlendOp = BlendOp.Min,
+                    SrcAlphaBlendFactor = BlendFactor.One,
+                    DstAlphaBlendFactor = BlendFactor.One,
+                    AlphaBlendOp = BlendOp.Add,
                 };
+
+                PipelineColorBlendStateCreateInfo colorBlend;
+                var formatBuffer = stackalloc Format[2];
+                Format* formats;
+                uint formatCount;
+                if (overlayLinearDepthOut)
+                {
+                    var attachments = stackalloc PipelineColorBlendAttachmentState[2];
+                    attachments[0] = colorBlendAttachment;
+                    attachments[1] = depthOutBlendAttachment;
+                    colorBlend = new PipelineColorBlendStateCreateInfo
+                    {
+                        SType = StructureType.PipelineColorBlendStateCreateInfo,
+                        AttachmentCount = 2,
+                        PAttachments = attachments,
+                    };
+                    formatBuffer[0] = Format.R16G16B16A16Sfloat;
+                    formatBuffer[1] = Format.R32Sfloat;
+                    formats = formatBuffer;
+                    formatCount = 2;
+                }
+                else
+                {
+                    colorBlend = new PipelineColorBlendStateCreateInfo
+                    {
+                        SType = StructureType.PipelineColorBlendStateCreateInfo,
+                        AttachmentCount = 1,
+                        PAttachments = &colorBlendAttachment,
+                    };
+                    formatBuffer[0] = Format.R16G16B16A16Sfloat;
+                    formats = formatBuffer;
+                    formatCount = 1;
+                }
 
                 var dynamicStates = stackalloc DynamicState[2];
                 dynamicStates[0] = DynamicState.Viewport;
@@ -599,11 +693,10 @@ namespace Virtual3D.Draw.Particles
                     Subpass = 0,
                 };
 
-                var formats = stackalloc Format[1] { Format.R16G16B16A16Sfloat };
                 var pipelineRenderingInfo = new PipelineRenderingCreateInfo
                 {
                     SType = StructureType.PipelineRenderingCreateInfo,
-                    ColorAttachmentCount = 1,
+                    ColorAttachmentCount = formatCount,
                     PColorAttachmentFormats = formats,
                     DepthAttachmentFormat = Format.D32Sfloat,
                 };
@@ -649,6 +742,14 @@ namespace Virtual3D.Draw.Particles
             DestroyPipeline(ref _forceFieldMeshPipeline);
             DestroyPipeline(ref _afterburnerPipelineAdditive);
             DestroyPipeline(ref _afterburnerPipelineAlpha);
+            DestroyPipeline(ref _billboardOverlayPipeline);
+            DestroyPipeline(ref _ribbonOverlayPipeline);
+            DestroyPipeline(ref _lightningOverlayPipeline);
+            DestroyPipeline(ref _lightningOverlayPipelineDepthDebug);
+            DestroyPipeline(ref _forceFieldOverlayPipeline);
+            DestroyPipeline(ref _forceFieldMeshOverlayPipeline);
+            DestroyPipeline(ref _afterburnerOverlayPipelineAdditive);
+            DestroyPipeline(ref _afterburnerOverlayPipelineAlpha);
 
             if (_computePipelineLayout.Handle != 0)
             {

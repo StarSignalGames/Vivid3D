@@ -1198,15 +1198,24 @@ namespace Virtual3D.World
         /// </summary>
         public void SetMaterial(Material material)
         {
+            if (material is UserMaterial userMat)
+                ResourceManager.PrepareUserMaterialForVulkan(userMat);
+
             foreach (var component in Components)
             {
                 if (component is StaticMeshComponent smc)
                 {
                     smc.Material = material;
+                    if (material is UserMaterial um && !string.IsNullOrEmpty(um.VulkanChitSpvPath)
+                        && RenderKind == RenderKind.Raytraced)
+                        smc.RaytracedMaterial = material;
                 }
                 else if (component is SkeletalMeshComponent skmc)
                 {
                     skmc.Material = material;
+                    if (material is UserMaterial um && !string.IsNullOrEmpty(um.VulkanChitSpvPath)
+                        && RenderKind == RenderKind.Raytraced)
+                        skmc.RaytracedMaterial = material;
                 }
             }
 

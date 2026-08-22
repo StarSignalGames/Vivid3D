@@ -118,30 +118,68 @@ namespace VirtualEditor.UI
         public void ApplyMaterial(Material mat)
         {
             _currentMaterial = mat;
+
+            bool isRtMaterial = mat is UserMaterial um
+                && !string.IsNullOrEmpty(um.VulkanChitSpvPath);
+            // Editor compile emits a raster resolve sibling for RT graphs — use that instead
+            // of the isolated tool-preview RT pipeline (shared-device CreateRayTracingPipelines crash).
+            bool useRasterRtPreview = isRtMaterial
+                && mat is UserMaterial rtUm
+                && !string.IsNullOrEmpty(rtUm.VulkanResolveSpvPath);
+
+            SyncRaytracePassMode(false);
+
             if (TargetNode == null)
                 return;
 
-            // A pure RT material has a chit path but no raster resolve path.
-            bool isRtMaterial = mat is UserMaterial um
-                && !string.IsNullOrEmpty(um.VulkanChitSpvPath)
-                && string.IsNullOrEmpty(um.VulkanResolveSpvPath);
+            // Finish any in-flight preview frame before swapping custom resolve pipelines.
+            if (GameRenderer is Virtual3D.Draw.GameRenderer gr && gr.IsRenderTaskInFlight)
+                gr.Wait();
 
-            RecursiveApplyMaterial(TargetNode, mat, isRtMaterial);
-
-            if (isRtMaterial)
+            if (useRasterRtPreview)
             {
-                // Switch the preview sphere to ray-traced mode so the custom chit is invoked.
-                TargetNode.RenderKind = RenderKind.Raytraced;
+                RecursiveApplyMaterial(TargetNode, mat, isRtMaterial: false);
+                TargetNode.RenderKind = RenderKind.Rasterizer;
+                if (mat is UserMaterial userMat && GameRenderer?.RasterManager is Virtual3D.Draw.VulkanRasterManager raster)
+                {
+                    raster.SetCustomResolveShader(userMat.VulkanResolveSpvPath, userMat);
+                    raster.EnsureCustomResolvePipelineReady(userMat);
+                }
+            }
+            else if (isRtMaterial)
+            {
+                // RT graph not yet compiled with editor preview resolve — re-hit Compile.
+                RecursiveApplyMaterial(TargetNode, mat, isRtMaterial: false);
+                TargetNode.RenderKind = RenderKind.Rasterizer;
             }
             else
             {
+                RecursiveApplyMaterial(TargetNode, mat, isRtMaterial: false);
                 TargetNode.RenderKind = RenderKind.Rasterizer;
                 if (mat is UserMaterial userMat && GameRenderer?.RasterManager is Virtual3D.Draw.VulkanRasterManager raster)
+                {
                     raster.SetCustomResolveShader(userMat.VulkanResolveSpvPath, userMat);
+                    raster.EnsureCustomResolvePipelineReady(userMat);
+                }
             }
 
             InvalidateRenderCache();
             Bake();
+        }
+
+        /// <summary>
+        /// RT materials require the hybrid ray-tracing path; raster-only tool previews skip it.
+        /// </summary>
+        private void SyncRaytracePassMode(bool enableRaytrace)
+        {
+            EnableRaytracePass = enableRaytrace;
+            if (GameRenderer is not Virtual3D.Draw.GameRenderer gr)
+                return;
+            if (gr.SkipRaytracePass == enableRaytrace)
+            {
+                gr.SkipRaytracePass = !enableRaytrace;
+                InvalidateRenderCache();
+            }
         }
 
         public void SavePreviewImage(string path)

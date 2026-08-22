@@ -68,6 +68,8 @@ namespace Virtual3D.Draw
         public float IndirectScale;
         public int EnableDielectricReflections;
         public int FrameIndex;
+        public int EnableBillboardReflections;
+        public int _padBillboard;
 
         public void ApplyRtSettings()
         {
@@ -88,6 +90,8 @@ namespace Virtual3D.Draw
             IndirectScale = RtSettings.IndirectScale;
             EnableDielectricReflections = RtSettings.EnableDielectricReflections ? 1 : 0;
             FrameIndex = (int)GameRenderer.FrameCount;
+            EnableBillboardReflections = RtSettings.EnableBillboardReflections ? 1 : 0;
+            _padBillboard = 0;
         }
     }
 
@@ -1202,6 +1206,16 @@ namespace Virtual3D.Draw
             if (_hybridHdrImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _hybridHdrImage, null);
             if (_hybridHdrMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _hybridHdrMemory, null);
             _hybridHdrView = default; _hybridHdrImage = default; _hybridHdrMemory = default;
+            if (_particleOverlayView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _particleOverlayView, null);
+            if (_particleOverlayLinearDepthView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _particleOverlayLinearDepthView, null);
+            if (_particleOverlayImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _particleOverlayImage, null);
+            if (_particleOverlayLinearDepthImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _particleOverlayLinearDepthImage, null);
+            if (_particleOverlayMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _particleOverlayMemory, null);
+            if (_particleOverlayLinearDepthMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _particleOverlayLinearDepthMemory, null);
+            _particleOverlayView = default; _particleOverlayLinearDepthView = default;
+            _particleOverlayImage = default; _particleOverlayLinearDepthImage = default;
+            _particleOverlayMemory = default; _particleOverlayLinearDepthMemory = default;
+            DestroyParticleReflectionResources();
 
             if (_rayResultView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _rayResultView, null);
             if (_rayResultImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _rayResultImage, null);
@@ -1394,12 +1408,14 @@ namespace Virtual3D.Draw
             var shadowMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_shadow.rmiss.spv");
             var rChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_chit.rchit.spv");
             var rSkelChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_skel.rchit.spv");
+            var rParticleChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_particle.rchit.spv");
             
             var rGenModule = CreateShaderModule(rGenCode);
             var rMissModule = CreateShaderModule(rMissCode);
             var shadowMissModule = CreateShaderModule(shadowMissCode);
             var rChitModule = CreateShaderModule(rChitCode);
             var rSkelChitModule = CreateShaderModule(rSkelChitCode);
+            var rParticleChitModule = CreateShaderModule(rParticleChitCode);
 
             var stages = new PipelineShaderStageCreateInfo[]
             {
@@ -1407,7 +1423,8 @@ namespace Virtual3D.Draw
                 new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = rMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
                 new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = shadowMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
                 new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
-                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rSkelChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") }
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rSkelChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rParticleChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") }
             };
 
             var groups = new RayTracingShaderGroupCreateInfoKHR[]
@@ -1416,16 +1433,22 @@ namespace Virtual3D.Draw
                 new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 1, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
                 new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 2, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
                 new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 3, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
-                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 4, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr }
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 4, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 5, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr }
             };
 
             fixed (PipelineShaderStageCreateInfo* pStages = stages)
             fixed (RayTracingShaderGroupCreateInfoKHR* pGroups = groups)
             {
-                var rtPipelineInfo = new RayTracingPipelineCreateInfoKHR { SType = StructureType.RayTracingPipelineCreateInfoKhr, StageCount = (uint)stages.Length, PStages = pStages, GroupCount = (uint)groups.Length, PGroups = pGroups, MaxPipelineRayRecursionDepth = 2, Layout = _pipelineLayout };
-                var res = _ctx.RTPipeline.CreateRayTracingPipelines(_ctx.Device, default, default, 1, &rtPipelineInfo, null, out _rtPipeline);
-                if (res != Result.Success) throw new Exception($"Failed to create RT pipeline: {res}");
-                if (_rtPipeline.Handle == 0) throw new Exception("CreateRayTracingPipelines returned a null pipeline handle.");
+                if (!_toolPreview)
+                {
+                    var rtPipelineInfo = new RayTracingPipelineCreateInfoKHR { SType = StructureType.RayTracingPipelineCreateInfoKhr, StageCount = (uint)stages.Length, PStages = pStages, GroupCount = (uint)groups.Length, PGroups = pGroups, MaxPipelineRayRecursionDepth = 2, Layout = _pipelineLayout };
+                    var res = _ctx.RTPipeline.CreateRayTracingPipelines(_ctx.Device, default, default, 1, &rtPipelineInfo, null, out _rtPipeline);
+                    if (res != Result.Success) throw new Exception($"Failed to create RT pipeline: {res}");
+                    if (_rtPipeline.Handle == 0) throw new Exception("CreateRayTracingPipelines returned a null pipeline handle.");
+                }
+                // Tool previews defer RT pipeline creation until custom material chit shaders
+                // are registered — avoids create-then-destroy-recreate on the shared device.
             }
 
             _ctx.Vk.DestroyShaderModule(_ctx.Device, rGenModule, null); 
@@ -1433,10 +1456,12 @@ namespace Virtual3D.Draw
             _ctx.Vk.DestroyShaderModule(_ctx.Device, shadowMissModule, null); 
             _ctx.Vk.DestroyShaderModule(_ctx.Device, rChitModule, null); 
             _ctx.Vk.DestroyShaderModule(_ctx.Device, rSkelChitModule, null);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rParticleChitModule, null);
             
             foreach (var s in stages) SilkMarshal.Free((IntPtr)s.PName);
             _rtShaderGroupCount = (uint)groups.Length;
-            BuildSBT();
+            if (!_toolPreview)
+                BuildSBT();
 
             var poolSizes = new DescriptorPoolSize[] { 
                 new DescriptorPoolSize { Type = DescriptorType.AccelerationStructureKhr, DescriptorCount = 1 }, 
@@ -1674,7 +1699,10 @@ namespace Virtual3D.Draw
         {
             if (string.IsNullOrEmpty(spvPath))
                 return 0;
-            return _customChitSbtOffsets.TryGetValue(spvPath, out var offset) ? offset : 0;
+            if (_customChitSbtOffsets.TryGetValue(spvPath, out var offset))
+                return offset;
+            string resolved = ResourceManager.GetPath(spvPath);
+            return _customChitSbtOffsets.TryGetValue(resolved, out offset) ? offset : 0;
         }
 
         /// Ensures the RT pipeline + SBT exist before recording TraceRays (first Raytraced entity, or after recreate).
@@ -1686,7 +1714,16 @@ namespace Virtual3D.Draw
             {
                 if (_rtPipeline.Handle != 0)
                     return;
-                RecreateRTPipelineCore();
+                try
+                {
+                    RecreateRTPipelineCore();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRTManager] EnsureRtPipelineReady failed (toolPreview={_toolPreview}): {ex.Message}");
+                    if (!_toolPreview)
+                        throw;
+                }
             }
         }
 
@@ -1694,27 +1731,83 @@ namespace Virtual3D.Draw
         {
             lock (_rtPipelineLock)
             {
-                RecreateRTPipelineCore();
+                try
+                {
+                    RecreateRTPipelineCore();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRTManager] RecreateRTPipeline failed (toolPreview={_toolPreview}): {ex.Message}");
+                    if (!_toolPreview)
+                        throw;
+                }
             }
+        }
+
+        /// <summary>
+        /// Tool previews share the Vulkan device with SceneView — never call
+        /// <see cref="VulkanRTContext.SafeDeviceWaitIdle"/> during pipeline rebuild.
+        /// </summary>
+        private void WaitForToolPreviewRtIdle()
+        {
+            try
+            {
+                var rm = VulkanRasterManager.FindForRt(this);
+                rm?.WaitForFrameGpuComplete(0);
+                rm?.WaitForFrameGpuComplete(1);
+                WaitForPostProcessGpuComplete(0);
+                WaitForPostProcessGpuComplete(1);
+                for (int i = 0; i < _renderFences.Length; i++)
+                {
+                    var fence = _renderFences[i];
+                    if (fence.Handle != 0)
+                        _ctx.Vk.WaitForFences(_ctx.Device, 1, ref fence, true, ulong.MaxValue);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRTManager] WaitForToolPreviewRtIdle: {ex.Message}");
+            }
+        }
+
+        private static bool TryLoadSpirvBytes(string path, out byte[] code)
+        {
+            code = Array.Empty<byte>();
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return false;
+
+            code = File.ReadAllBytes(path);
+            if (code.Length < 4)
+                return false;
+
+            return BitConverter.ToUInt32(code, 0) == 0x07230203u;
         }
 
         private void RecreateRTPipelineCore()
         {
-            _ctx.SafeDeviceWaitIdle();
+            if (_toolPreview)
+                WaitForToolPreviewRtIdle();
+            else
+                _ctx.SafeDeviceWaitIdle();
 
             if (_rtPipeline.Handle != 0) _ctx.Vk.DestroyPipeline(_ctx.Device, _rtPipeline, null);
+
+            ComputeCustomMaterialLayoutRequirements(out int customTextureBindings, out bool customHasUniform);
+            RebuildRtPipelineLayout(customTextureBindings, customHasUniform);
 
             var rGenCode = VulkanShaderCompiler.LoadShaderBytes("rt_gen.rgen.spv");
             var rMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_miss.rmiss.spv");
             var shadowMissCode = VulkanShaderCompiler.LoadShaderBytes("rt_shadow.rmiss.spv");
             var rChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_chit.rchit.spv");
             var rSkelChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_skel.rchit.spv");
+            var rParticleChitCode = VulkanShaderCompiler.LoadShaderBytes("rt_particle.rchit.spv");
 
             var rGenModule = CreateShaderModule(rGenCode);
             var rMissModule = CreateShaderModule(rMissCode);
             var shadowMissModule = CreateShaderModule(shadowMissCode);
             var rChitModule = CreateShaderModule(rChitCode);
             var rSkelChitModule = CreateShaderModule(rSkelChitCode);
+            var rParticleChitModule = CreateShaderModule(rParticleChitCode);
 
             var stagesList = new List<PipelineShaderStageCreateInfo>
             {
@@ -1722,7 +1815,8 @@ namespace Virtual3D.Draw
                 new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = rMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
                 new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.MissBitKhr, Module = shadowMissModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
                 new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
-                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rSkelChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") }
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rSkelChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") },
+                new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.ClosestHitBitKhr, Module = rParticleChitModule, PName = (byte*)SilkMarshal.StringToPtr("main") }
             };
 
             var groupsList = new List<RayTracingShaderGroupCreateInfoKHR>
@@ -1731,18 +1825,21 @@ namespace Virtual3D.Draw
                 new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 1, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
                 new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.GeneralKhr, GeneralShader = 2, ClosestHitShader = Vk.ShaderUnusedKhr, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
                 new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 3, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
-                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 4, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr }
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 4, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr },
+                new RayTracingShaderGroupCreateInfoKHR { SType = StructureType.RayTracingShaderGroupCreateInfoKhr, Type = RayTracingShaderGroupTypeKHR.TrianglesHitGroupKhr, GeneralShader = Vk.ShaderUnusedKhr, ClosestHitShader = 5, AnyHitShader = Vk.ShaderUnusedKhr, IntersectionShader = Vk.ShaderUnusedKhr }
             };
 
             _customChitSbtOffsets.Clear();
             var customModules = new List<ShaderModule>();
             for (int i = 0; i < _customChitShaders.Count; i++)
             {
-                string path = _customChitShaders[i];
-                if (!File.Exists(path))
+                string path = ResourceManager.GetPath(_customChitShaders[i]);
+                if (!TryLoadSpirvBytes(path, out var code))
+                {
+                    Console.WriteLine($"[VulkanRTManager] Skipping invalid custom chit SPIR-V: {path}");
                     continue;
+                }
 
-                var code = File.ReadAllBytes(path);
                 var mod = CreateShaderModule(code);
                 customModules.Add(mod);
 
@@ -1755,8 +1852,8 @@ namespace Virtual3D.Draw
                     PName = (byte*)SilkMarshal.StringToPtr("main")
                 });
 
-                // Hit-group region offsets: 0=default chit, 1=skeletal chit, 2+=custom chits.
-                _customChitSbtOffsets[path] = (uint)(2 + _customChitSbtOffsets.Count);
+                // Hit-group region offsets: 0=default chit, 1=skeletal chit, 2=particle billboards, 3+=custom chits.
+                _customChitSbtOffsets[path] = (uint)(3 + _customChitSbtOffsets.Count);
 
                 groupsList.Add(new RayTracingShaderGroupCreateInfoKHR
                 {
@@ -1776,9 +1873,13 @@ namespace Virtual3D.Draw
             fixed (PipelineShaderStageCreateInfo* pStages = stages)
             fixed (RayTracingShaderGroupCreateInfoKHR* pGroups = groups)
             {
+                if (_pipelineLayout.Handle == 0)
+                    throw new InvalidOperationException("RT pipeline layout is not initialized.");
+
                 var rtPipelineInfo = new RayTracingPipelineCreateInfoKHR { SType = StructureType.RayTracingPipelineCreateInfoKhr, StageCount = (uint)stages.Length, PStages = pStages, GroupCount = (uint)groups.Length, PGroups = pGroups, MaxPipelineRayRecursionDepth = 2, Layout = _pipelineLayout };
                 var res = _ctx.RTPipeline.CreateRayTracingPipelines(_ctx.Device, default, default, 1, &rtPipelineInfo, null, out _rtPipeline);
-                if (res != Result.Success) throw new Exception($"Failed to create RT pipeline: {res}");
+                if (res != Result.Success)
+                    throw new Exception($"Failed to create RT pipeline (stages={stages.Length}, groups={groups.Length}, toolPreview={_toolPreview}): {res}");
                 if (_rtPipeline.Handle == 0) throw new Exception("CreateRayTracingPipelines returned a null pipeline handle.");
             }
 
@@ -1787,6 +1888,7 @@ namespace Virtual3D.Draw
             _ctx.Vk.DestroyShaderModule(_ctx.Device, shadowMissModule, null);
             _ctx.Vk.DestroyShaderModule(_ctx.Device, rChitModule, null);
             _ctx.Vk.DestroyShaderModule(_ctx.Device, rSkelChitModule, null);
+            _ctx.Vk.DestroyShaderModule(_ctx.Device, rParticleChitModule, null);
             foreach (var mod in customModules)
             {
                 _ctx.Vk.DestroyShaderModule(_ctx.Device, mod, null);
@@ -2337,7 +2439,13 @@ namespace Virtual3D.Draw
                 width, height, Format.R16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit);
             _gtaoView = CreateView(_gtaoImage, Format.R16Sfloat);
             ExecuteOneTimeCommands(cmd =>
-                TransitionImageLayout(cmd, _gtaoImage, Format.R16Sfloat, ImageLayout.Undefined, ImageLayout.General));
+            {
+                TransitionImageLayout(cmd, _gtaoImage, Format.R16Sfloat, ImageLayout.Undefined, ImageLayout.TransferDstOptimal);
+                var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+                var clear = new ClearColorValue(1f, 0f, 0f, 0f);
+                _ctx.Vk.CmdClearColorImage(cmd, _gtaoImage, ImageLayout.TransferDstOptimal, &clear, 1, &range);
+                TransitionImageLayout(cmd, _gtaoImage, Format.R16Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.General);
+            });
         }
 
         private void DestroyHalfResImages()
@@ -2503,6 +2611,7 @@ namespace Virtual3D.Draw
             (_hybridHdrImage, _hybridHdrMemory, _) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.R16G16B16A16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit);
             _hybridHdrView = CreateView(_hybridHdrImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _hybridHdrImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General); });
+            CreateParticleOverlayImage();
         }
 
         private void CreateMainDepthImage()
@@ -2608,6 +2717,13 @@ namespace Virtual3D.Draw
             _sdrOutputTex?.Dispose();
             _sdrOutputTex = null;
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _mainSdrColorImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
+        }
+
+        private void RenderHybridParticleOverlay(CommandBuffer cmd, Matrix4 view, Matrix4 proj)
+        {
+            if (_hybridHdrImage.Handle == 0 || _particleOverlayView.Handle == 0)
+                return;
+            CompositeParticleOverlay(cmd, GameRenderer.FrameIndex);
         }
 
         public void ComposeHybrid(CommandBuffer cmd, Matrix4 proj, float near, float far)
@@ -3916,8 +4032,7 @@ namespace Virtual3D.Draw
             if (geoIndices.Count > 0 && _rayResultView.Handle != 0) 
             {
                 _ctx.Vk.CmdBindPipeline(_renderCommandBuffer, PipelineBindPoint.RayTracingKhr, _rtPipeline);
-                var dsArr = stackalloc DescriptorSet[2] { _rtDescriptorSets[GameRenderer.FrameIndex], _textureDescriptorSet };
-                _ctx.Vk.CmdBindDescriptorSets(_renderCommandBuffer, PipelineBindPoint.RayTracingKhr, _pipelineLayout, 0, 2, dsArr, 0, null);
+                BindRtTraceDescriptorSets(_renderCommandBuffer, GameRenderer.FrameIndex);
 
                 var invView = Matrix4.Invert(view);
                 var camForward = -invView.Column2.Xyz;
@@ -3941,11 +4056,13 @@ namespace Virtual3D.Draw
                 ApplyRtPostFilters(_renderCommandBuffer, view, vProj, camPos, camForward);
                 
                 ComposeHybrid(_renderCommandBuffer, proj, near, far);
+                RenderHybridParticleOverlay(_renderCommandBuffer, view, proj);
             }
             else
             {
                 // If no RT geometry, still need to copy raster to SDR
                 ComposeHybrid(_renderCommandBuffer, proj, near, far);
+                RenderHybridParticleOverlay(_renderCommandBuffer, view, proj);
             }
 
             barriers[0].SrcAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit; barriers[0].DstAccessMask = AccessFlags.MemoryReadBit | AccessFlags.MemoryWriteBit;
@@ -4257,6 +4374,7 @@ namespace Virtual3D.Draw
             {
                // Console.WriteLine("[VulkanRT] No renderables found, skipping RT pass.");
                 ComposeHybrid(_renderCommandBuffer, proj, near, far);
+                RenderHybridParticleOverlay(_renderCommandBuffer, view, proj);
                 _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
                 if (submit)
                 {
@@ -4477,7 +4595,23 @@ namespace Virtual3D.Draw
                 });
             }
 
-            // 3. Upload Buffers
+            // 3. Optional billboard reflection BLAS (reflection bounces only, mask 0x04).
+            var instList = new List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)>();
+            foreach (var r in renderables) instList.Add((registry.Transforms[r.entity].WorldMatrix, r.blas, r.sbtOffset, r.mask));
+
+            var rasterForParticles = VulkanRasterManager.FindForRt(this);
+            if (rasterForParticles?.ParticleSystem != null)
+            {
+                TryAppendParticleReflectionInstance(
+                    _renderCommandBuffer,
+                    rasterForParticles.ParticleSystem,
+                    geometryInfos,
+                    geoIndices,
+                    materials,
+                    instList);
+            }
+
+            // 4. Upload Buffers
             if (materials.Count > 0)
             {
                 ulong matSize = (ulong)(materials.Count * sizeof(RTMaterialData));
@@ -4500,10 +4634,7 @@ namespace Virtual3D.Draw
                 fixed (RTGeometryInfo* pG = geometryInfos.ToArray()) _geometryBuffer.CopyFrom(pG, geoSize);
             }
 
-            // 4. TLAS Build
-            var instList = new List<(Matrix4 transform, AccelerationStructureKHR blas, uint sbtOffset, uint mask)>();
-            foreach (var r in renderables) instList.Add((registry.Transforms[r.entity].WorldMatrix, r.blas, r.sbtOffset, r.mask));
-            
+            // 5. TLAS Build
             //.WriteLine($"[VulkanRT] Building TLAS with {instList.Count} instances.");
             _asManager.CmdBuildTLAS(_renderCommandBuffer, instList, geoIndices);
             
@@ -4549,6 +4680,7 @@ namespace Virtual3D.Draw
 
             // C# Vulkan: barriers → TraceRays → TAA → CopyHistory → Denoise×4 → ComposeHybrid
             EnsureRtPipelineReady();
+            UpdateCustomRtMaterialDescriptors(registry, frameIdx);
             ulong rtPipelineHandle;
             lock (_rtPipelineLock)
                 rtPipelineHandle = (ulong)_rtPipeline.Handle;

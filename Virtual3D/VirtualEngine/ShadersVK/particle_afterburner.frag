@@ -37,6 +37,9 @@ layout(std140, set = 0, binding = 8) uniform SimParams
 layout(set = 0, binding = 15) uniform sampler2D uSceneDepth;
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out float outOverlayLinearDepth;
+
+const float kOverlayDepthClear = 9999.0;
 
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 
@@ -215,4 +218,6 @@ void main()
         outColor = vec4(rgb * alpha, alpha * 0.25);
     else
         outColor = vec4(rgb, alpha);
+
+    outOverlayLinearDepth = (alpha > 1e-4) ? vViewDepth : kOverlayDepthClear;
 }

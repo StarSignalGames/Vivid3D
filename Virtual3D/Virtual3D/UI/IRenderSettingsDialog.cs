@@ -99,6 +99,7 @@ namespace VirtualEditor.UI
         private NumberInput _txtCloudExtentZ = null!;
         private NumberInput _txtCloudSeed = null!;
         private ICheckbox _chkRtReflections = null!;
+        private ICheckbox _chkRtBillboardReflections = null!;
         private ICheckbox _chkRtShadows = null!;
         private ICheckbox _chkRtDenoise = null!;
         private ICheckbox _chkRtTemporal = null!;
@@ -312,6 +313,8 @@ namespace VirtualEditor.UI
 
             _chkRtReflections = AddCheckbox(rayTracing, "Enable Reflections", RtSettings.EnableReflections);
             _chkRtReflections.OnValueChanged = v => { RtSettings.EnableReflections = v; DirtyRt(); };
+            _chkRtBillboardReflections = AddCheckbox(rayTracing, "Billboard Reflections", RtSettings.EnableBillboardReflections);
+            _chkRtBillboardReflections.OnValueChanged = v => { RtSettings.EnableBillboardReflections = v; DirtyRt(); };
             _chkRtShadows = AddCheckbox(rayTracing, "Shadows", RtSettings.EnableShadows);
             _chkRtShadows.OnValueChanged = v => { RtSettings.EnableShadows = v; MarkRtCustom(); DirtyRt(); };
             _chkRtDielectric = AddCheckbox(rayTracing, "Glossy dielectric reflections", RtSettings.EnableDielectricReflections);
@@ -979,6 +982,7 @@ namespace VirtualEditor.UI
             if (_selectRtReflection != null)
                 _selectRtReflection.SelectedValue = RtSettings.ReflectionQuality;
             if (_chkRtReflections != null) _chkRtReflections.IsChecked = RtSettings.EnableReflections;
+            if (_chkRtBillboardReflections != null) _chkRtBillboardReflections.IsChecked = RtSettings.EnableBillboardReflections;
             if (_chkRtShadows != null) _chkRtShadows.IsChecked = RtSettings.EnableShadows;
             if (_chkRtDielectric != null) _chkRtDielectric.IsChecked = RtSettings.EnableDielectricReflections;
             if (_chkRtDenoise != null) _chkRtDenoise.IsChecked = RtSettings.EnableDenoise;

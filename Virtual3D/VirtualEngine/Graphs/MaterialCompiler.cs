@@ -131,6 +131,18 @@ namespace Virtual3D.Graphs
                 // 6. Save Fragment/Chit Shader
                 File.WriteAllText(fragPath, fragSource);
 
+                string? previewResolveFragPath = null;
+                if (isRaytracer && Renderer.IsVulkan && inlineShaderLoading)
+                {
+                    previewResolveFragPath = Path.Combine(projectMaterialsDir, $"{className}_preview.frag");
+                    File.WriteAllText(previewResolveFragPath, BuildVulkanRtPreviewResolveFrag(graph, outputNode));
+                    string previewVertPath = Path.Combine(projectMaterialsDir, $"{className}_preview.vert");
+                    string previewVertSrc = VulkanShaderCompiler.ResolveShaderSourcePath("pbrbf.vert");
+                    if (File.Exists(previewVertSrc))
+                        File.Copy(previewVertSrc, previewVertPath, true);
+                    Console.WriteLine($"[MaterialCompiler] Generated editor preview resolve shader: {previewResolveFragPath}");
+                }
+
                 string? relativeAlphaFrag = null;
                 string? relativeShadowColorFrag = null;
                 if (WantsTransparentPath(outputNode) && Renderer.IsVulkan && !isRaytracer)
@@ -199,7 +211,8 @@ namespace Virtual3D.Graphs
                     isRaytracer,
                     relativeAlphaFrag,
                     WantsCullBackface(outputNode),
-                    relativeShadowColorFrag);
+                    relativeShadowColorFrag,
+                    previewResolveFragPath != null ? ResourceManager.NormalizePath(previewResolveFragPath) : null);
 
                 return true;
             }
@@ -368,6 +381,93 @@ namespace Virtual3D.Graphs
             return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 3);
         }
 
+        /// <summary>
+        /// Editor-only resolve shader for raytracer graphs. Recompiles terminal output with
+        /// raster builtins (vTBN) instead of RT closest-hit builtins (gl_ObjectToWorldEXT).
+        /// </summary>
+        private static string BuildVulkanRtPreviewResolveFrag(EditorGraph graph, MaterialNode outputNode)
+        {
+            var previewContext = new CompilerContext();
+            CompileRaytracerOutputForRasterPreview(outputNode, previewContext);
+            return BuildVulkanResolveFrag(graph, previewContext);
+        }
+
+        private static void CompileRaytracerOutputForRasterPreview(MaterialNode outputNode, CompilerContext context)
+        {
+            switch (outputNode)
+            {
+                case MaterialOutputRaytracer rt:
+                    CompileRaytracerPbrPreviewTerminal(rt, context);
+                    break;
+                case MaterialOutputRaytracerSimple rtSimple:
+                    CompileRaytracerSimplePreviewTerminal(rtSimple, context);
+                    break;
+                default:
+                    outputNode.Compile(context);
+                    break;
+            }
+        }
+
+        private static void CompileRaytracerPbrPreviewTerminal(MaterialOutputRaytracer rt, CompilerContext context)
+        {
+            if (context.IsCompiled(rt))
+                return;
+
+            context.AddCode("\n    // --- Graph Output Overrides (RT preview resolve) ---");
+
+            if (rt.Inputs[0].Links.Count > 0)
+            {
+                string albedoVar = context.GetConnectedVariable(rt.Inputs[0]);
+                context.AddCode($"    albedo = {albedoVar}.rgb;");
+                context.AddCode($"    alpha = {albedoVar}.a;");
+            }
+
+            if (rt.Inputs[1].Links.Count > 0) context.AddCode($"    metallic = {context.GetConnectedVariable(rt.Inputs[1])};");
+            if (rt.Inputs[2].Links.Count > 0) context.AddCode($"    roughness = {context.GetConnectedVariable(rt.Inputs[2])};");
+            if (rt.Inputs[5].Links.Count > 0) context.AddCode($"    ao = {context.GetConnectedVariable(rt.Inputs[5])};");
+            if (rt.Inputs[4].Links.Count > 0) context.AddCode($"    emissive = {context.GetConnectedVariable(rt.Inputs[4])};");
+            if (rt.Inputs[6].Links.Count > 0) context.AddCode($"    alpha = {context.GetConnectedVariable(rt.Inputs[6])};");
+
+            if (rt.Inputs[3].Links.Count > 0)
+            {
+                string normVar = context.GetConnectedVariable(rt.Inputs[3]);
+                if (rt.FlipNormalY)
+                {
+                    context.AddCode($"    vec3 _adjNorm = {normVar};");
+                    context.AddCode("    _adjNorm.g = 1.0 - _adjNorm.g;");
+                    context.AddCode("    N = normalize(vTBN * _adjNorm);");
+                }
+                else
+                {
+                    context.AddCode($"    N = normalize(vTBN * {normVar});");
+                }
+            }
+
+            context.MarkCompiled(rt);
+        }
+
+        private static void CompileRaytracerSimplePreviewTerminal(MaterialOutputRaytracerSimple rtSimple, CompilerContext context)
+        {
+            if (context.IsCompiled(rtSimple))
+                return;
+
+            context.AddCode("\n    // --- Graph Output Overrides (RT Simple preview resolve) ---");
+            if (rtSimple.Inputs[0].Links.Count > 0)
+            {
+                string color = context.GetConnectedVariable(rtSimple.Inputs[0]);
+                context.AddCode($"    albedo = {color}.rgb;");
+                context.AddCode($"    alpha = {color}.a;");
+                context.AddCode($"    emissive = {color}.rgb;");
+            }
+            else
+            {
+                context.AddCode("    emissive = albedo;");
+            }
+            context.AddCode("    metallic = -2.0;");
+
+            context.MarkCompiled(rtSimple);
+        }
+
         private static bool WantsTransparentPath(MaterialNode? outputNode) =>
             outputNode is MaterialOutputSimple simple && simple.TransparentPath
             || outputNode is MaterialOutputNode full && full.TransparentPath;
@@ -381,6 +481,76 @@ namespace Virtual3D.Graphs
                 MaterialOutputRaytracerSimple rtSimple => rtSimple.CullBackface,
                 _ => true
             };
+
+        /// <summary>
+        /// <summary>
+        /// RT chit shaders must bind graph samplers on set 2 (not set 3 used by raster resolve).
+        /// </summary>
+        public static string MigrateRtChitDescriptorSetToSet2(string source)
+        {
+            return source
+                .Replace("layout(set = 3,", "layout(set = 2,", StringComparison.Ordinal)
+                .Replace("layout(set=3,", "layout(set=2,", StringComparison.Ordinal);
+        }
+
+        /// Rebuilds a legacy custom .rchit from the current template when it predates rt_push / RtSettings.
+        /// Preserves set=2 samplers and the custom graph body. Returns true when upgraded.
+        /// </summary>
+        public static bool TryUpgradeRtChitForRtSettings(string rchitPath)
+        {
+            if (!File.Exists(rchitPath))
+                return false;
+
+            string source = File.ReadAllText(rchitPath);
+            if (source.Contains("#include \"rt_push.glsl\"", StringComparison.Ordinal)
+                && source.Contains("rtFinishPayload", StringComparison.Ordinal)
+                && source.Contains("rtBuildWorldTBN", StringComparison.Ordinal))
+                return false;
+
+            var samplerLines = new List<string>();
+            foreach (string rawLine in source.Split('\n'))
+            {
+                string line = rawLine.TrimEnd('\r');
+                if ((line.Contains("layout(set = 2", StringComparison.Ordinal) || line.Contains("layout(set = 3", StringComparison.Ordinal))
+                    && line.Contains("sampler2D", StringComparison.Ordinal))
+                    samplerLines.Add(MigrateRtChitDescriptorSetToSet2(line));
+            }
+
+            string? graphCode = ExtractRtChitGraphBody(source);
+            if (samplerLines.Count == 0 || string.IsNullOrWhiteSpace(graphCode))
+            {
+                Console.WriteLine($"[MaterialCompiler] Cannot auto-upgrade RT chit '{rchitPath}' — recompile from the material editor.");
+                return false;
+            }
+
+            string fragSource = File.ReadAllText(GetVulkanRaytracerTemplatePath());
+            string samplerDecls = string.Join("\n", samplerLines) + "\n";
+            fragSource = fragSource.Replace("// [USER_GRAPH_UNIFORMS]", samplerDecls);
+            fragSource = fragSource.Replace("// [USER_GRAPH_FUNCTIONS]", "");
+            graphCode = graphCode.TrimEnd();
+            if (!graphCode.StartsWith("vec2 duv_dx", StringComparison.Ordinal))
+                graphCode = "vec2 duv_dx = vec2(0.0);\n    vec2 duv_dy = vec2(0.0);\n    " + graphCode;
+            fragSource = fragSource.Replace("// [USER_GRAPH_CODE]", graphCode);
+
+            File.WriteAllText(rchitPath, fragSource);
+            Console.WriteLine($"[MaterialCompiler] Upgraded RT chit for RtSettings push constants: {rchitPath}");
+            return true;
+        }
+
+        private static string? ExtractRtChitGraphBody(string source)
+        {
+            const string marker = "vec2 duv_dx = vec2(0.0);";
+            int start = source.IndexOf(marker, StringComparison.Ordinal);
+            if (start < 0)
+                return null;
+
+            const string endMarker = "bool unlit = metallic";
+            int end = source.IndexOf(endMarker, start, StringComparison.Ordinal);
+            if (end < 0)
+                return null;
+
+            return source.Substring(start, end - start);
+        }
 
         /// <summary>
         /// Rebuilds a pre-ODO custom resolve .frag from the current template, preserving set=3 samplers
@@ -451,7 +621,7 @@ namespace Virtual3D.Graphs
             return null;
         }
 
-        public static string GenerateCSharp(string className, Dictionary<string, string> samplers, List<GraphVariable> variables, bool isPostProcess = false, bool inlineShaderLoading = false, string? vertPath = null, string? fragPath = null, bool isRaytracer = false, string? alphaFragPath = null, bool cullBackface = true, string? shadowColorFragPath = null)
+        public static string GenerateCSharp(string className, Dictionary<string, string> samplers, List<GraphVariable> variables, bool isPostProcess = false, bool inlineShaderLoading = false, string? vertPath = null, string? fragPath = null, bool isRaytracer = false, string? alphaFragPath = null, bool cullBackface = true, string? shadowColorFragPath = null, string? previewResolveFragPath = null)
         {
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("using Virtual3D.Draw;");
@@ -521,6 +691,11 @@ namespace Virtual3D.Graphs
                 sb.AppendLine($"        VulkanShadowColorSpvPath = @\"{shadowSpvPath}\";");
             }
             sb.AppendLine($"        CullBackface = {(cullBackface ? "true" : "false")};");
+            if (isRaytracer && !string.IsNullOrEmpty(previewResolveFragPath))
+            {
+                string previewSpvPath = ResourceManager.NormalizePath(previewResolveFragPath + ".spv");
+                sb.AppendLine($"        VulkanResolveSpvPath = @\"{previewSpvPath}\";");
+            }
             
             if (variables.Count > 0)
             {
@@ -658,7 +833,8 @@ namespace Virtual3D.Graphs
             int binding = 0;
             foreach (var samplerName in allSamplers.Keys.OrderBy(k => k, StringComparer.Ordinal))
             {
-                samplerDecls += $"layout(set = 3, binding = {binding}) uniform sampler2D {samplerName};\n";
+                // RT closest-hit uses set 2 (set 0 = AS/buffers, set 1 = bindless textures[]).
+                samplerDecls += $"layout(set = 2, binding = {binding}) uniform sampler2D {samplerName};\n";
                 binding++;
             }
 
@@ -691,7 +867,7 @@ namespace Virtual3D.Graphs
             string uniformDecls = "";
             if (customUniformsList.Count > 0)
             {
-                uniformDecls += $"layout(set = 3, binding = {binding}) uniform MaterialParams {{\n";
+                uniformDecls += $"layout(set = 2, binding = {binding}) uniform MaterialParams {{\n";
                 foreach (var line in customUniformsList)
                 {
                     uniformDecls += line + "\n";

@@ -22,6 +22,7 @@ struct HitPayload {
     int stop;
     vec3 nextOrigin;
     vec3 nextDir;
+    int lastParticleIdx;
 };
 
 layout(location = 0) rayPayloadEXT HitPayload payload;
@@ -48,40 +49,67 @@ void main() {
     
     float primaryHitT = tMax;
     int bounceLimit = clamp(push.bounceCount, 1, 8);
+    const int kMaxParticleLayers = 128;
+    const int kMaxTraceStepsPerBounce = 256;
     // 2. Trace Ray
     for (int bounce = 0; bounce < bounceLimit; bounce++)
     {
-        payload.depth = bounce;
-        payload.stop = 0;
-        payload.hitT = tMax;
+        bool particlePassthrough = bounce > 0 && push.enableBillboardReflections != 0;
+        int maxTraceSteps = particlePassthrough ? kMaxTraceStepsPerBounce : 1;
+        int layersAccumulated = 0;
 
-        uint mask = (bounce == 0) ? 0x01u : 0x03u;
-        traceRayEXT(topLevelAS, rayFlags, mask, 0, 0, 0, rayOrigin, tMin, rayDir, tMax, 0);
+        vec3 stepOrigin = rayOrigin;
+        vec3 stepDir = rayDir;
+        float stepTMin = tMin;
+        payload.lastParticleIdx = -1;
 
-    // Always write to normalImage and albedoImage on the primary ray.
-    // For hits, write the real geometry data.
-    // For misses, write a sentinel depth (9999) so temporal_accumulate skips the pixel
-    // and does not reproject using stale depth left from a previous frame.
-    if (bounce == 0) {
-        primaryHitT = payload.hitT;
-        if (payload.hitT < tMax - 1.0) {
-            imageStore(normalImage, glCoords, vec4(payload.normal * 0.5 + 0.5, payload.hitT));
-            imageStore(albedoImage, glCoords, vec4(payload.albedo, payload.roughness));
-        } else {
-            // Miss — sentinel so temporal accumulate's early-out triggers correctly
-            imageStore(normalImage, glCoords, vec4(0.5, 0.5, 1.0, 9999.0));
-            imageStore(albedoImage, glCoords, vec4(0.0, 0.0, 0.0, 1.0));
+        for (int step = 0; step < maxTraceSteps; step++)
+        {
+            payload.depth = bounce;
+            payload.stop = 0;
+            payload.hitT = tMax;
+
+            uint mask = (bounce == 0) ? 0x01u : 0x03u;
+            if (particlePassthrough && layersAccumulated < kMaxParticleLayers)
+                mask |= 0x04u;
+            traceRayEXT(topLevelAS, rayFlags, mask, 0, 0, 0, stepOrigin, stepTMin, stepDir, tMax, 0);
+
+            if (bounce == 0 && step == 0) {
+                primaryHitT = payload.hitT;
+                if (payload.hitT < tMax - 1.0) {
+                    imageStore(normalImage, glCoords, vec4(payload.normal * 0.5 + 0.5, payload.hitT));
+                    imageStore(albedoImage, glCoords, vec4(payload.albedo, payload.roughness));
+                } else {
+                    imageStore(normalImage, glCoords, vec4(0.5, 0.5, 1.0, 9999.0));
+                    imageStore(albedoImage, glCoords, vec4(0.0, 0.0, 0.0, 1.0));
+                }
+            }
+
+            finalColor += currentAttenuation * payload.color;
+
+            if (payload.stop == 1)
+                break;
+
+            currentAttenuation *= payload.attenuation;
+            if (dot(currentAttenuation, currentAttenuation) < 0.001)
+                break;
+
+            // Passthrough traces (outside UV / low alpha) do not count toward layer budget.
+            if (particlePassthrough && dot(payload.color, payload.color) > 1e-8)
+            {
+                layersAccumulated++;
+                if (layersAccumulated >= kMaxParticleLayers)
+                    break;
+            }
+
+            stepOrigin = payload.nextOrigin;
+            stepDir = payload.nextDir;
+            stepTMin = 0.001;
         }
-    }
 
+        if (payload.stop == 1)
+            break;
 
-        finalColor += currentAttenuation * payload.color;
-
-        if (payload.stop == 1) break;
-
-        currentAttenuation *= payload.attenuation;
-        if (dot(currentAttenuation, currentAttenuation) < 0.001) break;
-        
         rayOrigin = payload.nextOrigin;
         rayDir = payload.nextDir;
     }

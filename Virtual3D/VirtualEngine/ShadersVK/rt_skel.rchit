@@ -18,6 +18,7 @@ struct HitPayload {
     int stop;
     vec3 nextOrigin;
     vec3 nextDir;
+    int lastParticleIdx;
 };
 
 layout(location = 0) rayPayloadInEXT HitPayload payloadIn;
@@ -151,10 +152,7 @@ void main() {
 
     vec3 N = worldNormal;
     if (mat.normalMapIdx >= 0) {
-        vec3 tangent = unpackNormal(v0.tangent) * barycentricCoords.x + unpackNormal(v1.tangent) * barycentricCoords.y + unpackNormal(v2.tangent) * barycentricCoords.z;
-        vec3 worldTangent = normalize(gl_ObjectToWorldEXT * vec4(normalize(tangent), 0.0));
-        vec3 worldBitangent = cross(worldNormal, worldTangent);
-        mat3 TBN = mat3(worldTangent, worldBitangent, worldNormal);
+        mat3 TBN = rtBuildWorldTBN(worldNormal, getPos(v0), getPos(v1), getPos(v2), getUV(v0), getUV(v1), getUV(v2));
         vec3 mapNormal = texture(textures[nonuniformEXT(mat.normalMapIdx)], uv).xyz * 2.0 - 1.0;
         N = normalize(TBN * mapNormal);
     }
@@ -215,34 +213,7 @@ void main() {
         alpha *= texture(textures[nonuniformEXT(mat.albedoMapIdx)], uv).a;
     }
 
-    payloadIn.color = totalLo * alpha;
-
-    // Calculate Planar Depth (View-Space Z)
-    if (payloadIn.depth == 0) {
-        vec3 camForward = normalize((push.invView * vec4(0, 0, -1, 0)).xyz);
-        payloadIn.hitT = dot(worldPos - push.camPos.xyz, camForward);
-    }
-    
-    payloadIn.normal = N;
-    payloadIn.albedo = albedo.rgb;
-    payloadIn.roughness = roughness;
-
-    if (alpha < 0.99) {
-        payloadIn.nextOrigin = worldPos + gl_WorldRayDirectionEXT * max(push.shadowRayBias, 0.001);
-        payloadIn.nextDir = gl_WorldRayDirectionEXT;
-        payloadIn.attenuation = vec3(1.0 - alpha) * push.indirectScale;
-        payloadIn.stop = 0;
-    } else if (push.enableReflections != 0 && payloadIn.depth < max(push.bounceCount, 1)
-               && (metallic > push.reflectionMetallicMin
-                   || (push.enableDielectricReflections != 0 && roughness < 0.55))) {
-        payloadIn.nextOrigin = worldPos + N * max(push.shadowRayBias, 0.001);
-        payloadIn.nextDir = rtSoftReflectionDir(V, N, roughness);
-        vec3 F_refl = fresnelSchlick(max(dot(N, V), 0.0), F0);
-        payloadIn.attenuation = max(F_refl, vec3(0.25)) * (1.0 - roughness) * push.indirectScale;
-        payloadIn.stop = 0;
-    } else {
-        payloadIn.stop = 1;
-    }
+    rtFinishPayload(totalLo, N, albedo, roughness, metallic, alpha, worldPos, V, F0, false);
 }
 
 

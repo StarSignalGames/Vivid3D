@@ -21,6 +21,7 @@ struct HitPayload {
     int stop;
     vec3 nextOrigin;
     vec3 nextDir;
+    int lastParticleIdx;
 };
 
 layout(location = 0) rayPayloadInEXT HitPayload payloadIn;
@@ -153,10 +154,7 @@ void main() {
     float ao        = (mat.aoMapIdx >= 0)        ? texture(textures[nonuniformEXT(mat.aoMapIdx)], uv).r        : mat.ao;
     vec3 N = worldNormal;
     if (mat.normalMapIdx >= 0) {
-        vec3 tangent = unpackNormal(v0.tangent) * barycentricCoords.x + unpackNormal(v1.tangent) * barycentricCoords.y + unpackNormal(v2.tangent) * barycentricCoords.z;
-        vec3 worldTangent = normalize(gl_ObjectToWorldEXT * vec4(normalize(tangent), 0.0));
-        vec3 worldBitangent = cross(worldNormal, worldTangent);
-        mat3 TBN = mat3(worldTangent, worldBitangent, worldNormal);
+        mat3 TBN = rtBuildWorldTBN(worldNormal, getPos(v0), getPos(v1), getPos(v2), getUV(v0), getUV(v1), getUV(v2));
         vec3 mapNormal = texture(textures[nonuniformEXT(mat.normalMapIdx)], uv).xyz * 2.0 - 1.0;
         N = normalize(TBN * mapNormal);
     }

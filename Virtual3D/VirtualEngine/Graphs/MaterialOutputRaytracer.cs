@@ -33,6 +33,9 @@ namespace Virtual3D.Graphs
         [NodeProperty]
         public bool CullBackface { get; set; } = true;
 
+        [NodeProperty]
+        public bool FlipNormalY { get; set; } = false;
+
         public override string Compile(CompilerContext context)
         {
             if (context.IsCompiled(this)) return ""; // Terminal node
@@ -57,7 +60,19 @@ namespace Virtual3D.Graphs
             if (Inputs[3].Links.Count > 0)
             {
                 string normVar = context.GetConnectedVariable(Inputs[3]);
-                context.AddCode($"    N = normalize(mat3(gl_ObjectToWorldEXT) * {normVar});");
+                context.AddCode("    {");
+                context.AddCode("        mat3 _tbn = rtBuildWorldTBN(worldNormal, getPos(v0), getPos(v1), getPos(v2), getUV(v0), getUV(v1), getUV(v2));");
+                if (FlipNormalY)
+                {
+                    context.AddCode($"        vec3 _adjNorm = {normVar};");
+                    context.AddCode("        _adjNorm.g = 1.0 - _adjNorm.g;");
+                    context.AddCode("        N = normalize(_tbn * _adjNorm);");
+                }
+                else
+                {
+                    context.AddCode($"        N = normalize(_tbn * {normVar});");
+                }
+                context.AddCode("    }");
             }
 
             context.MarkCompiled(this);

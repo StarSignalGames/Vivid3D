@@ -297,12 +297,28 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
 
     vec2 uv = v0.uv * b0 + v1.uv * b1 + v2.uv * b2;
     vec3 modelNormal = normalize(v0.normal * b0 + v1.normal * b1 + v2.normal * b2);
-    vec3 modelTangent = normalize(v0.tangent * b0 + v1.tangent * b1 + v2.tangent * b2);
+
+    // Cotangent TBN from triangle geometry (stable on spheres; vertex tangents are not).
+    vec3 dp1 = v1.pos - v0.pos;
+    vec3 dp2 = v2.pos - v0.pos;
+    vec2 duv1 = v1.uv - v0.uv;
+    vec2 duv2 = v2.uv - v0.uv;
+    vec3 modelT = dp1 * duv2.y - dp2 * duv1.y;
+    vec3 modelB = dp2 * duv1.x - dp1 * duv2.x;
 
     mat3 normalMat = mat3(resData.uView) * mat3(normalMatrixMat);
     vec3 N = normalize(normalMat * modelNormal);
-    vec3 T = normalize(normalMat * modelTangent);
-    vec3 B = normalize(cross(N, T));
+    vec3 T;
+    vec3 B;
+    if (length(modelT) > 1e-6 && length(modelB) > 1e-6) {
+        T = normalize(normalMat * modelT);
+        B = normalize(normalMat * modelB);
+    } else {
+        vec3 modelTangent = normalize(v0.tangent * b0 + v1.tangent * b1 + v2.tangent * b2);
+        T = normalize(normalMat * modelTangent);
+        T = normalize(T - N * dot(N, T));
+        B = normalize(cross(N, T));
+    }
     mat3 vTBN = mat3(T, B, N);
 
     float d_plane = dot(v0vs, N_plane);

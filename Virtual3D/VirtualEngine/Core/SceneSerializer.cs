@@ -231,6 +231,7 @@ namespace Virtual3D.Core
             public float RtMaxRayDistance { get; set; } = 10000f;
             public float RtShadowRayBias { get; set; } = 0.01f;
             public bool RtEnableReflections { get; set; } = true;
+            public bool RtEnableBillboardReflections { get; set; } = true;
             public bool RtEnableShadows { get; set; } = true;
             public float RtRoughnessScale { get; set; } = 1f;
             public float RtRoughnessBias { get; set; } = 0f;
@@ -882,6 +883,7 @@ namespace Virtual3D.Core
                 RtMaxRayDistance = RtSettings.MaxRayDistance,
                 RtShadowRayBias = RtSettings.ShadowRayBias,
                 RtEnableReflections = RtSettings.EnableReflections,
+                RtEnableBillboardReflections = RtSettings.EnableBillboardReflections,
                 RtEnableShadows = RtSettings.EnableShadows,
                 RtRoughnessScale = RtSettings.RoughnessScale,
                 RtRoughnessBias = RtSettings.RoughnessBias,
@@ -1289,6 +1291,7 @@ namespace Virtual3D.Core
                     RtSettings.MaxRayDistance = scene.RenderSettings.RtMaxRayDistance;
                     RtSettings.ShadowRayBias = scene.RenderSettings.RtShadowRayBias;
                     RtSettings.EnableReflections = scene.RenderSettings.RtEnableReflections;
+                    RtSettings.EnableBillboardReflections = scene.RenderSettings.RtEnableBillboardReflections;
                     RtSettings.EnableShadows = scene.RenderSettings.RtEnableShadows;
                     RtSettings.RoughnessScale = scene.RenderSettings.RtRoughnessScale;
                     RtSettings.RoughnessBias = scene.RenderSettings.RtRoughnessBias;

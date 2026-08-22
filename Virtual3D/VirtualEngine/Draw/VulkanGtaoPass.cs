@@ -172,5 +172,23 @@ namespace Virtual3D.Draw
                 srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
                 dstStageOverride: PipelineStageFlags2.FragmentShaderBit);
         }
+
+        /// <summary>
+        /// Tool previews skip the GTAO compute pass; deferred still multiplies material AO by GTAO.
+        /// Uninitialized GTAO reads as 0 and kills all ambient/indirect fill (black patches).
+        /// </summary>
+        private unsafe void ClearGtaoNeutral(CommandBuffer cmd)
+        {
+            if (_rt.GtaoImage.Handle == 0)
+                return;
+
+            TransitionTrackedLayout(cmd, _rt.GtaoImage, Format.R16Sfloat, ref _gtaoImageLayout, ImageLayout.TransferDstOptimal);
+            var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+            var clear = new ClearColorValue(1f, 0f, 0f, 0f);
+            _vk.CmdClearColorImage(cmd, _rt.GtaoImage, ImageLayout.TransferDstOptimal, &clear, 1, &range);
+            TransitionTrackedLayout(cmd, _rt.GtaoImage, Format.R16Sfloat, ref _gtaoImageLayout, ImageLayout.General);
+        }
+
+        private ImageLayout _gtaoImageLayout = ImageLayout.Undefined;
     }
 }

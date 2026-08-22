@@ -153,7 +153,8 @@ namespace Virtual3D.Draw
         private string? _customResolveShaderPath = null;
         private UserMaterial? _customUserMaterial = null;
         // Per-material pipeline cache: keyed by spv path, each has its own pipeline/layout/descriptors
-        private System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customResolvePipelines = new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>();
+        private System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customResolvePipelines =
+            new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>(StringComparer.OrdinalIgnoreCase);
         private System.Collections.Generic.Dictionary<string, CustomResolvePipelineData> _customForwardAlphaPipelines = new System.Collections.Generic.Dictionary<string, CustomResolvePipelineData>();
         private System.Collections.Generic.List<(UserMaterial mat, uint index)> _activeUserMaterials = new System.Collections.Generic.List<(UserMaterial mat, uint index)>();
         // Legacy single-material custom resolve (kept for SMaterialEditor preview compat)
@@ -1545,14 +1546,34 @@ namespace Virtual3D.Draw
 
         private void RenderGpuParticles(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView)
         {
+            if (!RecordGpuParticleSimulation(cmd, view, vulkanProj, invView))
+                return;
+
+            if (ShouldDeferParticleDrawForHybrid)
+            {
+                if (_rt.ParticleOverlayView.Handle != 0 && _rt.ParticleOverlayLinearDepthView.Handle != 0)
+                    RecordGpuParticleDraws(cmd, _rt.ParticleOverlayView, _rt.ParticleOverlayLinearDepthView, clearColor: true, hybridOverlayDepth: true);
+                return;
+            }
+
+            RecordGpuParticleDraws(cmd, HalImageView(GBuffer.ColorView));
+        }
+
+        private bool ShouldDeferParticleDrawForHybrid =>
+            (!_minimalToolPreview || _enableParticles)
+            && _rt.HybridHdrImage.Handle != 0
+            && GameRenderer.Current is { HasAnyRTNodes: true, SkipRaytracePass: false };
+
+        private bool RecordGpuParticleSimulation(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView)
+        {
             if (_particleSystem == null)
-                return;
+                return false;
             if (_particleSystem.RegisteredEmitterCount <= 0)
-                return;
+                return false;
 
             EnsureParticlePipelines();
             if (!_particlePipelinesInitialized)
-                return;
+                return false;
 
             // Keep depth as read-only so particles depth-test against the main scene
             // and afterburner frags can sample MainDepth for soft fade (binding 15).
@@ -1622,14 +1643,24 @@ namespace Virtual3D.Draw
             }
 
             _particleSystem.RecordComputeFrame(cmd, dt, simParams, particleSlot);
+            return true;
+        }
 
+        private void RecordGpuParticleDraws(
+            CommandBuffer cmd,
+            ImageView colorView,
+            ImageView? overlayLinearDepthView = null,
+            bool clearColor = false,
+            bool hybridOverlayDepth = false)
+        {
             var colorAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
-                ImageView = HalImageView(GBuffer.ColorView),
+                ImageView = colorView,
                 ImageLayout = ImageLayout.General,
-                LoadOp = AttachmentLoadOp.Load,
-                StoreOp = AttachmentStoreOp.Store
+                LoadOp = clearColor ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = clearColor ? new ClearValue { Color = new ClearColorValue(0, 0, 0, 0) } : default
             };
 
             var depthAttachment = new RenderingAttachmentInfo
@@ -1641,18 +1672,37 @@ namespace Virtual3D.Draw
                 StoreOp = AttachmentStoreOp.Store
             };
 
+            RenderingAttachmentInfo linearDepthAttachment = default;
+            var colorAttachments = stackalloc RenderingAttachmentInfo[2];
+            colorAttachments[0] = colorAttachment;
+            uint colorAttachmentCount = 1;
+            if (overlayLinearDepthView != null && overlayLinearDepthView.Value.Handle != 0)
+            {
+                linearDepthAttachment = new RenderingAttachmentInfo
+                {
+                    SType = StructureType.RenderingAttachmentInfo,
+                    ImageView = overlayLinearDepthView.Value,
+                    ImageLayout = ImageLayout.General,
+                    LoadOp = AttachmentLoadOp.Clear,
+                    StoreOp = AttachmentStoreOp.Store,
+                    ClearValue = new ClearValue { Color = new ClearColorValue(9999f, 0, 0, 0) }
+                };
+                colorAttachments[1] = linearDepthAttachment;
+                colorAttachmentCount = 2;
+            }
+
             var renderingInfo = new RenderingInfo
             {
                 SType = StructureType.RenderingInfo,
                 RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
                 LayerCount = 1,
-                ColorAttachmentCount = 1,
-                PColorAttachments = &colorAttachment,
+                ColorAttachmentCount = colorAttachmentCount,
+                PColorAttachments = colorAttachments,
                 PDepthAttachment = &depthAttachment
             };
 
             BeginHalRendering(cmd, &renderingInfo);
-            _particleSystem.RecordGraphicsDraws(cmd, new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+            _particleSystem!.RecordGraphicsDraws(cmd, new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight), hybridOverlayDepth);
             Hal(cmd).EndRendering();
         }
 
@@ -6434,8 +6484,16 @@ namespace Virtual3D.Draw
 
                 if (!_customResolvePipelines.TryGetValue(spvPath, out var matPipeline))
                 {
-                    QueueUserMaterialPipelineBuild(userMat);
-                    continue;
+                    try
+                    {
+                        matPipeline = GetOrCreateCustomResolvePipeline(spvPath, userMat);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[VulkanRasterManager] Custom resolve pipeline not ready for {spvPath}: {ex.Message}");
+                        QueueUserMaterialPipelineBuild(userMat);
+                        continue;
+                    }
                 }
 
                 UpdateCustomDescriptorSetsForMaterial(_frameIndex, userMat, spvPath);
@@ -7283,6 +7341,8 @@ namespace Virtual3D.Draw
             Profiler.BeginSample("VK: GTAO");
             if (!minimalPreview)
                 RenderGtao(cmd, invProj);
+            else
+                ClearGtaoNeutral(cmd);
             Profiler.EndSample("VK: GTAO");
             
             // Dispatch VRS Pass
@@ -7381,8 +7441,8 @@ namespace Virtual3D.Draw
                 RecordCloudShadowApply(cmd, invView, invProj, near, far);
             Profiler.EndSample("VK: Cloud Terrain Shadow");
 
-            // After sky + clouds: the skybox pass alpha-blends over clear-depth pixels. When
-            // particles ran earlier they were erased everywhere except behind opaque geo.
+            // After sky + clouds: draw particles into raster HDR, or defer draws to the RT
+            // hybrid pass when RT nodes are active (compose would otherwise erase them).
             Profiler.BeginSample("VK: GPU Particles");
             if ((!minimalPreview || _enableParticles) && _particleSystem != null)
                 RenderGpuParticles(cmd, view, vulkanProj, invView);
@@ -10837,20 +10897,68 @@ namespace Virtual3D.Draw
 
         public unsafe void SetCustomResolveShader(string? spvPath, UserMaterial? userMat)
         {
-            // Store intent â€” actual Vulkan work happens at the start of the next frame
+            if (spvPath != null && userMat != null)
+            {
+                spvPath = ResolveUserMaterialSpvPath(spvPath);
+                if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                {
+                    _customResolveShaderPath = null;
+                    _customUserMaterial = null;
+                    _customResolveActive = false;
+                    return;
+                }
+            }
+
+            // Store intent — actual Vulkan work happens at the start of the next frame
             // so we never touch pipelines while the GPU might be using them.
             _customResolveShaderPath = spvPath;
             _customUserMaterial = userMat;
             _customResolveActive = (spvPath != null && userMat != null);
 
-            if (spvPath != null && userMat != null)
+            if (spvPath != null && userMat != null && !_customResolvePipelines.ContainsKey(spvPath))
             {
-                // Queue the pipeline build â€” will be executed on the render thread before next recording
+                // Queue the pipeline build — will be executed on the render thread before next recording
                 _pendingCustomPipelineBuilds.Enqueue((spvPath, userMat));
             }
 
             // Enqueue a full recreate of the standard resolve pipeline too (for legacy set 3 compat)
             // This runs on the render thread start-of-frame via ProcessPendingPipelineBuilds()
+        }
+
+        /// <summary>
+        /// Builds the custom resolve pipeline immediately after waiting for the GPU to finish.
+        /// Call from ApplyMaterial / CompileGraph so the first preview frame never replays resolve
+        /// without the custom graph (avoids black patches when normal maps are connected).
+        /// </summary>
+        public void EnsureCustomResolvePipelineReady(UserMaterial userMat)
+        {
+            string spvPath = ResolveUserMaterialSpvPath(userMat.VulkanResolveSpvPath);
+            if (string.IsNullOrEmpty(spvPath) || !spvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase) || !File.Exists(spvPath))
+                return;
+
+            if (_customResolvePipelines.ContainsKey(spvPath))
+            {
+                _customResolveShaderPath = spvPath;
+                _customUserMaterial = userMat;
+                _customResolveActive = true;
+                return;
+            }
+
+            WaitForFrameGpuComplete(0);
+            if (!_minimalToolPreview)
+                WaitForFrameGpuComplete(1);
+
+            try
+            {
+                GetOrCreateCustomResolvePipeline(spvPath, userMat);
+                _customResolveShaderPath = spvPath;
+                _customUserMaterial = userMat;
+                _customResolveActive = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRasterManager] EnsureCustomResolvePipelineReady failed for {spvPath}: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -10886,6 +10994,11 @@ namespace Virtual3D.Draw
             while (_pendingCustomPipelineBuilds.TryDequeue(out var pending))
             {
                 var (spvPath, userMat) = pending;
+                spvPath = ResolveUserMaterialSpvPath(spvPath);
+                if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                    continue;
+                if (_customResolvePipelines.ContainsKey(spvPath))
+                    continue;
 
                 // If we already have a pipeline for this path, move the old one to the deferred-destroy queue
                 if (_customResolvePipelines.TryGetValue(spvPath, out var old))

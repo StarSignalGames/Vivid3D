@@ -610,7 +610,10 @@ namespace VirtualEditor.States
                     string csPath = Path.Combine(previewDir, PreviewMaterialClassName + ".cs");
                     File.WriteAllText(csPath, csharpSource);
                     Console.WriteLine($"[SMaterialEditor] Preview material saved to {csPath}");
-                    Console.WriteLine($"[SMaterialEditor] Generated Vulkan resolve shader: {fragPath}");
+                    Console.WriteLine($"[SMaterialEditor] Generated shader source: {fragPath}");
+
+                    bool isRaytracer = _currentGraph.Nodes.OfType<MaterialOutputRaytracer>().Any()
+                        || _currentGraph.Nodes.OfType<MaterialOutputRaytracerSimple>().Any();
 
                     string spvPath = fragPath + ".spv";
                     if (!VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string vkCompileErrors))
@@ -619,9 +622,23 @@ namespace VirtualEditor.States
                         return;
                     }
 
+                    if (isRaytracer)
+                    {
+                        string previewFragPath = Path.Combine(previewDir, PreviewMaterialClassName + "_preview.frag");
+                        if (File.Exists(previewFragPath))
+                        {
+                            if (!VulkanShaderCompiler.CompileShader(previewFragPath, previewFragPath + ".spv", out string previewErrors))
+                            {
+                                IMessageBox.Show(UI, "Shader Compile Error", previewErrors);
+                                return;
+                            }
+                        }
+                    }
+
                     bool wantsTransparentPath =
-                        (_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.TransparentPath ?? false)
-                        || (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.TransparentPath ?? false);
+                        !isRaytracer
+                        && ((_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.TransparentPath ?? false)
+                        || (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.TransparentPath ?? false));
                     bool wantsCullBackface =
                         (_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.CullBackface ?? true)
                         && (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.CullBackface ?? true);
@@ -665,8 +682,6 @@ namespace VirtualEditor.States
                         }
                     }
 
-                    bool isRaytracer = _currentGraph.Nodes.OfType<MaterialOutputRaytracer>().Any()
-                        || _currentGraph.Nodes.OfType<MaterialOutputRaytracerSimple>().Any();
                     Type? materialType = ScriptManager.Instance.CompilePreviewSource(csharpSource, PreviewMaterialClassName);
 
                     if (!string.IsNullOrEmpty(ScriptManager.Instance.LastCompilationError))
@@ -722,6 +737,7 @@ namespace VirtualEditor.States
                     }
                     else
                     {
+                        // SceneView uses RT chit — preview uses the raster resolve sibling instead.
                         VulkanRasterManager.Instance.SetCustomResolveShader(null, null);
                     }
 
@@ -730,6 +746,10 @@ namespace VirtualEditor.States
                     {
                         _materialPreview.Preview.ApplyMaterial(userMat);
                         Console.WriteLine($"[SMaterialEditor] Compiled material '{userMat.Name}' applied to preview.");
+                    }
+                    else if (!isRaytracer)
+                    {
+                        VulkanRasterManager.Instance.EnsureCustomResolvePipelineReady(userMat);
                     }
 
                     _compileSuccessTimer = 3.0f;

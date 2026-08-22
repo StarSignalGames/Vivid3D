@@ -52,6 +52,8 @@ namespace Virtual3D.Draw
         public static float MaxRayDistance { get; set; } = 10000f;
         public static float ShadowRayBias { get; set; } = 0.01f;
         public static bool EnableReflections { get; set; } = true;
+        /// <summary>When true, camera-facing billboard particles appear in RT reflection bounces (not primary rays).</summary>
+        public static bool EnableBillboardReflections { get; set; } = true;
         public static bool EnableShadows { get; set; } = true;
 
         public static float RoughnessScale { get; set; } = 1f;

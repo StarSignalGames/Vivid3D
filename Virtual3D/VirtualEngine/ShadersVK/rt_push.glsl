@@ -27,4 +27,6 @@ layout(push_constant) uniform RTConstants {
     float indirectScale;
     int enableDielectricReflections;
     int frameIndex;
+    int enableBillboardReflections;
+    int _padBillboard;
 } push;

@@ -1,5 +1,27 @@
 // Closest-hit helpers that read `push` from rt_push.glsl. Do NOT put #version here.
 
+// World-space TBN for normal maps from triangle positions + UVs (cotangent frame).
+// Vertex tangents are unreliable on spheres / mirrored UV islands.
+mat3 rtBuildWorldTBN(vec3 worldNormal, vec3 p0, vec3 p1, vec3 p2, vec2 uv0, vec2 uv1, vec2 uv2)
+{
+    vec3 dp1 = p1 - p0;
+    vec3 dp2 = p2 - p0;
+    vec2 duv1 = uv1 - uv0;
+    vec2 duv2 = uv2 - uv0;
+    vec3 modelT = dp1 * duv2.y - dp2 * duv1.y;
+    vec3 modelB = dp2 * duv1.x - dp1 * duv2.x;
+    vec3 worldT;
+    vec3 worldB;
+    if (length(modelT) > 1e-6 && length(modelB) > 1e-6) {
+        worldT = normalize(gl_ObjectToWorldEXT * vec4(modelT, 0.0));
+        worldB = normalize(gl_ObjectToWorldEXT * vec4(modelB, 0.0));
+    } else {
+        worldT = normalize(gl_ObjectToWorldEXT * vec4(1.0, 0.0, 0.0, 0.0));
+        worldB = normalize(cross(worldNormal, worldT));
+    }
+    return mat3(worldT, worldB, worldNormal);
+}
+
 // Interleaved gradient noise. Frame decorrelation only when temporal is accumulating;
 // Raw Noisy (no history) keeps a stable per-pixel sample so the grain does not sparkle.
 vec2 rtGlossyXi()

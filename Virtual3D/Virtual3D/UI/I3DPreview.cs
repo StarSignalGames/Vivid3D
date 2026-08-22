@@ -92,6 +92,12 @@ namespace VirtualEditor.UI
 
         private GameRenderer? LegacyGameRenderer => GameRendererRust.ResolveLegacy(GameRenderer);
 
+        /// <summary>
+        /// When true, embedded preview runs the ray-tracing + hybrid compose path instead of
+        /// raster-only (required for <see cref="IPreviewView"/> RT material preview).
+        /// </summary>
+        protected bool EnableRaytracePass { get; set; }
+
         public I3DPreview()
         {
             ManagesOwnSize = true;
@@ -843,8 +849,9 @@ namespace VirtualEditor.UI
                 // Critical: preview must not run full PP/raytrace on the shared FrameSync,
                 // and must Bake against THIS RT — ambient Current is usually SceneView.
                 // MinimalToolPreview: no PBR sky / clouds / god rays (SceneView globals).
-                csharp.SkipRaytracePass = true;
+                csharp.SkipRaytracePass = !EnableRaytracePass;
                 csharp.MinimalToolPreview = true;
+                Console.WriteLine($"[I3DPreview] Isolated preview renderer (SkipRaytracePass={csharp.SkipRaytracePass}).");
                 csharp.EnableParticles = EnableParticles;
                 csharp.Upscaling = Virtual3D.Draw.GameRenderer.UpScalingType.None;
                 csharp.WithRenderContext(_rt, () =>
@@ -872,7 +879,6 @@ namespace VirtualEditor.UI
 
         private static IGameRenderer CreateSceneRenderer()
         {
-            Console.WriteLine("[I3DPreview] Using C# GameRenderer (isolated preview, SkipRaytracePass).");
             return new Virtual3D.Draw.GameRenderer();
         }
 

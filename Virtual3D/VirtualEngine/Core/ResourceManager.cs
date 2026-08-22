@@ -1371,7 +1371,16 @@ namespace Virtual3D.Core
 
                 if (File.Exists(rchitPath))
                 {
-                    if (!File.Exists(chitSpvPath) || File.GetLastWriteTimeUtc(chitSpvPath) < File.GetLastWriteTimeUtc(rchitPath))
+                    string source = File.ReadAllText(rchitPath);
+                    string migrated = MaterialCompiler.MigrateRtChitDescriptorSetToSet2(source);
+                    if (!string.Equals(source, migrated, StringComparison.Ordinal))
+                    {
+                        File.WriteAllText(rchitPath, migrated);
+                        Console.WriteLine($"[ResourceManager] Migrated RT chit descriptor set 3→2: {rchitPath}");
+                    }
+
+                    bool upgradedRt = MaterialCompiler.TryUpgradeRtChitForRtSettings(rchitPath);
+                    if (!File.Exists(chitSpvPath) || upgradedRt || File.GetLastWriteTimeUtc(chitSpvPath) < File.GetLastWriteTimeUtc(rchitPath))
                     {
                         if (VulkanShaderCompiler.CompileShader(rchitPath, chitSpvPath, out string errors))
                         {

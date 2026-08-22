@@ -1,0 +1,239 @@
+{
+  "Nodes": [
+    {
+      "Id": "948535d6-9991-4984-a710-b26a6f8e08f2",
+      "Name": "Material Output (Raytracer)",
+      "TypeName": "Virtual3D.Graphs.MaterialOutputRaytracer",
+      "X": 400,
+      "Y": 300,
+      "Inputs": [
+        {
+          "Name": "Albedo",
+          "Type": 5,
+          "Direction": 0
+        },
+        {
+          "Name": "Metallic",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Roughness",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Normal",
+          "Type": 4,
+          "Direction": 0
+        },
+        {
+          "Name": "Emissive",
+          "Type": 4,
+          "Direction": 0
+        },
+        {
+          "Name": "AO",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Alpha",
+          "Type": 2,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [],
+      "Properties": {
+        "DiscardThreshold": "0.001",
+        "CullBackface": "True",
+        "Name": "Material Output (Raytracer)",
+        "Description": "Terminal node for raytraced PBR materials. Defines color, roughness, normal, emissive, ao, and alpha.",
+        "SideBySideLayout": "False"
+      }
+    },
+    {
+      "Id": "e056d687-91ba-4c4a-89b6-c3fd54732764",
+      "Name": "Texture Sample",
+      "TypeName": "Virtual3D.Graphs.Texture2DNode",
+      "X": 21,
+      "Y": 319.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "RGBA",
+          "Type": 5,
+          "Direction": 1
+        },
+        {
+          "Name": "R",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "G",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "B",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "A",
+          "Type": 2,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\Textures\\Texs\\PlywoodLowFrequency_basecolor.png",
+        "IsSRGB": "True",
+        "Name": "Texture Sample",
+        "Description": "Samples a 2D texture at the current texture coordinates.",
+        "SideBySideLayout": "True"
+      }
+    },
+    {
+      "Id": "d1249153-ed4b-4262-9ce5-ef8514f401b0",
+      "Name": "Texture Sample",
+      "TypeName": "Virtual3D.Graphs.Texture2DNode",
+      "X": 66,
+      "Y": 525.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "RGBA",
+          "Type": 5,
+          "Direction": 1
+        },
+        {
+          "Name": "R",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "G",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "B",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "A",
+          "Type": 2,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\Textures\\Texs\\PlywoodLowFrequency_metallic.png",
+        "IsSRGB": "False",
+        "Name": "Texture Sample",
+        "Description": "Samples a 2D texture at the current texture coordinates.",
+        "SideBySideLayout": "True"
+      }
+    },
+    {
+      "Id": "893923b0-4bfc-44db-bf52-7e58542a1bea",
+      "Name": "Normal Map",
+      "TypeName": "Virtual3D.Graphs.NormalMapNode",
+      "X": 66,
+      "Y": 670.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "Normal",
+          "Type": 4,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\Textures\\Texs\\PlywoodLowFrequency_normal.png",
+        "FlipY": "False",
+        "Name": "Normal Map",
+        "Description": "Samples a normal map texture and converts it to a normalized world-space direction vector.",
+        "SideBySideLayout": "True"
+      }
+    },
+    {
+      "Id": "afabd48e-c0ac-4073-a1df-bd7000451d3b",
+      "Name": "Texture Sample",
+      "TypeName": "Virtual3D.Graphs.Texture2DNode",
+      "X": 66,
+      "Y": 815.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "RGBA",
+          "Type": 5,
+          "Direction": 1
+        },
+        {
+          "Name": "R",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "G",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "B",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "A",
+          "Type": 2,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\Textures\\Texs\\PlywoodLowFrequency_roughness.png",
+        "IsSRGB": "False",
+        "Name": "Texture Sample",
+        "Description": "Samples a 2D texture at the current texture coordinates.",
+        "SideBySideLayout": "True"
+      }
+    }
+  ],
+  "Links": [
+    {
+      "StartNodeId": "e056d687-91ba-4c4a-89b6-c3fd54732764",
+      "StartNode": "Texture Sample",
+      "StartPin": "RGBA",
+      "EndNodeId": "948535d6-9991-4984-a710-b26a6f8e08f2",
+      "EndNode": "Material Output (Raytracer)",
+      "EndPin": "Albedo"
+    },
+    {
+      "StartNodeId": "d1249153-ed4b-4262-9ce5-ef8514f401b0",
+      "StartNode": "Texture Sample",
+      "StartPin": "R",
+      "EndNodeId": "948535d6-9991-4984-a710-b26a6f8e08f2",
+      "EndNode": "Material Output (Raytracer)",
+      "EndPin": "Metallic"
+    },
+    {
+      "StartNodeId": "893923b0-4bfc-44db-bf52-7e58542a1bea",
+      "StartNode": "Normal Map",
+      "StartPin": "Normal",
+      "EndNodeId": "948535d6-9991-4984-a710-b26a6f8e08f2",
+      "EndNode": "Material Output (Raytracer)",
+      "EndPin": "Normal"
+    },
+    {
+      "StartNodeId": "afabd48e-c0ac-4073-a1df-bd7000451d3b",
+      "StartNode": "Texture Sample",
+      "StartPin": "R",
+      "EndNodeId": "948535d6-9991-4984-a710-b26a6f8e08f2",
+      "EndNode": "Material Output (Raytracer)",
+      "EndPin": "Roughness"
+    }
+  ],
+  "Variables": []
+}
