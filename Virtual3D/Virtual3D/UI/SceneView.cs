@@ -452,6 +452,7 @@ namespace VirtualEditor.UI
             EditorGlobals.CurrentGraph?.GizmoRoots.Clear();
             GameRenderer?.InvalidateCache();
             SyncSceneToRenderer();
+            CurrentScene.SetParticleSystem(TryGetParticleSystem());
             UpdatePlayInputContext();
             StartPlayHud();
         }
@@ -1423,7 +1424,7 @@ namespace VirtualEditor.UI
 
         private CameraComponent? GetActiveCamera()
         {
-            // Play / Paused: never the SceneView orbit / "Editor Camera".
+            // Play / Paused: prefer a live game/cinematic camera; fall back to the SceneView editor camera.
             if (ProjectInfo.IsPlaySession)
             {
                 if (GameCine.IsAnyPlaying)
@@ -1446,8 +1447,8 @@ namespace VirtualEditor.UI
                     return CurrentScene.ActiveCamera;
                 }
 
-                throw new InvalidOperationException(
-                    "[SceneView] FATAL: Play mode has no game/cinematic camera; refusing Editor Camera as view/listener.");
+                // No game/cinematic camera in this scene — fall back to the SceneView editor camera.
+                return EditorCamera;
             }
 
             // Cine editor Preview Camera snaps the SceneView editor camera.

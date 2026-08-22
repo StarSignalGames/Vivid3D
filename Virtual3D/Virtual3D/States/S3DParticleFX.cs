@@ -33,6 +33,8 @@ namespace VirtualEditor.States
         private IButton? _btnRotate;
         private IButton? _btnScale;
         private IButton? _btnPlay;
+        private IButton? _btnPreviewOnce;
+        private IButton? _btnPreviewLoop;
         private IButton? _btnStopTest;
         private IButton? _btnToggleParticles;
         private IButton? _btnLightningDepthDbg;
@@ -48,6 +50,8 @@ namespace VirtualEditor.States
         private bool _gizmosHiddenForProperties;
         private bool _playbackHooked;
         private ParticleSystemManager? _playbackHookedParticles;
+        private ParticleSystemManager? _registeredParticles;
+        private double _previewRedrawUntil;
 
         public override void InitState()
         {
@@ -74,6 +78,7 @@ namespace VirtualEditor.States
         {
             try
             {
+                _preview?.Preview.EnsureRenderingInitialized();
                 var renderer = _preview?.Preview.GameRenderer;
                 var legacy = Virtual3D.Draw.GameRendererRust.ResolveLegacy(renderer);
                 return legacy?.RasterManager?.ParticleSystem;
@@ -83,6 +88,30 @@ namespace VirtualEditor.States
                 Console.WriteLine($"[S3DParticleFX] Failed to resolve particle system: {ex.Message}");
                 return null;
             }
+        }
+
+        private void RefreshFxEmitterRegistration(ParticleSystemManager particles)
+        {
+            if (particles == null)
+                return;
+
+            // Register dedupes, so this also re-attaches emitters after the preview's
+            // ParticleSystemManager is recreated (RasterManager rebind).
+            _registeredParticles = particles;
+            foreach (var fx in _fxGraph.EnumerateEffects())
+                fx.Register(particles);
+        }
+
+        private void PreparePreviewFxForRender()
+        {
+            var particles = TryGetParticleSystem();
+            if (particles == null)
+                return;
+
+            RefreshFxEmitterRegistration(particles);
+
+            foreach (var fx in _fxGraph.EnumerateEffects())
+                fx.SyncGpuEmitters();
         }
 
         private void SetupMainMenu()
@@ -220,10 +249,28 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Play — respects each FX Playback mode (Once / Loop)",
+                Tooltip = "Play all — respects each FX Playback mode (Once / Loop)",
                 OnClick = () => PlayAll()
             };
             playbackGroup.AddControl(_btnPlay);
+
+            _btnPreviewOnce = new IButton
+            {
+                Text = "Preview Once",
+                Size = new Vector2(88, 20),
+                Tooltip = "Preview selected FX once (or all if none selected)",
+                OnClick = () => PreviewSelectedFx(ParticleFxPlaybackMode.Once)
+            };
+            playbackGroup.AddControl(_btnPreviewOnce);
+
+            _btnPreviewLoop = new IButton
+            {
+                Text = "Preview Loop",
+                Size = new Vector2(88, 20),
+                Tooltip = "Preview selected FX looped (or all if none selected)",
+                OnClick = () => PreviewSelectedFx(ParticleFxPlaybackMode.Loop)
+            };
+            playbackGroup.AddControl(_btnPreviewLoop);
 
             _btnStopTest = new IButton
             {
@@ -275,6 +322,7 @@ namespace VirtualEditor.States
             _preview.Preview.EnableEditorGizmos = true;
             _preview.Preview.OnGizmoTransformed = SyncSelectedFxFromGizmo;
             _preview.Preview.OnBackgroundClicked = ClearFxSelection;
+            _preview.Preview.BeforePreviewRender = PreparePreviewFxForRender;
             ParticleFxPropertyBuilder.AfterPropertyChanged = ReplaySelectedFxAfterPropertyEdit;
             _preview.OnDropTemplateAt = (template, worldPos) =>
             {
@@ -547,6 +595,8 @@ namespace VirtualEditor.States
             EnsurePreviewParticleTexturesImported(fx);
             fx.SyncGpuEmitters();
             fx.PlayOnce(particles);
+            ArmPreviewPlaybackRedraw(new[] { fx });
+            RequestPreviewRedraw();
         }
 
         /// <summary>
@@ -620,7 +670,7 @@ namespace VirtualEditor.States
             if (particles == null || template == null) return;
 
             var fx = template.InstantiateEffect(worldPos);
-            fx.Register(particles);
+            RefreshFxEmitterRegistration(particles);
 
             // New effects attach under the graph root (nest further via drag/drop in the FX scene graph).
             _fxGraph.AddEffect(fx, _fxGraph.Root);
@@ -632,6 +682,7 @@ namespace VirtualEditor.States
             EnsurePreviewParticleTexturesImported(fx);
             // Drop / double-click should preview only the newly added effect.
             fx.PlayOnce(particles);
+            ArmPreviewPlaybackRedraw(new[] { fx });
         }
 
         private void NewFxGraph()
@@ -790,7 +841,12 @@ namespace VirtualEditor.States
 
         private void PlayAll(ParticleSystemManager particles)
         {
+            EnsurePlaybackHook();
+            var targets = _fxGraph.EnumerateEffects().ToList();
+            foreach (var fx in targets)
+                EnsurePreviewParticleTexturesImported(fx);
             _fxGraph.Root.StartPlaybackRecursive(particles);
+            ArmPreviewPlaybackRedraw(targets);
         }
 
         private void PlayAll()
@@ -800,9 +856,54 @@ namespace VirtualEditor.States
             PlayAll(particles);
         }
 
+        private void PreviewSelectedFx(ParticleFxPlaybackMode playbackMode)
+        {
+            var particles = TryGetParticleSystem();
+            if (particles == null) return;
+
+            EnsurePlaybackHook();
+
+            var selected = _gizmoBoundFx ?? _fxGraph.Selected;
+            IEnumerable<ParticleEffectInstance> targets =
+                selected != null && !selected.IsGraphRoot
+                    ? new[] { selected }
+                    : _fxGraph.EnumerateEffects();
+
+            foreach (var fx in targets)
+            {
+                EnsurePreviewParticleTexturesImported(fx);
+                fx.PlaybackMode = playbackMode;
+                fx.PlayOnce(particles);
+            }
+
+            ArmPreviewPlaybackRedraw(targets);
+        }
+
+        private void RequestPreviewRedraw()
+        {
+            // Do not InvalidateRenderCache during playback — that clears the blit and marks
+            // StructureDirty, which thrashes the preview RT and drops GPU emitter registration.
+            _preview?.Preview.RequestContinuousRender();
+        }
+
+        private void ArmPreviewPlaybackRedraw(IEnumerable<ParticleEffectInstance> targets)
+        {
+            float maxDur = 0.75f;
+            foreach (var fx in targets)
+            {
+                float est = fx.EstimatePlaybackCycleDuration();
+                if (float.IsFinite(est))
+                    maxDur = Math.Max(maxDur, est);
+            }
+
+            _previewRedrawUntil = Environment.TickCount64 / 1000.0 + maxDur + 0.35;
+            _preview?.Preview.BeginContinuousPreview(_previewRedrawUntil);
+        }
+
         private void StopAll()
         {
             _fxGraph.Root.StopRecursive();
+            RequestPreviewRedraw();
         }
 
         private void EnsurePlaybackHook()
@@ -811,26 +912,20 @@ namespace VirtualEditor.States
             if (particles == null)
                 return;
 
+            RefreshFxEmitterRegistration(particles);
+
             if (_playbackHooked && ReferenceEquals(_playbackHookedParticles, particles))
                 return;
 
-            if (_playbackHookedParticles != null)
-                _playbackHookedParticles.SimulationStep -= OnParticleSimulationStep;
-
             _playbackHookedParticles = particles;
-            particles.SimulationStep += OnParticleSimulationStep;
             _playbackHooked = true;
         }
 
-        private void OnParticleSimulationStep(float stepDt) =>
-            _fxGraph.Root.TickPlaybackRecursive(stepDt, _playbackHookedParticles);
-
         private void ReleasePlaybackHook()
         {
-            if (_playbackHookedParticles != null)
-                _playbackHookedParticles.SimulationStep -= OnParticleSimulationStep;
             _playbackHookedParticles = null;
             _playbackHooked = false;
+            _registeredParticles = null;
         }
 
         public override void UpdateState(FrameEventArgs args)
@@ -853,6 +948,20 @@ namespace VirtualEditor.States
                 SyncSelectedFxFromGizmo();
 
             FlushPendingPropertyReplay();
+
+            if (_playbackHookedParticles != null)
+            {
+                float dt = Math.Min((float)args.Time, 0.1f);
+                if (dt > 0f)
+                    _fxGraph.Root.TickPlaybackRecursive(dt, _playbackHookedParticles);
+            }
+
+            double nowSec = Environment.TickCount64 / 1000.0;
+            if (nowSec < _previewRedrawUntil ||
+                _fxGraph.EnumerateEffects().Any(fx => fx.IsPlaying))
+            {
+                _preview?.Preview.BeginContinuousPreview(_previewRedrawUntil);
+            }
         }
 
         public override void RenderState(FrameEventArgs args)
@@ -921,6 +1030,7 @@ namespace VirtualEditor.States
                 EditorGlobals.PropertyTarget = null;
                 IProperties.GlobalProperties = null;
                 ParticleFxPropertyBuilder.AfterPropertyChanged = null;
+                _preview?.Preview.BeforePreviewRender = null;
                 Virtual3D.Draw.VulkanRasterManager.GetGizmoRoots = _prevGetGizmoRoots;
 
                 var renderer = _preview?.Preview.GameRenderer;

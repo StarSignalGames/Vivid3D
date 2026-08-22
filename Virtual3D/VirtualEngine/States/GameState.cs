@@ -149,6 +149,7 @@ namespace Virtual3D.States
             }
 
             CurrentScene.Bind(SceneGraph, ActiveCamera);
+            CurrentScene.SetParticleSystem(Renderer?.RasterManager?.ParticleSystem);
             // Keep host play-camera hooks in sync after mid-play OpenScene / SetScene
             // (same issue as editor: cine restore can leave a previous-scene camera selected).
             if (ActiveCamera != null && CinePlaybackContext.HostSetActiveCamera3D != null)

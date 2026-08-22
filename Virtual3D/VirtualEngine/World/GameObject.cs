@@ -191,6 +191,7 @@ namespace Virtual3D.World
                 if (!IsMathType(prop.PropertyType)) continue;
                 // Runtime play flag — must not be snapshotted or Stop() can restore a stale value.
                 if (prop.Name == "IsPlaying") continue;
+                if (prop.GetCustomAttribute<AuthoringPropertyAttribute>() != null) continue;
 
                 try
                 {
@@ -214,7 +215,8 @@ namespace Virtual3D.World
             {
                 if (!IsMathType(prop.PropertyType)) continue;
                 if (prop.Name == "IsPlaying") continue;
-                
+                if (prop.GetCustomAttribute<AuthoringPropertyAttribute>() != null) continue;
+
                 if (_savedState.TryGetValue(prop.Name, out object? val))
                 {
                     try

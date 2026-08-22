@@ -53,6 +53,7 @@ namespace Virtual3D.Draw
         private ParticleSystemManager? _particleSystem;
         public ParticleSystemManager? ParticleSystem => _particleSystem;
         private bool _particlePipelinesInitialized;
+        private int _previewParticleSimSlot;
 
         private DescriptorSetLayout _shadowDescriptorSetLayout;
         private PipelineLayout _shadowPipelineLayout;
@@ -1608,7 +1609,19 @@ namespace Virtual3D.Draw
             var collideGraph = CurrentScene.Graph ?? GetParticleCollisionGraph?.Invoke();
             ParticleSceneCollision.Apply(_particleSystem, collideGraph, dt);
 
-            _particleSystem.RecordComputeFrame(cmd, dt, simParams, _frameIndex);
+            // The alive-list ping-pong is encoded in the descriptor set selected by this slot
+            // (set 0 writes alive[0] / reads alive[1], set 1 the reverse). Tool previews pin the
+            // raster fence slot to 0, so passing _frameIndex here would make simulate read an
+            // alive list nothing ever writes — spawned particles vanish the frame after a burst.
+            // Previews wait both slot-0 fences before recording, so alternating is safe.
+            int particleSlot = _frameIndex;
+            if (_minimalToolPreview)
+            {
+                _previewParticleSimSlot = 1 - _previewParticleSimSlot;
+                particleSlot = _previewParticleSimSlot;
+            }
+
+            _particleSystem.RecordComputeFrame(cmd, dt, simParams, particleSlot);
 
             var colorAttachment = new RenderingAttachmentInfo
             {
@@ -7371,7 +7384,7 @@ namespace Virtual3D.Draw
             // After sky + clouds: the skybox pass alpha-blends over clear-depth pixels. When
             // particles ran earlier they were erased everywhere except behind opaque geo.
             Profiler.BeginSample("VK: GPU Particles");
-            if (!minimalPreview && _particleSystem != null)
+            if ((!minimalPreview || _enableParticles) && _particleSystem != null)
                 RenderGpuParticles(cmd, view, vulkanProj, invView);
             Profiler.EndSample("VK: GPU Particles");
 

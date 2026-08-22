@@ -1538,6 +1538,43 @@ namespace Virtual3D.Core
             if (!string.IsNullOrEmpty(node.LogicGraphPath))
                 data.Properties["LogicGraphPath"] = node.LogicGraphPath;
 
+            if (!string.IsNullOrEmpty(node.CollisionFxPath))
+            {
+                data.Properties["CollisionFxPath"] = node.CollisionFxPath;
+                // Written alongside the path even at the default so the pair always round-trips together.
+                data.Properties["CollisionFxCooldown"] = node.CollisionFxCooldown;
+                data.Properties["UseCollisionFxCooldown"] = node.UseCollisionFxCooldown;
+                data.Properties["CollisionFxMinimumImpactStrength"] =
+                    node.CollisionFxMinimumImpactStrength;
+            }
+            else if (Math.Abs(node.CollisionFxCooldown - 0.15f) > 0.0001f ||
+                     !node.UseCollisionFxCooldown ||
+                     node.CollisionFxMinimumImpactStrength > 0.0001f)
+            {
+                data.Properties["CollisionFxCooldown"] = node.CollisionFxCooldown;
+                data.Properties["UseCollisionFxCooldown"] = node.UseCollisionFxCooldown;
+                data.Properties["CollisionFxMinimumImpactStrength"] =
+                    node.CollisionFxMinimumImpactStrength;
+            }
+
+            if (node.ProceduralPrimitive != ProceduralPrimitiveType.None)
+            {
+                data.Properties["ProceduralPrimitive"] = node.ProceduralPrimitive.ToString();
+
+                string? procMatPath = node.ProceduralRasterizerMaterialPath;
+                if (string.IsNullOrEmpty(procMatPath))
+                {
+                    var smc = node.GetComponent<StaticMeshComponent>();
+                    procMatPath = ProceduralMaterialPersistence.ResolveScriptMaterialPath(smc?.Material);
+                }
+
+                if (!string.IsNullOrEmpty(procMatPath))
+                {
+                    node.ProceduralRasterizerMaterialPath = procMatPath;
+                    data.Properties["ProceduralRasterizerMaterialPath"] = procMatPath;
+                }
+            }
+
             foreach (var child in node.Children.OfType<GraphNode>())
             {
                 if (child.IsEditorTransient) continue;
@@ -1578,21 +1615,21 @@ namespace Virtual3D.Core
             {
                 data.Properties["ModelPath"] = smc.ModelPath ?? "";
                 data.Properties["MeshIndex"] = smc.MeshIndex;
-                data.Properties["HasCustomMaterial"] = smc.HasCustomMaterial;
-                if (smc.HasCustomMaterial && smc.Material != null)
-                {
+                bool hasCustomMaterial = HasPersistedCustomMaterial(smc.HasCustomMaterial, smc.Material);
+                smc.HasCustomMaterial = hasCustomMaterial;
+                data.Properties["HasCustomMaterial"] = hasCustomMaterial;
+                if (hasCustomMaterial && smc.Material != null)
                     data.Properties["Material"] = SerializeMaterial(smc.Material);
-                }
             }
             else if (comp is SkeletalMeshComponent skmc)
             {
                 data.Properties["ModelPath"] = skmc.ModelPath ?? "";
                 data.Properties["MeshIndex"] = skmc.MeshIndex;
-                data.Properties["HasCustomMaterial"] = skmc.HasCustomMaterial;
-                if (skmc.HasCustomMaterial && skmc.Material != null)
-                {
+                bool hasCustomMaterial = HasPersistedCustomMaterial(skmc.HasCustomMaterial, skmc.Material);
+                skmc.HasCustomMaterial = hasCustomMaterial;
+                data.Properties["HasCustomMaterial"] = hasCustomMaterial;
+                if (hasCustomMaterial && skmc.Material != null)
                     data.Properties["Material"] = SerializeMaterial(skmc.Material);
-                }
             }
             else if (comp is CameraComponent cam)
             {
@@ -1760,6 +1797,27 @@ namespace Virtual3D.Core
             return false;
         }
 
+        private static bool HasPersistedCustomMaterial(bool hasCustomMaterialFlag, Material? material)
+        {
+            if (ProceduralMaterialPersistence.IsScriptMaterial(material))
+                return true;
+            if (hasCustomMaterialFlag)
+                return true;
+            return false;
+        }
+
+        private static bool ShouldApplySerializedCustomMaterial(bool hasCustomMaterialFlag, MaterialData? customMaterial)
+        {
+            if (hasCustomMaterialFlag)
+                return true;
+            if (customMaterial == null)
+                return false;
+            if (string.Equals(customMaterial.Type, "UserMaterial", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return !string.IsNullOrEmpty(customMaterial.FilePath)
+                && customMaterial.FilePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static MaterialData SerializeMaterial(Material mat)
         {
             var data = new MaterialData
@@ -1803,6 +1861,8 @@ namespace Virtual3D.Core
             else if (mat is UserMaterial)
             {
                 data.Type = "UserMaterial";
+                // Editor-assigned .cs materials rely on FilePath — inline PBR fields are unused.
+                data.FilePath = mat.FilePath;
             }
 
             return data;
@@ -2252,6 +2312,28 @@ namespace Virtual3D.Core
             if (!string.IsNullOrEmpty(logicGraphPath))
                 node.LogicGraphPath = logicGraphPath;
 
+            string collisionFxPath = GetPropString(data.Properties, "CollisionFxPath");
+            if (!string.IsNullOrEmpty(collisionFxPath))
+                node.CollisionFxPath = collisionFxPath;
+
+            node.CollisionFxCooldown = GetPropFloat(
+                data.Properties, "CollisionFxCooldown", node.CollisionFxCooldown);
+            node.UseCollisionFxCooldown = GetPropBool(
+                data.Properties, "UseCollisionFxCooldown", true);
+            node.CollisionFxMinimumImpactStrength = GetPropFloat(
+                data.Properties, "CollisionFxMinimumImpactStrength", 0f);
+
+            string proceduralPrimitive = GetPropString(data.Properties, "ProceduralPrimitive");
+            if (!string.IsNullOrEmpty(proceduralPrimitive) &&
+                Enum.TryParse<ProceduralPrimitiveType>(proceduralPrimitive, out var primType))
+            {
+                node.ProceduralPrimitive = primType;
+            }
+
+            string proceduralMatPath = GetPropString(data.Properties, "ProceduralRasterizerMaterialPath");
+            if (!string.IsNullOrEmpty(proceduralMatPath))
+                node.ProceduralRasterizerMaterialPath = ResourceManager.NormalizePath(proceduralMatPath);
+
             // Deserialize custom properties for custom GraphNode subclasses
             var customNodeType = node.GetType();
             if (customNodeType != typeof(GraphNode) && customNodeType != typeof(GameNode))
@@ -2387,6 +2469,9 @@ namespace Virtual3D.Core
                 }
             }
 
+            if (node.ProceduralPrimitive != ProceduralPrimitiveType.None)
+                PrefabGen.RestoreProceduralMesh(node);
+
             return node;
         }
 
@@ -2404,13 +2489,13 @@ namespace Virtual3D.Core
                             string modelPath = GetPropString(data.Properties, "ModelPath");
                             int meshIdx = GetPropInt(data.Properties, "MeshIndex");
                             bool hasCustomMaterial = GetPropBool(data.Properties, "HasCustomMaterial");
-                            if (!data.Properties.ContainsKey("HasCustomMaterial") && data.Properties.ContainsKey("Material"))
-                                hasCustomMaterial = true;
 
                             MaterialData? customMaterial = null;
                             if (data.Properties.TryGetValue("Material", out var matObj))
                             {
                                 customMaterial = JsonSerializer.Deserialize<MaterialData>(JsonSerializer.Serialize(matObj));
+                                if (!hasCustomMaterial)
+                                    hasCustomMaterial = ShouldApplySerializedCustomMaterial(false, customMaterial);
                             }
 
                             ApplyMeshReference(comp, modelPath, meshIdx, hasCustomMaterial, customMaterial);
@@ -2425,13 +2510,13 @@ namespace Virtual3D.Core
                             string modelPath = GetPropString(data.Properties, "ModelPath");
                             int meshIdx = GetPropInt(data.Properties, "MeshIndex");
                             bool hasCustomMaterial = GetPropBool(data.Properties, "HasCustomMaterial");
-                            if (!data.Properties.ContainsKey("HasCustomMaterial") && data.Properties.ContainsKey("Material"))
-                                hasCustomMaterial = true;
 
                             MaterialData? customMaterial = null;
                             if (data.Properties.TryGetValue("Material", out var matObj))
                             {
                                 customMaterial = JsonSerializer.Deserialize<MaterialData>(JsonSerializer.Serialize(matObj));
+                                if (!hasCustomMaterial)
+                                    hasCustomMaterial = ShouldApplySerializedCustomMaterial(false, customMaterial);
                             }
 
                             ApplySkeletalMeshReference(comp, modelPath, meshIdx, hasCustomMaterial, customMaterial);
@@ -2753,7 +2838,10 @@ namespace Virtual3D.Core
             MaterialData? customMaterial)
         {
             comp.HasCustomMaterial = hasCustomMaterial;
+            ApplySerializedCustomMaterial(comp, hasCustomMaterial, customMaterial);
 
+            // Editor-created primitives (PrefabGen) have no ModelPath — mesh is rebuilt from
+            // GraphNode.ProceduralPrimitive after components deserialize.
             if (string.IsNullOrEmpty(modelPath))
                 return;
 
@@ -2765,9 +2853,8 @@ namespace Virtual3D.Core
                 if (V3dSceneLoader.TryGetMeshAssets(modelPath, meshIdx, out var mesh, out var defaultMaterial))
                 {
                     comp.Mesh = mesh;
-                    comp.Material = hasCustomMaterial && customMaterial != null
-                        ? DeserializeMaterial(customMaterial)
-                        : defaultMaterial ?? new MaterialPBR();
+                    if (!hasCustomMaterial || comp.Material == null)
+                        comp.Material = defaultMaterial ?? new MaterialPBR();
                 }
                 return;
             }
@@ -2781,9 +2868,8 @@ namespace Virtual3D.Core
 
             int validIdx = (meshIdx >= 0 && meshIdx < model.Meshes.Count) ? meshIdx : 0;
             comp.Mesh = model.Meshes[validIdx];
-            comp.Material = hasCustomMaterial && customMaterial != null
-                ? DeserializeMaterial(customMaterial)
-                : ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
+            if (!hasCustomMaterial || comp.Material == null)
+                comp.Material = ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
         }
 
         private static ImportedModel? TryLoadModelForScene(string modelPath)
@@ -2816,6 +2902,7 @@ namespace Virtual3D.Core
             MaterialData? customMaterial)
         {
             comp.HasCustomMaterial = hasCustomMaterial;
+            ApplySerializedCustomMaterial(comp, hasCustomMaterial, customMaterial);
 
             if (string.IsNullOrEmpty(modelPath))
                 return;
@@ -2839,9 +2926,8 @@ namespace Virtual3D.Core
             int validIdx = (meshIdx >= 0 && meshIdx < model.Meshes.Count) ? meshIdx : 0;
             comp.Mesh = model.Meshes[validIdx];
             comp.Skeleton = model.Skeleton;
-            comp.Material = hasCustomMaterial && customMaterial != null
-                ? DeserializeMaterial(customMaterial)
-                : ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
+            if (!hasCustomMaterial || comp.Material == null)
+                comp.Material = ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
             // ModelRoot / bone links are resolved from the placed scene hierarchy (see GameNode.RestoreAfterSceneLoad).
         }
 
@@ -2877,14 +2963,51 @@ namespace Virtual3D.Core
             return null;
         }
 
-        private static Material? DeserializeMaterial(MaterialData data)
+        private static void ApplySerializedCustomMaterial(
+            StaticMeshComponent comp,
+            bool hasCustomMaterial,
+            MaterialData? customMaterial)
+        {
+            if (!ShouldApplySerializedCustomMaterial(hasCustomMaterial, customMaterial))
+                return;
+
+            var material = DeserializeMaterial(customMaterial);
+            if (material == null)
+                return;
+
+            comp.HasCustomMaterial = true;
+            comp.Material = material;
+        }
+
+        private static void ApplySerializedCustomMaterial(
+            SkeletalMeshComponent comp,
+            bool hasCustomMaterial,
+            MaterialData? customMaterial)
+        {
+            if (!ShouldApplySerializedCustomMaterial(hasCustomMaterial, customMaterial))
+                return;
+
+            var material = DeserializeMaterial(customMaterial);
+            if (material == null)
+                return;
+
+            comp.HasCustomMaterial = true;
+            comp.Material = material;
+        }
+
+        private static Material? DeserializeMaterial(MaterialData? data)
         {
             if (data == null) return null;
 
             if (!string.IsNullOrEmpty(data.FilePath))
             {
-                return ResourceManager.LoadMaterial(data.FilePath);
+                var loaded = ResourceManager.LoadMaterial(data.FilePath);
+                if (loaded != null)
+                    return loaded;
             }
+
+            if (string.Equals(data.Type, "UserMaterial", StringComparison.OrdinalIgnoreCase))
+                return null;
 
             if (data.Type == "PBR")
             {

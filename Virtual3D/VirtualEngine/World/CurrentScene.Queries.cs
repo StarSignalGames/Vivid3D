@@ -182,6 +182,13 @@ namespace Virtual3D.World
         public static ParticleFXNode? PlayFX(string fxAssetPath, Vector3 worldPosition, bool autoBegin = true)
         {
             if (Graph == null || string.IsNullOrWhiteSpace(fxAssetPath)) return null;
+            if (!ParticleFXNode.IsParticleFxPath(fxAssetPath))
+            {
+                Console.WriteLine(
+                    $"[CurrentScene.PlayFX] Rejected non-particle collision FX path '{fxAssetPath}'.");
+                return null;
+            }
+
             var node = new ParticleFXNode
             {
                 Name = ParticleFXNode.SuggestNodeName(fxAssetPath),
@@ -195,11 +202,23 @@ namespace Virtual3D.World
             // LocalPosition does not update WorldMatrix until this runs — without it,
             // GPU emitters spawn at the origin instead of worldPosition.
             node.UpdateWorldTransform(Matrix4.Identity);
-            node.BindParticleSystem(GameRenderer.Current?.RasterManager?.ParticleSystem);
+            // GameRenderer.Current is process-global and may temporarily point at an asset/tool
+            // preview. Use the particle system explicitly bound to the active scene.
+            node.BindParticleSystem(ParticleSystem ?? GameRenderer.Current?.RasterManager?.ParticleSystem);
+            // Binding loads the FX children. Re-run the hierarchy transform afterwards so every
+            // newly created GPU emitter receives this transient node's contact-point transform.
+            node.UpdateWorldTransform(Matrix4.Identity);
+            foreach (var fx in node.Effects)
+                fx.SyncGpuEmitters();
+            if (node.Effects.Count == 0)
+            {
+                Console.WriteLine(
+                    $"[CurrentScene.PlayFX] '{fxAssetPath}' spawned no FX layers — check the asset path.");
+                Destroy(node);
+                return null;
+            }
             if (autoBegin)
                 node.Begin();
-            if (node.Effects.Count == 0)
-                Console.WriteLine($"[CurrentScene.PlayFX] '{fxAssetPath}' spawned no FX layers — check the asset path.");
             return node;
         }
 

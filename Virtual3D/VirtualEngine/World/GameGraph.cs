@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -166,13 +167,247 @@ namespace Virtual3D.World
         private JobSystemThreadPool? _jobSystem;
         private Dictionary<BodyID, GraphNode> _bodyToNode = new Dictionary<BodyID, GraphNode>();
         private readonly object _collisionQueueLock = new object();
-        private readonly List<(BodyID, BodyID)> _collisionQueue = new List<(BodyID, BodyID)>();
+        private readonly List<(BodyID id1, BodyID id2, CollisionContact contact)> _collisionQueue = new();
+        private readonly HashSet<(BodyID, BodyID)> _collisionPairsQueuedThisFrame = new();
+        private readonly Dictionary<(BodyID, BodyID), bool> _collisionPairsApproaching = new();
+        private readonly ConcurrentDictionary<BodyID, System.Numerics.Vector3> _preStepLinearVelocities = new();
 
-        public void HandleContact(BodyID id1, BodyID id2)
+        private void CapturePreStepVelocities()
+        {
+            _preStepLinearVelocities.Clear();
+            if (BodyInterface.IsNull)
+                return;
+
+            foreach (var id in _bodyToNode.Keys)
+            {
+                BodyInterface.GetLinearVelocity(id, out System.Numerics.Vector3 velocity);
+                _preStepLinearVelocities[id] = velocity;
+            }
+        }
+
+        private bool TryGetPreStepLinearVelocity(BodyID id, out System.Numerics.Vector3 velocity) =>
+            _preStepLinearVelocities.TryGetValue(id, out velocity);
+
+        private static Vector3 ToOpenTkVelocity(System.Numerics.Vector3 v) =>
+            new Vector3(v.X, v.Y, v.Z);
+
+        private static float ClosingSpeedAlongNormal(Vector3 v1, Vector3 v2, Vector3 normal)
+        {
+            float relN = (v2.X - v1.X) * normal.X +
+                         (v2.Y - v1.Y) * normal.Y +
+                         (v2.Z - v1.Z) * normal.Z;
+            return MathF.Max(0f, -relN);
+        }
+
+        private static float RelativeSpeed(Vector3 v1, Vector3 v2)
+        {
+            float dx = v2.X - v1.X;
+            float dy = v2.Y - v1.Y;
+            float dz = v2.Z - v1.Z;
+            return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
+        private static float MaxClosingAlongNormals(Vector3 v1, Vector3 v2, Vector3 orientedNormal, Vector3 manifoldNormal)
+        {
+            float alongOriented = ClosingSpeedAlongNormal(v1, v2, orientedNormal);
+            float alongManifold = ClosingSpeedAlongNormal(v1, v2, manifoldNormal);
+            float alongFlippedManifold = ClosingSpeedAlongNormal(v1, v2, -manifoldNormal);
+            return MathF.Max(alongOriented, MathF.Max(alongManifold, alongFlippedManifold));
+        }
+
+        private float ComputeImpactStrength(
+            in Body body1,
+            in Body body2,
+            BodyID id1,
+            BodyID id2,
+            Vector3 orientedNormal,
+            System.Numerics.Vector3 manifoldNormal,
+            float penetrationDepth,
+            bool isNewContact)
+        {
+            body1.GetLinearVelocity(out System.Numerics.Vector3 curLv1);
+            body2.GetLinearVelocity(out System.Numerics.Vector3 curLv2);
+            var cur1 = ToOpenTkVelocity(curLv1);
+            var cur2 = ToOpenTkVelocity(curLv2);
+            var manifoldN = new Vector3(manifoldNormal.X, manifoldNormal.Y, manifoldNormal.Z);
+            float curImpact = MaxClosingAlongNormals(cur1, cur2, orientedNormal, manifoldN);
+
+            if (!isNewContact)
+                return curImpact;
+
+            // Jolt contact callbacks often run after the solver has already applied the impulse,
+            // so post-contact velocity reads ~0 on hard hits. Use the pre-step snapshot instead.
+            Vector3 pre1 = cur1;
+            Vector3 pre2 = cur2;
+            if (TryGetPreStepLinearVelocity(id1, out var preLv1))
+                pre1 = ToOpenTkVelocity(preLv1);
+            if (TryGetPreStepLinearVelocity(id2, out var preLv2))
+                pre2 = ToOpenTkVelocity(preLv2);
+
+            float preImpact = MaxClosingAlongNormals(pre1, pre2, orientedNormal, manifoldN);
+            float impact = MathF.Max(preImpact, curImpact);
+
+            // If normal sign is ambiguous but this is a real overlap, fall back to |Δv|.
+            if (penetrationDepth > 0.001f)
+                impact = MathF.Max(impact, RelativeSpeed(pre1, pre2));
+
+            return impact;
+        }
+
+        public void HandleContact(
+            in Body body1,
+            in Body body2,
+            in ContactManifold manifold,
+            bool isNewContact)
+        {
+            // Jolt fills the manifold point arrays only up to PointCount. Reading index 0 of an
+            // empty manifold returns whatever that reused storage held from an earlier contact,
+            // which places impact FX at a stale, unrelated position.
+            uint pointCount = manifold.PointCount;
+            if (pointCount == 0)
+                return;
+
+            // Average every point, midway between the two bodies' surfaces: for a box landing
+            // flat that is the centre of the contact patch rather than an arbitrary corner.
+            float sumX = 0f, sumY = 0f, sumZ = 0f;
+            var firstOn1 = manifold.GetWorldSpaceContactPointOn1(0);
+            var firstOn2 = manifold.GetWorldSpaceContactPointOn2(0);
+            for (uint i = 0; i < pointCount; i++)
+            {
+                var ptOn1 = manifold.GetWorldSpaceContactPointOn1(i);
+                var ptOn2 = manifold.GetWorldSpaceContactPointOn2(i);
+                sumX += (float)(ptOn1.X + ptOn2.X) * 0.5f;
+                sumY += (float)(ptOn1.Y + ptOn2.Y) * 0.5f;
+                sumZ += (float)(ptOn1.Z + ptOn2.Z) * 0.5f;
+            }
+
+            float inv = 1f / pointCount;
+            var point = new Vector3(sumX * inv, sumY * inv, sumZ * inv);
+            if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z))
+                return;
+
+            BodyID id1 = body1.ID;
+            BodyID id2 = body2.ID;
+            var pair = CanonicalBodyPair(id1, id2);
+
+            // Orient normal from body-1 contact toward body-2 contact so closing speed does not
+            // depend on Jolt's body order or manifold normal sign (which caused hard hits to read
+            // as ~0 m/s and resting corner jitter to exceed high thresholds).
+            var on1 = firstOn1;
+            var on2 = firstOn2;
+            var contactNormal = OrientContactNormal(on1, on2, manifold.WorldSpaceNormal);
+            float impactStrength = ComputeImpactStrength(
+                in body1,
+                in body2,
+                id1,
+                id2,
+                contactNormal,
+                manifold.WorldSpaceNormal,
+                manifold.PenetrationDepth,
+                isNewContact);
+            bool approaching = impactStrength > 0.01f;
+            var contact = new CollisionContact
+            {
+                Point = point,
+                Normal = contactNormal,
+                PenetrationDepth = manifold.PenetrationDepth,
+                ImpactStrength = impactStrength
+            };
+
+            lock (_collisionQueueLock)
+            {
+                bool wasApproaching = _collisionPairsApproaching.TryGetValue(pair, out bool previous) &&
+                                      previous;
+                _collisionPairsApproaching[pair] = approaching;
+
+                // OnContactAdded is the first impact. If Jolt keeps a speculative manifold
+                // alive through a bounce, OnContactPersisted observes separating -> approaching
+                // again and represents the next impact.
+                bool impact = approaching && (isNewContact || !wasApproaching);
+                if (!impact || !_collisionPairsQueuedThisFrame.Add(pair))
+                    return;
+                _collisionQueue.Add((id1, id2, contact));
+            }
+        }
+
+        private void HandleContactRemoved(in SubShapeIDPair subShapePair)
+        {
+            var pair = CanonicalBodyPair(subShapePair.Body1ID, subShapePair.Body2ID);
+            lock (_collisionQueueLock)
+                _collisionPairsApproaching.Remove(pair);
+        }
+
+        private static (BodyID, BodyID) CanonicalBodyPair(BodyID a, BodyID b) =>
+            a.Index <= b.Index ? (a, b) : (b, a);
+
+        private static Vector3 OrientContactNormal(
+            RVector3 on1,
+            RVector3 on2,
+            System.Numerics.Vector3 fallback)
+        {
+            float dx = (float)(on2.X - on1.X);
+            float dy = (float)(on2.Y - on1.Y);
+            float dz = (float)(on2.Z - on1.Z);
+            float lenSq = dx * dx + dy * dy + dz * dz;
+            if (lenSq < 1e-10f)
+                return new Vector3(fallback.X, fallback.Y, fallback.Z);
+
+            float invLen = 1f / MathF.Sqrt(lenSq);
+            return new Vector3(dx * invLen, dy * invLen, dz * invLen);
+        }
+
+        private static CollisionContact ResolveContactPoint(
+            GraphNode node1,
+            GraphNode node2,
+            in CollisionContact contact)
+        {
+            if (!CurrentScene.TryGetWorldBounds(node1, out var bounds1) ||
+                !CurrentScene.TryGetWorldBounds(node2, out var bounds2))
+                return contact;
+
+            const float tolerance = 0.1f;
+            static bool ContainsExpanded(Virtual3D.Core.BoundingBox bounds, Vector3 point, float pad) =>
+                point.X >= bounds.Min.X - pad && point.X <= bounds.Max.X + pad &&
+                point.Y >= bounds.Min.Y - pad && point.Y <= bounds.Max.Y + pad &&
+                point.Z >= bounds.Min.Z - pad && point.Z <= bounds.Max.Z + pad;
+
+            // A manifold point must lie on (or just inside) both colliders. Some native
+            // manifold points have arrived stale after the threaded callback; reject those
+            // instead of creating a correctly loaded FX at an unrelated world position.
+            if (ContainsExpanded(bounds1, contact.Point, tolerance) &&
+                ContainsExpanded(bounds2, contact.Point, tolerance))
+                return contact;
+
+            float minX = MathF.Max(bounds1.Min.X, bounds2.Min.X);
+            float minY = MathF.Max(bounds1.Min.Y, bounds2.Min.Y);
+            float minZ = MathF.Max(bounds1.Min.Z, bounds2.Min.Z);
+            float maxX = MathF.Min(bounds1.Max.X, bounds2.Max.X);
+            float maxY = MathF.Min(bounds1.Max.Y, bounds2.Max.Y);
+            float maxZ = MathF.Min(bounds1.Max.Z, bounds2.Max.Z);
+            if (minX > maxX + tolerance ||
+                minY > maxY + tolerance ||
+                minZ > maxZ + tolerance)
+                return contact;
+
+            return new CollisionContact
+            {
+                Point = new Vector3(
+                    (minX + maxX) * 0.5f,
+                    (minY + maxY) * 0.5f,
+                    (minZ + maxZ) * 0.5f),
+                Normal = contact.Normal,
+                PenetrationDepth = contact.PenetrationDepth,
+                ImpactStrength = contact.ImpactStrength
+            };
+        }
+
+        private void ClearCollisionState()
         {
             lock (_collisionQueueLock)
             {
-                _collisionQueue.Add((id1, id2));
+                _collisionQueue.Clear();
+                _collisionPairsQueuedThisFrame.Clear();
+                _collisionPairsApproaching.Clear();
             }
         }
 
@@ -414,7 +649,13 @@ namespace Virtual3D.World
                 BodyInterface = PhysicsSystem.BodyInterface;
 
                 PhysicsSystem.OnContactAdded += (PhysicsSystem system, in Body body1, in Body body2, in ContactManifold manifold, ref ContactSettings contactSettings) => {
-                    HandleContact(body1.ID, body2.ID);
+                    HandleContact(in body1, in body2, in manifold, isNewContact: true);
+                };
+                PhysicsSystem.OnContactPersisted += (PhysicsSystem system, in Body body1, in Body body2, in ContactManifold manifold, ref ContactSettings contactSettings) => {
+                    HandleContact(in body1, in body2, in manifold, isNewContact: false);
+                };
+                PhysicsSystem.OnContactRemoved += (PhysicsSystem system, ref SubShapeIDPair subShapePair) => {
+                    HandleContactRemoved(in subShapePair);
                 };
 
                 try { _jobSystem = new JobSystemThreadPool(); }
@@ -814,6 +1055,7 @@ namespace Virtual3D.World
                     catch {}
                 }
                 _bodyToNode.Clear();
+                ClearCollisionState();
 
                 ResetPhysicsBodyIDRecursive();
 
@@ -1520,24 +1762,33 @@ namespace Virtual3D.World
                     const float stepDt = 1f / 60f;
                     float clamped = MathF.Min(MathF.Max(dt, 0f), maxFrameDt);
                     int collisionSteps = Math.Clamp((int)MathF.Ceiling(clamped / stepDt), 1, 8);
+                    CapturePreStepVelocities();
                     PhysicsSystem.Update(clamped, collisionSteps, _jobSystem);
 
+                    List<(BodyID id1, BodyID id2, CollisionContact contact)> pendingContacts;
                     lock (_collisionQueueLock)
                     {
-                        foreach (var (id1, id2) in _collisionQueue)
-                        {
-                            if (_bodyToNode.TryGetValue(id1, out var node1) && _bodyToNode.TryGetValue(id2, out var node2))
-                            {
-                                node1.OnCollisionEntered(node2);
-                                node2.OnCollisionEntered(node1);
-                            }
-                        }
+                        pendingContacts = _collisionQueue.ToList();
                         _collisionQueue.Clear();
+                        _collisionPairsQueuedThisFrame.Clear();
                     }
 
+                    // Sync dynamic nodes before callbacks so collision handlers observe the
+                    // resolved body pose rather than the position where Play began.
                     foreach (var node in Roots.ToList())
                     {
                         UpdatePhysicsTransformsRecursive(node);
+                    }
+
+                    foreach (var (id1, id2, contact) in pendingContacts)
+                    {
+                        if (_bodyToNode.TryGetValue(id1, out var node1) &&
+                            _bodyToNode.TryGetValue(id2, out var node2))
+                        {
+                            var resolvedContact = ResolveContactPoint(node1, node2, in contact);
+                            node1.OnCollisionEntered(node2, in resolvedContact);
+                            node2.OnCollisionEntered(node1, in resolvedContact);
+                        }
                     }
                     Profiler.EndCall("GameGraph.Physics");
                 }
@@ -1627,6 +1878,7 @@ namespace Virtual3D.World
                     catch {}
                 }
                 _bodyToNode.Clear();
+                ClearCollisionState();
 
                 try { PhysicsSystem.Dispose(); } catch {}
                 try { _jobSystem?.Dispose(); } catch {}

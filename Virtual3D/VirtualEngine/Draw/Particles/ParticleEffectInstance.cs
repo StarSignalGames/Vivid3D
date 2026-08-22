@@ -215,8 +215,9 @@ namespace Virtual3D.Draw.Particles
             // Re-anchor ripple-following companions at the impact pole before the first spawn.
             SyncEmittersFromWorldTransform(force: true);
 
-            // Seed display window for emitters that will spawn on the upcoming sim step.
-            ExtendDisplayUntilFromActiveEmitters();
+            // Burst layers deactivate on the same GPU step as their spawn — seed the full
+            // display horizon up front so playback does not complete on the next tick.
+            SeedDisplayUntilForPlayback();
 
             // Afterburners / bursts need an immediate sim step so shells appear on scene load
             // and editor preview without waiting on the fixed-step accumulator.
@@ -300,7 +301,48 @@ namespace Virtual3D.Draw.Particles
             }
 
             // Wait out the last spawned GPU particle's remaining lifetime.
+            if (_displayUntil <= 1e-4f && _emitters.Count > 0)
+                return false;
+
             return _elapsedSincePlay >= _displayUntil - 1e-4f;
+        }
+
+        /// <summary>
+        /// Seeds <see cref="_displayUntil"/> from every emitter layer (not only currently active
+        /// ones). Burst emitters go inactive immediately after spawning, so inferring the window
+        /// from <see cref="GpuParticleEmitter.IsActive"/> alone completes playback in one tick.
+        /// </summary>
+        private void SeedDisplayUntilForPlayback()
+        {
+            float until = 0f;
+            bool anyIndefinite = false;
+            foreach (var e in _emitters)
+            {
+                if (IsIndefiniteEmitter(e))
+                {
+                    anyIndefinite = true;
+                    break;
+                }
+
+                if (e is ForceFieldParticleEmitter field)
+                {
+                    until = Math.Max(until,
+                        _elapsedSincePlay + ComputeShieldRippleSpawnDuration(field.Lifetime, field.RippleSpeed));
+                    continue;
+                }
+
+                float spawnEnd = e.SpawnMode switch
+                {
+                    ParticleSpawnMode3D.Timed => Math.Max(0f, e.SpawnDurationSeconds),
+                    _ => 0f,
+                };
+                until = Math.Max(until, _elapsedSincePlay + spawnEnd + GetParticleDisplayLifetime(e));
+            }
+
+            if (anyIndefinite)
+                _displayUntil = float.PositiveInfinity;
+            else if (until > _displayUntil)
+                _displayUntil = until;
         }
 
         private void ExtendDisplayUntilFromActiveEmitters()

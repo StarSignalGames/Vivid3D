@@ -25,6 +25,14 @@ namespace Virtual3D.UI
     public class UserPropertyAttribute : Attribute { }
 
     /// <summary>
+    /// Marks a property as design-time configuration rather than gameplay state. Play does not
+    /// snapshot it and Stop does not revert it, so edits made while the scene runs survive into
+    /// the saved scene (Stop would otherwise restore the value from when Play started).
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Property)]
+    public class AuthoringPropertyAttribute : Attribute { }
+
+    /// <summary>
     /// Marks a string property as a script class reference. The properties editor shows an
     /// <see cref="IClassReferenceField"/> filtered to <see cref="FilterType"/>.
     /// </summary>

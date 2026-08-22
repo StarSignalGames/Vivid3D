@@ -1697,6 +1697,8 @@ namespace Virtual3D.UI
             object? oldVal = matProp.GetValue(targetObjLocal);
             if (Equals(oldVal, loadedMat))
             {
+                MarkMeshMaterialOverride(meshComp, loadedMat, matProp.Name);
+                ProceduralMaterialPersistence.SyncNodePath(meshComp.Owner, loadedMat);
                 preview.AssetPath = Virtual3D.Core.ResourceManager.NormalizePath(loadedMat.FilePath ?? normalizedPath);
                 preview.IgnoreSyncFrames = 8;
                 _materialAssignCooldown = 8;
@@ -1706,6 +1708,7 @@ namespace Virtual3D.UI
             Virtual3D.Core.HistoryManager.Push(
                 new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, matProp, oldVal, loadedMat));
             MarkMeshMaterialOverride(meshComp, loadedMat, matProp.Name);
+            ProceduralMaterialPersistence.SyncNodePath(meshComp.Owner, loadedMat);
             OnMeshMaterialAssigned?.Invoke(meshComp);
 
             _defaultValues[(targetObjLocal, matProp.Name)] = loadedMat;
@@ -1884,6 +1887,10 @@ namespace Virtual3D.UI
 
         private void ApplyStringPropertyDrop(PropertyData prop, string path)
         {
+            if (prop.Name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase) &&
+                !Virtual3D.World.ParticleFXNode.IsParticleFxPath(path))
+                return;
+
             object? oldVal = prop.GetValue(_target);
             string normalized = Virtual3D.Core.ResourceManager.NormalizePath(path);
             if (Equals(oldVal, normalized)) return;
@@ -2009,14 +2016,14 @@ namespace Virtual3D.UI
 
             float w = _propertiesContainer.Size.X - 20; // Increased margin
             bool isClassRef = propType == typeof(string) && prop.GetCustomAttribute<ClassReferenceAttribute>() != null;
-            bool isAssetPath = prop.Name.EndsWith("TexturePath")
+            bool isAssetPath = prop.Name.EndsWith("TexturePath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "Particle Image"
                 || prop.Name == "Shield Mesh"
-                || prop.Name.EndsWith("MeshPath")
+                || prop.Name.EndsWith("MeshPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "IconPath"
-                || prop.Name.EndsWith("FXPath")
+                || prop.Name.EndsWith("FXPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "PFXPath"
-                || prop.Name.EndsWith("EventPath")
+                || prop.Name.EndsWith("EventPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "StartEvent"
                 || prop.Name == "MusicPath"
                 || prop.Name == "AudioPath"

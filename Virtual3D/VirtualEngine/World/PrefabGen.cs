@@ -7,6 +7,55 @@ namespace Virtual3D.World
 {
     public static class PrefabGen
     {
+        public static GraphNode? CreateFromType(ProceduralPrimitiveType type) => type switch
+        {
+            ProceduralPrimitiveType.Cube => CreateCube(),
+            ProceduralPrimitiveType.Sphere => CreateSphere(),
+            ProceduralPrimitiveType.Plane => CreatePlane(),
+            ProceduralPrimitiveType.Torus => CreateTorus(),
+            ProceduralPrimitiveType.Capsule => CreateCapsule(),
+            ProceduralPrimitiveType.Pyramid => CreatePyramid(),
+            _ => null
+        };
+
+        /// <summary>
+        /// Rebuilds the procedural mesh on an existing node after scene load.
+        /// Preserves custom materials when already assigned on the StaticMeshComponent.
+        /// </summary>
+        public static void RestoreProceduralMesh(GraphNode node)
+        {
+            if (node.ProceduralPrimitive == ProceduralPrimitiveType.None)
+                return;
+
+            var template = CreateFromType(node.ProceduralPrimitive);
+            if (template == null)
+                return;
+
+            var templateSmc = template.GetComponent<StaticMeshComponent>();
+            if (templateSmc?.Mesh == null)
+                return;
+
+            var smc = node.GetComponent<StaticMeshComponent>();
+            if (smc == null)
+            {
+                smc = node.AddComponent<StaticMeshComponent>();
+                smc.Material = new MaterialPBR();
+            }
+
+            smc.Mesh = templateSmc.Mesh;
+
+            if (!string.IsNullOrEmpty(node.ProceduralRasterizerMaterialPath))
+            {
+                ProceduralMaterialPersistence.ApplySavedMaterial(node, smc);
+                return;
+            }
+
+            if (!smc.HasCustomMaterial)
+                smc.Material = templateSmc.Material ?? new MaterialPBR();
+            else if (smc.Material == null)
+                Console.WriteLine($"[PrefabGen] '{node.Name}' expects a custom material but none was restored.");
+        }
+
         public static GraphNode CreateCube(float size = 1.0f)
         {
             float h = size * 0.5f;
@@ -56,6 +105,7 @@ namespace Virtual3D.World
 
             var node = new GraphNode();
             node.Name = "Cube";
+            node.ProceduralPrimitive = ProceduralPrimitiveType.Cube;
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices, indices);
             meshComp.Material = new MaterialPBR();
@@ -105,6 +155,7 @@ namespace Virtual3D.World
 
             var node = new GraphNode();
             node.Name = "Sphere";
+            node.ProceduralPrimitive = ProceduralPrimitiveType.Sphere;
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices.ToArray(), indices.ToArray());
             meshComp.Material = new MaterialPBR();
@@ -124,7 +175,7 @@ namespace Virtual3D.World
             // CCW when viewed from +Y so front faces match outward normals (Vulkan FrontFace=CCW).
             uint[] indices = new uint[] { 0, 2, 1,  0, 3, 2 };
 
-            var node = new GraphNode { Name = "Plane" };
+            var node = new GraphNode { Name = "Plane", ProceduralPrimitive = ProceduralPrimitiveType.Plane };
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices, indices);
             meshComp.Material = new MaterialPBR();
@@ -179,7 +230,7 @@ namespace Virtual3D.World
                 }
             }
 
-            var node = new GraphNode { Name = "Torus" };
+            var node = new GraphNode { Name = "Torus", ProceduralPrimitive = ProceduralPrimitiveType.Torus };
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices.ToArray(), indices.ToArray());
             meshComp.Material = new MaterialPBR();
@@ -232,7 +283,7 @@ namespace Virtual3D.World
                 }
             }
 
-            var node = new GraphNode { Name = "Capsule" };
+            var node = new GraphNode { Name = "Capsule", ProceduralPrimitive = ProceduralPrimitiveType.Capsule };
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices.ToArray(), indices.ToArray());
             meshComp.Material = new MaterialPBR();
@@ -275,7 +326,7 @@ namespace Virtual3D.World
             AddTriangle(b01, b11, b10, new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1));
             AddTriangle(b01, b10, b00, new Vector2(0, 0), new Vector2(1, 1), new Vector2(0, 1));
 
-            var node = new GraphNode { Name = "Pyramid" };
+            var node = new GraphNode { Name = "Pyramid", ProceduralPrimitive = ProceduralPrimitiveType.Pyramid };
             var meshComp = new StaticMeshComponent();
             meshComp.Mesh = new Mesh(vertices.ToArray(), indices.ToArray());
             meshComp.Material = new MaterialPBR();

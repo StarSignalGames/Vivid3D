@@ -11,6 +11,25 @@ using System.ComponentModel;
 
 namespace Virtual3D.World
 {
+    public readonly struct CollisionContact
+    {
+        /// <summary>World-space centre of the contact patch.</summary>
+        public Vector3 Point { get; init; }
+        public Vector3 Normal { get; init; }
+
+        /// <summary>
+        /// Overlap along <see cref="Normal"/>. Negative for speculative contacts (touching
+        /// this step but not yet overlapping) — useful to ignore grazing hits.
+        /// </summary>
+        public float PenetrationDepth { get; init; }
+
+        /// <summary>
+        /// Pre-impact closing speed used for FX thresholds, in m/s. For new contacts this uses
+        /// the linear velocity captured before the physics step; persisted contacts use current speed.
+        /// </summary>
+        public float ImpactStrength { get; init; }
+    }
+
     public enum RenderKind
     {
         Rasterizer,
@@ -22,6 +41,17 @@ namespace Virtual3D.World
     {
         World,
         Local
+    }
+
+    public enum ProceduralPrimitiveType
+    {
+        None,
+        Cube,
+        Sphere,
+        Plane,
+        Torus,
+        Capsule,
+        Pyramid
     }
 
     public enum PhysicsType
@@ -260,6 +290,53 @@ namespace Virtual3D.World
         [Range(0.0f, 1.0f)]
         public float Restitution { get; set; } = 0.6f;
 
+        [ShowInEditor]
+        [AuthoringProperty]
+        [Category("Physics")]
+        [Description("One-shot particle FX played at the contact point when this body collides. Leave empty to disable. Burst/one-shot templates work best.")]
+        public string CollisionFxPath
+        {
+            get => _collisionFxPath;
+            set
+            {
+                string next = value ?? "";
+                if (next.Length == 0 || ParticleFXNode.IsParticleFxPath(next))
+                    _collisionFxPath = next;
+                else
+                    Console.WriteLine(
+                        $"[GraphNode] Rejected non-particle CollisionFxPath '{next}' on '{Name}'.");
+            }
+        }
+        private string _collisionFxPath = "";
+
+        [ShowInEditor]
+        [AuthoringProperty]
+        [Category("Physics")]
+        [Description("Minimum seconds between collision FX spawns on this node.")]
+        [Range(0.0f, 2.0f)]
+        public float CollisionFxCooldown { get; set; } = 0.15f;
+
+        [ShowInEditor]
+        [AuthoringProperty]
+        [Category("Physics")]
+        [Description("When enabled, suppress new collision FX until Collision FX Cooldown elapses. When disabled, spawn exactly once for each new contact.")]
+        public bool UseCollisionFxCooldown { get; set; } = true;
+
+        [ShowInEditor]
+        [AuthoringProperty]
+        [Category("Physics")]
+        [Description("Minimum impact strength required to spawn collision FX, measured as closing speed along the contact normal in metres per second. 0 accepts every impact.")]
+        [Range(0.0f, 50.0f)]
+        public float CollisionFxMinimumImpactStrength { get; set; }
+
+        /// <summary>
+        /// Writes one console line per collision FX spawn (contact point, node position, depth).
+        /// Set false to silence.
+        /// </summary>
+        public static bool LogCollisionFxSpawns { get; set; }
+
+        private float _collisionFxCooldownRemaining;
+
         /// <summary>
         /// When true, the Jolt body may only translate (no simulated rotation).
         /// Used by character controllers that drive yaw manually.
@@ -272,6 +349,19 @@ namespace Virtual3D.World
 
         [Browsable(false)]
         public ushort CollisionLayer { get; set; } = 1;
+
+        /// <summary>
+        /// When set, scene load recreates the procedural mesh via <see cref="PrefabGen"/>.
+        /// </summary>
+        [Browsable(false)]
+        public ProceduralPrimitiveType ProceduralPrimitive { get; set; } = ProceduralPrimitiveType.None;
+
+        /// <summary>
+        /// Optional .cs rasterizer material for <see cref="ProceduralPrimitive"/> nodes.
+        /// Saved in the scene next to the primitive type and applied after mesh rebuild on load.
+        /// </summary>
+        [Browsable(false)]
+        public string? ProceduralRasterizerMaterialPath { get; set; }
 
         private bool _isVisible = true;
 
@@ -370,7 +460,29 @@ namespace Virtual3D.World
 
         public void ClearTags() => _gameplayTags?.Clear();
 
-        public virtual void OnCollisionEntered(GraphNode other) {}
+        public virtual void OnCollisionEntered(GraphNode other, in CollisionContact contact)
+        {
+            if (string.IsNullOrWhiteSpace(CollisionFxPath) || !PhysicsEnabled)
+                return;
+            if (contact.ImpactStrength < MathF.Max(0f, CollisionFxMinimumImpactStrength))
+                return;
+            if (UseCollisionFxCooldown && _collisionFxCooldownRemaining > 0f)
+                return;
+
+            if (LogCollisionFxSpawns)
+            {
+                Console.WriteLine($"[CollisionFX] {Name} hit {other.Name} — contact {contact.Point} " +
+                                  $"(node at {WorldPosition}, strength {contact.ImpactStrength:0.###} m/s, " +
+                                  $"depth {contact.PenetrationDepth:0.####}) → {CollisionFxPath}");
+            }
+
+            if (CurrentScene.PlayFX(CollisionFxPath, contact.Point) == null)
+                return;
+
+            _collisionFxCooldownRemaining = UseCollisionFxCooldown
+                ? MathF.Max(0f, CollisionFxCooldown)
+                : 0f;
+        }
 
         [Browsable(false)]
         public bool IsArmatureNode { get; set; } = false;
@@ -927,6 +1039,11 @@ namespace Virtual3D.World
 
         public virtual void Update(float dt)
         {
+            // Drained ahead of the visibility gate: a hidden or update-disabled body still
+            // receives contacts, and a stuck timer would suppress every later impact FX.
+            if (_collisionFxCooldownRemaining > 0f)
+                _collisionFxCooldownRemaining = MathF.Max(0f, _collisionFxCooldownRemaining - dt);
+
             if (!IsEffectivelyVisible(this) || !UpdateEnabled) return;
 
             // Standard node updates
@@ -983,6 +1100,8 @@ namespace Virtual3D.World
         {
             if (IsPlaying) return;
             IsPlaying = true;
+            // A timer left over from the previous session would swallow this session's first impact.
+            _collisionFxCooldownRemaining = 0f;
 
             EnsureLogicGraphLoaded();
 
@@ -1018,6 +1137,7 @@ namespace Virtual3D.World
         {
             IsPlaying = false;
             _logicContext = null;
+            _collisionFxCooldownRemaining = 0f;
 
             // Recursive stop on children
             foreach (var child in Children.OfType<GraphNode>())
@@ -1047,6 +1167,9 @@ namespace Virtual3D.World
                     skmc.Material = material;
                 }
             }
+
+            if (ProceduralPrimitive != ProceduralPrimitiveType.None)
+                ProceduralMaterialPersistence.SyncNodePath(this, material);
 
             foreach (var child in Children.OfType<GraphNode>())
             {

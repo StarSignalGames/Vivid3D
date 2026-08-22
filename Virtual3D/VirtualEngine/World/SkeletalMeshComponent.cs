@@ -17,7 +17,18 @@ namespace Virtual3D.World
         [Category("Materials")]
         [DisplayName("Custom Rasterizer")]
         [Description("Optional .cs material override for deferred / raster rendering.")]
-        public Material? Material { get; set; }
+        public Material? Material
+        {
+            get => _material;
+            set
+            {
+                _material = value;
+                HasCustomMaterial = ProceduralMaterialPersistence.IsScriptMaterial(value);
+                ProceduralMaterialPersistence.SyncNodePath(Owner, value);
+            }
+        }
+
+        private Material? _material;
 
         [Browsable(false)]
         public bool HasCustomMaterial { get; set; }

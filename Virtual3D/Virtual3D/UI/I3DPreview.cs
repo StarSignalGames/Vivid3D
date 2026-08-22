@@ -189,6 +189,10 @@ namespace VirtualEditor.UI
         private bool _subscribedAfterPresent;
         private double _lastResizeSeconds;
         private int _lastRtW, _lastRtH;
+        private double _continuousPreviewUntil;
+
+        /// <summary>Invoked on the UI thread immediately before an isolated preview render.</summary>
+        public Action? BeforePreviewRender { get; set; }
 
         /// <summary>
         /// Tear down the secondary GameRenderer / VulkanRTManager so SceneView is not left
@@ -266,7 +270,10 @@ namespace VirtualEditor.UI
             // frame, so an unchanged scene still cost 1000+ full preview renders per second.
             bool interacting = _isOrbiting || _previewCameraDirty;
             float interval = interacting ? PreviewRenderIntervalInteract : PreviewRenderIntervalIdle;
-            if (!_hasPreviewColor || _previewRenderAccumulator >= interval)
+            double nowSec = Environment.TickCount64 / 1000.0;
+            if (nowSec < _continuousPreviewUntil)
+                _pendingPreviewRender = true;
+            else if (!_hasPreviewColor || _previewRenderAccumulator >= interval)
                 _pendingPreviewRender = true;
         }
 
@@ -400,6 +407,8 @@ namespace VirtualEditor.UI
 
             try
             {
+                BeforePreviewRender?.Invoke();
+
                 if (GameRenderer is Virtual3D.Draw.GameRenderer csharpRenderer)
                     csharpRenderer.RenderIsolated(_rt, Camera, Graph);
                 else
@@ -450,6 +459,34 @@ namespace VirtualEditor.UI
             _hasPreviewColor = false;
             _previewCameraDirty = true;
             _pendingPreviewRender = true;
+        }
+
+        /// <summary>
+        /// Schedules another preview frame without invalidating the last blit (use while FX sim runs).
+        /// </summary>
+        public void RequestContinuousRender()
+        {
+            _pendingPreviewRender = true;
+        }
+
+        /// <summary>
+        /// Keep preview renders at display rate while FX simulates (bypass idle 12 Hz throttle).
+        /// </summary>
+        public void BeginContinuousPreview(double untilUnixSeconds)
+        {
+            _continuousPreviewUntil = Math.Max(_continuousPreviewUntil, untilUnixSeconds);
+            _pendingPreviewRender = true;
+        }
+
+        /// <summary>
+        /// Ensures the isolated preview renderer exists before GPU particle registration.
+        /// </summary>
+        public void EnsureRenderingInitialized()
+        {
+            if (!EnableGpuRendering || Size.X <= 1 || Size.Y <= 1)
+                return;
+            if (GameRenderer == null)
+                InitRendering((int)Size.X, (int)Size.Y);
         }
 
         /// <summary>

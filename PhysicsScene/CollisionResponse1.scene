@@ -1,0 +1,369 @@
+{
+  "Version": 3,
+  "ActiveGameCameraNodeName": null,
+  "SceneHud": null,
+  "ConversationUI": null,
+  "StartEvent": null,
+  "GuiTheme": "Dark",
+  "GuiFontPath": null,
+  "NavigationPath": null,
+  "EditorCameraPosition": {
+    "X": 1.3182914,
+    "Y": 3,
+    "Z": 10.605542
+  },
+  "EditorCameraYaw": -0.0060002524,
+  "EditorCameraPitch": -0.20106582,
+  "EditorCameraSettings": {
+    "FieldOfView": 60,
+    "NearPlane": 0.1,
+    "FarPlane": 1000,
+    "AspectRatio": 1.6070919,
+    "EnableDepthOfField": false,
+    "FocusDistance": 5,
+    "FocusRange": 2.5,
+    "MaxBlurSize": 12,
+    "DoFIntensity": 1,
+    "DoFSampleCount": 32
+  },
+  "RenderSettings": {
+    "EnableVirtualShadowMaps": true,
+    "VsmPointLightsOnly": true,
+    "VsmDebugVisualize": false,
+    "VsmDebugShowAtlasDepth": false,
+    "VsmDebugShowReceiverDepth": false,
+    "EnableShadowMapCache": true,
+    "PhysicalAtlasRes": 4096,
+    "EnableAutoAtlas": true,
+    "VirtualResDirectional": 2048,
+    "VirtualResSpot": 1024,
+    "VirtualResPointFace": 512,
+    "HalfResShading": false,
+    "HalfResResolve": false,
+    "ResolveTileSkip": false,
+    "SceneMsaaQuality": 0,
+    "OverlayMsaaQuality": 0,
+    "EnableCinematicSSR": false,
+    "EnableGtao": false,
+    "GtaoRadius": 1.25,
+    "GtaoIntensity": 1,
+    "GtaoQuality": 1,
+    "GpuDrivenInstances": true,
+    "EnableEditorGpuCull": false,
+    "MeshLodEnabled": false,
+    "OdoEnabled": false,
+    "OdoTargetErrorPixels": 0.5,
+    "OdoRefineHysteresisPixels": 0.125,
+    "DisableCommandCache": false,
+    "EnableVolumetricFog": true,
+    "VolumetricShadowContrast": 1.85,
+    "VolumetricShadowSoftness": 0.72,
+    "VolumetricShadowFloor": 0.04,
+    "VolumetricScatteringScale": 1,
+    "EnableVolumetricTemporal": true,
+    "VolumetricTemporalBlend": 0.07,
+    "EnableEmissiveBloom": true,
+    "EmissiveBloomIntensity": 1.35,
+    "EmissiveBloomBlurRadius": 2,
+    "EmissiveBloomBlurPasses": 2,
+    "EmissiveBloomBoost": 1.7,
+    "EmissiveBloomThreshold": 0.02,
+    "UpscaleMethod": "None",
+    "RenderScale": 1,
+    "EnvironmentType": "CubeMap",
+    "EnableIBL": true,
+    "HdrPath": null,
+    "HdrBrightness": 1,
+    "EnvironmentColor": {
+      "X": 0.12,
+      "Y": 0.13,
+      "Z": 0.16
+    },
+    "PbrSkyTimeOfDayHours": 14,
+    "PbrSkyDayOfYear": 174,
+    "PbrSkyLatitudeDeg": 51.5,
+    "PbrSkyLongitudeDeg": 0,
+    "PbrSkyPlayRate": 0,
+    "PbrSkyStarSeed": 42.17,
+    "CloudsEnabled": false,
+    "CloudCenter": {
+      "X": 0,
+      "Y": 850,
+      "Z": 0
+    },
+    "CloudHalfExtents": {
+      "X": 2000,
+      "Y": 600,
+      "Z": 2000
+    },
+    "CloudCoverage": 0.58,
+    "CloudDensityScale": 0.06,
+    "CloudAbsorption": 0.004,
+    "CloudScattering": 0.22,
+    "CloudPhaseG": 0.55,
+    "CloudSeed": 1337,
+    "CloudWindOffset": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "CloudAnimSpeed": 400,
+    "CloudMaxSteps": 80,
+    "CloudQuality": 1,
+    "CloudShadowStrength": 1,
+    "CloudGodRayIntensity": 0,
+    "EnableEpipolarShafts": true,
+    "EpipolarShaftIntensity": 0.95,
+    "ShaftCookieContrast": 2.2,
+    "ShaftContrast": 2,
+    "RtSetup": 1,
+    "RtReflectionQuality": 1,
+    "RtBounceCount": 2,
+    "RtMaxRayDistance": 10000,
+    "RtShadowRayBias": 0.01,
+    "RtEnableReflections": true,
+    "RtEnableShadows": true,
+    "RtRoughnessScale": 1,
+    "RtRoughnessBias": 0,
+    "RtMetallicScale": 1,
+    "RtMetallicBias": 0,
+    "RtReflectionSoftness": 0,
+    "RtReflectionMetallicMin": 0.01,
+    "RtEnableDielectricReflections": false,
+    "RtIndirectScale": 1,
+    "RtEnvIntensity": 0,
+    "RtEnableDenoise": true,
+    "RtDenoisePasses": 4,
+    "RtEnableFireflyClamp": true,
+    "RtFireflyThreshold": 1.5,
+    "RtFireflyMix": 0.9,
+    "RtSpatialStrength": 1,
+    "RtDepthSensitivity": 1,
+    "RtNormalSensitivity": 1,
+    "RtLumaSensitivity": 1,
+    "RtEnableTemporal": true,
+    "RtTemporalHistory": 0.92
+  },
+  "PostProcesses": [
+    {
+      "TypeName": "Virtual3D.World.CinematicSSR",
+      "Enabled": false,
+      "Properties": {
+        "Intensity": 1,
+        "MaxSteps": 400,
+        "Thickness": 0.5,
+        "DebugMode": 0
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.CinematicMotionBlur",
+      "Enabled": false,
+      "Properties": {
+        "ShutterAngle": 0.5,
+        "SampleCount": 64,
+        "Strength": 1,
+        "DebugMode": 0
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.AcesTonemapPostProcess",
+      "Enabled": false,
+      "Properties": {
+        "Preset": 0,
+        "Exposure": 1,
+        "Contrast": 1,
+        "Saturation": 1
+      }
+    }
+  ],
+  "Roots": [
+    {
+      "Name": "Plane",
+      "StableId": "eaad49ede5c644688125903cf94689c0",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0,
+        "Y": 0,
+        "Z": 3.301537
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 11,
+        "Y": 1,
+        "Z": 11
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "TriMesh",
+      "IsStatic": true,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "ProceduralPrimitive": "Plane"
+      },
+      "Components": [
+        {
+          "Type": "StaticMeshComponent",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "ModelPath": "",
+            "MeshIndex": 0,
+            "HasCustomMaterial": false
+          }
+        }
+      ],
+      "Interactions": [],
+      "Children": [],
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
+    },
+    {
+      "Name": "Point Light",
+      "StableId": "5c6158c5c4164a2394724eb90bd88792",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 2.0437527,
+        "Y": 4.0023065,
+        "Z": 5.765158
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {},
+      "Components": [
+        {
+          "Type": "GameLight3D",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "Type": "Point",
+            "Color": {
+              "X": 1,
+              "Y": 1,
+              "Z": 1
+            },
+            "Intensity": 5,
+            "Range": 20,
+            "InnerAngle": 25,
+            "OuterAngle": 35,
+            "CastShadows": true,
+            "HasSpecular": true,
+            "ShadowResolution": 2048,
+            "ShadowBias": 0.005,
+            "SourceRadius": 0,
+            "EnableVolumetric": false
+          }
+        }
+      ],
+      "Interactions": [],
+      "Children": [],
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
+    },
+    {
+      "Name": "Cube",
+      "StableId": "589e66c8f79e41f8b09469ad09e659a0",
+      "Type": "GraphNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": 0,
+        "Y": 2.1891828,
+        "Z": 3.301537
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "Cube",
+      "IsStatic": false,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": false,
+      "InteractionRange": 3,
+      "InteractionCollision": "Tris",
+      "CollisionLayer": 1,
+      "Properties": {
+        "CollisionFxPath": "dust.particlefx.json",
+        "CollisionFxCooldown": 0,
+        "UseCollisionFxCooldown": false,
+        "ProceduralPrimitive": "Cube"
+      },
+      "Components": [
+        {
+          "Type": "StaticMeshComponent",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "ModelPath": "",
+            "MeshIndex": 0,
+            "HasCustomMaterial": false
+          }
+        }
+      ],
+      "Interactions": [],
+      "Children": [],
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
+    }
+  ]
+}

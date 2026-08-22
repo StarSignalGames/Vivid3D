@@ -14,6 +14,7 @@ namespace Virtual3D.World
     {
         public static GameGraph? Graph { get; private set; }
         public static CameraComponent? ActiveCamera { get; private set; }
+        internal static Virtual3D.Draw.Particles.ParticleSystemManager? ParticleSystem { get; private set; }
 
         /// <summary>
         /// Viewport size used by parameterless <see cref="MousePick()"/> when play viewport
@@ -34,10 +35,15 @@ namespace Virtual3D.World
         public static void SetActiveCamera(CameraComponent? camera) =>
             ActiveCamera = camera;
 
+        /// <summary>Bind the particle system owned by the renderer displaying this scene.</summary>
+        public static void SetParticleSystem(Virtual3D.Draw.Particles.ParticleSystemManager? particles) =>
+            ParticleSystem = particles;
+
         public static void Clear()
         {
             Graph = null;
             ActiveCamera = null;
+            ParticleSystem = null;
             Virtual3D.Draw.Particles.ParticleSceneCollision.ResetPreload();
         }
 

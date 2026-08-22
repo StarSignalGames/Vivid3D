@@ -723,10 +723,22 @@ namespace Virtual3D.Draw
                 return false;
             }
 
-            // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers
+            // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers.
+            // Always search VirtualEngine/ShadersVK so generated project/material shaders can
+            // #include engine headers such as specular_aa.glsl.
             string includeDir = Path.GetDirectoryName(src) ?? SHADER_DIR;
-            string engineInclude = string.IsNullOrEmpty(additionalIncludeDir) ? "" : $" -I\"{additionalIncludeDir}\"";
-            string args = $"--target-env spirv1.6 -I\"{includeDir}\"{engineInclude} -V \"{src}\" -o \"{target}\"";
+            var includePaths = new List<string>();
+            if (!string.IsNullOrEmpty(includeDir))
+                includePaths.Add(includeDir);
+            if (!string.IsNullOrEmpty(additionalIncludeDir) &&
+                !includePaths.Any(p => string.Equals(p, additionalIncludeDir, StringComparison.OrdinalIgnoreCase)))
+                includePaths.Add(additionalIncludeDir);
+            if (Directory.Exists(SHADER_DIR) &&
+                !includePaths.Any(p => string.Equals(p, SHADER_DIR, StringComparison.OrdinalIgnoreCase)))
+                includePaths.Add(SHADER_DIR);
+
+            string includeArgs = string.Concat(includePaths.Select(p => $" -I\"{p}\""));
+            string args = $"--target-env spirv1.6{includeArgs} -V \"{src}\" -o \"{target}\"";
             
             var startInfo = new ProcessStartInfo
             {

@@ -918,7 +918,6 @@ namespace Virtual3D.Core
                         clone.Mesh = sm.Mesh;
                         clone.Material = sm.Material;
                         clone.RaytracedMaterial = sm.RaytracedMaterial;
-                        clone.HasCustomMaterial = sm.HasCustomMaterial;
                         clone.ModelPath = sm.ModelPath;
                         clone.MeshIndex = sm.MeshIndex;
                         clone.IsVisible = sm.IsVisible;
@@ -931,7 +930,6 @@ namespace Virtual3D.Core
                         clone.Mesh = sk.Mesh;
                         clone.Material = sk.Material;
                         clone.RaytracedMaterial = sk.RaytracedMaterial;
-                        clone.HasCustomMaterial = sk.HasCustomMaterial;
                         clone.ModelPath = sk.ModelPath;
                         clone.MeshIndex = sk.MeshIndex;
                         clone.Skeleton = sk.Skeleton;
