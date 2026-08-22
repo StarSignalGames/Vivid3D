@@ -8,17 +8,17 @@
   "GuiFontPath": "assets/Oxanium-Light.ttf",
   "NavigationPath": null,
   "EditorCameraPosition": {
-    "X": -8.365144,
-    "Y": 2.5168204,
-    "Z": 3.2850442
+    "X": 0.08430318,
+    "Y": 1.5594252,
+    "Z": 5.635801
   },
-  "EditorCameraYaw": 4.6433096,
-  "EditorCameraPitch": -0.24239713,
+  "EditorCameraYaw": 5.661311,
+  "EditorCameraPitch": -0.06639717,
   "EditorCameraSettings": {
     "FieldOfView": 60,
     "NearPlane": 0.1,
     "FarPlane": 1000,
-    "AspectRatio": 2.0059938,
+    "AspectRatio": 1.604605,
     "EnableDepthOfField": false,
     "FocusDistance": 5,
     "FocusRange": 2.5,
@@ -41,6 +41,8 @@
     "HalfResShading": false,
     "HalfResResolve": false,
     "ResolveTileSkip": false,
+    "SceneMsaaQuality": 0,
+    "OverlayMsaaQuality": 0,
     "EnableCinematicSSR": false,
     "EnableGtao": true,
     "GtaoRadius": 1.25,
@@ -54,6 +56,12 @@
     "OdoRefineHysteresisPixels": 0.125,
     "DisableCommandCache": false,
     "EnableVolumetricFog": false,
+    "VolumetricShadowContrast": 1.85,
+    "VolumetricShadowSoftness": 0.72,
+    "VolumetricShadowFloor": 0.04,
+    "VolumetricScatteringScale": 1,
+    "EnableVolumetricTemporal": true,
+    "VolumetricTemporalBlend": 0.07,
     "EnableEmissiveBloom": true,
     "EmissiveBloomIntensity": 1.35,
     "EmissiveBloomBlurRadius": 2,
@@ -107,8 +115,67 @@
     "EnableEpipolarShafts": true,
     "EpipolarShaftIntensity": 0.95,
     "ShaftCookieContrast": 2.2,
-    "ShaftContrast": 2
+    "ShaftContrast": 2,
+    "RtSetup": 0,
+    "RtReflectionQuality": 0,
+    "RtBounceCount": 2,
+    "RtMaxRayDistance": 10000,
+    "RtShadowRayBias": 0.01,
+    "RtEnableReflections": true,
+    "RtEnableShadows": true,
+    "RtRoughnessScale": 1,
+    "RtRoughnessBias": 0,
+    "RtMetallicScale": 1,
+    "RtMetallicBias": 0,
+    "RtReflectionSoftness": 0,
+    "RtReflectionMetallicMin": 0.01,
+    "RtEnableDielectricReflections": false,
+    "RtIndirectScale": 1,
+    "RtEnvIntensity": 0,
+    "RtEnableDenoise": true,
+    "RtDenoisePasses": 4,
+    "RtEnableFireflyClamp": true,
+    "RtFireflyThreshold": 1.5,
+    "RtFireflyMix": 0.9,
+    "RtSpatialStrength": 1,
+    "RtDepthSensitivity": 1,
+    "RtNormalSensitivity": 1,
+    "RtLumaSensitivity": 1,
+    "RtEnableTemporal": true,
+    "RtTemporalHistory": 0.92
   },
+  "PostProcesses": [
+    {
+      "TypeName": "Virtual3D.World.CinematicSSR",
+      "Enabled": false,
+      "Properties": {
+        "Intensity": 1,
+        "MaxSteps": 400,
+        "Thickness": 0.5,
+        "DebugMode": 0
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.CinematicMotionBlur",
+      "Enabled": false,
+      "Properties": {
+        "ShutterAngle": 0.5,
+        "SampleCount": 64,
+        "Strength": 1,
+        "DebugMode": 0
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.AcesTonemapPostProcess",
+      "Enabled": false,
+      "Properties": {
+        "Preset": 0,
+        "Exposure": 1,
+        "Contrast": 1,
+        "Saturation": 1
+      }
+    }
+  ],
   "Roots": [
     {
       "Name": "ControlTower",
@@ -143,6 +210,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -184,6 +252,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -203,10 +272,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "LandingPad",
@@ -241,6 +312,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -282,6 +354,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -301,10 +374,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "PlayerCraft",
@@ -339,6 +414,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -358,13 +434,13 @@
             "Z": 0.07554581
           },
           "EulerRotation": {
-            "X": 2.5953328E-12,
+            "X": 2.6971105E-12,
             "Y": -4.5459013,
             "Z": 179.99998
           },
           "RotationQuat": {
             "X": -0.03966007,
-            "Y": -2.9942753E-09,
+            "Y": -2.9942762E-09,
             "Z": 0.99921334,
             "W": -7.543851E-08
           },
@@ -380,6 +456,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": true,
           "InteractionRange": 3.8,
           "InteractionCollision": "Tris",
@@ -410,7 +487,8 @@
             }
           ],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "nozzleFlare",
@@ -445,14 +523,16 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
           "CollisionLayer": 1,
           "Properties": {
             "LayerDisplayNames": "Afterburner (Blue Sci-Fi)1",
-            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)1\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.07,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.014,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.07,\r\n        \u0022NozzleSize\u0022: 0.07,\r\n        \u0022EndRadius\u0022: 0.03,\r\n        \u0022Length\u0022: 0,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.07,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)1\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.035,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.007000001,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.035,\r\n        \u0022NozzleSize\u0022: 0.035,\r\n        \u0022EndRadius\u0022: 0.035,\r\n        \u0022Length\u0022: 0,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.35,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
             "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+            "AutoDestroyWhenFinished": false,
             "BlendSpaceCoord": {
               "X": 0,
               "Y": 0
@@ -471,7 +551,8 @@
           "Components": [],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "nozzleFlare",
@@ -506,14 +587,16 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
           "CollisionLayer": 1,
           "Properties": {
             "LayerDisplayNames": "Afterburner (Blue Sci-Fi)2",
-            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)2\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.07,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.014,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.07,\r\n        \u0022NozzleSize\u0022: 0.07,\r\n        \u0022EndRadius\u0022: 0.03,\r\n        \u0022Length\u0022: 0,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.07,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)2\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.035,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.007000001,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.035,\r\n        \u0022NozzleSize\u0022: 0.035,\r\n        \u0022EndRadius\u0022: 0.035,\r\n        \u0022Length\u0022: 0,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.35,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
             "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+            "AutoDestroyWhenFinished": false,
             "BlendSpaceCoord": {
               "X": 0,
               "Y": 0
@@ -532,7 +615,8 @@
           "Components": [],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "nozzleFlare",
@@ -567,14 +651,16 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
           "CollisionLayer": 1,
           "Properties": {
             "LayerDisplayNames": "Afterburner (Blue Sci-Fi)3",
-            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)3\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.07,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.014,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.07,\r\n        \u0022NozzleSize\u0022: 0.07,\r\n        \u0022EndRadius\u0022: 0.03,\r\n        \u0022Length\u0022: 0,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.07,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022afterburner.blue_scifi\u0022,\r\n    \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)3\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Afterburner (Blue Sci-Fi)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022afterburner\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 1,\r\n        \u0022Lifetime\u0022: 3600,\r\n        \u0022Size\u0022: 0.035,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0.9\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.007000001,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.8,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.88\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.035,\r\n        \u0022NozzleSize\u0022: 0.035,\r\n        \u0022EndRadius\u0022: 0.035,\r\n        \u0022Length\u0022: 0,\r\n        \u0022DiamondCount\u0022: 8,\r\n        \u0022DiamondSpacing\u0022: 0.07,\r\n        \u0022DiamondBrightness\u0022: 1.9,\r\n        \u0022FlickerSpeed\u0022: 10,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.8,\r\n        \u0022SoftDepthFade\u0022: 0.1,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.65,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.35,\r\n        \u0022RibbonStartColor\u0022: [\r\n          0.45,\r\n          0.75,\r\n          1,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          0.1,\r\n          0.3,\r\n          0.8,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
             "FxAssetPath": "assets/nozzleFlare.particlefx.json",
+            "AutoDestroyWhenFinished": false,
             "BlendSpaceCoord": {
               "X": 0,
               "Y": 0
@@ -593,7 +679,8 @@
           "Components": [],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "wingTip",
@@ -628,14 +715,16 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
           "CollisionLayer": 1,
           "Properties": {
             "LayerDisplayNames": "Trail (Wingtip Thin)",
-            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022trail.wingtip_thin\u0022,\r\n    \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022loop\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022ribbon\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 32,\r\n        \u0022Lifetime\u0022: 0.65,\r\n        \u0022Size\u0022: 0.028,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0.75,\r\n          0.95,\r\n          1,\r\n          0.8\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          0.2,\r\n          0.45,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.028,\r\n        \u0022NodeSpacing\u0022: 0.032,\r\n        \u0022Stiffness\u0022: 0.9,\r\n        \u0022TrailDrag\u0022: 0,\r\n        \u0022TipDriven\u0022: true,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022trail.wingtip_thin\u0022,\r\n    \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022loop\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022ribbon\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 32,\r\n        \u0022Lifetime\u0022: 0.65,\r\n        \u0022Size\u0022: 0.028,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0.75,\r\n          0.95,\r\n          1,\r\n          0.8\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          0.2,\r\n          0.45,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.028,\r\n        \u0022NodeSpacing\u0022: 0.032,\r\n        \u0022Stiffness\u0022: 0.9,\r\n        \u0022TrailDrag\u0022: 0,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: true,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.7,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
             "FxAssetPath": "assets/wingTip.particlefx.json",
+            "AutoDestroyWhenFinished": false,
             "BlendSpaceCoord": {
               "X": 0,
               "Y": 0
@@ -654,7 +743,8 @@
           "Components": [],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "wingTip",
@@ -689,14 +779,16 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
           "CollisionLayer": 1,
           "Properties": {
             "LayerDisplayNames": "Trail (Wingtip Thin)",
-            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022trail.wingtip_thin\u0022,\r\n    \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022loop\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022ribbon\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 32,\r\n        \u0022Lifetime\u0022: 0.65,\r\n        \u0022Size\u0022: 0.028,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0.75,\r\n          0.95,\r\n          1,\r\n          0.8\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          0.2,\r\n          0.45,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.028,\r\n        \u0022NodeSpacing\u0022: 0.032,\r\n        \u0022Stiffness\u0022: 0.9,\r\n        \u0022TrailDrag\u0022: 0,\r\n        \u0022TipDriven\u0022: true,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+            "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022trail.wingtip_thin\u0022,\r\n    \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022loop\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Trail (Wingtip Thin)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022ribbon\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 32,\r\n        \u0022Lifetime\u0022: 0.65,\r\n        \u0022Size\u0022: 0.028,\r\n        \u0022MaxParticles\u0022: 1,\r\n        \u0022TexturePath\u0022: \u0022game/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0.75,\r\n          0.95,\r\n          1,\r\n          0.8\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          0.2,\r\n          0.45,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          1.25,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0.5,\r\n        \u0022InitialVelocityMin\u0022: null,\r\n        \u0022InitialVelocityMax\u0022: null,\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.028,\r\n        \u0022NodeSpacing\u0022: 0.032,\r\n        \u0022Stiffness\u0022: 0.9,\r\n        \u0022TrailDrag\u0022: 0,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: true,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.7,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
             "FxAssetPath": "assets/wingTip.particlefx.json",
+            "AutoDestroyWhenFinished": false,
             "BlendSpaceCoord": {
               "X": 0,
               "Y": 0
@@ -715,7 +807,8 @@
           "Components": [],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "engine",
@@ -750,6 +843,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -780,10 +874,12 @@
           "Components": [],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "PlayerPilot",
@@ -818,6 +914,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -859,6 +956,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -878,10 +976,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "StorageDrum1",
@@ -916,6 +1016,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -957,6 +1058,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -976,10 +1078,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "StorageDrum1",
@@ -1014,6 +1118,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1055,6 +1160,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -1074,10 +1180,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "CargoTruck",
@@ -1112,6 +1220,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1153,6 +1262,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -1172,10 +1282,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "StorageDrum2",
@@ -1210,6 +1322,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1251,6 +1364,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -1270,10 +1384,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "StorageDrum2",
@@ -1308,6 +1424,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1349,6 +1466,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -1368,10 +1486,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "CargoTruck",
@@ -1406,6 +1526,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1447,6 +1568,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -1466,10 +1588,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "floorReact1",
@@ -1504,14 +1628,16 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
       "CollisionLayer": 1,
       "Properties": {
         "LayerDisplayNames": "New Billboard1",
-        "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022blank.quad\u0022,\r\n    \u0022Name\u0022: \u0022New Billboard1\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022New Billboard\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022quad\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 0,\r\n        \u0022Lifetime\u0022: 0.8,\r\n        \u0022Size\u0022: 0.51895815,\r\n        \u0022MaxParticles\u0022: 2048,\r\n        \u0022TexturePath\u0022: \u0022assets/particles/air.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0,\r\n          0,\r\n          0,\r\n          0.5\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0,\r\n        \u0022InitialVelocityMin\u0022: [\r\n          -0.55,\r\n          0,\r\n          -0.55\r\n        ],\r\n        \u0022InitialVelocityMax\u0022: [\r\n          0.55,\r\n          0,\r\n          0.55\r\n        ],\r\n        \u0022SpawnRadius\u0022: 0.1,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: false,\r\n        \u0022OrientationMode\u0022: \u0022static\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          90,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0.519,\r\n        \u0022SizeInertia\u0022: 0.19291098,\r\n        \u0022SpeedMultiplier\u0022: 2.423628,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.12,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+        "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022blank.quad\u0022,\r\n    \u0022Name\u0022: \u0022New Billboard1\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022New Billboard\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022quad\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 0,\r\n        \u0022Lifetime\u0022: 0.8,\r\n        \u0022Size\u0022: 0.51895815,\r\n        \u0022MaxParticles\u0022: 2048,\r\n        \u0022TexturePath\u0022: \u0022assets/particles/air.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0,\r\n          0,\r\n          0,\r\n          0.5\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0,\r\n        \u0022InitialVelocityMin\u0022: [\r\n          -0.55,\r\n          0,\r\n          -0.55\r\n        ],\r\n        \u0022InitialVelocityMax\u0022: [\r\n          0.55,\r\n          0,\r\n          0.55\r\n        ],\r\n        \u0022SpawnRadius\u0022: 0.1,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: false,\r\n        \u0022OrientationMode\u0022: \u0022static\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          90,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0.519,\r\n        \u0022SizeInertia\u0022: 0.19291098,\r\n        \u0022SpeedMultiplier\u0022: 2.423628,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.12,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.7,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
         "FxAssetPath": "assets/floorReact1.particlefx.json",
+        "AutoDestroyWhenFinished": false,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -1530,7 +1656,8 @@
       "Components": [],
       "Interactions": [],
       "Children": [],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "floorReact2",
@@ -1565,14 +1692,16 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
       "CollisionLayer": 1,
       "Properties": {
         "LayerDisplayNames": "New Billboard2",
-        "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022blank.quad\u0022,\r\n    \u0022Name\u0022: \u0022New Billboard2\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022New Billboard\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022quad\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 0,\r\n        \u0022Lifetime\u0022: 0.8,\r\n        \u0022Size\u0022: 0.51895815,\r\n        \u0022MaxParticles\u0022: 2048,\r\n        \u0022TexturePath\u0022: \u0022assets/particles/air.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0,\r\n          0,\r\n          0,\r\n          0.5\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0,\r\n        \u0022InitialVelocityMin\u0022: [\r\n          -0.55,\r\n          0,\r\n          -0.55\r\n        ],\r\n        \u0022InitialVelocityMax\u0022: [\r\n          0.55,\r\n          0,\r\n          0.55\r\n        ],\r\n        \u0022SpawnRadius\u0022: 0.1,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: false,\r\n        \u0022OrientationMode\u0022: \u0022static\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          90,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0.519,\r\n        \u0022SizeInertia\u0022: 0.19291098,\r\n        \u0022SpeedMultiplier\u0022: 2.423628,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.12,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
+        "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022blank.quad\u0022,\r\n    \u0022Name\u0022: \u0022New Billboard2\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022once\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022New Billboard\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022quad\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 0,\r\n        \u0022Lifetime\u0022: 0.8,\r\n        \u0022Size\u0022: 0.51895815,\r\n        \u0022MaxParticles\u0022: 2048,\r\n        \u0022TexturePath\u0022: \u0022assets/particles/air.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0,\r\n          0,\r\n          0,\r\n          0.5\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          1,\r\n          1,\r\n          1,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0,\r\n        \u0022InitialVelocityMin\u0022: [\r\n          -0.55,\r\n          0,\r\n          -0.55\r\n        ],\r\n        \u0022InitialVelocityMax\u0022: [\r\n          0.55,\r\n          0,\r\n          0.55\r\n        ],\r\n        \u0022SpawnRadius\u0022: 0.1,\r\n        \u0022GravityScale\u0022: 1,\r\n        \u0022GravityEnabled\u0022: false,\r\n        \u0022OrientationMode\u0022: \u0022static\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          90,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0.519,\r\n        \u0022SizeInertia\u0022: 0.19291098,\r\n        \u0022SpeedMultiplier\u0022: 2.423628,\r\n        \u0022CollideWithScene\u0022: false,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.12,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.7,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
         "FxAssetPath": "assets/floorReact1.particlefx.json",
+        "AutoDestroyWhenFinished": false,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -1591,7 +1720,8 @@
       "Components": [],
       "Interactions": [],
       "Children": [],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "Camera 1",
@@ -1626,6 +1756,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1652,7 +1783,8 @@
       ],
       "Interactions": [],
       "Children": [],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "Walk1",
@@ -1687,6 +1819,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -1737,6 +1870,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -1778,6 +1912,7 @@
               "Restitution": 0.6,
               "UseODO": false,
               "EnvironmentMapping": true,
+              "CastShadows": true,
               "Interaction": false,
               "InteractionRange": 3,
               "InteractionCollision": "Tris",
@@ -1819,6 +1954,7 @@
                   "Restitution": 0.6,
                   "UseODO": false,
                   "EnvironmentMapping": true,
+                  "CastShadows": true,
                   "Interaction": false,
                   "InteractionRange": 3,
                   "InteractionCollision": "Tris",
@@ -1860,6 +1996,7 @@
                       "Restitution": 0.6,
                       "UseODO": false,
                       "EnvironmentMapping": true,
+                      "CastShadows": true,
                       "Interaction": false,
                       "InteractionRange": 3,
                       "InteractionCollision": "Tris",
@@ -1901,6 +2038,7 @@
                           "Restitution": 0.6,
                           "UseODO": false,
                           "EnvironmentMapping": true,
+                          "CastShadows": true,
                           "Interaction": false,
                           "InteractionRange": 3,
                           "InteractionCollision": "Tris",
@@ -1942,6 +2080,7 @@
                               "Restitution": 0.6,
                               "UseODO": false,
                               "EnvironmentMapping": true,
+                              "CastShadows": true,
                               "Interaction": false,
                               "InteractionRange": 3,
                               "InteractionCollision": "Tris",
@@ -1983,6 +2122,7 @@
                                   "Restitution": 0.6,
                                   "UseODO": false,
                                   "EnvironmentMapping": true,
+                                  "CastShadows": true,
                                   "Interaction": false,
                                   "InteractionRange": 3,
                                   "InteractionCollision": "Tris",
@@ -2024,6 +2164,7 @@
                                       "Restitution": 0.6,
                                       "UseODO": false,
                                       "EnvironmentMapping": true,
+                                      "CastShadows": true,
                                       "Interaction": false,
                                       "InteractionRange": 3,
                                       "InteractionCollision": "Tris",
@@ -2065,6 +2206,7 @@
                                           "Restitution": 0.6,
                                           "UseODO": false,
                                           "EnvironmentMapping": true,
+                                          "CastShadows": true,
                                           "Interaction": false,
                                           "InteractionRange": 3,
                                           "InteractionCollision": "Tris",
@@ -2073,16 +2215,20 @@
                                           "Components": [],
                                           "Interactions": [],
                                           "Children": [],
-                                          "MeshAttachments": null
+                                          "MeshAttachments": null,
+                                          "MeshRenderKinds": null
                                         }
                                       ],
-                                      "MeshAttachments": null
+                                      "MeshAttachments": null,
+                                      "MeshRenderKinds": null
                                     }
                                   ],
-                                  "MeshAttachments": null
+                                  "MeshAttachments": null,
+                                  "MeshRenderKinds": null
                                 }
                               ],
-                              "MeshAttachments": null
+                              "MeshAttachments": null,
+                              "MeshRenderKinds": null
                             },
                             {
                               "Name": "mixamorig:LeftShoulder",
@@ -2117,6 +2263,7 @@
                               "Restitution": 0.6,
                               "UseODO": false,
                               "EnvironmentMapping": true,
+                              "CastShadows": true,
                               "Interaction": false,
                               "InteractionRange": 3,
                               "InteractionCollision": "Tris",
@@ -2158,6 +2305,7 @@
                                   "Restitution": 0.6,
                                   "UseODO": false,
                                   "EnvironmentMapping": true,
+                                  "CastShadows": true,
                                   "Interaction": false,
                                   "InteractionRange": 3,
                                   "InteractionCollision": "Tris",
@@ -2199,6 +2347,7 @@
                                       "Restitution": 0.6,
                                       "UseODO": false,
                                       "EnvironmentMapping": true,
+                                      "CastShadows": true,
                                       "Interaction": false,
                                       "InteractionRange": 3,
                                       "InteractionCollision": "Tris",
@@ -2240,6 +2389,7 @@
                                           "Restitution": 0.6,
                                           "UseODO": false,
                                           "EnvironmentMapping": true,
+                                          "CastShadows": true,
                                           "Interaction": false,
                                           "InteractionRange": 3,
                                           "InteractionCollision": "Tris",
@@ -2281,6 +2431,7 @@
                                               "Restitution": 0.6,
                                               "UseODO": false,
                                               "EnvironmentMapping": true,
+                                              "CastShadows": true,
                                               "Interaction": false,
                                               "InteractionRange": 3,
                                               "InteractionCollision": "Tris",
@@ -2322,6 +2473,7 @@
                                                   "Restitution": 0.6,
                                                   "UseODO": false,
                                                   "EnvironmentMapping": true,
+                                                  "CastShadows": true,
                                                   "Interaction": false,
                                                   "InteractionRange": 3,
                                                   "InteractionCollision": "Tris",
@@ -2363,6 +2515,7 @@
                                                       "Restitution": 0.6,
                                                       "UseODO": false,
                                                       "EnvironmentMapping": true,
+                                                      "CastShadows": true,
                                                       "Interaction": false,
                                                       "InteractionRange": 3,
                                                       "InteractionCollision": "Tris",
@@ -2404,6 +2557,7 @@
                                                           "Restitution": 0.6,
                                                           "UseODO": false,
                                                           "EnvironmentMapping": true,
+                                                          "CastShadows": true,
                                                           "Interaction": false,
                                                           "InteractionRange": 3,
                                                           "InteractionCollision": "Tris",
@@ -2445,6 +2599,7 @@
                                                               "Restitution": 0.6,
                                                               "UseODO": false,
                                                               "EnvironmentMapping": true,
+                                                              "CastShadows": true,
                                                               "Interaction": false,
                                                               "InteractionRange": 3,
                                                               "InteractionCollision": "Tris",
@@ -2453,19 +2608,24 @@
                                                               "Components": [],
                                                               "Interactions": [],
                                                               "Children": [],
-                                                              "MeshAttachments": null
+                                                              "MeshAttachments": null,
+                                                              "MeshRenderKinds": null
                                                             }
                                                           ],
-                                                          "MeshAttachments": null
+                                                          "MeshAttachments": null,
+                                                          "MeshRenderKinds": null
                                                         }
                                                       ],
-                                                      "MeshAttachments": null
+                                                      "MeshAttachments": null,
+                                                      "MeshRenderKinds": null
                                                     }
                                                   ],
-                                                  "MeshAttachments": null
+                                                  "MeshAttachments": null,
+                                                  "MeshRenderKinds": null
                                                 }
                                               ],
-                                              "MeshAttachments": null
+                                              "MeshAttachments": null,
+                                              "MeshRenderKinds": null
                                             },
                                             {
                                               "Name": "mixamorig:LeftHandIndex1",
@@ -2500,6 +2660,7 @@
                                               "Restitution": 0.6,
                                               "UseODO": false,
                                               "EnvironmentMapping": true,
+                                              "CastShadows": true,
                                               "Interaction": false,
                                               "InteractionRange": 3,
                                               "InteractionCollision": "Tris",
@@ -2541,6 +2702,7 @@
                                                   "Restitution": 0.6,
                                                   "UseODO": false,
                                                   "EnvironmentMapping": true,
+                                                  "CastShadows": true,
                                                   "Interaction": false,
                                                   "InteractionRange": 3,
                                                   "InteractionCollision": "Tris",
@@ -2582,6 +2744,7 @@
                                                       "Restitution": 0.6,
                                                       "UseODO": false,
                                                       "EnvironmentMapping": true,
+                                                      "CastShadows": true,
                                                       "Interaction": false,
                                                       "InteractionRange": 3,
                                                       "InteractionCollision": "Tris",
@@ -2623,6 +2786,7 @@
                                                           "Restitution": 0.6,
                                                           "UseODO": false,
                                                           "EnvironmentMapping": true,
+                                                          "CastShadows": true,
                                                           "Interaction": false,
                                                           "InteractionRange": 3,
                                                           "InteractionCollision": "Tris",
@@ -2664,6 +2828,7 @@
                                                               "Restitution": 0.6,
                                                               "UseODO": false,
                                                               "EnvironmentMapping": true,
+                                                              "CastShadows": true,
                                                               "Interaction": false,
                                                               "InteractionRange": 3,
                                                               "InteractionCollision": "Tris",
@@ -2672,19 +2837,24 @@
                                                               "Components": [],
                                                               "Interactions": [],
                                                               "Children": [],
-                                                              "MeshAttachments": null
+                                                              "MeshAttachments": null,
+                                                              "MeshRenderKinds": null
                                                             }
                                                           ],
-                                                          "MeshAttachments": null
+                                                          "MeshAttachments": null,
+                                                          "MeshRenderKinds": null
                                                         }
                                                       ],
-                                                      "MeshAttachments": null
+                                                      "MeshAttachments": null,
+                                                      "MeshRenderKinds": null
                                                     }
                                                   ],
-                                                  "MeshAttachments": null
+                                                  "MeshAttachments": null,
+                                                  "MeshRenderKinds": null
                                                 }
                                               ],
-                                              "MeshAttachments": null
+                                              "MeshAttachments": null,
+                                              "MeshRenderKinds": null
                                             },
                                             {
                                               "Name": "mixamorig:LeftHandRing1",
@@ -2719,6 +2889,7 @@
                                               "Restitution": 0.6,
                                               "UseODO": false,
                                               "EnvironmentMapping": true,
+                                              "CastShadows": true,
                                               "Interaction": false,
                                               "InteractionRange": 3,
                                               "InteractionCollision": "Tris",
@@ -2760,6 +2931,7 @@
                                                   "Restitution": 0.6,
                                                   "UseODO": false,
                                                   "EnvironmentMapping": true,
+                                                  "CastShadows": true,
                                                   "Interaction": false,
                                                   "InteractionRange": 3,
                                                   "InteractionCollision": "Tris",
@@ -2801,6 +2973,7 @@
                                                       "Restitution": 0.6,
                                                       "UseODO": false,
                                                       "EnvironmentMapping": true,
+                                                      "CastShadows": true,
                                                       "Interaction": false,
                                                       "InteractionRange": 3,
                                                       "InteractionCollision": "Tris",
@@ -2842,6 +3015,7 @@
                                                           "Restitution": 0.6,
                                                           "UseODO": false,
                                                           "EnvironmentMapping": true,
+                                                          "CastShadows": true,
                                                           "Interaction": false,
                                                           "InteractionRange": 3,
                                                           "InteractionCollision": "Tris",
@@ -2883,6 +3057,7 @@
                                                               "Restitution": 0.6,
                                                               "UseODO": false,
                                                               "EnvironmentMapping": true,
+                                                              "CastShadows": true,
                                                               "Interaction": false,
                                                               "InteractionRange": 3,
                                                               "InteractionCollision": "Tris",
@@ -2891,31 +3066,40 @@
                                                               "Components": [],
                                                               "Interactions": [],
                                                               "Children": [],
-                                                              "MeshAttachments": null
+                                                              "MeshAttachments": null,
+                                                              "MeshRenderKinds": null
                                                             }
                                                           ],
-                                                          "MeshAttachments": null
+                                                          "MeshAttachments": null,
+                                                          "MeshRenderKinds": null
                                                         }
                                                       ],
-                                                      "MeshAttachments": null
+                                                      "MeshAttachments": null,
+                                                      "MeshRenderKinds": null
                                                     }
                                                   ],
-                                                  "MeshAttachments": null
+                                                  "MeshAttachments": null,
+                                                  "MeshRenderKinds": null
                                                 }
                                               ],
-                                              "MeshAttachments": null
+                                              "MeshAttachments": null,
+                                              "MeshRenderKinds": null
                                             }
                                           ],
-                                          "MeshAttachments": null
+                                          "MeshAttachments": null,
+                                          "MeshRenderKinds": null
                                         }
                                       ],
-                                      "MeshAttachments": null
+                                      "MeshAttachments": null,
+                                      "MeshRenderKinds": null
                                     }
                                   ],
-                                  "MeshAttachments": null
+                                  "MeshAttachments": null,
+                                  "MeshRenderKinds": null
                                 }
                               ],
-                              "MeshAttachments": null
+                              "MeshAttachments": null,
+                              "MeshRenderKinds": null
                             },
                             {
                               "Name": "mixamorig:RightShoulder",
@@ -2950,6 +3134,7 @@
                               "Restitution": 0.6,
                               "UseODO": false,
                               "EnvironmentMapping": true,
+                              "CastShadows": true,
                               "Interaction": false,
                               "InteractionRange": 3,
                               "InteractionCollision": "Tris",
@@ -2991,6 +3176,7 @@
                                   "Restitution": 0.6,
                                   "UseODO": false,
                                   "EnvironmentMapping": true,
+                                  "CastShadows": true,
                                   "Interaction": false,
                                   "InteractionRange": 3,
                                   "InteractionCollision": "Tris",
@@ -3032,6 +3218,7 @@
                                       "Restitution": 0.6,
                                       "UseODO": false,
                                       "EnvironmentMapping": true,
+                                      "CastShadows": true,
                                       "Interaction": false,
                                       "InteractionRange": 3,
                                       "InteractionCollision": "Tris",
@@ -3073,6 +3260,7 @@
                                           "Restitution": 0.6,
                                           "UseODO": false,
                                           "EnvironmentMapping": true,
+                                          "CastShadows": true,
                                           "Interaction": false,
                                           "InteractionRange": 3,
                                           "InteractionCollision": "Tris",
@@ -3114,6 +3302,7 @@
                                               "Restitution": 0.6,
                                               "UseODO": false,
                                               "EnvironmentMapping": true,
+                                              "CastShadows": true,
                                               "Interaction": false,
                                               "InteractionRange": 3,
                                               "InteractionCollision": "Tris",
@@ -3155,6 +3344,7 @@
                                                   "Restitution": 0.6,
                                                   "UseODO": false,
                                                   "EnvironmentMapping": true,
+                                                  "CastShadows": true,
                                                   "Interaction": false,
                                                   "InteractionRange": 3,
                                                   "InteractionCollision": "Tris",
@@ -3196,6 +3386,7 @@
                                                       "Restitution": 0.6,
                                                       "UseODO": false,
                                                       "EnvironmentMapping": true,
+                                                      "CastShadows": true,
                                                       "Interaction": false,
                                                       "InteractionRange": 3,
                                                       "InteractionCollision": "Tris",
@@ -3237,6 +3428,7 @@
                                                           "Restitution": 0.6,
                                                           "UseODO": false,
                                                           "EnvironmentMapping": true,
+                                                          "CastShadows": true,
                                                           "Interaction": false,
                                                           "InteractionRange": 3,
                                                           "InteractionCollision": "Tris",
@@ -3278,6 +3470,7 @@
                                                               "Restitution": 0.6,
                                                               "UseODO": false,
                                                               "EnvironmentMapping": true,
+                                                              "CastShadows": true,
                                                               "Interaction": false,
                                                               "InteractionRange": 3,
                                                               "InteractionCollision": "Tris",
@@ -3286,19 +3479,24 @@
                                                               "Components": [],
                                                               "Interactions": [],
                                                               "Children": [],
-                                                              "MeshAttachments": null
+                                                              "MeshAttachments": null,
+                                                              "MeshRenderKinds": null
                                                             }
                                                           ],
-                                                          "MeshAttachments": null
+                                                          "MeshAttachments": null,
+                                                          "MeshRenderKinds": null
                                                         }
                                                       ],
-                                                      "MeshAttachments": null
+                                                      "MeshAttachments": null,
+                                                      "MeshRenderKinds": null
                                                     }
                                                   ],
-                                                  "MeshAttachments": null
+                                                  "MeshAttachments": null,
+                                                  "MeshRenderKinds": null
                                                 }
                                               ],
-                                              "MeshAttachments": null
+                                              "MeshAttachments": null,
+                                              "MeshRenderKinds": null
                                             },
                                             {
                                               "Name": "mixamorig:RightHandIndex1",
@@ -3333,6 +3531,7 @@
                                               "Restitution": 0.6,
                                               "UseODO": false,
                                               "EnvironmentMapping": true,
+                                              "CastShadows": true,
                                               "Interaction": false,
                                               "InteractionRange": 3,
                                               "InteractionCollision": "Tris",
@@ -3374,6 +3573,7 @@
                                                   "Restitution": 0.6,
                                                   "UseODO": false,
                                                   "EnvironmentMapping": true,
+                                                  "CastShadows": true,
                                                   "Interaction": false,
                                                   "InteractionRange": 3,
                                                   "InteractionCollision": "Tris",
@@ -3415,6 +3615,7 @@
                                                       "Restitution": 0.6,
                                                       "UseODO": false,
                                                       "EnvironmentMapping": true,
+                                                      "CastShadows": true,
                                                       "Interaction": false,
                                                       "InteractionRange": 3,
                                                       "InteractionCollision": "Tris",
@@ -3456,6 +3657,7 @@
                                                           "Restitution": 0.6,
                                                           "UseODO": false,
                                                           "EnvironmentMapping": true,
+                                                          "CastShadows": true,
                                                           "Interaction": false,
                                                           "InteractionRange": 3,
                                                           "InteractionCollision": "Tris",
@@ -3497,6 +3699,7 @@
                                                               "Restitution": 0.6,
                                                               "UseODO": false,
                                                               "EnvironmentMapping": true,
+                                                              "CastShadows": true,
                                                               "Interaction": false,
                                                               "InteractionRange": 3,
                                                               "InteractionCollision": "Tris",
@@ -3505,19 +3708,24 @@
                                                               "Components": [],
                                                               "Interactions": [],
                                                               "Children": [],
-                                                              "MeshAttachments": null
+                                                              "MeshAttachments": null,
+                                                              "MeshRenderKinds": null
                                                             }
                                                           ],
-                                                          "MeshAttachments": null
+                                                          "MeshAttachments": null,
+                                                          "MeshRenderKinds": null
                                                         }
                                                       ],
-                                                      "MeshAttachments": null
+                                                      "MeshAttachments": null,
+                                                      "MeshRenderKinds": null
                                                     }
                                                   ],
-                                                  "MeshAttachments": null
+                                                  "MeshAttachments": null,
+                                                  "MeshRenderKinds": null
                                                 }
                                               ],
-                                              "MeshAttachments": null
+                                              "MeshAttachments": null,
+                                              "MeshRenderKinds": null
                                             },
                                             {
                                               "Name": "mixamorig:RightHandRing1",
@@ -3552,6 +3760,7 @@
                                               "Restitution": 0.6,
                                               "UseODO": false,
                                               "EnvironmentMapping": true,
+                                              "CastShadows": true,
                                               "Interaction": false,
                                               "InteractionRange": 3,
                                               "InteractionCollision": "Tris",
@@ -3593,6 +3802,7 @@
                                                   "Restitution": 0.6,
                                                   "UseODO": false,
                                                   "EnvironmentMapping": true,
+                                                  "CastShadows": true,
                                                   "Interaction": false,
                                                   "InteractionRange": 3,
                                                   "InteractionCollision": "Tris",
@@ -3634,6 +3844,7 @@
                                                       "Restitution": 0.6,
                                                       "UseODO": false,
                                                       "EnvironmentMapping": true,
+                                                      "CastShadows": true,
                                                       "Interaction": false,
                                                       "InteractionRange": 3,
                                                       "InteractionCollision": "Tris",
@@ -3675,6 +3886,7 @@
                                                           "Restitution": 0.6,
                                                           "UseODO": false,
                                                           "EnvironmentMapping": true,
+                                                          "CastShadows": true,
                                                           "Interaction": false,
                                                           "InteractionRange": 3,
                                                           "InteractionCollision": "Tris",
@@ -3716,6 +3928,7 @@
                                                               "Restitution": 0.6,
                                                               "UseODO": false,
                                                               "EnvironmentMapping": true,
+                                                              "CastShadows": true,
                                                               "Interaction": false,
                                                               "InteractionRange": 3,
                                                               "InteractionCollision": "Tris",
@@ -3724,40 +3937,52 @@
                                                               "Components": [],
                                                               "Interactions": [],
                                                               "Children": [],
-                                                              "MeshAttachments": null
+                                                              "MeshAttachments": null,
+                                                              "MeshRenderKinds": null
                                                             }
                                                           ],
-                                                          "MeshAttachments": null
+                                                          "MeshAttachments": null,
+                                                          "MeshRenderKinds": null
                                                         }
                                                       ],
-                                                      "MeshAttachments": null
+                                                      "MeshAttachments": null,
+                                                      "MeshRenderKinds": null
                                                     }
                                                   ],
-                                                  "MeshAttachments": null
+                                                  "MeshAttachments": null,
+                                                  "MeshRenderKinds": null
                                                 }
                                               ],
-                                              "MeshAttachments": null
+                                              "MeshAttachments": null,
+                                              "MeshRenderKinds": null
                                             }
                                           ],
-                                          "MeshAttachments": null
+                                          "MeshAttachments": null,
+                                          "MeshRenderKinds": null
                                         }
                                       ],
-                                      "MeshAttachments": null
+                                      "MeshAttachments": null,
+                                      "MeshRenderKinds": null
                                     }
                                   ],
-                                  "MeshAttachments": null
+                                  "MeshAttachments": null,
+                                  "MeshRenderKinds": null
                                 }
                               ],
-                              "MeshAttachments": null
+                              "MeshAttachments": null,
+                              "MeshRenderKinds": null
                             }
                           ],
-                          "MeshAttachments": null
+                          "MeshAttachments": null,
+                          "MeshRenderKinds": null
                         }
                       ],
-                      "MeshAttachments": null
+                      "MeshAttachments": null,
+                      "MeshRenderKinds": null
                     }
                   ],
-                  "MeshAttachments": null
+                  "MeshAttachments": null,
+                  "MeshRenderKinds": null
                 },
                 {
                   "Name": "mixamorig:LeftUpLeg",
@@ -3792,6 +4017,7 @@
                   "Restitution": 0.6,
                   "UseODO": false,
                   "EnvironmentMapping": true,
+                  "CastShadows": true,
                   "Interaction": false,
                   "InteractionRange": 3,
                   "InteractionCollision": "Tris",
@@ -3833,6 +4059,7 @@
                       "Restitution": 0.6,
                       "UseODO": false,
                       "EnvironmentMapping": true,
+                      "CastShadows": true,
                       "Interaction": false,
                       "InteractionRange": 3,
                       "InteractionCollision": "Tris",
@@ -3874,6 +4101,7 @@
                           "Restitution": 0.6,
                           "UseODO": false,
                           "EnvironmentMapping": true,
+                          "CastShadows": true,
                           "Interaction": false,
                           "InteractionRange": 3,
                           "InteractionCollision": "Tris",
@@ -3915,6 +4143,7 @@
                               "Restitution": 0.6,
                               "UseODO": false,
                               "EnvironmentMapping": true,
+                              "CastShadows": true,
                               "Interaction": false,
                               "InteractionRange": 3,
                               "InteractionCollision": "Tris",
@@ -3956,6 +4185,7 @@
                                   "Restitution": 0.6,
                                   "UseODO": false,
                                   "EnvironmentMapping": true,
+                                  "CastShadows": true,
                                   "Interaction": false,
                                   "InteractionRange": 3,
                                   "InteractionCollision": "Tris",
@@ -3997,6 +4227,7 @@
                                       "Restitution": 0.6,
                                       "UseODO": false,
                                       "EnvironmentMapping": true,
+                                      "CastShadows": true,
                                       "Interaction": false,
                                       "InteractionRange": 3,
                                       "InteractionCollision": "Tris",
@@ -4005,22 +4236,28 @@
                                       "Components": [],
                                       "Interactions": [],
                                       "Children": [],
-                                      "MeshAttachments": null
+                                      "MeshAttachments": null,
+                                      "MeshRenderKinds": null
                                     }
                                   ],
-                                  "MeshAttachments": null
+                                  "MeshAttachments": null,
+                                  "MeshRenderKinds": null
                                 }
                               ],
-                              "MeshAttachments": null
+                              "MeshAttachments": null,
+                              "MeshRenderKinds": null
                             }
                           ],
-                          "MeshAttachments": null
+                          "MeshAttachments": null,
+                          "MeshRenderKinds": null
                         }
                       ],
-                      "MeshAttachments": null
+                      "MeshAttachments": null,
+                      "MeshRenderKinds": null
                     }
                   ],
-                  "MeshAttachments": null
+                  "MeshAttachments": null,
+                  "MeshRenderKinds": null
                 },
                 {
                   "Name": "mixamorig:RightUpLeg",
@@ -4055,6 +4292,7 @@
                   "Restitution": 0.6,
                   "UseODO": false,
                   "EnvironmentMapping": true,
+                  "CastShadows": true,
                   "Interaction": false,
                   "InteractionRange": 3,
                   "InteractionCollision": "Tris",
@@ -4096,6 +4334,7 @@
                       "Restitution": 0.6,
                       "UseODO": false,
                       "EnvironmentMapping": true,
+                      "CastShadows": true,
                       "Interaction": false,
                       "InteractionRange": 3,
                       "InteractionCollision": "Tris",
@@ -4137,6 +4376,7 @@
                           "Restitution": 0.6,
                           "UseODO": false,
                           "EnvironmentMapping": true,
+                          "CastShadows": true,
                           "Interaction": false,
                           "InteractionRange": 3,
                           "InteractionCollision": "Tris",
@@ -4178,6 +4418,7 @@
                               "Restitution": 0.6,
                               "UseODO": false,
                               "EnvironmentMapping": true,
+                              "CastShadows": true,
                               "Interaction": false,
                               "InteractionRange": 3,
                               "InteractionCollision": "Tris",
@@ -4219,6 +4460,7 @@
                                   "Restitution": 0.6,
                                   "UseODO": false,
                                   "EnvironmentMapping": true,
+                                  "CastShadows": true,
                                   "Interaction": false,
                                   "InteractionRange": 3,
                                   "InteractionCollision": "Tris",
@@ -4260,6 +4502,7 @@
                                       "Restitution": 0.6,
                                       "UseODO": false,
                                       "EnvironmentMapping": true,
+                                      "CastShadows": true,
                                       "Interaction": false,
                                       "InteractionRange": 3,
                                       "InteractionCollision": "Tris",
@@ -4268,28 +4511,36 @@
                                       "Components": [],
                                       "Interactions": [],
                                       "Children": [],
-                                      "MeshAttachments": null
+                                      "MeshAttachments": null,
+                                      "MeshRenderKinds": null
                                     }
                                   ],
-                                  "MeshAttachments": null
+                                  "MeshAttachments": null,
+                                  "MeshRenderKinds": null
                                 }
                               ],
-                              "MeshAttachments": null
+                              "MeshAttachments": null,
+                              "MeshRenderKinds": null
                             }
                           ],
-                          "MeshAttachments": null
+                          "MeshAttachments": null,
+                          "MeshRenderKinds": null
                         }
                       ],
-                      "MeshAttachments": null
+                      "MeshAttachments": null,
+                      "MeshRenderKinds": null
                     }
                   ],
-                  "MeshAttachments": null
+                  "MeshAttachments": null,
+                  "MeshRenderKinds": null
                 }
               ],
-              "MeshAttachments": null
+              "MeshAttachments": null,
+              "MeshRenderKinds": null
             }
           ],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         },
         {
           "Name": "tripo_node_2c189757",
@@ -4324,6 +4575,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -4343,10 +4595,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "Directional Light",
@@ -4366,7 +4620,7 @@
       "RotationQuat": {
         "X": -0.87382233,
         "Y": 0.010283641,
-        "Z": -0.005720744,
+        "Z": -0.005720746,
         "W": 0.48610303
       },
       "LocalScale": {
@@ -4381,6 +4635,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -4413,7 +4668,8 @@
       ],
       "Interactions": [],
       "Children": [],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "Terrain",
@@ -4448,6 +4704,7 @@
       "Restitution": 0.6,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -4560,7 +4817,8 @@
       "Components": [],
       "Interactions": [],
       "Children": [],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     },
     {
       "Name": "PilotNode",
@@ -4595,6 +4853,7 @@
       "Restitution": 0.1,
       "UseODO": false,
       "EnvironmentMapping": true,
+      "CastShadows": true,
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
@@ -4678,15 +4937,15 @@
             "Z": -8.036863
           },
           "EulerRotation": {
-            "X": -21.359898,
-            "Y": -177.1807,
-            "Z": 0.00024826571
+            "X": -21.3599,
+            "Y": -177.18083,
+            "Z": 0.0002671162
           },
           "RotationQuat": {
-            "X": -0.0045609954,
-            "Y": -0.98238033,
-            "Z": -0.18526664,
-            "W": 0.024174294
+            "X": -0.0045612277,
+            "Y": -0.9823804,
+            "Z": -0.18526661,
+            "W": 0.024173059
           },
           "LocalScale": {
             "X": 1,
@@ -4700,6 +4959,7 @@
           "Restitution": 0.6,
           "UseODO": false,
           "EnvironmentMapping": true,
+          "CastShadows": true,
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
@@ -4726,10 +4986,12 @@
           ],
           "Interactions": [],
           "Children": [],
-          "MeshAttachments": null
+          "MeshAttachments": null,
+          "MeshRenderKinds": null
         }
       ],
-      "MeshAttachments": null
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
     }
   ]
 }

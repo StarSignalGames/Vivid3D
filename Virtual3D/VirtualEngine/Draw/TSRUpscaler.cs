@@ -24,7 +24,7 @@ namespace Virtual3D.Draw
 
         private int _width, _height;
         private int _renderWidth, _renderHeight;
-        private float _temporalWeight = 0.92f;
+        private float _temporalWeight = 0.90f;
         private bool _initialized;
         /// <summary>False after history recreate until one clean frame has been written.</summary>
         private bool _historyValid;

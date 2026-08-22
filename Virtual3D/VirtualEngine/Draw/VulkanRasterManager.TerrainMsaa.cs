@@ -279,7 +279,7 @@ namespace Virtual3D.Draw
             Matrix4 proj)
         {
             UpdateTerrainDescriptors(_frameIndex, terrain);
-            UpdateTerrainFrameUniforms(_frameIndex, view);
+            UpdateTerrainFrameUniforms(_frameIndex, view, _rt.RenderWidth, _rt.RenderHeight);
 
             TransitionTrackedLayout(cmd, _rt.MainDepthMsaaImage, Format.D32Sfloat, ref _mainDepthMsaaLayout,
                 ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);

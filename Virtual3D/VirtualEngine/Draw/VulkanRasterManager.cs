@@ -7329,11 +7329,6 @@ namespace Virtual3D.Draw
                 Profiler.EndSample("VK: Emissive Bloom Composite");
             }
 
-            Profiler.BeginSample("VK: GPU Particles");
-            if (_particleSystem != null)
-                RenderGpuParticles(cmd, view, vulkanProj, invView);
-            Profiler.EndSample("VK: GPU Particles");
-
             Profiler.BeginSample("VK: Volumetric Clouds");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudRaymarch(cmd, view, vulkanProj, invView, near, far);
@@ -7367,11 +7362,18 @@ namespace Virtual3D.Draw
                 RecordEpipolarShafts(cmd, registry, view, vulkanProj, invView, invProj, near, far);
             Profiler.EndSample("VK: Cloud Light Shafts");
 
-            // Late shadow apply so bloom/skybox/particles cannot overwrite cookies.
+            // Late shadow apply so bloom/skybox cannot overwrite cookies (particles run after this).
             Profiler.BeginSample("VK: Cloud Terrain Shadow");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudShadowApply(cmd, invView, invProj, near, far);
             Profiler.EndSample("VK: Cloud Terrain Shadow");
+
+            // After sky + clouds: the skybox pass alpha-blends over clear-depth pixels. When
+            // particles ran earlier they were erased everywhere except behind opaque geo.
+            Profiler.BeginSample("VK: GPU Particles");
+            if (!minimalPreview && _particleSystem != null)
+                RenderGpuParticles(cmd, view, vulkanProj, invView);
+            Profiler.EndSample("VK: GPU Particles");
 
             // Transparent last: opaque+sky+clouds already in HDR, depth from vis still valid.
             // Depth test on / depth write off so soft alpha sorts into the scene.

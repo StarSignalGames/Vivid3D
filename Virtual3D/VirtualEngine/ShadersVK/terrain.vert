@@ -16,7 +16,7 @@ layout(location = 6) out vec4 vPrevClip;
 layout(set = 0, binding = 3) uniform TerrainFrame {
     mat4 uView;
     mat4 uPrevViewProj;
-    vec4 uJitter; // xy = projection jitter in NDC
+    vec4 uJitter; // xy = projection jitter in NDC, zw = resolve width/height
 } frame;
 
 layout(push_constant) uniform TerrainPush {

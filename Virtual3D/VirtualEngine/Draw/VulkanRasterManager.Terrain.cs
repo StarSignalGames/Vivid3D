@@ -36,7 +36,7 @@ namespace Virtual3D.Draw
         {
             public Matrix4 View;
             public Matrix4 PrevViewProj;
-            /// <summary>xy = this frame's projection jitter in NDC; removed from the velocity clip.</summary>
+            /// <summary>xy = projection jitter in NDC; zw = resolve pass width/height for velocity UV.</summary>
             public Vector4 Jitter;
         }
 
@@ -477,14 +477,14 @@ namespace Virtual3D.Draw
             UpdateDeferredDescriptorSet(_terrainDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 6));
         }
 
-        private void UpdateTerrainFrameUniforms(int frameIdx, Matrix4 view)
+        private void UpdateTerrainFrameUniforms(int frameIdx, Matrix4 view, int passW, int passH)
         {
             var jitter = Renderer.CurrentJitter;
             var frameUniforms = new TerrainFrameUniforms
             {
                 View = view,
                 PrevViewProj = _rt.PrevViewProj,
-                Jitter = new Vector4(jitter.X, jitter.Y, 0f, 0f)
+                Jitter = new Vector4(jitter.X, jitter.Y, passW, passH)
             };
             _terrainFrameUniformBuffers[frameIdx]!.Write(0, &frameUniforms, (ulong)sizeof(TerrainFrameUniforms));
         }
@@ -531,10 +531,9 @@ namespace Virtual3D.Draw
             }
 
             UpdateTerrainDescriptors(_frameIndex, terrain);
-            UpdateTerrainFrameUniforms(_frameIndex, view);
-
             int passW = halfResResolve ? _rt.HalfRenderWidth : _rt.RenderWidth;
             int passH = halfResResolve ? _rt.HalfRenderHeight : _rt.RenderHeight;
+            UpdateTerrainFrameUniforms(_frameIndex, view, passW, passH);
 
             var attachments = stackalloc RenderingAttachmentInfo[5];
             attachments[0] = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = halfResResolve ? HalImageView(GBuffer.HalfResolveColorView) : HalImageView(GBuffer.ColorView), ImageLayout = ImageLayout.General, LoadOp = AttachmentLoadOp.Load, StoreOp = AttachmentStoreOp.Store };

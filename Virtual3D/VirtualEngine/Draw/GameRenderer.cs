@@ -426,7 +426,7 @@ namespace Virtual3D.Draw
         /// Next sub-pixel camera offset in NDC (added to clip.xy), from a Halton(2,3) sequence.
         /// Only meaningful when a temporal accumulator is resolving the extra samples.
         /// </summary>
-        private Vector2 NextHaltonJitter(int renderW, int renderH)
+        private Vector2 NextHaltonJitter(int renderW, int renderH, int displayW, int displayH)
         {
             if (renderW <= 0 || renderH <= 0)
                 return Vector2.Zero;
@@ -434,6 +434,12 @@ namespace Virtual3D.Draw
             _jitterPhase = (_jitterPhase + 1) % 16;
             float px = Halton(_jitterPhase + 1, 2) - 0.5f;
             float py = Halton(_jitterPhase + 1, 3) - 0.5f;
+
+            // Render-space Halton is magnified on screen by 1/renderScale when upscaling.
+            // Keep offsets in display pixels so 0.25 scale does not crawl several pixels/frame.
+            bool upscaling = displayW > renderW || displayH > renderH;
+            if (upscaling && displayW > 0 && displayH > 0)
+                return new Vector2(2f * px / displayW, 2f * py / displayH);
             return new Vector2(2f * px / renderW, 2f * py / renderH);
         }
 
@@ -1350,7 +1356,7 @@ namespace Virtual3D.Draw
             // one it is just a wobbling image.
             PrevJitter = _currentJitter;
             _currentJitter = (Upscaling == UpScalingType.TSR3 && _currentUpscaler != null && !SkipRaytracePass)
-                ? NextHaltonJitter(_renderWidth, _renderHeight)
+                ? NextHaltonJitter(_renderWidth, _renderHeight, _width, _height)
                 : Vector2.Zero;
 
             // Determine if we can use the cached command buffer for this FrameIndex

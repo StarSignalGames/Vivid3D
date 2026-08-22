@@ -28,6 +28,12 @@ layout(set = 0, binding = 2) uniform TerrainLayerParams {
     vec4 uSurface;     // base roughness, ao, layer4 active, layer5 active
 } params;
 
+layout(set = 0, binding = 3) uniform TerrainFrame {
+    mat4 uView;
+    mat4 uPrevViewProj;
+    vec4 uJitter; // xy = NDC jitter, zw = pass width/height
+} frame;
+
 float GetTileScale(int layer) {
     if (layer < 4) return params.uTileScales0[layer];
     return params.uTileScales1[layer - 4];
@@ -96,10 +102,12 @@ void main() {
         roughness = SpecularAARoughness(N, clamp(params.uSurface.x, 0.04, 1.0));
     }
 
-    vec2 currNdc = vCurrClip.xy / max(vCurrClip.w, 1e-5);
-    vec2 prevNdc = vPrevClip.xy / max(vPrevClip.w, 1e-5);
-    vec2 vel = (currNdc - prevNdc) * 0.5;
-    vel.y = -vel.y; // Match Vulkan compute UV space (Y points down), same as the vis resolve
+    // Match vis_resolve: fragment UV is the jitter-stable current position.
+    vec2 res = frame.uJitter.zw;
+    vec2 currUv = gl_FragCoord.xy / max(res, vec2(1.0));
+    vec2 prevUv = (vPrevClip.xy / max(vPrevClip.w, 1e-5)) * vec2(0.5, -0.5) + 0.5;
+    vec2 vel = currUv - prevUv;
+    vel -= vec2(frame.uJitter.x * 0.5, -frame.uJitter.y * 0.5);
 
     float linearDepth = length(vViewPos);
 
