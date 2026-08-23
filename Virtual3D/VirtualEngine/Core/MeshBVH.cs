@@ -128,13 +128,21 @@ namespace Virtual3D.Core
         }
 
         public bool RayCast(Vector3 start, Vector3 dir, float maxDist, out float tMin)
+            => RayCast(start, dir, maxDist, out tMin, out _);
+
+        /// <summary>
+        /// <paramref name="triangleBaseIndex"/> is the index-buffer offset of the closest hit
+        /// triangle, so callers can rebuild its winding (and therefore which face was hit).
+        /// </summary>
+        public bool RayCast(Vector3 start, Vector3 dir, float maxDist, out float tMin, out int triangleBaseIndex)
         {
             tMin = float.MaxValue;
+            triangleBaseIndex = -1;
             if (Root == null) return false;
-            return RayCastRecursive(Root, start, dir, maxDist, ref tMin);
+            return RayCastRecursive(Root, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
         }
 
-        private bool RayCastRecursive(Node node, Vector3 start, Vector3 dir, float maxDist, ref float tMin)
+        private bool RayCastRecursive(Node node, Vector3 start, Vector3 dir, float maxDist, ref float tMin, ref int triangleBaseIndex)
         {
             if (!GameMaths.RayAABBIntersect(start, dir, node.Bounds, out float tNode)) return false;
             if (tNode >= tMin || tNode > maxDist) return false;
@@ -154,6 +162,7 @@ namespace Virtual3D.Core
                         if (tTri < tMin)
                         {
                             tMin = tTri;
+                            triangleBaseIndex = triIdx;
                             hit = true;
                         }
                     }
@@ -170,17 +179,17 @@ namespace Virtual3D.Core
                 {
                     if (tL < tR)
                     {
-                        hit |= RayCastRecursive(node.Left!, start, dir, maxDist, ref tMin);
-                        hit |= RayCastRecursive(node.Right!, start, dir, maxDist, ref tMin);
+                        hit |= RayCastRecursive(node.Left!, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
+                        hit |= RayCastRecursive(node.Right!, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
                     }
                     else
                     {
-                        hit |= RayCastRecursive(node.Right!, start, dir, maxDist, ref tMin);
-                        hit |= RayCastRecursive(node.Left!, start, dir, maxDist, ref tMin);
+                        hit |= RayCastRecursive(node.Right!, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
+                        hit |= RayCastRecursive(node.Left!, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
                     }
                 }
-                else if (hitL) hit |= RayCastRecursive(node.Left!, start, dir, maxDist, ref tMin);
-                else if (hitR) hit |= RayCastRecursive(node.Right!, start, dir, maxDist, ref tMin);
+                else if (hitL) hit |= RayCastRecursive(node.Left!, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
+                else if (hitR) hit |= RayCastRecursive(node.Right!, start, dir, maxDist, ref tMin, ref triangleBaseIndex);
             }
 
             return hit;

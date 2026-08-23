@@ -291,12 +291,12 @@ namespace Virtual3D.World
             }
 
             mesh.EnsureBVH();
-            if (mesh.BVH != null && mesh.BVH.RayCast(localStart, localDir, localMax, out float localT))
+            if (mesh.BVH != null && mesh.BVH.RayCast(localStart, localDir, localMax, out float localT, out int localTri))
             {
                 float worldT = localT / localScale;
                 if (worldT > 0f && worldT <= maxDist)
                 {
-                    return new RayCastHit
+                    var bvhHit = new RayCastHit
                     {
                         Hit = true,
                         Distance = worldT,
@@ -304,12 +304,37 @@ namespace Virtual3D.World
                         HitComponent = comp,
                         Position = worldStart + worldDir * worldT
                     };
+                    ApplyTriangleSurface(bvhHit, mesh, localTri, world, worldDir);
+                    return bvhHit;
                 }
             }
 
             return IntersectPosedTriangles(
                 comp, mesh, localStart, localDir, localMax, localScale, worldStart, worldDir,
                 GetBindPositions(mesh));
+        }
+
+        /// <summary>Fills in normal/facing for a hit reported by the mesh BVH as a triangle offset.</summary>
+        private static void ApplyTriangleSurface(RayCastHit hit, Mesh mesh, int triBase, Matrix4 world, Vector3 worldDir)
+        {
+            if (triBase < 0 || mesh.Indices == null || triBase + 2 >= mesh.Indices.Length)
+                return;
+
+            Vector3 v0 = mesh.Vertices[mesh.Indices[triBase]].Position;
+            Vector3 v1 = mesh.Vertices[mesh.Indices[triBase + 1]].Position;
+            Vector3 v2 = mesh.Vertices[mesh.Indices[triBase + 2]].Position;
+
+            Vector3 localN = Vector3.Cross(v1 - v0, v2 - v0);
+            if (localN.LengthSquared <= 1e-12f)
+                return;
+
+            Vector3 worldN = Vector3.TransformNormal(localN.Normalized(), world);
+            if (worldN.LengthSquared <= 1e-12f)
+                return;
+
+            worldN.Normalize();
+            hit.BackFacing = Vector3.Dot(worldN, worldDir) > 0f;
+            hit.Normal = hit.BackFacing ? -worldN : worldN;
         }
 
         public static bool TryInvertWorld(Matrix4 world, out Matrix4 invWorld)
@@ -396,7 +421,8 @@ namespace Virtual3D.World
                 if (worldN.LengthSquared > 1e-12f)
                 {
                     worldN.Normalize();
-                    if (Vector3.Dot(worldN, worldDir) > 0f)
+                    result.BackFacing = Vector3.Dot(worldN, worldDir) > 0f;
+                    if (result.BackFacing)
                         worldN = -worldN;
                     result.Normal = worldN;
                 }
@@ -462,7 +488,8 @@ namespace Virtual3D.World
                     if (worldN.LengthSquared > 1e-12f)
                     {
                         worldN.Normalize();
-                        if (Vector3.Dot(worldN, worldDir) > 0f)
+                        result.BackFacing = Vector3.Dot(worldN, worldDir) > 0f;
+                        if (result.BackFacing)
                             worldN = -worldN;
                         result.Normal = worldN;
                     }

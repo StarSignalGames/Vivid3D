@@ -1,28 +1,32 @@
 using Virtual3D.World;
+using Virtual3D.Draw;
+using Virtual3D.Core;
 using OpenTK.Mathematics;
 using System;
+using System.Collections.Generic;
 
 namespace VirtualEditor.Gizmos
 {
     /// <summary>
-    /// Screen-space gizmo hit testing. Projects handles to the viewport and picks the
-    /// closest axis within a pixel tolerance — the same approach used by Unity Handles,
-    /// Blender gizmo.test_select, and Our Machinery's gizmo repair notes.
+    /// Gizmo handle hit testing. Axis activation uses mesh raycasts against the
+    /// rendered handle geometry so LMB only fires when the cursor is over the axis
+    /// (not a padded screen-space halo).
     /// </summary>
     public static class GizmoPicker
     {
         public const float VisualThickness = 0.016f;
 
-        /// <summary>Thin shaft used by the translate gizmo mesh (picking is screen-space).</summary>
+        /// <summary>Thin shaft used by the translate gizmo mesh (picking is mesh-based).</summary>
         public const float TranslateShaftThickness = 0.009f;
 
         public const float PlaneCornerMin = 0.22f;
         public const float PlaneCornerMax = 0.38f;
 
-        public const float AxisHitRadiusPx = 20f;
-        public const float RingHitRadiusPx = 12f;
-        public const float PlaneHitRadiusPx = 20f;
-        public const float ScenePickBlockRadiusPx = 28f;
+        /// <summary>Legacy screen-space radii kept for scale-tip fallbacks only.</summary>
+        public const float AxisHitRadiusPx = 6f;
+        public const float RingHitRadiusPx = 6f;
+        public const float PlaneHitRadiusPx = 6f;
+        public const float ScenePickBlockRadiusPx = 8f;
 
         public static bool TryProjectToScreen(Vector3 worldPos, CameraComponent camera, Vector2 viewportSize, out Vector2 screen)
         {
@@ -58,6 +62,103 @@ namespace VirtualEditor.Gizmos
             return (p - closest).Length;
         }
 
+        /// <summary>
+        /// Raycast against visible gizmo handle meshes under <paramref name="rootNode"/>.
+        /// Returns the closest hit's node name (e.g. "Gizmo_X", "Gizmo_RotY", "Gizmo_XY").
+        /// </summary>
+        public static bool TryPickGizmoHandle(
+            Vector2 mousePos,
+            GraphNode rootNode,
+            CameraComponent camera,
+            Vector2 viewportSize,
+            out string? handleName,
+            out GraphNode? handleNode)
+        {
+            handleName = null;
+            handleNode = null;
+
+            if (!GameGraph.TryScreenToWorldRay(camera, mousePos, viewportSize, out Vector3 rayStart, out Vector3 rayEnd))
+                return false;
+
+            Vector3 dir = rayEnd - rayStart;
+            float maxDist = dir.Length;
+            if (maxDist < 1e-8f)
+                return false;
+            dir /= maxDist;
+
+            float bestDist = maxDist;
+            GraphNode? bestNode = null;
+
+            var comps = new List<NodeComponent>(16);
+            CollectGizmoMeshComponents(rootNode, comps);
+
+            for (int i = 0; i < comps.Count; i++)
+            {
+                NodeComponent comp = comps[i];
+                if (!comp.IsVisible || !comp.IsEnabled || comp.Owner == null)
+                    continue;
+
+                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
+                    : comp is SkeletalMeshComponent sk ? sk.Mesh
+                    : null;
+                if (mesh == null)
+                    continue;
+
+                // Skip decorative indicators that must not steal axis activation.
+                string name = comp.Owner.Name;
+                if (name is "Gizmo_Forward")
+                    continue;
+
+                var worldAABB = mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
+                if (!GameMaths.RayAABBIntersect(rayStart, dir, worldAABB, out float tMin)
+                    || tMin >= bestDist)
+                    continue;
+
+                RayCastHit hit = MeshPickUtility.IntersectComponent(comp, rayStart, dir, bestDist);
+                if (!hit.Hit || hit.Distance >= bestDist)
+                    continue;
+
+                bestDist = hit.Distance;
+                bestNode = hit.HitNode ?? comp.Owner;
+            }
+
+            if (bestNode == null)
+                return false;
+
+            handleNode = bestNode;
+            handleName = bestNode.Name;
+            return true;
+        }
+
+        /// <summary>Maps a gizmo child node name to a translate / plane axis label.</summary>
+        public static bool TryMapTranslateHandle(string? handleName, out string axis)
+        {
+            axis = handleName switch
+            {
+                "Gizmo_X" => "X",
+                "Gizmo_Y" => "Y",
+                "Gizmo_Z" => "Z",
+                "Gizmo_XY" => "XY",
+                "Gizmo_YZ" => "YZ",
+                "Gizmo_XZ" => "XZ",
+                _ => string.Empty
+            };
+            return axis.Length > 0;
+        }
+
+        /// <summary>Maps a gizmo child node name to a rotate axis label.</summary>
+        public static bool TryMapRotateHandle(string? handleName, out string axis)
+        {
+            axis = handleName switch
+            {
+                "Gizmo_RotX" => "X",
+                "Gizmo_RotY" => "Y",
+                "Gizmo_RotZ" => "Z",
+                _ => string.Empty
+            };
+            return axis.Length > 0;
+        }
+
         public static bool TryPickTranslateAxis(
             Vector2 mousePos,
             GraphNode rootNode,
@@ -68,76 +169,22 @@ namespace VirtualEditor.Gizmos
             out string? axis,
             float hitRadiusPx = AxisHitRadiusPx)
         {
+            // Mesh raycast is authoritative; screen-space params are unused.
+            _ = axisLengthScale;
+            _ = hitRadiusPx;
+
             axis = null;
-            Vector3 origin = rootNode.WorldPosition;
-            float scale = rootNode.LocalScale.X;
-            float axisLength = scale * axisLengthScale;
+            if (!TryPickGizmoHandle(mousePos, rootNode, camera, viewportSize, out string? handle, out _))
+                return false;
 
-            Vector3 axisX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
-            Vector3 axisY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
-            Vector3 axisZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
+            if (!TryMapTranslateHandle(handle, out string mapped))
+                return false;
 
-            string? bestAxis = null;
-            float bestDist = hitRadiusPx;
+            if (!includePlanes && mapped.Length == 2)
+                return false;
 
-            void TestLine(string name, Vector3 dir, float length)
-            {
-                if (!TryProjectToScreen(origin, camera, viewportSize, out Vector2 a))
-                    return;
-                if (!TryProjectToScreen(origin + dir * length, camera, viewportSize, out Vector2 b))
-                    return;
-
-                float d = DistancePointToSegment2D(mousePos, a, b);
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    bestAxis = name;
-                }
-            }
-
-            TestLine("X", axisX, axisLength);
-            TestLine("Y", axisY, axisLength);
-            TestLine("Z", axisZ, axisLength);
-
-            if (includePlanes)
-            {
-                float planeDist = Math.Max(hitRadiusPx, PlaneHitRadiusPx);
-                string? bestPlane = null;
-
-                void TestPlane(string name, Vector3 cornerA, Vector3 cornerB, Vector3 cornerC)
-                {
-                    if (!TryProjectToScreen(origin + cornerA * scale, camera, viewportSize, out Vector2 sa))
-                        return;
-                    if (!TryProjectToScreen(origin + cornerB * scale, camera, viewportSize, out Vector2 sb))
-                        return;
-                    if (!TryProjectToScreen(origin + cornerC * scale, camera, viewportSize, out Vector2 sc))
-                        return;
-
-                    float d1 = DistancePointToSegment2D(mousePos, sa, sb);
-                    float d2 = DistancePointToSegment2D(mousePos, sb, sc);
-                    float d = Math.Min(d1, d2);
-                    if (d < planeDist)
-                    {
-                        planeDist = d;
-                        bestPlane = name;
-                    }
-                }
-
-                const float min = PlaneCornerMin;
-                const float max = PlaneCornerMax;
-                TestPlane("XY", new Vector3(min, min, 0), new Vector3(max, min, 0), new Vector3(max, max, 0));
-                TestPlane("YZ", new Vector3(0, min, min), new Vector3(0, max, min), new Vector3(0, max, max));
-                TestPlane("XZ", new Vector3(min, 0, min), new Vector3(max, 0, min), new Vector3(max, 0, max));
-
-                if (bestPlane != null && (bestAxis == null || planeDist <= bestDist))
-                {
-                    axis = bestPlane;
-                    return true;
-                }
-            }
-
-            axis = bestAxis;
-            return bestAxis != null;
+            axis = mapped;
+            return true;
         }
 
         public static bool TryPickRotateAxis(
@@ -150,56 +197,19 @@ namespace VirtualEditor.Gizmos
             out string? axis,
             int arcLineSegments = 0)
         {
+            _ = radiusScale;
+            _ = arcRadians;
+            _ = arcLineSegments;
+
             axis = null;
-            Vector3 center = rootNode.WorldPosition;
-            float radius = Math.Max(rootNode.LocalScale.X * radiusScale, 0.001f);
+            if (!TryPickGizmoHandle(mousePos, rootNode, camera, viewportSize, out string? handle, out _))
+                return false;
 
-            Vector3 uX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
-            Vector3 vX = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
-            Vector3 uY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
-            Vector3 vY = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row2.Xyz, Vector3.UnitZ);
-            Vector3 uZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
-            Vector3 vZ = GizmoDragMath.SafeNormalize(rootNode.WorldMatrix.Row1.Xyz, Vector3.UnitY);
+            if (!TryMapRotateHandle(handle, out string mapped))
+                return false;
 
-            string? bestAxis = null;
-            float bestDist = RingHitRadiusPx;
-            int segments = arcLineSegments > 0
-                ? arcLineSegments
-                : Math.Max(4, (int)(MathF.Abs(arcRadians) / (MathF.PI * 2f) * GizmoVisualStyle.OmniIdleArcRingSegments));
-
-            void TestRing(string name, Vector3 u, Vector3 v)
-            {
-                if (segments < 2) return;
-
-                Vector3 prevPoint = center + u * radius;
-                bool prevOk = TryProjectToScreen(prevPoint, camera, viewportSize, out Vector2 prevScreen);
-
-                for (int i = 1; i <= segments; i++)
-                {
-                    float theta = arcRadians * i / segments;
-                    Vector3 point = center + (u * MathF.Cos(theta) + v * MathF.Sin(theta)) * radius;
-                    bool ok = TryProjectToScreen(point, camera, viewportSize, out Vector2 screen);
-                    if (prevOk && ok)
-                    {
-                        float d = DistancePointToSegment2D(mousePos, prevScreen, screen);
-                        if (d < bestDist)
-                        {
-                            bestDist = d;
-                            bestAxis = name;
-                        }
-                    }
-
-                    prevOk = ok;
-                    prevScreen = screen;
-                }
-            }
-
-            TestRing("X", uX, vX);
-            TestRing("Y", uY, vY);
-            TestRing("Z", uZ, vZ);
-
-            axis = bestAxis;
-            return bestAxis != null;
+            axis = mapped;
+            return true;
         }
 
         public static bool TryPickScaleAxis(
@@ -211,6 +221,22 @@ namespace VirtualEditor.Gizmos
             float hitRadiusPx = AxisHitRadiusPx)
         {
             axis = null;
+            if (TryPickGizmoHandle(mousePos, rootNode, camera, viewportSize, out string? handle, out _))
+            {
+                if (handle == "Gizmo_Center")
+                {
+                    axis = "XYZ";
+                    return true;
+                }
+
+                if (TryMapTranslateHandle(handle, out string mapped) && mapped.Length == 1)
+                {
+                    axis = mapped;
+                    return true;
+                }
+            }
+
+            // Tip / shaft fallback for scale handles that share translate naming.
             Vector3 origin = rootNode.WorldPosition;
             float scale = rootNode.LocalScale.X;
             float axisLength = scale * 1.0f;
@@ -245,14 +271,29 @@ namespace VirtualEditor.Gizmos
             TestTip("Y", axisY);
             TestTip("Z", axisZ);
 
-            if (bestAxis == null
-                && TryPickTranslateAxis(mousePos, rootNode, camera, viewportSize, 1.0f, false, out string? shaft, hitRadiusPx))
-            {
-                bestAxis = shaft;
-            }
-
             axis = bestAxis;
             return bestAxis != null;
+        }
+
+        private static void CollectGizmoMeshComponents(GraphNode node, List<NodeComponent> dst)
+        {
+            if (!GraphNode.IsEffectivelyVisible(node))
+                return;
+
+            foreach (var component in node.Components)
+            {
+                if (component.IsEnabled
+                    && (component is StaticMeshComponent || component is SkeletalMeshComponent))
+                {
+                    dst.Add(component);
+                }
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode childNode)
+                    CollectGizmoMeshComponents(childNode, dst);
+            }
         }
     }
 }

@@ -61,6 +61,20 @@ namespace Virtual3D.World
         };
 
         /// <summary>
+        /// Follow-up probes for one editor framing solve. The first probe must use
+        /// <see cref="EditorPick"/> to refresh transforms and acceleration data; subsequent
+        /// probes reuse that snapshot without repeatedly rebuilding the scene BVH.
+        /// </summary>
+        public static RayCastQuery EditorFrameProbe => new()
+        {
+            IncludeSkeletalMeshes = true,
+            RefreshAnimation = false,
+            RefreshSkeletalPickCache = false,
+            PreferOpenCL = false,
+            RebuildAcceleration = false
+        };
+
+        /// <summary>
         /// Viewport axis-guide rays during gizmo drag. Static OpenCL batch only;
         /// no BVH rebuild / skeletal refresh (those race overlapped Vulkan).
         /// </summary>
@@ -103,8 +117,13 @@ namespace Virtual3D.World
         /// <summary>0–1 along the cast segment when <see cref="Hit"/>; otherwise 0.</summary>
         public float Fraction { get; set; }
         public Vector3 Position { get; set; }
-        /// <summary>World-space surface normal when available; otherwise zero.</summary>
+        /// <summary>World-space surface normal when available; otherwise zero. Always faces the ray.</summary>
         public Vector3 Normal { get; set; }
+        /// <summary>
+        /// True when the ray left the surface rather than ran into it (its geometric normal
+        /// points along the ray). Lets callers walk out of geometry they started inside.
+        /// </summary>
+        public bool BackFacing { get; set; }
         public Vector3 RayOrigin { get; set; }
         public Vector3 RayDirection { get; set; }
         public GraphNode? HitNode { get; set; }

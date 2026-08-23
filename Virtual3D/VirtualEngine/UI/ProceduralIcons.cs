@@ -1820,9 +1820,89 @@ namespace Virtual3D.UI
         private static Tex2D? _camera128;
         private static Tex2D? _audio128;
         private static Tex2D? _scene128;
+        private static OpaqueContentBounds? _light128Content;
+        private static OpaqueContentBounds? _camera128Content;
+        private static OpaqueContentBounds? _audio128Content;
+
         public static Tex2D Light128 => _light128 ??= CreateLightIcon128();
         public static Tex2D Camera128 => _camera128 ??= CreateCameraIcon128();
         public static Tex2D Audio128 => _audio128 ??= CreateAudioViewportIcon128();
+
+        /// <summary>Opaque pixel bounds of viewport light/camera/sound icons (excludes transparent padding).</summary>
+        public readonly struct OpaqueContentBounds
+        {
+            public OpaqueContentBounds(Vector2 uvMin, Vector2 uvMax, int pixelWidth, int pixelHeight)
+            {
+                UvMin = uvMin;
+                UvMax = uvMax;
+                PixelWidth = pixelWidth;
+                PixelHeight = pixelHeight;
+            }
+
+            public Vector2 UvMin { get; }
+            public Vector2 UvMax { get; }
+            public int PixelWidth { get; }
+            public int PixelHeight { get; }
+        }
+
+        public static OpaqueContentBounds Light128Content =>
+            _light128Content ??= MeasureOpaqueContent(Light128);
+        public static OpaqueContentBounds Camera128Content =>
+            _camera128Content ??= MeasureOpaqueContent(Camera128);
+        public static OpaqueContentBounds Audio128Content =>
+            _audio128Content ??= MeasureOpaqueContent(Audio128);
+
+        /// <summary>
+        /// Screen size for a 128×128 viewport icon when drawn at <paramref name="fullDisplaySize"/>,
+        /// shrunk to the opaque content region only.
+        /// </summary>
+        public static Vector2 ViewportIconDisplaySize(in OpaqueContentBounds content, float fullDisplaySize = 80f)
+        {
+            float scale = fullDisplaySize / 128f;
+            return new Vector2(content.PixelWidth * scale, content.PixelHeight * scale);
+        }
+
+        private static OpaqueContentBounds MeasureOpaqueContent(Tex2D tex, byte alphaThreshold = 24)
+        {
+            byte[] data = tex.GetPixelData();
+            int w = Math.Max(tex.Width, 1);
+            int h = Math.Max(tex.Height, 1);
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * w * 4;
+                for (int x = 0; x < w; x++)
+                {
+                    if (data[row + x * 4 + 3] < alphaThreshold)
+                        continue;
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+
+            if (maxX < minX || maxY < minY)
+            {
+                return new OpaqueContentBounds(Vector2.Zero, Vector2.One, w, h);
+            }
+
+            // One-pixel pad so soft AA edges are not clipped.
+            minX = Math.Max(0, minX - 1);
+            minY = Math.Max(0, minY - 1);
+            maxX = Math.Min(w - 1, maxX + 1);
+            maxY = Math.Min(h - 1, maxY + 1);
+
+            float invW = 1f / w;
+            float invH = 1f / h;
+            return new OpaqueContentBounds(
+                new Vector2(minX * invW, minY * invH),
+                new Vector2((maxX + 1) * invW, (maxY + 1) * invH),
+                maxX - minX + 1,
+                maxY - minY + 1);
+        }
+
         public static Tex2D Scene128 => _scene128 ??= CreateSceneIcon128();
         public static Tex2D Material128 => _material128 ??= CreateMaterialIcon128();
         private static Tex2D? _refresh128;

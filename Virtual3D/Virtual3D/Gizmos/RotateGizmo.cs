@@ -105,8 +105,9 @@ namespace VirtualEditor.Gizmos
                 || EditorGlobals.CurrentGraph == null)
                 return false;
 
-            string? pickedAxis = null;
-            if (!GizmoPicker.TryPickRotateAxis(mousePos, RootNode, camera, viewportSize, radiusScale: GizmoVisualStyle.RingRadius, arcRadians: MathF.PI * 2f, out pickedAxis))
+            // Mesh raycast against ring geometry — must be over the ring, not near it.
+            if (!GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _)
+                || !GizmoPicker.TryMapRotateHandle(handle, out string pickedAxis))
                 return false;
 
             _activeAxis         = pickedAxis;
@@ -115,6 +116,14 @@ namespace VirtualEditor.Gizmos
             CaptureRotateBaseline(mousePos, camera, viewportSize);
             GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Rotate");
             return true;
+        }
+
+        public override bool BlocksScenePick(Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
+        {
+            if (RootNode == null || EditorGlobals.SelectedNode == null)
+                return false;
+            return GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _)
+                && GizmoPicker.TryMapRotateHandle(handle, out _);
         }
 
         public override void ReanchorDrag(Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)

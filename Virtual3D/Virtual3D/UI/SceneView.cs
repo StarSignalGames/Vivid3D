@@ -51,29 +51,95 @@ namespace VirtualEditor.UI
         private bool _captureVirtualMouseValid;
         private const float CaptureRayNdcClamp = 3.0f;
 
-        // Smooth double-click / tree frame camera tween
+        // Smooth double-click / tree frame camera tween.
+        // Sublinear distance pacing: nearby hops keep a readable ease, long jumps stay snappy.
         private bool _frameAnimActive;
         private float _frameAnimElapsed;
-        private const float FrameAnimDuration = 0.28f;
+        private float _frameAnimDuration = 0.45f;
+        private const float FrameAnimMinDuration = 0.42f;
+        private const float FrameAnimMaxDuration = 0.72f;
+        private const float FrameAnimDistanceBias = 0.34f;
+        private const float FrameAnimDistanceScale = 0.11f;
+        private const float FrameAnimAngleBias = 0.34f;
+        private const float FrameAnimAngleScale = 0.18f;
         private Vector3 _frameStartPos;
         private Vector3 _frameEndPos;
         private float _frameStartPitch;
         private float _frameEndPitch;
         private float _frameStartYaw;
         private float _frameEndYaw;
+        private Vector3 _frameLookAt;
+        private Vector3 _frameStartDirection;
+        private Vector3 _frameEndDirection;
+        private float _frameStartRadius;
+        private float _frameEndRadius;
+        private bool _frameUseOrbitPath;
+        private const float FrameFitMargin = 1.1f;
+        private const int FramePathSamples = 12;
+        private static readonly float[] FrameYawCandidates =
+        {
+            0f, 15f, -15f, 30f, -30f, 45f, -45f, 60f, -60f, 90f, -90f, 180f
+        };
+        private static readonly float[] FramePitchCandidates =
+        {
+            0f, 15f, -15f, 30f, -30f
+        };
+
+        private readonly struct FrameTargetSnapshot
+        {
+            public GraphNode Target { get; }
+            public BoundingBox Bounds { get; }
+            public Vector3 Center { get; }
+            public Vector3[] Corners { get; }
+            public float Radius { get; }
+
+            public FrameTargetSnapshot(GraphNode target, BoundingBox bounds)
+            {
+                Target = target;
+                Bounds = bounds;
+                Center = (bounds.Min + bounds.Max) * 0.5f;
+                Corners = bounds.GetCorners();
+                Radius = Math.Max((bounds.Max - bounds.Min).Length * 0.5f, 0.5f);
+            }
+        }
+
+        private readonly struct FramePoseCandidate
+        {
+            public Vector3 Position { get; }
+            public Vector3 Direction { get; }
+            public float RequiredDistance { get; }
+            public float AvailableDistance { get; }
+            public float Score { get; }
+            public bool Fits => AvailableDistance + 1e-3f >= RequiredDistance;
+
+            public FramePoseCandidate(
+                Vector3 position,
+                Vector3 direction,
+                float requiredDistance,
+                float availableDistance,
+                float score)
+            {
+                Position = position;
+                Direction = direction;
+                RequiredDistance = requiredDistance;
+                AvailableDistance = availableDistance;
+                Score = score;
+            }
+        }
 
         // Ctrl+RMB orbit around selection
         private enum OrbitCamState { Idle, Approaching, Orbiting }
         private OrbitCamState _orbitCamState = OrbitCamState.Idle;
         private GraphNode? _orbitTarget;
         private Vector3 _orbitPivot;
-        private float _orbitRadius;
+        /// <summary>Orbit distance locked when Ctrl+RMB orbit begins; occlusion may pull closer temporarily.</summary>
+        private float _orbitDesiredRadius;
         private const float OrbitAlignDotMin = 0.9397f; // cos(20°)
         private const float OrbitFarDistanceFactor = 1.3f;
         private const float OrbitMouseSensitivity = 0.002f;
 
         private const float IconDisplaySize = 80f;
-        private const float IconPickRadius = 128f * 0.7f * 0.5f; // half of prior ~90 px radius (~45 px)
+        private const float FrameOcclusionClearance = 0.1f;
         private const float AxisProbeMaxDistance = 100f;
         private const float AxisProbeLineThickness = 2.5f;
         private const float AxisProbeOriginEpsSq = 1e-6f;
@@ -919,7 +985,8 @@ namespace VirtualEditor.UI
             var sceneCam = GetActiveCamera();
             if (sceneCam != null)
                 CurrentScene.SetActiveCamera(sceneCam);
-            NodeInteractionSystem.UpdateCenterPick();
+            NodeInteractionSystem.UpdateCenterPick(
+                allowClickInput: ProjectInfo.CurrentRunMode == RunMode.Playing);
 
             // IBL task is created at init, but ProjectPath may still be empty on the first
             // SceneView frame — retry until the HDR is found so we don't stay on white stubs.
@@ -1257,11 +1324,8 @@ namespace VirtualEditor.UI
                         Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
                         if (screenPos == Vector2.Zero) continue;
 
-                        Vector2 iconHalf = new Vector2(IconDisplaySize * 0.5f);
-                        Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - iconHalf;
                         Vector4 tint = (EditorGlobals.SelectedNode == cam.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-
-                        renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Camera128, Vector2.Zero, Vector2.One);
+                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Camera128, ProceduralIcons.Camera128Content, tint);
                     }
 
                     // Draw light icons
@@ -1273,11 +1337,8 @@ namespace VirtualEditor.UI
                         Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
                         if (screenPos == Vector2.Zero) continue;
 
-                        Vector2 iconHalf = new Vector2(IconDisplaySize * 0.5f);
-                        Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - iconHalf;
                         Vector4 tint = (EditorGlobals.SelectedNode == light.Owner) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-
-                        renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Light128, Vector2.Zero, Vector2.One);
+                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Light128, ProceduralIcons.Light128Content, tint);
                     }
 
                     // Draw sound icons
@@ -1288,11 +1349,8 @@ namespace VirtualEditor.UI
                         Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
                         if (screenPos == Vector2.Zero) continue;
 
-                        Vector2 iconHalf = new Vector2(IconDisplaySize * 0.5f);
-                        Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - iconHalf;
                         Vector4 tint = (EditorGlobals.SelectedNode == sound) ? new Vector4(1, 1, 0, 1) : Vector4.One;
-
-                        renderer.DrawRect(iconPos, new Vector2(IconDisplaySize, IconDisplaySize), tint, ProceduralIcons.Audio128, Vector2.Zero, Vector2.One);
+                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Audio128, ProceduralIcons.Audio128Content, tint);
                     }
 
                     NavigationEditor.RenderInfluenceOverlay(
@@ -2474,12 +2532,43 @@ namespace VirtualEditor.UI
             if (hit.Hit && hit.HitNode != null && IsGizmoPickNode(hit.HitNode))
                 return true;
 
-            if (!TryGetGizmoScreenMetrics(node, camera, viewportSize, out Vector2 center, out float screenRadius))
+            // Billboard icons (light / camera / sound): use opaque content rect only —
+            // not the old distance-based gizmo halo that blocked empty-space deselect.
+            if (!TryGetBillboardIconContent(node, out ProceduralIcons.OpaqueContentBounds content))
                 return false;
 
-            float dx = localMouseX - center.X;
-            float dy = localMouseY - center.Y;
-            return (dx * dx + dy * dy) <= screenRadius * screenRadius;
+            Vector2 screenPos = ProjectToScreen(node.WorldPosition, camera, viewportSize);
+            if (screenPos == Vector2.Zero)
+                return false;
+
+            Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
+            float dx = localMouseX - screenPos.X;
+            float dy = localMouseY - screenPos.Y;
+            return MathF.Abs(dx) <= size.X * 0.5f && MathF.Abs(dy) <= size.Y * 0.5f;
+        }
+
+        private static bool TryGetBillboardIconContent(GraphNode node, out ProceduralIcons.OpaqueContentBounds content)
+        {
+            if (node is SoundNode)
+            {
+                content = ProceduralIcons.Audio128Content;
+                return true;
+            }
+
+            if (node.GetComponent<GameLight3D>() != null)
+            {
+                content = ProceduralIcons.Light128Content;
+                return true;
+            }
+
+            if (node.GetComponent<CameraComponent>() != null && node.Name != "Editor Camera")
+            {
+                content = ProceduralIcons.Camera128Content;
+                return true;
+            }
+
+            content = default;
+            return false;
         }
 
         private bool TryCommitLightCameraGizmoClick(float localMouseX, float localMouseY, CameraComponent activeCam, Vector2 viewportSize)
@@ -2498,27 +2587,42 @@ namespace VirtualEditor.UI
             return true;
         }
 
+        /// <summary>
+        /// Hit-test light / camera / sound billboard icons against the opaque content
+        /// rectangle (same size/UV crop as draw) — not the full padded 128×128 square.
+        /// </summary>
         private GraphNode? FindIconHoverTarget(float localMouseX, float localMouseY, CameraComponent activeCam, Vector2 viewportSize)
         {
             GraphNode? bestNode = null;
-            float bestDistSq = IconPickRadius * IconPickRadius;
+            float bestDistSq = float.MaxValue;
+
+            void Consider(GraphNode node, Vector3 worldPos, in ProceduralIcons.OpaqueContentBounds content)
+            {
+                Vector2 screenPos = ProjectToScreen(worldPos, activeCam, viewportSize);
+                if (screenPos == Vector2.Zero) return;
+
+                Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
+                float halfW = size.X * 0.5f;
+                float halfH = size.Y * 0.5f;
+                float dx = localMouseX - screenPos.X;
+                float dy = localMouseY - screenPos.Y;
+                if (MathF.Abs(dx) > halfW || MathF.Abs(dy) > halfH)
+                    return;
+
+                float distSq = dx * dx + dy * dy;
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestNode = node;
+                }
+            }
 
             var lights = new List<GameLight3D>();
             FindLightsInGraph(EditorGlobals.CurrentGraph!, lights);
             foreach (var light in lights)
             {
                 if (light.Owner == null) continue;
-                Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
-                if (screenPos == Vector2.Zero) continue;
-
-                float dx = localMouseX - screenPos.X;
-                float dy = localMouseY - screenPos.Y;
-                float distSq = dx * dx + dy * dy;
-                if (distSq <= bestDistSq)
-                {
-                    bestDistSq = distSq;
-                    bestNode = light.Owner;
-                }
+                Consider(light.Owner, light.Owner.WorldPosition, ProceduralIcons.Light128Content);
             }
 
             var cameras = new List<CameraComponent>();
@@ -2526,61 +2630,28 @@ namespace VirtualEditor.UI
             foreach (var cam in cameras)
             {
                 if (cam.Owner == null) continue;
-                Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
-                if (screenPos == Vector2.Zero) continue;
-
-                float dx = localMouseX - screenPos.X;
-                float dy = localMouseY - screenPos.Y;
-                float distSq = dx * dx + dy * dy;
-                if (distSq <= bestDistSq)
-                {
-                    bestDistSq = distSq;
-                    bestNode = cam.Owner;
-                }
+                Consider(cam.Owner, cam.Owner.WorldPosition, ProceduralIcons.Camera128Content);
             }
 
             var sounds = new List<SoundNode>();
             FindSoundNodesInGraph(EditorGlobals.CurrentGraph!, sounds);
             foreach (var sound in sounds)
-            {
-                Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
-                if (screenPos == Vector2.Zero) continue;
-
-                float dx = localMouseX - screenPos.X;
-                float dy = localMouseY - screenPos.Y;
-                float distSq = dx * dx + dy * dy;
-                if (distSq <= bestDistSq)
-                {
-                    bestDistSq = distSq;
-                    bestNode = sound;
-                }
-            }
+                Consider(sound, sound.WorldPosition, ProceduralIcons.Audio128Content);
 
             return bestNode;
         }
 
-        private bool TryGetGizmoScreenMetrics(
-            GraphNode node,
-            CameraComponent camera,
-            Vector2 viewportSize,
-            out Vector2 center,
-            out float screenRadius)
+        private static void DrawViewportIcon(
+            Draw2D renderer,
+            Vector2 screenPos,
+            float titleHeight,
+            Tex2D texture,
+            in ProceduralIcons.OpaqueContentBounds content,
+            Vector4 tint)
         {
-            center = ProjectToScreen(node.WorldPosition, camera, viewportSize);
-            screenRadius = 0f;
-            if (center == Vector2.Zero)
-                return false;
-
-            Vector3 camPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
-            float distance = (node.WorldPosition - camPos).Length;
-            float worldExtent = distance * 0.264f * 1.1f;
-
-            Vector3 right = EditorCameraNode?.WorldMatrix.Row0.Xyz.Normalized() ?? Vector3.UnitX;
-            Vector3 worldOffset = node.WorldPosition + right * worldExtent;
-            Vector2 edge = ProjectToScreen(worldOffset, camera, viewportSize);
-            screenRadius = edge != Vector2.Zero ? (edge - center).Length : 0f;
-            screenRadius = Math.Max(screenRadius, 32f);
-            return true;
+            Vector2 size = ProceduralIcons.ViewportIconDisplaySize(content, IconDisplaySize);
+            Vector2 iconPos = screenPos + new Vector2(0, titleHeight) - size * 0.5f;
+            renderer.DrawRect(iconPos, size, tint, texture, content.UvMin, content.UvMax);
         }
 
         private void DrawSelectedLightCameraAxisProbes(Draw2D renderer, CameraComponent activeCam, Vector2 viewportSize, float titleHeight)
@@ -2977,7 +3048,7 @@ namespace VirtualEditor.UI
             {
                 _orbitCamState = OrbitCamState.Idle;
                 _orbitTarget = null;
-                _orbitRadius = 0f;
+                _orbitDesiredRadius = 0f;
             }
 
             if (!TryComputeFramePose(node, out Vector3 endPos, out float endPitch, out float endYaw))
@@ -2998,6 +3069,7 @@ namespace VirtualEditor.UI
 
                 _orbitTarget = selected;
                 _orbitPivot = pivot;
+                _orbitDesiredRadius = CaptureOrbitDesiredRadius(pivot);
 
                 if (NeedsOrbitApproach(pivot, idealDistance))
                 {
@@ -3029,10 +3101,6 @@ namespace VirtualEditor.UI
             if (_orbitCamState != OrbitCamState.Orbiting)
                 return;
 
-            // Keep pivot locked to the selection's current focus while orbiting.
-            if (TryGetNodeFocus(selected, out Vector3 livePivot, out _))
-                _orbitPivot = livePivot;
-
             _cameraYaw -= mouseDelta.X * OrbitMouseSensitivity;
             _cameraPitch -= mouseDelta.Y * OrbitMouseSensitivity;
             _cameraPitch = MathHelper.Clamp(_cameraPitch, -MathHelper.PiOver2 + 0.1f, MathHelper.PiOver2 - 0.1f);
@@ -3046,14 +3114,11 @@ namespace VirtualEditor.UI
                 return;
 
             _orbitPivot = pivot;
-            Vector3 camPos = EditorCameraNode.WorldPosition;
-            float radius = (camPos - pivot).Length;
-            if (radius < 1e-3f)
-                radius = Math.Max(EditorCamera?.NearPlane * 8f ?? 1f, 1f);
-
-            _orbitRadius = radius;
+            if (_orbitDesiredRadius < 1e-3f)
+                _orbitDesiredRadius = CaptureOrbitDesiredRadius(pivot);
 
             // Lock look-at so the orbit sphere stays centered on the pivot.
+            Vector3 camPos = EditorCameraNode.WorldPosition;
             Vector3 look = pivot - camPos;
             if (look.LengthSquared > 1e-8f)
             {
@@ -3085,7 +3150,18 @@ namespace VirtualEditor.UI
             else
                 forward.Normalize();
 
-            EditorCameraNode.LocalPosition = _orbitPivot - forward * _orbitRadius;
+            float radius = _orbitDesiredRadius;
+            if (_orbitTarget != null && EditorGlobals.CurrentGraph != null)
+            {
+                Vector3 outwardDir = -forward;
+                radius = ComputeOrbitOcclusionLimitedDistance(
+                    _orbitTarget,
+                    _orbitPivot,
+                    outwardDir,
+                    _orbitDesiredRadius);
+            }
+
+            EditorCameraNode.LocalPosition = _orbitPivot - forward * radius;
             EditorCameraNode.UpdateWorldTransform(
                 EditorCameraNode.Parent is GraphNode parent ? parent.WorldMatrix : Matrix4.Identity);
         }
@@ -3097,7 +3173,18 @@ namespace VirtualEditor.UI
 
             _orbitCamState = OrbitCamState.Idle;
             _orbitTarget = null;
-            _orbitRadius = 0f;
+            _orbitDesiredRadius = 0f;
+        }
+
+        private float CaptureOrbitDesiredRadius(Vector3 pivot)
+        {
+            if (EditorCameraNode == null)
+                return Math.Max(EditorCamera?.NearPlane * 8f ?? 1f, 1f);
+
+            float radius = (EditorCameraNode.WorldPosition - pivot).Length;
+            if (radius < 1e-3f)
+                radius = Math.Max(EditorCamera?.NearPlane * 8f ?? 1f, 1f);
+            return radius;
         }
 
         private bool NeedsOrbitApproach(Vector3 pivot, float idealDistance)
@@ -3164,13 +3251,28 @@ namespace VirtualEditor.UI
             if (EditorCameraNode == null || !TryGetNodeFocus(node, out Vector3 center, out float distance))
                 return false;
 
-            Vector3 forward = EditorCameraNode.Forward;
-            if (forward.LengthSquared < 1e-8f)
-                forward = -Vector3.UnitZ;
+            // Place on the viewer side of the target (target → editor camera), at the ideal
+            // framing distance. Occlusion may pull that closer; do not cap to currentDist
+            // or the camera never moves when already nearer than the ideal frame distance.
+            Vector3 camPos = EditorCameraNode.WorldPosition;
+            Vector3 awayFromTarget = camPos - center;
+            float currentViewerDistance = awayFromTarget.Length;
+            Vector3 frameDir;
+            if (awayFromTarget.LengthSquared > 1e-8f)
+                frameDir = awayFromTarget.Normalized();
             else
-                forward.Normalize();
+            {
+                Vector3 forward = EditorCameraNode.Forward;
+                if (forward.LengthSquared < 1e-8f)
+                    forward = -Vector3.UnitZ;
+                else
+                    forward.Normalize();
+                frameDir = -forward;
+            }
 
-            endPos = center - forward * distance;
+            endPos = center + frameDir * distance;
+
+            TryAdjustFramePositionForOcclusion(node, center, currentViewerDistance, ref endPos);
 
             Vector3 look = center - endPos;
             if (look.LengthSquared > 1e-8f)
@@ -3183,6 +3285,189 @@ namespace VirtualEditor.UI
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Walk from the target toward the proposed camera pose. The target's own geometry is
+        /// included: surfaces the ray leaves (back faces — the target's shell, or a wall whose
+        /// slab the focus centre sits inside) are stepped through, and the first surface the ray
+        /// runs into stops the camera <see cref="FrameOcclusionClearance"/> world units short.
+        /// </summary>
+        private void TryAdjustFramePositionForOcclusion(
+            GraphNode target,
+            Vector3 lookAtCenter,
+            float currentViewerDistance,
+            ref Vector3 cameraPos)
+        {
+            Vector3 outward = cameraPos - lookAtCenter;
+            float idealDist = outward.Length;
+            if (idealDist < 1e-4f)
+                return;
+
+            Vector3 outwardDir = outward / idealDist;
+            float allowedDist = ComputeOcclusionLimitedDistance(
+                target, lookAtCenter, outwardDir, idealDist, currentViewerDistance);
+            cameraPos = lookAtCenter + outwardDir * allowedDist;
+        }
+
+        /// <summary>
+        /// Maximum distance from <paramref name="pivot"/> along <paramref name="outwardDir"/>
+        /// before external geometry blocks the path. Target-shell back faces and target
+        /// surfaces on the viewer side are walked through.
+        /// </summary>
+        private float ComputeOcclusionLimitedDistance(
+            GraphNode target,
+            Vector3 pivot,
+            Vector3 outwardDir,
+            float maxDistance,
+            float currentViewerDistance)
+        {
+            GameGraph? graph = EditorGlobals.CurrentGraph;
+            if (graph == null || maxDistance < 1e-4f)
+                return maxDistance;
+
+            EnsureNodeWorldTransforms(target);
+
+            float allowedDist = maxDistance;
+
+            var ignore = new HashSet<GraphNode>();
+            if (EditorCameraNode != null)
+                ignore.Add(EditorCameraNode);
+
+            const float advance = 1e-3f;
+            float traveled = 0f;
+
+            const int maxPasses = 32;
+            for (int pass = 0; pass < maxPasses; pass++)
+            {
+                float remaining = maxDistance - traveled;
+                if (remaining <= advance)
+                    break;
+
+                Vector3 rayStart = pivot + outwardDir * traveled;
+                RayCastHit hit = graph.RayCast(
+                    rayStart,
+                    rayStart + outwardDir * remaining,
+                    onlyGizmos: false,
+                    ignoreNodes: ignore,
+                    ignoreSubtrees: true,
+                    query: RayCastQuery.EditorPick);
+
+                if (!hit.Hit)
+                    break;
+
+                if (hit.HitNode != null
+                    && (IsGizmoPickNode(hit.HitNode) || hit.HitNode.Name == "Editor Camera"))
+                {
+                    AddFrameRayIgnore(ignore, hit);
+                    continue;
+                }
+
+                float hitDistanceFromCenter = traveled + hit.Distance;
+                if (IsFrameTargetHit(target, hit)
+                    && hitDistanceFromCenter <= currentViewerDistance + advance)
+                {
+                    traveled = hitDistanceFromCenter + advance;
+                    continue;
+                }
+
+                if (hit.BackFacing)
+                {
+                    traveled += hit.Distance + advance;
+                    continue;
+                }
+
+                allowedDist = Math.Min(maxDistance, traveled + hit.Distance - FrameOcclusionClearance);
+                if (allowedDist <= 1e-4f)
+                    allowedDist = FrameOcclusionClearance;
+                break;
+            }
+
+            return allowedDist;
+        }
+
+        /// <summary>
+        /// Orbit occlusion: only external geometry can shorten radius. The orbit target subtree
+        /// is ignored entirely so the selected object never pulls the camera inward.
+        /// </summary>
+        private float ComputeOrbitOcclusionLimitedDistance(
+            GraphNode orbitTarget,
+            Vector3 pivot,
+            Vector3 outwardDir,
+            float maxDistance)
+        {
+            GameGraph? graph = EditorGlobals.CurrentGraph;
+            if (graph == null || maxDistance < 1e-4f)
+                return maxDistance;
+
+            float allowedDist = maxDistance;
+
+            var ignore = new HashSet<GraphNode> { orbitTarget };
+            if (EditorCameraNode != null)
+                ignore.Add(EditorCameraNode);
+
+            const float advance = 1e-3f;
+            float traveled = 0f;
+
+            const int maxPasses = 32;
+            for (int pass = 0; pass < maxPasses; pass++)
+            {
+                float remaining = maxDistance - traveled;
+                if (remaining <= advance)
+                    break;
+
+                Vector3 rayStart = pivot + outwardDir * traveled;
+                RayCastHit hit = graph.RayCast(
+                    rayStart,
+                    rayStart + outwardDir * remaining,
+                    onlyGizmos: false,
+                    ignoreNodes: ignore,
+                    ignoreSubtrees: true,
+                    query: RayCastQuery.EditorPick);
+
+                if (!hit.Hit)
+                    break;
+
+                if (hit.HitNode != null
+                    && (IsGizmoPickNode(hit.HitNode) || hit.HitNode.Name == "Editor Camera"))
+                {
+                    AddFrameRayIgnore(ignore, hit);
+                    continue;
+                }
+
+                if (hit.BackFacing)
+                {
+                    traveled += hit.Distance + advance;
+                    continue;
+                }
+
+                allowedDist = Math.Min(maxDistance, traveled + hit.Distance - FrameOcclusionClearance);
+                if (allowedDist <= 1e-4f)
+                    allowedDist = FrameOcclusionClearance;
+                break;
+            }
+
+            return allowedDist;
+        }
+
+        private static bool IsFrameTargetHit(GraphNode target, RayCastHit hit)
+        {
+            GraphNode? node = hit.HitComponent?.Owner ?? hit.HitNode;
+            while (node != null)
+            {
+                if (ReferenceEquals(node, target))
+                    return true;
+                node = node.Parent as GraphNode;
+            }
+            return false;
+        }
+
+        private static void AddFrameRayIgnore(HashSet<GraphNode> ignore, RayCastHit hit)
+        {
+            if (hit.HitComponent != null)
+                ignore.Add(MeshPickUtility.ResolveSelectionNode(hit.HitComponent));
+            if (hit.HitNode != null)
+                ignore.Add(hit.HitNode);
         }
 
         private void EnsureNodeWorldTransforms(GraphNode node)
@@ -3212,11 +3497,36 @@ namespace VirtualEditor.UI
             _frameEndPos = endPos;
             _frameEndPitch = endPitch;
             _frameEndYaw = UnwrapAngleToward(_frameStartYaw, endYaw);
+            _frameAnimDuration = ComputeFrameAnimDuration(
+                _frameStartPos, _frameEndPos, _frameStartPitch, _frameEndPitch, _frameStartYaw, _frameEndYaw);
             _frameAnimElapsed = 0f;
             _frameAnimActive = true;
 
             // Apply first sample immediately so a zero-dt frame still shows motion start.
             ApplyFrameCameraPose(0f);
+        }
+
+        /// <summary>
+        /// Duration uses a floor plus compressed sqrt(distance)/angle terms so short hops
+        /// stay readable while long jumps do not stretch toward a long fixed max.
+        /// </summary>
+        private static float ComputeFrameAnimDuration(
+            Vector3 startPos,
+            Vector3 endPos,
+            float startPitch,
+            float endPitch,
+            float startYaw,
+            float endYaw)
+        {
+            float travel = (endPos - startPos).Length;
+            float yawDelta = MathF.Abs(endYaw - startYaw);
+            float pitchDelta = MathF.Abs(endPitch - startPitch);
+            float angle = MathF.Max(yawDelta, pitchDelta);
+
+            float byDistance = FrameAnimDistanceBias + FrameAnimDistanceScale * MathF.Sqrt(travel);
+            float byAngle = FrameAnimAngleBias + FrameAnimAngleScale * MathF.Sqrt(angle);
+            float duration = MathF.Max(byDistance, byAngle);
+            return Math.Clamp(duration, FrameAnimMinDuration, FrameAnimMaxDuration);
         }
 
         private void CancelFrameCameraAnimation()
@@ -3230,10 +3540,11 @@ namespace VirtualEditor.UI
             if (!_frameAnimActive || EditorCameraNode == null)
                 return;
 
+            float duration = Math.Max(_frameAnimDuration, 1e-3f);
             _frameAnimElapsed += Math.Max(dt, 0f);
-            float u = Math.Clamp(_frameAnimElapsed / FrameAnimDuration, 0f, 1f);
-            // Ease-out cubic: fast start, settles cleanly on the framed pose.
-            float t = 1f - MathF.Pow(1f - u, 3f);
+            float u = Math.Clamp(_frameAnimElapsed / duration, 0f, 1f);
+            // Smoothstep ease: softer than cubic ease-in-out so far moves don't linger mid-path.
+            float t = u * u * (3f - 2f * u);
             ApplyFrameCameraPose(t);
 
             if (u >= 1f)

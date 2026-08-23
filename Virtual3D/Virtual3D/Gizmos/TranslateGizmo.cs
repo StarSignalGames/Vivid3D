@@ -52,16 +52,16 @@ namespace VirtualEditor.Gizmos
                 return false;
             }
 
-            string? pickedAxis = null;
             // Pick against the last presented gizmo pose. Do not UpdateWorldTransform
             // here — that races an in-flight Vulkan record (0xC0000409).
             if (RootNode == null)
                 EnsureMeshesBuilt();
             if (RootNode == null)
                 return false;
-            if (!GizmoPicker.TryPickTranslateAxis(
-                    mousePos, RootNode, camera, viewportSize,
-                    axisLengthScale: 1.05f, includePlanes: true, out pickedAxis))
+
+            // Mesh raycast against arrow / plane geometry — must be over the axis, not near it.
+            if (!GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _)
+                || !GizmoPicker.TryMapTranslateHandle(handle, out string pickedAxis))
                 return false;
 
             _activeAxis = pickedAxis;
@@ -76,10 +76,8 @@ namespace VirtualEditor.Gizmos
         {
             if (RootNode == null || EditorGlobals.SelectedNode == null)
                 return false;
-            return GizmoPicker.TryPickTranslateAxis(
-                mousePos, RootNode, camera, viewportSize,
-                axisLengthScale: 1.15f, includePlanes: true, out _,
-                hitRadiusPx: GizmoPicker.ScenePickBlockRadiusPx);
+            return GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _)
+                && GizmoPicker.TryMapTranslateHandle(handle, out _);
         }
 
         private void SyncVisual(CameraComponent camera)

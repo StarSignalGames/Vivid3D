@@ -30,9 +30,10 @@ namespace Virtual3D.World
         /// Ray-picks the exact center of the current play/game viewport and updates
         /// <see cref="CurrentTarget"/> when an Interaction-enabled node is hit by its
         /// collision type within <see cref="GraphNode.InteractionRange"/>.
-        /// Also handles RMB → <see cref="NodeInteraction.Clicked"/>.
+        /// Also handles RMB → <see cref="NodeInteraction.Clicked"/> when
+        /// <paramref name="allowClickInput"/> is true.
         /// </summary>
-        public static void UpdateCenterPick()
+        public static void UpdateCenterPick(bool allowClickInput = true)
         {
             CurrentTarget = null;
             HitPoint = Vector3.Zero;
@@ -89,7 +90,7 @@ namespace Virtual3D.World
             HitPoint = bestHit;
             CurrentDistance = bestDist;
 
-            if (GameInput.IsButtonPressed((int)MouseButton.Right))
+            if (allowClickInput && GameInput.IsButtonPressed((int)MouseButton.Right))
                 InvokeClicked(bestNode);
         }
 

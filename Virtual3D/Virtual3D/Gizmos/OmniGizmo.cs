@@ -174,11 +174,14 @@ namespace VirtualEditor.Gizmos
             if (button != MouseButton.Left || EditorGlobals.SelectedNode == null || RootNode == null || EditorGlobals.CurrentGraph == null)
                 return false;
 
-            string? pickedAxis = null;
-            if (GizmoPicker.TryPickTranslateAxis(mousePos, RootNode, camera, viewportSize, axisLengthScale: 1.0f, includePlanes: false, out pickedAxis))
+            // Single mesh raycast — activate only when the cursor is over a handle.
+            if (!GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _))
+                return false;
+
+            if (GizmoPicker.TryMapTranslateHandle(handle, out string translateAxis) && translateAxis.Length == 1)
             {
                 _activeAction = "Translate";
-                _activeAxis = pickedAxis;
+                _activeAxis = translateAxis;
                 _isDragging = true;
                 CaptureOmniTranslateBaseline(mousePos, camera, viewportSize);
                 GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Move");
@@ -186,11 +189,11 @@ namespace VirtualEditor.Gizmos
                 return true;
             }
 
-            if (GizmoPicker.TryPickRotateAxis(mousePos, RootNode, camera, viewportSize, radiusScale: GizmoVisualStyle.OmniIdleRingRadius, arcRadians: GizmoVisualStyle.OmniIdleArcRadians, out pickedAxis))
+            if (GizmoPicker.TryMapRotateHandle(handle, out string rotateAxis))
             {
                 _activeAction = "Rotate";
-                _activeAxis = pickedAxis;
-                _previousActiveAxis = pickedAxis;
+                _activeAxis = rotateAxis;
+                _previousActiveAxis = rotateAxis;
                 _isDragging = true;
                 _initialMousePos = mousePos;
                 _initialNodeRot = EditorGlobals.SelectedNode.LocalRotation;
@@ -202,6 +205,16 @@ namespace VirtualEditor.Gizmos
             }
 
             return false;
+        }
+
+        public override bool BlocksScenePick(Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
+        {
+            if (RootNode == null || EditorGlobals.SelectedNode == null)
+                return false;
+            if (!GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _))
+                return false;
+            return (GizmoPicker.TryMapTranslateHandle(handle, out string t) && t.Length == 1)
+                || GizmoPicker.TryMapRotateHandle(handle, out _);
         }
 
         private void CaptureOmniTranslateBaseline(Vector2 mousePos, CameraComponent camera, Vector2 viewportSize)
