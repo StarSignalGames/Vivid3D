@@ -22,6 +22,11 @@ namespace VirtualEditor.Gizmos
             ClearDragVisual();
         }
 
+        /// <summary>Per-frame tick. Align animation and similar live gizmo work run here.</summary>
+        public virtual void Update(float dt)
+        {
+        }
+
         protected void SetTranslateVisual(
             string axisLabel,
             Vector3 worldStart,

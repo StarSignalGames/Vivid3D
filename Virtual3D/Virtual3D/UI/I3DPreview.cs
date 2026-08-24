@@ -12,6 +12,7 @@ using Virtual3D.UI;
 using Virtual3D.World;
 using VirtualEditor;
 using VirtualEditor.Gizmos;
+using VirtualEditor.UI;
 using Font = Virtual3D.Draw.Font;
 
 namespace VirtualEditor.UI
@@ -259,6 +260,7 @@ namespace VirtualEditor.UI
 
             float dt = (float)args.Time;
             _previewRenderAccumulator += dt;
+            EditorGlobals.CurrentGizmo?.Update(dt);
 
             // Absolute cursor orbit (MouseState.Delta is often 0 at uncapped editor update rates).
             UpdateOrbitFromInput();
@@ -678,6 +680,18 @@ namespace VirtualEditor.UI
 
         private void UpdateActiveGizmo()
         {
+            bool replace = EditorGlobals.EditMode switch
+            {
+                ObjectEditMode.Omni => EditorGlobals.CurrentGizmo is not OmniGizmo,
+                ObjectEditMode.Translate => EditorGlobals.CurrentGizmo is not TranslateGizmo,
+                ObjectEditMode.Rotate => EditorGlobals.CurrentGizmo is not RotateGizmo,
+                ObjectEditMode.Scale => EditorGlobals.CurrentGizmo is not ScaleGizmo,
+                ObjectEditMode.Align => EditorGlobals.CurrentGizmo is not AlignGizmo,
+                _ => EditorGlobals.CurrentGizmo != null
+            };
+            if (replace)
+                EditorGlobals.CurrentGizmo?.CancelDrag();
+
             if (EditorGlobals.EditMode == ObjectEditMode.Omni)
             {
                 if (EditorGlobals.CurrentGizmo is not OmniGizmo)
@@ -708,6 +722,14 @@ namespace VirtualEditor.UI
                 {
                     RemoveCurrentGizmoRoot();
                     EditorGlobals.CurrentGizmo = new ScaleGizmo();
+                }
+            }
+            else if (EditorGlobals.EditMode == ObjectEditMode.Align)
+            {
+                if (EditorGlobals.CurrentGizmo is not AlignGizmo)
+                {
+                    RemoveCurrentGizmoRoot();
+                    EditorGlobals.CurrentGizmo = new AlignGizmo();
                 }
             }
             else

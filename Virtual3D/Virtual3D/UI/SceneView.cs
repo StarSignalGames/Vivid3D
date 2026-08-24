@@ -40,6 +40,10 @@ namespace VirtualEditor.UI
         private TerrainBrushGizmo? _terrainBrushGizmo;
         private bool _isBrushPainting;  // true while LMB held in terrain mode
         private bool _gizmoDragPausedOutside;
+        private bool _middlePanActive;
+        private const float CameraAltSlowFactor = 2.5f;
+        private const float WheelDollyUnits = 2.0f;
+        private const float MiddlePanUnitsPerPixel = 0.022f;
         private bool _defer3dAfterPresent;
         private bool _useDx12Deferred;
         private CameraComponent? _deferred3dCamera;
@@ -958,6 +962,7 @@ namespace VirtualEditor.UI
             base.OnUpdate(args);
             float dt = (float)args.Time;
             _totalTime += dt;
+            EditorGlobals.CurrentGizmo?.Update(dt);
 
             // GameRenderer is created lazily on first OnRender — skip until then.
             if (GameRenderer == null)
@@ -1077,12 +1082,21 @@ namespace VirtualEditor.UI
                 bool userLook = GameInput.IsButtonDown((int)MouseButton.Right);
                 bool userFly = false;
                 GraphNode? selected = EditorGlobals.SelectedNode;
-                bool wantOrbit = ctrlHeld && userLook && selected != null;
+                bool userPan = false;
+                if (_middlePanActive)
+                {
+                    if (!GameInput.IsButtonDown((int)MouseButton.Middle))
+                        _middlePanActive = false;
+                    else
+                        userPan = true;
+                }
+                bool wantOrbit = ctrlHeld && userLook && selected != null && !userPan;
 
                 // Don't fly the camera while typing in a properties text/number field.
                 if (!GameUI.FocusedControlIsTextInput())
                 {
                     float moveSpeed = GameInput.IsKeyDown(Keys.LeftShift) || GameInput.IsKeyDown(Keys.RightShift) ? 25.0f : 10.0f;
+                    moveSpeed *= GetEditorCameraSpeedScale();
                     Vector3 moveDir = Vector3.Zero;
                     if (GameInput.IsKeyDown(Keys.W)) moveDir += new Vector3(0, 0, -1);
                     if (GameInput.IsKeyDown(Keys.S)) moveDir += new Vector3(0, 0, 1);
@@ -1101,8 +1115,21 @@ namespace VirtualEditor.UI
                     }
                 }
 
+                if (userPan)
+                {
+                    CancelOrbitCamera();
+                    CancelFrameCameraAnimation();
+                    float pan = MiddlePanUnitsPerPixel * GetEditorCameraSpeedScale();
+                    Vector3 panDelta = new Vector3(
+                        -GameInput.MouseDeltaX * pan,
+                        GameInput.MouseDeltaY * pan,
+                        0f);
+                    if (panDelta.LengthSquared > 0f)
+                        camNode.Move(panDelta, TransformSpace.Local);
+                }
+
                 // Ctrl+RMB orbit is handled in UpdateCapturedPointerInteractions (screen wrap / off-view).
-                if (!wantOrbit && !userFly)
+                if (!wantOrbit && !userFly && !userPan)
                 {
                     if (_orbitCamState != OrbitCamState.Idle)
                         CancelOrbitCamera();
@@ -1137,7 +1164,7 @@ namespace VirtualEditor.UI
 
             UpdateCapturedPointerInteractions(dt);
 
-            if (GameRenderer != null)
+            if (!EditorGlobals.IsSceneLoading && GameRenderer != null)
             {
                 GameRenderer.Update(dt);
             }
@@ -1206,6 +1233,21 @@ namespace VirtualEditor.UI
             }
 
             var activeCam = GetActiveCamera();
+            if (EditorGlobals.IsSceneLoading)
+            {
+                Vector2 origin = new Vector2(0, titleHeight);
+                renderer.DrawRect(origin, viewportSize, new Vector4(0.04f, 0.045f, 0.06f, 1f), null);
+                if (font != null)
+                {
+                    string msg = "Loading scene…";
+                    Vector2 m = font.MeasureString(msg, 0.85f);
+                    font.DrawString(renderer, msg,
+                        origin + new Vector2((viewportSize.X - m.X) * 0.5f, viewportSize.Y * 0.5f - 8f),
+                        0.85f, Vector4.One);
+                }
+                return;
+            }
+
             bool canRender = EditorGlobals.CurrentGraph != null && activeCam != null && GameRenderer != null
                 && (useDx12 ? _dxCtx != null : rt != null);
             bool waitingHdr = IsWaitingForAuthoredHdrIbl;
@@ -1710,6 +1752,13 @@ namespace VirtualEditor.UI
             if (OwnerUI != null) GameUI.FocusedControl = null;
             if (ProjectInfo.CurrentRunMode == RunMode.Playing) return;
 
+            if (button == MouseButton.Middle)
+            {
+                if (TryGetViewportMouse(out _, out _))
+                    _middlePanActive = true;
+                return;
+            }
+
             // ── Terrain editing mode ───────────────────────────────────────────
             if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
             {
@@ -1723,6 +1772,7 @@ namespace VirtualEditor.UI
             }
 
             Console.WriteLine($"[SceneView] OnMouseDown: button={button}, OwnerUI={(OwnerUI != null ? "Not Null" : "Null")}, CurrentGraph={(EditorGlobals.CurrentGraph != null ? "Not Null" : "Null")}, Camera={(EditorCamera != null ? "Not Null" : "Null")}");
+
             if (button == MouseButton.Left && OwnerUI != null)
             {
                 if (EditorGlobals.CurrentGraph != null && EditorCamera != null)
@@ -1898,6 +1948,7 @@ namespace VirtualEditor.UI
 
             bool wantOrbit = EditorCameraNode != null
                 && ProjectInfo.CurrentRunMode != RunMode.Playing
+                && !_middlePanActive
                 && GameInput.IsKeyDown(Keys.LeftControl)
                 && GameInput.IsButtonDown((int)MouseButton.Right)
                 && EditorGlobals.SelectedNode != null;
@@ -2035,9 +2086,32 @@ namespace VirtualEditor.UI
                 && viewportSize.X > 1f && viewportSize.Y > 1f;
         }
 
+        public override bool OnMouseWheel(Vector2 offset)
+        {
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing
+                || EditorCameraNode == null
+                || MathF.Abs(offset.Y) < 1e-6f
+                || !TryGetViewportMouse(out _, out _))
+                return false;
+
+            float step = WheelDollyUnits * GetEditorCameraSpeedScale();
+            EditorCameraNode.Move(new Vector3(0f, 0f, -offset.Y * step), TransformSpace.Local);
+            CancelOrbitCamera();
+            CancelFrameCameraAnimation();
+            return true;
+        }
+
+        private static float GetEditorCameraSpeedScale()
+        {
+            return GameInput.IsKeyDown(Keys.LeftAlt) ? 1f / CameraAltSlowFactor : 1f;
+        }
+
         public override void OnMouseUp(MouseButton button)
         {
             base.OnMouseUp(button);
+            if (button == MouseButton.Middle)
+                _middlePanActive = false;
+
             _isBrushPainting = false;
             _gizmoDragPausedOutside = false;
             if (EditorGlobals.CurrentGizmo != null)
@@ -2383,7 +2457,10 @@ namespace VirtualEditor.UI
                 if (node.Name != "Editor Camera" && 
                     node.Name != "Translation Gizmo" && node.Name != "Gizmo_X" && node.Name != "Gizmo_Y" && node.Name != "Gizmo_Z" &&
                     node.Name != "Rotation Gizmo" && node.Name != "Gizmo_RotX" && node.Name != "Gizmo_RotY" && node.Name != "Gizmo_RotZ" &&
-                    node.Name != "Omni Gizmo")
+                    node.Name != "Omni Gizmo" && node.Name != "Align Gizmo" &&
+                    node.Name != "Gizmo_XP" && node.Name != "Gizmo_XN" &&
+                    node.Name != "Gizmo_YP" && node.Name != "Gizmo_YN" &&
+                    node.Name != "Gizmo_ZP" && node.Name != "Gizmo_ZN")
                 {
                     list.Add(node);
                 }
@@ -2393,6 +2470,18 @@ namespace VirtualEditor.UI
 
         private void UpdateActiveGizmo()
         {
+            bool replace = EditorGlobals.EditMode switch
+            {
+                ObjectEditMode.Omni => EditorGlobals.CurrentGizmo is not OmniGizmo,
+                ObjectEditMode.Translate => EditorGlobals.CurrentGizmo is not TranslateGizmo,
+                ObjectEditMode.Rotate => EditorGlobals.CurrentGizmo is not RotateGizmo,
+                ObjectEditMode.Scale => EditorGlobals.CurrentGizmo is not ScaleGizmo,
+                ObjectEditMode.Align => EditorGlobals.CurrentGizmo is not AlignGizmo,
+                _ => EditorGlobals.CurrentGizmo != null
+            };
+            if (replace)
+                EditorGlobals.CurrentGizmo?.CancelDrag();
+
             if (EditorGlobals.EditMode == ObjectEditMode.Omni)
             {
                 if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is OmniGizmo))
@@ -2437,6 +2526,17 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new ScaleGizmo();
                 }
             }
+            else if (EditorGlobals.EditMode == ObjectEditMode.Align)
+            {
+                if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is AlignGizmo))
+                {
+                    if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    {
+                        EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                    }
+                    EditorGlobals.CurrentGizmo = new AlignGizmo();
+                }
+            }
             else
             {
                 if (EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.RootNode != null && EditorGlobals.CurrentGraph != null)
@@ -2459,13 +2559,16 @@ namespace VirtualEditor.UI
             return node.Name is "Gizmo_X" or "Gizmo_Y" or "Gizmo_Z"
                 or "Gizmo_XY" or "Gizmo_YZ" or "Gizmo_XZ"
                 or "Gizmo_RotX" or "Gizmo_RotY" or "Gizmo_RotZ"
-                or "Gizmo_Center";
+                or "Gizmo_Center"
+                or "Gizmo_XP" or "Gizmo_XN"
+                or "Gizmo_YP" or "Gizmo_YN"
+                or "Gizmo_ZP" or "Gizmo_ZN";
         }
 
         private static bool IsGizmoPickNode(GraphNode node)
         {
             if (IsGizmoAxisNode(node)) return true;
-            return node.Name is "Translation Gizmo" or "Rotation Gizmo" or "Omni Gizmo" or "Scale Gizmo";
+            return node.Name is "Translation Gizmo" or "Rotation Gizmo" or "Omni Gizmo" or "Scale Gizmo" or "Align Gizmo";
         }
 
         private static bool IsLightOrCameraNode(GraphNode node)

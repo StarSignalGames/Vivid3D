@@ -709,8 +709,8 @@ namespace Virtual3D.Draw
         private const int MINIMAL_GLOBAL_VERTICES = 262144;
         private const int MINIMAL_GLOBAL_INDICES = 786432;
 
-        private readonly int _maxGlobalVertices;
-        private readonly int _maxGlobalIndices;
+        private int _maxGlobalVertices;
+        private int _maxGlobalIndices;
         private readonly bool _minimalToolPreview;
         private readonly bool _enableParticles;
 
@@ -1007,7 +1007,8 @@ namespace Virtual3D.Draw
             Format gizmoFmt = HdrDisplay.PresentColorFormat;
             var gizmoFormats = new[] { VulkanConversions.FromVk(gizmoFmt) };
             var gizmoBlends = new[] { Virtual3D.Graphics.BlendState.Alpha };
-            _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, true, false,
+            // Depth test off: editor gizmos must draw on top of scene geometry.
+            _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, false, false,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
                 vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                 colorFormat: gizmoFmt, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
@@ -1146,7 +1147,8 @@ namespace Virtual3D.Draw
                 var gizmoFragCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.frag.spv");
                 var gizmoFormats = new[] { VulkanConversions.FromVk(want) };
                 var gizmoBlends = new[] { Virtual3D.Graphics.BlendState.Alpha };
-                _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, true, false,
+                // Depth test off: editor gizmos must draw on top of scene geometry.
+                _halGizmoPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, false, false,
                     new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
                     vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
                     colorFormat: want, colorFormats: gizmoFormats, colorBlends: gizmoBlends,
@@ -2522,13 +2524,66 @@ namespace Virtual3D.Draw
 
         public static void InvalidateMeshAll(Mesh mesh)
         {
+            VulkanRasterManager[] snapshot;
             lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.InvalidateMesh(mesh);
+        }
+
+        /// <summary>
+        /// Drop packed atlas entries so a new/loaded scene can re-upload into the same GPU buffers.
+        /// Call after GPU idle; in-flight draws must not still read the old packing.
+        /// </summary>
+        public static void ResetAllGlobalMeshAtlases()
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.ResetGlobalMeshAtlas();
+        }
+
+        /// <summary>
+        /// Unregister GPU particle emitters and kill live particles on every raster manager.
+        /// Call after GPU idle when the scene graph is cleared or replaced.
+        /// </summary>
+        public static void ResetAllParticleSystems()
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.ParticleSystem?.ResetForSceneChange();
+        }
+
+        public void ResetGlobalMeshAtlas()
+        {
+            WaitForGpuIdle();
+            lock (_globalMeshToIndex)
             {
-                foreach (var rm in _instances)
-                {
-                    rm.InvalidateMesh(mesh);
-                }
+                ClearGlobalMeshAtlasCpu();
+                _odoMeshToAssetIndex.Clear();
+                _odoRegisteredAssets.Clear();
+                _odoGroupDataList.Clear();
+                _odoClusterDataList.Clear();
+                _odoClusterVertexDataList.Clear();
+                _odoIndexDataList.Clear();
+                _odoStaticBuffersDirty = true;
+                _forceResolveBufferRebuild = true;
+                _meshDataDirty = true;
+                _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
             }
+        }
+
+        private void ClearGlobalMeshAtlasCpu()
+        {
+            _globalMeshToIndex.Clear();
+            _globalMeshData.Clear();
+            _globalMeshIndexCounts.Clear();
+            _globalMeshes.Clear();
+            _globalVertexCount = 0;
+            _globalIndexCount = 0;
         }
 
         public void InvalidateMesh(Mesh mesh)
@@ -4372,6 +4427,86 @@ namespace Virtual3D.Draw
                 LastSceneMaxLodLevels);
         }
 
+        private static int NextAtlasCapacity(int current, int needed)
+        {
+            long cap = Math.Max(current, 1);
+            while (cap < needed)
+            {
+                cap *= 2;
+                if (cap > int.MaxValue / 2)
+                    return needed;
+            }
+            return (int)cap;
+        }
+
+        private bool EnsureGlobalMeshCapacity(int extraVerts, int extraIndices)
+        {
+            int needV = _globalVertexCount + extraVerts;
+            int needI = _globalIndexCount + extraIndices;
+            if (needV <= _maxGlobalVertices && needI <= _maxGlobalIndices)
+                return true;
+
+            int newV = _maxGlobalVertices;
+            int newI = _maxGlobalIndices;
+            if (needV > newV) newV = NextAtlasCapacity(newV, needV);
+            if (needI > newI) newI = NextAtlasCapacity(newI, needI);
+            return TryGrowGlobalMeshBuffers(newV, newI);
+        }
+
+        private bool TryGrowGlobalMeshBuffers(int newMaxVerts, int newMaxIndices)
+        {
+            WaitForGpuIdle();
+
+            Virtual3D.Graphics.GPUBuffer? newVerts = null;
+            Virtual3D.Graphics.GPUBuffer? newIndices = null;
+            try
+            {
+                newVerts = CreateBuffer(
+                    (ulong)newMaxVerts * (ulong)sizeof(RTVertex),
+                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
+                    MemoryPropertyFlags.DeviceLocalBit);
+                newIndices = CreateBuffer(
+                    (ulong)newMaxIndices * 4ul,
+                    BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
+                    MemoryPropertyFlags.DeviceLocalBit);
+            }
+            catch (Exception ex) when (ex is GpuOutOfMemoryException or OutOfMemoryException)
+            {
+                newVerts?.Dispose();
+                newIndices?.Dispose();
+                MemoryPressure.NotifyExhausted(
+                    $"Could not grow the mesh GPU atlas to {newMaxVerts:N0} verts / {newMaxIndices:N0} indices. {ex.Message}");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                newVerts?.Dispose();
+                newIndices?.Dispose();
+                Console.WriteLine($"[VulkanRaster] Mesh atlas grow failed: {ex.Message}");
+                MemoryPressure.NotifyExhausted($"GPU mesh atlas allocation failed: {ex.Message}");
+                return false;
+            }
+
+            var live = new List<Mesh>(_globalMeshes);
+            _globalVertexBuffer?.Dispose();
+            _globalIndexBuffer?.Dispose();
+            _globalVertexBuffer = newVerts;
+            _globalIndexBuffer = newIndices;
+            _maxGlobalVertices = newMaxVerts;
+            _maxGlobalIndices = newMaxIndices;
+            ClearGlobalMeshAtlasCpu();
+
+            Console.WriteLine($"[VulkanRaster] Grew global mesh atlas to {newMaxVerts:N0} verts / {newMaxIndices:N0} indices (~{((ulong)newMaxVerts * (ulong)sizeof(RTVertex) + (ulong)newMaxIndices * 4ul) / (1024ul * 1024ul)} MB).");
+
+            foreach (var liveMesh in live)
+                GetOrRegisterMeshGlobal(liveMesh);
+
+            _forceResolveBufferRebuild = true;
+            _meshDataDirty = true;
+            _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
+            return true;
+        }
+
         private uint GetOrRegisterMeshGlobal(Mesh mesh)
         {
             if (mesh.ExcludeFromShadows)
@@ -4384,14 +4519,24 @@ namespace Virtual3D.Draw
                 Console.WriteLine($"[VulkanRaster] Mesh (id={mesh.MeshId}) was not pre-registered on the main thread — skipping render-thread GPU upload to avoid device lost.");
                 return 0;
             }
-            
-            var res = _rt.GetOrImportMesh(mesh);
+
+            Virtual3D.Draw.VulkanMeshResource res;
+            try
+            {
+                res = _rt.GetOrImportMesh(mesh);
+            }
+            catch (Exception ex) when (ex is GpuOutOfMemoryException or OutOfMemoryException)
+            {
+                MemoryPressure.NotifyExhausted($"Failed to upload mesh id={mesh.MeshId} ({mesh.Vertices.Length:N0} verts): {ex.Message}");
+                return 0;
+            }
+
             uint vCount = (uint)mesh.Vertices.Length;
             uint iCount = (uint)mesh.Indices.Length;
 
-            if (_globalVertexCount + (int)vCount > _maxGlobalVertices || _globalIndexCount + (int)iCount > _maxGlobalIndices)
+            if (!EnsureGlobalMeshCapacity((int)vCount, (int)iCount))
             {
-                Console.WriteLine($"[VulkanRaster] Global mesh buffer full — skipping mesh id={mesh.MeshId} ({vCount} verts, {iCount} indices).");
+                Console.WriteLine($"[VulkanRaster] Could not grow global mesh atlas — skipping mesh id={mesh.MeshId} ({vCount} verts, {iCount} indices).");
                 return 0;
             }
 

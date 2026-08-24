@@ -1,6 +1,7 @@
 #version 450
 
-// MSAA gizmo fragment. Occludes against 1× scene depth without an MSAA depth target.
+// MSAA gizmo fragment. Always on top — no scene-depth occlusion
+// (editor handles must remain visible through geometry).
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneDepth;
 
@@ -11,8 +12,7 @@ layout(location = 0) out vec4 FragColor;
 
 void main()
 {
-    float sceneZ = texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
-    if (gl_FragCoord.z > sceneZ)
-        discard;
+    // Keep uSceneDepth bound for layout compatibility with the overlay MSAA
+    // descriptor set; depth is intentionally unused so gizmos never hide.
     FragColor = vColor;
 }

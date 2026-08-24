@@ -215,7 +215,7 @@ namespace VirtualEditor.UI
             for (int i = 0; i < sidebarLabels.Length; i++)
             {
                 var cat = categories[i];
-                if (cat != EditorHubCategory.All && !_workspaces.Any(w => w.Category == cat))
+                if (cat != EditorHubCategory.All && !_workspaces.Any(w => w.Category == cat && !w.Hidden))
                     continue;
                 var item = new EditorHubSidebarItem
                 {
@@ -335,6 +335,7 @@ namespace VirtualEditor.UI
                 _themeSelector.Position = new Vector2(w - 196f, h - FooterHeight + 10f);
                 _themeSelector.Size = new Vector2(176f, 24f);
             }
+
 
             float sidebarTop = HeaderHeight + 12f;
             float itemH = 34f;
@@ -538,6 +539,9 @@ namespace VirtualEditor.UI
             string q = _searchQuery.Trim();
             foreach (var ws in _workspaces)
             {
+                if (ws.Hidden)
+                    continue;
+
                 if (_activeCategory != EditorHubCategory.All && ws.Category != _activeCategory)
                     continue;
 
@@ -574,11 +578,11 @@ namespace VirtualEditor.UI
                 new("map-editor", "Map Editor", "Design 2D maps, tiles, and world layout data.",
                     EditorHubCategory.Scene, false,
                     ProceduralIcons.Clean32, new Vector4(0.25f, 0.72f, 0.55f, 1f),
-                    () => new SMapEditor(), "map", "2d", "tile"),
+                    () => new SMapEditor(), "map", "2d", "tile") { Hidden = true },
                 new("fx-designer", "FX Designer", "Author particle systems, visual effects, and emitters.",
                     EditorHubCategory.Shading, false,
                     ProceduralIcons.PFX32, new Vector4(0.95f, 0.55f, 0.25f, 1f),
-                    () => new SFXDesigner(), "vfx", "particles", "effects"),
+                    () => new SFXDesigner(), "vfx", "particles", "effects") { Hidden = true },
                 new("s3d-particle-fx", "S3D Particle FX", "Author 3D particle effects with scene preview and docking layout.",
                     EditorHubCategory.Shading, false,
                     ProceduralIcons.PFX32, new Vector4(0.90f, 0.40f, 0.65f, 1f),
@@ -586,7 +590,7 @@ namespace VirtualEditor.UI
                 new("postprocess-designer", "Post Process Designer", "Tune bloom, color grading, and screen-space effects.",
                     EditorHubCategory.Shading, false,
                     ProceduralIcons.PostProcess32, new Vector4(0.65f, 0.35f, 0.85f, 1f),
-                    () => new SPostProcessDesigner(), "post", "bloom", "color"),
+                    () => new SPostProcessDesigner(), "post", "bloom", "color") { Hidden = true },
                 new("gui-designer", "GUI Designer", "Build menus, HUD layouts, and interactive UI screens.",
                     EditorHubCategory.UI, false,
                     ProceduralIcons.Window32, new Vector4(0.30f, 0.70f, 0.85f, 1f),
@@ -613,6 +617,7 @@ namespace VirtualEditor.UI
             public Vector4 Accent { get; }
             public Func<State> Create { get; }
             public string[] Tags { get; }
+            public bool Hidden { get; init; }
 
             public WorkspaceDef(string id, string title, string description, EditorHubCategory category, bool defaultPinned,
                 Tex2D? icon, Vector4 accent, Func<State> create, params string[] tags)

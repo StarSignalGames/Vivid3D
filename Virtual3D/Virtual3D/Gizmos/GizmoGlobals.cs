@@ -10,5 +10,16 @@ namespace VirtualEditor.Gizmos
 
         public static bool RotateStepMode { get; set; }
         public static bool TranslateStepMode { get; set; }
+
+        /// <summary>
+        /// When true, Align gizmo also rotates the node so local +Y matches the hit normal.
+        /// </summary>
+        public static bool AlignToNormal { get; set; } = true;
+
+        /// <summary>
+        /// When true with Align to Normal, extra ring raycasts average the hit normal
+        /// so slight surface bumpiness does not tilt the object.
+        /// </summary>
+        public static bool SmartAlign { get; set; } = true;
     }
 }

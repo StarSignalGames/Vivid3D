@@ -61,6 +61,23 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>
+        /// Drop GPU mesh atlases and per-mesh buffers after a scene is cleared or replaced
+        /// so reloads do not leak packed geometry until the atlas overflows.
+        /// </summary>
+        public static void ReleaseSceneGpuResources()
+        {
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                    r.WaitForActiveRenderTask();
+            }
+
+            VulkanRasterManager.ResetAllGlobalMeshAtlases();
+            VulkanRasterManager.ResetAllParticleSystems();
+            VulkanRTManager.Current?.ClearMeshCache();
+        }
+
         public static GameRenderer? Current { get; set; }
 
         public ECSWorld World => _ecsWorld;
@@ -151,8 +168,22 @@ namespace Virtual3D.Draw
         /// </summary>
         public static bool ForceTraditionalPointShadowCubes { get; set; }
 
-        /// <summary>GPU-driven virtual shadow maps for directional and spot lights.</summary>
-        public static bool EnableVirtualShadowMaps { get; set; } = true;
+        /// <summary>
+        /// Scene/editor preference for atlas VSM. Runtime currently ignores this
+        /// (<see cref="EnableVirtualShadowMaps"/> is forced off) so traditional CSM (directional),
+        /// 2D maps (spot), and cubemaps (point) stay in use. Kept so serialized scenes can round-trip.
+        /// </summary>
+        public static bool EnableVirtualShadowMapsPref { get; set; } = false;
+
+        /// <summary>
+        /// Atlas VSM is temporarily disabled. Setter stores <see cref="EnableVirtualShadowMapsPref"/>
+        /// only; do not delete the VSM pipelines.
+        /// </summary>
+        public static bool EnableVirtualShadowMaps
+        {
+            get => false;
+            set => EnableVirtualShadowMapsPref = value;
+        }
 
         /// <summary>
         /// When true, VSM is used only for point lights; directional and spot lights fall back to
@@ -177,13 +208,15 @@ namespace Virtual3D.Draw
         public static int DirectionalCsmAtlasResolution { get; set; } = 8192;
 
         /// <summary>
-        /// Applies renderer defaults for standalone game builds (VSM on, legacy cubemap shadows off).
+        /// Applies renderer defaults for standalone game builds.
         /// Safe to call every launch; does not affect editor-only toggles mid-session.
+        /// Atlas VSM is forced off — CSM / 2D / cube maps remain the shadow path.
         /// </summary>
         public static void ApplyGameBuildDefaults()
         {
-            EnableVirtualShadowMaps = true;
-            VsmPointLightsOnly = true;
+            // EnableVirtualShadowMaps = true;
+            // VsmPointLightsOnly = true;
+            EnableVirtualShadowMapsPref = false;
             EnableDirectionalCSM = true;
             ResolveTileSkip = true;
         }

@@ -50,6 +50,7 @@ namespace Virtual3D.UI
         private static Tex2D? _rotateStep32;
         private static Tex2D? _resizeStep32;
         private static Tex2D? _scale32;
+        private static Tex2D? _align32;
         private static Tex2D? _play32;
         private static Tex2D? _stop32;
         private static Tex2D? _pause32;
@@ -154,6 +155,7 @@ namespace Virtual3D.UI
         public static Tex2D RotateStep32 => _rotateStep32 ??= CreateRotateStepIcon32();
         public static Tex2D ResizeStep32 => _resizeStep32 ??= CreateResizeStepIcon32();
         public static Tex2D Scale32 => _scale32 ??= CreateScaleIcon32();
+        public static Tex2D Align32 => _align32 ??= CreateAlignIcon32();
         public static Tex2D Play32
         {
             get
@@ -1421,6 +1423,40 @@ namespace Virtual3D.UI
                 DrawRectFilled32(data, 13, 14, 6, 6, 200, 200, 205, 255);
                 DrawRectFilled32(data, 13, 12, 6, 2, 240, 240, 245, 255); // Top highlight
                 DrawRectFilled32(data, 18, 14, 2, 6, 140, 140, 145, 255); // Side shadow
+            }, 255, 255, 255);
+        }
+
+        private static Tex2D CreateAlignIcon32()
+        {
+            return CreateIcon32(data =>
+            {
+                // Surface the object snaps onto
+                DrawRectFilled32(data, 4, 24, 24, 3, 180, 180, 190, 255);
+                DrawRectFilled32(data, 4, 23, 24, 1, 220, 220, 230, 255);
+
+                // Vertical down arrow (green Y-) onto the surface
+                DrawRectFilled32(data, 15, 8, 3, 12, 40, 220, 90, 255);
+                DrawLine32(data, 16, 22, 11, 16, 40, 220, 90, 255);
+                DrawLine32(data, 16, 22, 21, 16, 40, 220, 90, 255);
+                DrawLine32(data, 16, 21, 11, 15, 40, 220, 90, 255);
+                DrawLine32(data, 16, 21, 21, 15, 40, 220, 90, 255);
+
+                // Horizontal both-ways (red X)
+                DrawRectFilled32(data, 7, 10, 18, 3, 255, 60, 60, 255);
+                DrawLine32(data, 5, 11, 9, 7, 255, 60, 60, 255);
+                DrawLine32(data, 5, 11, 9, 15, 255, 60, 60, 255);
+                DrawLine32(data, 27, 11, 23, 7, 255, 60, 60, 255);
+                DrawLine32(data, 27, 11, 23, 15, 255, 60, 60, 255);
+
+                // Center marker
+                for (int y = 9; y <= 13; y++)
+                {
+                    for (int x = 14; x <= 18; x++)
+                    {
+                        double d = Math.Sqrt((x - 16) * (x - 16) + (y - 11) * (y - 11));
+                        if (d <= 2.2) PutPixel32(data, x, y, 235, 235, 240, 255);
+                    }
+                }
             }, 255, 255, 255);
         }
 

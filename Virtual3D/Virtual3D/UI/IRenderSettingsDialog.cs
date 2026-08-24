@@ -25,18 +25,19 @@ namespace VirtualEditor.UI
             Advanced
         }
 
-        private ICheckbox _chkVsm = null!;
-        private ICheckbox _chkVsmPointOnly = null!;
-        private ICheckbox _chkVsmDebug = null!;
+        // Atlas VSM UI is disabled — traditional CSM / 2D / cube maps only.
+        // private ICheckbox _chkVsm = null!;
+        // private ICheckbox _chkVsmPointOnly = null!;
+        // private ICheckbox _chkVsmDebug = null!;
         private ICheckbox _chkShadowCache = null!;
-        private EnumSelector _selectAtlasSize = null!;
-        private TextLabel _lblAtlasValue = null!;
-        private EnumSelector _selectVsmQualityDir = null!;
-        private TextLabel _lblVirtDirValue = null!;
-        private EnumSelector _selectVsmQualitySpot = null!;
-        private TextLabel _lblVirtSpotValue = null!;
-        private EnumSelector _selectVsmQuality = null!;
-        private TextLabel _lblVirtPointValue = null!;
+        // private EnumSelector _selectAtlasSize = null!;
+        // private TextLabel _lblAtlasValue = null!;
+        // private EnumSelector _selectVsmQualityDir = null!;
+        // private TextLabel _lblVirtDirValue = null!;
+        // private EnumSelector _selectVsmQualitySpot = null!;
+        // private TextLabel _lblVirtSpotValue = null!;
+        // private EnumSelector _selectVsmQuality = null!;
+        // private TextLabel _lblVirtPointValue = null!;
         private ICheckbox _chkHalfResShading = null!;
         private ICheckbox _chkHalfResResolve = null!;
         private ICheckbox _chkResolveTileSkip = null!;
@@ -47,9 +48,11 @@ namespace VirtualEditor.UI
         private ICheckbox _chkGpuDrivenInstances = null!;
         private ICheckbox _chkEditorGpuCull = null!;
         private ICheckbox _chkShowViewportGrid = null!;
-        private ICheckbox _chkMeshLod = null!;
-        private ICheckbox _chkOdo = null!;
-        private ICheckbox _chkDisableCommandCache = null!;
+        // Classic Mesh LOD / ODO are globally retired (GameRenderer getters always false).
+        // private ICheckbox _chkMeshLod = null!;
+        // private ICheckbox _chkOdo = null!;
+        // Editor always skips the command cache, so this toggle has no effect in the editor.
+        // private ICheckbox _chkDisableCommandCache = null!;
         private ICheckbox _chkVolumetricFog = null!;
         private NumberInput _txtVolShadowContrast = null!;
         private NumberInput _txtVolShadowSoftness = null!;
@@ -131,7 +134,7 @@ namespace VirtualEditor.UI
         private TextLabel _lblHint = null!;
         private bool _syncingEnvironmentUi;
 
-        private UIControl[] _vsmControls = Array.Empty<UIControl>();
+        // private UIControl[] _vsmControls = Array.Empty<UIControl>();
         private UIControl[] _bloomControls = Array.Empty<UIControl>();
         private readonly Dictionary<RenderSettingsCategory, IVBox> _categoryPanels = new();
 
@@ -189,7 +192,7 @@ namespace VirtualEditor.UI
             AddChild(_splitter);
 
             SelectCategory(RenderSettingsCategory.Shadows);
-            UpdateVsmSectionEnabled();
+            // UpdateVsmSectionEnabled();
             UpdateBloomSectionEnabled();
             UpdateVolumetricSectionEnabled();
             UpdateEnvironmentColorVisibility();
@@ -201,64 +204,65 @@ namespace VirtualEditor.UI
         {
             var shadows = CreateCategoryPanel(RenderSettingsCategory.Shadows);
             shadows.AddChild(SectionLabel("Shadows"));
-            _chkVsm = AddCheckbox(shadows, "Virtual Shadow Maps (VSM)", GameRenderer.EnableVirtualShadowMaps);
-            _chkVsm.OnValueChanged = v =>
-            {
-                GameRenderer.EnableVirtualShadowMaps = v;
-                UpdateVsmSectionEnabled();
-                InvalidateRenderer();
-                GameRenderer.Current?.RasterManager?.InvalidateResolveCaches();
-                _lblHint.Text = HintText();
-            };
-            _chkVsmPointOnly = AddCheckbox(shadows, "VSM Point Lights Only (directional = traditional map)", GameRenderer.VsmPointLightsOnly);
-            _chkVsmPointOnly.OnValueChanged = v =>
-            {
-                GameRenderer.VsmPointLightsOnly = v;
-                GameRenderer.Current?.RasterManager?.InvalidateResolveCaches();
-                InvalidateRenderer();
-                _lblHint.Text = HintText();
-            };
-            _chkVsmDebug = AddCheckbox(shadows, "VSM Debug (gray=no page, black=shadow)", GameRenderer.VsmDebugVisualize);
-            _chkVsmDebug.OnValueChanged = v =>
-            {
-                GameRenderer.VsmDebugVisualize = v;
-                if (!v)
-                {
-                    GameRenderer.VsmDebugShowAtlasDepth = false;
-                    GameRenderer.VsmDebugShowReceiverDepth = false;
-                }
-                InvalidateRenderer();
-                _lblHint.Text = HintText();
-            };
-            AddCheckbox(shadows, "VSM Debug — show atlas depth", GameRenderer.VsmDebugShowAtlasDepth).OnValueChanged = v =>
-            {
-                GameRenderer.VsmDebugShowAtlasDepth = v;
-                if (v) GameRenderer.VsmDebugVisualize = true;
-                InvalidateRenderer();
-            };
+            shadows.AddChild(HintLabel("Traditional maps: CSM for directional, 2D for spot, cubemaps for point lights. Atlas VSM is disabled."));
+            // _chkVsm = AddCheckbox(shadows, "Virtual Shadow Maps (VSM)", GameRenderer.EnableVirtualShadowMaps);
+            // _chkVsm.OnValueChanged = v =>
+            // {
+            //     GameRenderer.EnableVirtualShadowMaps = v;
+            //     UpdateVsmSectionEnabled();
+            //     InvalidateRenderer();
+            //     GameRenderer.Current?.RasterManager?.InvalidateResolveCaches();
+            //     _lblHint.Text = HintText();
+            // };
+            // _chkVsmPointOnly = AddCheckbox(shadows, "VSM Point Lights Only (directional = traditional map)", GameRenderer.VsmPointLightsOnly);
+            // _chkVsmPointOnly.OnValueChanged = v =>
+            // {
+            //     GameRenderer.VsmPointLightsOnly = v;
+            //     GameRenderer.Current?.RasterManager?.InvalidateResolveCaches();
+            //     InvalidateRenderer();
+            //     _lblHint.Text = HintText();
+            // };
+            // _chkVsmDebug = AddCheckbox(shadows, "VSM Debug (gray=no page, black=shadow)", GameRenderer.VsmDebugVisualize);
+            // _chkVsmDebug.OnValueChanged = v =>
+            // {
+            //     GameRenderer.VsmDebugVisualize = v;
+            //     if (!v)
+            //     {
+            //         GameRenderer.VsmDebugShowAtlasDepth = false;
+            //         GameRenderer.VsmDebugShowReceiverDepth = false;
+            //     }
+            //     InvalidateRenderer();
+            //     _lblHint.Text = HintText();
+            // };
+            // AddCheckbox(shadows, "VSM Debug — show atlas depth", GameRenderer.VsmDebugShowAtlasDepth).OnValueChanged = v =>
+            // {
+            //     GameRenderer.VsmDebugShowAtlasDepth = v;
+            //     if (v) GameRenderer.VsmDebugVisualize = true;
+            //     InvalidateRenderer();
+            // };
             _chkShadowCache = AddCheckbox(shadows, "Shadow Map Cache", GameRenderer.EnableShadowMapCache);
             _chkShadowCache.OnValueChanged = v => GameRenderer.EnableShadowMapCache = v;
 
-            shadows.AddChild(SectionLabel("Virtual Shadow Maps"));
-            var atlasRow = AddEnumSelectorRow(shadows, "Physical Atlas", typeof(AtlasSize), GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes), out _selectAtlasSize, out _lblAtlasValue);
-            _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
-            _selectAtlasSize.OnValueChanged = _ => ApplyVsmFields();
-            var virtDirRow = AddEnumSelectorRow(shadows, "Virtual Res — Directional", typeof(VSMQuality),
-                GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional), out _selectVsmQualityDir, out _lblVirtDirValue);
-            _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
-            _selectVsmQualityDir.OnValueChanged = _ => ApplyVsmFields();
-            var virtSpotRow = AddEnumSelectorRow(shadows, "Virtual Res — Spot", typeof(VSMQuality),
-                GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot), out _selectVsmQualitySpot, out _lblVirtSpotValue);
-            _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
-            _selectVsmQualitySpot.OnValueChanged = _ => ApplyVsmFields();
-            var virtPointRow = AddEnumSelectorRow(shadows, "Virtual Res — Point", typeof(VSMQuality),
-                GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace), out _selectVsmQuality, out _lblVirtPointValue);
-            _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
-            _selectVsmQuality.OnValueChanged = _ => ApplyVsmFields();
-            _vsmControls = new UIControl[] { _chkVsmPointOnly, atlasRow, virtDirRow, virtSpotRow, virtPointRow };
-            var btnAutoAtlas = new IButton { Text = "Auto VSM Atlas", Size = new Vector2(130, 28), TextScale = 0.65f };
-            btnAutoAtlas.OnClick = AutoConfigureVsmAtlas;
-            shadows.AddChild(btnAutoAtlas);
+            // shadows.AddChild(SectionLabel("Virtual Shadow Maps"));
+            // var atlasRow = AddEnumSelectorRow(shadows, "Physical Atlas", typeof(AtlasSize), GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes), out _selectAtlasSize, out _lblAtlasValue);
+            // _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
+            // _selectAtlasSize.OnValueChanged = _ => ApplyVsmFields();
+            // var virtDirRow = AddEnumSelectorRow(shadows, "Virtual Res — Directional", typeof(VSMQuality),
+            //     GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional), out _selectVsmQualityDir, out _lblVirtDirValue);
+            // _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
+            // _selectVsmQualityDir.OnValueChanged = _ => ApplyVsmFields();
+            // var virtSpotRow = AddEnumSelectorRow(shadows, "Virtual Res — Spot", typeof(VSMQuality),
+            //     GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot), out _selectVsmQualitySpot, out _lblVirtSpotValue);
+            // _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
+            // _selectVsmQualitySpot.OnValueChanged = _ => ApplyVsmFields();
+            // var virtPointRow = AddEnumSelectorRow(shadows, "Virtual Res — Point", typeof(VSMQuality),
+            //     GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace), out _selectVsmQuality, out _lblVirtPointValue);
+            // _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
+            // _selectVsmQuality.OnValueChanged = _ => ApplyVsmFields();
+            // _vsmControls = new UIControl[] { _chkVsmPointOnly, atlasRow, virtDirRow, virtSpotRow, virtPointRow };
+            // var btnAutoAtlas = new IButton { Text = "Auto VSM Atlas", Size = new Vector2(130, 28), TextScale = 0.65f };
+            // btnAutoAtlas.OnClick = AutoConfigureVsmAtlas;
+            // shadows.AddChild(btnAutoAtlas);
 
             var rayTracing = CreateCategoryPanel(RenderSettingsCategory.RayTracing);
             rayTracing.AddChild(SectionLabel("Ray Tracing (Vulkan)"));
@@ -739,8 +743,9 @@ namespace VirtualEditor.UI
             _chkGpuDrivenInstances.OnValueChanged = v => { GameRenderer.GpuDrivenInstances = v; InvalidateRenderer(); };
             _chkEditorGpuCull = AddCheckbox(performance, "Editor GPU Instance Cull", GameRenderer.EnableEditorGpuCull);
             _chkEditorGpuCull.OnValueChanged = v => { GameRenderer.EnableEditorGpuCull = v; InvalidateRenderer(); };
-            _chkDisableCommandCache = AddCheckbox(performance, "Disable Command Cache", GameRenderer.DisableCommandCache);
-            _chkDisableCommandCache.OnValueChanged = v => GameRenderer.DisableCommandCache = v;
+            // Editor always records a fresh command buffer, so this toggle has no effect here.
+            // _chkDisableCommandCache = AddCheckbox(performance, "Disable Command Cache", GameRenderer.DisableCommandCache);
+            // _chkDisableCommandCache.OnValueChanged = v => GameRenderer.DisableCommandCache = v;
 
             performance.AddChild(SectionLabel("Upscaling & Scale"));
             var upscaleRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
@@ -773,21 +778,22 @@ namespace VirtualEditor.UI
             };
 
             var advanced = CreateCategoryPanel(RenderSettingsCategory.Advanced);
-            advanced.AddChild(SectionLabel("Legacy Level of Detail"));
-            _chkMeshLod = AddCheckbox(advanced, "Classic Mesh LOD — non-ODO meshes only", GameRenderer.MeshLodEnabled);
-            _chkMeshLod.OnValueChanged = v =>
-            {
-                GameRenderer.MeshLodEnabled = v;
-                MarkSceneRenderSettingsDirty();
-                InvalidateRenderer();
-            };
-            _chkOdo = AddCheckbox(advanced, "ODO Continuous LOD — scene master switch (per-node Use ODO also required)", GameRenderer.OdoEnabled);
-            _chkOdo.OnValueChanged = v =>
-            {
-                GameRenderer.OdoEnabled = v;
-                MarkSceneRenderSettingsDirty();
-                InvalidateRenderer();
-            };
+            // GameRenderer.MeshLodEnabled / OdoEnabled are retired no-ops — keep the UI commented, not deleted.
+            // advanced.AddChild(SectionLabel("Legacy Level of Detail"));
+            // _chkMeshLod = AddCheckbox(advanced, "Classic Mesh LOD — non-ODO meshes only", GameRenderer.MeshLodEnabled);
+            // _chkMeshLod.OnValueChanged = v =>
+            // {
+            //     GameRenderer.MeshLodEnabled = v;
+            //     MarkSceneRenderSettingsDirty();
+            //     InvalidateRenderer();
+            // };
+            // _chkOdo = AddCheckbox(advanced, "ODO Continuous LOD — scene master switch (per-node Use ODO also required)", GameRenderer.OdoEnabled);
+            // _chkOdo.OnValueChanged = v =>
+            // {
+            //     GameRenderer.OdoEnabled = v;
+            //     MarkSceneRenderSettingsDirty();
+            //     InvalidateRenderer();
+            // };
 
             advanced.AddChild(SectionLabel("Scene Defaults"));
             _lblHint = new TextLabel
@@ -899,9 +905,9 @@ namespace VirtualEditor.UI
 
         private void SyncFromRenderer()
         {
-            _chkVsm.IsChecked = GameRenderer.EnableVirtualShadowMaps;
-            _chkVsmPointOnly.IsChecked = GameRenderer.VsmPointLightsOnly;
-            _chkVsmDebug.IsChecked = GameRenderer.VsmDebugVisualize;
+            // _chkVsm.IsChecked = GameRenderer.EnableVirtualShadowMaps;
+            // _chkVsmPointOnly.IsChecked = GameRenderer.VsmPointLightsOnly;
+            // _chkVsmDebug.IsChecked = GameRenderer.VsmDebugVisualize;
             _chkShadowCache.IsChecked = GameRenderer.EnableShadowMapCache;
             _chkHalfResShading.IsChecked = GameRenderer.HalfResShading;
             _chkHalfResResolve.IsChecked = GameRenderer.HalfResResolve;
@@ -913,9 +919,9 @@ namespace VirtualEditor.UI
             _chkGpuDrivenInstances.IsChecked = GameRenderer.GpuDrivenInstances;
             _chkEditorGpuCull.IsChecked = GameRenderer.EnableEditorGpuCull;
             _chkShowViewportGrid.IsChecked = EditorGlobals.ShowViewportGrid;
-            _chkMeshLod.IsChecked = GameRenderer.MeshLodEnabled;
-            _chkOdo.IsChecked = GameRenderer.OdoEnabled;
-            _chkDisableCommandCache.IsChecked = GameRenderer.DisableCommandCache;
+            // _chkMeshLod.IsChecked = GameRenderer.MeshLodEnabled;
+            // _chkOdo.IsChecked = GameRenderer.OdoEnabled;
+            // _chkDisableCommandCache.IsChecked = GameRenderer.DisableCommandCache;
             _chkVolumetricFog.IsChecked = GameRenderer.EnableVolumetricFog;
             if (_txtVolShadowContrast != null && !_txtVolShadowContrast.IsEditing)
                 _txtVolShadowContrast.SetValue(GameRenderer.VolumetricShadowContrast, notify: false);
@@ -1031,37 +1037,39 @@ namespace VirtualEditor.UI
             _lblHint.Text = HintText();
             _lblHint.Size = new Vector2(_formWidth, 52);
 
-            var atlasVal = GameRenderer.Vsm.PhysicalAtlasRes;
-            var virtDirVal = GameRenderer.Vsm.VirtualResDirectional;
-            var virtSpotVal = GameRenderer.Vsm.VirtualResSpot;
-            var virtPointVal = GameRenderer.Vsm.VirtualResPointFace;
-
-            var atlasSize = GetAtlasSizeEnum(atlasVal);
-            if (!Equals(_selectAtlasSize.SelectedValue, atlasSize))
-                _selectAtlasSize.SelectedValue = atlasSize;
-            _lblAtlasValue.Text = $"({atlasVal})";
-
-            var dirQuality = GetVSMQualityEnum(virtDirVal);
-            if (!Equals(_selectVsmQualityDir.SelectedValue, dirQuality))
-                _selectVsmQualityDir.SelectedValue = dirQuality;
-            _lblVirtDirValue.Text = $"({virtDirVal})";
-
-            var spotQuality = GetVSMQualityEnum(virtSpotVal);
-            if (!Equals(_selectVsmQualitySpot.SelectedValue, spotQuality))
-                _selectVsmQualitySpot.SelectedValue = spotQuality;
-            _lblVirtSpotValue.Text = $"({virtSpotVal})";
-
-            var pointQuality = GetVSMQualityEnum(virtPointVal);
-            if (!Equals(_selectVsmQuality.SelectedValue, pointQuality))
-                _selectVsmQuality.SelectedValue = pointQuality;
-            _lblVirtPointValue.Text = $"({virtPointVal})";
-
-            UpdateVsmSectionEnabled();
+            // var atlasVal = GameRenderer.Vsm.PhysicalAtlasRes;
+            // var virtDirVal = GameRenderer.Vsm.VirtualResDirectional;
+            // var virtSpotVal = GameRenderer.Vsm.VirtualResSpot;
+            // var virtPointVal = GameRenderer.Vsm.VirtualResPointFace;
+            //
+            // var atlasSize = GetAtlasSizeEnum(atlasVal);
+            // if (!Equals(_selectAtlasSize.SelectedValue, atlasSize))
+            //     _selectAtlasSize.SelectedValue = atlasSize;
+            // _lblAtlasValue.Text = $"({atlasVal})";
+            //
+            // var dirQuality = GetVSMQualityEnum(virtDirVal);
+            // if (!Equals(_selectVsmQualityDir.SelectedValue, dirQuality))
+            //     _selectVsmQualityDir.SelectedValue = dirQuality;
+            // _lblVirtDirValue.Text = $"({virtDirVal})";
+            //
+            // var spotQuality = GetVSMQualityEnum(virtSpotVal);
+            // if (!Equals(_selectVsmQualitySpot.SelectedValue, spotQuality))
+            //     _selectVsmQualitySpot.SelectedValue = spotQuality;
+            // _lblVirtSpotValue.Text = $"({virtSpotVal})";
+            //
+            // var pointQuality = GetVSMQualityEnum(virtPointVal);
+            // if (!Equals(_selectVsmQuality.SelectedValue, pointQuality))
+            //     _selectVsmQuality.SelectedValue = pointQuality;
+            // _lblVirtPointValue.Text = $"({virtPointVal})";
+            //
+            // UpdateVsmSectionEnabled();
             UpdateBloomSectionEnabled();
             UpdateEnvironmentColorVisibility();
             UpdateHdrSkyboxVisibility();
         }
 
+        // Atlas VSM UI helpers — kept but unused while VSM is disabled.
+#if false
         private void ApplyVsmFields()
         {
             var atlasSize = (AtlasSize)_selectAtlasSize.SelectedValue;
@@ -1093,6 +1101,7 @@ namespace VirtualEditor.UI
             _lblVirtPointValue.Text = $"({virtPointVal})";
             InvalidateRenderer();
         }
+#endif
 
         private void ApplyBloomFields()
         {
@@ -1204,24 +1213,25 @@ namespace VirtualEditor.UI
             InvalidateRenderer();
         }
 
-        private void AutoConfigureVsmAtlas()
-        {
-            VsmSettings.EnableAutoAtlas = true;
-            var rt = VulkanRTManager.Current;
-            int w = rt?.RenderWidth ?? 1920;
-            int h = rt?.RenderHeight ?? 1080;
-            GameRenderer.Vsm.AutoConfigureAtlas(w, h, 2, VsmSettings.PagesPerPointLight());
-            _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
-            _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
-            InvalidateRenderer();
-            _lblHint.Text = $"VSM atlas set to {GameRenderer.Vsm.PhysicalAtlasRes}px for {w}×{h} viewport.";
-        }
+        // private void AutoConfigureVsmAtlas()
+        // {
+        //     VsmSettings.EnableAutoAtlas = true;
+        //     var rt = VulkanRTManager.Current;
+        //     int w = rt?.RenderWidth ?? 1920;
+        //     int h = rt?.RenderHeight ?? 1080;
+        //     GameRenderer.Vsm.AutoConfigureAtlas(w, h, 2, VsmSettings.PagesPerPointLight());
+        //     _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
+        //     _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
+        //     InvalidateRenderer();
+        //     _lblHint.Text = $"VSM atlas set to {GameRenderer.Vsm.PhysicalAtlasRes}px for {w}×{h} viewport.";
+        // }
 
         private void ResetDefaults()
         {
-            VsmSettings.EnableAutoAtlas = true;
-            GameRenderer.EnableVirtualShadowMaps = true;
-            GameRenderer.VsmPointLightsOnly = true;
+            // VsmSettings.EnableAutoAtlas = true;
+            // GameRenderer.EnableVirtualShadowMaps = true;
+            // GameRenderer.VsmPointLightsOnly = true;
+            GameRenderer.EnableVirtualShadowMapsPref = false;
             GameRenderer.EnableShadowMapCache = true;
             GameRenderer.HalfResShading = false;
             GameRenderer.HalfResResolve = false;
@@ -1232,9 +1242,9 @@ namespace VirtualEditor.UI
             GameRenderer.EnableEditorGpuCull = false;
             EditorGlobals.ShowViewportGrid = true;
             EditorGlobals.SaveEditorConfig();
-            GameRenderer.MeshLodEnabled = true;
-            GameRenderer.OdoEnabled = false;
-            GameRenderer.DisableCommandCache = false;
+            // GameRenderer.MeshLodEnabled = true;
+            // GameRenderer.OdoEnabled = false;
+            // GameRenderer.DisableCommandCache = false;
             GameRenderer.EnableVolumetricFog = true;
             GameRenderer.VolumetricShadowContrast = 1.85f;
             GameRenderer.VolumetricShadowSoftness = 0.72f;
@@ -1274,10 +1284,10 @@ namespace VirtualEditor.UI
             CloudSettings.Center = new Vector3(0f, 850f, 0f);
             CloudSettings.HalfExtents = new Vector3(2000f, 600f, 2000f);
             RtSettings.Reset();
-            GameRenderer.Vsm.PhysicalAtlasRes = 4096;
-            GameRenderer.Vsm.VirtualResDirectional = 2048;
-            GameRenderer.Vsm.VirtualResSpot = 1024;
-            GameRenderer.Vsm.VirtualResPointFace = VsmSettings.DefaultVirtualResPointFace;
+            // GameRenderer.Vsm.PhysicalAtlasRes = 4096;
+            // GameRenderer.Vsm.VirtualResDirectional = 2048;
+            // GameRenderer.Vsm.VirtualResSpot = 1024;
+            // GameRenderer.Vsm.VirtualResPointFace = VsmSettings.DefaultVirtualResPointFace;
 
             if (GameRenderer.Current != null)
             {
@@ -1285,14 +1295,14 @@ namespace VirtualEditor.UI
                 GameRenderer.Current.RenderScale = 1f;
             }
 
-            _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
-            _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
-            _selectVsmQualityDir.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional);
-            _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
-            _selectVsmQualitySpot.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot);
-            _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
-            _selectVsmQuality.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace);
-            _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
+            // _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
+            // _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
+            // _selectVsmQualityDir.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional);
+            // _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
+            // _selectVsmQualitySpot.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot);
+            // _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
+            // _selectVsmQuality.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace);
+            // _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
             _txtBloomIntensity.SetValue(GameRenderer.EmissiveBloomIntensity, notify: true);
             _txtBloomBlurRadius.SetValue(GameRenderer.EmissiveBloomBlurRadius, notify: true);
             _txtBloomPasses.SetValue(GameRenderer.EmissiveBloomBlurPasses, notify: true);
@@ -1349,13 +1359,13 @@ namespace VirtualEditor.UI
             _ => category.ToString()
         };
 
-        private void UpdateVsmSectionEnabled()
-        {
-            bool enabled = _chkVsm.IsChecked;
-            _chkVsmDebug.IsEnabled = enabled;
-            foreach (var control in _vsmControls)
-                control.IsEnabled = enabled;
-        }
+        // private void UpdateVsmSectionEnabled()
+        // {
+        //     bool enabled = _chkVsm.IsChecked;
+        //     _chkVsmDebug.IsEnabled = enabled;
+        //     foreach (var control in _vsmControls)
+        //         control.IsEnabled = enabled;
+        // }
 
         private void UpdateBloomSectionEnabled()
         {
@@ -1560,12 +1570,12 @@ namespace VirtualEditor.UI
 
         private static string HintText()
         {
-            string shadow = GameRenderer.EnableVirtualShadowMaps
-                ? "Shadows: VSM only (legacy fallback disabled)."
-                : "Shadows: legacy cubemap / 2D maps only.";
+            // string shadow = GameRenderer.EnableVirtualShadowMaps
+            //     ? "Shadows: VSM only (legacy fallback disabled)."
+            //     : "Shadows: legacy cubemap / 2D maps only.";
+            // string odo = GameRenderer.OdoEnabled ? "ODO: on" : "ODO: off";
             string upscale = GameRenderer.Current?.Upscaling.ToString() ?? "None";
-            string odo = GameRenderer.OdoEnabled ? "ODO: on" : "ODO: off";
-            return $"{shadow} {odo}. Upscaler: {upscale}. Save the scene to ship these settings in a game build.";
+            return $"Shadows: CSM / 2D / cube (atlas VSM disabled). Upscaler: {upscale}. Save the scene to ship these settings in a game build.";
         }
 
         private static void MarkSceneRenderSettingsDirty()
@@ -1631,48 +1641,48 @@ namespace VirtualEditor.UI
             return input;
         }
 
-        private static AtlasSize GetAtlasSizeEnum(uint value)
-        {
-            if (value >= 8192) return AtlasSize.Ultra;
-            if (value >= 4096) return AtlasSize.High;
-            return AtlasSize.Medium;
-        }
-
-        private static uint GetAtlasSizeValue(AtlasSize size) => size switch
-        {
-            AtlasSize.Medium => 2048,
-            AtlasSize.High => 4096,
-            AtlasSize.Ultra => 8192,
-            _ => 4096
-        };
-
-        private static bool ClampVsmQualityForAtlas(ref VSMQuality quality, AtlasSize atlasSize)
-        {
-            // Ultra point (2048 virt) needs 1536 phys tiles → atlas edge >= 8192.
-            if (quality == VSMQuality.Ultra && atlasSize != AtlasSize.Ultra)
-            {
-                quality = VSMQuality.High;
-                return true;
-            }
-            return false;
-        }
-
-        private static VSMQuality GetVSMQualityEnum(uint value)
-        {
-            if (value >= 2048) return VSMQuality.Ultra;
-            if (value >= 1024) return VSMQuality.High;
-            if (value >= 512) return VSMQuality.Medium;
-            return VSMQuality.Low;
-        }
-
-        private static uint GetVSMQualityValue(VSMQuality quality) => quality switch
-        {
-            VSMQuality.Low => 256,
-            VSMQuality.Medium => 512,
-            VSMQuality.High => 1024,
-            VSMQuality.Ultra => 2048,
-            _ => 512
-        };
+        // private static AtlasSize GetAtlasSizeEnum(uint value)
+        // {
+        //     if (value >= 8192) return AtlasSize.Ultra;
+        //     if (value >= 4096) return AtlasSize.High;
+        //     return AtlasSize.Medium;
+        // }
+        //
+        // private static uint GetAtlasSizeValue(AtlasSize size) => size switch
+        // {
+        //     AtlasSize.Medium => 2048,
+        //     AtlasSize.High => 4096,
+        //     AtlasSize.Ultra => 8192,
+        //     _ => 4096
+        // };
+        //
+        // private static bool ClampVsmQualityForAtlas(ref VSMQuality quality, AtlasSize atlasSize)
+        // {
+        //     // Ultra point (2048 virt) needs 1536 phys tiles → atlas edge >= 8192.
+        //     if (quality == VSMQuality.Ultra && atlasSize != AtlasSize.Ultra)
+        //     {
+        //         quality = VSMQuality.High;
+        //         return true;
+        //     }
+        //     return false;
+        // }
+        //
+        // private static VSMQuality GetVSMQualityEnum(uint value)
+        // {
+        //     if (value >= 2048) return VSMQuality.Ultra;
+        //     if (value >= 1024) return VSMQuality.High;
+        //     if (value >= 512) return VSMQuality.Medium;
+        //     return VSMQuality.Low;
+        // }
+        //
+        // private static uint GetVSMQualityValue(VSMQuality quality) => quality switch
+        // {
+        //     VSMQuality.Low => 256,
+        //     VSMQuality.Medium => 512,
+        //     VSMQuality.High => 1024,
+        //     VSMQuality.Ultra => 2048,
+        //     _ => 512
+        // };
 
         private IHBox AddEnumSelectorRow(IVBox root, string label, Type enumType, object initialValue, out EnumSelector selector, out TextLabel valueLabel)
         {

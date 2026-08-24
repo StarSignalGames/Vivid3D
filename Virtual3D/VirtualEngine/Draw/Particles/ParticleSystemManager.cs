@@ -289,6 +289,30 @@ namespace Virtual3D.Draw.Particles
         public void UnregisterEmitter(GpuParticleEmitter emitter) => _emitterRegistry.Remove(emitter);
 
         /// <summary>
+        /// Drop every CPU emitter and kill live GPU particles. Call when the scene graph
+        /// is cleared (File → New Scene / Open Scene) so FX from the previous scene cannot
+        /// keep spawning or drawing.
+        /// </summary>
+        public unsafe void ResetForSceneChange()
+        {
+            _emitterRegistry.Clear();
+            for (int poolIdx = 0; poolIdx < _particlePools.Length; poolIdx++)
+            {
+                var pool = _particlePools[poolIdx];
+                if (pool?.MappedData == null)
+                    continue;
+                var particles = (GpuParticle*)pool.MappedData;
+                for (uint i = 0; i < _maxParticles; i++)
+                {
+                    particles[i].Age = Math.Max(particles[i].MaxAge, particles[i].Age);
+                    particles[i].TypeFlags &= ~ParticleTypeFlags.Alive;
+                }
+            }
+            ResetCounterBlockCpu();
+            ForceNextSimStep();
+        }
+
+        /// <summary>
         /// Immediately retires live GPU particles belonging to <paramref name="emitterId"/>
         /// (low 16 bits). Used when a scene-graph eye toggle hides a Particle FX node so
         /// long-lived shells (afterburners) and lingering quads disappear this frame.

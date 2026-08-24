@@ -9,6 +9,7 @@ using OpenTK.Mathematics;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using OpenTK.Graphics.OpenGL4;
 using Virtual3D.Vulkan;
 using Virtual3D.Input;
@@ -66,6 +67,7 @@ namespace VirtualEditor.States
         private IButton? _btnTranslate;
         private IButton? _btnRotate;
         private IButton? _btnScale;
+        private IButton? _btnAlign;
         private IButton? _btnTranslateStep;
         private IButton? _btnRotateStep;
         private IGizmoStepPopup? _activeStepPopup;
@@ -83,6 +85,7 @@ namespace VirtualEditor.States
         private EditorTabGroup? _fullPlayHostGroup;
         private EditorTabGroup? _bottomTabGroup;
         private bool _fullPlayActive;
+        private bool _sceneLoadBusy;
 
         /// <summary>Full scene JSON captured at StartPlay; recalled on StopPlay.</summary>
         private string? _playRestoreJson;
@@ -123,6 +126,9 @@ namespace VirtualEditor.States
             HdrDisplay.Apply(recreateSwapchain: HdrDisplay.Enable);
 
             Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
+
+            MemoryPressure.Exhausted -= OnMemoryExhausted;
+            MemoryPressure.Exhausted += OnMemoryExhausted;
 
             // 2. Scene Graph Setup
             // Scene graph initialization and IBL setup moved to SceneView
@@ -941,6 +947,18 @@ namespace VirtualEditor.States
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Scale
             };
             transformGroup.AddControl(_btnScale);
+
+            _btnAlign = new IButton
+            {
+                Icon = ProceduralIcons.Align32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Align Gizmo (snap bounds to surface). Right-click for options.",
+                OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Align,
+                OnRightClick = () => IAlignGizmoPopup.ShowBelow(UI, _btnAlign!)
+            };
+            transformGroup.AddControl(_btnAlign);
             _toolBar.AddTool(transformGroup);
 
             _toolBar.AddSeparator(10);
@@ -1140,7 +1158,10 @@ namespace VirtualEditor.States
             graph.Influences.Clear();
             graph.SetDebugNavPath(null);
 
+            ParticleFXNode.UnbindAllInGraph(graph);
             graph.Roots.Clear();
+
+            GameRenderer.ReleaseSceneGpuResources();
 
             // Re-add camera from active scene view window if it exists
             if (_sceneViewWindow?.EditorCameraNode != null)
@@ -1254,44 +1275,110 @@ namespace VirtualEditor.States
 
         private void LoadSceneFromPath(string path)
         {
-            if (EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path)) return;
+            if (_sceneLoadBusy || EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path))
+                return;
 
+            var ui = UI;
+            var graph = EditorGlobals.CurrentGraph;
+            var renderer = _sceneViewWindow?.GameRenderer;
+            int mainThreadId = Environment.CurrentManagedThreadId;
+
+            _sceneLoadBusy = true;
+            EditorGlobals.IsSceneLoading = true;
             EditorGlobals.ActiveTerrain = null;
 
-            // Force fresh model prototypes after renderer-side asset cooking changes
-            // so scene reloads don't keep using stale in-memory meshes.
             Virtual3D.Core.ResourceManager.ClearModelCache();
             Virtual3D.IO.V3dSceneLoader.ClearFileAssetsCache();
             EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
 
-            var result = Virtual3D.Core.ResourceManager.LoadScene(
-                EditorGlobals.CurrentGraph, path, _sceneViewWindow?.GameRenderer);
-            if (result != null)
+            var loadWindow = ISceneLoadWindow.Show(ui, Path.GetFileName(path));
+            loadWindow.Report(0.01f, "Starting load...");
+
+            void RunOnMain(Action action)
             {
-                if (_sceneViewWindow?.EditorCameraNode != null)
+                if (Environment.CurrentManagedThreadId == mainThreadId)
                 {
-                    if (result.EditorCameraPosition.HasValue)
-                    {
-                        _sceneViewWindow.EditorCameraNode.LocalPosition = result.EditorCameraPosition.Value;
-                    }
-                    EditorGlobals.EditorCameraYaw = result.EditorCameraYaw;
-                    EditorGlobals.EditorCameraPitch = result.EditorCameraPitch;
-                    _sceneViewWindow.EditorCameraNode.LocalRotation =
-                        Matrix4.CreateRotationX(result.EditorCameraPitch) *
-                        Matrix4.CreateRotationY(result.EditorCameraYaw);
+                    action();
+                    return;
                 }
 
-                EditorGlobals.ActiveGameCamera = null;
-                if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
+                using var done = new ManualResetEventSlim(false);
+                Exception? error = null;
+                ui.Post(() =>
                 {
-                    EditorGlobals.ActiveGameCamera = FindCameraByNameInGraph(EditorGlobals.CurrentGraph, result.ActiveGameCameraNodeName);
-                }
-
-                Console.WriteLine($"[S3DEditor] Opened scene: {path}");
-                _sceneViewWindow?.NotifySceneEnvironmentChanged();
-                HistoryManager.Clear();
-                HistoryManager.MarkSaved();
+                    try { action(); }
+                    catch (Exception ex) { error = ex; }
+                    finally { done.Set(); }
+                });
+                done.Wait();
+                if (error != null)
+                    throw new InvalidOperationException(error.Message, error);
             }
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                SceneSerializer.LoadSceneResult? result = null;
+                Exception? loadError = null;
+                try
+                {
+                    result = Virtual3D.Core.ResourceManager.LoadScene(
+                        graph,
+                        path,
+                        renderer,
+                        new SceneSerializer.SceneLoadOptions
+                        {
+                            OnProgress = (fraction, status) => loadWindow.Report(fraction, status),
+                            RunOnMainThread = RunOnMain
+                        });
+                }
+                catch (Exception ex)
+                {
+                    loadError = ex;
+                    Console.WriteLine($"[S3DEditor] Scene load failed: {ex.Message}");
+                }
+
+                ui.Post(() =>
+                {
+                    try
+                    {
+                        if (result != null)
+                            ApplyLoadedSceneResult(result, path);
+                    }
+                    finally
+                    {
+                        EditorGlobals.IsSceneLoading = false;
+                        _sceneLoadBusy = false;
+                        ui.RemoveControl(loadWindow);
+                    }
+                });
+            });
+        }
+
+        private void ApplyLoadedSceneResult(SceneSerializer.LoadSceneResult result, string path)
+        {
+            if (_sceneViewWindow?.EditorCameraNode != null)
+            {
+                if (result.EditorCameraPosition.HasValue)
+                {
+                    _sceneViewWindow.EditorCameraNode.LocalPosition = result.EditorCameraPosition.Value;
+                }
+                EditorGlobals.EditorCameraYaw = result.EditorCameraYaw;
+                EditorGlobals.EditorCameraPitch = result.EditorCameraPitch;
+                _sceneViewWindow.EditorCameraNode.LocalRotation =
+                    Matrix4.CreateRotationX(result.EditorCameraPitch) *
+                    Matrix4.CreateRotationY(result.EditorCameraYaw);
+            }
+
+            EditorGlobals.ActiveGameCamera = null;
+            if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName) && EditorGlobals.CurrentGraph != null)
+            {
+                EditorGlobals.ActiveGameCamera = FindCameraByNameInGraph(EditorGlobals.CurrentGraph, result.ActiveGameCameraNodeName);
+            }
+
+            Console.WriteLine($"[S3DEditor] Opened scene: {path}");
+            _sceneViewWindow?.NotifySceneEnvironmentChanged();
+            HistoryManager.Clear();
+            HistoryManager.MarkSaved();
         }
 
         private CameraComponent? FindCameraByNameInGraph(GameGraph graph, string name)
@@ -1696,6 +1783,7 @@ namespace VirtualEditor.States
             if (_btnTranslate != null) _btnTranslate.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Translate);
             if (_btnRotate != null) _btnRotate.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Rotate);
             if (_btnScale != null) _btnScale.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Scale);
+            if (_btnAlign != null) _btnAlign.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Align);
             if (_spaceSelector != null) _spaceSelector.SelectedValue = EditorGlobals.SpaceMode;
             if (_editorModeSelector != null) _editorModeSelector.SelectedValue = EditorGlobals.CurrentEditorMode;
             if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
@@ -2147,6 +2235,32 @@ namespace VirtualEditor.States
             return null;
         }
 
+        private void OnMemoryExhausted(string detail)
+        {
+            GameUI? ui = UI ?? GameManager.CurrentUI;
+            if (ui == null)
+            {
+                Console.WriteLine("[S3DEditor] Out of memory and no UI — closing.");
+                Window.Close();
+                return;
+            }
+
+            IMemoryExhaustedDialog.Show(ui, detail, choice =>
+            {
+                if (choice == MemoryExhaustedChoice.SaveAndExit)
+                {
+                    SaveScene(() => Window.Close());
+                    return;
+                }
+                if (choice == MemoryExhaustedChoice.Exit)
+                {
+                    Window.Close();
+                    return;
+                }
+                MemoryPressure.ResetPromptGuard();
+            });
+        }
+
         private void OnScriptsReloaded()
         {
             if (_mainMenu != null && _editorPluginManager != null)
@@ -2230,6 +2344,7 @@ namespace VirtualEditor.States
 
         public override void DestroyState()
         {
+            MemoryPressure.Exhausted -= OnMemoryExhausted;
             Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded -= OnScriptsReloaded;
 
             if (_fullPlayActive || ProjectInfo.IsPlaySession)

@@ -351,6 +351,7 @@ namespace VirtualEditor.Docs
             SaveIcon("icon-translate", ProceduralIcons.Translate32);
             SaveIcon("icon-rotate", ProceduralIcons.Rotate32);
             SaveIcon("icon-scale", ProceduralIcons.Scale32);
+            SaveIcon("icon-align", ProceduralIcons.Align32);
             SaveIcon("icon-play", ProceduralIcons.Play32);
             SaveIcon("icon-stop", ProceduralIcons.Stop32);
             SaveIcon("icon-translate-step", ProceduralIcons.TranslateStep32);

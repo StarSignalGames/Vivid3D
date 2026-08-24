@@ -146,6 +146,22 @@ namespace VirtualEditor.Gizmos
             return axis.Length > 0;
         }
 
+        /// <summary>Maps a gizmo child node name to an align-axis label (e.g. "Y-").</summary>
+        public static bool TryMapAlignHandle(string? handleName, out string axis)
+        {
+            axis = handleName switch
+            {
+                "Gizmo_XP" => "X+",
+                "Gizmo_XN" => "X-",
+                "Gizmo_YP" => "Y+",
+                "Gizmo_YN" => "Y-",
+                "Gizmo_ZP" => "Z+",
+                "Gizmo_ZN" => "Z-",
+                _ => string.Empty
+            };
+            return axis.Length > 0;
+        }
+
         /// <summary>Maps a gizmo child node name to a rotate axis label.</summary>
         public static bool TryMapRotateHandle(string? handleName, out string axis)
         {

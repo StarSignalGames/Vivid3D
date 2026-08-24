@@ -1670,11 +1670,13 @@ namespace Virtual3D.Core
         /// <summary>
         /// Loads a scene from a .scene file, checking the physical disk first and then VFS.
         /// </summary>
-        public static SceneSerializer.LoadSceneResult? LoadScene(GameGraph graph, string path, IGameRenderer? renderer = null)
+        public static SceneSerializer.LoadSceneResult? LoadScene(GameGraph graph, string path, IGameRenderer? renderer = null, SceneSerializer.SceneLoadOptions? options = null)
         {
             string normalizedPath = NormalizePath(path);
             string? physicalPath = ResolvePhysicalAssetPath(normalizedPath);
             string? json = null;
+
+            options?.OnProgress?.Invoke(0.02f, "Reading scene file...");
 
             if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
             {
@@ -1695,7 +1697,8 @@ namespace Virtual3D.Core
 
             if (!string.IsNullOrEmpty(json))
             {
-                return SceneSerializer.LoadSceneFromJson(graph, json, renderer, path);
+                options?.OnProgress?.Invoke(0.06f, "Parsing scene...");
+                return SceneSerializer.LoadSceneFromJson(graph, json, renderer, path, options);
             }
 
             return null;

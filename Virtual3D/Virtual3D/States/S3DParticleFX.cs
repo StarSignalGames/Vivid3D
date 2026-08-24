@@ -32,6 +32,7 @@ namespace VirtualEditor.States
         private IButton? _btnTranslate;
         private IButton? _btnRotate;
         private IButton? _btnScale;
+        private IButton? _btnAlign;
         private IButton? _btnPlay;
         private IButton? _btnPreviewOnce;
         private IButton? _btnPreviewLoop;
@@ -209,6 +210,18 @@ namespace VirtualEditor.States
                 OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Scale; UpdateToolbarHighlights(); }
             };
             transformGroup.AddControl(_btnScale);
+
+            _btnAlign = new IButton
+            {
+                Icon = ProceduralIcons.Align32,
+                IconOnly = true,
+                Size = new Vector2(23, 20),
+                TintIcon = false,
+                Tooltip = "Align Gizmo (snap bounds to surface). Right-click for options.",
+                OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Align; UpdateToolbarHighlights(); },
+                OnRightClick = () => IAlignGizmoPopup.ShowBelow(UI, _btnAlign!)
+            };
+            transformGroup.AddControl(_btnAlign);
             _toolBar.AddTool(transformGroup);
 
             _toolBar.AddSeparator(10);
@@ -476,6 +489,7 @@ namespace VirtualEditor.States
             if (_btnTranslate != null) _btnTranslate.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Translate;
             if (_btnRotate != null) _btnRotate.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Rotate;
             if (_btnScale != null) _btnScale.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Scale;
+            if (_btnAlign != null) _btnAlign.IsSelected = EditorGlobals.EditMode == ObjectEditMode.Align;
         }
 
         private void OnFxSelectionChanged(ParticleEffectInstance? node)

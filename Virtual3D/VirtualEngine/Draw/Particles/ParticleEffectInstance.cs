@@ -166,6 +166,16 @@ namespace Virtual3D.Draw.Particles
             Unregister(particles);
         }
 
+        /// <summary>Stop playback and drop the GPU particle-system bind (scene clear / node destroy).</summary>
+        public void DetachFromParticleSystem()
+        {
+            Stop();
+            if (_playbackParticles == null)
+                return;
+            UnregisterRecursive(_playbackParticles);
+            _playbackParticles = null;
+        }
+
         /// <summary>
         /// Scene/node start hook. <see cref="ParticleFxSceneBeginMode.Begin"/> auto-plays
         /// when the run mode is Playing; <see cref="ParticleFxSceneBeginMode.Wait"/> stays

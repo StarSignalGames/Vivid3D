@@ -229,6 +229,34 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// Stop and unregister every Particle FX node (and standalone FX instances) in the graph.
+        /// Call before <see cref="GameGraph.Roots"/> is cleared so GPU emitters do not keep firing.
+        /// </summary>
+        public static void UnbindAllInGraph(GameGraph? graph)
+        {
+            if (graph == null) return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is ParticleFXNode pfx)
+                {
+                    pfx.Shutdown();
+                    pfx.BindParticleSystem(null);
+                }
+                else if (node is ParticleEffectInstance fx)
+                {
+                    fx.DetachFromParticleSystem();
+                }
+
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+        }
+
+        /// <summary>
         /// Push every visible FX node's current <see cref="GraphNode.WorldMatrix"/> into GPU
         /// spawn origins. Call immediately before particle compute so attachments parented
         /// under a moving craft/missile match the pose that was just baked to the mesh.

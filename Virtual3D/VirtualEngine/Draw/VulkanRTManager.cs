@@ -3129,13 +3129,21 @@ namespace Virtual3D.Draw
                 var rtVerts = new RTVertex[mesh.Vertices.Length];
                 for (int i = 0; i < mesh.Vertices.Length; i++) { var v = mesh.Vertices[i]; rtVerts[i] = new RTVertex { Pos = v.Position, Normal = v.PackedNormal, UV = v.UV, Tangent = v.PackedTangent, Color = v.PackedColor, BoneIndices = v.BoneIndices, BoneWeights = v.BoneWeights }; }
                 ulong vSize = (ulong)(rtVerts.Length * sizeof(RTVertex)); ulong iSize = (ulong)(mesh.Indices.Length * sizeof(uint));
-                var vBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, vSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-                var iBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, iSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-                fixed (RTVertex* pV = rtVerts) vBuf.CopyFrom(pV, vSize); fixed (uint* pI = mesh.Indices) iBuf.CopyFrom(pI, iSize);
-                res = new VulkanMeshResource { VertexBuffer = vBuf, IndexBuffer = iBuf, IndexCount = (uint)mesh.Indices.Length };
-                res.BLAS = _asManager.CreateBLAS(vBuf.GetDeviceAddress(), iBuf.GetDeviceAddress(), (uint)rtVerts.Length, (uint)mesh.Indices.Length);
-                _meshCache[(mesh, false)] = res;
-                return res;
+                try
+                {
+                    var vBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, vSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                    var iBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, iSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+                    fixed (RTVertex* pV = rtVerts) vBuf.CopyFrom(pV, vSize); fixed (uint* pI = mesh.Indices) iBuf.CopyFrom(pI, iSize);
+                    res = new VulkanMeshResource { VertexBuffer = vBuf, IndexBuffer = iBuf, IndexCount = (uint)mesh.Indices.Length };
+                    res.BLAS = _asManager.CreateBLAS(vBuf.GetDeviceAddress(), iBuf.GetDeviceAddress(), (uint)rtVerts.Length, (uint)mesh.Indices.Length);
+                    _meshCache[(mesh, false)] = res;
+                    return res;
+                }
+                catch (Exception ex) when (ex is GpuOutOfMemoryException or OutOfMemoryException)
+                {
+                    MemoryPressure.NotifyExhausted($"Failed to import mesh id={mesh.MeshId} ({mesh.Vertices.Length:N0} verts): {ex.Message}");
+                    throw;
+                }
             }
         }
 
@@ -5858,6 +5866,18 @@ namespace Virtual3D.Draw
                 _ctx.Dispose();
             else if (Current == this)
                 Current = null;
+        }
+
+        /// <summary>Release imported GPU meshes so a scene reload does not leak VRAM.</summary>
+        public void ClearMeshCache()
+        {
+            _ctx.SafeWaitIdle();
+            lock (_meshLock)
+            {
+                foreach (var mesh in _meshCache.Values)
+                    mesh.Dispose();
+                _meshCache.Clear();
+            }
         }
 
         public void InvalidateMesh(Mesh mesh)

@@ -1,5 +1,6 @@
 using System;
 using Silk.NET.Vulkan;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
@@ -42,9 +43,10 @@ namespace Virtual3D.Draw
                 PQueueFamilyIndices = isConcurrent ? queueFamilyIndices : null
             };
 
-            if (_vk.CreateBuffer(_device, &bufferInfo, null, out _buffer) != Result.Success)
+            Result createResult = _vk.CreateBuffer(_device, &bufferInfo, null, out _buffer);
+            if (createResult != Result.Success)
             {
-                throw new Exception("Failed to create Vulkan buffer.");
+                ThrowBufferFailure("create", size, createResult);
             }
 
             MemoryRequirements memReqs;
@@ -69,9 +71,12 @@ namespace Virtual3D.Draw
                 allocInfo.PNext = &flagsInfo;
             }
 
-            if (_vk.AllocateMemory(_device, &allocInfo, null, out _memory) != Result.Success)
+            Result allocResult = _vk.AllocateMemory(_device, &allocInfo, null, out _memory);
+            if (allocResult != Result.Success)
             {
-                throw new Exception("Failed to allocate Vulkan buffer memory.");
+                _vk.DestroyBuffer(_device, _buffer, null);
+                _buffer = default;
+                ThrowBufferFailure("allocate", size, allocResult);
             }
 
             _vk.BindBufferMemory(_device, _buffer, _memory, 0);
@@ -82,6 +87,14 @@ namespace Virtual3D.Draw
                 _vk.MapMemory(_device, _memory, 0, size, 0, &pData);
                 _mappedData = pData;
             }
+        }
+
+        private static void ThrowBufferFailure(string operation, ulong size, Result result)
+        {
+            string msg = $"Failed to {operation} Vulkan buffer ({size} bytes): {result}";
+            if (result is Result.ErrorOutOfDeviceMemory or Result.ErrorOutOfHostMemory)
+                throw new GpuOutOfMemoryException(msg);
+            throw new Exception(msg);
         }
 
         public void CopyFrom(void* data, ulong size)

@@ -69,6 +69,7 @@ namespace VirtualEditor.Gizmos
             _initialMousePos = mousePos;
             CaptureTranslateBaseline(mousePos, camera, viewportSize);
             GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Move");
+            UpdateHandleVisibility();
             return true;
         }
 
@@ -255,6 +256,7 @@ namespace VirtualEditor.Gizmos
             _isDragging = false;
             _activeAxis = null;
             ClearDragVisual();
+            UpdateHandleVisibility();
         }
 
         public override void OnMouseUp(MouseButton button)
@@ -410,6 +412,25 @@ namespace VirtualEditor.Gizmos
             RootNode.AddChild(_xzNode);
 
             _builtMeshVersion = MeshBuildVersion;
+            UpdateHandleVisibility();
+        }
+
+        private void UpdateHandleVisibility()
+        {
+            bool show = !_isDragging;
+            SetNodeVisible(_xNode, show);
+            SetNodeVisible(_yNode, show);
+            SetNodeVisible(_zNode, show);
+            SetNodeVisible(_xyNode, show);
+            SetNodeVisible(_yzNode, show);
+            SetNodeVisible(_xzNode, show);
+        }
+
+        private static void SetNodeVisible(GraphNode? node, bool visible)
+        {
+            var mesh = node?.GetComponent<StaticMeshComponent>();
+            if (mesh != null)
+                mesh.IsVisible = visible;
         }
 
         public override void Render(GameRenderer renderer, CameraComponent camera)
@@ -419,6 +440,7 @@ namespace VirtualEditor.Gizmos
             if (EditorGlobals.SelectedNode != null)
             {
                 SyncVisual(camera);
+                UpdateHandleVisibility();
 
                 if (EditorGlobals.CurrentGraph != null && !EditorGlobals.CurrentGraph.GizmoRoots.Contains(RootNode))
                     EditorGlobals.CurrentGraph.GizmoRoots.Add(RootNode);

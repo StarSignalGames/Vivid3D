@@ -435,10 +435,11 @@ namespace VirtualEditor.Gizmos
             bool translating = _isDragging && _activeAction == "Translate";
             bool rotating = _isDragging && _activeAction == "Rotate" && _activeAxis != null;
 
-            SetNodeVisible(_xNode, !rotating);
-            SetNodeVisible(_yNode, !rotating);
-            SetNodeVisible(_zNode, !rotating);
-            SetNodeVisible(_centerNode, !rotating);
+            SetNodeVisible(_xNode, !translating && !rotating);
+            SetNodeVisible(_yNode, !translating && !rotating);
+            SetNodeVisible(_zNode, !translating && !rotating);
+            SetNodeVisible(_centerNode, !translating && !rotating);
+            SetNodeVisible(_forwardNode, !translating && !rotating);
 
             if (rotating)
             {
@@ -454,9 +455,9 @@ namespace VirtualEditor.Gizmos
             }
         }
 
-        private static void SetNodeVisible(GraphNode node, bool visible)
+        private static void SetNodeVisible(GraphNode? node, bool visible)
         {
-            var mesh = node.GetComponent<StaticMeshComponent>();
+            var mesh = node?.GetComponent<StaticMeshComponent>();
             if (mesh != null)
                 mesh.IsVisible = visible;
         }

@@ -27,6 +27,7 @@ namespace VirtualEditor
             if (string.Equals(node.Name, "Rotation Gizmo", StringComparison.Ordinal)) return false;
             if (string.Equals(node.Name, "Omni Gizmo", StringComparison.Ordinal)) return false;
             if (string.Equals(node.Name, "Scale Gizmo", StringComparison.Ordinal)) return false;
+            if (string.Equals(node.Name, "Align Gizmo", StringComparison.Ordinal)) return false;
             if (node.IsEditorTransient) return false;
             return true;
         }

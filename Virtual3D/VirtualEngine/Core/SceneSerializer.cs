@@ -147,7 +147,7 @@ namespace Virtual3D.Core
 
         public class RenderSettingsData
         {
-            public bool EnableVirtualShadowMaps { get; set; } = true;
+            public bool EnableVirtualShadowMaps { get; set; } = false;
             public bool VsmPointLightsOnly { get; set; } = true;
             public bool VsmDebugVisualize { get; set; }
             public bool VsmDebugShowAtlasDepth { get; set; }
@@ -288,6 +288,16 @@ namespace Virtual3D.Core
             public Vector3? EditorCameraPosition { get; set; }
             public float EditorCameraYaw { get; set; }
             public float EditorCameraPitch { get; set; }
+        }
+
+        /// <summary>
+        /// Optional progress + main-thread marshal for editor scene loads.
+        /// GPU work (graph clear, bake, texture wait) runs on the render/UI thread.
+        /// </summary>
+        public sealed class SceneLoadOptions
+        {
+            public Action<float, string>? OnProgress { get; set; }
+            public Action<Action>? RunOnMainThread { get; set; }
         }
 
         public class DeferredReference
@@ -802,7 +812,7 @@ namespace Virtual3D.Core
             // Save render settings
             scene.RenderSettings = new RenderSettingsData
             {
-                EnableVirtualShadowMaps = GameRenderer.EnableVirtualShadowMaps,
+                EnableVirtualShadowMaps = GameRenderer.EnableVirtualShadowMapsPref,
                 VsmPointLightsOnly = GameRenderer.VsmPointLightsOnly,
                 VsmDebugVisualize = GameRenderer.VsmDebugVisualize,
                 VsmDebugShowAtlasDepth = GameRenderer.VsmDebugShowAtlasDepth,
@@ -994,9 +1004,9 @@ namespace Virtual3D.Core
             }
         }
 
-        public static LoadSceneResult? LoadScene(GameGraph graph, string filePath, IGameRenderer? renderer = null)
+        public static LoadSceneResult? LoadScene(GameGraph graph, string filePath, IGameRenderer? renderer = null, SceneLoadOptions? options = null)
         {
-            return ResourceManager.LoadScene(graph, filePath, renderer);
+            return ResourceManager.LoadScene(graph, filePath, renderer, options);
         }
 
         /// <summary>
@@ -1143,16 +1153,32 @@ namespace Virtual3D.Core
                 AssignNewStableIdsRecursive(child);
         }
 
-        public static LoadSceneResult? LoadSceneFromJson(GameGraph graph, string json, IGameRenderer? renderer = null, string filePath = "")
+        [ThreadStatic] private static SceneLoadOptions? _activeLoadOptions;
+        [ThreadStatic] private static int _loadNodeTotal;
+        [ThreadStatic] private static int _loadNodeDone;
+
+        public static LoadSceneResult? LoadSceneFromJson(GameGraph graph, string json, IGameRenderer? renderer = null, string filePath = "", SceneLoadOptions? options = null)
         {
             try
             {
+                ReportProgress(options, 0.08f, "Parsing scene...");
                 _deferredReferences.Clear();
                 _currentSceneDirectory = string.IsNullOrEmpty(filePath) ? null : Path.GetDirectoryName(filePath);
 
                 var scene = JsonSerializer.Deserialize<SceneData>(json);
                 if (scene == null) return null;
 
+                int serializedNodeCount = 0;
+                foreach (var rootData in scene.Roots)
+                    serializedNodeCount += CountSerializedNodes(rootData);
+                _activeLoadOptions = options;
+                _loadNodeTotal = Math.Max(1, serializedNodeCount);
+                _loadNodeDone = 0;
+                ReportProgress(options, 0.12f, "Preparing renderer...");
+
+                GraphNode? editorCamera = null;
+                OnMain(options, () =>
+                {
                 graph.SceneHud = scene.SceneHud;
                 graph.ConversationUI = scene.ConversationUI;
                 graph.StartEvent = scene.StartEvent;
@@ -1166,7 +1192,8 @@ namespace Virtual3D.Core
                 // Apply render settings
                 if (scene.RenderSettings != null)
                 {
-                    GameRenderer.EnableVirtualShadowMaps = scene.RenderSettings.EnableVirtualShadowMaps;
+                    // Atlas VSM is forced off at runtime; restore the preference only so it round-trips.
+                    GameRenderer.EnableVirtualShadowMapsPref = scene.RenderSettings.EnableVirtualShadowMaps;
                     GameRenderer.VsmPointLightsOnly = scene.RenderSettings.VsmPointLightsOnly;
                     GameRenderer.VsmDebugVisualize = scene.RenderSettings.VsmDebugVisualize;
                     GameRenderer.VsmDebugShowAtlasDepth = scene.RenderSettings.VsmDebugShowAtlasDepth;
@@ -1330,8 +1357,10 @@ namespace Virtual3D.Core
                 graph.Influences.Clear();
                 graph.SetDebugNavPath(null);
 
+                ParticleFXNode.UnbindAllInGraph(graph);
+
                 // Keep the editor camera when loading a new scene
-                GraphNode? editorCamera = graph.Roots.FirstOrDefault(r => r.Name == "Editor Camera");
+                editorCamera = graph.Roots.FirstOrDefault(r => r.Name == "Editor Camera");
 
                 // Roots.Clear() alone leaves Graph pointers on discarded nodes. Mid-play OpenScene
                 // then restores a host camera from the previous scene that still looks "alive".
@@ -1345,16 +1374,26 @@ namespace Virtual3D.Core
                 graph.Roots.Clear();
                 graph.InvalidateBVH();
 
+                GameRenderer.ReleaseSceneGpuResources();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized);
+
                 if (editorCamera != null)
                 {
                     graph.AddRoot(editorCamera);
                 }
+                });
 
+                var loadedRoots = new List<GraphNode>(scene.Roots.Count);
+                ReportProgress(options, 0.18f, "Loading resources...");
                 foreach (var nodeData in scene.Roots)
+                    loadedRoots.Add(DeserializeNode(nodeData));
+
+                LoadSceneResult? result = null;
+                OnMain(options, () =>
                 {
-                    var rootNode = DeserializeNode(nodeData);
-                    graph.AddRoot(rootNode);
-                }
+                    ReportProgress(options, 0.84f, "Building scene...");
+                    foreach (var rootNode in loadedRoots)
+                        graph.AddRoot(rootNode);
 
                 if (editorCamera != null && scene.EditorCameraSettings != null)
                 {
@@ -1388,7 +1427,7 @@ namespace Virtual3D.Core
 
                 Console.WriteLine($"[SceneSerializer] Loaded scene successfully from: {filePath}");
 
-                var result = new LoadSceneResult
+                result = new LoadSceneResult
                 {
                     ActiveGameCameraNodeName = scene.ActiveGameCameraNodeName,
                     EditorCameraYaw = scene.EditorCameraYaw,
@@ -1398,7 +1437,25 @@ namespace Virtual3D.Core
                 {
                     result.EditorCameraPosition = scene.EditorCameraPosition.ToVector3();
                 }
+                ReportProgress(options, 1f, "Done");
+                });
                 return result;
+            }
+            catch (OutOfMemoryException ex)
+            {
+                _deferredReferences.Clear();
+                _currentSceneDirectory = null;
+                Console.WriteLine($"[SceneSerializer] Out of memory loading scene: {ex.Message}");
+                MemoryPressure.NotifyExhausted($"System RAM exhausted while loading the scene. {ex.Message}");
+                return null;
+            }
+            catch (GpuOutOfMemoryException ex)
+            {
+                _deferredReferences.Clear();
+                _currentSceneDirectory = null;
+                Console.WriteLine($"[SceneSerializer] GPU out of memory loading scene: {ex.Message}");
+                MemoryPressure.NotifyExhausted(ex.Message);
+                return null;
             }
             catch (Exception ex)
             {
@@ -1410,6 +1467,9 @@ namespace Virtual3D.Core
             finally
             {
                 _currentSceneDirectory = null;
+                _activeLoadOptions = null;
+                _loadNodeTotal = 0;
+                _loadNodeDone = 0;
             }
         }
 
@@ -2232,6 +2292,45 @@ namespace Virtual3D.Core
             }
         }
 
+        private static void ReportProgress(SceneLoadOptions? options, float fraction, string status)
+        {
+            options?.OnProgress?.Invoke(Math.Clamp(fraction, 0f, 1f), status);
+        }
+
+        private static void OnMain(SceneLoadOptions? options, Action action)
+        {
+            if (options?.RunOnMainThread != null)
+                options.RunOnMainThread(action);
+            else
+                action();
+        }
+
+        private static int CountSerializedNodes(NodeData data)
+        {
+            int count = 1;
+            foreach (var child in data.Children)
+                count += CountSerializedNodes(child);
+            if (data.MeshAttachments != null)
+            {
+                foreach (var attachment in data.MeshAttachments)
+                {
+                    if (attachment?.Node != null)
+                        count += CountSerializedNodes(attachment.Node);
+                }
+            }
+            return count;
+        }
+
+        private static void ReportNodeLoaded(string? name)
+        {
+            if (_loadNodeTotal <= 0 || _activeLoadOptions?.OnProgress == null)
+                return;
+            _loadNodeDone++;
+            float t = 0.18f + 0.64f * Math.Clamp(_loadNodeDone / (float)_loadNodeTotal, 0f, 1f);
+            string label = string.IsNullOrWhiteSpace(name) ? "Loading resources..." : $"Loading {name}";
+            _activeLoadOptions.OnProgress(t, label);
+        }
+
         private static GraphNode DeserializeNode(NodeData data)
         {
             Type? nodeType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
@@ -2482,6 +2581,7 @@ namespace Virtual3D.Core
             if (node.ProceduralPrimitive != ProceduralPrimitiveType.None)
                 PrefabGen.RestoreProceduralMesh(node);
 
+            ReportNodeLoaded(node.Name);
             return node;
         }
 

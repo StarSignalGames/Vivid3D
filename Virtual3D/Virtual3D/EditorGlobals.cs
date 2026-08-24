@@ -12,7 +12,8 @@ namespace VirtualEditor
         Omni,
         Translate,
         Rotate,
-        Scale
+        Scale,
+        Align
     }
 
     public enum GizmoSpace
@@ -137,6 +138,8 @@ namespace VirtualEditor
         }
         private static GameGraph? _currentGraph;
         public static string? CurrentScenePath { get; set; }
+        /// <summary>True while a scene is loading off-thread; Scene View skips 3D GPU work.</summary>
+        public static bool IsSceneLoading { get; set; }
         public static CameraComponent? EditorCamera
         {
             get => _editorCamera;
