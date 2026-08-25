@@ -3,9 +3,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 14 - Scheduling and cooldowns
-// SpawnNextOrb is a stub: wire it to your arena / OrbSpawner logic.
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]
@@ -35,18 +32,18 @@ public class ArenaPlayer : GameNode
             MoveAlong(Forward, 2.5f, TransformSpace.World);
             _dashCooldown = 0.75f;
         }
-
-        // Schedule once at an event boundary (e.g. after collecting an orb), not every frame:
-        // InvokeAfter(1.0f, () => SpawnNextOrb());
     }
 
     public void OnOrbCollected()
     {
-        InvokeAfter(1.0f, () => SpawnNextOrb());
+        InvokeAfter(1.0f, SpawnNextOrb);
     }
 
     private void SpawnNextOrb()
     {
-        // Stub: spawn via CurrentScene.Spawn<Orb>(...) at a tagged orb-spawn marker.
+        var points = CurrentScene.FindNodesWithTag("orb-spawn");
+        if (points.Count == 0)
+            return;
+        CurrentScene.Spawn<Orb>(points[0].WorldPosition, "RuntimeOrb");
     }
 }

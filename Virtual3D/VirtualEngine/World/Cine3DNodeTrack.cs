@@ -331,6 +331,10 @@ namespace Virtual3D.World
             if (!ActivateCamera || !IsEnabled || IsMuted)
                 return;
 
+            // Director shot track owns ActivateCamera when present.
+            if (GameManager.ActiveCinematic?.HasAudibleCameraShotTrack() == true)
+                return;
+
             CameraComponent? cam = FindCameraOnNode(node);
             if (cam == null)
                 return;
@@ -424,7 +428,7 @@ namespace Virtual3D.World
             return track;
         }
 
-        private GraphNode? ResolveNode(object? context)
+        public GraphNode? ResolveNode(object? context)
         {
             if (_cachedNode != null &&
                 string.Equals(_cachedStableId, NodeStableId, StringComparison.Ordinal) &&

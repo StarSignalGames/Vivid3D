@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenTK.Mathematics;
@@ -8,6 +9,18 @@ using Virtual3D.Core;
 
 namespace Virtual3D.World
 {
+    /// <summary>
+    /// One vertical lane in the cinematic editor (folder header or track row).
+    /// Shared by the left track list and the right timeline.
+    /// </summary>
+    public sealed class CineEditorLane
+    {
+        public bool IsFolderHeader { get; init; }
+        public string FolderName { get; init; } = "";
+        public CineTrackBase? Track { get; init; }
+        public float Height { get; init; }
+    }
+
     /// <summary>
     /// Playback state of a cinematic.
     /// </summary>
@@ -51,6 +64,52 @@ namespace Virtual3D.World
 
         /// <summary>All tracks in this cinematic.</summary>
         public List<CineTrackBase> Tracks { get; set; } = new List<CineTrackBase>();
+
+        /// <summary>Named timeline markers (beats / cuts).</summary>
+        public List<CineMarker> Markers { get; set; } = new List<CineMarker>();
+
+        /// <summary>When true, playback is clamped / looped to <see cref="PlayRangeIn"/>–<see cref="PlayRangeOut"/>.</summary>
+        public bool UsePlayRange { get; set; } = false;
+
+        /// <summary>Inclusive play-range start (seconds).</summary>
+        public float PlayRangeIn { get; set; } = 0f;
+
+        /// <summary>Exclusive play-range end (seconds). 0 while unset → use effective duration.</summary>
+        public float PlayRangeOut { get; set; } = 0f;
+
+        /// <summary>When true with <see cref="UsePlayRange"/>, reaching Out loops back to In.</summary>
+        public bool LoopPlayRange { get; set; } = true;
+
+        /// <summary>Collapsed folder names in the editor (not runtime).</summary>
+        public List<string> CollapsedFolders { get; set; } = new List<string>();
+
+        /// <summary>True while the editor is scrubbing audio under the playhead.</summary>
+        [JsonIgnore]
+        public static bool IsAudioScrubbing { get; set; }
+
+        /// <summary>True when at least one track is soloed.</summary>
+        [JsonIgnore]
+        public bool AnyTrackSoloed
+        {
+            get
+            {
+                foreach (var t in Tracks)
+                {
+                    if (t.IsSoloed) return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>Whether <paramref name="track"/> should apply during playback / end-time calc.</summary>
+        public bool IsTrackAudible(CineTrackBase track)
+        {
+            if (!track.IsEnabled || track.IsMuted)
+                return false;
+            if (AnyTrackSoloed && !track.IsSoloed)
+                return false;
+            return true;
+        }
 
         // ── Runtime State ──────────────────────────────
 
@@ -112,7 +171,7 @@ namespace Virtual3D.World
                 CineAudioTrack.StopPersistedMusic();
 
                 ActivePlaybackCount++;
-                CurrentTime = 0f;
+                CurrentTime = UsePlayRange ? GetResolvedPlayRangeIn() : 0f;
                 ResetEventTracks();
                 foreach (var track in Tracks) track.OnPlaybackStart(PlaybackContext);
             }
@@ -183,7 +242,18 @@ namespace Virtual3D.World
         /// </param>
         public void Seek(float time, object? context = null, bool applyTracks = true)
         {
-            CurrentTime = Math.Clamp(time, 0f, GetEffectiveDuration());
+            float max = GetEffectiveDuration();
+            if (UsePlayRange)
+            {
+                float inn = GetResolvedPlayRangeIn();
+                float outt = GetResolvedPlayRangeOut();
+                CurrentTime = Math.Clamp(time, inn, outt);
+            }
+            else
+            {
+                CurrentTime = Math.Clamp(time, 0f, max);
+            }
+
             if (applyTracks)
             {
                 SuppressOneShotEvents = true;
@@ -193,6 +263,8 @@ namespace Virtual3D.World
 
                     // Use provided context or fall back to the stored PlaybackContext
                     object? effectiveContext = context ?? PlaybackContext;
+                    if (effectiveContext is CinePlaybackContext playback)
+                        playback.Cinematic = this;
                     ApplyAllTracks(CurrentTime, effectiveContext);
                 }
                 finally
@@ -246,6 +318,29 @@ namespace Virtual3D.World
             OnCompleted?.Invoke();
         }
 
+        public float GetResolvedPlayRangeIn() => Math.Max(0f, PlayRangeIn);
+
+        public float GetResolvedPlayRangeOut()
+        {
+            float dur = GetEffectiveDuration();
+            float outt = PlayRangeOut > 0.01f ? PlayRangeOut : dur;
+            float inn = GetResolvedPlayRangeIn();
+            if (outt <= inn + 0.01f)
+                outt = Math.Min(dur, inn + 0.1f);
+            return Math.Min(dur, outt);
+        }
+
+        /// <summary>True when an audible camera-shot director track is present.</summary>
+        public bool HasAudibleCameraShotTrack()
+        {
+            foreach (var track in Tracks)
+            {
+                if (track is CineCameraShotTrack shot && IsTrackAudible(shot) && shot.KeyframeCount > 0)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>Get the effective duration (auto-calculated or manual).</summary>
         public float GetEffectiveDuration()
         {
@@ -263,13 +358,17 @@ namespace Virtual3D.World
         /// <summary>
         /// Playback end time: latest keyframe across enabled unmuted tracks.
         /// Does not wait on audio clip tails — those can outlive the cinematic.
+        /// When a play range is active, ends at Out.
         /// </summary>
         public float GetPlaybackEndTime()
         {
+            if (UsePlayRange)
+                return GetResolvedPlayRangeOut();
+
             float max = 0f;
             foreach (var track in Tracks)
             {
-                if (!track.IsEnabled || track.IsMuted)
+                if (!IsTrackAudible(track))
                     continue;
                 float t = track.GetLastKeyframeTime();
                 if (t > max)
@@ -311,7 +410,12 @@ namespace Virtual3D.World
 
             if (CurrentTime >= endTime)
             {
-                if (IsLooping)
+                if (UsePlayRange && LoopPlayRange)
+                {
+                    CurrentTime = GetResolvedPlayRangeIn();
+                    ResetEventTracks();
+                }
+                else if (!UsePlayRange && IsLooping)
                 {
                     CurrentTime = 0f;
                     ResetEventTracks();
@@ -329,6 +433,63 @@ namespace Virtual3D.World
         }
 
         // ── Track Management ───────────────────────────
+
+        /// <summary>Editor lane height for folder headers (must match left track list).</summary>
+        public const float EditorFolderHeaderHeight = 28f;
+
+        /// <summary>Editor lane height for track rows (must match left track list / timeline).</summary>
+        public const float EditorTrackRowHeight = 40f;
+
+        /// <summary>
+        /// Builds the editor left/right lane order: optional folder headers + tracks.
+        /// Both the track list and timeline must use this so rows stay aligned.
+        /// </summary>
+        public List<CineEditorLane> BuildEditorLanes()
+        {
+            var result = new List<CineEditorLane>();
+            var collapsed = new HashSet<string>(CollapsedFolders ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var groups = Tracks
+                .Select((t, i) => (track: t, index: i))
+                .GroupBy(x => string.IsNullOrWhiteSpace(x.track.FolderName) ? "" : x.track.FolderName.Trim())
+                .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var group in groups)
+            {
+                string folder = group.Key;
+                if (!string.IsNullOrEmpty(folder))
+                {
+                    result.Add(new CineEditorLane
+                    {
+                        IsFolderHeader = true,
+                        FolderName = folder,
+                        Height = EditorFolderHeaderHeight
+                    });
+                    if (collapsed.Contains(folder))
+                        continue;
+                }
+
+                foreach (var item in group.OrderBy(x => x.index))
+                {
+                    result.Add(new CineEditorLane
+                    {
+                        Track = item.track,
+                        FolderName = folder,
+                        Height = EditorTrackRowHeight
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>Total height of all editor lanes (no time-ruler).</summary>
+        public float GetEditorLanesHeight()
+        {
+            float h = 0f;
+            foreach (var lane in BuildEditorLanes())
+                h += lane.Height;
+            return h;
+        }
 
         /// <summary>Add a track to this cinematic.</summary>
         public void AddTrack(CineTrackBase track)
@@ -387,6 +548,13 @@ namespace Virtual3D.World
         {
             // Always provide the cinematic as a fallback context so tracks can check the State
             object? effectiveContext = context ?? this;
+            if (effectiveContext is CinePlaybackContext playbackCtx)
+                playbackCtx.Cinematic = this;
+
+            // Register early so shot tracks can resolve sibling camera tracks during Apply.
+            GameManager.ActiveCinematic = this;
+            if (effectiveContext is CinePlaybackContext playbackCtx2)
+                GameManager.ActiveCinematicContext = playbackCtx2;
 
             // Aggregate time-scale windows across all time tracks (latest start wins).
             if (State == CinePlaybackState.Playing)
@@ -398,7 +566,7 @@ namespace Virtual3D.World
                 {
                     if (track is not CineTimeTrack timeTrack) continue;
                     hasTimeTrack = true;
-                    if (!timeTrack.IsEnabled || timeTrack.IsMuted) continue;
+                    if (!IsTrackAudible(timeTrack)) continue;
                     var active = timeTrack.FindActiveKeyframe(time);
                     if (active == null) continue;
                     if (active.Time >= bestStart)
@@ -413,16 +581,11 @@ namespace Virtual3D.World
 
             foreach (var track in Tracks)
             {
-                if (track.IsEnabled && !track.IsMuted)
+                if (IsTrackAudible(track))
                 {
                     track.Apply(time, effectiveContext);
                 }
             }
-
-            // Register as the active cinematic so distance attenuation can follow this camera track.
-            GameManager.ActiveCinematic = this;
-            if (effectiveContext is CinePlaybackContext playbackCtx)
-                GameManager.ActiveCinematicContext = playbackCtx;
 
             // Listener is synced once per frame after EventRunner (GameAudio.SyncListenerForFrame).
             // Still refresh here so scrubbing / Apply without a full graph tick hears the new pose.

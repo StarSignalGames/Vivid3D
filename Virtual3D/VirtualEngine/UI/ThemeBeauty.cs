@@ -169,6 +169,46 @@ namespace Virtual3D.UI
             HubCardTitleTextColor = new Vector4(0.95f, 0.92f, 0.98f, 1.0f);
             HubCardDescTextColor = new Vector4(0.72f, 0.68f, 0.82f, 0.95f);
 
+            PanelContentBgColor = PropRowValueBgColor;
+            CategorySidebarIdleBgColor = HubSidebarIdleBgColor;
+            CategorySidebarHoverBgColor = HubSidebarHoverBgColor;
+            CategorySidebarSelectedBgColor = HubSidebarSelectedBgColor;
+            CategorySidebarTextColor = HubSidebarTextColor;
+            CategorySidebarSelectedTextColor = HubSidebarSelectedTextColor;
+            CategorySidebarSeparatorColor = new Vector4(0.35f, 0.22f, 0.55f, 0.55f);
+            HintTextColor = HubMutedTextColor;
+            TooltipBgColor = new Vector4(0.12f, 0.09f, 0.18f, 0.96f);
+            TooltipBorderColor = ButtonSelectedBorderColor;
+            TooltipTextColor = TextColor;
+            TooltipNameBgColor = new Vector4(0.09f, 0.07f, 0.14f, 1f);
+            TooltipNameBorderColor = EnumBorderColor;
+            DropZoneBgColor = InputBgColor;
+            DropZoneHoverBgColor = new Vector4(0.24f, 0.16f, 0.38f, 0.95f);
+            DropZoneBorderColor = InputBorderColor;
+            DropZoneHoverBorderColor = ButtonSelectedBorderColor;
+            DropZoneTextColor = TextColor;
+            DropZoneMutedTextColor = HubMutedTextColor;
+            TimelineBgColor = WindowBgColorBottom;
+            TimelineSidebarBgColor = new Vector4(0.07f, 0.05f, 0.11f, 1f);
+            TimelineTrackTopColor = new Vector4(0.16f, 0.12f, 0.24f, 1f);
+            TimelineTrackBottomColor = new Vector4(0.10f, 0.07f, 0.16f, 1f);
+            TimelineTrackSeparatorColor = new Vector4(0.85f, 0.35f, 0.85f, 0.12f);
+            TimelineRulerTextColor = new Vector4(0.72f, 0.68f, 0.82f, 1f);
+            TimelineMarqueeFillColor = new Vector4(0.75f, 0.35f, 0.90f, 0.28f);
+            TimelineMarqueeBorderColor = new Vector4(0.90f, 0.45f, 0.95f, 1.0f);
+            TimelineKeyframeFillColor = new Vector4(1.0f, 0.85f, 0.35f, 1f);
+            TimelineKeyframeOutlineColor = new Vector4(0.04f, 0.03f, 0.08f, 0.95f);
+            TimelinePlayheadColor = ButtonSelectedBorderColor;
+            TimelinePlayheadOutlineColor = new Vector4(0.04f, 0.03f, 0.08f, 0.95f);
+            TimelineSidebarRowTopColor = new Vector4(0.16f, 0.12f, 0.24f, 1f);
+            TimelineSidebarRowBottomColor = new Vector4(0.09f, 0.07f, 0.14f, 1f);
+            TimelineSidebarRowHoverTopColor = new Vector4(0.22f, 0.16f, 0.34f, 1f);
+            TimelineSidebarRowHoverBottomColor = new Vector4(0.13f, 0.09f, 0.20f, 1f);
+            TimelineSidebarRowSelectedOverlay = new Vector4(0.85f, 0.35f, 0.85f, 0.28f);
+            TimelineSidebarTextColor = TextColor;
+            TimelineSidebarSeparatorColor = new Vector4(0f, 0f, 0f, 0.40f);
+            TimelineSidebarHighlightColor = new Vector4(1f, 1f, 1f, 0.05f);
+
             // Legacy values
             ButtonColor = new Vector4(0.16f, 0.12f, 0.28f, 1.0f);
             ButtonHoverColor = new Vector4(0.22f, 0.16f, 0.42f, 1.0f);

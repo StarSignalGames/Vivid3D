@@ -2,8 +2,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 08 - Transforms and LookAt
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]

@@ -261,13 +261,19 @@ namespace VirtualEditor.UI
                 if (hovered.IsFolder && hovered.FolderTypeSummary.Count > 0)
                 {
                     string breakdown = string.Join(", ", hovered.FolderTypeSummary);
-                    Vector2 bdSize = font.MeasureString(breakdown, 0.62f);
-                    Vector2 bdPos = itemPos + new Vector2((ItemSize.X - bdSize.X) / 2, -bdSize.Y - 6f + font.Ascent * 0.62f);
-                    Vector2 bdBg = bdPos + new Vector2(-6, -font.Ascent * 0.62f);
-                    Vector2 bdBgSize = bdSize + new Vector2(12, font.Height * 0.62f);
-                    renderer.DrawRect(bdBg, bdBgSize, new Vector4(0.10f, 0.11f, 0.14f, 0.96f), null);
-                    renderer.DrawRectOutline(bdBg, bdBgSize, new Vector4(0.35f, 0.55f, 0.85f, 0.7f), 1f);
-                    font.DrawString(renderer, breakdown, bdPos, 0.62f, new Vector4(0.85f, 0.90f, 1f, 1f));
+                    const float bdScale = 0.62f;
+                    Vector2 bdSize = font.MeasureString(breakdown, bdScale);
+                    Vector2 bdBgSize = bdSize + new Vector2(12, font.Height * bdScale);
+                    float bgY = ComputeHoverTooltipY(itemPos.Y, itemPos.Y + ItemSize.Y, bdBgSize.Y, visTop, visBottom, 6f);
+                    float bgX = Math.Clamp(
+                        itemPos.X + (ItemSize.X - bdBgSize.X) * 0.5f,
+                        Padding,
+                        Math.Max(Padding, Size.X - Padding - bdBgSize.X));
+                    Vector2 bdBg = new Vector2(bgX, bgY);
+                    Vector2 bdPos = bdBg + new Vector2(6, font.Ascent * bdScale);
+                    renderer.DrawRect(bdBg, bdBgSize, GameUI.CurrentTheme.TooltipBgColor, null);
+                    renderer.DrawRectOutline(bdBg, bdBgSize, GameUI.CurrentTheme.TooltipBorderColor, 1f);
+                    font.DrawString(renderer, breakdown, bdPos, bdScale, GameUI.CurrentTheme.TooltipTextColor);
                 }
 
                 string fullText = hovered.Name;
@@ -275,18 +281,73 @@ namespace VirtualEditor.UI
 
                 if (textSize.X > ItemSize.X - 4)
                 {
-                    // Full name tooltip when truncated
-                    Vector2 textPos = itemPos + new Vector2((ItemSize.X - textSize.X) / 2, ItemSize.Y - textSize.Y - 20 + font.Ascent * 0.7f);
-                    
-                    Vector2 bgPos = textPos + new Vector2(-4, -font.Ascent * 0.7f);
-                    Vector2 bgSize = textSize + new Vector2(8, font.Height * 0.7f);
-                    
-                    renderer.DrawRect(bgPos, bgSize, new Vector4(0.12f, 0.12f, 0.15f, 1.0f), null);
-                    renderer.DrawRectOutline(bgPos, bgSize, new Vector4(0.5f, 0.5f, 0.5f, 1.0f), 1f);
-                    
-                    font.DrawString(renderer, fullText, textPos, 0.7f, GameUI.CurrentTheme.TextColor);
+                    // Full name tooltip when truncated — prefer below; flip above if needed.
+                    const float nameScale = 0.7f;
+                    Vector2 nameBgSize = textSize + new Vector2(8, font.Height * nameScale);
+                    float nameBgY = ComputeHoverTooltipY(
+                        itemPos.Y,
+                        itemPos.Y + ItemSize.Y,
+                        nameBgSize.Y,
+                        visTop,
+                        visBottom,
+                        4f,
+                        preferBelow: true);
+                    float nameBgX = Math.Clamp(
+                        itemPos.X + (ItemSize.X - nameBgSize.X) * 0.5f,
+                        Padding,
+                        Math.Max(Padding, Size.X - Padding - nameBgSize.X));
+                    Vector2 bgPos = new Vector2(nameBgX, nameBgY);
+                    Vector2 textPos = bgPos + new Vector2(4, font.Ascent * nameScale);
+
+                    renderer.DrawRect(bgPos, nameBgSize, GameUI.CurrentTheme.TooltipNameBgColor, null);
+                    renderer.DrawRectOutline(bgPos, nameBgSize, GameUI.CurrentTheme.TooltipNameBorderColor, 1f);
+
+                    font.DrawString(renderer, fullText, textPos, nameScale, GameUI.CurrentTheme.TextColor);
                 }
             }
+        }
+
+        /// <summary>
+        /// Picks Y for a hover tooltip bg rect inside the scroll viewport, above or below the item.
+        /// </summary>
+        private static float ComputeHoverTooltipY(
+            float itemTop,
+            float itemBottom,
+            float tooltipHeight,
+            float visTop,
+            float visBottom,
+            float gap,
+            bool preferBelow = false)
+        {
+            float spaceAbove = Math.Max(0f, itemTop - visTop);
+            float spaceBelow = Math.Max(0f, visBottom - itemBottom);
+            float need = tooltipHeight + gap;
+
+            bool fitsAbove = spaceAbove >= need;
+            bool fitsBelow = spaceBelow >= need;
+
+            bool placeAbove;
+            if (preferBelow)
+            {
+                if (fitsBelow) placeAbove = false;
+                else if (fitsAbove) placeAbove = true;
+                else placeAbove = spaceAbove > spaceBelow;
+            }
+            else
+            {
+                if (fitsAbove) placeAbove = true;
+                else if (fitsBelow) placeAbove = false;
+                else placeAbove = spaceAbove >= spaceBelow;
+            }
+
+            if (placeAbove)
+            {
+                float y = itemTop - tooltipHeight - gap;
+                return Math.Max(visTop, y);
+            }
+
+            float yBelow = itemBottom + gap;
+            return Math.Min(yBelow, Math.Max(visTop, visBottom - tooltipHeight));
         }
 
         private void RenderItemLabel(Draw2D renderer, Font? font, ContentItem item, Vector2 pos)

@@ -167,6 +167,68 @@ namespace Virtual3D.World
             _lastNodeAudioPath = null;
         }
 
+        public override void ScrubAudio(float time, object? context = null)
+        {
+            if (context is GameCine cine && !cine.IsTrackAudible(this))
+            {
+                StopAudio();
+                return;
+            }
+
+            if (!IsEnabled || IsMuted || Keyframes.Count == 0)
+            {
+                StopAudio();
+                return;
+            }
+
+            var (prevIdx, _) = FindBracket(time);
+            if (prevIdx < 0)
+            {
+                StopAudio();
+                return;
+            }
+
+            var kf = Keyframes[prevIdx];
+            if (string.IsNullOrEmpty(kf.Value))
+            {
+                StopAudio();
+                return;
+            }
+
+            var conv = GetOrLoadConversation(kf.Value);
+            if (conv == null) return;
+
+            float relativeTime = time - kf.Time;
+            float accum = 0f;
+            var node = conv.RootNode;
+            while (node != null)
+            {
+                float nodeDuration = node.Duration;
+                if (relativeTime >= accum && relativeTime < accum + nodeDuration)
+                {
+                    float nodeOffset = relativeTime - accum;
+                    if (!string.IsNullOrEmpty(node.AudioPath))
+                    {
+                        if (_lastNodeAudioPath != node.AudioPath || _channel == null || !_channel.IsPlaying)
+                            PlayNodeAudio(node.AudioPath);
+                        _channel?.Seek(Math.Max(0f, nodeOffset));
+                        if (_channel != null && !_channel.IsPlaying)
+                            _channel.Play();
+                    }
+                    else
+                    {
+                        StopAudio();
+                    }
+                    return;
+                }
+                accum += nodeDuration;
+                if (node.Choices != null && node.Choices.Count > 0) node = node.Choices[0];
+                else break;
+            }
+
+            StopAudio();
+        }
+
         public override void Stop()
         {
             StopAudio();

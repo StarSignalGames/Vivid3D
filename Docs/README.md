@@ -2,9 +2,26 @@
 
 Static HTML under this folder. Open `index.html` in a browser.
 
+## Updates Info (feature log)
+
+Cumulative changelog: `updates/index.html`. Source of truth: `_feature_log.json`.
+
+```text
+powershell -NoProfile -File C:\GameProjects\docs\_generate_updates.ps1
+```
+
+Workflow:
+
+1. When a product feature lands, append an entry to `_feature_log.json` with `includedInDocsUpdate: null`.
+2. On a docs refresh: **prepend** a new object to `docsUpdates` (`id` / `generatedDate` as `yyyy-MM-dd`, `label` as `dd/MM/yyyy`). Never delete old `docsUpdates` batches.
+3. Set `lastDocsUpdate` to that id and stamp pending entries with the same id.
+4. Run `_generate_updates.ps1` (and any other generators that need content updates).
+
+The Updates page keeps every dated section (newest first). Regenerating does not remove previous batches.
+
 ## Virtual3D Gems
 
-Standalone techniques (editor / script / both), simple to complex: `gems/index.html`.
+Short standalone tips for the editor and C# scripts (not a tutorial sequence): `gems/index.html`.
 
 ```text
 powershell -NoProfile -File C:\GameProjects\docs\_generate_gems.ps1
@@ -12,7 +29,7 @@ powershell -NoProfile -File C:\GameProjects\docs\_generate_gems.ps1
 
 ## Tutorials
 
-Recipe lessons (editor basics, GameNode craft, presentation, Orb Arena capstone): `tutorials/index.html`.
+Lessons covering editor basics, GameNode scripts, presentation, and the Orb Arena capstone: `tutorials/index.html`.
 
 ```text
 powershell -NoProfile -File C:\GameProjects\docs\_generate_tutorials.ps1
@@ -59,6 +76,10 @@ Skip `_build_api_ref_data.ps1` if `_api_ref_data.ps1` is already current.
 ## S3DEditor docs
 
 Open `editor/s3d-editor/index.html`.
+
+```text
+powershell -NoProfile -File C:\GameProjects\docs\_generate_s3d_docs.ps1
+```
 
 ## Material Editor docs
 

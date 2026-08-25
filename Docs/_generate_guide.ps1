@@ -80,7 +80,7 @@ $pages = [ordered]@{}
 
 $pages["index.html"] = Page "General Guide" $B "index" @"
 <h1>General Guide</h1>
-<p class="lead">Build a Virtual3D project from its first scene to a packaged game. The guide covers the editor workflow, practical C# gameplay, visual polish, UI, debugging, and delivery.</p>
+<p class="lead">Build a Virtual3D project from its first scene to a packaged game. The guide covers the editor workflow, C# gameplay, materials and FX, UI, debugging, and packaging.</p>
 <figure class="doc-figure">
   <img src="$Hub/overview.png" alt="Editor Hub showing the available Virtual3D workspaces" />
   <figcaption>The Editor Hub opens the workspace that matches the job: scene building, shading, UI, code, or project delivery.</figcaption>
@@ -99,16 +99,16 @@ $pages["index.html"] = Page "General Guide" $B "index" @"
   <li><div><strong>Play, debug, iterate</strong><span>Test safely, visualize behavior, schedule work, and package.</span></div></li>
 </ol>
 
-<div class="callout"><strong>The craft chapters are 4-6.</strong> They bridge "a script runs" and "the game feels intentional": spatial reasoning, perception, and scene composition.</div>
+<div class="callout"><strong>Chapters 4-6.</strong> These cover transforms and motion, raycasts and queries, and scene hierarchy (tags, spawn, and composition).</div>
 
 <h2>Chapters</h2>
 <div class="card-grid">
   <a class="card" href="01-project-and-hub.html"><h3>1. Project and Hub</h3><p>Project roots and workspace choices.</p><div class="meta">start</div></a>
   <a class="card" href="02-first-scene.html"><h3>2. First scene</h3><p>Cube, light, camera, properties, save.</p><div class="meta">editor</div></a>
   <a class="card" href="03-gameplay-scripts.html"><h3>3. Gameplay scripts</h3><p>Lifecycle, input, inspector fields.</p><div class="meta">C#</div></a>
-  <a class="card" href="04-transforms-and-motion.html"><h3>4. Transforms and motion</h3><p>Spaces, orientation, following, physics.</p><div class="meta">craft</div></a>
-  <a class="card" href="05-raycasts-and-queries.html"><h3>5. Raycasts and queries</h3><p>Hits, picking, aim, interaction.</p><div class="meta">craft</div></a>
-  <a class="card" href="06-hierarchy-tags-spawn.html"><h3>6. Hierarchy, tags, spawn</h3><p>Composition and runtime objects.</p><div class="meta">craft</div></a>
+  <a class="card" href="04-transforms-and-motion.html"><h3>4. Transforms and motion</h3><p>Spaces, orientation, following, physics.</p><div class="meta">motion</div></a>
+  <a class="card" href="05-raycasts-and-queries.html"><h3>5. Raycasts and queries</h3><p>Hits, picking, aim, interaction.</p><div class="meta">sensing</div></a>
+  <a class="card" href="06-hierarchy-tags-spawn.html"><h3>6. Hierarchy, tags, spawn</h3><p>Composition and runtime objects.</p><div class="meta">scene</div></a>
   <a class="card" href="07-materials-and-fx.html"><h3>7. Materials and FX</h3><p>Material graphs and particles.</p><div class="meta">look</div></a>
   <a class="card" href="08-menus-and-ui.html"><h3>8. Menus and UI</h3><p>Layouts, controls, and States.</p><div class="meta">flow</div></a>
   <a class="card" href="09-play-debug-iterate.html"><h3>9. Play, debug, iterate</h3><p>Console, debug draw, packaging.</p><div class="meta">ship</div></a>
@@ -139,12 +139,12 @@ $pages["01-project-and-hub.html"] = Page "Project and Hub" "$B<span class='sep'>
   <tr><td>Author a surface</td><td>Shading - <a href="../editor/material-editor/index.html">Material Editor</a></td><td>You need a reusable shader graph and live preview.</td></tr>
   <tr><td>Author particles</td><td>Shading - <a href="../editor/s3d-particle-fx.html">Particle FX</a></td><td>You need impact, smoke, trail, or ambient effects.</td></tr>
   <tr><td>Build menus or HUD</td><td>UI - <a href="../editor/gui-designer.html">GUI Designer</a></td><td>You need a saved layout and named controls.</td></tr>
-  <tr><td>Write gameplay</td><td>Development - Code Editor</td><td>You need C# GameNode or State classes.</td></tr>
+  <tr><td>Write gameplay</td><td>UI - <a href="../editor/code-editor.html">Code Editor</a></td><td>You need C# GameNode or State classes.</td></tr>
   <tr><td>Configure and package</td><td>Project - <a href="../editor/project-manager.html">Project Manager</a></td><td>You are setting project metadata or preparing a build.</td></tr>
 </table>
-<figure class="doc-figure"><img src="$Hub/category-scene.png" alt="Hub Scene category" /><figcaption>Scene category: level composition and world-oriented tools.</figcaption></figure>
-<figure class="doc-figure"><img src="$Hub/category-shading.png" alt="Hub Shading category" /><figcaption>Shading category: materials, particles, and post-processing.</figcaption></figure>
-<figure class="doc-figure"><img src="$Hub/category-ui.png" alt="Hub UI category" /><figcaption>UI category: visual layouts and supporting logic tools.</figcaption></figure>
+<figure class="doc-figure"><img src="$Hub/category-scene.png" alt="Hub Scene category" /><figcaption>Scene category: 3D Scene Editor.</figcaption></figure>
+<figure class="doc-figure"><img src="$Hub/category-shading.png" alt="Hub Shading category" /><figcaption>Shading category: Material Editor and S3D Particle FX.</figcaption></figure>
+<figure class="doc-figure"><img src="$Hub/category-ui.png" alt="Hub UI category" /><figcaption>UI category: GUI Designer, Logic Graph Editor, and Code Editor.</figcaption></figure>
 
 <h2>Practical project habits</h2>
 <ul>
@@ -285,12 +285,10 @@ $pages["04-transforms-and-motion.html"] = Page "Transforms and motion" "$B<span 
         <span class="kw">if</span> (Target == <span class="kw">null</span>) <span class="kw">return</span>;
         <span class="fn">Follow</span>(Target, <span class="kw">new</span> <span class="ty">Vector3</span>(0f, 2f, 6f), 8f, dt);
         <span class="fn">SmoothLookAt</span>(Target.WorldPosition + <span class="ty">Vector3</span>.UnitY, 5f * dt);
-        <span class="comment">// For an orbit camera instead:</span>
-        <span class="comment">// Orbit(Target, CurrentInput.Look.X * dt, 6f, 2f);</span>
     }
 }</code></pre>
 
-<h2>Recipe: shotgun pellets in local space</h2>
+<h2>Example: shotgun pellets in local space</h2>
 <p>Define spread around the muzzle in its local coordinates. Convert a world aim point into local space, perturb there, then transform each pellet endpoint back to world. This keeps the pattern attached to weapon orientation.</p>
 <pre><code><span class="kw">var</span> aimWorld = WorldPosition + Forward * 60f;
 <span class="kw">var</span> aimLocal = <span class="fn">InverseTransformPosition</span>(aimWorld);
@@ -358,7 +356,7 @@ $pages["05-raycasts-and-queries.html"] = Page "Raycasts and queries" "$B<span cl
     DebugDraw.<span class="fn">Sphere</span>(picked.Position, 0.1f, duration: 0.1f);</code></pre>
 <p>GPU picking can improve viewport-style selection when supported. Keep CPU raycasts for gameplay physics questions and use an ignore list when the query originates outside a GameNode helper. Ignoring the whole self-subtree handles weapons, child meshes, and attachments together.</p>
 
-<h2>Recipe: soft aim assist</h2>
+<h2>Example: soft aim assist</h2>
 <pre><code><span class="kw">var</span> shot = <span class="fn">RayCastForward</span>(80f);
 <span class="kw">if</span> (!shot.Hit)
 {
@@ -373,7 +371,7 @@ $pages["05-raycasts-and-queries.html"] = Page "Raycasts and queries" "$B<span cl
     CurrentScene.<span class="fn">PlayFX</span>(<span class="st">"fx/hit.particlefx.json"</span>, shot.Position);</code></pre>
 <p>Keep the assist radius small and require line of sight. Direct aim wins; assistance only fills a near miss.</p>
 
-<h2>Recipe: prompt while looking at a tagged door</h2>
+<h2>Example: prompt while looking at a tagged door</h2>
 <pre><code>[<span class="ty">ShowInEditor</span>]
 <span class="kw">public UIControl</span>? InteractionPrompt { <span class="kw">get</span>; <span class="kw">set</span>; }
 
@@ -413,7 +411,7 @@ $pages["06-hierarchy-tags-spawn.html"] = Page "Hierarchy, tags, spawn" "$B<span 
     _mesh = <span class="fn">GetComponent</span>&lt;<span class="ty">StaticMeshComponent</span>&gt;()
         ?? <span class="fn">FindComponent</span>&lt;<span class="ty">StaticMeshComponent</span>&gt;();
 }</code></pre>
-<p>Cache stable results in OnInit. Prefer Get when the actor contract says "this node owns it directly"; use Find only when nesting is intentionally flexible.</p>
+<p>Cache stable results in OnInit. Prefer Get when the actor contract says "this node owns it directly"; use Find only when nesting depth can vary.</p>
 
 <h2>Tags are roles, not object names</h2>
 <pre><code><span class="kw">public override void</span> <span class="fn">OnInit</span>()
@@ -578,7 +576,7 @@ DebugDraw.<span class="fn">Line</span>(WorldPosition, end);
   <li><div><strong>Use Project Manager</strong><span>Review project metadata and packaging settings, produce the build, then test that output separately.</span></div></li>
 </ol>
 <p>Open <a href="../editor/project-manager.html">Project Manager</a> from the Hub for packaging. A successful editor Play session does not prove the packaged build contains every referenced asset, so always run the produced game.</p>
-<div class="callout"><strong>Continue deeper:</strong> use the <a href="../api/gamenode.html">GameNode API</a>, <a href="../api/index.html">C# API guides</a>, and <a href="../editor/index.html">editor references</a> when a recipe needs exact overloads or tool controls.</div>
+<div class="callout"><strong>Go further:</strong> use the <a href="../api/gamenode.html">GameNode API</a>, <a href="../api/index.html">C# API guides</a>, and <a href="../editor/index.html">editor references</a> when you need exact overloads or tool controls.</div>
 "@
 
 $obsolete = @(

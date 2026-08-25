@@ -179,7 +179,7 @@ namespace Virtual3D.Audio
             });
         }
 
-        private void StartPlayback(RawSoundData data, List<SoftwareAudioFilter> filters, float initialVolume)
+        private void StartPlayback(RawSoundData data, List<SoftwareAudioFilter> filters, float initialVolume, float startSeconds = 0f)
         {
             var channel = new StreamChannel();
             channel.ConfigureAs2D(); // Music / VO streams are always 2D
@@ -191,6 +191,8 @@ namespace Virtual3D.Audio
             _clipDuration = data.Duration > 0f ? data.Duration : 0f;
             _volume = Math.Max(0f, initialVolume);
             _pauseRequested = false;
+            if (startSeconds > 0.001f)
+                channel.SetPlaybackOrigin(startSeconds);
 
             var cts = new CancellationTokenSource();
             _activeCts = cts;
@@ -198,7 +200,7 @@ namespace Virtual3D.Audio
             bool threadStopRequested = false;
             _signalStopToActiveThread = () => threadStopRequested = true;
 
-            Task.Run(() => StreamLoop(data, channel, filters, cts.Token, () => threadStopRequested, IsLooping));
+            Task.Run(() => StreamLoop(data, channel, filters, cts.Token, () => threadStopRequested, IsLooping, startSeconds));
 
             if (_isFadePending) FadeTo(_pendingFadeTarget, _pendingFadeTime);
             else
@@ -211,7 +213,42 @@ namespace Virtual3D.Audio
             Console.WriteLine($"[GameMusic] Started streaming playback: {_currentPath}");
         }
 
-        private void StreamLoop(RawSoundData data, StreamChannel channel, List<SoftwareAudioFilter> dspChain, CancellationToken token, Func<bool> isStopRequested, bool loop)
+        /// <summary>
+        /// Restart (or start) playback at <paramref name="seconds"/> into the current clip.
+        /// Used by cinematic audio scrubbing.
+        /// </summary>
+        public void Seek(float seconds)
+        {
+            if (string.IsNullOrEmpty(_currentPath))
+                return;
+
+            seconds = Math.Max(0f, seconds);
+            string key = _currentPath;
+            float vol = _volume;
+
+            if (!TryGetCached(key, out var data))
+            {
+                // Fall back to Play from start if not cached yet.
+                Play(key, vol);
+                return;
+            }
+
+            float dur = data.Duration > 0.01f ? data.Duration : _clipDuration;
+            if (dur > 0.01f)
+                seconds = Math.Min(seconds, Math.Max(0f, dur - 0.01f));
+
+            var filters = new List<SoftwareAudioFilter>();
+            foreach (var f in _dspChain)
+            {
+                if (f is EchoDSP echo) filters.Add(new EchoDSP { Delay = echo.Delay, Feedback = echo.Feedback });
+            }
+
+            Stop();
+            _currentPath = key;
+            StartPlayback(data, filters, vol, seconds);
+        }
+
+        private void StreamLoop(RawSoundData data, StreamChannel channel, List<SoftwareAudioFilter> dspChain, CancellationToken token, Func<bool> isStopRequested, bool loop, float startSeconds = 0f)
         {
             try
             {
@@ -223,6 +260,13 @@ namespace Virtual3D.Audio
                 
                 byte[] srcBuffer = data.PCM;
                 int srcPos = 0;
+                if (startSeconds > 0.001f && data.SampleRate > 0 && bytesPerFrame > 0)
+                {
+                    long startFrame = (long)(startSeconds * data.SampleRate);
+                    long startByte = startFrame * bytesPerFrame;
+                    if (startByte > 0 && startByte < srcBuffer.Length)
+                        srcPos = (int)(startByte - (startByte % bytesPerFrame));
+                }
                 
                 float[] floatBuffer = new float[framesPerChunk * data.Channels];
                 byte[] outBuffer = new byte[bytesPerChunk];

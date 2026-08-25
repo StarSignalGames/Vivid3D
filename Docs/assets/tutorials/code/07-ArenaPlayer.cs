@@ -2,9 +2,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 07 - Input actions
-// Restart is custom: cache the spawn pose and reset LocalPosition (no RequestRestart).
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]

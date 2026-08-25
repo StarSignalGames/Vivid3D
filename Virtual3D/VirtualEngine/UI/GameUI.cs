@@ -174,15 +174,21 @@ namespace Virtual3D.UI
                     inputConsumed = true;
             }
 
-            // Dismiss on left-click outside the menu. RMB opens context menus — closing on
-            // the same RMB press would immediately dispose the menu we just opened.
-            if (!inputConsumed && GameInput.IsButtonPressed((int)MouseButton.Left))
+            // Dismiss on left-click outside the menu (and any open submenu).
+            // Do not require !inputConsumed — track lists / panels often consume the click
+            // first, which previously left floating context menus stuck open.
+            // Skip same-frame RMB open: closing on the opening press would flash-dismiss.
+            // Skip main-menu bar dropdowns: the opening click is on the bar item (not the
+            // dropdown), and IMainMenu.OnUpdate already closes on true outside clicks.
+            if (GameInput.IsButtonPressed((int)MouseButton.Left))
             {
-                // Main-menu dropdowns must clear the bar's active item; Close() alone
-                // removes the overlay but leaves IsMenuActive stuck true.
-                if (ActiveContextMenu.Parent is IMainMenu mainMenu)
-                    mainMenu.CloseAll();
-                else
+                if (ActiveContextMenu.Parent is IMainMenu)
+                    return;
+
+                Vector2 mouse = ActiveContextMenu.OwnerUI != null
+                    ? ActiveContextMenu.OwnerUI.LocalMousePosition
+                    : GameInput.MousePosition;
+                if (!ActiveContextMenu.ContainsScreenPoint(mouse))
                     ActiveContextMenu.Close();
             }
         }

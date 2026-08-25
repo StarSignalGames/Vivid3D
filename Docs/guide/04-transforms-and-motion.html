@@ -81,12 +81,10 @@
         <span class="kw">if</span> (Target == <span class="kw">null</span>) <span class="kw">return</span>;
         <span class="fn">Follow</span>(Target, <span class="kw">new</span> <span class="ty">Vector3</span>(0f, 2f, 6f), 8f, dt);
         <span class="fn">SmoothLookAt</span>(Target.WorldPosition + <span class="ty">Vector3</span>.UnitY, 5f * dt);
-        <span class="comment">// For an orbit camera instead:</span>
-        <span class="comment">// Orbit(Target, CurrentInput.Look.X * dt, 6f, 2f);</span>
     }
 }</code></pre>
 
-<h2>Recipe: shotgun pellets in local space</h2>
+<h2>Example: shotgun pellets in local space</h2>
 <p>Define spread around the muzzle in its local coordinates. Convert a world aim point into local space, perturb there, then transform each pellet endpoint back to world. This keeps the pattern attached to weapon orientation.</p>
 <pre><code><span class="kw">var</span> aimWorld = WorldPosition + Forward * 60f;
 <span class="kw">var</span> aimLocal = <span class="fn">InverseTransformPosition</span>(aimWorld);

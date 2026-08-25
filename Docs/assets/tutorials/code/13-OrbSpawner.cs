@@ -1,9 +1,6 @@
 using System.Collections.Generic;
 using Virtual3D.World;
 
-// Tutorial 13 - Spawn, destroy, FX
-// Pair with 13-Orb.cs. Cache orb-spawn markers once; capture data before Destroy.
-
 public class OrbSpawner : GameNode
 {
     private readonly List<GraphNode> _spawnPoints = new();

@@ -168,6 +168,57 @@ namespace Virtual3D.UI
         public Vector4 CheckboxCheckedBottomColor { get; set; } = new Vector4(0.16f, 0.30f, 0.66f, 1.0f);
         public Vector4 CheckboxCheckColor { get; set; } = new Vector4(0.98f, 0.99f, 1.0f, 1.0f);
 
+        // Settings split panels (render settings, global settings content area)
+        public Vector4 PanelContentBgColor { get; set; } = new Vector4(0.14f, 0.14f, 0.17f, 1.0f);
+
+        // Category sidebar (left nav in settings dialogs)
+        public Vector4 CategorySidebarIdleBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
+        public Vector4 CategorySidebarHoverBgColor { get; set; } = new Vector4(0.20f, 0.20f, 0.25f, 1.0f);
+        public Vector4 CategorySidebarSelectedBgColor { get; set; } = new Vector4(0.25f, 0.45f, 0.75f, 1.0f);
+        public Vector4 CategorySidebarTextColor { get; set; } = Vector4.One;
+        public Vector4 CategorySidebarSelectedTextColor { get; set; } = Vector4.One;
+        public Vector4 CategorySidebarSeparatorColor { get; set; } = new Vector4(0.08f, 0.08f, 0.08f, 1.0f);
+
+        // Secondary copy (hints, descriptions)
+        public Vector4 HintTextColor { get; set; } = new Vector4(0.6f, 0.65f, 0.7f, 1.0f);
+
+        // Content browser / editor tooltips
+        public Vector4 TooltipBgColor { get; set; } = new Vector4(0.10f, 0.11f, 0.14f, 0.96f);
+        public Vector4 TooltipBorderColor { get; set; } = new Vector4(0.35f, 0.55f, 0.85f, 0.7f);
+        public Vector4 TooltipTextColor { get; set; } = new Vector4(0.85f, 0.90f, 1.0f, 1.0f);
+        public Vector4 TooltipNameBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
+        public Vector4 TooltipNameBorderColor { get; set; } = new Vector4(0.5f, 0.5f, 0.5f, 1.0f);
+
+        // Asset drop zones (HDR slot, etc.)
+        public Vector4 DropZoneBgColor { get; set; } = new Vector4(0.16f, 0.17f, 0.20f, 0.95f);
+        public Vector4 DropZoneHoverBgColor { get; set; } = new Vector4(0.22f, 0.40f, 0.55f, 0.95f);
+        public Vector4 DropZoneBorderColor { get; set; } = new Vector4(0.45f, 0.48f, 0.55f, 1.0f);
+        public Vector4 DropZoneHoverBorderColor { get; set; } = new Vector4(0.55f, 0.85f, 1.0f, 1.0f);
+        public Vector4 DropZoneTextColor { get; set; } = Vector4.One;
+        public Vector4 DropZoneMutedTextColor { get; set; } = new Vector4(0.65f, 0.68f, 0.75f, 1.0f);
+
+        // Cinematic timeline
+        public Vector4 TimelineBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.16f, 1.0f);
+        public Vector4 TimelineSidebarBgColor { get; set; } = new Vector4(0.10f, 0.10f, 0.12f, 1.0f);
+        public Vector4 TimelineTrackTopColor { get; set; } = new Vector4(0.18f, 0.18f, 0.22f, 1.0f);
+        public Vector4 TimelineTrackBottomColor { get; set; } = new Vector4(0.14f, 0.14f, 0.18f, 1.0f);
+        public Vector4 TimelineTrackSeparatorColor { get; set; } = new Vector4(1.0f, 1.0f, 1.0f, 0.10f);
+        public Vector4 TimelineRulerTextColor { get; set; } = new Vector4(0.70f, 0.70f, 0.70f, 1.0f);
+        public Vector4 TimelineMarqueeFillColor { get; set; } = new Vector4(0.35f, 0.55f, 0.95f, 0.22f);
+        public Vector4 TimelineMarqueeBorderColor { get; set; } = new Vector4(0.45f, 0.70f, 1.0f, 0.95f);
+        public Vector4 TimelineKeyframeFillColor { get; set; } = new Vector4(1.0f, 0.85f, 0.3f, 1.0f);
+        public Vector4 TimelineKeyframeOutlineColor { get; set; } = new Vector4(0.05f, 0.05f, 0.07f, 0.95f);
+        public Vector4 TimelinePlayheadColor { get; set; } = new Vector4(0.35f, 0.55f, 0.95f, 1.0f);
+        public Vector4 TimelinePlayheadOutlineColor { get; set; } = new Vector4(0.05f, 0.05f, 0.07f, 0.95f);
+        public Vector4 TimelineSidebarRowTopColor { get; set; } = new Vector4(0.20f, 0.20f, 0.23f, 1.0f);
+        public Vector4 TimelineSidebarRowBottomColor { get; set; } = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
+        public Vector4 TimelineSidebarRowHoverTopColor { get; set; } = new Vector4(0.26f, 0.26f, 0.30f, 1.0f);
+        public Vector4 TimelineSidebarRowHoverBottomColor { get; set; } = new Vector4(0.16f, 0.16f, 0.19f, 1.0f);
+        public Vector4 TimelineSidebarRowSelectedOverlay { get; set; } = new Vector4(0.30f, 0.45f, 0.70f, 0.35f);
+        public Vector4 TimelineSidebarTextColor { get; set; } = Vector4.One;
+        public Vector4 TimelineSidebarSeparatorColor { get; set; } = new Vector4(0f, 0f, 0f, 0.35f);
+        public Vector4 TimelineSidebarHighlightColor { get; set; } = new Vector4(1f, 1f, 1f, 0.06f);
+
         // Content Browser Colors
         public Vector4 ContentItemHoverBgTop { get; set; } = new Vector4(1.0f, 1.0f, 1.0f, 0.12f);
         public Vector4 ContentItemHoverBgBottom { get; set; } = new Vector4(1.0f, 1.0f, 1.0f, 0.02f);

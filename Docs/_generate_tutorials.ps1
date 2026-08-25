@@ -44,7 +44,7 @@ function NavLink([object[]]$item, [string]$active, [int]$number) {
 
 function Nav([string]$active) {
   $editor = for ($i = 0; $i -lt 5; $i++) { NavLink $Lessons[$i] $active ($i + 1) }
-  $craft = for ($i = 5; $i -lt 14; $i++) { NavLink $Lessons[$i] $active ($i + 1) }
+  $gameNode = for ($i = 5; $i -lt 14; $i++) { NavLink $Lessons[$i] $active ($i + 1) }
   $presentation = for ($i = 14; $i -lt 21; $i++) { NavLink $Lessons[$i] $active ($i + 1) }
   $capstone = NavLink $Lessons[21] $active 22
   $overviewClass = if ($active -eq "index") { ' class="active"' } else { '' }
@@ -59,8 +59,8 @@ function Nav([string]$active) {
 $($editor -join "`n")
 </nav>
 <nav class="nav-section">
-  <h3>GameNode craft</h3>
-$($craft -join "`n")
+  <h3>GameNode</h3>
+$($gameNode -join "`n")
 </nav>
 <nav class="nav-section">
   <h3>Presentation</h3>
@@ -182,7 +182,7 @@ $pages["index.html"] = Page "Tutorials" $B "index" @"
 </figure>
 <div class="card-grid">
   <a class="card" href="01-hub-and-project.html"><h3>Editor basics</h3><p>Create the project, block out a scene, inspect it, and test safely.</p><div class="meta">lessons 01-05</div></a>
-  <a class="card" href="06-minimal-gamenode.html"><h3>GameNode craft</h3><p>Input, transforms, hierarchy, sensing, physics, spawning, and timing.</p><div class="meta">lessons 06-14</div></a>
+  <a class="card" href="06-minimal-gamenode.html"><h3>GameNode</h3><p>Input, transforms, hierarchy, sensing, physics, spawning, and timing.</p><div class="meta">lessons 06-14</div></a>
   <a class="card" href="15-lights-and-camera.html"><h3>Presentation</h3><p>Lighting, materials, V3D models, particles, UI, debugging, and delivery.</p><div class="meta">lessons 15-21</div></a>
   <a class="card" href="22-orb-arena-minigame.html"><h3>Orb Arena</h3><p>Combine the complete tutorial stack into a scored win-or-lose minigame.</p><div class="meta">lesson 22</div></a>
 </div>
@@ -203,7 +203,7 @@ $pages["01-hub-and-project.html"] = Page "Hub and project" "$B<span class='sep'>
     "Open VirtualEditor and choose <strong>Select Project</strong>.",
     "Create or select a folder whose top level contains <code class=`"inline`">project.info</code>; do not select its assets subfolder.",
     "Open <strong>3D Scene Editor</strong> from the Scene category, then return to the Hub and pin it.",
-    "Open the project folder in the Code Editor and create folders named <code class=`"inline`">scenes</code>, <code class=`"inline`">scripts</code>, <code class=`"inline`">models</code>, <code class=`"inline`">materials</code>, <code class=`"inline`">fx</code>, and <code class=`"inline`">ui</code>.",
+    "Open the project folder in the Code Editor (UI category) and create folders named <code class=`"inline`">scenes</code>, <code class=`"inline`">scripts</code>, <code class=`"inline`">models</code>, <code class=`"inline`">materials</code>, <code class=`"inline`">fx</code>, and <code class=`"inline`">ui</code>.",
     "Close and reopen the Hub once; verify that the same project path and tools are available."
   ) @"
 <figure class="doc-figure"><img src="$Hub/overview.png" alt="Virtual3D Editor Hub overview" /><figcaption>The Hub is the project-aware launcher for scene, shading, UI, code, and packaging tools.</figcaption></figure>
@@ -318,7 +318,6 @@ $pages["06-minimal-gamenode.html"] = Page "Minimal GameNode" "$B<span class='sep
 
     <span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
     {
-        <span class="comment">// Frame behavior arrives in the next lessons.</span>
     }
 }</code></pre>
 "@ `
@@ -374,7 +373,7 @@ $pages["08-transforms-lookat.html"] = Page "Transforms and LookAt" "$B<span clas
   @("08-ArenaPlayer.cs"))
 
 $pages["09-hierarchy-get-vs-find.html"] = Page "Hierarchy: Get versus Find" "$B<span class='sep'>/</span><span>Hierarchy</span>" "hierarchy" (Lesson 9 "Hierarchy: Get versus Find" "hierarchy" `
-  "Use Get for direct actor structure and Find for intentionally flexible nesting. Cache both when the hierarchy is stable." `
+  "Use Get for direct actor structure and Find when nesting depth can vary. Cache both when the hierarchy is stable." `
   @(
     "Under PlayerMarker create a child named <code class=`"inline`">VisualRoot</code>, then place FacingMarker beneath VisualRoot.",
     "Add a direct component or child that represents the player's collider.",
@@ -433,7 +432,8 @@ DebugDraw.<span class="fn">Line</span>(WorldPosition, end);
 <span class="kw">if</span> (hit.Hit)
 {
     DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.12f, duration: 0.1f);
-    <span class="kw">bool</span> aimedAtOrb = hit.HitGameNode?.<span class="fn">HasTag</span>(<span class="st">"orb"</span>) == <span class="kw">true</span>;
+    <span class="kw">if</span> (hit.HitGameNode?.<span class="fn">HasTag</span>(<span class="st">"orb"</span>) == <span class="kw">true</span>)
+        DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.25f, duration: 0.15f);
 }</code></pre>
 <p>A GameNode ray helper ignores its owning subtree, preventing the player's child visual from immediately blocking its own aim.</p>
 "@ `
@@ -457,7 +457,7 @@ $pages["12-physics-jump.html"] = Page "Physics jump" "$B<span class='sep'>/</spa
     <span class="fn">AddImpulse</span>(<span class="ty">Vector3</span>.UnitY * 6.5f,
         <span class="ty">TransformSpace</span>.World);
 }</code></pre>
-<p>Use transform movement for intentional horizontal control and physics velocity or impulses for dynamic vertical motion. Tune body mass, damping, and jump impulse together.</p>
+<p>Use transform movement for horizontal control and physics velocity or impulses for dynamic vertical motion. Tune body mass, damping, and jump impulse together.</p>
 "@ `
   "A static body cannot respond to an impulse. Also avoid applying jump every held frame; that turns one jump into continuous flight." `
   "../api/physics-motion.html" "Physics and motion" "../guide/04-transforms-and-motion.html" "Transforms and motion" `
@@ -535,7 +535,7 @@ $pages["15-lights-and-camera.html"] = Page "Lights and camera" "$B<span class='s
   @("15-ArenaCamera.cs"))
 
 $pages["16-assign-materials.html"] = Page "Assign materials" "$B<span class='sep'>/</span><span>Assign materials</span>" "materials" (Lesson 16 "Assign materials" "materials" `
-  "Give each gameplay role a surface language: neutral floor, dangerous hazards, bright collectibles, and calm boundaries." `
+  "Give each gameplay role a distinct surface: neutral floor, dangerous hazards, bright collectibles, and calm boundaries." `
   @(
     "Open Material Editor from the Hub and create <code class=`"inline`">materials/arena-floor</code> with moderate roughness.",
     "Create an emissive <code class=`"inline`">materials/orb</code> and a high-contrast <code class=`"inline`">materials/hazard</code>.",
@@ -576,7 +576,7 @@ $pages["17-custom-v3d-models.html"] = Page "Custom V3D models" "$B<span class='s
   @("17-LoadCrystal.cs"))
 
 $pages["18-particle-fx.html"] = Page "Particle FX" "$B<span class='sep'>/</span><span>Particle FX</span>" "particles" (Lesson 18 "Particle FX" "particles" `
-  "Use short effects as event punctuation: a burst confirms collection, a warning telegraphs danger, and a trail shows motion." `
+  "Use short effects to mark events: a burst confirms collection, a warning shows danger, and a trail shows motion." `
   @(
     "Open Particle FX from the Hub and create <code class=`"inline`">fx/orb-collect.particlefx.json</code>.",
     "Use a short lifetime, outward velocity, a bright-to-transparent color curve, and bounded particle count.",
@@ -670,8 +670,7 @@ $pages["21-package-checklist.html"] = Page "Package checklist" "$B<span class='s
   <li><code class="inline">assets/tutorials/models/crystal.v3d</code>, <code class="inline">prism.v3d</code>, and <code class="inline">hazard_spike.v3d</code>.</li>
   <li>Referenced materials, particle FX, UI layouts, input bindings, scripts, and fonts.</li>
 </ul>
-<pre><code><span class="comment">// Good: package-relative resource lookup.</span>
-<span class="kw">var</span> crystal = ResourceManager.<span class="fn">LoadV3d</span>(
+<pre><code><span class="kw">var</span> crystal = ResourceManager.<span class="fn">LoadV3d</span>(
     <span class="st">"assets/tutorials/models/crystal.v3d"</span>);</code></pre>
 "@ `
   "A successful editor Play session does not prove that a packaged build contains an asset. Run the produced game from its output folder." `
@@ -686,7 +685,7 @@ $pages["22-orb-arena-minigame.html"] = Page "Orb Arena minigame" "$B<span class=
     "Attach <code class=`"inline`">ArenaPlayer</code>. Reuse semantic Move, Jump, Dash, and Restart actions; keep movement frame-rate independent and gate jump with IsGrounded.",
     "Generate tutorial models from <code class=`"inline`">tutorial-meshes.json</code> via docs capture / <code class=`"inline`">TutorialV3dWriter</code>. Use <code class=`"inline`">crystal.v3d</code> for orbs, <code class=`"inline`">prism.v3d</code> for score props, and <code class=`"inline`">hazard_spike.v3d</code> for hazards.",
     "Cache <code class=`"inline`">orb-spawn</code> and <code class=`"inline`">hazard-spawn</code> queries when the State begins. Spawn one collectible and several hazards from those authored positions.",
-    "When the player overlaps or intentionally aims at a crystal, capture its position, destroy it, play collection FX, increment score, update HUD, and schedule the next orb.",
+    "When the player overlaps or aims at a crystal, capture its position, destroy it, play collection FX, increment score, update HUD, and schedule the next orb.",
     "Make hazards telegraph with particles, then damage or end the run on contact. Use tags to distinguish hazards, orbs, player, and arena boundaries.",
     "Win when score reaches the target. Lose when time reaches zero or a lethal hazard is touched. Freeze scoring and input after either terminal result.",
     "Show the result in <code class=`"inline`">Result Label</code>. On Restart, tear down runtime actors, reset score and time, reposition the player, and begin a fresh round without stacking another gameplay State.",

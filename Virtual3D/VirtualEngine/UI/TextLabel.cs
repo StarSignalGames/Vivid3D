@@ -6,10 +6,19 @@ using System.ComponentModel;
 
 namespace Virtual3D.UI
 {
+    public enum LabelTextStyle
+    {
+        Default,
+        Hint,
+        SectionHeader
+    }
+
     public class TextLabel : UIControl
     {
         public override Vector2 DefaultSize => new Vector2(100, 20);
         public TextLabel() { CanBeEdited = true; }
+
+        public LabelTextStyle LabelTextStyle { get; set; } = LabelTextStyle.Default;
         
         [ShowInEditor]
         [Category("Appearance")]
@@ -49,10 +58,23 @@ namespace Virtual3D.UI
                         x += LeftPadding;
 
                     float y = (Size.Y - drawFont.Height * TextScale) * 0.5f + drawFont.Ascent * TextScale;
-                    Vector4 resolvedColor = (TextColor == Vector4.One) ? (theme?.TextColor ?? Vector4.One) : TextColor;
+                    Vector4 resolvedColor = ResolveLabelColor(theme);
                     DrawLabelString(drawFont, renderer, Text, new Vector2(x, y), resolvedColor);
                 }
             }
+        }
+
+        private Vector4 ResolveLabelColor(UITheme? theme)
+        {
+            if (TextColor != Vector4.One)
+                return TextColor;
+
+            return LabelTextStyle switch
+            {
+                LabelTextStyle.Hint => theme?.HintTextColor ?? new Vector4(0.6f, 0.65f, 0.7f, 1f),
+                LabelTextStyle.SectionHeader => theme?.PropListHeaderTextColor ?? theme?.TextColor ?? Vector4.One,
+                _ => theme?.TextColor ?? Vector4.One
+            };
         }
 
         private void DrawLabelString(Font font, Draw2D renderer, string text, Vector2 pos, Vector4 color)
@@ -68,7 +90,7 @@ namespace Virtual3D.UI
             float lineHeight = font.Height * TextScale;
             float maxWidth = Size.X;
             float y = absPos.Y + font.Ascent * TextScale;
-            Vector4 resolvedColor = (TextColor == Vector4.One) ? (GameUI.GetActiveTheme(OwnerUI)?.TextColor ?? Vector4.One) : TextColor;
+            Vector4 resolvedColor = ResolveLabelColor(GameUI.GetActiveTheme(OwnerUI));
             bool perChar = CharacterAlphas != null && CharacterAlphas.Length >= Text.Length;
 
             // Split on explicit newlines first

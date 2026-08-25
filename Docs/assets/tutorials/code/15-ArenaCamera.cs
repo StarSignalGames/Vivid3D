@@ -2,8 +2,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 15 - Lights and camera
-
 public class ArenaCamera : GameNode
 {
     [ShowInEditor] public GameNode? Target { get; set; }

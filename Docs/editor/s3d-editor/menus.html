@@ -21,6 +21,7 @@
       <nav class="nav-section">
   <h3>Start</h3>
   <a href="../../index.html" data-search="home">Home</a>
+  <a href="../../updates/index.html" data-search="updates changelog whats new">Updates Info</a>
   <a href="../index.html" data-search="editor">Editor overview</a>
   <a href="../hub.html" data-search="hub">Editor Hub</a>
 </nav>
@@ -39,13 +40,26 @@
   <a href="console.html" data-search="console log">Console</a>
 </nav>
 <nav class="nav-section">
-  <h3>Tools windows</h3>
+  <h3>Tools - settings</h3>
   <a href="render-settings.html" data-search="render settings vsm">Render Settings</a>
+  <a href="global-settings.html" data-search="global settings hdr">Global Settings</a>
+  <a href="post-processes.html" data-search="post processes effects">Post Processes</a>
+  <a href="scene-settings.html" data-search="scene settings graph">Scene Settings</a>
+  <a href="gui-settings.html" data-search="gui settings theme font">GUI Settings</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools - windows</h3>
   <a href="lightmapper.html" data-search="lightmapper bake">Lightmapper</a>
   <a href="csg-tools.html" data-search="csg boolean">CSG Tools</a>
   <a href="blend-space.html" data-search="blend space animation">Blend Space</a>
   <a href="navigation.html" data-search="navigation bake">Navigation</a>
   <a href="terrain-tools.html" data-search="terrain brush paint">Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Editors</h3>
+  <a href="cinematic-editor.html" data-search="cinematic timeline cine markers">Cinematic Editor</a>
+  <a href="conversation-editor.html" data-search="conversation dialog conv">Conversation Editor</a>
+  <a href="event-editor.html" data-search="event actions event">Event Editor</a>
 </nav>
 <nav class="nav-section">
   <h3>Create / Fun</h3>
@@ -56,6 +70,7 @@
 <nav class="nav-section">
   <h3>Also</h3>
   <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../gems/index.html" data-search="gems">Gems</a>
   <a href="../../guide/index.html" data-search="general guide">General Guide</a>
   <a href="../../api/index.html" data-search="api">C# API</a>
   <a href="../../api/gui/editor.html" data-search="ieditorwindow">Editor windows API</a>
@@ -69,7 +84,7 @@
 <h2>File</h2>
 <table class="api-table">
   <tr><th>Item</th><th>Method</th><th>Behavior</th></tr>
-  <tr><td>New 3D Scene</td><td><code>NewScene</code></td><td>Clears graph roots (keeps editor camera), nav, influences, selection, history, scene path; rebakes.</td></tr>
+  <tr><td>New 3D Scene</td><td><code>NewScene</code></td><td>Clears graph roots (keeps editor camera), nav, influences, selection, history, scene path; rebakes. Also calls <code>GameRenderer.ResetSceneRenderSettingsToDefaults</code> and forces HDR/IBL reload so CubeMap, fog, bloom, PBR/cloud settings, and environment probes do not carry over from the previous scene.</td></tr>
   <tr><td>Open 3D Scene</td><td><code>LoadScene</code></td><td>FileBrowser for <code>*.scene</code> then <code>LoadSceneFromPath</code>.</td></tr>
   <tr><td>Save 3D Scene</td><td><code>SaveScene</code></td><td>FileBrowser save; <code>SceneSerializer.SaveScene</code> (includes camera pose / nav settings).</td></tr>
   <tr><td>Exit Editor</td><td><code>ExitEditor</code></td><td>Stops play if needed; returns to hub (<code>SEditorMain</code>).</td></tr>
@@ -79,6 +94,8 @@
 <table class="api-table">
   <tr><th>Item</th><th>Method</th><th>Behavior</th></tr>
   <tr><td>Camera</td><td><code>CreateCameraNode</code></td><td>GraphNode + CameraComponent near editor camera; unique name Camera N.</td></tr>
+  <tr><td>FPS Controller</td><td><code>CreateFPSControllerNode</code></td><td>Player-style controller node near the editor camera.</td></tr>
+  <tr><td>3D Sound</td><td><code>CreateSoundNode</code></td><td>Positional sound node in the scene.</td></tr>
   <tr><td>Add Light / Point, Directional, Spot</td><td><code>CreateLightNode</code></td><td>Creates <code>GameLight3D</code> with type-specific defaults; selects it.</td></tr>
   <tr><td>Add Primitive / Cube..Pyramid</td><td><code>CreatePrimitiveNode</code></td><td><code>PrefabGen</code> mesh on ground spawn position.</td></tr>
   <tr><td>Add Terrain / Flat, Height Map, Noise</td><td><code>Open*TerrainDialog</code></td><td>See <a href="create-terrain.html">Create Terrain</a>. Dialog then <code>PlaceTerrainNode(TerrainData)</code>.</td></tr>
@@ -99,7 +116,11 @@
 <p>Calls <code class="inline">ShowWindow</code> for: Scene View, Scene Graph, Properties Editor, Content Browser, Console Output (re-shows / focuses docked panels).</p>
 
 <h2>Tools</h2>
-<p>Opens or toggles: Render Settings, Lightmapper, CSG Tools, Blend Space Editor, Navigation, Terrain Tools. See each Tools window page.</p>
+<p>Settings (toggle dialogs or pin Properties): <a href="render-settings.html">Render Settings</a>, <a href="global-settings.html">Global Settings</a>, <a href="post-processes.html">Post Processes</a>, <a href="scene-settings.html">Scene Settings</a>, <a href="gui-settings.html">GUI Settings</a>.</p>
+<p>Windows: <a href="lightmapper.html">Lightmapper</a>, <a href="csg-tools.html">CSG Tools</a>, <a href="blend-space.html">Blend Space Editor</a>, <a href="navigation.html">Navigation</a>, <a href="terrain-tools.html">Terrain Tools</a>.</p>
+
+<h2>Editors</h2>
+<p><a href="conversation-editor.html">Conversation Editor</a>, <a href="event-editor.html">Event Editor</a>, <a href="cinematic-editor.html">Cinematic Editor</a>.</p>
 
 <h2>Fun</h2>
 <p><a href="internet-radio.html">Internet Radio</a> (<code class="inline">IInternetRadioWindow</code>), <a href="nes-player.html">Nes Player</a> (<code class="inline">INesPlayerWindow</code>).</p>

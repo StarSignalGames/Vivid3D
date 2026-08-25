@@ -1,9 +1,6 @@
 using System;
 using Virtual3D.World;
 
-// Tutorial 10 - Tags and queries
-// Requires an Orb GameNode type (see 13-Orb.cs) compiled into the same scripts project.
-
 public class ArenaQueries : GameNode
 {
     public override void Update(float dt)

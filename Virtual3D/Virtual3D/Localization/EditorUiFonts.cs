@@ -19,9 +19,11 @@ namespace VirtualEditor.Localization
         public static void Initialize()
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string menuFontPath = Path.Combine(baseDir, "game/UI/menufont.ttf");
-            if (File.Exists(menuFontPath))
-                _latinUiFont = new Font(menuFontPath, EditorUiFontSize);
+            string latinUiPath = ResolveLatinUiFontPath(baseDir);
+            if (File.Exists(latinUiPath))
+                _latinUiFont = new Font(latinUiPath, EditorUiFontSize);
+            else
+                Console.WriteLine($"[EditorUiFonts] Latin UI font not found: {latinUiPath}");
 
             string gameFontPath = Path.Combine(baseDir, "game/UI/gamefont.ttf");
             if (File.Exists(gameFontPath))
@@ -51,6 +53,25 @@ namespace VirtualEditor.Localization
                 GameUI.CurrentFont = _latinUiFont;
             if (_latinNarrationFont != null)
                 GameUI.NarrationFont = _latinNarrationFont;
+        }
+
+        /// <summary>IBM Plex Sans for Latin UI; Inter and menufont.ttf kept as fallbacks.</summary>
+        private static string ResolveLatinUiFontPath(string baseDir)
+        {
+            string[] candidates =
+            {
+                Path.Combine(baseDir, "game/UI/IBMPlexSans-Regular.ttf"),
+                Path.Combine(baseDir, "game/UI/Inter-Regular.ttf"),
+                Path.Combine(baseDir, "game/UI/menufont.ttf"),
+            };
+
+            foreach (string path in candidates)
+            {
+                if (File.Exists(path))
+                    return path;
+            }
+
+            return candidates[0];
         }
 
         private static string ResolveJapaneseFontPath()

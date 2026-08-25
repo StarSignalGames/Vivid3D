@@ -24,6 +24,9 @@ namespace Virtual3D.World
         /// <summary>The active 3D scene graph (used for <see cref="Cine3DNodeTrack"/> resolution).</summary>
         public GameGraph? Graph { get; set; }
 
+        /// <summary>Owning cinematic when applying tracks (shot track resolution, etc.).</summary>
+        public GameCine? Cinematic { get; set; }
+
         /// <summary>Camera that was active before a 3D cinematic camera override.</summary>
         public CameraComponent? SavedActiveCamera3D { get; set; }
 

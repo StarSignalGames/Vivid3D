@@ -4,8 +4,6 @@ using Virtual3D.Core;
 using Virtual3D.States;
 using Virtual3D.UI;
 
-// Tutorial 19 - Menu, State, and UI
-
 public class OrbArenaState : State
 {
     private TextLabel? _score;
@@ -33,7 +31,6 @@ public class OrbArenaState : State
     {
         base.UpdateState(args);
         float dt = (float)args.Time;
-        // Use dt for timers / animations owned by this State.
         _ = dt;
     }
 }

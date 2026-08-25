@@ -1,0 +1,139 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cinematic Editor - Virtual3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../../assets/site.css" />
+</head>
+<body>
+  <button class="mobile-toggle" id="nav-toggle" type="button">Menu</button>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="../../index.html">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text"><strong>Virtual3D</strong><span>Documentation</span></div>
+      </a>
+      <input class="search" id="doc-search" type="search" placeholder="Filter pages..." autocomplete="off" />
+      <nav class="nav-section">
+  <h3>Start</h3>
+  <a href="../../index.html" data-search="home">Home</a>
+  <a href="../../updates/index.html" data-search="updates changelog whats new">Updates Info</a>
+  <a href="../index.html" data-search="editor">Editor overview</a>
+  <a href="../hub.html" data-search="hub">Editor Hub</a>
+</nav>
+<nav class="nav-section">
+  <h3>3D Scene Editor</h3>
+  <a href="index.html" data-search="overview">Overview</a>
+  <a href="toolbar.html" data-search="toolbar gizmo">Toolbar</a>
+  <a href="menus.html" data-search="menus file create">Menus</a>
+</nav>
+<nav class="nav-section">
+  <h3>Workspace panels</h3>
+  <a href="scene-view.html" data-search="viewport camera play">Scene View</a>
+  <a href="scene-graph.html" data-search="hierarchy drop">Scene Graph</a>
+  <a href="properties.html" data-search="inspector properties">Properties</a>
+  <a href="content-browser.html" data-search="content browser assets">Content Browser</a>
+  <a href="console.html" data-search="console log">Console</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools - settings</h3>
+  <a href="render-settings.html" data-search="render settings vsm">Render Settings</a>
+  <a href="global-settings.html" data-search="global settings hdr">Global Settings</a>
+  <a href="post-processes.html" data-search="post processes effects">Post Processes</a>
+  <a href="scene-settings.html" data-search="scene settings graph">Scene Settings</a>
+  <a href="gui-settings.html" data-search="gui settings theme font">GUI Settings</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools - windows</h3>
+  <a href="lightmapper.html" data-search="lightmapper bake">Lightmapper</a>
+  <a href="csg-tools.html" data-search="csg boolean">CSG Tools</a>
+  <a href="blend-space.html" data-search="blend space animation">Blend Space</a>
+  <a href="navigation.html" data-search="navigation bake">Navigation</a>
+  <a href="terrain-tools.html" data-search="terrain brush paint">Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Editors</h3>
+  <a href="cinematic-editor.html" data-search="cinematic timeline cine markers" class="active">Cinematic Editor</a>
+  <a href="conversation-editor.html" data-search="conversation dialog conv">Conversation Editor</a>
+  <a href="event-editor.html" data-search="event actions event">Event Editor</a>
+</nav>
+<nav class="nav-section">
+  <h3>Create / Fun</h3>
+  <a href="create-terrain.html" data-search="flat heightmap noise terrain">Create Terrain</a>
+  <a href="internet-radio.html" data-search="internet radio">Internet Radio</a>
+  <a href="nes-player.html" data-search="nes player rom">NES Player</a>
+</nav>
+<nav class="nav-section">
+  <h3>Also</h3>
+  <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../gems/index.html" data-search="gems">Gems</a>
+  <a href="../../guide/index.html" data-search="general guide">General Guide</a>
+  <a href="../../api/index.html" data-search="api">C# API</a>
+  <a href="../../api/gui/editor.html" data-search="ieditorwindow">Editor windows API</a>
+</nav>
+    </aside>
+    <main class="main">
+      <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">3D Scene Editor</a><span class='sep'>/</span><span>Cinematic Editor</span></div></div>
+      <h1>Cinematic Editor</h1>
+<p class="lead">Title <strong>Cinematic Editor</strong> (<code class="inline">ICinematicEditor</code>). Editors - Cinematic Editor. Authors <code class="inline">GameCine</code> timelines (<code class="inline">*.cine</code>): camera, 3D node, sprite, FX, music, narration, and camera-shot tracks.</p>
+
+<h2>Layout</h2>
+<ul>
+  <li><strong>Track list</strong> -- mute / solo / lock, folders, colors, R (record) buttons.</li>
+  <li><strong>Timeline</strong> -- sticky ruler, playhead, keyframes, blocks, waveforms, markers, in/out range.</li>
+  <li><strong>Properties</strong> -- selected track / keyframe fields.</li>
+  <li><strong>Viewport</strong> -- preview of the active shot / camera while scrubbing or playing.</li>
+</ul>
+
+<h2>File / Edit</h2>
+<table class="api-table">
+  <tr><th>Command</th><th>Notes</th></tr>
+  <tr><td>New / Open / Save</td><td><code>*.cine</code> via cinematic menu; assets also listed in Content Browser.</td></tr>
+  <tr><td>Undo / Redo</td><td>Edit menu. Covers keyframe move, resize, add (paste/duplicate/record), mute/solo/lock, and related track edits.</td></tr>
+</table>
+
+<h2>Playback toolbar</h2>
+<ul class="feature-list">
+  <li><div><strong>Play / Stop</strong><span>When <strong>Range</strong> is on, Play starts at In and can loop In-Out (<code>LoopPlayRange</code>).</span></div></li>
+  <li><div><strong>Range</strong><span>Toggles <code>UsePlayRange</code>. Drag In/Out grips on the ruler, or use Set In / Set Out on the ruler context menu. Outside the band is dimmed.</span></div></li>
+  <li><div><strong>Snap</strong><span>Keyframe drags snap to markers and other keys. Hold <strong>Shift</strong> to temporarily disable.</span></div></li>
+  <li><div><strong>Audio Scrub</strong><span>While seeking, previews Music and Narration (<code>GameMusic.Seek</code> / <code>Channel.Seek</code>). Voices stop when the seek ends unless Playing.</span></div></li>
+  <li><div><strong>Record</strong><span>Toolbar Record or hotkey <strong>K</strong> (also per-track R). Captures selected camera / 3D node / sprite / FX / sound / shot pose at the playhead (undoable for new keys).</span></div></li>
+</ul>
+
+<h2>Tracks</h2>
+<table class="api-table">
+  <tr><th>Track</th><th>Role</th></tr>
+  <tr><td>Camera / 3D Node / Sprite / FX / Sound</td><td>Keyframe animated properties for scene objects.</td></tr>
+  <tr><td>Music / Narration</td><td>Timed audio blocks; waveform peaks drawn under blocks.</td></tr>
+  <tr><td>Camera Shot</td><td>Director track (<code>CineCameraShotTrack</code>). Keys name a 3D Node camera track with <strong>Cut</strong> or <strong>Blend</strong> (+ duration). When audible, owns <code>ActivateCamera</code> for preview, playback, and audio listener.</td></tr>
+</table>
+
+<h2>Track list controls</h2>
+<ul>
+  <li><strong>M / S / L</strong> -- Mute, Solo, Lock (undoable). Solo gates playback to soloed tracks; Lock blocks drag/delete/create on that track.</li>
+  <li><strong>Folders</strong> -- <code>FolderName</code> groups tracks under collapsible headers (<code>CollapsedFolders</code> on <code>GameCine</code>).</li>
+  <li><strong>Color</strong> -- serialized <code>TrackColor</code>, editable in Properties.</li>
+</ul>
+
+<h2>Keyframes and selection</h2>
+<ul>
+  <li>Ctrl+drag marquee rebuilds selection each frame; playhead draws above the sticky ruler.</li>
+  <li>Ruler and empty-track clicks seek the playhead.</li>
+  <li><strong>Ctrl+C / Ctrl+V / Ctrl+D</strong> -- copy, paste (offset to playhead), duplicate. Also available from the context menu. Paste/duplicate uses <code>AddKeyframesCommand</code>.</li>
+</ul>
+
+<h2>Markers</h2>
+<p>Named markers on <code class="inline">GameCine.Markers</code>. Add / Delete from the ruler. Used as snap targets when Snap is enabled.</p>
+
+<h2>Related</h2>
+<p>Content Browser lists <code class="inline">.cine</code>. Theme tokens for timeline chrome live on <code class="inline">UITheme</code> (see Render Settings - Editor themes).</p>
+    </main>
+  </div>
+  <script src="../../assets/site.js"></script>
+</body>
+</html>

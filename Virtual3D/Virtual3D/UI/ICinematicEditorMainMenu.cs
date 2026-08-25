@@ -1,6 +1,7 @@
 using Virtual3D.UI;
 using OpenTK.Mathematics;
 using System;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -13,6 +14,8 @@ namespace VirtualEditor.UI
         public Action? OnNew { get; set; }
         public Action? OnLoad { get; set; }
         public Action? OnSave { get; set; }
+        public Action? OnUndo { get; set; }
+        public Action? OnRedo { get; set; }
         
         public Action? OnAddSpriteTrack { get; set; }
         public Action? OnAddAudioTrack { get; set; }
@@ -22,6 +25,7 @@ namespace VirtualEditor.UI
             set => OnAddAudioTrack = value;
         }
         public Action? OnAddCameraTrack { get; set; }
+        public Action? OnAddCameraShotTrack { get; set; }
         public Action? OnAddPostProcessTrack { get; set; }
         public Action? OnAddScriptTrack { get; set; }
         public Action? OnAddNarrationTrack { get; set; }
@@ -36,30 +40,36 @@ namespace VirtualEditor.UI
         {
             // File Menu
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New Cine", Tooltip = "Create a new blank cinematic", OnClick = () => OnNew?.Invoke() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("New Cine"), Tooltip = Loc.T("Create a new blank cinematic"), OnClick = () => OnNew?.Invoke() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Load Cine", Tooltip = "Load an existing cinematic file", OnClick = () => OnLoad?.Invoke() });
-            fileMenu.AddItem(new IMenuItem { Text = "Save Cine", Tooltip = "Save the current cinematic to disk", OnClick = () => OnSave?.Invoke() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Load Cine"), Tooltip = Loc.T("Load an existing cinematic file"), OnClick = () => OnLoad?.Invoke() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save Cine"), Tooltip = Loc.T("Save the current cinematic to disk"), OnClick = () => OnSave?.Invoke() });
             
-            AddItem(new IMenuItem { Text = "File", SubMenu = fileMenu });
+            AddItem(new IMenuItem { Text = Loc.T("File"), SubMenu = fileMenu });
+
+            var editMenu = new IVerticalMenu();
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Undo"), Tooltip = "Ctrl+Z", OnClick = () => OnUndo?.Invoke() });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Redo"), Tooltip = "Ctrl+Y", OnClick = () => OnRedo?.Invoke() });
+            AddItem(new IMenuItem { Text = Loc.T("Edit"), SubMenu = editMenu });
 
             // Add Menu
             var addMenu = new IVerticalMenu();
-            addMenu.AddItem(new IMenuItem { Text = "Sprite Track", Tooltip = "Add a new Sprite animation track", OnClick = () => OnAddSpriteTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Music Track", Tooltip = "Add a 2D music bed track (only one plays at a time)", OnClick = () => OnAddMusicTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "3D Sound Track", Tooltip = "Add a track to animate a SoundNode (drop from Scene Graph)", OnClick = () => OnAdd3DSoundTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Map Camera", Tooltip = "Add a track to animate the viewport camera", OnClick = () => OnAddCameraTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "3D Node Track", Tooltip = "Add a track to animate a 3D scene node (drop from Scene Graph)", OnClick = () => OnAdd3DNodeTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Skeletal Anim Track", Tooltip = "Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)", OnClick = () => OnAddSkeletalAnimTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Particle FX Track", Tooltip = "Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)", OnClick = () => OnAddParticleTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Post Processing", Tooltip = "Add a track to animate render effects", OnClick = () => OnAddPostProcessTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Sprite Track"), Tooltip = Loc.T("Add a new Sprite animation track"), OnClick = () => OnAddSpriteTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Music Track"), Tooltip = Loc.T("Add a 2D music bed track (only one plays at a time)"), OnClick = () => OnAddMusicTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("3D Sound Track"), Tooltip = Loc.T("Add a track to animate a SoundNode (drop from Scene Graph)"), OnClick = () => OnAdd3DSoundTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Map Camera"), Tooltip = Loc.T("Add a track to animate the viewport camera"), OnClick = () => OnAddCameraTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("3D Node Track"), Tooltip = Loc.T("Add a track to animate a 3D scene node (drop from Scene Graph)"), OnClick = () => OnAdd3DNodeTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Camera Shot Track"), Tooltip = Loc.T("Director track for multi-camera cuts and blends"), OnClick = () => OnAddCameraShotTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Skeletal Anim Track"), Tooltip = Loc.T("Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)"), OnClick = () => OnAddSkeletalAnimTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Particle FX Track"), Tooltip = Loc.T("Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)"), OnClick = () => OnAddParticleTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processing"), Tooltip = Loc.T("Add a track to animate render effects"), OnClick = () => OnAddPostProcessTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { IsSeparator = true });
-            addMenu.AddItem(new IMenuItem { Text = "C# Script", Tooltip = "Add a custom C# scripting execution track", OnClick = () => OnAddScriptTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Narration", Tooltip = "Add a narration track for subtitled dialogue", OnClick = () => OnAddNarrationTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Game Event", Tooltip = "Add a track that fires .event files at keyframes (drop from Content Browser)", OnClick = () => OnAddGameEventTrack?.Invoke() });
-            addMenu.AddItem(new IMenuItem { Text = "Time Track", Tooltip = "Add a track that slows or speeds cinematic/engine time", OnClick = () => OnAddTimeTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("C# Script"), Tooltip = Loc.T("Add a custom C# scripting execution track"), OnClick = () => OnAddScriptTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Narration"), Tooltip = Loc.T("Add a narration track for subtitled dialogue"), OnClick = () => OnAddNarrationTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Game Event"), Tooltip = Loc.T("Add a track that fires .event files at keyframes (drop from Content Browser)"), OnClick = () => OnAddGameEventTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Time Track"), Tooltip = Loc.T("Add a track that slows or speeds cinematic/engine time"), OnClick = () => OnAddTimeTrack?.Invoke() });
             
-            AddItem(new IMenuItem { Text = "Add", SubMenu = addMenu });
+            AddItem(new IMenuItem { Text = Loc.T("Add"), SubMenu = addMenu });
         }
     }
 }

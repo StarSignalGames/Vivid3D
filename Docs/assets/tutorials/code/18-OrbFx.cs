@@ -1,8 +1,6 @@
 using OpenTK.Mathematics;
 using Virtual3D.World;
 
-// Tutorial 18 - Particle FX
-
 public class OrbFx : GameNode
 {
     public void PlayCollectAt(Vector3 collectedAt)
@@ -17,7 +15,6 @@ public class OrbFx : GameNode
     {
         var warning = CurrentScene.PlayFX(
             "fx/hazard-warning.particlefx.json", hazard.WorldPosition);
-        // Keep the ParticleFXNode reference only if you need to move / stop it later.
         _ = warning;
     }
 }

@@ -66,7 +66,7 @@
     _mesh = <span class="fn">GetComponent</span>&lt;<span class="ty">StaticMeshComponent</span>&gt;()
         ?? <span class="fn">FindComponent</span>&lt;<span class="ty">StaticMeshComponent</span>&gt;();
 }</code></pre>
-<p>Cache stable results in OnInit. Prefer Get when the actor contract says "this node owns it directly"; use Find only when nesting is intentionally flexible.</p>
+<p>Cache stable results in OnInit. Prefer Get when the actor contract says "this node owns it directly"; use Find only when nesting depth can vary.</p>
 
 <h2>Tags are roles, not object names</h2>
 <pre><code><span class="kw">public override void</span> <span class="fn">OnInit</span>()

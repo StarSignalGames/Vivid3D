@@ -122,6 +122,16 @@ namespace Virtual3D.UI
             Parent = null; // Ensure parent link is broken for GC
         }
 
+        /// <summary>True if <paramref name="screenPos"/> hits this menu or an open submenu.</summary>
+        public bool ContainsScreenPoint(Vector2 screenPos)
+        {
+            if (!IsVisible) return false;
+            if (HitTestAt(screenPos, out _)) return true;
+            if (_activeSubMenuItem?.SubMenu != null && _activeSubMenuItem.SubMenu.ContainsScreenPoint(screenPos))
+                return true;
+            return false;
+        }
+
         public void OpenSubMenu(IMenuItem item)
         {
             if (_activeSubMenuItem == item) return;

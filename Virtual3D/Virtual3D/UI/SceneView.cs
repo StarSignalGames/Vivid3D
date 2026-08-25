@@ -420,6 +420,11 @@ namespace VirtualEditor.UI
             _iblResolvedPath = null;
             _loggedMissingHdr = false;
             _hdrLoadFailed = false;
+            // Drop probes immediately so a prior PBR bake cannot imprint for a frame
+            // after File → New Scene / environment type switches.
+            Virtual3D.Draw.GameRenderer.EnvironmentMap = null;
+            Virtual3D.Draw.GameRenderer.IrradianceMap = null;
+            Virtual3D.Draw.GameRenderer.PrefilterMap = null;
         }
 
         /// <summary>

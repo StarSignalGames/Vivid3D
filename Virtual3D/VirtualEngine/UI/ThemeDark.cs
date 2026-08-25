@@ -139,6 +139,46 @@ namespace Virtual3D.UI
             ScrollbarThumbActiveBorderColor = new Vector4(0.35f, 0.55f, 0.95f, 1.0f);
             ScrollbarThumbShadowColor = new Vector4(0.0f, 0.0f, 0.0f, 0.35f);
 
+            PanelContentBgColor = PropRowValueBgColor;
+            CategorySidebarIdleBgColor = new Vector4(0.12f, 0.12f, 0.15f, 1f);
+            CategorySidebarHoverBgColor = new Vector4(0.20f, 0.20f, 0.25f, 1f);
+            CategorySidebarSelectedBgColor = new Vector4(0.25f, 0.45f, 0.75f, 1f);
+            CategorySidebarTextColor = Vector4.One;
+            CategorySidebarSelectedTextColor = Vector4.One;
+            CategorySidebarSeparatorColor = new Vector4(0.08f, 0.08f, 0.08f, 1f);
+            HintTextColor = new Vector4(0.6f, 0.65f, 0.7f, 1f);
+            TooltipBgColor = new Vector4(0.10f, 0.11f, 0.14f, 0.96f);
+            TooltipBorderColor = TabActiveHeaderLineColor;
+            TooltipTextColor = new Vector4(0.85f, 0.90f, 1f, 1f);
+            TooltipNameBgColor = new Vector4(0.12f, 0.12f, 0.15f, 1f);
+            TooltipNameBorderColor = new Vector4(0.5f, 0.5f, 0.5f, 1f);
+            DropZoneBgColor = InputBgColor;
+            DropZoneHoverBgColor = new Vector4(0.22f, 0.4f, 0.55f, 0.95f);
+            DropZoneBorderColor = InputBorderColor;
+            DropZoneHoverBorderColor = EnumBorderHoverColor;
+            DropZoneTextColor = TextColor;
+            DropZoneMutedTextColor = HintTextColor;
+            TimelineBgColor = WindowBgColorBottom;
+            TimelineSidebarBgColor = new Vector4(0.10f, 0.10f, 0.12f, 1f);
+            TimelineTrackTopColor = new Vector4(0.18f, 0.18f, 0.22f, 1f);
+            TimelineTrackBottomColor = new Vector4(0.14f, 0.14f, 0.18f, 1f);
+            TimelineTrackSeparatorColor = new Vector4(1f, 1f, 1f, 0.1f);
+            TimelineRulerTextColor = new Vector4(0.7f, 0.7f, 0.7f, 1f);
+            TimelineMarqueeFillColor = new Vector4(0.35f, 0.55f, 0.95f, 0.22f);
+            TimelineMarqueeBorderColor = new Vector4(0.55f, 0.78f, 1.0f, 0.95f);
+            TimelineKeyframeFillColor = new Vector4(1.0f, 0.85f, 0.3f, 1f);
+            TimelineKeyframeOutlineColor = new Vector4(0.05f, 0.05f, 0.07f, 0.95f);
+            TimelinePlayheadColor = TabActiveHeaderLineColor;
+            TimelinePlayheadOutlineColor = new Vector4(0.05f, 0.05f, 0.07f, 0.95f);
+            TimelineSidebarRowTopColor = new Vector4(0.20f, 0.20f, 0.23f, 1f);
+            TimelineSidebarRowBottomColor = new Vector4(0.12f, 0.12f, 0.14f, 1f);
+            TimelineSidebarRowHoverTopColor = new Vector4(0.26f, 0.26f, 0.30f, 1f);
+            TimelineSidebarRowHoverBottomColor = new Vector4(0.16f, 0.16f, 0.19f, 1f);
+            TimelineSidebarRowSelectedOverlay = new Vector4(0.30f, 0.45f, 0.70f, 0.35f);
+            TimelineSidebarTextColor = TextColor;
+            TimelineSidebarSeparatorColor = new Vector4(0f, 0f, 0f, 0.35f);
+            TimelineSidebarHighlightColor = new Vector4(1f, 1f, 1f, 0.06f);
+
             // Legacy values to preserve compatibility with existing checks
             ButtonColor = new Vector4(0.5f, 0.5f, 0.5f, 1.0f);
             ButtonHoverColor = new Vector4(0.7f, 0.7f, 0.7f, 1.0f);

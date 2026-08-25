@@ -21,7 +21,7 @@ namespace Virtual3D.UI
 
         public EnumSelector(Type enumType)
         {
-            BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
+            BackgroundColor = Vector4.Zero;
             if (!enumType.IsEnum) throw new ArgumentException("Type must be an enum");
             EnumType = enumType;
             // Set default

@@ -9,6 +9,7 @@ function Nav([string]$active) {
 <nav class="nav-section">
   <h3>Start</h3>
   <a href="../../index.html" data-search="home">Home</a>
+  <a href="../../updates/index.html" data-search="updates changelog whats new">Updates Info</a>
   <a href="../index.html" data-search="editor">Editor overview</a>
   <a href="../hub.html" data-search="hub">Editor Hub</a>
 </nav>
@@ -27,13 +28,26 @@ function Nav([string]$active) {
   <a href="console.html" data-search="console log"$(if($active -eq 'console'){' class="active"'})>Console</a>
 </nav>
 <nav class="nav-section">
-  <h3>Tools windows</h3>
+  <h3>Tools - settings</h3>
   <a href="render-settings.html" data-search="render settings vsm"$(if($active -eq 'render'){' class="active"'})>Render Settings</a>
+  <a href="global-settings.html" data-search="global settings hdr"$(if($active -eq 'global'){' class="active"'})>Global Settings</a>
+  <a href="post-processes.html" data-search="post processes effects"$(if($active -eq 'post'){' class="active"'})>Post Processes</a>
+  <a href="scene-settings.html" data-search="scene settings graph"$(if($active -eq 'scene-settings'){' class="active"'})>Scene Settings</a>
+  <a href="gui-settings.html" data-search="gui settings theme font"$(if($active -eq 'gui-settings'){' class="active"'})>GUI Settings</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools - windows</h3>
   <a href="lightmapper.html" data-search="lightmapper bake"$(if($active -eq 'light'){' class="active"'})>Lightmapper</a>
   <a href="csg-tools.html" data-search="csg boolean"$(if($active -eq 'csg'){' class="active"'})>CSG Tools</a>
   <a href="blend-space.html" data-search="blend space animation"$(if($active -eq 'blend'){' class="active"'})>Blend Space</a>
   <a href="navigation.html" data-search="navigation bake"$(if($active -eq 'nav'){' class="active"'})>Navigation</a>
   <a href="terrain-tools.html" data-search="terrain brush paint"$(if($active -eq 'terrain'){' class="active"'})>Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Editors</h3>
+  <a href="cinematic-editor.html" data-search="cinematic timeline cine markers"$(if($active -eq 'cine'){' class="active"'})>Cinematic Editor</a>
+  <a href="conversation-editor.html" data-search="conversation dialog conv"$(if($active -eq 'conv'){' class="active"'})>Conversation Editor</a>
+  <a href="event-editor.html" data-search="event actions event"$(if($active -eq 'event'){' class="active"'})>Event Editor</a>
 </nav>
 <nav class="nav-section">
   <h3>Create / Fun</h3>
@@ -94,21 +108,21 @@ $pages = @{}
 
 $pages["index.html"] = Page "3D Scene Editor" $B "index" @"
 <h1>3D Scene Editor</h1>
-<p class="lead"><code class="inline">S3DEditor</code> authors 3D scenes: hierarchy, viewport, properties, content, and tool windows opened from the Tools menu.</p>
+<p class="lead"><code class="inline">S3DEditor</code> authors 3D scenes: docked workspace panels, Tools settings/windows, and Editors (cinematic, conversation, events).</p>
 <figure class="doc-figure">
   <img src="$Img/overview.png" alt="S3DEditor overview" width="1600" height="900" />
   <figcaption>Default dock layout (menu, toolbar, Scene Graph, Scene View, Properties, Content Browser).</figcaption>
 </figure>
 <h2>Layout</h2>
 <div class="layout-map">
-  <div><strong>Menu</strong> -- File, Create, Node, View, Windows, Tools, Fun, Plugins</div>
+  <div><strong>Menu</strong> -- File, Create, Node, View, Windows, Tools, Editors, Fun, Plugins</div>
   <div><strong>Toolbar</strong> -- Transform, Mode, Snap, Camera, Playback</div>
   <div><strong>Left</strong> -- Scene Graph</div>
   <div><strong>Center</strong> -- 3D Scene View</div>
   <div><strong>Right</strong> -- Properties</div>
   <div><strong>Bottom tabs</strong> -- Content Browser, Console Output</div>
 </div>
-<h2>Pages</h2>
+<h2>Chrome and panels</h2>
 <div class="card-grid">
   <a class="card" href="toolbar.html"><h3>Toolbar</h3><p>Gizmos, modes, snap, camera, play.</p><div class="meta">chrome</div></a>
   <a class="card" href="menus.html"><h3>Menus</h3><p>Every menu command.</p><div class="meta">chrome</div></a>
@@ -117,16 +131,36 @@ $pages["index.html"] = Page "3D Scene Editor" $B "index" @"
   <a class="card" href="properties.html"><h3>Properties</h3><p>Inspector and field types.</p><div class="meta">panel</div></a>
   <a class="card" href="content-browser.html"><h3>Content Browser</h3><p>Browse, filter, open, drag.</p><div class="meta">panel</div></a>
   <a class="card" href="console.html"><h3>Console</h3><p>Editor log output.</p><div class="meta">panel</div></a>
-  <a class="card" href="render-settings.html"><h3>Render Settings</h3><p>VSM, LOD, bloom, upscale.</p><div class="meta">Tools</div></a>
+</div>
+<h2>Tools - settings</h2>
+<div class="card-grid">
+  <a class="card" href="render-settings.html"><h3>Render Settings</h3><p>VSM, LOD, bloom, upscale, env.</p><div class="meta">Tools</div></a>
+  <a class="card" href="global-settings.html"><h3>Global Settings</h3><p>Editor Display HDR.</p><div class="meta">Tools</div></a>
+  <a class="card" href="post-processes.html"><h3>Post Processes</h3><p>Effect stack and presets.</p><div class="meta">Tools</div></a>
+  <a class="card" href="scene-settings.html"><h3>Scene Settings</h3><p>Pin CurrentGraph in Properties.</p><div class="meta">Tools</div></a>
+  <a class="card" href="gui-settings.html"><h3>GUI Settings</h3><p>Play theme and font.</p><div class="meta">Tools</div></a>
+</div>
+<h2>Tools - windows</h2>
+<div class="card-grid">
   <a class="card" href="lightmapper.html"><h3>Lightmapper</h3><p>Bake quality and GI.</p><div class="meta">Tools</div></a>
   <a class="card" href="csg-tools.html"><h3>CSG Tools</h3><p>Boolean mesh ops.</p><div class="meta">Tools</div></a>
   <a class="card" href="blend-space.html"><h3>Blend Space</h3><p>2D blend animation.</p><div class="meta">Tools</div></a>
   <a class="card" href="navigation.html"><h3>Navigation</h3><p>Bake and influences.</p><div class="meta">Tools</div></a>
   <a class="card" href="terrain-tools.html"><h3>Terrain Tools</h3><p>Sculpt, paint, layers.</p><div class="meta">Tools</div></a>
+</div>
+<h2>Editors</h2>
+<div class="card-grid">
+  <a class="card" href="cinematic-editor.html"><h3>Cinematic Editor</h3><p>Timeline, cameras, audio, markers.</p><div class="meta">Editors</div></a>
+  <a class="card" href="conversation-editor.html"><h3>Conversation Editor</h3><p>Dialog trees (.conv).</p><div class="meta">Editors</div></a>
+  <a class="card" href="event-editor.html"><h3>Event Editor</h3><p>Action sequences (.event).</p><div class="meta">Editors</div></a>
+</div>
+<h2>Create / Fun</h2>
+<div class="card-grid">
   <a class="card" href="create-terrain.html"><h3>Create Terrain</h3><p>Flat, height map, noise.</p><div class="meta">Create</div></a>
   <a class="card" href="internet-radio.html"><h3>Internet Radio</h3><p>Station list and playback.</p><div class="meta">Fun</div></a>
   <a class="card" href="nes-player.html"><h3>NES Player</h3><p>Load and play .nes ROMs.</p><div class="meta">Fun</div></a>
 </div>
+<p>Also see the index of Tools / Editors pages: <a href="dialogs.html">Tools and Editors catalog</a>.</p>
 "@
 
 $pages["toolbar.html"] = Page "Toolbar" "$B<span class='sep'>/</span><span>Toolbar</span>" "toolbar" @"
@@ -178,7 +212,7 @@ $pages["menus.html"] = Page "Menus" "$B<span class='sep'>/</span><span>Menus</sp
 <h2>File</h2>
 <table class="api-table">
   <tr><th>Item</th><th>Method</th><th>Behavior</th></tr>
-  <tr><td>New 3D Scene</td><td><code>NewScene</code></td><td>Clears graph roots (keeps editor camera), nav, influences, selection, history, scene path; rebakes.</td></tr>
+  <tr><td>New 3D Scene</td><td><code>NewScene</code></td><td>Clears graph roots (keeps editor camera), nav, influences, selection, history, scene path; rebakes. Also calls <code>GameRenderer.ResetSceneRenderSettingsToDefaults</code> and forces HDR/IBL reload so CubeMap, fog, bloom, PBR/cloud settings, and environment probes do not carry over from the previous scene.</td></tr>
   <tr><td>Open 3D Scene</td><td><code>LoadScene</code></td><td>FileBrowser for <code>*.scene</code> then <code>LoadSceneFromPath</code>.</td></tr>
   <tr><td>Save 3D Scene</td><td><code>SaveScene</code></td><td>FileBrowser save; <code>SceneSerializer.SaveScene</code> (includes camera pose / nav settings).</td></tr>
   <tr><td>Exit Editor</td><td><code>ExitEditor</code></td><td>Stops play if needed; returns to hub (<code>SEditorMain</code>).</td></tr>
@@ -188,6 +222,8 @@ $pages["menus.html"] = Page "Menus" "$B<span class='sep'>/</span><span>Menus</sp
 <table class="api-table">
   <tr><th>Item</th><th>Method</th><th>Behavior</th></tr>
   <tr><td>Camera</td><td><code>CreateCameraNode</code></td><td>GraphNode + CameraComponent near editor camera; unique name Camera N.</td></tr>
+  <tr><td>FPS Controller</td><td><code>CreateFPSControllerNode</code></td><td>Player-style controller node near the editor camera.</td></tr>
+  <tr><td>3D Sound</td><td><code>CreateSoundNode</code></td><td>Positional sound node in the scene.</td></tr>
   <tr><td>Add Light / Point, Directional, Spot</td><td><code>CreateLightNode</code></td><td>Creates <code>GameLight3D</code> with type-specific defaults; selects it.</td></tr>
   <tr><td>Add Primitive / Cube..Pyramid</td><td><code>CreatePrimitiveNode</code></td><td><code>PrefabGen</code> mesh on ground spawn position.</td></tr>
   <tr><td>Add Terrain / Flat, Height Map, Noise</td><td><code>Open*TerrainDialog</code></td><td>See <a href="create-terrain.html">Create Terrain</a>. Dialog then <code>PlaceTerrainNode(TerrainData)</code>.</td></tr>
@@ -208,7 +244,11 @@ $pages["menus.html"] = Page "Menus" "$B<span class='sep'>/</span><span>Menus</sp
 <p>Calls <code class="inline">ShowWindow</code> for: Scene View, Scene Graph, Properties Editor, Content Browser, Console Output (re-shows / focuses docked panels).</p>
 
 <h2>Tools</h2>
-<p>Opens or toggles: Render Settings, Lightmapper, CSG Tools, Blend Space Editor, Navigation, Terrain Tools. See each Tools window page.</p>
+<p>Settings (toggle dialogs or pin Properties): <a href="render-settings.html">Render Settings</a>, <a href="global-settings.html">Global Settings</a>, <a href="post-processes.html">Post Processes</a>, <a href="scene-settings.html">Scene Settings</a>, <a href="gui-settings.html">GUI Settings</a>.</p>
+<p>Windows: <a href="lightmapper.html">Lightmapper</a>, <a href="csg-tools.html">CSG Tools</a>, <a href="blend-space.html">Blend Space Editor</a>, <a href="navigation.html">Navigation</a>, <a href="terrain-tools.html">Terrain Tools</a>.</p>
+
+<h2>Editors</h2>
+<p><a href="conversation-editor.html">Conversation Editor</a>, <a href="event-editor.html">Event Editor</a>, <a href="cinematic-editor.html">Cinematic Editor</a>.</p>
 
 <h2>Fun</h2>
 <p><a href="internet-radio.html">Internet Radio</a> (<code class="inline">IInternetRadioWindow</code>), <a href="nes-player.html">Nes Player</a> (<code class="inline">INesPlayerWindow</code>).</p>
@@ -379,7 +419,7 @@ $pages["content-browser.html"] = Page "Content Browser" "$B<span class='sep'>/</
   <tr><td>Audio</td><td><code>.mp3</code> <code>.wav</code></td></tr>
   <tr><td>FX / events</td><td><code>.pfx</code> particle FX paths; <code>.event</code> <code>.conv</code></td></tr>
   <tr><td>3D / scenes</td><td><code>.obj</code> <code>.fbx</code> <code>.v3d</code> <code>.scene</code> <code>.pk3</code></td></tr>
-  <tr><td>Other</td><td><code>.cine</code></td></tr>
+  <tr><td>Cinematics</td><td><code>.cine</code> (open in <a href="cinematic-editor.html">Cinematic Editor</a>)</td></tr>
 </table>
 
 <h2>Search behavior</h2>
@@ -396,7 +436,7 @@ $pages["content-browser.html"] = Page "Content Browser" "$B<span class='sep'>/</
   <li>Images use thumbnails; scripts may use <code>.preview.dat</code>.</li>
   <li>Disk thumbnail cache under <code>.thumbnails/thumbs.data</code>.</li>
   <li>Per-extension icon tint colors (script green, model yellow, scene light blue, etc.).</li>
-  <li>Hover: truncated names show full tooltip.</li>
+  <li>Hover: truncated names show full tooltip. Placement flips above or below the tile from the <strong>visible scroll viewport</strong> so tooltips are not clipped by the Filter bar.</li>
 </ul>
 
 <h2>Double-click actions</h2>
@@ -483,6 +523,67 @@ $pages["render-settings.html"] = Page "Render Settings" "$B<span class='sep'>/</
 
 <h2>Buttons</h2>
 <p>Auto VSM Atlas, Reset Defaults, Close. Values sync from the renderer while visible.</p>
+<p><strong>Reset Defaults</strong> uses the same <code class="inline">GameRenderer.ResetSceneRenderSettingsToDefaults</code> path as File - New 3D Scene (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset) and reloads environment HDR so a previous sky cannot imprint.</p>
+
+<h2>Editor themes</h2>
+<p>Panel labels, category sidebars, hints, tooltips, drop zones, and related chrome use shared <code class="inline">UITheme</code> tokens (including light-theme readable Environment labels). Timeline-specific tokens also drive the Cinematic Editor. See <a href="../../api/gui/theming.html">GUI theming</a>.</p>
+"@
+
+$pages["cinematic-editor.html"] = Page "Cinematic Editor" "$B<span class='sep'>/</span><span>Cinematic Editor</span>" "cine" @"
+<h1>Cinematic Editor</h1>
+<p class="lead">Title <strong>Cinematic Editor</strong> (<code class="inline">ICinematicEditor</code>). Editors - Cinematic Editor. Authors <code class="inline">GameCine</code> timelines (<code class="inline">*.cine</code>): camera, 3D node, sprite, FX, music, narration, and camera-shot tracks.</p>
+
+<h2>Layout</h2>
+<ul>
+  <li><strong>Track list</strong> -- mute / solo / lock, folders, colors, R (record) buttons.</li>
+  <li><strong>Timeline</strong> -- sticky ruler, playhead, keyframes, blocks, waveforms, markers, in/out range.</li>
+  <li><strong>Properties</strong> -- selected track / keyframe fields.</li>
+  <li><strong>Viewport</strong> -- preview of the active shot / camera while scrubbing or playing.</li>
+</ul>
+
+<h2>File / Edit</h2>
+<table class="api-table">
+  <tr><th>Command</th><th>Notes</th></tr>
+  <tr><td>New / Open / Save</td><td><code>*.cine</code> via cinematic menu; assets also listed in Content Browser.</td></tr>
+  <tr><td>Undo / Redo</td><td>Edit menu. Covers keyframe move, resize, add (paste/duplicate/record), mute/solo/lock, and related track edits.</td></tr>
+</table>
+
+<h2>Playback toolbar</h2>
+<ul class="feature-list">
+  <li><div><strong>Play / Stop</strong><span>When <strong>Range</strong> is on, Play starts at In and can loop In-Out (<code>LoopPlayRange</code>).</span></div></li>
+  <li><div><strong>Range</strong><span>Toggles <code>UsePlayRange</code>. Drag In/Out grips on the ruler, or use Set In / Set Out on the ruler context menu. Outside the band is dimmed.</span></div></li>
+  <li><div><strong>Snap</strong><span>Keyframe drags snap to markers and other keys. Hold <strong>Shift</strong> to temporarily disable.</span></div></li>
+  <li><div><strong>Audio Scrub</strong><span>While seeking, previews Music and Narration (<code>GameMusic.Seek</code> / <code>Channel.Seek</code>). Voices stop when the seek ends unless Playing.</span></div></li>
+  <li><div><strong>Record</strong><span>Toolbar Record or hotkey <strong>K</strong> (also per-track R). Captures selected camera / 3D node / sprite / FX / sound / shot pose at the playhead (undoable for new keys).</span></div></li>
+</ul>
+
+<h2>Tracks</h2>
+<table class="api-table">
+  <tr><th>Track</th><th>Role</th></tr>
+  <tr><td>Camera / 3D Node / Sprite / FX / Sound</td><td>Keyframe animated properties for scene objects.</td></tr>
+  <tr><td>Music / Narration</td><td>Timed audio blocks; waveform peaks drawn under blocks.</td></tr>
+  <tr><td>Camera Shot</td><td>Director track (<code>CineCameraShotTrack</code>). Keys name a 3D Node camera track with <strong>Cut</strong> or <strong>Blend</strong> (+ duration). When audible, owns <code>ActivateCamera</code> for preview, playback, and audio listener.</td></tr>
+</table>
+
+<h2>Track list controls</h2>
+<ul>
+  <li><strong>M / S / L</strong> -- Mute, Solo, Lock (undoable). Solo gates playback to soloed tracks; Lock blocks drag/delete/create on that track.</li>
+  <li><strong>Folders</strong> -- <code>FolderName</code> groups tracks under collapsible headers (<code>CollapsedFolders</code> on <code>GameCine</code>).</li>
+  <li><strong>Color</strong> -- serialized <code>TrackColor</code>, editable in Properties.</li>
+</ul>
+
+<h2>Keyframes and selection</h2>
+<ul>
+  <li>Ctrl+drag marquee rebuilds selection each frame; playhead draws above the sticky ruler.</li>
+  <li>Ruler and empty-track clicks seek the playhead.</li>
+  <li><strong>Ctrl+C / Ctrl+V / Ctrl+D</strong> -- copy, paste (offset to playhead), duplicate. Also available from the context menu. Paste/duplicate uses <code>AddKeyframesCommand</code>.</li>
+</ul>
+
+<h2>Markers</h2>
+<p>Named markers on <code class="inline">GameCine.Markers</code>. Add / Delete from the ruler. Used as snap targets when Snap is enabled.</p>
+
+<h2>Related</h2>
+<p>Content Browser lists <code class="inline">.cine</code>. Theme tokens for timeline chrome live on <code class="inline">UITheme</code> (see Render Settings - Editor themes).</p>
 "@
 
 $pages["lightmapper.html"] = Page "Lightmapper" "$B<span class='sep'>/</span><span>Lightmapper</span>" "light" @"
@@ -588,21 +689,135 @@ $pages["terrain-tools.html"] = Page "Terrain Tools" "$B<span class='sep'>/</span
 <p>In Terrain mode, Scene View LMB paints/sculpts with <code class="inline">TerrainBrushGizmo</code>.</p>
 "@
 
-# dialogs.html redirect page for old link
-$pages["dialogs.html"] = Page "Tools dialogs" "$B<span class='sep'>/</span><span>Tools dialogs</span>" "render" @"
-<h1>Tools dialogs</h1>
-<p class="lead">Each Tools / Create / Fun window has its own page:</p>
+# dialogs.html catalog of Tools / Editors
+$pages["dialogs.html"] = Page "Tools and Editors catalog" "$B<span class='sep'>/</span><span>Tools and Editors</span>" "render" @"
+<h1>Tools and Editors catalog</h1>
+<p class="lead">Every Tools settings dialog, Tools window, and Editors tool in <code class="inline">S3DEditor</code>:</p>
+<h2>Tools - settings</h2>
 <ul>
   <li><a href="render-settings.html">Render Settings</a></li>
+  <li><a href="global-settings.html">Global Settings</a></li>
+  <li><a href="post-processes.html">Post Processes</a></li>
+  <li><a href="scene-settings.html">Scene Settings</a></li>
+  <li><a href="gui-settings.html">GUI Settings</a></li>
+</ul>
+<h2>Tools - windows</h2>
+<ul>
   <li><a href="lightmapper.html">Lightmapper</a></li>
   <li><a href="csg-tools.html">CSG Tools</a></li>
   <li><a href="blend-space.html">Blend Space Editor</a></li>
   <li><a href="navigation.html">Navigation</a></li>
   <li><a href="terrain-tools.html">Terrain Tools</a></li>
+</ul>
+<h2>Editors</h2>
+<ul>
+  <li><a href="cinematic-editor.html">Cinematic Editor</a></li>
+  <li><a href="conversation-editor.html">Conversation Editor</a></li>
+  <li><a href="event-editor.html">Event Editor</a></li>
+</ul>
+<h2>Create / Fun</h2>
+<ul>
   <li><a href="create-terrain.html">Create Terrain</a> (Flat / Height Map / Noise)</li>
   <li><a href="internet-radio.html">Internet Radio</a></li>
   <li><a href="nes-player.html">NES Player</a></li>
 </ul>
+"@
+
+$pages["global-settings.html"] = Page "Global Settings" "$B<span class='sep'>/</span><span>Global Settings</span>" "global" @"
+<h1>Global Settings</h1>
+<p class="lead">Title <strong>Global Settings</strong> (<code class="inline">IGlobalSettingsDialog</code>). Tools - Global Settings. Editor-wide options (not stored in the scene).</p>
+
+<h2>Display HDR</h2>
+<p>Applies to the whole editor window (Scene View + UI). Saved in editor config.</p>
+<table class="api-table">
+  <tr><th>Control</th><th>Notes</th></tr>
+  <tr><td>Enable Display HDR</td><td><code>HdrDisplay.Enable</code>; recreates the swapchain when changed</td></tr>
+  <tr><td>Output Mode</td><td><code>HdrOutputMode</code> via <code>HdrDisplay.PreferredMode</code></td></tr>
+  <tr><td>Paper White (nits)</td><td>SDR reference brightness (default ~200)</td></tr>
+  <tr><td>Max Nits</td><td>Peak luminance (default ~1000)</td></tr>
+  <tr><td>UI Brightness</td><td>UI scale factor (default 1)</td></tr>
+</table>
+<p>Category sidebar currently lists HDR only; more global categories can be added later.</p>
+"@
+
+$pages["post-processes.html"] = Page "Post Processes" "$B<span class='sep'>/</span><span>Post Processes</span>" "post" @"
+<h1>Post Processes</h1>
+<p class="lead">Title <strong>Post Processes</strong> (<code class="inline">IPostProcessEditor</code>). Tools - Post Processes. Edits the active renderer effect stack.</p>
+
+<h2>Layout</h2>
+<ul>
+  <li><strong>Left</strong> -- effect list (<code>ICategorySelector</code>) with per-effect enable checkboxes.</li>
+  <li><strong>Right</strong> -- optional Preset dropdown, then <code>IPropertiesEditor</code> for the selected effect.</li>
+</ul>
+
+<h2>Binding</h2>
+<p>Prefers <code class="inline">GameRenderer.InstancePostProcesses</code> in the 3D editor. Falls back to the map <code class="inline">PostProcessManager</code> when used from the map editor.</p>
+<p>Selecting an effect with presets shows <strong>Select Preset</strong>; applying a preset refreshes the property sheet.</p>
+"@
+
+$pages["scene-settings.html"] = Page "Scene Settings" "$B<span class='sep'>/</span><span>Scene Settings</span>" "scene-settings" @"
+<h1>Scene Settings</h1>
+<p class="lead">Tools - Scene Settings. Does not open a separate dialog.</p>
+<p>Pins <code class="inline">EditorGlobals.CurrentGraph</code> as the Properties target (<code class="inline">PropertyTargetPinned = true</code>) and focuses the Properties window so you can edit scene/graph fields without selecting a node.</p>
+<p>Requires an open scene graph. Related: <a href="properties.html">Properties</a>, <a href="gui-settings.html">GUI Settings</a>.</p>
+"@
+
+$pages["gui-settings.html"] = Page "GUI Settings" "$B<span class='sep'>/</span><span>GUI Settings</span>" "gui-settings" @"
+<h1>GUI Settings</h1>
+<p class="lead">Tools - GUI Settings. Pins a <code class="inline">GuiSettingsSheet</code> into Properties (same pin/focus pattern as Scene Settings).</p>
+
+<h2>Fields</h2>
+<table class="api-table">
+  <tr><th>Property</th><th>Writes</th></tr>
+  <tr><td>Gui Theme</td><td><code>GameGraph.GuiTheme</code> (<code>ThemeKind</code>) -- theme for in-game UI while playing</td></tr>
+  <tr><td>Gui Font Path</td><td><code>GameGraph.GuiFontPath</code> -- TrueType font for conversations / HUD; drag a <code>.ttf</code> from the Content Browser</td></tr>
+</table>
+<p>Marks the graph dirty when changed. Requires an open scene.</p>
+"@
+
+$pages["conversation-editor.html"] = Page "Conversation Editor" "$B<span class='sep'>/</span><span>Conversation Editor</span>" "conv" @"
+<h1>Conversation Editor</h1>
+<p class="lead">Title <strong>Conversation Editor</strong> (<code class="inline">IConversationEditor</code>). Editors - Conversation Editor. Authors dialog trees saved as <code class="inline">*.conv</code>.</p>
+
+<h2>Layout</h2>
+<ul>
+  <li><strong>Left</strong> -- tree of conversation nodes / reply choices.</li>
+  <li><strong>Right</strong> -- fields for the selected node.</li>
+</ul>
+
+<h2>Node fields</h2>
+<table class="api-table">
+  <tr><th>Field</th><th>Notes</th></tr>
+  <tr><td>Short Text</td><td>Reply label / tree display name</td></tr>
+  <tr><td>Long Text</td><td>Spoken / shown body text</td></tr>
+  <tr><td>Audio path</td><td>Optional VO clip</td></tr>
+  <tr><td>Speaker image</td><td>Optional portrait path</td></tr>
+  <tr><td>Pre Event</td><td><code>.event</code> path run when the node becomes active</td></tr>
+  <tr><td>Post Event</td><td><code>.event</code> path run on reply / continue / end</td></tr>
+  <tr><td>Duration</td><td>Timing for the node</td></tr>
+  <tr><td>Add Choice</td><td>Adds a child reply node</td></tr>
+</table>
+
+<h2>File</h2>
+<p>Load Conversation... / Save Conversation... (<code class="inline">*.conv</code>). Content Browser also lists <code class="inline">.conv</code> files.</p>
+"@
+
+$pages["event-editor.html"] = Page "Event Editor" "$B<span class='sep'>/</span><span>Event Editor</span>" "event" @"
+<h1>Event Editor</h1>
+<p class="lead">Title <strong>Event Editor</strong> (<code class="inline">IEventEditor</code>). Editors - Event Editor. Authors action sequences saved as <code class="inline">*.event</code>.</p>
+
+<h2>Layout</h2>
+<ul>
+  <li><strong>Left</strong> -- Event ID, Description, action type picker, Add Action.</li>
+  <li><strong>Center</strong> -- ordered action sequence list.</li>
+  <li><strong>Right</strong> -- <code>IPropertiesEditor</code> for the selected action.</li>
+</ul>
+
+<h2>Actions</h2>
+<p>Choose a <code class="inline">GameActionType</code> (Play Music, Wait, Start Conversation, Play Cinematic, Branch If / Label, registers, fades, custom script events, and more), then Add Action. Custom Event shows a class selector for project script types.</p>
+
+<h2>File</h2>
+<p>Load Event... / Save Event... (<code class="inline">*.event</code>). Conversations can reference these paths as Pre/Post Event. Content Browser lists <code class="inline">.event</code> files.</p>
 "@
 
 $pages["create-terrain.html"] = Page "Create Terrain" "$B<span class='sep'>/</span><span>Create Terrain</span>" "create-terrain" @"

@@ -1650,6 +1650,29 @@ namespace Virtual3D.UI
             return Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
         }
 
+        private const float PropertyLabelLeftPadding = 15f;
+        private const float PropertyLabelValueGap = 5f;
+        private const float PropertyMinValueWidth = 72f;
+        private const float PropertyDefaultLabelColumn = 160f;
+        private const float PropertyLabelTextScale = 0.68f;
+
+        /// <summary>
+        /// Label column width so value controls start at least <see cref="PropertyLabelValueGap"/>
+        /// px after the measured property name (Inter and long DisplayName-safe).
+        /// </summary>
+        private static float ComputePropertyLabelColumnWidth(string labelText, float rowWidth)
+        {
+            Font? font = GameUI.CurrentFont ?? GameUI.CurrentTheme?.Font;
+            float measured = 0f;
+            if (font != null && !string.IsNullOrEmpty(labelText))
+                measured = font.MeasureString(labelText, PropertyLabelTextScale).X;
+
+            float required = PropertyLabelLeftPadding + measured + PropertyLabelValueGap;
+            float labelColumn = Math.Max(PropertyDefaultLabelColumn, required);
+            float maxColumn = Math.Max(PropertyDefaultLabelColumn, rowWidth - PropertyMinValueWidth);
+            return Math.Min(labelColumn, maxColumn);
+        }
+
         private static void MarkMeshMaterialOverride(object targetObj, Virtual3D.Draw.Material? material, string propertyName)
         {
             if (propertyName != nameof(StaticMeshComponent.Material) &&
@@ -2051,9 +2074,11 @@ namespace Virtual3D.UI
                 || typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
             float rowHeight = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D)) ? 74 : 24;
             var row = new PropertyRow { Size = new Vector2(w, rowHeight) };
-            
+
+            string formattedName = GetPropertyDisplayName(prop);
+            float labelWidth = ComputePropertyLabelColumnWidth(formattedName, w);
+
             // Background
-            float labelWidth = 160;
             var val = prop.GetValue(_target);
             var targetObj = prop.TargetObject ?? _target;
             bool isModified = targetObj != null && _defaultValues.TryGetValue((targetObj, prop.Name), out var def) && !Equals(val, def);
@@ -2145,20 +2170,21 @@ namespace Virtual3D.UI
             row.AddChild(bg);
             
 
-            // Label column (fixed width)
-            string formattedName = GetPropertyDisplayName(prop);
+            // Label column — width follows measured text + gap before value controls
             float labelY = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D))
                 ? (rowHeight - 18) / 2f
                 : 3;
             var description = prop.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
+            float labelTextWidth = Math.Max(20f, labelWidth - PropertyLabelLeftPadding - PropertyLabelValueGap);
             var label = new HighlightedTextLabel { 
                 Text = formattedName, 
                 HighlightText = _searchFilter,
-                Position = new Vector2(15, labelY), 
-                Size = new Vector2(labelWidth - 15, 18), 
-                TextScale = 0.68f, 
+                Position = new Vector2(PropertyLabelLeftPadding, labelY), 
+                Size = new Vector2(labelTextWidth, 18), 
+                TextScale = PropertyLabelTextScale, 
                 TextColor = GameUI.CurrentTheme.TextColor,
-                Tooltip = description
+                Tooltip = description,
+                ClipsContent = true
             };
             row.AddChild(label);
 

@@ -6,7 +6,9 @@ using OpenTK.Mathematics;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using VirtualEditor;
+using VirtualEditor.Localization;
 using Font = Virtual3D.Draw.Font;
 
 namespace VirtualEditor.UI
@@ -29,7 +31,14 @@ namespace VirtualEditor.UI
         private TextButton _editModeButton;
         private TextButton _previewCameraButton;
         private TextButton _skippableButton;
+        private TextButton _snapButton;
+        private TextButton _recordButton;
+        private TextButton _rangeButton;
+        private TextButton _audioScrubButton;
+        private bool _audioScrubEnabled = true;
         private NumberInput _lengthInput;
+        private string _folderLayoutSignature = "";
+        private CineTrackBase? _selectedTrack;
         /// <summary>
         /// Editor-only: when true, timeline scrubbing moves the playhead without applying tracks.
         /// Not saved to .cine files.
@@ -99,7 +108,6 @@ namespace VirtualEditor.UI
         public ICinematicEditor()
         {
             Title = "Cinematic Editor";
-            BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f); // Dark theme
             ShowTitleBar = true;
             IsDraggable = true;
             IsResizable = true;
@@ -123,6 +131,9 @@ namespace VirtualEditor.UI
             _menu.OnAddSkeletalAnimTrack = () => AddTrack(new CineSkeletalAnimTrack());
             _menu.OnAddGameEventTrack = () => AddTrack(new CineGameEventTrack { Name = "New Game Event Track" });
             _menu.OnAddTimeTrack = () => AddTrack(new CineTimeTrack { Name = "New Time Track" });
+            _menu.OnAddCameraShotTrack = () => AddTrack(new CineCameraShotTrack());
+            _menu.OnUndo = () => HistoryManager.Undo();
+            _menu.OnRedo = () => HistoryManager.Redo();
             MainMenu = _menu;
 
             // 2. Setup Toolbar
@@ -143,7 +154,7 @@ namespace VirtualEditor.UI
                 Text = "Edit Mode: On",
                 Size = new Vector2(115, 24),
                 ShowBody = true,
-                Tooltip = "When on, scrubbing only moves the playhead — tracks do not update the scene."
+                Tooltip = "When on, scrubbing only moves the playhead â€” tracks do not update the scene."
             };
             _editModeButton.OnClick = () => EditMode = !EditMode;
             _toolbar.AddTool(_editModeButton);
@@ -177,6 +188,64 @@ namespace VirtualEditor.UI
             };
             _toolbar.AddTool(_skippableButton);
             SyncSkippableButton();
+
+            _snapButton = new TextButton
+            {
+                Text = Loc.T("Snap: On"),
+                Size = new Vector2(90, 24),
+                ShowBody = true,
+                Tooltip = Loc.T("Snap keyframe drags to markers and other keys. Hold Shift to disable.")
+            };
+            _snapButton.OnClick = () =>
+            {
+                _timeline.SnapEnabled = !_timeline.SnapEnabled;
+                SyncSnapButton();
+            };
+            _toolbar.AddTool(_snapButton);
+
+            _recordButton = new TextButton
+            {
+                Text = Loc.T("Record"),
+                Size = new Vector2(70, 24),
+                ShowBody = true,
+                Tooltip = Loc.T("Record selected track pose at the playhead (K)")
+            };
+            _recordButton.OnClick = RecordSelectedTrackAtPlayhead;
+            _toolbar.AddTool(_recordButton);
+
+            _rangeButton = new TextButton
+            {
+                Text = Loc.T("Range: Off"),
+                Size = new Vector2(100, 24),
+                ShowBody = true,
+                Tooltip = Loc.T("Loop playback inside In/Out. Right-click the ruler to set In/Out.")
+            };
+            _rangeButton.OnClick = () =>
+            {
+                if (CurrentCine == null) return;
+                CurrentCine.UsePlayRange = !CurrentCine.UsePlayRange;
+                if (CurrentCine.UsePlayRange && CurrentCine.PlayRangeOut <= CurrentCine.PlayRangeIn)
+                {
+                    CurrentCine.PlayRangeIn = 0f;
+                    CurrentCine.PlayRangeOut = CurrentCine.GetEffectiveDuration();
+                }
+                SyncRangeButton();
+            };
+            _toolbar.AddTool(_rangeButton);
+
+            _audioScrubButton = new TextButton
+            {
+                Text = Loc.T("Audio Scrub: On"),
+                Size = new Vector2(130, 24),
+                ShowBody = true,
+                Tooltip = Loc.T("Hear music and VO while dragging the playhead.")
+            };
+            _audioScrubButton.OnClick = () =>
+            {
+                _audioScrubEnabled = !_audioScrubEnabled;
+                SyncAudioScrubButton();
+            };
+            _toolbar.AddTool(_audioScrubButton);
             
             _toolbar.AddSeparator(20);
             
@@ -213,7 +282,6 @@ namespace VirtualEditor.UI
 
             // 3a. Tracks Pane (Left)
             _trackList = new CineTrackList(this) { StretchWidth = true, AutoSizeChildren = false, Interval = 0 };
-            _trackList.BackgroundColor = new Vector4(0.1f, 0.1f, 0.12f, 1.0f); // Dark background for tracks
             _trackList.Padding = new Vector4(0, 30, 0, 0); // Align with timeline's TimeGuideHeight (30px)
             _splitter.Control1 = _trackList;
 
@@ -221,9 +289,12 @@ namespace VirtualEditor.UI
             _timeline = new ICinematicTimeline();
             _timeline.OnRebuildRequested = RefreshTracks;
             _splitter.Control2 = _timeline;
+            SyncSnapButton();
 
             _timeline.OnRecordRequest = (track, time) => 
             {
+                RecordWithUndo(track, () =>
+                {
                 var map = GameManager.CurrentMap;
                 var camera = TargetCamera ?? GameManager.Camera;
 
@@ -287,7 +358,7 @@ namespace VirtualEditor.UI
                 }
                 else if (track is CineSkeletalAnimTrack skeletalTrack)
                 {
-                    // Placeholder empty clip block — drop an FBX onto the track to fill path/duration.
+                    // Placeholder empty clip block â€” drop an FBX onto the track to fill path/duration.
                     float t = Math.Max(0f, time);
                     skeletalTrack.Keyframes.Add(new CineSkeletalAnimKeyframe(t, "", "", 1f, AnimationPlaybackMode.Once));
                     skeletalTrack.SortKeyframes();
@@ -298,6 +369,22 @@ namespace VirtualEditor.UI
                 {
                     eventTrack.AddKeyframe(time, "", replaceThreshold: 3.0f / _timeline.ZoomScale);
                 }
+                else if (track is CineCameraShotTrack shotTrack)
+                {
+                    // Record cut to first audible camera-bearing 3D node track.
+                    string target = "";
+                    foreach (var t in CurrentCine?.Tracks ?? Enumerable.Empty<CineTrackBase>())
+                    {
+                        if (t is Cine3DNodeTrack n && CurrentCine!.IsTrackAudible(n)
+                            && Cine3DNodeTrack.FindCameraOnNode(ResolveGraphNode(n.NodeName)) != null)
+                        {
+                            target = n.Name;
+                            break;
+                        }
+                    }
+                    shotTrack.AddKeyframe(Math.Max(0f, time), target, 3.0f / _timeline.ZoomScale);
+                }
+                });
             };
 
             _timeline.OnAnimRecordRequest = (track, time) =>
@@ -320,6 +407,49 @@ namespace VirtualEditor.UI
                     CurrentCine.Seek(time, BuildPlaybackContext(), applyTracks: !_editMode);
                     if (_previewCamera)
                         PreviewCinematicCamera(time);
+                }
+            };
+
+            _timeline.OnAudioScrub = time =>
+            {
+                if (CurrentCine == null || !_audioScrubEnabled) return;
+                var ctx = BuildPlaybackContext();
+                GameCine.IsAudioScrubbing = true;
+                try
+                {
+                    foreach (var track in CurrentCine.Tracks)
+                    {
+                        if (track is not (CineAudioTrack or CineNarrationTrack))
+                            continue;
+
+                        // Muted / not-soloed / disabled tracks must stay silent (and stop if already playing).
+                        if (!CurrentCine.IsTrackAudible(track))
+                        {
+                            track.Stop();
+                            continue;
+                        }
+
+                        track.ScrubAudio(time, ctx);
+                    }
+                }
+                finally
+                {
+                    GameCine.IsAudioScrubbing = false;
+                }
+            };
+            _timeline.OnAudioScrubEnd = () =>
+            {
+                GameCine.IsAudioScrubbing = false;
+                if (CurrentCine == null) return;
+
+                // Mouse-up ends the scrub preview — stop music/narration unless the cine is Playing.
+                if (CurrentCine.State == CinePlaybackState.Playing)
+                    return;
+
+                foreach (var track in CurrentCine.Tracks)
+                {
+                    if (track is CineAudioTrack or CineNarrationTrack)
+                        track.Stop();
                 }
             };
 
@@ -482,6 +612,9 @@ namespace VirtualEditor.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+            MaybeRefreshFolderLayout();
+            SyncTrackSelectionHighlight();
+            _trackList.BackgroundColor = GameUI.CurrentTheme.TimelineSidebarBgColor;
             
             if (CurrentCine != null)
             {
@@ -516,14 +649,91 @@ namespace VirtualEditor.UI
 
                 if (_previewCamera && CurrentCine.State == CinePlaybackState.Playing)
                     PreviewCinematicCamera(CurrentCine.CurrentTime);
+
+                // K = record selected track at playhead (viewport / camera / node pose).
+                if (Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.K)
+                    && !IsTypingIntoTextField())
+                {
+                    RecordSelectedTrackAtPlayhead();
+                }
             }
             else if (GameManager.ActiveCinematic != null &&
                      !GameCine.IsAnyPlaying)
             {
-                // Editor closed / no cine selected — clear only if nothing else is playing.
+                // Editor closed / no cine selected â€” clear only if nothing else is playing.
                 GameManager.ActiveCinematic = null;
                 GameManager.ActiveCinematicContext = null;
             }
+        }
+
+        private static bool IsTypingIntoTextField()
+        {
+            var focused = GameUI.FocusedControl;
+            return focused is TextInput or ITextEditor or NumberInput;
+        }
+
+        private void SyncSnapButton()
+        {
+            if (_snapButton == null || _timeline == null) return;
+            _snapButton.Text = _timeline.SnapEnabled ? Loc.T("Snap: On") : Loc.T("Snap: Off");
+        }
+
+        private void SyncRangeButton()
+        {
+            if (_rangeButton == null) return;
+            bool on = CurrentCine?.UsePlayRange == true;
+            _rangeButton.Text = on ? Loc.T("Range: On") : Loc.T("Range: Off");
+        }
+
+        private void SyncAudioScrubButton()
+        {
+            if (_audioScrubButton == null) return;
+            _audioScrubButton.Text = _audioScrubEnabled ? Loc.T("Audio Scrub: On") : Loc.T("Audio Scrub: Off");
+        }
+
+        private static HashSet<object> SnapshotKeyframes(CineTrackBase track)
+        {
+            var set = new HashSet<object>();
+            track.VisitKeyframes((_, kf, __) => set.Add(kf));
+            return set;
+        }
+
+        private void RecordWithUndo(CineTrackBase track, Action recordAction)
+        {
+            var before = SnapshotKeyframes(track);
+            recordAction();
+            var after = SnapshotKeyframes(track);
+            var added = new List<AddKeyframesCommand.KeyframeData>();
+            foreach (var kf in after)
+            {
+                if (!before.Contains(kf))
+                    added.Add(new AddKeyframesCommand.KeyframeData(track, kf));
+            }
+            if (added.Count > 0)
+                HistoryManager.PushExecuted(new AddKeyframesCommand(added));
+        }
+
+        private void RecordSelectedTrackAtPlayhead()
+        {
+            if (CurrentCine == null || _timeline == null) return;
+            CineTrackBase? track = null;
+            if (EditorGlobals.PropertyTarget is CineTrackBase t)
+                track = t;
+            else
+            {
+                foreach (var child in _trackList.Children)
+                {
+                    if (child is ICineTrackNode node && node.IsSelected)
+                    {
+                        track = node.Track;
+                        break;
+                    }
+                }
+            }
+
+            if (track == null || track.IsLocked) return;
+            _timeline.OnRecordRequest?.Invoke(track, CurrentCine.CurrentTime);
+            _timeline.RequestRebuild();
         }
 
         private void SyncEditModeButton()
@@ -593,13 +803,58 @@ namespace VirtualEditor.UI
                 return;
             }
 
+            var ctx = BuildPlaybackContext();
+
+            // Camera shot director track wins when present.
+            if (CurrentCine.HasAudibleCameraShotTrack())
+            {
+                foreach (var track in CurrentCine.Tracks)
+                {
+                    if (track is not CineCameraShotTrack shot || !CurrentCine.IsTrackAudible(shot))
+                        continue;
+                    if (!shot.TryResolveShot(time, ctx, out var fromTrack, out var toTrack, out var fromNode, out var toNode, out var fromCam, out var toCam, out float blendT))
+                        continue;
+                    if (toTrack == null || toNode == null || toCam?.Owner == null)
+                        continue;
+
+                    if (_editMode)
+                    {
+                        if (blendT > 0.001f && fromTrack != null && fromNode != null)
+                        {
+                            var fromPose = fromTrack.Evaluate(time);
+                            var toPose = toTrack.Evaluate(time);
+                            var saved = Cine3DNodePose.FromNode(toNode);
+                            Cine3DNodePose.Lerp(fromPose, toPose, blendT, EasingType.Linear).ApplyTo(toNode);
+                            EditorNodeCommands.SnapEditorCameraToNode(editorNode, toCam.Owner);
+                            saved.ApplyTo(toNode);
+                        }
+                        else
+                        {
+                            var saved = Cine3DNodePose.FromNode(toNode);
+                            toTrack.Evaluate(time).ApplyTo(toNode);
+                            EditorNodeCommands.SnapEditorCameraToNode(editorNode, toCam.Owner);
+                            saved.ApplyTo(toNode);
+                        }
+                    }
+                    else
+                    {
+                        EditorNodeCommands.SnapEditorCameraToNode(editorNode, toCam.Owner);
+                    }
+
+                    if (EditorGlobals.EditorCamera != null)
+                        EditorGlobals.EditorCamera.FieldOfView = toCam.FieldOfView;
+                    SyncAudioListenerToVisiblePreviewCamera();
+                    return;
+                }
+            }
+
             Cine3DNodeTrack? chosen = null;
             GraphNode? chosenNode = null;
             CameraComponent? chosenCam = null;
 
             foreach (var track in CurrentCine.Tracks)
             {
-                if (track is not Cine3DNodeTrack nodeTrack || !track.IsEnabled || track.IsMuted)
+                if (track is not Cine3DNodeTrack nodeTrack || !CurrentCine.IsTrackAudible(track))
                     continue;
                 if (nodeTrack.KeyframeCount == 0)
                     continue;
@@ -625,7 +880,7 @@ namespace VirtualEditor.UI
             }
 
             // Edit Mode: evaluate the camera track only (don't leave the scene node permanently moved).
-            // Edit Mode off: Seek already applied tracks — follow the live camera node.
+            // Edit Mode off: Seek already applied tracks â€” follow the live camera node.
             if (_editMode)
             {
                 var saved = Cine3DNodePose.FromNode(chosenNode);
@@ -645,7 +900,7 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>
-        /// Preview Camera moves the SceneView editor camera — use that for 3D sound distance,
+        /// Preview Camera moves the SceneView editor camera â€” use that for 3D sound distance,
         /// not the cine track / ActivateCamera node (which may stay put or be a different cam).
         /// </summary>
         private void SyncAudioListenerToVisiblePreviewCamera()
@@ -673,7 +928,10 @@ namespace VirtualEditor.UI
             var context = new CinePlaybackContext(
                 GameManager.CurrentMap,
                 TargetCamera ?? GameManager.Camera,
-                EditorGlobals.CurrentGraph);
+                EditorGlobals.CurrentGraph)
+            {
+                Cinematic = CurrentCine
+            };
 
             // Preserve in-flight camera stash across per-frame context rebuilds.
             if (CurrentCine?.PlaybackContext is CinePlaybackContext prev)
@@ -687,7 +945,7 @@ namespace VirtualEditor.UI
 
             context.SetHostActiveCamera3D = cam =>
             {
-                // Restores FPS / play camera when cine ends (null → clear override back to editor cam).
+                // Restores FPS / play camera when cine ends (null â†’ clear override back to editor cam).
                 EditorGlobals.ActiveGameCamera = cam;
             };
 
@@ -857,15 +1115,125 @@ namespace VirtualEditor.UI
             });
         }
 
+        private static string BuildFolderLayoutSignature(GameCine? cine)
+        {
+            if (cine?.Tracks == null) return "";
+            return string.Join("\n", cine.Tracks.Select(t => (t.FolderName ?? "").Trim()));
+        }
+
+        private void MaybeRefreshFolderLayout()
+        {
+            if (CurrentCine == null) return;
+            string sig = BuildFolderLayoutSignature(CurrentCine);
+            if (sig == _folderLayoutSignature) return;
+            RefreshTracks();
+        }
+
+        private void ClearTrackSelectionHighlight()
+        {
+            foreach (var child in _trackList.Children)
+            {
+                if (child is ICineTrackNode n)
+                    n.IsSelected = false;
+            }
+        }
+
+        private void SyncTrackSelectionHighlight()
+        {
+            CineTrackBase? active = null;
+            if (EditorGlobals.PropertyTarget is CineTrackBase fromProps)
+                active = fromProps;
+            else
+                active = _selectedTrack;
+
+            foreach (var child in _trackList.Children)
+            {
+                if (child is ICineTrackNode n)
+                    n.IsSelected = active != null && ReferenceEquals(n.Track, active);
+            }
+        }
+
+        private void SelectTrackFromSidebar(ICineTrackNode node)
+        {
+            // Clicking the already-selected track clears selection (and Properties pin).
+            if (node.IsSelected || ReferenceEquals(_selectedTrack, node.Track))
+            {
+                ClearTrackSelectionHighlight();
+                _selectedTrack = null;
+                if (EditorGlobals.PropertyTarget is CineTrackBase t && ReferenceEquals(t, node.Track))
+                {
+                    EditorGlobals.PropertyTarget = null;
+                    EditorGlobals.PropertyTargetPinned = false;
+                }
+                return;
+            }
+
+            ClearTrackSelectionHighlight();
+            node.IsSelected = true;
+            _selectedTrack = node.Track;
+            EditorGlobals.SelectedNode = null;
+            EditorGlobals.SelectedObject = null;
+            EditorGlobals.PropertyTarget = node.Track;
+            EditorGlobals.PropertyTargetPinned = true;
+        }
+
         private void RefreshTracks()
         {
             _trackList.ClearChildren();
-            if (CurrentCine != null)
+            if (CurrentCine == null)
             {
-                foreach (var track in CurrentCine.Tracks)
+                _folderLayoutSignature = "";
+                return;
+            }
+
+            SyncRangeButton();
+            _folderLayoutSignature = BuildFolderLayoutSignature(CurrentCine);
+
+            var collapsed = new HashSet<string>(CurrentCine.CollapsedFolders ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var lane in CurrentCine.BuildEditorLanes())
+            {
+                if (lane.IsFolderHeader)
                 {
-                    var node = new ICineTrackNode(track);
-                    
+                    string folder = lane.FolderName;
+                    bool isCollapsed = collapsed.Contains(folder);
+                    var header = new TextButton
+                    {
+                        Text = (isCollapsed ? "> " : "v ") + folder,
+                        Size = new Vector2(200, GameCine.EditorFolderHeaderHeight),
+                        ShowBody = true,
+                        Tooltip = Loc.T("Click to expand/collapse folder")
+                    };
+                    string folderCapture = folder;
+                    header.OnClick = () =>
+                    {
+                        if (CurrentCine.CollapsedFolders.Contains(folderCapture))
+                            CurrentCine.CollapsedFolders.Remove(folderCapture);
+                        else
+                            CurrentCine.CollapsedFolders.Add(folderCapture);
+                        RefreshTracks();
+                    };
+                    _trackList.AddChild(header);
+                    continue;
+                }
+
+                var track = lane.Track!;
+                var node = new ICineTrackNode(track);
+                node.Size = new Vector2(200, GameCine.EditorTrackRowHeight);
+                node.OnFlagsChanged = () => { };
+                WireTrackRecordHandlers(node, track);
+                node.OnSelected = () => SelectTrackFromSidebar(node);
+                node.IsSelected = _selectedTrack != null && ReferenceEquals(_selectedTrack, track)
+                    || (EditorGlobals.PropertyTarget is CineTrackBase pt && ReferenceEquals(pt, track));
+
+                if (!string.IsNullOrEmpty(lane.FolderName))
+                    node.Position = new Vector2(12, 0);
+
+                _trackList.AddChild(node);
+            }
+        }
+
+        private void WireTrackRecordHandlers(ICineTrackNode node, CineTrackBase track)
+        {
                     if (track is CineSpriteTrack spriteTrack)
                     {
                         node.OnRecord = () => 
@@ -876,13 +1244,11 @@ namespace VirtualEditor.UI
                                 var sprite = map.FindObject<GameSprite>(spriteTrack.SpriteName);
                                 if (sprite != null)
                                 {
-                                    float threshold = 3.0f / _timeline.ZoomScale;
-                                    spriteTrack.RecordKeyframe(CurrentCine.CurrentTime, sprite, threshold: threshold);
-                                    Console.WriteLine($"[ICinematicEditor] Recorded keyframe for {spriteTrack.SpriteName} at {CurrentCine.CurrentTime}s (threshold: {threshold:F3}).");
-                                }
-                                else
-                                {
-                                    Console.WriteLine($"[ICinematicEditor] Warning: Sprite '{spriteTrack.SpriteName}' not found in map for recording.");
+                                    RecordWithUndo(spriteTrack, () =>
+                                    {
+                                        float threshold = 3.0f / _timeline.ZoomScale;
+                                        spriteTrack.RecordKeyframe(CurrentCine.CurrentTime, sprite, threshold: threshold);
+                                    });
                                 }
                             }
                         };
@@ -903,9 +1269,11 @@ namespace VirtualEditor.UI
                                 var camera = TargetCamera ?? GameManager.Camera;
                                 if (camera != null)
                                 {
-                                    float threshold = 3.0f / _timeline.ZoomScale;
-                                    cameraTrack.RecordKeyframe(CurrentCine.CurrentTime, camera, threshold: threshold);
-                                    Console.WriteLine($"[ICinematicEditor] Recorded camera keyframe at {CurrentCine.CurrentTime}s (threshold: {threshold:F3}).");
+                                    RecordWithUndo(cameraTrack, () =>
+                                    {
+                                        float threshold = 3.0f / _timeline.ZoomScale;
+                                        cameraTrack.RecordKeyframe(CurrentCine.CurrentTime, camera, threshold: threshold);
+                                    });
                                 }
                             }
                         };
@@ -918,17 +1286,15 @@ namespace VirtualEditor.UI
                             var graphNode = ResolveGraphNode(node3dTrack.NodeName);
                             if (graphNode != null)
                             {
-                                float threshold = 3.0f / _timeline.ZoomScale;
-                                node3dTrack.RecordKeyframe(
-                                    CurrentCine.CurrentTime,
-                                    graphNode,
-                                    threshold: threshold,
-                                    viewportCamera: GetRecordViewportCamera());
-                                Console.WriteLine($"[ICinematicEditor] Recorded 3D node '{node3dTrack.NodeName}' at {CurrentCine.CurrentTime}s (threshold: {threshold:F3}).");
-                            }
-                            else
-                            {
-                                Console.WriteLine($"[ICinematicEditor] Warning: 3D node '{node3dTrack.NodeName}' not found in scene for recording.");
+                                RecordWithUndo(node3dTrack, () =>
+                                {
+                                    float threshold = 3.0f / _timeline.ZoomScale;
+                                    node3dTrack.RecordKeyframe(
+                                        CurrentCine.CurrentTime,
+                                        graphNode,
+                                        threshold: threshold,
+                                        viewportCamera: GetRecordViewportCamera());
+                                });
                             }
                         };
                     }
@@ -937,9 +1303,11 @@ namespace VirtualEditor.UI
                         node.OnRecord = () =>
                         {
                             if (CurrentCine == null) return;
-                            float threshold = 3.0f / _timeline.ZoomScale;
-                            particleTrack.RecordParamKeyframes(CurrentCine.CurrentTime, threshold);
-                            Console.WriteLine($"[ICinematicEditor] Recorded Particle FX params at {CurrentCine.CurrentTime}s (threshold: {threshold:F3}).");
+                            RecordWithUndo(particleTrack, () =>
+                            {
+                                float threshold = 3.0f / _timeline.ZoomScale;
+                                particleTrack.RecordParamKeyframes(CurrentCine.CurrentTime, threshold);
+                            });
                             _timeline.RequestRebuild();
                         };
                     }
@@ -951,14 +1319,12 @@ namespace VirtualEditor.UI
                             var sound = ResolveSoundNode(soundTrack);
                             if (sound != null)
                             {
-                                float threshold = 3.0f / _timeline.ZoomScale;
-                                soundTrack.RecordKeyframe(CurrentCine.CurrentTime, sound, threshold);
-                                Console.WriteLine($"[ICinematicEditor] Recorded 3D sound '{soundTrack.NodeName}' at {CurrentCine.CurrentTime}s (threshold: {threshold:F3}).");
+                                RecordWithUndo(soundTrack, () =>
+                                {
+                                    float threshold = 3.0f / _timeline.ZoomScale;
+                                    soundTrack.RecordKeyframe(CurrentCine.CurrentTime, sound, threshold);
+                                });
                                 _timeline.RequestRebuild();
-                            }
-                            else
-                            {
-                                Console.WriteLine($"[ICinematicEditor] Warning: SoundNode '{soundTrack.NodeName}' not found for recording.");
                             }
                         };
                     }
@@ -969,10 +1335,34 @@ namespace VirtualEditor.UI
                             var map = GameManager.CurrentMap;
                             if (map != null && CurrentCine != null)
                             {
-                                float threshold = 3.0f / _timeline.ZoomScale;
-                                ppTrack.RecordKeyframe(CurrentCine.CurrentTime, map.PostProcesses, threshold: threshold);
-                                Console.WriteLine($"[ICinematicEditor] Recorded post-processing keyframe at {CurrentCine.CurrentTime}s (threshold: {threshold:F3}).");
+                                RecordWithUndo(ppTrack, () =>
+                                {
+                                    float threshold = 3.0f / _timeline.ZoomScale;
+                                    ppTrack.RecordKeyframe(CurrentCine.CurrentTime, map.PostProcesses, threshold: threshold);
+                                });
                             }
+                        };
+                    }
+                    else if (track is CineCameraShotTrack shotTrack)
+                    {
+                        node.OnRecord = () =>
+                        {
+                            if (CurrentCine == null) return;
+                            RecordWithUndo(shotTrack, () =>
+                            {
+                                string target = "";
+                                foreach (var t in CurrentCine.Tracks)
+                                {
+                                    if (t is Cine3DNodeTrack n && CurrentCine.IsTrackAudible(n)
+                                        && Cine3DNodeTrack.FindCameraOnNode(ResolveGraphNode(n.NodeName)) != null)
+                                    {
+                                        target = n.Name;
+                                        break;
+                                    }
+                                }
+                                shotTrack.AddKeyframe(CurrentCine.CurrentTime, target, 3.0f / _timeline.ZoomScale);
+                            });
+                            _timeline.RequestRebuild();
                         };
                     }
                     else if (track is CineScriptTrack scriptTrack)
@@ -985,18 +1375,6 @@ namespace VirtualEditor.UI
                             }
                         };
                     }
-
-                    node.OnSelected = () =>
-                    {
-                        EditorGlobals.SelectedNode = null;
-                        EditorGlobals.SelectedObject = null;
-                        EditorGlobals.PropertyTarget = track;
-                        EditorGlobals.PropertyTargetPinned = true;
-                    };
-                    
-                    _trackList.AddChild(node);
-                }
-            }
         }
 
         protected override void LayoutControls()
@@ -1012,9 +1390,9 @@ namespace VirtualEditor.UI
                 _view.Position = Vector2.Zero;
                 _view.Size = new Vector2(_scrollContainer.Size.X, availableH);
                 
-                // Calculate required height for tracks (Header: 30px, Tracks: 40px each)
+                // Calculate required height for tracks (ruler + shared editor lanes)
                 float requiredH = 30;
-                if (CurrentCine != null) requiredH += CurrentCine.Tracks.Count * 40;
+                if (CurrentCine != null) requiredH += CurrentCine.GetEditorLanesHeight();
                 requiredH += 20; // Bottom padding
                 
                 // Splitter must be at least as tall as the view to avoid gaps, 
@@ -1094,8 +1472,8 @@ namespace VirtualEditor.UI
                 base.OnDrop(data);
                 _isDropTarget = false;
 
-                // GraphNode : GameObject — SoundNode → 3D sound track, particle FX → particle track,
-                // skeletal → 3D Node + Skeletal Anim pair, everything else → 3D transform track.
+                // GraphNode : GameObject â€” SoundNode â†’ 3D sound track, particle FX â†’ particle track,
+                // skeletal â†’ 3D Node + Skeletal Anim pair, everything else â†’ 3D transform track.
                 if (data is GraphNode graphNode)
                 {
                     var soundTrack = Cine3DSoundTrack.TryCreateForGraphNode(graphNode);

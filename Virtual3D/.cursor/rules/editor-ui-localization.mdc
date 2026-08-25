@@ -1,19 +1,31 @@
 ---
-description: Keep editor UI localization in sync when adding or changing visible copy
+description: Required — localize every new/changed GUI string in all 4 languages
 alwaysApply: true
 ---
 
-# Editor UI localization
+# Editor UI localization (mandatory)
 
-When you add, rename, or change any **user-visible** editor string (labels, menus, tooltips, placeholders, dialog titles/buttons, notifications, hub cards):
+**Do this every time** you add, rename, or change any **user-visible** GUI string. Do not wait to be asked. Applies to labels, menus, tooltips, placeholders, dialog titles/buttons, notifications, hub cards, toolbar text, cinematic editor chrome, and similar.
 
-1. Wrap it with `Loc.T("English phrase")` or `Loc.Tf("English {0}", arg)` from `VirtualEditor.Localization`.
+## Checklist (all required)
+
+1. Wrap with `Loc.T("English phrase")` or `Loc.Tf("English {0}", arg)` from `VirtualEditor.Localization`.
 2. Add the exact English phrase (or update it) in [`Virtual3D/Locales/english_base.txt`](Virtual3D/Locales/english_base.txt). One phrase per line; use `\n` for newlines inside a phrase. Do **not** rescan the engine for new languages — this file is the catalog.
-3. Add or rename the same key in every locale JSON under `Virtual3D/Locales/` (currently `fr.json`, `pt-BR.json`, `ja.json`). Missing keys fall back to English.
+3. Add or rename the **same key** in **every** locale JSON under `Virtual3D/Locales/`:
+   - `fr.json` (French)
+   - `pt-BR.json` (Brazilian Portuguese)
+   - `ja.json` (Japanese)
+4. Provide a real translation for each language (not an empty value). Missing keys fall back to English, but that is not an excuse to skip locale files.
 
-Do not translate inspector reflection names, file paths, logs, or shader/node type ids.
+English + the three JSON locales = **all 4 languages**.
 
-**Enum dropdowns** (`EnumSelector`): catalog keys are `EnumName.MemberName` for values (e.g. `GizmoSpace.Local`) and the enum type name for the prefix label (e.g. `GizmoSpace`). English falls back to camelCase splitting; no code changes needed per enum — add keys to locale files only.
+## Do not localize
+
+Inspector reflection names, file paths, logs, shader/node type ids, or other non-UI identifiers.
+
+## Enum dropdowns (`EnumSelector`)
+
+Catalog keys are `EnumName.MemberName` for values (e.g. `GizmoSpace.Local`) and the enum type name for the prefix label (e.g. `GizmoSpace`). English falls back to camelCase splitting; no code changes needed per enum — add keys to `english_base.txt` and all locale JSONs only.
 
 ```csharp
 // BAD
@@ -21,5 +33,5 @@ button.Text = "Save Scene";
 
 // GOOD
 button.Text = Loc.T("Save Scene");
-// also add "Save Scene" to english_base.txt and fr.json
+// also add "Save Scene" to english_base.txt, fr.json, pt-BR.json, and ja.json
 ```

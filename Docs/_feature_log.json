@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 2,
+  "lastDocsUpdate": "2026-08-25",
+  "notes": "Append product features with includedInDocsUpdate null. On each docs refresh: prepend a new docsUpdates batch (never delete old batches), set lastDocsUpdate to that batch id (yyyy-MM-dd), stamp pending entries with the same id, then run _generate_updates.ps1. Updates Info keeps every dated section. Keep entry ids stable (kebab-case).",
+  "docsUpdates": [
+    {
+      "id": "2026-08-25",
+      "generatedDate": "2026-08-25",
+      "label": "25/08/2026",
+      "summary": "Cinematic Editor QoL, New Scene environment reset, Content Browser tooltips, UITheme token pass, and full S3DEditor Tools/Editors documentation (Global Settings, Post Processes, Scene/GUI Settings, Conversation, Event, catalog on home)."
+    }
+  ],
+  "entries": [
+    {
+      "id": "content-browser-tooltip-flip",
+      "date": "2026-08-25",
+      "area": "content-browser",
+      "title": "Content Browser hover tooltip placement",
+      "summary": "Folder/content hover tooltips flip above or below based on the visible scroll viewport so they are not clipped by the Filter bar.",
+      "docsPaths": ["editor/s3d-editor/content-browser.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "ui-theme-tokens-overhaul",
+      "date": "2026-08-25",
+      "area": "theming",
+      "title": "UITheme panel / timeline / tooltip tokens",
+      "summary": "New UITheme tokens for panel content, category sidebars, hints, tooltips, drop zones, cinematic timeline, marquee, and keyframe chrome. Wired through Dark, DarkPro, Light, Sky, Metal, One, Arcade, Beauty, Station, Solid so light themes stay readable (especially Environment labels).",
+      "docsPaths": ["editor/s3d-editor/render-settings.html", "updates/index.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-timeline-interaction-pass",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Cinematic timeline interaction polish",
+      "summary": "Playhead drawn above the sticky ruler; ruler and empty-track clicks seek; Ctrl+drag marquee rebuilds selection each frame; context menus dismiss correctly; keyframe diamonds use fill + outline stroke.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "new-scene-env-reset",
+      "date": "2026-08-25",
+      "area": "scene-editor",
+      "title": "New Scene resets render / environment defaults",
+      "summary": "File → New 3D Scene calls GameRenderer.ResetSceneRenderSettingsToDefaults (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset), forces HDR/IBL reload, and clears EnvironmentMap probes so a previous PBR sky cannot imprint on an empty scene.",
+      "docsPaths": ["editor/s3d-editor/menus.html", "editor/s3d-editor/render-settings.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-mute-solo-lock",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Track Mute / Solo / Lock",
+      "summary": "Per-track M/S/L toggles on the track list (undoable). Solo gates playback so only soloed tracks apply; lock blocks drag/delete/create on that track.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-copy-paste-duplicate",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Copy / paste / duplicate keyframes",
+      "summary": "Ctrl+C / Ctrl+V / Ctrl+D on the timeline plus context menu. Paste offsets to the playhead; undoable via AddKeyframesCommand.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-markers-snap",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Markers and keyframe snap",
+      "summary": "Named markers on GameCine (ruler Add/Delete). Snap toolbar toggles snapping keyframe drags to markers and other keys; hold Shift to temporarily disable.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-audio-waveforms",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Audio waveforms on music and narration blocks",
+      "summary": "Peak envelopes drawn under Music Play blocks and Narration VO segments via AudioWaveformCache (NAudio).",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-viewport-record",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Viewport record at playhead",
+      "summary": "R buttons, toolbar Record, and hotkey K record selected camera / 3D node / sprite / FX / sound / shot poses at the playhead (with undo for newly added keys).",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-play-range",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "In/Out play range",
+      "summary": "UsePlayRange / PlayRangeIn / PlayRangeOut / LoopPlayRange on GameCine. Toolbar Range toggle; ruler grips and Set In/Out context items; dimmed outside band; Play starts at In and can loop the region.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-undo-drag-resize-record",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Undo for drag, resize, and record",
+      "summary": "MoveKeyframesCommand and ResizeKeyframeCommand on mouse-up; Record wraps new keys in AddKeyframesCommand; Edit → Undo/Redo in the cinematic menu.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-camera-shot-track",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Camera Shot Track (cuts and blends)",
+      "summary": "New CineCameraShotTrack director track. Keys reference a 3D Node track by name with Cut or Blend (+ blend duration). When audible, owns ActivateCamera for preview, playback, and listener.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-audio-scrub",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Audio scrub while seeking",
+      "summary": "Dragging the playhead scrub-previews Music and Narration (GameMusic.Seek / Channel.Seek). Toolbar Audio Scrub toggle; voices stop on seek end unless Playing.",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "cine-folders-colors",
+      "date": "2026-08-25",
+      "area": "cinematic-editor",
+      "title": "Track folders and persistent colors",
+      "summary": "FolderName groups tracks under collapsible headers; TrackColor is serialized and editable in Properties (no longer JsonIgnore).",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-08-25"
+    },
+    {
+      "id": "docs-s3d-tools-catalog",
+      "date": "2026-08-25",
+      "area": "docs",
+      "title": "Full S3DEditor Tools and Editors documentation",
+      "summary": "Documented every Tools settings dialog (Render, Global, Post Processes, Scene Settings, GUI Settings), Tools windows, and Editors menu (Cinematic, Conversation, Event). Added Tools and Editors catalog page; home and editor overview now surface Updates Info and S3D tool links.",
+      "docsPaths": [
+        "editor/s3d-editor/index.html",
+        "editor/s3d-editor/dialogs.html",
+        "editor/s3d-editor/global-settings.html",
+        "editor/s3d-editor/post-processes.html",
+        "editor/s3d-editor/scene-settings.html",
+        "editor/s3d-editor/gui-settings.html",
+        "editor/s3d-editor/conversation-editor.html",
+        "editor/s3d-editor/event-editor.html",
+        "editor/s3d-editor/cinematic-editor.html",
+        "index.html",
+        "updates/index.html"
+      ],
+      "includedInDocsUpdate": "2026-08-25"
+    }
+  ]
+}

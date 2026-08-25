@@ -10,6 +10,7 @@ using System.IO;
 using System.Collections.Generic;
 using NAudio.Wave;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -23,14 +24,20 @@ namespace VirtualEditor.UI
         public float ZoomScale { get; set; } = 100.0f; // Pixels per second
         public float TimeOffset { get; set; } = 0.0f; // In seconds
         public float TimeGuideHeight { get; set; } = 30.0f;
-        public float TrackHeight { get; set; } = 40.0f;
+        public float TrackHeight { get; set; } = GameCine.EditorTrackRowHeight;
+        public float FolderHeaderHeight { get; set; } = GameCine.EditorFolderHeaderHeight;
         public float HorizontalPadding { get; set; } = 6.0f; // Gap from the splitter
+        /// <summary>Snap keyframe drags to markers / other keys (Shift temporarily disables).</summary>
+        public bool SnapEnabled { get; set; } = true;
+        public float SnapPixelThreshold { get; set; } = 8f;
         
         public Action<CineTrackBase, float>? OnRecordRequest { get; set; }
         public Action<CineTrackBase, float>? OnAnimRecordRequest { get; set; }
         public Action<CineScriptTrack, float>? OnScriptRecordRequest { get; set; }
         public Action<float, float>? OnSetDurationRequest { get; set; }
         public Action<float>? OnSeek { get; set; }
+        public Action<float>? OnAudioScrub { get; set; }
+        public Action? OnAudioScrubEnd { get; set; }
         public Action<object>? OnKeyframeSelected { get; set; }
 
         public Vector4 GuideColor { get; set; } = new Vector4(0.25f, 0.25f, 0.3f, 1.0f); // Lighter for contrast
@@ -44,6 +51,7 @@ namespace VirtualEditor.UI
         private bool _isPanning = false;
         private Vector2 _lastMousePos;
         private IVerticalMenu? _contextMenu;
+        private CineMarker? _selectedMarker;
 
         private class SelectedKeyframe
         {
@@ -65,7 +73,11 @@ namespace VirtualEditor.UI
         private Vector2? _selectionRectStart;
         private Vector2 _selectionRectEnd;
         private bool _isSelectingRect = false;
+        private readonly List<SelectedKeyframe> _marqueeBaseSelection = new List<SelectedKeyframe>();
         private const float KeyframeEdgeHitPx = 8f;
+        private bool _isDraggingPlayRangeIn;
+        private bool _isDraggingPlayRangeOut;
+        private float _lastAudioScrubTime = -1f;
 
         public ICinematicTimeline()
         {
@@ -83,7 +95,8 @@ namespace VirtualEditor.UI
             float stickyY = Math.Max(0, -Position.Y);
             
             // Background - Use local origin
-            renderer.DrawRect(Vector2.Zero, size, new Vector4(0.12f, 0.12f, 0.16f, 1.0f), null);
+            var theme = GameUI.CurrentTheme;
+            renderer.DrawRect(Vector2.Zero, size, theme.TimelineBgColor, null);
             
             try 
             {
@@ -110,34 +123,40 @@ namespace VirtualEditor.UI
                         renderer.DrawRect(new Vector2(endX - 1, TimeGuideHeight), new Vector2(2, size.Y - TimeGuideHeight), EndLineColor, null);
                     }
 
-                    // 4. Draw Tracks
+                    // 4. Draw Tracks (same lane order/heights as the left track list)
                     float currentY = TimeGuideHeight;
-                    foreach (var track in Cinematic.Tracks)
+                    var themeFolder = theme.TimelineTrackSeparatorColor;
+                    foreach (var lane in Cinematic.BuildEditorLanes())
                     {
-                        // Optimization: skip rendering tracks that are off-screen
-                        if (currentY + TrackHeight < stickyY) { currentY += TrackHeight; continue; }
-                        if (currentY > stickyY + (OwnerUI?.Size.Y ?? 1000)) break; // Approximate clipping
+                        if (currentY + lane.Height < stickyY) { currentY += lane.Height; continue; }
+                        if (currentY > stickyY + (OwnerUI?.Size.Y ?? 1000)) break;
 
-                        // Draw subtle track gradient
-                        Vector4 trackTop = new Vector4(0.18f, 0.18f, 0.22f, 1.0f);
-                        Vector4 trackBottom = new Vector4(0.14f, 0.14f, 0.18f, 1.0f);
-                        renderer.DrawRectVerticalGradient(new Vector2(0, currentY), new Vector2(size.X, TrackHeight), trackTop, trackBottom, null);
-                        
-                        // Draw separator
-                        renderer.DrawRect(new Vector2(0, currentY + TrackHeight - 1), new Vector2(size.X, 1), new Vector4(1f, 1f, 1f, 0.1f), null);
-                        
+                        if (lane.IsFolderHeader)
+                        {
+                            Vector4 folderTop = theme.TimelineTrackTopColor * new Vector4(0.85f, 0.85f, 0.9f, 1f);
+                            Vector4 folderBottom = theme.TimelineTrackBottomColor * new Vector4(0.85f, 0.85f, 0.9f, 1f);
+                            renderer.DrawRectVerticalGradient(new Vector2(0, currentY), new Vector2(size.X, lane.Height), folderTop, folderBottom, null);
+                            renderer.DrawRect(new Vector2(0, currentY + lane.Height - 1), new Vector2(size.X, 1), themeFolder, null);
+                            currentY += lane.Height;
+                            continue;
+                        }
+
+                        var track = lane.Track!;
+                        Vector4 trackTop = theme.TimelineTrackTopColor;
+                        Vector4 trackBottom = theme.TimelineTrackBottomColor;
+                        if (track.IsMuted)
+                        {
+                            trackTop *= new Vector4(0.55f, 0.55f, 0.55f, 1f);
+                            trackBottom *= new Vector4(0.55f, 0.55f, 0.55f, 1f);
+                        }
+                        renderer.DrawRectVerticalGradient(new Vector2(0, currentY), new Vector2(size.X, lane.Height), trackTop, trackBottom, null);
+                        renderer.DrawRect(new Vector2(0, currentY + lane.Height - 1), new Vector2(size.X, 1), theme.TimelineTrackSeparatorColor, null);
                         DrawTrackKeyframes(renderer, font, track, new Vector2(0, currentY));
-                        currentY += TrackHeight;
+                        currentY += lane.Height;
                     }
 
-                    // 5. Draw Playhead
-                    float playheadX = HorizontalPadding + (Cinematic.CurrentTime - TimeOffset) * ZoomScale;
-                    if (playheadX >= HorizontalPadding && playheadX <= size.X)
-                    {
-                        renderer.DrawRect(new Vector2(playheadX - 1, stickyY), new Vector2(2, size.Y - stickyY), new Vector4(1f, 0.3f, 0.3f, 1.0f), null);
-                        Vector2 handlePos = new Vector2(playheadX, stickyY + 4);
-                        renderer.DrawRectRotated(handlePos, new Vector2(12, 12), new Vector4(1f, 0.3f, 0.3f, 1.0f), MathHelper.DegreesToRadians(45), new Vector2(0.5f, 0.5f), null);
-                    }
+                    DrawMarkerLines(renderer, font, stickyY, size, theme);
+                    DrawPlayRange(renderer, stickyY, size);
                 }
 
                 // 7. Draw Selection Rect
@@ -146,14 +165,26 @@ namespace VirtualEditor.UI
                     // Selection Rect is now drawn in local space
                     Vector2 min = new Vector2(Math.Min(_selectionRectStart.Value.X, _selectionRectEnd.X), Math.Min(_selectionRectStart.Value.Y, _selectionRectEnd.Y));
                     Vector2 max = new Vector2(Math.Max(_selectionRectStart.Value.X, _selectionRectEnd.X), Math.Max(_selectionRectStart.Value.Y, _selectionRectEnd.Y));
-                    
-                    renderer.DrawRect(min, max - min, new Vector4(1f, 1f, 1f, 0.1f), null);
+                    Vector2 rectSize = max - min;
+                    if (rectSize.X > 0.5f && rectSize.Y > 0.5f)
+                    {
+                        renderer.DrawRect(min, rectSize, theme.TimelineMarqueeFillColor, null);
+                        renderer.DrawRectOutline(min, rectSize, theme.TimelineMarqueeBorderColor, 1.5f);
+                    }
                 }
 
                 // 8. Draw Time Guide Overlay (Sticky)
-                renderer.DrawRect(new Vector2(0, stickyY), new Vector2(size.X, TimeGuideHeight), new Vector4(0.12f, 0.12f, 0.16f, 1.0f), null); 
-                renderer.DrawRect(new Vector2(0, stickyY + TimeGuideHeight - 1), new Vector2(size.X, 1), new Vector4(1f, 1f, 1f, 0.2f), null);
-                DrawTimeGuide(renderer, font, new Vector2(0, stickyY));
+                renderer.DrawRect(new Vector2(0, stickyY), new Vector2(size.X, TimeGuideHeight), theme.TimelineBgColor, null); 
+                renderer.DrawRect(new Vector2(0, stickyY + TimeGuideHeight - 1), new Vector2(size.X, 1), theme.TimelineTrackSeparatorColor, null);
+                DrawTimeGuide(renderer, font, new Vector2(0, stickyY), theme);
+
+                // 9. Playhead on top of ruler + tracks (skip when far off-screen so stem cannot bleed left)
+                if (Cinematic != null)
+                {
+                    float playheadX = HorizontalPadding + (Cinematic.CurrentTime - TimeOffset) * ZoomScale;
+                    if (playheadX >= -24f && playheadX <= size.X + 24f)
+                        DrawPlayhead(renderer, theme, playheadX, stickyY, size.Y);
+                }
             }
             catch (Exception ex)
             {
@@ -164,7 +195,163 @@ namespace VirtualEditor.UI
 
         }
 
-        private void DrawTimeGuide(Draw2D renderer, Font? font, Vector2 rowStart)
+        private float StickyRulerY => Math.Max(0f, -Position.Y);
+
+        private bool IsPointerOnTimeRuler(Vector2 localMouse) =>
+            localMouse.Y >= StickyRulerY && localMouse.Y < StickyRulerY + TimeGuideHeight;
+
+        private void DrawPlayhead(Draw2D renderer, UITheme theme, float playheadX, float stickyY, float bottomY)
+        {
+            const float headW = 16f;
+            const float headH = 13f;
+            const float stemW = 3f;
+            const float stemOutline = 5f;
+            float headX = playheadX - headW * 0.5f;
+            float headY = stickyY + 1f;
+            float stemTop = headY + headH - 1f;
+            float stemH = Math.Max(0f, bottomY - stemTop);
+
+            Vector4 accent = theme.TimelinePlayheadColor;
+            Vector4 headTop = Vector4.Lerp(accent, Vector4.One, 0.38f);
+            Vector4 headBottom = Vector4.Lerp(accent, accent * new Vector4(0.55f, 0.55f, 0.55f, 1f), 0.55f);
+            Vector4 darkOutline = theme.TimelinePlayheadOutlineColor;
+            Vector4 grip = Vector4.Lerp(accent, Vector4.One, 0.65f);
+
+            // Stem: dark outline then fill
+            renderer.DrawRect(new Vector2(playheadX - stemOutline * 0.5f, stemTop), new Vector2(stemOutline, stemH), darkOutline, null);
+            renderer.DrawRect(new Vector2(playheadX - stemW * 0.5f, stemTop), new Vector2(stemW, stemH), accent, null);
+
+            // Head: dark under-capsule + fill + dark outline (even on all sides)
+            renderer.DrawRoundedRect(new Vector2(headX - 1f, headY - 1f), new Vector2(headW + 2f, headH + 2f), darkOutline, 6f);
+            renderer.DrawRoundedRectGradientVertical(new Vector2(headX, headY), new Vector2(headW, headH), headTop, headBottom, 5f);
+            renderer.DrawRoundedRectOutline(new Vector2(headX, headY), new Vector2(headW, headH), darkOutline, 5f, 1.5f);
+
+            // Center grip dot
+            renderer.DrawRoundedRect(new Vector2(playheadX - 2.5f, headY + headH * 0.5f - 2.5f), new Vector2(5f, 5f), darkOutline, 2.5f);
+            renderer.DrawRoundedRect(new Vector2(playheadX - 2f, headY + headH * 0.5f - 2f), new Vector2(4f, 4f), grip, 2f);
+        }
+
+        private void DrawMarkerLines(Draw2D renderer, Font? font, float stickyY, Vector2 size, UITheme theme)
+        {
+            if (Cinematic?.Markers == null || Cinematic.Markers.Count == 0)
+                return;
+
+            Font? drawFont = font ?? GameUI.CurrentFont;
+            foreach (var marker in Cinematic.Markers)
+            {
+                float x = HorizontalPadding + (marker.Time - TimeOffset) * ZoomScale;
+                if (x < HorizontalPadding - 2 || x > size.X + 2) continue;
+
+                bool selected = _selectedMarker == marker;
+                Vector4 color = selected
+                    ? new Vector4(1f, 0.85f, 0.25f, 1f)
+                    : new Vector4(0.95f, 0.55f, 0.2f, 0.9f);
+
+                renderer.DrawRect(new Vector2(x - 1f, TimeGuideHeight), new Vector2(2f, size.Y - TimeGuideHeight), color * new Vector4(1, 1, 1, 0.55f), null);
+                renderer.DrawRect(new Vector2(x - 1f, stickyY), new Vector2(2f, TimeGuideHeight), color, null);
+
+                if (drawFont != null)
+                {
+                    string label = marker.DisplayLabel;
+                    drawFont.DrawString(renderer, label, new Vector2(x + 3f, stickyY + 4f), 0.6f, color);
+                }
+            }
+        }
+
+        private void DrawPlayRange(Draw2D renderer, float stickyY, Vector2 size)
+        {
+            if (Cinematic == null || !Cinematic.UsePlayRange)
+                return;
+
+            float inn = Cinematic.GetResolvedPlayRangeIn();
+            float outt = Cinematic.GetResolvedPlayRangeOut();
+            float inX = HorizontalPadding + (inn - TimeOffset) * ZoomScale;
+            float outX = HorizontalPadding + (outt - TimeOffset) * ZoomScale;
+
+            // Dim regions outside the play range
+            float left = HorizontalPadding;
+            float right = size.X;
+            if (inX > left)
+            {
+                float w = Math.Min(right, inX) - left;
+                if (w > 0)
+                    renderer.DrawRect(new Vector2(left, TimeGuideHeight), new Vector2(w, size.Y - TimeGuideHeight),
+                        new Vector4(0f, 0f, 0f, 0.35f), null);
+            }
+            if (outX < right)
+            {
+                float x0 = Math.Max(left, outX);
+                float w = right - x0;
+                if (w > 0)
+                    renderer.DrawRect(new Vector2(x0, TimeGuideHeight), new Vector2(w, size.Y - TimeGuideHeight),
+                        new Vector4(0f, 0f, 0f, 0.35f), null);
+            }
+
+            Vector4 grip = new Vector4(0.35f, 0.85f, 0.55f, 1f);
+            renderer.DrawRect(new Vector2(inX - 2f, stickyY), new Vector2(4f, TimeGuideHeight), grip, null);
+            renderer.DrawRect(new Vector2(outX - 2f, stickyY), new Vector2(4f, TimeGuideHeight), grip, null);
+            renderer.DrawRect(new Vector2(inX, stickyY + TimeGuideHeight - 3f), new Vector2(Math.Max(0f, outX - inX), 3f),
+                grip * new Vector4(1, 1, 1, 0.55f), null);
+        }
+
+        private bool HitPlayRangeGrip(Vector2 localMouse, out bool hitIn)
+        {
+            hitIn = false;
+            if (Cinematic == null || !Cinematic.UsePlayRange || !IsPointerOnTimeRuler(localMouse))
+                return false;
+
+            float inX = HorizontalPadding + (Cinematic.GetResolvedPlayRangeIn() - TimeOffset) * ZoomScale;
+            float outX = HorizontalPadding + (Cinematic.GetResolvedPlayRangeOut() - TimeOffset) * ZoomScale;
+            if (Math.Abs(localMouse.X - inX) <= 6f) { hitIn = true; return true; }
+            if (Math.Abs(localMouse.X - outX) <= 6f) { hitIn = false; return true; }
+            return false;
+        }
+
+        /// <summary>
+        /// Draws a waveform mapped to the full clip pixel range [clipStartX, clipEndX],
+        /// only painting bars that intersect [visibleStart, visibleEnd]. Mapping to the
+        /// full clip (not the clipped width) keeps the envelope stable while panning.
+        /// </summary>
+        private void DrawWaveform(
+            Draw2D renderer,
+            string? audioPath,
+            float clipStartX,
+            float clipEndX,
+            float visibleStart,
+            float visibleEnd,
+            float rowY,
+            Vector4 color)
+        {
+            float fullWidth = clipEndX - clipStartX;
+            if (fullWidth < 8f) return;
+
+            float visStart = Math.Max(clipStartX, visibleStart);
+            float visEnd = Math.Min(clipEndX, visibleEnd);
+            if (visEnd - visStart < 1f) return;
+
+            int peakColumns = Math.Clamp((int)Math.Ceiling(fullWidth), 8, 2048);
+            var peaks = AudioWaveformCache.GetPeaks(audioPath, peakColumns);
+            if (peaks == null || peaks.Length == 0) return;
+
+            float midY = rowY + TrackHeight * 0.5f;
+            float amp = (TrackHeight - 14f) * 0.5f;
+            int n = peaks.Length;
+
+            int i0 = Math.Max(0, (int)Math.Floor((visStart - clipStartX) / fullWidth * n) - 1);
+            int i1 = Math.Min(n, (int)Math.Ceiling((visEnd - clipStartX) / fullWidth * n) + 1);
+            for (int i = i0; i < i1; i++)
+            {
+                float x0 = clipStartX + (i / (float)n) * fullWidth;
+                float x1 = clipStartX + ((i + 1) / (float)n) * fullWidth;
+                float draw0 = Math.Max(x0, visStart);
+                float draw1 = Math.Min(x1, visEnd);
+                if (draw1 <= draw0) continue;
+                float h = Math.Max(1f, peaks[i] * amp);
+                renderer.DrawRect(new Vector2(draw0, midY - h), new Vector2(draw1 - draw0, h * 2f), color, null);
+            }
+        }
+
+        private void DrawTimeGuide(Draw2D renderer, Font? font, Vector2 rowStart, UITheme theme)
         {
             // Calculate an adaptive step to keep labels apart
             float minPixelsPerLabel = 50.0f;
@@ -194,7 +381,7 @@ namespace VirtualEditor.UI
                 if (x > Size.X + 1) continue;
 
                 // Major Tick (2px wide)
-                renderer.DrawRect(new Vector2(x - 1, rowStart.Y + TimeGuideHeight * 0.4f), new Vector2(2, TimeGuideHeight * 0.6f), TickColor, null);
+                renderer.DrawRect(new Vector2(x - 1, rowStart.Y + TimeGuideHeight * 0.4f), new Vector2(2, TimeGuideHeight * 0.6f), theme.TimelineRulerTextColor, null);
 
                 // Second Label
                 if (drawFont != null)
@@ -212,7 +399,7 @@ namespace VirtualEditor.UI
                         label = $"{t:0.#}s";
                     }
                     
-                    drawFont.DrawString(renderer, label, new Vector2(x + 4, rowStart.Y + 14), 0.75f, LabelColor);
+                    drawFont.DrawString(renderer, label, new Vector2(x + 4, rowStart.Y + 14), 0.75f, theme.TimelineRulerTextColor);
                 }
 
                 // Sub-ticks
@@ -234,7 +421,7 @@ namespace VirtualEditor.UI
                     if (sx < HorizontalPadding || sx > Size.X) continue;
 
                     // Draw sub-tick (slightly shorter/fainter)
-                    renderer.DrawRect(new Vector2(sx, rowStart.Y + TimeGuideHeight * 0.5f), new Vector2(1, TimeGuideHeight * 0.5f), TickColor * 0.7f, null);
+                    renderer.DrawRect(new Vector2(sx, rowStart.Y + TimeGuideHeight * 0.5f), new Vector2(1, TimeGuideHeight * 0.5f), theme.TimelineRulerTextColor * 0.7f, null);
                 }
             }
         }
@@ -248,17 +435,19 @@ namespace VirtualEditor.UI
         {
             if (track is CineAudioTrack audioTrack)
             {
+                float viewLeft = rowStart.X + HorizontalPadding;
+                float viewRight = rowStart.X + Size.X;
                 foreach (var kf in audioTrack.TriggerTrack.Keyframes)
                 {
                     if (kf.Value != "Play") continue;
 
                     float t = kf.Time;
                     float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
-                    float dur = audioTrack.AudioDuration;
+                    float dur = Math.Max(0.01f, audioTrack.AudioDuration);
                     float endX = x + dur * ZoomScale;
 
-                    float startDraw = Math.Max(rowStart.X + HorizontalPadding, x);
-                    float endDraw = Math.Min(rowStart.X + Size.X, endX);
+                    float startDraw = Math.Max(viewLeft, x);
+                    float endDraw = Math.Min(viewRight, endX);
 
                     if (endDraw > startDraw)
                     {
@@ -266,12 +455,20 @@ namespace VirtualEditor.UI
                         Vector4 bgColor = isSelected ? new Vector4(0.4f, 0.4f, 0.8f, 0.9f) : new Vector4(0.2f, 0.2f, 0.5f, 0.8f);
                         
                         renderer.DrawRect(new Vector2(startDraw, rowStart.Y + 4), new Vector2(endDraw - startDraw, TrackHeight - 8), bgColor, null);
+                        DrawWaveform(renderer, audioTrack.AudioPath, x, endX, viewLeft, viewRight, rowStart.Y,
+                            new Vector4(0.75f, 0.8f, 1f, isSelected ? 0.7f : 0.45f));
                         renderer.DrawRectOutline(new Vector2(startDraw, rowStart.Y + 4), new Vector2(endDraw - startDraw, TrackHeight - 8), isSelected ? Vector4.One : new Vector4(0.3f, 0.3f, 0.7f, 1.0f), 1f);
 
-                        if (font != null && (endDraw - startDraw) > 40)
+                        // Label follows the real clip start so it pans off-screen with the block.
+                        if (font != null && x + 40f > viewLeft && x < viewRight)
                         {
                             string fileName = System.IO.Path.GetFileName(audioTrack.AudioPath);
-                            font.DrawString(renderer, fileName, new Vector2(startDraw + 4, rowStart.Y + TrackHeight * 0.5f - 6), 0.65f, Vector4.One);
+                            float labelX = Math.Max(x + 4f, viewLeft + 4f);
+                            if (endDraw - labelX > 40f)
+                            {
+                                Vector4 labelColor = GameUI.CurrentTheme.TimelineRulerTextColor;
+                                font.DrawString(renderer, fileName, new Vector2(labelX, rowStart.Y + 12), 0.6f, labelColor);
+                            }
                         }
                     }
                 }
@@ -279,17 +476,19 @@ namespace VirtualEditor.UI
 
             if (track is CineNarrationTrack narrationTrack)
             {
+                float viewLeft = rowStart.X + HorizontalPadding;
+                float viewRight = rowStart.X + Size.X;
                 foreach (var kf in narrationTrack.Keyframes)
                 {
                     if (string.IsNullOrEmpty(kf.Value)) continue;
 
                     float t = kf.Time;
                     float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
-                    float totalDur = narrationTrack.GetConversationDuration(kf.Value);
+                    float totalDur = Math.Max(0.01f, narrationTrack.GetConversationDuration(kf.Value));
                     float endX = x + totalDur * ZoomScale;
 
-                    float startDraw = Math.Max(rowStart.X + HorizontalPadding, x);
-                    float endDraw = Math.Min(rowStart.X + Size.X, endX);
+                    float startDraw = Math.Max(viewLeft, x);
+                    float endDraw = Math.Min(viewRight, endX);
 
                     if (endDraw > startDraw)
                     {
@@ -308,18 +507,28 @@ namespace VirtualEditor.UI
                             while (node != null)
                             {
                                 float nx = x + accum * ZoomScale;
+                                float nextX = x + (accum + node.Duration) * ZoomScale;
+                                float segStart = Math.Max(nx, startDraw);
+                                float segEnd = Math.Min(nextX, endDraw);
+                                if (segEnd > segStart && !string.IsNullOrEmpty(node.AudioPath))
+                                {
+                                    DrawWaveform(renderer, node.AudioPath, nx, nextX, viewLeft, viewRight, rowStart.Y,
+                                        new Vector4(1f, 0.95f, 0.55f, isSelected ? 0.65f : 0.4f));
+                                }
+
                                 if (nx > startDraw && nx < endDraw)
                                 {
                                     renderer.DrawRect(new Vector2(nx, rowStart.Y + 4), new Vector2(1, TrackHeight - 8), new Vector4(1, 1, 1, 0.3f), null);
                                 }
 
-                                if (font != null && nx + 5 < endDraw)
+                                if (font != null && nx + 5 < endDraw && nx < viewRight && nextX > viewLeft)
                                 {
-                                    float nextX = x + (accum + node.Duration) * ZoomScale;
-                                    float labelWidth = Math.Min(nextX, endDraw) - Math.Max(nx, startDraw);
+                                    float labelX = Math.Max(nx, startDraw) + 4;
+                                    float labelWidth = Math.Min(nextX, endDraw) - labelX;
                                     if (labelWidth > 30)
                                     {
-                                        font.DrawString(renderer, node.ShortText, new Vector2(Math.Max(nx, startDraw) + 4, rowStart.Y + TrackHeight * 0.5f - 6), 0.65f, Vector4.One);
+                                        Vector4 labelColor = GameUI.CurrentTheme.TimelineRulerTextColor;
+                                        font.DrawString(renderer, node.ShortText, new Vector2(labelX, rowStart.Y + 12), 0.6f, labelColor);
                                     }
                                 }
 
@@ -439,26 +648,226 @@ namespace VirtualEditor.UI
                 {
                     Vector2 center = new Vector2(x, rowStart.Y + TrackHeight * 0.5f);
                     bool isSelected = _selectedKeyframes.Exists(sk => sk.Keyframe == kf);
-                    
-                    Vector4 color = isSelected ? new Vector4(1, 1, 1, 1) : KeyframeColor;
-                    renderer.DrawRectRotated(center, new Vector2(10, 10), color, MathHelper.DegreesToRadians(45), new Vector2(0.5f, 0.5f), null);
+                    float rot = MathHelper.DegreesToRadians(45);
+                    Vector2 origin = new Vector2(0.5f, 0.5f);
+                    var theme = GameUI.CurrentTheme;
+
+                    Vector4 fill = isSelected ? Vector4.One : theme.TimelineKeyframeFillColor;
+                    Vector4 outline = theme.TimelineKeyframeOutlineColor;
+                    Vector2 diamond = new Vector2(10f, 10f);
+
+                    // Fill first, then a stroked outline on the same diamond so all four
+                    // edges get equal thickness (underlay diamonds looked top-heavy).
+                    renderer.DrawRectRotated(center, diamond, fill, rot, origin, null);
+                    renderer.DrawRectOutlineRotated(center, diamond, outline, rot, origin, 1.75f);
                     if (isSelected)
-                    {
-                        renderer.DrawRectOutlineRotated(center, new Vector2(12, 12), new Vector4(1, 1, 1, 1), MathHelper.DegreesToRadians(45), new Vector2(0.5f, 0.5f), 1f);
-                    }
+                        renderer.DrawRectOutlineRotated(center, new Vector2(12f, 12f), outline, rot, origin, 1.25f);
                 }
             });
+        }
+
+        private bool IsTrackLocked(CineTrackBase? track)
+        {
+            if (track == null) return false;
+            if (track.IsLocked) return true;
+            if (Cinematic == null) return false;
+
+            // Child / composite sub-tracks inherit the parent row lock.
+            foreach (var root in Cinematic.Tracks)
+            {
+                if (root.IsLocked && IsTrackOrChild(root, track))
+                    return true;
+            }
+            return false;
+        }
+
+        private float SnapTime(float time, HashSet<object> movingKeyframes)
+        {
+            if (Cinematic == null) return Math.Max(0f, time);
+            bool shift =
+                Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift) ||
+                Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+            if (!SnapEnabled || shift)
+                return Math.Max(0f, time);
+
+            float threshold = SnapPixelThreshold / Math.Max(1f, ZoomScale);
+            float best = time;
+            float bestDist = threshold;
+
+            void Consider(float candidate)
+            {
+                float d = Math.Abs(candidate - time);
+                if (d <= bestDist)
+                {
+                    bestDist = d;
+                    best = candidate;
+                }
+            }
+
+            Consider(0f);
+            if (Cinematic.Markers != null)
+            {
+                foreach (var m in Cinematic.Markers)
+                    Consider(m.Time);
+            }
+
+            foreach (var track in Cinematic.Tracks)
+            {
+                track.VisitKeyframes((_, kf, t) =>
+                {
+                    if (movingKeyframes.Contains(kf)) return;
+                    Consider(t);
+                });
+            }
+
+            return Math.Max(0f, best);
+        }
+
+        private CineMarker? HitTestMarker(Vector2 localMousePos)
+        {
+            if (Cinematic?.Markers == null || !IsPointerOnTimeRuler(localMousePos))
+                return null;
+
+            float bestDist = 10f;
+            CineMarker? best = null;
+            foreach (var marker in Cinematic.Markers)
+            {
+                float x = HorizontalPadding + (marker.Time - TimeOffset) * ZoomScale;
+                float d = Math.Abs(localMousePos.X - x);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = marker;
+                }
+            }
+            return best;
+        }
+
+        private void SelectMarker(CineMarker? marker)
+        {
+            _selectedMarker = marker;
+            if (marker == null) return;
+            EditorGlobals.SelectedNode = null;
+            EditorGlobals.SelectedObject = null;
+            EditorGlobals.PropertyTarget = marker;
+            EditorGlobals.PropertyTargetPinned = true;
+        }
+
+        private void AddMarkerAt(float time)
+        {
+            if (Cinematic == null) return;
+            time = Math.Max(0f, time);
+            int n = Cinematic.Markers.Count + 1;
+            var marker = new CineMarker
+            {
+                Time = time,
+                Name = Loc.Tf("Marker {0}", n)
+            };
+            Cinematic.Markers.Add(marker);
+            SelectMarker(marker);
+        }
+
+        private void CopySelectedKeyframes()
+        {
+            if (_selectedKeyframes.Count == 0) return;
+            var items = new List<(CineTrackBase, object)>();
+            foreach (var sk in _selectedKeyframes)
+            {
+                if (IsTrackLocked(sk.Track)) continue;
+                items.Add((sk.Track, sk.Keyframe));
+            }
+            CineKeyframeClipboard.Set(items);
+        }
+
+        private void PasteKeyframesAtPlayhead()
+        {
+            if (Cinematic == null || !CineKeyframeClipboard.HasEntries) return;
+
+            float pasteTime = Cinematic.CurrentTime;
+            var toAdd = new List<AddKeyframesCommand.KeyframeData>();
+            var newSelection = new List<SelectedKeyframe>();
+
+            foreach (var entry in CineKeyframeClipboard.Entries)
+            {
+                var track = ResolvePasteTrack(entry);
+                if (track == null || IsTrackLocked(track)) continue;
+
+                var clone = CineKeyframeClipboard.CloneKeyframe(entry.ClonedKeyframe);
+                if (clone == null) continue;
+                CineKeyframeClipboard.SetTime(clone, pasteTime + entry.RelativeTime);
+                toAdd.Add(new AddKeyframesCommand.KeyframeData(track, clone));
+                newSelection.Add(new SelectedKeyframe { Track = track, Keyframe = clone, InitialTime = pasteTime + entry.RelativeTime });
+            }
+
+            if (toAdd.Count == 0) return;
+            HistoryManager.Push(new AddKeyframesCommand(toAdd));
+            _selectedKeyframes.Clear();
+            _selectedKeyframes.AddRange(newSelection);
+            RequestRebuild();
+        }
+
+        private void DuplicateSelectedKeyframes()
+        {
+            if (Cinematic == null || _selectedKeyframes.Count == 0) return;
+
+            float offset = Math.Max(0.05f, 8f / ZoomScale);
+            var toAdd = new List<AddKeyframesCommand.KeyframeData>();
+            var newSelection = new List<SelectedKeyframe>();
+
+            foreach (var sk in _selectedKeyframes)
+            {
+                if (IsTrackLocked(sk.Track)) continue;
+                var clone = CineKeyframeClipboard.CloneKeyframe(sk.Keyframe);
+                if (clone == null) continue;
+                float t = CineKeyframeClipboard.GetTime(sk.Keyframe) + offset;
+                CineKeyframeClipboard.SetTime(clone, t);
+                toAdd.Add(new AddKeyframesCommand.KeyframeData(sk.Track, clone));
+                newSelection.Add(new SelectedKeyframe { Track = sk.Track, Keyframe = clone, InitialTime = t });
+            }
+
+            if (toAdd.Count == 0) return;
+            HistoryManager.Push(new AddKeyframesCommand(toAdd));
+            _selectedKeyframes.Clear();
+            _selectedKeyframes.AddRange(newSelection);
+            RequestRebuild();
+        }
+
+        private CineTrackBase? ResolvePasteTrack(CineKeyframeClipboard.Entry entry)
+        {
+            if (Cinematic == null) return null;
+            if (Cinematic.Tracks.Contains(entry.SourceTrack))
+                return entry.SourceTrack;
+
+            foreach (var track in Cinematic.Tracks)
+            {
+                if (track.GetType() == entry.SourceTrackType && track.Name == entry.SourceTrackName)
+                    return track;
+            }
+
+            foreach (var track in Cinematic.Tracks)
+            {
+                if (track.GetType() == entry.SourceTrackType)
+                    return track;
+            }
+
+            return null;
         }
 
         private SelectedKeyframe? HitTestKeyframe(Vector2 localMousePos)
         {
             if (Cinematic == null) return null;
-            // Vector2 absPos = GetAbsolutePosition(); // Transitioned to local coordinates
             float currentY = TimeGuideHeight;
 
-            foreach (var track in Cinematic.Tracks)
+            foreach (var lane in Cinematic.BuildEditorLanes())
             {
-                if (localMousePos.Y >= currentY && localMousePos.Y <= currentY + TrackHeight)
+                if (lane.IsFolderHeader || lane.Track == null)
+                {
+                    currentY += lane.Height;
+                    continue;
+                }
+
+                var track = lane.Track;
+                if (localMousePos.Y >= currentY && localMousePos.Y <= currentY + lane.Height)
                 {
                     SelectedKeyframe? bestHit = null;
 
@@ -525,7 +934,21 @@ namespace VirtualEditor.UI
 
                     if (bestHit != null) return bestHit;
                 }
-                currentY += TrackHeight;
+                currentY += lane.Height;
+            }
+            return null;
+        }
+
+        /// <summary>Resolves which track row (not folder header) contains <paramref name="localY"/>.</summary>
+        private CineTrackBase? TrackAtLocalY(float localY)
+        {
+            if (Cinematic == null) return null;
+            float currentY = TimeGuideHeight;
+            foreach (var lane in Cinematic.BuildEditorLanes())
+            {
+                if (localY >= currentY && localY < currentY + lane.Height)
+                    return lane.IsFolderHeader ? null : lane.Track;
+                currentY += lane.Height;
             }
             return null;
         }
@@ -536,19 +959,24 @@ namespace VirtualEditor.UI
             
             Vector2 min = new Vector2(Math.Min(_selectionRectStart.Value.X, _selectionRectEnd.X), Math.Min(_selectionRectStart.Value.Y, _selectionRectEnd.Y));
             Vector2 max = new Vector2(Math.Max(_selectionRectStart.Value.X, _selectionRectEnd.X), Math.Max(_selectionRectStart.Value.Y, _selectionRectEnd.Y));
-            
-            if (!Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl) && 
-                !Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl))
-            {
-                _selectedKeyframes.Clear();
-            }
+
+            // Rebuild each frame: base selection (at marquee start) ∪ current rect hits.
+            // Shrinking the rect must drop keyframes that leave the marquee.
+            var rectHits = new List<SelectedKeyframe>();
 
             float currentY = TimeGuideHeight;
-            foreach (var track in Cinematic.Tracks)
+            foreach (var lane in Cinematic.BuildEditorLanes())
             {
-                if (currentY + TrackHeight < min.Y || currentY > max.Y) 
+                if (lane.IsFolderHeader || lane.Track == null)
                 {
-                    currentY += TrackHeight;
+                    currentY += lane.Height;
+                    continue;
+                }
+
+                var track = lane.Track;
+                if (currentY + lane.Height < min.Y || currentY > max.Y) 
+                {
+                    currentY += lane.Height;
                     continue;
                 }
 
@@ -580,14 +1008,21 @@ namespace VirtualEditor.UI
                     }
 
                     if (hit)
-                    {
-                        if (!_selectedKeyframes.Exists(sk => sk.Keyframe == kf))
-                        {
-                            _selectedKeyframes.Add(new SelectedKeyframe { Track = parentTrack, Keyframe = kf });
-                        }
-                    }
+                        rectHits.Add(new SelectedKeyframe { Track = parentTrack, Keyframe = kf });
                 });
-                currentY += TrackHeight;
+                currentY += lane.Height;
+            }
+
+            _selectedKeyframes.Clear();
+            foreach (var sk in _marqueeBaseSelection)
+            {
+                if (!_selectedKeyframes.Exists(x => x.Keyframe == sk.Keyframe))
+                    _selectedKeyframes.Add(sk);
+            }
+            foreach (var sk in rectHits)
+            {
+                if (!_selectedKeyframes.Exists(x => x.Keyframe == sk.Keyframe))
+                    _selectedKeyframes.Add(sk);
             }
         }
 
@@ -598,101 +1033,144 @@ namespace VirtualEditor.UI
             
             if (button == OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left)
             {
-                float stickyY = Math.Max(0, -Position.Y);
-                if (localMousePos.Y >= stickyY && localMousePos.Y <= stickyY + TimeGuideHeight)
+                if (IsPointerOnTimeRuler(localMousePos))
                 {
-                    _isSeeking = true;
-                    SeekAtMouse(localMousePos.X);
-                }
-                else
-                {
-                    // Hit test keyframes
-                    var hit = HitTestKeyframe(localMousePos);
-                    if (hit != null)
+                    if (HitPlayRangeGrip(localMousePos, out bool hitIn))
                     {
-                        // Time-event / skeletal edge resize (left/right grips) before body drag.
-                        if (hit.Keyframe is CineTimeKeyframe timeKf && TryBeginDurationResize(localMousePos, hit.Track, timeKf.Time, timeKf.Duration, timeKf))
-                        {
-                            _selectedKeyframes.Clear();
-                            _selectedKeyframes.Add(hit);
-                            EditorGlobals.SelectedNode = null;
-                            EditorGlobals.SelectedObject = timeKf;
-                            EditorGlobals.PropertyTarget = timeKf;
-                            EditorGlobals.PropertyTargetPinned = true;
-                            OnKeyframeSelected?.Invoke(timeKf);
-                            return;
-                        }
-                        if (hit.Keyframe is CineSkeletalAnimKeyframe skelKf && TryBeginDurationResize(localMousePos, hit.Track, skelKf.Time, skelKf.Duration, skelKf))
-                        {
-                            _selectedKeyframes.Clear();
-                            _selectedKeyframes.Add(hit);
-                            EditorGlobals.SelectedNode = null;
-                            EditorGlobals.SelectedObject = skelKf;
-                            EditorGlobals.PropertyTarget = skelKf;
-                            EditorGlobals.PropertyTargetPinned = true;
-                            OnKeyframeSelected?.Invoke(skelKf);
-                            return;
-                        }
-
-                        // Record drag start for all selected ones
-                        _isDraggingKeyframes = true;
-                        _dragMouseStart = localMousePos;
-
-                        bool isAlreadySelected = _selectedKeyframes.Exists(sk => sk.Keyframe == hit.Keyframe);
-                        if (!isAlreadySelected)
-                        {
-                            if (!Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl) && 
-                                !Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl))
-                            {
-                                _selectedKeyframes.Clear();
-                            }
-                            _selectedKeyframes.Add(hit);
-                        }
-
-                        // Audio Play blocks select the trigger keyframe (Volume + Stop At End Of Cine).
-                        if (hit.Track is CineAudioTrack audioTrack && hit.Keyframe is GameObject audioKf)
-                        {
-                            if (audioKf is CineAudioTriggerKeyframe triggerKf)
-                                triggerKf.OwnerTrack = audioTrack;
-
-                            EditorGlobals.SelectedNode = null;
-                            EditorGlobals.SelectedObject = audioKf;
-                            EditorGlobals.PropertyTarget = audioKf;
-                            EditorGlobals.PropertyTargetPinned = true;
-                            OnKeyframeSelected?.Invoke(audioKf);
-                        }
-                        else if (hit.Keyframe is GameObject kfGo)
-                        {
-                            EditorGlobals.SelectedNode = null;
-                            EditorGlobals.SelectedObject = kfGo;
-                            EditorGlobals.PropertyTarget = kfGo;
-                            EditorGlobals.PropertyTargetPinned = true;
-                            OnKeyframeSelected?.Invoke(hit.Keyframe);
-                        }
-                        else
-                        {
-                            OnKeyframeSelected?.Invoke(hit.Keyframe);
-                        }
-
-                        // Store initial times for dragging
-                        foreach (var sk in _selectedKeyframes)
-                        {
-                            // Use reflection to get initial time since we don't have a shared non-generic interface for time
-                            var prop = sk.Keyframe.GetType().GetProperty("Time");
-                            if (prop != null) sk.InitialTime = (float)prop.GetValue(sk.Keyframe);
-                        }
+                        _isDraggingPlayRangeIn = hitIn;
+                        _isDraggingPlayRangeOut = !hitIn;
+                        Focus();
+                        GameUI.MouseLockedControl = this;
+                        return;
                     }
-                    else
+
+                    var markerHit = HitTestMarker(localMousePos);
+                    if (markerHit != null)
                     {
-                        // Start selection rectangle
-                        if (!Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl) && 
+                        SelectMarker(markerHit);
+                        BeginSeekAt(localMousePos);
+                        return;
+                    }
+                    _selectedMarker = null;
+                    BeginSeekAt(localMousePos);
+                    return;
+                }
+
+                // Hit test keyframes
+                var hit = HitTestKeyframe(localMousePos);
+                if (hit != null)
+                {
+                    if (IsTrackLocked(hit.Track))
+                    {
+                        // Allow select + inspect, but not drag/resize on locked tracks.
+                        _selectedKeyframes.Clear();
+                        _selectedKeyframes.Add(hit);
+                        if (hit.Keyframe is GameObject lockedKf)
+                        {
+                            EditorGlobals.SelectedNode = null;
+                            EditorGlobals.SelectedObject = lockedKf;
+                            EditorGlobals.PropertyTarget = lockedKf;
+                            EditorGlobals.PropertyTargetPinned = true;
+                        }
+                        return;
+                    }
+
+                    // Time-event / skeletal edge resize (left/right grips) before body drag.
+                    if (hit.Keyframe is CineTimeKeyframe timeKf && TryBeginDurationResize(localMousePos, hit.Track, timeKf.Time, timeKf.Duration, timeKf))
+                    {
+                        _selectedKeyframes.Clear();
+                        _selectedKeyframes.Add(hit);
+                        EditorGlobals.SelectedNode = null;
+                        EditorGlobals.SelectedObject = timeKf;
+                        EditorGlobals.PropertyTarget = timeKf;
+                        EditorGlobals.PropertyTargetPinned = true;
+                        OnKeyframeSelected?.Invoke(timeKf);
+                        return;
+                    }
+                    if (hit.Keyframe is CineSkeletalAnimKeyframe skelKf && TryBeginDurationResize(localMousePos, hit.Track, skelKf.Time, skelKf.Duration, skelKf))
+                    {
+                        _selectedKeyframes.Clear();
+                        _selectedKeyframes.Add(hit);
+                        EditorGlobals.SelectedNode = null;
+                        EditorGlobals.SelectedObject = skelKf;
+                        EditorGlobals.PropertyTarget = skelKf;
+                        EditorGlobals.PropertyTargetPinned = true;
+                        OnKeyframeSelected?.Invoke(skelKf);
+                        return;
+                    }
+
+                    // Record drag start for all selected ones
+                    _isDraggingKeyframes = true;
+                    _dragMouseStart = localMousePos;
+
+                    bool isAlreadySelected = _selectedKeyframes.Exists(sk => sk.Keyframe == hit.Keyframe);
+                    if (!isAlreadySelected)
+                    {
+                        if (!Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl) &&
                             !Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl))
                         {
                             _selectedKeyframes.Clear();
                         }
+                        _selectedKeyframes.Add(hit);
+                    }
+
+                    // Audio Play blocks select the trigger keyframe (Volume + Stop At End Of Cine).
+                    if (hit.Track is CineAudioTrack audioTrack && hit.Keyframe is GameObject audioKf)
+                    {
+                        if (audioKf is CineAudioTriggerKeyframe triggerKf)
+                            triggerKf.OwnerTrack = audioTrack;
+
+                        EditorGlobals.SelectedNode = null;
+                        EditorGlobals.SelectedObject = audioKf;
+                        EditorGlobals.PropertyTarget = audioKf;
+                        EditorGlobals.PropertyTargetPinned = true;
+                        OnKeyframeSelected?.Invoke(audioKf);
+                    }
+                    else if (hit.Keyframe is GameObject kfGo)
+                    {
+                        EditorGlobals.SelectedNode = null;
+                        EditorGlobals.SelectedObject = kfGo;
+                        EditorGlobals.PropertyTarget = kfGo;
+                        EditorGlobals.PropertyTargetPinned = true;
+                        OnKeyframeSelected?.Invoke(hit.Keyframe);
+                    }
+                    else
+                    {
+                        OnKeyframeSelected?.Invoke(hit.Keyframe);
+                    }
+
+                    // Store initial times for dragging
+                    foreach (var sk in _selectedKeyframes)
+                    {
+                        // Use reflection to get initial time since we don't have a shared non-generic interface for time
+                        var prop = sk.Keyframe.GetType().GetProperty("Time");
+                        if (prop != null) sk.InitialTime = (float)prop.GetValue(sk.Keyframe);
+                    }
+                }
+                else
+                {
+                    // Empty track / timeline space: seek playhead (same as ruler).
+                    // Ctrl+drag still opens a marquee selection for multi-pick.
+                    bool ctrlHeld =
+                        Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl) ||
+                        Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl);
+
+                    if (ctrlHeld)
+                    {
+                        // Snapshot current selection so shrinking the marquee can drop
+                        // rect-only hits while keeping prior Ctrl-additive picks.
+                        _marqueeBaseSelection.Clear();
+                        foreach (var sk in _selectedKeyframes)
+                            _marqueeBaseSelection.Add(sk);
                         _selectionRectStart = localMousePos;
                         _selectionRectEnd = localMousePos;
                         _isSelectingRect = true;
+                    }
+                    else
+                    {
+                        _selectedKeyframes.Clear();
+                        BeginSeekAt(localMousePos);
+                        return;
                     }
                 }
             }
@@ -768,89 +1246,202 @@ namespace VirtualEditor.UI
         private void ShowContextMenu(Vector2 localMousePos)
         {
             if (Cinematic == null) return;
-            // Vector2 absPos = GetAbsolutePosition();
-            
-            float localY = localMousePos.Y - TimeGuideHeight;
-            int trackIndex = (int)Math.Floor(localY / TrackHeight);
+
+            if (_contextMenu == null) _contextMenu = new IVerticalMenu();
+            _contextMenu.ClearChildren();
+
             float timeAtMouse = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
 
-            if (trackIndex >= 0 && trackIndex < Cinematic.Tracks.Count)
+            if (IsPointerOnTimeRuler(localMousePos))
             {
-                var track = Cinematic.Tracks[trackIndex];
-                
-                if (_contextMenu == null) _contextMenu = new IVerticalMenu();
-                _contextMenu.ClearChildren();
+                var markerHit = HitTestMarker(localMousePos);
+                if (markerHit != null)
+                {
+                    SelectMarker(markerHit);
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Marker"), () =>
+                    {
+                        Cinematic.Markers.Remove(markerHit);
+                        if (_selectedMarker == markerHit) _selectedMarker = null;
+                        GameUI.ActiveContextMenu = null;
+                    }));
+                }
+                else
+                {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Add Marker"), () =>
+                    {
+                        AddMarkerAt(timeAtMouse);
+                        GameUI.ActiveContextMenu = null;
+                    }));
+                }
+
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Set In Here"), () =>
+                {
+                    Cinematic.PlayRangeIn = Math.Max(0f, timeAtMouse);
+                    if (Cinematic.PlayRangeOut <= Cinematic.PlayRangeIn)
+                        Cinematic.PlayRangeOut = Cinematic.PlayRangeIn + 1f;
+                    Cinematic.UsePlayRange = true;
+                    GameUI.ActiveContextMenu = null;
+                }));
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Set Out Here"), () =>
+                {
+                    Cinematic.PlayRangeOut = Math.Max(0.05f, timeAtMouse);
+                    if (Cinematic.PlayRangeOut <= Cinematic.PlayRangeIn)
+                        Cinematic.PlayRangeIn = Math.Max(0f, Cinematic.PlayRangeOut - 1f);
+                    Cinematic.UsePlayRange = true;
+                    GameUI.ActiveContextMenu = null;
+                }));
+                _contextMenu.AddItem(new IMenuItem(
+                    Cinematic.UsePlayRange ? Loc.T("Clear Play Range") : Loc.T("Enable Play Range"),
+                    () =>
+                    {
+                        Cinematic.UsePlayRange = !Cinematic.UsePlayRange;
+                        if (Cinematic.UsePlayRange && Cinematic.PlayRangeOut <= Cinematic.PlayRangeIn)
+                        {
+                            Cinematic.PlayRangeIn = 0f;
+                            Cinematic.PlayRangeOut = Cinematic.GetEffectiveDuration();
+                        }
+                        GameUI.ActiveContextMenu = null;
+                    }));
+                _contextMenu.AddItem(new IMenuItem(
+                    Cinematic.LoopPlayRange ? Loc.T("Loop Range: On") : Loc.T("Loop Range: Off"),
+                    () =>
+                    {
+                        Cinematic.LoopPlayRange = !Cinematic.LoopPlayRange;
+                        GameUI.ActiveContextMenu = null;
+                    }));
+
+                if (OwnerUI != null)
+                {
+                    if (!OwnerUI.Overlays.Contains(_contextMenu) && !OwnerUI.Roots.Contains(_contextMenu))
+                        OwnerUI.AddOverlay(_contextMenu);
+                }
+                _contextMenu.Open(localMousePos + GetAbsolutePosition());
+                _contextMenu.Focus();
+                return;
+            }
+            
+            float localY = localMousePos.Y;
+            var track = TrackAtLocalY(localY);
+
+            if (track != null)
+            {
+                bool locked = IsTrackLocked(track);
 
                 // 1. Identify if we are clicking ON a keyframe (even in sub-tracks)
                 var hit = HitTestKeyframe(localMousePos);
                 if (hit != null)
                 {
                     bool isSelected = _selectedKeyframes.Exists(sk => sk.Keyframe == hit.Keyframe);
-                    string menuText = isSelected && _selectedKeyframes.Count > 1 ? "Delete Keyframes" : "Delete Keyframe";
+                    if (!locked)
+                    {
+                        string menuText = isSelected && _selectedKeyframes.Count > 1
+                            ? Loc.T("Delete Keyframes")
+                            : Loc.T("Delete Keyframe");
 
-                    _contextMenu.AddItem(new IMenuItem(menuText, () => {
-                        var list = new List<Virtual3D.Core.DeleteKeyframesCommand.KeyframeData>();
-                        
-                        if (isSelected)
-                        {
-                            foreach (var sk in _selectedKeyframes)
+                        _contextMenu.AddItem(new IMenuItem(menuText, () => {
+                            var list = new List<DeleteKeyframesCommand.KeyframeData>();
+                            
+                            if (isSelected)
                             {
-                                list.Add(new Virtual3D.Core.DeleteKeyframesCommand.KeyframeData(sk.Track, sk.Keyframe));
+                                foreach (var sk in _selectedKeyframes)
+                                {
+                                    if (IsTrackLocked(sk.Track)) continue;
+                                    list.Add(new DeleteKeyframesCommand.KeyframeData(sk.Track, sk.Keyframe));
+                                }
                             }
-                        }
-                        else
+                            else
+                            {
+                                list.Add(new DeleteKeyframesCommand.KeyframeData(hit.Track, hit.Keyframe));
+                            }
+
+                            if (list.Count > 0)
+                                HistoryManager.Push(new DeleteKeyframesCommand(list));
+                            GameUI.ActiveContextMenu = null;
+                            
+                            if (isSelected) _selectedKeyframes.Clear();
+                        }));
+
+                        _contextMenu.AddItem(new IMenuItem(Loc.T("Copy Keyframes"), () =>
                         {
-                            list.Add(new Virtual3D.Core.DeleteKeyframesCommand.KeyframeData(hit.Track, hit.Keyframe));
-                        }
-                        
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.DeleteKeyframesCommand(list));
+                            if (!isSelected)
+                            {
+                                _selectedKeyframes.Clear();
+                                _selectedKeyframes.Add(hit);
+                            }
+                            CopySelectedKeyframes();
+                            GameUI.ActiveContextMenu = null;
+                        }));
+
+                        _contextMenu.AddItem(new IMenuItem(Loc.T("Duplicate Keyframes"), () =>
+                        {
+                            if (!isSelected)
+                            {
+                                _selectedKeyframes.Clear();
+                                _selectedKeyframes.Add(hit);
+                            }
+                            DuplicateSelectedKeyframes();
+                            GameUI.ActiveContextMenu = null;
+                        }));
+                    }
+                }
+
+                if (CineKeyframeClipboard.HasEntries && !locked)
+                {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Paste Keyframes"), () =>
+                    {
+                        PasteKeyframesAtPlayhead();
                         GameUI.ActiveContextMenu = null;
-                        
-                        if (isSelected) _selectedKeyframes.Clear();
                     }));
                 }
 
-                _contextMenu.AddItem(new IMenuItem("Create KeyFrame", () => {
-                    OnRecordRequest?.Invoke(track, timeAtMouse);
-                    GameUI.ActiveContextMenu = null;
-                }));
-
-                if (track is CineParticleTrack particleTrack)
+                if (!locked)
                 {
-                    _contextMenu.AddItem(new IMenuItem("Begin FX", () => {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Create KeyFrame"), () => {
+                        OnRecordRequest?.Invoke(track, timeAtMouse);
+                        GameUI.ActiveContextMenu = null;
+                    }));
+                }
+
+                if (!locked && track is CineParticleTrack particleTrack)
+                {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Begin FX"), () => {
                         particleTrack.AddBeginTrigger(Math.Max(0f, timeAtMouse));
                         RequestRebuild();
                         GameUI.ActiveContextMenu = null;
                     }));
-                    _contextMenu.AddItem(new IMenuItem("Stop FX", () => {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Stop FX"), () => {
                         particleTrack.AddStopTrigger(Math.Max(0f, timeAtMouse));
                         RequestRebuild();
                         GameUI.ActiveContextMenu = null;
                     }));
-                    _contextMenu.AddItem(new IMenuItem("Record Param Pose", () => {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Record Param Pose"), () => {
                         particleTrack.RecordParamKeyframes(Math.Max(0f, timeAtMouse), 3.0f / ZoomScale);
                         RequestRebuild();
                         GameUI.ActiveContextMenu = null;
                     }));
                 }
 
-                if (track is CineSpriteTrack)
+                if (!locked && track is CineSpriteTrack)
                 {
-                    _contextMenu.AddItem(new IMenuItem("Create Anim Keyframe", () => {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Create Anim Keyframe"), () => {
                         OnAnimRecordRequest?.Invoke(track, timeAtMouse);
                         GameUI.ActiveContextMenu = null;
                     }));
                 }
                 
-                if (track is CineScriptTrack scriptTrack)
+                if (!locked && track is CineScriptTrack scriptTrack)
                 {
-                    _contextMenu.AddItem(new IMenuItem("Create Method Call", () => {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Create Method Call"), () => {
                         OnScriptRecordRequest?.Invoke(scriptTrack, timeAtMouse);
                         GameUI.ActiveContextMenu = null;
                     }));
                 }
 
-                if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu)) OwnerUI.AddControl(_contextMenu);
+                if (OwnerUI != null)
+                {
+                    if (!OwnerUI.Overlays.Contains(_contextMenu) && !OwnerUI.Roots.Contains(_contextMenu))
+                        OwnerUI.AddOverlay(_contextMenu);
+                }
                 _contextMenu.Open(localMousePos + GetAbsolutePosition()); // Context menu still opens in screen space
                 _contextMenu.Focus();
             }
@@ -864,11 +1455,36 @@ namespace VirtualEditor.UI
             {
                 if (!Virtual3D.Input.GameInput.IsButtonDown((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left))
                 {
-                    _isSeeking = false;
+                    EndSeek();
                 }
                 else
                 {
                     SeekAtMouse(localMousePos.X);
+                }
+            }
+            else if (_isDraggingPlayRangeIn || _isDraggingPlayRangeOut)
+            {
+                if (!Virtual3D.Input.GameInput.IsButtonDown((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left))
+                {
+                    _isDraggingPlayRangeIn = false;
+                    _isDraggingPlayRangeOut = false;
+                    if (GameUI.MouseLockedControl == this)
+                        GameUI.MouseLockedControl = null;
+                }
+                else if (Cinematic != null)
+                {
+                    float t = Math.Max(0f, TimeOffset + (localMousePos.X - HorizontalPadding) / ZoomScale);
+                    t = SnapTime(t, new HashSet<object>());
+                    if (_isDraggingPlayRangeIn)
+                    {
+                        Cinematic.PlayRangeIn = Math.Min(t, Cinematic.GetResolvedPlayRangeOut() - 0.05f);
+                        Cinematic.UsePlayRange = true;
+                    }
+                    else
+                    {
+                        Cinematic.PlayRangeOut = Math.Max(t, Cinematic.GetResolvedPlayRangeIn() + 0.05f);
+                        Cinematic.UsePlayRange = true;
+                    }
                 }
             }
             else if (_isPanning)
@@ -921,17 +1537,25 @@ namespace VirtualEditor.UI
                 if (!Virtual3D.Input.GameInput.IsButtonDown((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left))
                 {
                     _isDraggingKeyframes = false;
+                    FinishKeyframeDrag();
                 }
                 else
                 {
                     float deltaSeconds = (localMousePos.X - _dragMouseStart.X) / ZoomScale;
+                    var moving = new HashSet<object>();
+                    foreach (var sk in _selectedKeyframes)
+                        moving.Add(sk.Keyframe);
+
+                    float proposedPrimary = _selectedKeyframes.Count > 0
+                        ? _selectedKeyframes[0].InitialTime + deltaSeconds
+                        : deltaSeconds;
+                    float snappedPrimary = SnapTime(proposedPrimary, moving);
+                    float snappedDelta = snappedPrimary - (_selectedKeyframes.Count > 0 ? _selectedKeyframes[0].InitialTime : 0f);
+
                     foreach (var sk in _selectedKeyframes)
                     {
-                        float newTime = Math.Max(0, sk.InitialTime + deltaSeconds);
-                        
-                        // We set the time directly on the keyframe object.
-                        // Since we are moving ALL selected sub-keyframes, their relative 
-                        // alignment is maintained without redundant "move-all" logic.
+                        if (IsTrackLocked(sk.Track)) continue;
+                        float newTime = Math.Max(0, sk.InitialTime + snappedDelta);
                         var prop = sk.Keyframe.GetType().GetProperty("Time");
                         if (prop != null) prop.SetValue(sk.Keyframe, newTime);
                     }
@@ -974,30 +1598,9 @@ namespace VirtualEditor.UI
                 }
                 if (_isDraggingKeyframes)
                 {
-                    // Final final sort
-                    HashSet<CineTrackBase> rootTracks = new HashSet<CineTrackBase>();
-                    foreach (var sk in _selectedKeyframes)
-                    {
-                        if (Cinematic != null)
-                        {
-                            foreach (var rt in Cinematic.Tracks)
-                            {
-                                if (IsTrackOrChild(rt, sk.Track))
-                                {
-                                    rootTracks.Add(rt);
-                                    break;
-                                }
-                            }
-                        }
-                        // Also add the track itself if it's not a child
-                        rootTracks.Add(sk.Track);
-                    }
-                    foreach (var track in rootTracks)
-                    {
-                        track.SortKeyframes();
-                    }
+                    FinishKeyframeDrag();
                 }
-                _isSeeking = false;
+                EndSeek();
                 _isDraggingKeyframes = false;
                 _isResizingKeyframe = false;
                 _resizeKeyframe = null;
@@ -1008,10 +1611,75 @@ namespace VirtualEditor.UI
             base.OnMouseUp(button);
         }
 
+        private void FinishKeyframeDrag()
+        {
+            if (!_isDraggingKeyframes) return;
+            _isDraggingKeyframes = false;
+
+            var moveEntries = new List<MoveKeyframesCommand.Entry>();
+            HashSet<CineTrackBase> rootTracks = new HashSet<CineTrackBase>();
+            foreach (var sk in _selectedKeyframes)
+            {
+                float newTime = CineKeyframeClipboard.GetTime(sk.Keyframe);
+                if (Math.Abs(newTime - sk.InitialTime) > 1e-4f)
+                {
+                    moveEntries.Add(new MoveKeyframesCommand.Entry
+                    {
+                        Track = sk.Track,
+                        Keyframe = sk.Keyframe,
+                        OldTime = sk.InitialTime,
+                        NewTime = newTime
+                    });
+                }
+
+                if (Cinematic != null)
+                {
+                    foreach (var rt in Cinematic.Tracks)
+                    {
+                        if (IsTrackOrChild(rt, sk.Track))
+                        {
+                            rootTracks.Add(rt);
+                            break;
+                        }
+                    }
+                }
+                rootTracks.Add(sk.Track);
+            }
+            foreach (var track in rootTracks)
+                track.SortKeyframes();
+
+            if (moveEntries.Count > 0)
+                HistoryManager.PushExecuted(new MoveKeyframesCommand(moveEntries));
+        }
+
         private void FinishTimeResize()
         {
             if (_resizeKeyframe != null && Cinematic != null)
             {
+                float newTime = CineKeyframeClipboard.GetTime(_resizeKeyframe);
+                float newDur = _resizeKeyframe switch
+                {
+                    CineTimeKeyframe tk => tk.Duration,
+                    CineSkeletalAnimKeyframe sk => sk.Duration,
+                    _ => _resizeInitialDuration
+                };
+
+                if (Math.Abs(newTime - _resizeInitialTime) > 1e-4f
+                    || Math.Abs(newDur - _resizeInitialDuration) > 1e-4f)
+                {
+                    var track = _resizeTrack ?? Cinematic.Tracks.FirstOrDefault(t => IsTrackOrChild(t, t));
+                    if (_resizeTrack != null)
+                    {
+                        HistoryManager.PushExecuted(new ResizeKeyframeCommand(
+                            _resizeTrack,
+                            _resizeKeyframe,
+                            _resizeInitialTime,
+                            _resizeInitialDuration,
+                            newTime,
+                            newDur));
+                    }
+                }
+
                 if (_resizeKeyframe is CineTimeKeyframe timeKf)
                 {
                     foreach (var rt in Cinematic.Tracks)
@@ -1079,12 +1747,10 @@ namespace VirtualEditor.UI
             }
 
             // 2. If no keyframe hit, check track-level double-click (creation/selection)
-            float localY = localMousePos.Y - TimeGuideHeight;
-            int trackIndex = (int)Math.Floor(localY / TrackHeight);
+            var track = TrackAtLocalY(localMousePos.Y);
             
-            if (trackIndex >= 0 && trackIndex < Cinematic.Tracks.Count)
+            if (track != null)
             {
-                var track = Cinematic.Tracks[trackIndex];
                 if (track is CineAudioTrack audioTrack)
                 {
                     if (OwnerUI == null) return;
@@ -1208,12 +1874,10 @@ namespace VirtualEditor.UI
             if (Cinematic == null) return;
             Vector2 localMousePos = LocalMouseHit;
             
-            float localY = localMousePos.Y - TimeGuideHeight;
-            int trackIndex = (int)Math.Floor(localY / TrackHeight);
+            var track = TrackAtLocalY(localMousePos.Y);
             
-            if (trackIndex >= 0 && trackIndex < Cinematic.Tracks.Count)
+            if (track != null)
             {
-                var track = Cinematic.Tracks[trackIndex];
                 if (track is CineAudioTrack audioTrack)
                 {
                     if (data is DragContent content && !content.IsFolder)
@@ -1322,30 +1986,30 @@ namespace VirtualEditor.UI
                     string ext = content.Extension.ToLower();
                     if (ext == ".cs")
                     {
-                        var track = new CineScriptTrack();
-                        track.ScriptClassName = System.IO.Path.GetFileNameWithoutExtension(content.FilePath);
-                        track.Name = "C# Script: " + track.ScriptClassName;
-                        Cinematic?.AddTrack(track);
+                        var scriptTrack = new CineScriptTrack();
+                        scriptTrack.ScriptClassName = System.IO.Path.GetFileNameWithoutExtension(content.FilePath);
+                        scriptTrack.Name = "C# Script: " + scriptTrack.ScriptClassName;
+                        Cinematic?.AddTrack(scriptTrack);
                         RequestRebuild();
                     }
                     else if (ext == ".conv")
                     {
-                        var track = new CineNarrationTrack();
+                        var narrationTrack = new CineNarrationTrack();
                         float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
-                        track.AddKeyframe(Math.Max(0, time), content.FilePath);
-                        Cinematic?.AddTrack(track);
+                        narrationTrack.AddKeyframe(Math.Max(0, time), content.FilePath);
+                        Cinematic?.AddTrack(narrationTrack);
                         RequestRebuild();
                     }
                     else if (ext == ".event")
                     {
                         string path = ResourceManager.NormalizePath(content.FilePath);
-                        var track = new CineGameEventTrack
+                        var eventTrack = new CineGameEventTrack
                         {
                             Name = CineGameEventTrack.DisplayNameForPath(path)
                         };
                         float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
-                        track.AddKeyframe(Math.Max(0, time), path);
-                        Cinematic?.AddTrack(track);
+                        eventTrack.AddKeyframe(Math.Max(0, time), path);
+                        Cinematic?.AddTrack(eventTrack);
                         RequestRebuild();
                     }
                 }
@@ -1363,24 +2027,34 @@ namespace VirtualEditor.UI
             if (isShift)
             {
                 Vector2 localMousePos = LocalMouseHit;
-                
-                // Calculate time under mouse before zoom
-                float timeUnderMouse = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                float oldZoom = ZoomScale;
+                float anchorTime = Cinematic.CurrentTime;
+                // Screen X of the playhead before zoom — keep CurrentTime under this pixel after scale.
+                float playheadX = HorizontalPadding + (anchorTime - TimeOffset) * oldZoom;
 
-                // Explicitly consume the wheel at the UI system level
                 UIControl.MouseWheelConsumed = true;
 
-                // Zoom logic: Up > smaller visible time (Zoom IN), Down > larger visible time (Zoom OUT)
                 float zoomFactor = 1.15f;
                 if (scroll.Y > 0) ZoomScale *= zoomFactor;
                 else if (scroll.Y < 0) ZoomScale /= zoomFactor;
-                
-                // Limit scale
                 ZoomScale = Math.Clamp(ZoomScale, 10.0f, 3000.0f);
 
-                // Re-calculate TimeOffset so the same time stays under the mouse
-                TimeOffset = timeUnderMouse - (localMousePos.X - HorizontalPadding) / ZoomScale;
-                if (TimeOffset < 0) TimeOffset = 0;
+                if (Math.Abs(ZoomScale - oldZoom) < 0.0001f)
+                    return true;
+
+                float targetX = playheadX;
+                // If the playhead was already off-screen, fall back to the cursor (or a stable in-view X).
+                if (targetX < HorizontalPadding - 4f || targetX > Size.X + 4f)
+                {
+                    if (localMousePos.X >= 0f && localMousePos.X <= Size.X)
+                        targetX = Math.Max(HorizontalPadding, localMousePos.X);
+                    else
+                        targetX = HorizontalPadding + Math.Max(0f, Size.X - HorizontalPadding) * 0.25f;
+                }
+
+                TimeOffset = anchorTime - (targetX - HorizontalPadding) / ZoomScale;
+                if (TimeOffset < 0f)
+                    TimeOffset = 0f;
                 return true;
             }
             else
@@ -1398,32 +2072,78 @@ namespace VirtualEditor.UI
 
             if (Virtual3D.UI.GameUI.FocusedControl == this)
             {
+                bool ctrl =
+                    Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl) ||
+                    Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl);
+
+                if (ctrl && Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.C))
+                    CopySelectedKeyframes();
+                if (ctrl && Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.V))
+                    PasteKeyframesAtPlayhead();
+                if (ctrl && Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.D))
+                    DuplicateSelectedKeyframes();
+
                 if (Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Delete) ||
                     Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Backspace))
                 {
-                    if (_selectedKeyframes.Count > 0)
+                    if (_selectedMarker != null && Cinematic != null)
                     {
-                        var list = new List<Virtual3D.Core.DeleteKeyframesCommand.KeyframeData>();
+                        Cinematic.Markers.Remove(_selectedMarker);
+                        _selectedMarker = null;
+                    }
+                    else if (_selectedKeyframes.Count > 0)
+                    {
+                        var list = new List<DeleteKeyframesCommand.KeyframeData>();
                         foreach (var sk in _selectedKeyframes)
                         {
-                            list.Add(new Virtual3D.Core.DeleteKeyframesCommand.KeyframeData(sk.Track, sk.Keyframe));
+                            if (IsTrackLocked(sk.Track)) continue;
+                            list.Add(new DeleteKeyframesCommand.KeyframeData(sk.Track, sk.Keyframe));
                         }
 
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.DeleteKeyframesCommand(list));
+                        if (list.Count > 0)
+                            HistoryManager.Push(new DeleteKeyframesCommand(list));
                         _selectedKeyframes.Clear();
                     }
                 }
             }
         }
 
+        private void BeginSeekAt(Vector2 localMousePos)
+        {
+            Focus();
+            GameUI.MouseLockedControl = this;
+            _isSeeking = true;
+            SeekAtMouse(localMousePos.X);
+        }
+
         private void SeekAtMouse(float localMouseX)
         {
             if (Cinematic == null) return;
-            // Vector2 absPos = GetAbsolutePosition(); 
             float localX = localMouseX - HorizontalPadding;
             float targetTime = TimeOffset + localX / ZoomScale;
+            if (Cinematic.UsePlayRange)
+                targetTime = Math.Clamp(targetTime, Cinematic.GetResolvedPlayRangeIn(), Cinematic.GetResolvedPlayRangeOut());
+            else
+                targetTime = Math.Clamp(targetTime, 0f, Math.Max(0f, Cinematic.GetEffectiveDuration()));
             if (OnSeek != null) OnSeek.Invoke(targetTime);
             else Cinematic.Seek(targetTime);
+
+            // Only re-scrub when the playhead time actually moves. Re-seeking the same
+            // time on a timer forces a micro-loop while the mouse is held still.
+            if (_lastAudioScrubTime < 0f || Math.Abs(targetTime - _lastAudioScrubTime) >= 0.02f)
+            {
+                _lastAudioScrubTime = targetTime;
+                OnAudioScrub?.Invoke(targetTime);
+            }
+        }
+
+        private void EndSeek()
+        {
+            _isSeeking = false;
+            _lastAudioScrubTime = -1f;
+            if (GameUI.MouseLockedControl == this)
+                GameUI.MouseLockedControl = null;
+            OnAudioScrubEnd?.Invoke();
         }
     }
 }

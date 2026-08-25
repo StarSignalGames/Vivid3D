@@ -78,6 +78,57 @@ namespace Virtual3D.Draw
             VulkanRTManager.Current?.ClearMeshCache();
         }
 
+        /// <summary>
+        /// Restores per-scene render / environment settings to engine defaults.
+        /// Used by File → New Scene and the Render Settings "Reset Defaults" button so a
+        /// previous scene's PBR sky / clouds / fog cannot ghost into an empty viewport.
+        /// </summary>
+        public static void ResetSceneRenderSettingsToDefaults()
+        {
+            EnableVirtualShadowMapsPref = false;
+            EnableShadowMapCache = true;
+            HalfResShading = false;
+            HalfResResolve = false;
+            ResolveTileSkip = false;
+            SceneMsaaQuality = MsaaQuality.Off;
+            OverlayMsaaQuality = MsaaQuality.Off;
+            GpuDrivenInstances = true;
+            EnableEditorGpuCull = false;
+            EnableVolumetricFog = true;
+            VolumetricShadowContrast = 1.85f;
+            VolumetricShadowSoftness = 0.72f;
+            VolumetricShadowFloor = 0.04f;
+            VolumetricScatteringScale = 1.0f;
+            EnableVolumetricTemporal = true;
+            VolumetricTemporalBlend = 0.07f;
+            EnableGtao = false;
+            GtaoRadius = 1.25f;
+            GtaoIntensity = 1.0f;
+            GtaoQuality = 1;
+            EnableEmissiveBloom = true;
+            EmissiveBloomIntensity = 1.35f;
+            EmissiveBloomBlurRadius = 2f;
+            EmissiveBloomBlurPasses = 2;
+            EmissiveBloomBoost = 1.7f;
+            EmissiveBloomThreshold = 0.02f;
+            EnableCinematicSSR = false;
+            ActiveEnvironmentType = EnvironmentType.CubeMap;
+            EnableIBL = true;
+            EnvironmentColor = new Vector3(0.12f, 0.13f, 0.16f);
+            EnvironmentHdrPath = "";
+            EnvironmentHdrBrightness = 1f;
+            EnvironmentIntensity = 0.35f;
+            PbrSkySettings.ResetToDefaults();
+            CloudSettings.ResetToDefaults();
+            RtSettings.Reset();
+
+            if (Current != null)
+            {
+                Current.Upscaling = UpScalingType.None;
+                Current.RenderScale = 1f;
+            }
+        }
+
         public static GameRenderer? Current { get; set; }
 
         public ECSWorld World => _ecsWorld;

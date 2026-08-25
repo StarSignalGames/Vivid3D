@@ -48,6 +48,7 @@
 <nav class="nav-section">
   <h3>Also</h3>
   <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../gems/index.html" data-search="gems">Gems</a>
   <a href="../../guide/index.html" data-search="general guide">General Guide</a>
   <a href="../../editor/gui-designer.html" data-search="gui designer">GUI Designer</a>
   <a href="../../editor/index.html" data-search="editor tools">Editor tools</a>
@@ -92,8 +93,8 @@ CreateSplitLayout / MountSplitLayout / LayoutSplit</span>
         <span class="fn">ApplyStandardChrome</span>(<span class="kw">new</span> <span class="ty">Vector2</span>(520, 420), <span class="st">"My Tools"</span>);
 
         <span class="kw">var</span> root = <span class="fn">CreateVBox</span>(<span class="kw">new</span> <span class="ty">Vector2</span>(500, 380), pad: 12, interval: 10);
-        <span class="fn">AddCheckboxRow</span>(root, <span class="st">"Enable feature"</span>, on => { /* ... */ });
-        <span class="fn">AddSliderRow</span>(root, <span class="st">"Intensity"</span>, 0.5f, v => { /* ... */ });
+        <span class="fn">AddCheckboxRow</span>(root, <span class="st">"Enable feature"</span>, on => { });
+        <span class="fn">AddSliderRow</span>(root, <span class="st">"Intensity"</span>, 0.5f, v => { });
         <span class="fn">AddChild</span>(root);
     }
 }</code></pre>
@@ -114,13 +115,10 @@ CreateSplitLayout / MountSplitLayout / LayoutSplit</span>
     {
         Title = <span class="st">"My Panel"</span>;
         Size = <span class="kw">new</span> <span class="ty">Vector2</span>(320, 480);
-        <span class="cm">// AddChild widgets...</span>
     }
 }
 
-<span class="cm">// In S3DEditor / state InitState:</span>
-UI.<span class="fn">AddControl</span>(myPanel);
-<span class="cm">// or: UI.Dock.DockWindow(myPanel, DockArea.Right);</span></code></pre>
+UI.<span class="fn">AddControl</span>(myPanel);</code></pre>
 
 <div class="callout">
   <strong>Related:</strong> Hub workspaces are documented under <a href="../../editor/index.html">Editor tools</a>. Visual layout authoring: <a href="../../editor/gui-designer.html">GUI Designer</a>.

@@ -58,11 +58,12 @@ namespace Virtual3D.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
-                // Use local coordinates (Zero) now that ClickTracker-aware renderer 
-                // handles the world matrix transformation.
-                Vector4 bgCol = IsSelected ? new Vector4(0.25f, 0.45f, 0.75f, 1.0f) : (_isHovered ? new Vector4(0.2f, 0.2f, 0.25f, 1.0f) : new Vector4(0.12f, 0.12f, 0.15f, 1.0f));
+                var theme = GameUI.GetActiveTheme(OwnerUI);
+                Vector4 bgCol = IsSelected
+                    ? theme.CategorySidebarSelectedBgColor
+                    : (_isHovered ? theme.CategorySidebarHoverBgColor : theme.CategorySidebarIdleBgColor);
                 renderer.DrawRect(Vector2.Zero, Size, bgCol, null);
-                renderer.DrawLine(new Vector2(0, Size.Y - 1), new Vector2(Size.X, Size.Y - 1), new Vector4(0.08f, 0.08f, 0.08f, 1.0f));
+                renderer.DrawLine(new Vector2(0, Size.Y - 1), new Vector2(Size.X, Size.Y - 1), theme.CategorySidebarSeparatorColor);
 
                 float textX = 10;
                 
@@ -76,12 +77,13 @@ namespace Virtual3D.UI
                 // Render children (checkbox)
                 base.OnRender(renderer, font);
 
-                Font? drawFont = font ?? GameUI.CurrentFont;
+                Font? drawFont = theme?.Font ?? font ?? GameUI.CurrentFont;
                 if (drawFont != null)
                 {
                     float textScale = 0.85f;
                     float textY = (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
-                    drawFont.DrawString(renderer, Label, new Vector2(textX, textY), textScale, Vector4.One);
+                    Vector4 textColor = IsSelected ? theme.CategorySidebarSelectedTextColor : theme.CategorySidebarTextColor;
+                    drawFont.DrawString(renderer, Label, new Vector2(textX, textY), textScale, textColor);
                 }
             }
         }

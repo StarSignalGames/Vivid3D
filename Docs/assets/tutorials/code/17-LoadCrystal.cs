@@ -2,9 +2,6 @@ using System;
 using Virtual3D.Core;
 using Virtual3D.World;
 
-// Tutorial 17 - Custom V3D models
-// Parents PrimaryNode under this node via AddChild (no SetVisual).
-
 public class LoadCrystal : GameNode
 {
     public override void OnInit()

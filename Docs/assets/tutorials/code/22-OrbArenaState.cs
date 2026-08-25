@@ -7,10 +7,6 @@ using Virtual3D.States;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 22 - Capstone OrbArenaState
-// Owns score / time / phase. No SetVisual: parent LoadV3d PrimaryNode under spawned Orb.
-// Restart is BeginRound teardown + init (not RequestRestart).
-
 public enum ArenaPhase { Playing, Won, Lost }
 
 public class OrbArenaState : State

@@ -155,7 +155,6 @@ namespace VirtualEditor.UI
             IsResizable = true;
             EnableScrollbar = false;
             FooterHeight = 0;
-            BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
 
             BuildCategoryPanels();
 
@@ -178,7 +177,6 @@ namespace VirtualEditor.UI
 
             _rightPanel = new UIControl
             {
-                BackgroundColor = new Vector4(0.14f, 0.14f, 0.17f, 1f),
                 ClipsContent = true
             };
 
@@ -815,8 +813,15 @@ namespace VirtualEditor.UI
             if (!IsVisible)
                 return;
 
+            SyncThemeColors();
             LayoutChrome();
             SyncFromRenderer();
+        }
+
+        private void SyncThemeColors()
+        {
+            var theme = GameUI.CurrentTheme;
+            _rightPanel.BackgroundColor = theme.PanelContentBgColor;
         }
 
         private void LayoutChrome()
@@ -1229,81 +1234,12 @@ namespace VirtualEditor.UI
 
         private void ResetDefaults()
         {
-            // VsmSettings.EnableAutoAtlas = true;
-            // GameRenderer.EnableVirtualShadowMaps = true;
-            // GameRenderer.VsmPointLightsOnly = true;
-            GameRenderer.EnableVirtualShadowMapsPref = false;
-            GameRenderer.EnableShadowMapCache = true;
-            GameRenderer.HalfResShading = false;
-            GameRenderer.HalfResResolve = false;
-            GameRenderer.ResolveTileSkip = false;
-            GameRenderer.SceneMsaaQuality = GameRenderer.MsaaQuality.Off;
-            GameRenderer.OverlayMsaaQuality = GameRenderer.MsaaQuality.Off;
-            GameRenderer.GpuDrivenInstances = true;
-            GameRenderer.EnableEditorGpuCull = false;
             EditorGlobals.ShowViewportGrid = true;
             EditorGlobals.SaveEditorConfig();
-            // GameRenderer.MeshLodEnabled = true;
-            // GameRenderer.OdoEnabled = false;
-            // GameRenderer.DisableCommandCache = false;
-            GameRenderer.EnableVolumetricFog = true;
-            GameRenderer.VolumetricShadowContrast = 1.85f;
-            GameRenderer.VolumetricShadowSoftness = 0.72f;
-            GameRenderer.VolumetricShadowFloor = 0.04f;
-            GameRenderer.VolumetricScatteringScale = 1.0f;
-            GameRenderer.EnableVolumetricTemporal = true;
-            GameRenderer.VolumetricTemporalBlend = 0.07f;
-            GameRenderer.EnableGtao = false;
-            GameRenderer.GtaoRadius = 1.25f;
-            GameRenderer.GtaoIntensity = 1.0f;
-            GameRenderer.GtaoQuality = 1;
-            GameRenderer.EnableEmissiveBloom = true;
-            GameRenderer.EmissiveBloomIntensity = 1.35f;
-            GameRenderer.EmissiveBloomBlurRadius = 2f;
-            GameRenderer.EmissiveBloomBlurPasses = 2;
-            GameRenderer.EmissiveBloomBoost = 1.7f;
-            GameRenderer.EmissiveBloomThreshold = 0.02f;
-            GameRenderer.ActiveEnvironmentType = EnvironmentType.CubeMap;
-            GameRenderer.EnableIBL = true;
-            GameRenderer.EnvironmentColor = new Vector3(0.12f, 0.13f, 0.16f);
-            GameRenderer.EnvironmentHdrPath = "";
-            GameRenderer.EnvironmentHdrBrightness = 1f;
+
+            GameRenderer.ResetSceneRenderSettingsToDefaults();
             GlobalWindows.SceneView?.RequestEnvironmentHdrReload();
-            PbrSkySettings.DayOfYear = 174;
-            PbrSkySettings.LatitudeDeg = 51.5f;
-            PbrSkySettings.LongitudeDeg = 0f;
-            PbrSkySettings.PlayRate = 0f;
-            PbrSkySettings.ForceIblRebake = true;
-            PbrSkySettings.ApplyTimePreset(PbrSkyTimePreset.Afternoon);
-            CloudSettings.Enabled = false;
-            CloudSettings.EnableEpipolarShafts = true;
-            CloudSettings.ApplyAmountPreset(CloudAmountPreset.Medium);
-            CloudSettings.ApplyQualityPreset(CloudQualityPreset.Medium);
-            CloudSettings.ApplyWindPreset(CloudWindPreset.Moderate);
-            CloudSettings.ApplyShaftStrengthPreset(CloudShaftStrengthPreset.Medium);
-            CloudSettings.Seed = 1337;
-            CloudSettings.Center = new Vector3(0f, 850f, 0f);
-            CloudSettings.HalfExtents = new Vector3(2000f, 600f, 2000f);
-            RtSettings.Reset();
-            // GameRenderer.Vsm.PhysicalAtlasRes = 4096;
-            // GameRenderer.Vsm.VirtualResDirectional = 2048;
-            // GameRenderer.Vsm.VirtualResSpot = 1024;
-            // GameRenderer.Vsm.VirtualResPointFace = VsmSettings.DefaultVirtualResPointFace;
 
-            if (GameRenderer.Current != null)
-            {
-                GameRenderer.Current.Upscaling = GameRenderer.UpScalingType.None;
-                GameRenderer.Current.RenderScale = 1f;
-            }
-
-            // _selectAtlasSize.SelectedValue = GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes);
-            // _lblAtlasValue.Text = $"({GameRenderer.Vsm.PhysicalAtlasRes})";
-            // _selectVsmQualityDir.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResDirectional);
-            // _lblVirtDirValue.Text = $"({GameRenderer.Vsm.VirtualResDirectional})";
-            // _selectVsmQualitySpot.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResSpot);
-            // _lblVirtSpotValue.Text = $"({GameRenderer.Vsm.VirtualResSpot})";
-            // _selectVsmQuality.SelectedValue = GetVSMQualityEnum(GameRenderer.Vsm.VirtualResPointFace);
-            // _lblVirtPointValue.Text = $"({GameRenderer.Vsm.VirtualResPointFace})";
             _txtBloomIntensity.SetValue(GameRenderer.EmissiveBloomIntensity, notify: true);
             _txtBloomBlurRadius.SetValue(GameRenderer.EmissiveBloomBlurRadius, notify: true);
             _txtBloomPasses.SetValue(GameRenderer.EmissiveBloomBlurPasses, notify: true);
@@ -1512,14 +1448,13 @@ namespace VirtualEditor.UI
 
             public override void OnRender(Draw2D renderer, Virtual3D.Draw.Font? font)
             {
-                Vector4 bg = _dragHover
-                    ? new Vector4(0.22f, 0.4f, 0.55f, 0.95f)
-                    : new Vector4(0.16f, 0.17f, 0.2f, 0.95f);
+                var theme = GameUI.CurrentTheme;
+                Vector4 bg = _dragHover ? theme.DropZoneHoverBgColor : theme.DropZoneBgColor;
                 renderer.DrawRect(Vector2.Zero, Size, bg, null);
                 renderer.DrawRectOutline(
                     Vector2.Zero,
                     Size,
-                    _dragHover ? new Vector4(0.55f, 0.85f, 1f, 1f) : new Vector4(0.45f, 0.48f, 0.55f, 1f),
+                    _dragHover ? theme.DropZoneHoverBorderColor : theme.DropZoneBorderColor,
                     1f);
 
                 if (font == null) return;
@@ -1539,15 +1474,13 @@ namespace VirtualEditor.UI
                 float blockH = lineH1 + gap + lineH2;
                 float yTop = MathF.Max(4f, (Size.Y - blockH) * 0.5f) + textNudgeY;
 
-                font.DrawString(renderer, line1, new Vector2(10, yTop + font.Ascent * scale1), scale1, Vector4.One);
+                font.DrawString(renderer, line1, new Vector2(10, yTop + font.Ascent * scale1), scale1, theme.DropZoneTextColor);
                 font.DrawString(
                     renderer,
                     line2,
                     new Vector2(10, yTop + lineH1 + gap + font.Ascent * scale2),
                     scale2,
-                    empty
-                        ? new Vector4(0.65f, 0.68f, 0.75f, 1f)
-                        : new Vector4(0.75f, 0.78f, 0.85f, 1f));
+                    empty ? theme.DropZoneMutedTextColor : theme.DropZoneTextColor * new Vector4(1f, 1f, 1f, 0.85f));
             }
 
             private static bool IsHdrDrag(object data)
@@ -1587,10 +1520,10 @@ namespace VirtualEditor.UI
         }
 
         private TextLabel SectionLabel(string text) =>
-            new TextLabel { Text = Loc.T(text), Size = new Vector2(_formWidth, 20), TextScale = 0.72f };
+            new TextLabel { Text = Loc.T(text), Size = new Vector2(_formWidth, 20), TextScale = 0.72f, LabelTextStyle = LabelTextStyle.SectionHeader };
 
         private TextLabel HintLabel(string text) =>
-            new TextLabel { Text = Loc.T(text), Size = new Vector2(_formWidth, 28), TextScale = 0.58f };
+            new TextLabel { Text = Loc.T(text), Size = new Vector2(_formWidth, 28), TextScale = 0.58f, LabelTextStyle = LabelTextStyle.Hint };
 
         private ICheckbox AddCheckbox(IVBox root, string label, bool isChecked)
         {

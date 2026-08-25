@@ -278,13 +278,34 @@ namespace Virtual3D.Audio
             if (context is CinePlaybackContext playbackCtx)
                 overrideCam = playbackCtx.ActiveCamera3DOverride;
 
+            // Prefer camera shot director track when present.
+            if (cine.HasAudibleCameraShotTrack())
+            {
+                foreach (var track in cine.Tracks)
+                {
+                    if (track is not CineCameraShotTrack shot || !cine.IsTrackAudible(shot))
+                        continue;
+                    if (shot.TryResolveShot(time, context, out _, out var toTrack, out _, out var toNode, out _, out var toCam, out _))
+                    {
+                        if (toTrack != null && toNode != null && toCam != null)
+                        {
+                            toTrack.Evaluate(time).ApplyTo(toNode);
+                            UpdateListenerFromCamera(toCam);
+                            if (ProjectInfo.IsPlaySession)
+                                CurrentScene.SetActiveCamera(toCam);
+                            return true;
+                        }
+                    }
+                }
+            }
+
             Cine3DNodeTrack? chosen = null;
             GraphNode? chosenNode = null;
             CameraComponent? chosenCam = null;
 
             foreach (var track in cine.Tracks)
             {
-                if (track is not Cine3DNodeTrack nodeTrack || !track.IsEnabled || track.IsMuted)
+                if (track is not Cine3DNodeTrack nodeTrack || !cine.IsTrackAudible(track))
                     continue;
                 if (nodeTrack.KeyframeCount == 0)
                     continue;

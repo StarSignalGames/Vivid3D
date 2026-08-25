@@ -3,8 +3,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 20 - DebugDraw toggle
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]

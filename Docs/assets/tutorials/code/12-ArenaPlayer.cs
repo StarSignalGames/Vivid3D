@@ -2,9 +2,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 12 - Physics jump
-// No Jump() helper: gate IsGrounded, then AddImpulse on the Jump action edge.
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]

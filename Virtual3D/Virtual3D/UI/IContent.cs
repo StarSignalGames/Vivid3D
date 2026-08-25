@@ -43,7 +43,6 @@ namespace VirtualEditor.UI
             ShowTitleBar = true;
             IsDraggable = true;
             IsResizable = true;
-            BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
 
             _currentPath = Virtual3D.Core.ProjectInfo.CurrentProjectPath;
 

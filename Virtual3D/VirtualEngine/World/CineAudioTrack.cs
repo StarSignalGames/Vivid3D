@@ -115,6 +115,8 @@ namespace Virtual3D.World
                 track.IsEnabled = en.GetBoolean();
             if (root.TryGetProperty("IsMuted", out var muted))
                 track.IsMuted = muted.GetBoolean();
+            if (root.TryGetProperty("IsSoloed", out var soloed))
+                track.IsSoloed = soloed.GetBoolean();
             if (root.TryGetProperty("IsLocked", out var locked))
                 track.IsLocked = locked.GetBoolean();
 
@@ -155,6 +157,7 @@ namespace Virtual3D.World
             writer.WriteString("Name", value.Name);
             writer.WriteBoolean("IsEnabled", value.IsEnabled);
             writer.WriteBoolean("IsMuted", value.IsMuted);
+            writer.WriteBoolean("IsSoloed", value.IsSoloed);
             writer.WriteBoolean("IsLocked", value.IsLocked);
             writer.WriteNumber("KeyframeCount", value.KeyframeCount);
             writer.WriteNumber("Duration", value.Duration);
@@ -543,7 +546,8 @@ namespace Virtual3D.World
                 if (trigger.Equals("Play", StringComparison.OrdinalIgnoreCase))
                 {
                     bool canPlay = true;
-                    if (context is GameCine cine && cine.State != CinePlaybackState.Playing)
+                    if (context is GameCine cine && cine.State != CinePlaybackState.Playing
+                        && !GameCine.IsAudioScrubbing)
                         canPlay = false;
 
                     if (canPlay) Play(ResolveTriggerVolume(time));
@@ -558,6 +562,55 @@ namespace Virtual3D.World
 
             _audioInstance.SetVolume(ResolveOutputVolume(time));
             _audioInstance.Update(0);
+        }
+
+        public override void ScrubAudio(float time, object? context = null)
+        {
+            if (context is GameCine cine && !cine.IsTrackAudible(this))
+            {
+                Stop();
+                return;
+            }
+
+            if (!IsEnabled || IsMuted || string.IsNullOrEmpty(AudioPath))
+            {
+                Stop();
+                return;
+            }
+
+            var playKf = GetActiveTriggerKeyframe(time);
+            if (playKf == null || !string.Equals(playKf.Value, "Play", StringComparison.OrdinalIgnoreCase))
+            {
+                Stop();
+                return;
+            }
+
+            float offset = Math.Max(0f, time - playKf.Time);
+            if (AudioDuration > 0.01f && offset > AudioDuration)
+            {
+                Stop();
+                return;
+            }
+
+            bool wasScrubbing = GameCine.IsAudioScrubbing;
+            GameCine.IsAudioScrubbing = true;
+            try
+            {
+                Play(ResolveTriggerVolume(time));
+                if (_audioInstance != null)
+                {
+                    // Avoid restarting the stream every frame when already near the target.
+                    float pos = _audioInstance.PlaybackPosition;
+                    if (Math.Abs(pos - offset) > 0.08f || !_audioInstance.IsPlaying)
+                        _audioInstance.Seek(offset);
+                    _audioInstance.SetVolume(ResolveOutputVolume(time));
+                    _audioInstance.Update(0);
+                }
+            }
+            finally
+            {
+                GameCine.IsAudioScrubbing = wasScrubbing;
+            }
         }
 
         private float ResolveTriggerVolume(float time)

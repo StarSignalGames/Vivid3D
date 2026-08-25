@@ -32,7 +32,7 @@
   <a href="05-content-browser-and-scenes.html" data-search="5. Content Browser and scenes">5. Content Browser and scenes</a>
 </nav>
 <nav class="nav-section">
-  <h3>GameNode craft</h3>
+  <h3>GameNode</h3>
   <a href="06-minimal-gamenode.html" data-search="6. Minimal GameNode">6. Minimal GameNode</a>
   <a href="07-input-actions.html" data-search="7. Input actions">7. Input actions</a>
   <a href="08-transforms-lookat.html" data-search="8. Transforms and LookAt">8. Transforms and LookAt</a>
@@ -77,7 +77,7 @@
   <li>Attach <code class="inline">ArenaPlayer</code>. Reuse semantic Move, Jump, Dash, and Restart actions; keep movement frame-rate independent and gate jump with IsGrounded.</li>
   <li>Generate tutorial models from <code class="inline">tutorial-meshes.json</code> via docs capture / <code class="inline">TutorialV3dWriter</code>. Use <code class="inline">crystal.v3d</code> for orbs, <code class="inline">prism.v3d</code> for score props, and <code class="inline">hazard_spike.v3d</code> for hazards.</li>
   <li>Cache <code class="inline">orb-spawn</code> and <code class="inline">hazard-spawn</code> queries when the State begins. Spawn one collectible and several hazards from those authored positions.</li>
-  <li>When the player overlaps or intentionally aims at a crystal, capture its position, destroy it, play collection FX, increment score, update HUD, and schedule the next orb.</li>
+  <li>When the player overlaps or aims at a crystal, capture its position, destroy it, play collection FX, increment score, update HUD, and schedule the next orb.</li>
   <li>Make hazards telegraph with particles, then damage or end the run on contact. Use tags to distinguish hazards, orbs, player, and arena boundaries.</li>
   <li>Win when score reaches the target. Lose when time reaches zero or a lethal hazard is touched. Freeze scoring and input after either terminal result.</li>
   <li>Show the result in <code class="inline">Result Label</code>. On Restart, tear down runtime actors, reset score and time, reposition the player, and begin a fresh round without stacking another gameplay State.</li>

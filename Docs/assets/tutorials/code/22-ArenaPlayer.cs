@@ -3,10 +3,6 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 22 - Capstone ArenaPlayer
-// Combines move, look, jump, aim ray, and dash cooldown.
-// RoundIsPlaying is set by OrbArenaState (see 22-OrbArenaState.cs).
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]
@@ -52,9 +48,7 @@ public class ArenaPlayer : GameNode
             var end = hit.Hit ? hit.Position : WorldPosition + Forward * 20f;
             DebugDraw.Line(WorldPosition, end);
             if (hit.Hit && hit.HitGameNode?.HasTag("orb") == true)
-            {
-                // Notify OrbArenaState.Collect when you have a state reference.
-            }
+                DebugDraw.Sphere(hit.Position, 0.2f, duration: 0.1f);
         }
 
         if (CurrentInput.IsActionPressed("Restart"))

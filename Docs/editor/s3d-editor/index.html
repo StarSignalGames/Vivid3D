@@ -21,6 +21,7 @@
       <nav class="nav-section">
   <h3>Start</h3>
   <a href="../../index.html" data-search="home">Home</a>
+  <a href="../../updates/index.html" data-search="updates changelog whats new">Updates Info</a>
   <a href="../index.html" data-search="editor">Editor overview</a>
   <a href="../hub.html" data-search="hub">Editor Hub</a>
 </nav>
@@ -39,13 +40,26 @@
   <a href="console.html" data-search="console log">Console</a>
 </nav>
 <nav class="nav-section">
-  <h3>Tools windows</h3>
+  <h3>Tools - settings</h3>
   <a href="render-settings.html" data-search="render settings vsm">Render Settings</a>
+  <a href="global-settings.html" data-search="global settings hdr">Global Settings</a>
+  <a href="post-processes.html" data-search="post processes effects">Post Processes</a>
+  <a href="scene-settings.html" data-search="scene settings graph">Scene Settings</a>
+  <a href="gui-settings.html" data-search="gui settings theme font">GUI Settings</a>
+</nav>
+<nav class="nav-section">
+  <h3>Tools - windows</h3>
   <a href="lightmapper.html" data-search="lightmapper bake">Lightmapper</a>
   <a href="csg-tools.html" data-search="csg boolean">CSG Tools</a>
   <a href="blend-space.html" data-search="blend space animation">Blend Space</a>
   <a href="navigation.html" data-search="navigation bake">Navigation</a>
   <a href="terrain-tools.html" data-search="terrain brush paint">Terrain Tools</a>
+</nav>
+<nav class="nav-section">
+  <h3>Editors</h3>
+  <a href="cinematic-editor.html" data-search="cinematic timeline cine markers">Cinematic Editor</a>
+  <a href="conversation-editor.html" data-search="conversation dialog conv">Conversation Editor</a>
+  <a href="event-editor.html" data-search="event actions event">Event Editor</a>
 </nav>
 <nav class="nav-section">
   <h3>Create / Fun</h3>
@@ -56,6 +70,7 @@
 <nav class="nav-section">
   <h3>Also</h3>
   <a href="../../tutorials/index.html" data-search="tutorials">Tutorials</a>
+  <a href="../../gems/index.html" data-search="gems">Gems</a>
   <a href="../../guide/index.html" data-search="general guide">General Guide</a>
   <a href="../../api/index.html" data-search="api">C# API</a>
   <a href="../../api/gui/editor.html" data-search="ieditorwindow">Editor windows API</a>
@@ -64,21 +79,21 @@
     <main class="main">
       <div class="topbar"><div class="crumbs"><a href="../../index.html">Docs</a><span class="sep">/</span><a href="../index.html">Editor</a><span class="sep">/</span><a href="index.html">3D Scene Editor</a></div></div>
       <h1>3D Scene Editor</h1>
-<p class="lead"><code class="inline">S3DEditor</code> authors 3D scenes: hierarchy, viewport, properties, content, and tool windows opened from the Tools menu.</p>
+<p class="lead"><code class="inline">S3DEditor</code> authors 3D scenes: docked workspace panels, Tools settings/windows, and Editors (cinematic, conversation, events).</p>
 <figure class="doc-figure">
   <img src="../../assets/editor/s3d-editor/overview.png" alt="S3DEditor overview" width="1600" height="900" />
   <figcaption>Default dock layout (menu, toolbar, Scene Graph, Scene View, Properties, Content Browser).</figcaption>
 </figure>
 <h2>Layout</h2>
 <div class="layout-map">
-  <div><strong>Menu</strong> -- File, Create, Node, View, Windows, Tools, Fun, Plugins</div>
+  <div><strong>Menu</strong> -- File, Create, Node, View, Windows, Tools, Editors, Fun, Plugins</div>
   <div><strong>Toolbar</strong> -- Transform, Mode, Snap, Camera, Playback</div>
   <div><strong>Left</strong> -- Scene Graph</div>
   <div><strong>Center</strong> -- 3D Scene View</div>
   <div><strong>Right</strong> -- Properties</div>
   <div><strong>Bottom tabs</strong> -- Content Browser, Console Output</div>
 </div>
-<h2>Pages</h2>
+<h2>Chrome and panels</h2>
 <div class="card-grid">
   <a class="card" href="toolbar.html"><h3>Toolbar</h3><p>Gizmos, modes, snap, camera, play.</p><div class="meta">chrome</div></a>
   <a class="card" href="menus.html"><h3>Menus</h3><p>Every menu command.</p><div class="meta">chrome</div></a>
@@ -87,16 +102,36 @@
   <a class="card" href="properties.html"><h3>Properties</h3><p>Inspector and field types.</p><div class="meta">panel</div></a>
   <a class="card" href="content-browser.html"><h3>Content Browser</h3><p>Browse, filter, open, drag.</p><div class="meta">panel</div></a>
   <a class="card" href="console.html"><h3>Console</h3><p>Editor log output.</p><div class="meta">panel</div></a>
-  <a class="card" href="render-settings.html"><h3>Render Settings</h3><p>VSM, LOD, bloom, upscale.</p><div class="meta">Tools</div></a>
+</div>
+<h2>Tools - settings</h2>
+<div class="card-grid">
+  <a class="card" href="render-settings.html"><h3>Render Settings</h3><p>VSM, LOD, bloom, upscale, env.</p><div class="meta">Tools</div></a>
+  <a class="card" href="global-settings.html"><h3>Global Settings</h3><p>Editor Display HDR.</p><div class="meta">Tools</div></a>
+  <a class="card" href="post-processes.html"><h3>Post Processes</h3><p>Effect stack and presets.</p><div class="meta">Tools</div></a>
+  <a class="card" href="scene-settings.html"><h3>Scene Settings</h3><p>Pin CurrentGraph in Properties.</p><div class="meta">Tools</div></a>
+  <a class="card" href="gui-settings.html"><h3>GUI Settings</h3><p>Play theme and font.</p><div class="meta">Tools</div></a>
+</div>
+<h2>Tools - windows</h2>
+<div class="card-grid">
   <a class="card" href="lightmapper.html"><h3>Lightmapper</h3><p>Bake quality and GI.</p><div class="meta">Tools</div></a>
   <a class="card" href="csg-tools.html"><h3>CSG Tools</h3><p>Boolean mesh ops.</p><div class="meta">Tools</div></a>
   <a class="card" href="blend-space.html"><h3>Blend Space</h3><p>2D blend animation.</p><div class="meta">Tools</div></a>
   <a class="card" href="navigation.html"><h3>Navigation</h3><p>Bake and influences.</p><div class="meta">Tools</div></a>
   <a class="card" href="terrain-tools.html"><h3>Terrain Tools</h3><p>Sculpt, paint, layers.</p><div class="meta">Tools</div></a>
+</div>
+<h2>Editors</h2>
+<div class="card-grid">
+  <a class="card" href="cinematic-editor.html"><h3>Cinematic Editor</h3><p>Timeline, cameras, audio, markers.</p><div class="meta">Editors</div></a>
+  <a class="card" href="conversation-editor.html"><h3>Conversation Editor</h3><p>Dialog trees (.conv).</p><div class="meta">Editors</div></a>
+  <a class="card" href="event-editor.html"><h3>Event Editor</h3><p>Action sequences (.event).</p><div class="meta">Editors</div></a>
+</div>
+<h2>Create / Fun</h2>
+<div class="card-grid">
   <a class="card" href="create-terrain.html"><h3>Create Terrain</h3><p>Flat, height map, noise.</p><div class="meta">Create</div></a>
   <a class="card" href="internet-radio.html"><h3>Internet Radio</h3><p>Station list and playback.</p><div class="meta">Fun</div></a>
   <a class="card" href="nes-player.html"><h3>NES Player</h3><p>Load and play .nes ROMs.</p><div class="meta">Fun</div></a>
 </div>
+<p>Also see the index of Tools / Editors pages: <a href="dialogs.html">Tools and Editors catalog</a>.</p>
     </main>
   </div>
   <script src="../../assets/site.js"></script>

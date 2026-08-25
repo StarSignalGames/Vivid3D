@@ -114,6 +114,13 @@ namespace Virtual3D.Audio
         public void Play() => GameAudio.AL.SourcePlay(_sourceId);
         public void Pause() => GameAudio.AL.SourcePause(_sourceId);
 
+        /// <summary>Seek a buffered source to <paramref name="seconds"/> (clamped ≥ 0).</summary>
+        public void Seek(float seconds)
+        {
+            if (_sourceId == 0) return;
+            GameAudio.AL.SetSourceProperty(_sourceId, SourceFloat.SecOffset, Math.Max(0f, seconds));
+        }
+
         public void Stop()
         {
             GameAudio.AL.SourceStop(_sourceId);

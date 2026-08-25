@@ -864,3 +864,82 @@ TerrainHeightmapQuality.Low
 TerrainHeightmapQuality.Mid
 TerrainHeightmapQuality.Ultra
 Width
+
+# Cinematic editor QoL
+Mute track
+Solo track
+Lock track
+Record FX param pose at playhead
+Record 3D sound pose at playhead
+Record viewport / node pose at playhead (K)
+Record camera pose at playhead (K)
+Record keyframe at playhead (K)
+Record Animation Keyframe
+Call a method from the script at current time
+Marker {0}
+Delete Marker
+Add Marker
+Delete Keyframes
+Delete Keyframe
+Copy Keyframes
+Duplicate Keyframes
+Paste Keyframes
+Create KeyFrame
+Begin FX
+Stop FX
+Record Param Pose
+Create Anim Keyframe
+Create Method Call
+Snap: On
+Snap: Off
+Snap keyframe drags to markers and other keys. Hold Shift to disable.
+Record
+Record selected track pose at the playhead (K)
+
+# Cinematic short-list QoL
+Range: On
+Range: Off
+Loop playback inside In/Out. Right-click the ruler to set In/Out.
+Audio Scrub: On
+Audio Scrub: Off
+Hear music and VO while dragging the playhead.
+Set In Here
+Set Out Here
+Clear Play Range
+Enable Play Range
+Loop Range: On
+Loop Range: Off
+Camera Shot Track
+Director track for multi-camera cuts and blends
+New Cine
+Create a new blank cinematic
+Load Cine
+Load an existing cinematic file
+Save Cine
+Save the current cinematic to disk
+Sprite Track
+Add a new Sprite animation track
+Music Track
+Add a 2D music bed track (only one plays at a time)
+3D Sound Track
+Add a track to animate a SoundNode (drop from Scene Graph)
+Map Camera
+Add a track to animate the viewport camera
+3D Node Track
+Add a track to animate a 3D scene node (drop from Scene Graph)
+Skeletal Anim Track
+Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)
+Particle FX Track
+Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)
+Post Processing
+Add a track to animate render effects
+C# Script
+Add a custom C# scripting execution track
+Narration
+Add a narration track for subtitled dialogue
+Game Event
+Add a track that fires .event files at keyframes (drop from Content Browser)
+Time Track
+Add a track that slows or speeds cinematic/engine time
+Click to expand/collapse folder
+Record camera cut at playhead (K)

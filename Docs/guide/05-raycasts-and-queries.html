@@ -79,7 +79,7 @@
     DebugDraw.<span class="fn">Sphere</span>(picked.Position, 0.1f, duration: 0.1f);</code></pre>
 <p>GPU picking can improve viewport-style selection when supported. Keep CPU raycasts for gameplay physics questions and use an ignore list when the query originates outside a GameNode helper. Ignoring the whole self-subtree handles weapons, child meshes, and attachments together.</p>
 
-<h2>Recipe: soft aim assist</h2>
+<h2>Example: soft aim assist</h2>
 <pre><code><span class="kw">var</span> shot = <span class="fn">RayCastForward</span>(80f);
 <span class="kw">if</span> (!shot.Hit)
 {
@@ -94,7 +94,7 @@
     CurrentScene.<span class="fn">PlayFX</span>(<span class="st">"fx/hit.particlefx.json"</span>, shot.Position);</code></pre>
 <p>Keep the assist radius small and require line of sight. Direct aim wins; assistance only fills a near miss.</p>
 
-<h2>Recipe: prompt while looking at a tagged door</h2>
+<h2>Example: prompt while looking at a tagged door</h2>
 <pre><code>[<span class="ty">ShowInEditor</span>]
 <span class="kw">public UIControl</span>? InteractionPrompt { <span class="kw">get</span>; <span class="kw">set</span>; }
 

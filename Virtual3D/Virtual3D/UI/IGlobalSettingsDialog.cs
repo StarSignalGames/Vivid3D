@@ -46,7 +46,6 @@ namespace VirtualEditor.UI
             IsResizable = true;
             EnableScrollbar = false;
             FooterHeight = 0;
-            BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
 
             BuildCategoryPanels();
 
@@ -69,7 +68,6 @@ namespace VirtualEditor.UI
 
             _rightPanel = new UIControl
             {
-                BackgroundColor = new Vector4(0.14f, 0.14f, 0.17f, 1f),
                 ClipsContent = true
             };
 
@@ -96,7 +94,7 @@ namespace VirtualEditor.UI
             {
                 Text = Loc.T("Applies to the whole editor window (SceneView + UI). Saved in editor config, not the scene.\n"
                      + "Defaults follow Windows HDR guidance: paper white ~200 nits (SDR ref), peak 1000, UI scale 1."),
-                TextColor = new Vector4(0.6f, 0.65f, 0.7f, 1f),
+                LabelTextStyle = LabelTextStyle.Hint,
                 TextScale = 0.65f,
                 Size = new Vector2(400, 48)
             });
@@ -189,6 +187,7 @@ namespace VirtualEditor.UI
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
+            SyncThemeColors();
             float offset = ShowTitleBar ? TitleBarHeight : 0;
             _splitter.Position = new Vector2(1, offset);
             _splitter.Size = new Vector2(Size.X - 2, Size.Y - offset - 1);
@@ -214,6 +213,11 @@ namespace VirtualEditor.UI
                 HdrDisplay.RefreshStatusOnly();
                 _lblHdrStatus.Text = HdrDisplay.StatusText;
             }
+        }
+
+        private void SyncThemeColors()
+        {
+            _rightPanel.BackgroundColor = GameUI.CurrentTheme.PanelContentBgColor;
         }
 
         private void SelectCategory(GlobalSettingsCategory category)
@@ -251,7 +255,7 @@ namespace VirtualEditor.UI
         private static TextLabel SectionLabel(string text) => new TextLabel
         {
             Text = Loc.T(text),
-            TextColor = new Vector4(0.75f, 0.8f, 0.9f, 1f),
+            LabelTextStyle = LabelTextStyle.SectionHeader,
             TextScale = 0.78f,
             Size = new Vector2(360, 22)
         };

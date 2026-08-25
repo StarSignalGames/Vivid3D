@@ -1162,7 +1162,12 @@ namespace VirtualEditor.States
             ParticleFXNode.UnbindAllInGraph(graph);
             graph.Roots.Clear();
 
+            // Drop previous scene's PBR sky / clouds / fog / HDR so New Scene is neutral.
+            GameRenderer.ResetSceneRenderSettingsToDefaults();
             GameRenderer.ReleaseSceneGpuResources();
+            // Force IBL restart — NotifySceneEnvironmentChanged can early-out when both
+            // scenes resolve to the same empty/fallback HDR path and leave a PBR probe imprint.
+            _sceneViewWindow?.RequestEnvironmentHdrReload();
 
             // Re-add camera from active scene view window if it exists
             if (_sceneViewWindow?.EditorCameraNode != null)

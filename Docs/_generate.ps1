@@ -99,21 +99,20 @@ function NavEditor([string]$active) {
 <nav class="nav-section">
   <h3>Start</h3>
   <a href="../index.html" data-search="home">Home</a>
+  <a href="../updates/index.html" data-search="updates changelog whats new">Updates Info</a>
   <a href="index.html" data-search="editor overview"$(if($active -eq 'overview'){' class="active"'})>Editor overview</a>
   <a href="hub.html" data-search="hub"$(if($active -eq 'hub'){' class="active"'})>Editor Hub</a>
 </nav>
 <nav class="nav-section">
   <h3>Scene</h3>
   <a href="s3d-editor/index.html" data-search="s3deditor"$(if($active -eq 's3d'){' class="active"'})>3D Scene Editor</a>
-  <a href="map-editor.html" data-search="map"$(if($active -eq 'map'){' class="active"'})>Map Editor</a>
-  <a href="raycast-editor.html" data-search="raycast"$(if($active -eq 'raycast'){' class="active"'})>Raycast Editor</a>
+  <a href="s3d-editor/cinematic-editor.html" data-search="cinematic">Cinematic Editor</a>
+  <a href="s3d-editor/dialogs.html" data-search="tools editors catalog">S3D Tools catalog</a>
 </nav>
 <nav class="nav-section">
   <h3>Shading and FX</h3>
   <a href="material-editor/index.html" data-search="material"$(if($active -eq 'material'){' class="active"'})>Material Editor</a>
-  <a href="fx-designer.html" data-search="fx"$(if($active -eq 'fx'){' class="active"'})>FX Designer</a>
   <a href="s3d-particle-fx.html" data-search="particle"$(if($active -eq 's3dpfx'){' class="active"'})>S3D Particle FX</a>
-  <a href="postprocess.html" data-search="post"$(if($active -eq 'post'){' class="active"'})>Post Process</a>
 </nav>
 <nav class="nav-section">
   <h3>UI and logic</h3>
@@ -124,6 +123,12 @@ function NavEditor([string]$active) {
 <nav class="nav-section">
   <h3>Project</h3>
   <a href="project-manager.html" data-search="project"$(if($active -eq 'project'){' class="active"'})>Project Manager</a>
+</nav>
+<nav class="nav-section">
+  <h3>Legacy</h3>
+  <a href="map-editor.html" data-search="map"$(if($active -eq 'map'){' class="active"'})>Map Editor</a>
+  <a href="fx-designer.html" data-search="fx"$(if($active -eq 'fx'){' class="active"'})>FX Designer</a>
+  <a href="postprocess.html" data-search="post"$(if($active -eq 'post'){' class="active"'})>Post Process</a>
 </nav>
 <nav class="nav-section">
   <h3>Also</h3>
@@ -771,8 +776,8 @@ CreateSplitLayout / MountSplitLayout / LayoutSplit</span>
         <span class="fn">ApplyStandardChrome</span>(<span class="kw">new</span> <span class="ty">Vector2</span>(520, 420), <span class="st">"My Tools"</span>);
 
         <span class="kw">var</span> root = <span class="fn">CreateVBox</span>(<span class="kw">new</span> <span class="ty">Vector2</span>(500, 380), pad: 12, interval: 10);
-        <span class="fn">AddCheckboxRow</span>(root, <span class="st">"Enable feature"</span>, on => { /* ... */ });
-        <span class="fn">AddSliderRow</span>(root, <span class="st">"Intensity"</span>, 0.5f, v => { /* ... */ });
+        <span class="fn">AddCheckboxRow</span>(root, <span class="st">"Enable feature"</span>, on => { });
+        <span class="fn">AddSliderRow</span>(root, <span class="st">"Intensity"</span>, 0.5f, v => { });
         <span class="fn">AddChild</span>(root);
     }
 }</code></pre>
@@ -793,13 +798,10 @@ CreateSplitLayout / MountSplitLayout / LayoutSplit</span>
     {
         Title = <span class="st">"My Panel"</span>;
         Size = <span class="kw">new</span> <span class="ty">Vector2</span>(320, 480);
-        <span class="cm">// AddChild widgets...</span>
     }
 }
 
-<span class="cm">// In S3DEditor / state InitState:</span>
-UI.<span class="fn">AddControl</span>(myPanel);
-<span class="cm">// or: UI.Dock.DockWindow(myPanel, DockArea.Right);</span></code></pre>
+UI.<span class="fn">AddControl</span>(myPanel);</code></pre>
 
 <div class="callout">
   <strong>Related:</strong> Hub workspaces are documented under <a href="../../editor/index.html">Editor tools</a>. Visual layout authoring: <a href="../../editor/gui-designer.html">GUI Designer</a>.
@@ -809,16 +811,28 @@ UI.<span class="fn">AddControl</span>(myPanel);
 # ---- Editor tools ----
 $edOverview = Page "Editor tools" '<a href="../index.html">Docs</a><span class="sep">/</span><span>Editor</span>' (NavEditor 'overview') @"
 <h1>Editor tools</h1>
-<p class="lead">Workspaces launched from the Editor Hub. Each entry opens a state (for example <code class="inline">S3DEditor</code>).</p>
+<p class="lead">Workspaces shown on the Editor Hub. Each card opens a state (for example <code class="inline">S3DEditor</code>).</p>
 <div class="card-grid">
   <a class="card" href="hub.html"><h3>Editor Hub</h3><p>Launcher, categories, search, pins.</p><div class="meta">home</div></a>
-  <a class="card" href="s3d-editor/index.html"><h3>3D Scene Editor</h3><p>Levels, entities, play preview.</p><div class="meta">S3DEditor</div></a>
+  <a class="card" href="s3d-editor/index.html"><h3>3D Scene Editor</h3><p>Levels, Tools, Editors, play preview.</p><div class="meta">S3DEditor</div></a>
   <a class="card" href="material-editor/index.html"><h3>Material Editor</h3><p>Shaders and surfaces.</p><div class="meta">SMaterialEditor</div></a>
   <a class="card" href="s3d-particle-fx.html"><h3>S3D Particle FX</h3><p>3D FX with scene preview.</p><div class="meta">S3DParticleFX</div></a>
   <a class="card" href="gui-designer.html"><h3>GUI Designer</h3><p>Visual UI layouts.</p><div class="meta">SGUIDesigner</div></a>
+  <a class="card" href="logic-graph.html"><h3>Logic Graph Editor</h3><p>Visual gameplay logic graphs.</p><div class="meta">SLogicGraphEditor</div></a>
+  <a class="card" href="code-editor.html"><h3>Code Editor</h3><p>C# gameplay and UI scripts.</p><div class="meta">SCodeEditor</div></a>
   <a class="card" href="project-manager.html"><h3>Project Manager</h3><p>Settings and packaging.</p><div class="meta">SProjectManager</div></a>
 </div>
-<p>Code UI for custom panels: <a href="../api/gui/index.html">GUI API</a>.</p>
+<h2>S3DEditor tools and windows</h2>
+<p>Inside the 3D Scene Editor: settings dialogs, Tools windows, and the Editors menu. Full list: <a href="s3d-editor/dialogs.html">Tools and Editors catalog</a>.</p>
+<div class="card-grid">
+  <a class="card" href="s3d-editor/cinematic-editor.html"><h3>Cinematic Editor</h3><p>Timeline and camera shots.</p><div class="meta">Editors</div></a>
+  <a class="card" href="s3d-editor/conversation-editor.html"><h3>Conversation Editor</h3><p>Dialog trees (.conv).</p><div class="meta">Editors</div></a>
+  <a class="card" href="s3d-editor/event-editor.html"><h3>Event Editor</h3><p>Action sequences (.event).</p><div class="meta">Editors</div></a>
+  <a class="card" href="s3d-editor/render-settings.html"><h3>Render Settings</h3><p>VSM, bloom, environment.</p><div class="meta">Tools</div></a>
+  <a class="card" href="s3d-editor/global-settings.html"><h3>Global Settings</h3><p>Display HDR.</p><div class="meta">Tools</div></a>
+  <a class="card" href="s3d-editor/post-processes.html"><h3>Post Processes</h3><p>Effect stack.</p><div class="meta">Tools</div></a>
+</div>
+<p>Code UI for custom panels: <a href="../api/gui/index.html">GUI API</a>. Changelog: <a href="../updates/index.html">Updates Info</a>.</p>
 "@ ".."
 
 $hub = Page "Editor Hub" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Hub</span>' (NavEditor 'hub') @"
@@ -826,13 +840,13 @@ $hub = Page "Editor Hub" '<a href="../index.html">Docs</a><span class="sep">/</s
 <p class="lead">Workspace launcher. Filter by category, pin favorites, search by title or tags.</p>
 <table class="api-table">
   <tr><th>Category</th><th>Workspaces</th></tr>
-  <tr><td>Scene</td><td>3D Scene Editor, Map Editor, Raycast Editor</td></tr>
-  <tr><td>Shading</td><td>Material, FX Designer, S3D Particle FX, Post Process</td></tr>
-  <tr><td>UI</td><td>GUI Designer, Logic Graph, Code Editor</td></tr>
-  <tr><td>Project</td><td>Project Manager</td></tr>
-  <tr><td>Development</td><td>Engine Test, Docking Test</td></tr>
+  <tr><td>Scene</td><td>3D Scene Editor (pinned)</td></tr>
+  <tr><td>Shading</td><td>Material Editor (pinned), S3D Particle FX</td></tr>
+  <tr><td>UI</td><td>GUI Designer, Logic Graph Editor, Code Editor</td></tr>
+  <tr><td>Project</td><td>Project Manager (pinned)</td></tr>
 </table>
 <p>Default pins: 3D Scene Editor, Material Editor, Project Manager.</p>
+<p>Map Editor, FX Designer, and Post Process Designer exist as editor states but are hidden from Hub cards.</p>
 "@ ".."
 
 $s3d = Page "3D Scene Editor" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>S3D</span>' (NavEditor 's3d') @"
@@ -843,20 +857,22 @@ $s3d = Page "3D Scene Editor" '<a href="../index.html">Docs</a><span class="sep"
   <li>Drag content from the browser into the viewport or graph.</li>
   <li>Properties panel for exposed fields; GraphNode refs support drag-drop.</li>
   <li>Play runs <code class="inline">OnInit</code> / <code class="inline">Update</code>; particle systems rebind for FX nodes.</li>
+  <li>Tools and Editors menus: Render / Global / Post / Scene / GUI settings, Lightmapper, CSG, Blend Space, Navigation, Terrain, Cinematic, Conversation, Event.</li>
   <li>Custom tool windows: subclass <code class="inline">IEditorWindow</code> (see <a href="../api/gui/editor.html">Editor windows</a>).</li>
 </ul>
+<p><strong>Full reference:</strong> <a href="s3d-editor/index.html">3D Scene Editor docs</a> (panels, every Tools / Editors page). Catalog: <a href="s3d-editor/dialogs.html">Tools and Editors</a>.</p>
 "@ ".."
 
 $mapEd = Page "Map Editor" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Map</span>' (NavEditor 'map') @"
 <h1>Map Editor</h1>
 <p class="lead"><code class="inline">SMapEditor</code> -- 2D maps, tiles, and layout data.</p>
-<p>Open from Hub - Scene - Map Editor.</p>
+<p>This workspace is not currently shown on the Editor Hub (legacy/advanced).</p>
 "@ ".."
 
 $rayEd = Page "Raycast Editor" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Raycast</span>' (NavEditor 'raycast') @"
 <h1>Raycast Editor</h1>
 <p class="lead"><code class="inline">SRaycastEditor</code> -- debug physics queries and traces.</p>
-<p>Runtime APIs: <a href="../api/raycasting.html">Raycasting</a>, <a href="../api/timing-debug.html">DebugDraw</a>.</p>
+<p>This tool is not a Hub workspace. Runtime APIs: <a href="../api/raycasting.html">Raycasting</a>, <a href="../api/timing-debug.html">DebugDraw</a>.</p>
 "@ ".."
 
 $mat = Page "Material Editor" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Material</span>' (NavEditor 'material') @"
@@ -868,7 +884,7 @@ $mat = Page "Material Editor" '<a href="../index.html">Docs</a><span class="sep"
 $fx = Page "FX Designer" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>FX</span>' (NavEditor 'fx') @"
 <h1>FX Designer</h1>
 <p class="lead"><code class="inline">SFXDesigner</code> -- particle systems and emitters.</p>
-<p>For 3D docked authoring with scene preview, use <a href="s3d-particle-fx.html">S3D Particle FX</a>.</p>
+<p>This workspace is not currently shown on the Editor Hub (legacy/advanced). For 3D docked authoring with scene preview, use <a href="s3d-particle-fx.html">S3D Particle FX</a>.</p>
 "@ ".."
 
 $s3dpfx = Page "S3D Particle FX" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Particle FX</span>' (NavEditor 's3dpfx') @"
@@ -884,6 +900,7 @@ $s3dpfx = Page "S3D Particle FX" '<a href="../index.html">Docs</a><span class="s
 $post = Page "Post Process" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Post</span>' (NavEditor 'post') @"
 <h1>Post Process Designer</h1>
 <p class="lead"><code class="inline">SPostProcessDesigner</code> -- bloom, color grading, and screen-space effects.</p>
+<p>This workspace is not currently shown on the Editor Hub (legacy/advanced).</p>
 "@ ".."
 
 $guiDes = Page "GUI Designer" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>GUI Designer</span>' (NavEditor 'gui') @"
@@ -905,7 +922,7 @@ $logic = Page "Logic Graph" '<a href="../index.html">Docs</a><span class="sep">/
 
 $code = Page "Code Editor" '<a href="../index.html">Docs</a><span class="sep">/</span><a href="index.html">Editor</a><span class="sep">/</span><span>Code</span>' (NavEditor 'code') @"
 <h1>Code Editor</h1>
-<p class="lead"><code class="inline">SCodeEditor</code> -- edit C# gameplay and UI scripts in the hub.</p>
+<p class="lead"><code class="inline">SCodeEditor</code> -- edit C# gameplay and UI scripts. Open it from the Hub UI category.</p>
 <p>Typical bases: <a href="../api/gamenode.html">GameNode</a>, <a href="../api/gui/editor.html">IEditorWindow</a>.</p>
 "@ ".."
 

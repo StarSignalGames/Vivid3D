@@ -1,8 +1,6 @@
 using Virtual3D.UI;
 using Virtual3D.World;
 
-// Tutorial 11 - Raycast aiming
-
 public class ArenaPlayer : GameNode
 {
     [ShowInEditor, Range(1f, 12f)]
@@ -25,11 +23,8 @@ public class ArenaPlayer : GameNode
         if (hit.Hit)
         {
             DebugDraw.Sphere(hit.Position, 0.12f, duration: 0.1f);
-            bool aimedAtOrb = hit.HitGameNode?.HasTag("orb") == true;
-            if (aimedAtOrb)
-            {
-                // Accept this aim target for collect / feedback logic.
-            }
+            if (hit.HitGameNode?.HasTag("orb") == true)
+                DebugDraw.Sphere(hit.Position, 0.25f, duration: 0.15f);
         }
     }
 }

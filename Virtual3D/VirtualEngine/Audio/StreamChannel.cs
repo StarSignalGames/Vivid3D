@@ -101,6 +101,16 @@ namespace Virtual3D.Audio
 
         private double _globalTimeOffset = 0;
         private System.Collections.Generic.Queue<double> _bufferDurations = new System.Collections.Generic.Queue<double>();
+
+        /// <summary>Seed the playback clock when starting mid-clip (cinematic scrub).</summary>
+        public void SetPlaybackOrigin(float seconds)
+        {
+            lock (_lock)
+            {
+                _globalTimeOffset = Math.Max(0.0, seconds);
+                _bufferDurations.Clear();
+            }
+        }
         
         public float PlaybackPosition
         {

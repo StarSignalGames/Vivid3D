@@ -155,6 +155,19 @@ namespace Virtual3D.Draw
             }
             return PbrSkyTimePreset.Custom;
         }
+
+        /// <summary>Restore factory PBR sky parameters (File → New Scene / Reset Defaults).</summary>
+        public static void ResetToDefaults()
+        {
+            DayOfYear = 174;
+            LatitudeDeg = 51.5f;
+            LongitudeDeg = 0f;
+            PlayRate = 0f;
+            StarSeed = 42.17f;
+            LastIblBakeHours = float.NaN;
+            ForceIblRebake = true;
+            ApplyTimePreset(PbrSkyTimePreset.Afternoon);
+        }
     }
 
     /// <summary>
@@ -246,6 +259,27 @@ namespace Virtual3D.Draw
         }
 
         public static void MarkTemporalDirty() => TemporalRevision++;
+
+        /// <summary>Restore factory cloud / shaft parameters and force rebake (New Scene / Reset Defaults).</summary>
+        public static void ResetToDefaults()
+        {
+            Enabled = false;
+            EnableEpipolarShafts = true;
+            EnableCloudShadows = true;
+            EnableCloudShadowGroundApply = false;
+            EnableSunVolumetric = false;
+            Seed = 1337;
+            Center = new Vector3(0f, 850f, 0f);
+            HalfExtents = new Vector3(2000f, 600f, 2000f);
+            WindOffset = Vector3.Zero;
+            WindDirection = new Vector3(1f, 0f, 0.25f);
+            GodRayIntensity = 0f;
+            ApplyAmountPreset(CloudAmountPreset.Medium);
+            ApplyQualityPreset(CloudQualityPreset.Medium);
+            ApplyWindPreset(CloudWindPreset.Moderate);
+            ApplyShaftStrengthPreset(CloudShaftStrengthPreset.Medium);
+            MarkBakeDirty();
+        }
 
         public static void ApplyAmountPreset(CloudAmountPreset preset)
         {

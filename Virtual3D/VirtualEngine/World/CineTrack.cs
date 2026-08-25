@@ -28,27 +28,53 @@ namespace Virtual3D.World
     [JsonDerivedType(typeof(CineParticleTrack), typeDiscriminator: "particle")]
     [JsonDerivedType(typeof(Cine3DSoundTrack), typeDiscriminator: "sound3d")]
     [JsonDerivedType(typeof(CineSkeletalAnimTrack), typeDiscriminator: "skeletal")]
+    [JsonDerivedType(typeof(CineCameraShotTrack), typeDiscriminator: "camerashot")]
     public abstract class CineTrackBase
     {
         /// <summary>Display name of the track (e.g. "Camera Position", "Music Volume").</summary>
+        [ShowInEditor]
+        [Category("Track")]
         public string Name { get; set; } = "Track";
+
+        /// <summary>Optional folder label for editor grouping (empty = root).</summary>
+        [ShowInEditor]
+        [Category("Track")]
+        [Description("Group this track under a named folder in the cinematic editor.")]
+        public string FolderName { get; set; } = "";
 
         /// <summary>Whether this track is enabled for playback.</summary>
         public bool IsEnabled { get; set; } = true;
 
         /// <summary>Whether this track is muted (skipped during playback but kept in data).</summary>
+        [ShowInEditor]
+        [Category("Track")]
         public bool IsMuted { get; set; } = false;
 
+        /// <summary>
+        /// When any track is soloed, only soloed tracks play. Independent of mute
+        /// (a soloed+muted track still does not play).
+        /// </summary>
+        [ShowInEditor]
+        [Category("Track")]
+        public bool IsSoloed { get; set; } = false;
+
         /// <summary>Whether this track is locked from editing.</summary>
+        [ShowInEditor]
+        [Category("Track")]
         public bool IsLocked { get; set; } = false;
 
-        /// <summary>Track color for the editor timeline.</summary>
-        [JsonIgnore]
+        /// <summary>Track color for the editor timeline (serialized).</summary>
+        [ShowInEditor]
+        [Category("Track")]
         public Vector4 TrackColor { get; set; } = new Vector4(0.4f, 0.6f, 0.9f, 1.0f);
 
         /// <summary>Whether this track is expanded in the editor.</summary>
         [JsonIgnore]
         public bool IsExpanded { get; set; } = true;
+
+        /// <summary>Editor-only: folder header collapse state lives on GameCine.</summary>
+        [JsonIgnore]
+        public bool IsFolderHeader { get; set; }
 
         /// <summary>Returns the total number of keyframes in this track.</summary>
         public abstract int KeyframeCount { get; }
@@ -105,6 +131,11 @@ namespace Virtual3D.World
 
         /// <summary>Called when the cinematic resumes after <see cref="Pause"/>.</summary>
         public virtual void Resume() { }
+
+        /// <summary>
+        /// Editor-only: scrub audible preview under the playhead (does not require Playing state).
+        /// </summary>
+        public virtual void ScrubAudio(float time, object? context = null) { }
 
         /// <summary>Finds a keyframe index within a specific time tolerance. Returns -1 if not found.</summary>
         public abstract int FindKeyframeIndexAt(float time, float tolerance);

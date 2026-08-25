@@ -8,46 +8,46 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 # id, file, name, kind (editor|script|both), tier (simple|medium|complex), blurb
 $Gems = @(
-  @{ Id="ghost-ledger"; File="01-ghost-ledger.html"; Name="Ghost Ledger"; Kind="editor"; Tier="simple";
-     Blurb="Find drifted nodes with Scene Graph search before they haunt the hierarchy forever." }
-  @{ Id="soft-latch"; File="02-soft-latch.html"; Name="Soft Latch"; Kind="editor"; Tier="simple";
-     Blurb="Pin Properties so the inspector stays locked while you click around the stage." }
-  @{ Id="chrome-mirage"; File="03-chrome-mirage.html"; Name="Chrome Mirage"; Kind="editor"; Tier="simple";
-     Blurb="Pull metallic down so meshes stop dissolving into the sky IBL." }
-  @{ Id="whisper-axis"; File="04-whisper-axis.html"; Name="Whisper Axis"; Kind="script"; Tier="simple";
-     Blurb="Deadzone the Move stick so micro-noise cannot jitter your actor every frame." }
-  @{ Id="ember-tick"; File="05-ember-tick.html"; Name="Ember Tick"; Kind="script"; Tier="simple";
-     Blurb="A one-float cooldown that cools with dt and never goes negative." }
-  @{ Id="silk-ray"; File="06-silk-ray.html"; Name="Silk Ray"; Kind="script"; Tier="simple";
-     Blurb="RayCastForward with an explicit Miss endpoint so empty space still draws a line." }
-  @{ Id="hitchhiker-nodes"; File="07-hitchhiker-nodes.html"; Name="Hitchhiker Nodes"; Kind="both"; Tier="simple";
-     Blurb="Empty waypoint nodes as authored destinations FindChildByName can hitch onto." }
-  @{ Id="gravity-gossip"; File="08-gravity-gossip.html"; Name="Gravity Gossip"; Kind="script"; Tier="medium";
-     Blurb="Jump only on a pressed edge while IsGrounded whispers that the floor is real." }
-  @{ Id="pocket-watch"; File="09-pocket-watch.html"; Name="Pocket Watch"; Kind="script"; Tier="medium";
-     Blurb="Schedule InvokeAfter once at the event boundary, never every Update tick." }
-  @{ Id="velvet-socket"; File="10-velvet-socket.html"; Name="Velvet Socket"; Kind="both"; Tier="medium";
-     Blurb="A child empty as a muzzle socket, cached once with GetChild in OnInit." }
-  @{ Id="arc-reactor"; File="11-arc-reactor.html"; Name="Arc Reactor"; Kind="editor"; Tier="medium";
-     Blurb="Tune point light range and intensity so the room glows without white wash." }
-  @{ Id="strobe-brand"; File="12-strobe-brand.html"; Name="Strobe Brand"; Kind="both"; Tier="medium";
-     Blurb="Swap a LoadMaterial brand onto a mesh at runtime with SetMaterial." }
-  @{ Id="doppelganger-cam"; File="13-doppelganger-cam.html"; Name="Doppelganger Cam"; Kind="script"; Tier="medium";
-     Blurb="A camera actor that Follows its twin and SmoothLookAts the subject." }
-  @{ Id="paper-trail"; File="14-paper-trail.html"; Name="Paper Trail"; Kind="script"; Tier="medium";
-     Blurb="Toggle DebugDraw rays, spheres, and normals behind a Debug action." }
-  @{ Id="stage-whisper"; File="15-stage-whisper.html"; Name="Stage Whisper"; Kind="both"; Tier="complex";
-     Blurb="State loads a UI layout and only whispers to controls FindControl actually finds." }
-  @{ Id="quantum-cage"; File="16-quantum-cage.html"; Name="Quantum Cage"; Kind="both"; Tier="complex";
-     Blurb="Boundary-tagged walls plus a soft clamp against FindNodesWithTag results." }
-  @{ Id="phantom-cargo"; File="17-phantom-cargo.html"; Name="Phantom Cargo"; Kind="both"; Tier="complex";
-     Blurb="LoadV3d PrimaryNode parenting: cargo appears without inventing SetVisual." }
-  @{ Id="latchbox"; File="18-latchbox.html"; Name="Latchbox"; Kind="script"; Tier="complex";
-     Blurb="A phase enum that latches Won or Lost and freezes scoring until restart." }
-  @{ Id="timefold"; File="19-timefold.html"; Name="Timefold"; Kind="both"; Tier="complex";
-     Blurb="Round restart: ResetPose, Destroy runtime actors, spawn a fresh beat." }
-  @{ Id="eclipse-pass"; File="20-eclipse-pass.html"; Name="Eclipse Pass"; Kind="editor"; Tier="complex";
-     Blurb="Key directional light plus two tinted points for mood without bloom blowout." }
+  @{ Id="ghost-ledger"; File="01-ghost-ledger.html"; Name="Scene Graph Search"; Kind="editor"; Tier="simple";
+     Blurb="Use Scene Graph search to find and rename nodes without scrolling the full tree." }
+  @{ Id="soft-latch"; File="02-soft-latch.html"; Name="Pin Properties"; Kind="editor"; Tier="simple";
+     Blurb="Pin Properties so the inspector stays on one node while you click elsewhere." }
+  @{ Id="chrome-mirage"; File="03-chrome-mirage.html"; Name="Fix Chrome Materials"; Kind="editor"; Tier="simple";
+     Blurb="Lower metallic and raise roughness so meshes do not mirror the sky IBL." }
+  @{ Id="whisper-axis"; File="04-whisper-axis.html"; Name="Move Deadzone"; Kind="script"; Tier="simple";
+     Blurb="Ignore small Move stick values so stick noise does not move the actor every frame." }
+  @{ Id="ember-tick"; File="05-ember-tick.html"; Name="Cooldown Timer"; Kind="script"; Tier="simple";
+     Blurb="A single float that counts down with dt and stays at zero when idle." }
+  @{ Id="silk-ray"; File="06-silk-ray.html"; Name="Raycast Debug Line"; Kind="script"; Tier="simple";
+     Blurb="Draw RayCastForward with an explicit miss endpoint so misses still show a line." }
+  @{ Id="hitchhiker-nodes"; File="07-hitchhiker-nodes.html"; Name="Named Waypoints"; Kind="both"; Tier="simple";
+     Blurb="Empty named nodes as destinations that FindChildByName can resolve at runtime." }
+  @{ Id="gravity-gossip"; File="08-gravity-gossip.html"; Name="Grounded Jump"; Kind="script"; Tier="medium";
+     Blurb="Apply jump impulse only on a pressed edge while IsGrounded reports contact." }
+  @{ Id="pocket-watch"; File="09-pocket-watch.html"; Name="InvokeAfter Once"; Kind="script"; Tier="medium";
+     Blurb="Call InvokeAfter once at the event, not every Update frame." }
+  @{ Id="velvet-socket"; File="10-velvet-socket.html"; Name="Muzzle Socket Child"; Kind="both"; Tier="medium";
+     Blurb="A child empty as a muzzle socket, found once with FindChildByName in OnInit." }
+  @{ Id="arc-reactor"; File="11-arc-reactor.html"; Name="Point Light Tuning"; Kind="editor"; Tier="medium";
+     Blurb="Set point light intensity and range so the area reads without washing out." }
+  @{ Id="strobe-brand"; File="12-strobe-brand.html"; Name="Runtime SetMaterial"; Kind="both"; Tier="medium";
+     Blurb="Load a material and assign it to a mesh at runtime with SetMaterial." }
+  @{ Id="doppelganger-cam"; File="13-doppelganger-cam.html"; Name="Follow Camera"; Kind="script"; Tier="medium";
+     Blurb="A camera actor that Follows a target and SmoothLookAts its world position." }
+  @{ Id="paper-trail"; File="14-paper-trail.html"; Name="DebugDraw Toggle"; Kind="script"; Tier="medium";
+     Blurb="Toggle DebugDraw rays and normals behind an input action." }
+  @{ Id="stage-whisper"; File="15-stage-whisper.html"; Name="FindControl HUD"; Kind="both"; Tier="complex";
+     Blurb="A State loads a UI layout and updates controls only when FindControl succeeds." }
+  @{ Id="quantum-cage"; File="16-quantum-cage.html"; Name="Tagged Boundaries"; Kind="both"; Tier="complex";
+     Blurb="Tag walls as boundary and optionally soft-clamp against FindNodesWithTag results." }
+  @{ Id="phantom-cargo"; File="17-phantom-cargo.html"; Name="LoadV3d Child"; Kind="both"; Tier="complex";
+     Blurb="Parent LoadV3d PrimaryNode as a child; there is no SetVisual API." }
+  @{ Id="latchbox"; File="18-latchbox.html"; Name="Round Phase Enum"; Kind="script"; Tier="complex";
+     Blurb="A phase enum that locks to Won or Lost and stops scoring until restart." }
+  @{ Id="timefold"; File="19-timefold.html"; Name="Round Restart"; Kind="both"; Tier="complex";
+     Blurb="Reset pose, destroy runtime actors, and clear the spawn list for a new round." }
+  @{ Id="eclipse-pass"; File="20-eclipse-pass.html"; Name="Three-Light Setup"; Kind="editor"; Tier="complex";
+     Blurb="One directional key plus two tinted points for readable lighting without blowout." }
 )
 
 function KindBadge([string]$kind) {
@@ -146,9 +146,9 @@ function GemPage([hashtable]$g, [string]$body) {
   $idx = [array]::IndexOf(($Gems | ForEach-Object { $_.Id }), $g.Id)
   $nextHtml = if ($idx -ge 0 -and $idx -lt ($Gems.Count - 1)) {
     $n = $Gems[$idx + 1]
-    "<p>Next gem: <a href=`"$($n.File)`">$($n.Name)</a>.</p>"
+    "<p>Next: <a href=`"$($n.File)`">$($n.Name)</a>.</p>"
   } else {
-    '<p>Next: return to the <a href="index.html">Gems overview</a> and pick another spark.</p>'
+    '<p>Back to <a href="index.html">gems overview</a>.</p>'
   }
   $badges = "$(KindBadge $g.Kind) $(TierBadge $g.Tier)"
 @"
@@ -178,36 +178,34 @@ $cards = ($Gems | ForEach-Object {
 
 $pages["index.html"] = Page "Virtual3D Gems" $B "index" @"
 <h1>Virtual3D Gems</h1>
-<p class="lead">A vault of one-off techniques. Each gem stands alone: editor craft, script craft, or both. They are not a tutorial trail and not aimed at a single game.</p>
-<p>Browse simple sparks first, then medium tricks, then complex latches. Filter the sidebar by name or kind.</p>
+<p class="lead">Short standalone tips for the editor and C# scripts. Not a tutorial sequence.</p>
+<p>Browse simple first, then medium, then complex. Filter the sidebar by name or kind.</p>
 <div class="card-grid">
 $cards
 </div>
 "@
 
 # --- Gem bodies ---
-$pages["01-ghost-ledger.html"] = Page "Ghost Ledger" "$B<span class='sep'>/</span><span>Ghost Ledger</span>" "ghost-ledger" (GemPage $Gems[0] @"
+$pages["01-ghost-ledger.html"] = Page "Scene Graph Search" "$B<span class='sep'>/</span><span>Scene Graph Search</span>" "ghost-ledger" (GemPage $Gems[0] @"
 <h2>Do this</h2>
 <ol>
   <li>Open Scene Graph in the 3D Scene Editor.</li>
-  <li>Type part of a drifted node name into the search field.</li>
-  <li>Expand matches until the ghost is selected, then rename it to a lasting role name.</li>
+  <li>Type part of a node name into the search field.</li>
+  <li>Expand matches until the node is selected, then rename it to a clear role name.</li>
 </ol>
-<div class="callout"><strong>Why it shines:</strong> Search filters the ledger without scrolling a ruined hierarchy. Empty or duplicate temporary names stop being invisible.</div>
 "@)
 
-$pages["02-soft-latch.html"] = Page "Soft Latch" "$B<span class='sep'>/</span><span>Soft Latch</span>" "soft-latch" (GemPage $Gems[1] @"
+$pages["02-soft-latch.html"] = Page "Pin Properties" "$B<span class='sep'>/</span><span>Pin Properties</span>" "soft-latch" (GemPage $Gems[1] @"
 <h2>Do this</h2>
 <ol>
-  <li>Select the node whose Properties you need to edit carefully.</li>
-  <li>Enable the Properties pin / latch so the inspector will not follow every new click.</li>
-  <li>Click floor, lights, or gizmos freely; Properties stay locked to the latched node.</li>
+  <li>Select the node whose Properties you need to edit.</li>
+  <li>Enable the Properties pin so the inspector does not follow every new click.</li>
+  <li>Click floor, lights, or gizmos freely; Properties stay locked to the pinned node.</li>
   <li>Unpin when you want selection to drive the inspector again.</li>
 </ol>
-<div class="callout"><strong>Why it shines:</strong> Multi-step transform and material edits stop dying every time you frame the camera or pick another prop.</div>
 "@)
 
-$pages["03-chrome-mirage.html"] = Page "Chrome Mirage" "$B<span class='sep'>/</span><span>Chrome Mirage</span>" "chrome-mirage" (GemPage $Gems[2] @"
+$pages["03-chrome-mirage.html"] = Page "Fix Chrome Materials" "$B<span class='sep'>/</span><span>Fix Chrome Materials</span>" "chrome-mirage" (GemPage $Gems[2] @"
 <h2>Do this</h2>
 <ol>
   <li>Select a mesh that looks washed into the skybox or void.</li>
@@ -215,10 +213,10 @@ $pages["03-chrome-mirage.html"] = Page "Chrome Mirage" "$B<span class='sep'>/</s
   <li>Drop metallic toward ~0.05-0.15 and raise roughness toward ~0.45-0.8.</li>
   <li>Confirm albedo color still reads against the horizon.</li>
 </ol>
-<div class="callout"><strong>Why it shines:</strong> Default PBR can ship near-chrome. High metallic mirrors the IBL and the mesh looks like an empty scrap.</div>
+<div class="callout"><strong>Note:</strong> High metallic mirrors the IBL, so default PBR can look like chrome even when that was not intended.</div>
 "@)
 
-$pages["04-whisper-axis.html"] = Page "Whisper Axis" "$B<span class='sep'>/</span><span>Whisper Axis</span>" "whisper-axis" (GemPage $Gems[3] @"
+$pages["04-whisper-axis.html"] = Page "Move Deadzone" "$B<span class='sep'>/</span><span>Move Deadzone</span>" "whisper-axis" (GemPage $Gems[3] @"
 <h2>Script</h2>
 <pre><code><span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
 {
@@ -229,50 +227,46 @@ $pages["04-whisper-axis.html"] = Page "Whisper Axis" "$B<span class='sep'>/</spa
 
     <span class="fn">MoveAlong</span>(direction, Speed * dt, <span class="ty">TransformSpace</span>.World);
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Tiny stick noise never becomes perpetual motion. Facing and SmoothLookAt stay quiet until the player means to move.</div>
 "@)
 
-$pages["05-ember-tick.html"] = Page "Ember Tick" "$B<span class='sep'>/</span><span>Ember Tick</span>" "ember-tick" (GemPage $Gems[4] @"
+$pages["05-ember-tick.html"] = Page "Cooldown Timer" "$B<span class='sep'>/</span><span>Cooldown Timer</span>" "ember-tick" (GemPage $Gems[4] @"
 <h2>Script</h2>
-<pre><code><span class="kw">private float</span> _ember;
+<pre><code><span class="kw">private float</span> _cooldown;
 
 <span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
 {
-    _ember = MathF.<span class="fn">Max</span>(0f, _ember - dt);
-    <span class="kw">if</span> (CurrentInput.<span class="fn">IsActionPressed</span>(<span class="st">"Fire"</span>) &amp;&amp; _ember == 0f)
+    _cooldown = MathF.<span class="fn">Max</span>(0f, _cooldown - dt);
+    <span class="kw">if</span> (CurrentInput.<span class="fn">IsActionPressed</span>(<span class="st">"Fire"</span>) &amp;&amp; _cooldown == 0f)
     {
-        <span class="comment">// spark once</span>
-        _ember = 0.65f;
+        _cooldown = 0.65f;
     }
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> One float is a timer, a gate, and a UI readout candidate. Clamp at zero so overshoot never stores phantom time.</div>
 "@)
 
-$pages["06-silk-ray.html"] = Page "Silk Ray" "$B<span class='sep'>/</span><span>Silk Ray</span>" "silk-ray" (GemPage $Gems[5] @"
+$pages["06-silk-ray.html"] = Page "Raycast Debug Line" "$B<span class='sep'>/</span><span>Raycast Debug Line</span>" "silk-ray" (GemPage $Gems[5] @"
 <h2>Script</h2>
 <pre><code><span class="kw">var</span> hit = <span class="fn">RayCastForward</span>(18f);
 <span class="kw">var</span> end = hit.Hit ? hit.Position : WorldPosition + Forward * 18f;
 DebugDraw.<span class="fn">Line</span>(WorldPosition, end);
 <span class="kw">if</span> (hit.Hit)
     DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.1f);</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Miss space still has a silk endpoint. Never treat Position as gospel unless Hit is true.</div>
+<div class="callout"><strong>Note:</strong> Use <code class="inline">hit.Position</code> only when <code class="inline">hit.Hit</code> is true.</div>
 "@)
 
-$pages["07-hitchhiker-nodes.html"] = Page "Hitchhiker Nodes" "$B<span class='sep'>/</span><span>Hitchhiker Nodes</span>" "hitchhiker-nodes" (GemPage $Gems[6] @"
+$pages["07-hitchhiker-nodes.html"] = Page "Named Waypoints" "$B<span class='sep'>/</span><span>Named Waypoints</span>" "hitchhiker-nodes" (GemPage $Gems[6] @"
 <h2>Editor</h2>
 <ol>
-  <li>Create empty nodes named <code class="inline">WayNorth</code>, <code class="inline">WayEast</code>, <code class="inline">WayVault</code>.</li>
+  <li>Create empty nodes named <code class="inline">WayNorth</code>, <code class="inline">WayEast</code>, <code class="inline">WayWest</code>.</li>
   <li>Place them where pathing, cameras, or spawns should land.</li>
   <li>Leave them meshless; they are destinations, not props.</li>
 </ol>
 <h2>Script</h2>
-<pre><code><span class="kw">var</span> vault = <span class="fn">FindChildByName</span>(<span class="st">"WayVault"</span>);
-<span class="kw">if</span> (vault != <span class="kw">null</span>)
-    <span class="fn">MoveToward</span>(vault.WorldPosition, Speed * dt);</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Designers move hitching posts without recompiling. Code stays name-stable.</div>
+<pre><code><span class="kw">var</span> waypoint = <span class="fn">FindChildByName</span>(<span class="st">"WayWest"</span>);
+<span class="kw">if</span> (waypoint != <span class="kw">null</span>)
+    <span class="fn">MoveToward</span>(waypoint.WorldPosition, Speed * dt);</code></pre>
 "@)
 
-$pages["08-gravity-gossip.html"] = Page "Gravity Gossip" "$B<span class='sep'>/</span><span>Gravity Gossip</span>" "gravity-gossip" (GemPage $Gems[7] @"
+$pages["08-gravity-gossip.html"] = Page "Grounded Jump" "$B<span class='sep'>/</span><span>Grounded Jump</span>" "gravity-gossip" (GemPage $Gems[7] @"
 <h2>Script</h2>
 <pre><code><span class="kw">if</span> (CurrentInput.<span class="fn">IsActionPressed</span>(<span class="st">"Jump"</span>) &amp;&amp;
     <span class="fn">IsGrounded</span>(0.2f))
@@ -280,10 +274,10 @@ $pages["08-gravity-gossip.html"] = Page "Gravity Gossip" "$B<span class='sep'>/<
     <span class="fn">AddImpulse</span>(<span class="ty">Vector3</span>.UnitY * 6.5f,
         <span class="ty">TransformSpace</span>.World);
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Pressed is an edge; IsGrounded is gossip from a short down-probe. Held frames cannot rocket-jump forever.</div>
+<div class="callout"><strong>Note:</strong> <code class="inline">IsActionPressed</code> is an edge; holding Jump does not keep applying impulse.</div>
 "@)
 
-$pages["09-pocket-watch.html"] = Page "Pocket Watch" "$B<span class='sep'>/</span><span>Pocket Watch</span>" "pocket-watch" (GemPage $Gems[8] @"
+$pages["09-pocket-watch.html"] = Page "InvokeAfter Once" "$B<span class='sep'>/</span><span>InvokeAfter Once</span>" "pocket-watch" (GemPage $Gems[8] @"
 <h2>Script</h2>
 <pre><code><span class="kw">void</span> <span class="fn">OnCollected</span>()
 {
@@ -293,10 +287,10 @@ $pages["09-pocket-watch.html"] = Page "Pocket Watch" "$B<span class='sep'>/</spa
             NextSpawnPoint(), <span class="st">"RuntimeOrb"</span>);
     });
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Calling InvokeAfter every frame fills the pocket watch with hundreds of future jobs. Schedule at the edge of the event.</div>
+<div class="callout"><strong>Note:</strong> Calling <code class="inline">InvokeAfter</code> every frame schedules many overlapping jobs. Call it once when the event happens.</div>
 "@)
 
-$pages["10-velvet-socket.html"] = Page "Velvet Socket" "$B<span class='sep'>/</span><span>Velvet Socket</span>" "velvet-socket" (GemPage $Gems[9] @"
+$pages["10-velvet-socket.html"] = Page "Muzzle Socket Child" "$B<span class='sep'>/</span><span>Muzzle Socket Child</span>" "velvet-socket" (GemPage $Gems[9] @"
 <h2>Editor</h2>
 <ol>
   <li>Under the player create a child Cube or empty named <code class="inline">Muzzle</code>.</li>
@@ -317,21 +311,19 @@ $pages["10-velvet-socket.html"] = Page "Velvet Socket" "$B<span class='sep'>/</s
         <span class="st">"fx/muzzle.particlefx.json"</span>,
         _muzzle.WorldPosition);
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Art adjusts the velvet socket; Fire stays world-correct without hard-coded offsets.</div>
 "@)
 
-$pages["11-arc-reactor.html"] = Page "Arc Reactor" "$B<span class='sep'>/</span><span>Arc Reactor</span>" "arc-reactor" (GemPage $Gems[10] @"
+$pages["11-arc-reactor.html"] = Page "Point Light Tuning" "$B<span class='sep'>/</span><span>Point Light Tuning</span>" "arc-reactor" (GemPage $Gems[10] @"
 <h2>Do this</h2>
 <ol>
   <li>Add a Point light near the playable volume.</li>
   <li>Lower intensity first; widen range only until the floor and props read.</li>
-  <li>Keep CastShadows off for tiny accent reactors unless you budget for them.</li>
+  <li>Keep CastShadows off for small accent lights unless you budget for them.</li>
   <li>Compare two corners: one warm, one cool, both modest.</li>
 </ol>
-<div class="callout"><strong>Why it shines:</strong> Intensity and range are not substitutes. Overpowered arc reactors bleach the scene before narrative mood arrives.</div>
 "@)
 
-$pages["12-strobe-brand.html"] = Page "Strobe Brand" "$B<span class='sep'>/</span><span>Strobe Brand</span>" "strobe-brand" (GemPage $Gems[11] @"
+$pages["12-strobe-brand.html"] = Page "Runtime SetMaterial" "$B<span class='sep'>/</span><span>Runtime SetMaterial</span>" "strobe-brand" (GemPage $Gems[11] @"
 <h2>Editor</h2>
 <ol>
   <li>Author <code class="inline">materials/brand-hot.cs</code> and <code class="inline">materials/brand-cool.cs</code>.</li>
@@ -342,35 +334,33 @@ $pages["12-strobe-brand.html"] = Page "Strobe Brand" "$B<span class='sep'>/</spa
     <span class="st">"materials/brand-hot.cs"</span>);
 <span class="kw">if</span> (hot != <span class="kw">null</span>)
     <span class="fn">SetMaterial</span>(hot);</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Status, faction, and damage brands become data. SetMaterial keeps the mesh node; only the voice changes.</div>
 "@)
 
-$pages["13-doppelganger-cam.html"] = Page "Doppelganger Cam" "$B<span class='sep'>/</span><span>Doppelganger Cam</span>" "doppelganger-cam" (GemPage $Gems[12] @"
+$pages["13-doppelganger-cam.html"] = Page "Follow Camera" "$B<span class='sep'>/</span><span>Follow Camera</span>" "doppelganger-cam" (GemPage $Gems[12] @"
 <h2>Script</h2>
-<pre><code><span class="kw">public class</span> <span class="ty">DoppelgangerCam</span> : <span class="ty">GameNode</span>
+<pre><code><span class="kw">public class</span> <span class="ty">FollowCam</span> : <span class="ty">GameNode</span>
 {
-    [<span class="ty">ShowInEditor</span>] <span class="kw">public GameNode</span>? Twin { <span class="kw">get</span>; <span class="kw">set</span>; }
+    [<span class="ty">ShowInEditor</span>] <span class="kw">public GameNode</span>? Target { <span class="kw">get</span>; <span class="kw">set</span>; }
 
     <span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
     {
-        <span class="kw">if</span> (Twin == <span class="kw">null</span>) <span class="kw">return</span>;
-        <span class="fn">Follow</span>(Twin, <span class="kw">new</span> <span class="ty">Vector3</span>(0f, 7f, 11f), 6.5f, dt);
-        <span class="fn">SmoothLookAt</span>(Twin.WorldPosition, 5.5f * dt);
+        <span class="kw">if</span> (Target == <span class="kw">null</span>) <span class="kw">return</span>;
+        <span class="fn">Follow</span>(Target, <span class="kw">new</span> <span class="ty">Vector3</span>(0f, 7f, 11f), 6.5f, dt);
+        <span class="fn">SmoothLookAt</span>(Target.WorldPosition, 5.5f * dt);
     }
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> The camera is a second self that trails. Offset and smoothing are designer knobs, not buried math.</div>
 "@)
 
-$pages["14-paper-trail.html"] = Page "Paper Trail" "$B<span class='sep'>/</span><span>Paper Trail</span>" "paper-trail" (GemPage $Gems[13] @"
+$pages["14-paper-trail.html"] = Page "DebugDraw Toggle" "$B<span class='sep'>/</span><span>DebugDraw Toggle</span>" "paper-trail" (GemPage $Gems[13] @"
 <h2>Script</h2>
-<pre><code><span class="kw">private bool</span> _trail;
+<pre><code><span class="kw">private bool</span> _debugDraw;
 
 <span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
 {
     <span class="kw">if</span> (CurrentInput.<span class="fn">IsActionPressed</span>(<span class="st">"Interact"</span>))
-        _trail = !_trail;
+        _debugDraw = !_debugDraw;
 
-    <span class="kw">if</span> (!_trail) <span class="kw">return</span>;
+    <span class="kw">if</span> (!_debugDraw) <span class="kw">return</span>;
 
     <span class="kw">var</span> hit = <span class="fn">RayCastForward</span>(16f);
     <span class="kw">var</span> end = hit.Hit ? hit.Position : WorldPosition + Forward * 16f;
@@ -378,16 +368,15 @@ $pages["14-paper-trail.html"] = Page "Paper Trail" "$B<span class='sep'>/</span>
     <span class="kw">if</span> (hit.Hit)
         DebugDraw.<span class="fn">Line</span>(hit.Position, hit.Position + hit.Normal);
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> The trail is evidence you can fold away. Production play stays clean; debug space stays honest.</div>
 "@)
 
-$pages["15-stage-whisper.html"] = Page "Stage Whisper" "$B<span class='sep'>/</span><span>Stage Whisper</span>" "stage-whisper" (GemPage $Gems[14] @"
+$pages["15-stage-whisper.html"] = Page "FindControl HUD" "$B<span class='sep'>/</span><span>FindControl HUD</span>" "stage-whisper" (GemPage $Gems[14] @"
 <h2>Editor</h2>
 <ol>
   <li>In GUI Designer create <code class="inline">ui/stage.ui</code> with a TextLabel named exactly <code class="inline">Cue Label</code>.</li>
 </ol>
 <h2>Script</h2>
-<pre><code><span class="kw">public class</span> <span class="ty">StageState</span> : <span class="ty">State</span>
+<pre><code><span class="kw">public class</span> <span class="ty">HudState</span> : <span class="ty">State</span>
 {
     <span class="kw">private</span> <span class="ty">TextLabel</span>? _cue;
 
@@ -400,19 +389,19 @@ $pages["15-stage-whisper.html"] = Page "Stage Whisper" "$B<span class='sep'>/</s
         _cue = ui.<span class="fn">FindControl</span>&lt;<span class="ty">TextLabel</span>&gt;(<span class="st">"Cue Label"</span>);
     }
 
-    <span class="kw">public void</span> <span class="fn">Whisper</span>(<span class="kw">string</span> line)
+    <span class="kw">public void</span> <span class="fn">SetCue</span>(<span class="kw">string</span> line)
     {
         <span class="kw">if</span> (_cue != <span class="kw">null</span>) _cue.Text = line;
     }
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Renamed controls return null. Whisper only when the cue exists; never assume the layout forever.</div>
+<div class="callout"><strong>Note:</strong> Renamed controls return null from FindControl. Check the result before writing text.</div>
 "@)
 
-$pages["16-quantum-cage.html"] = Page "Quantum Cage" "$B<span class='sep'>/</span><span>Quantum Cage</span>" "quantum-cage" (GemPage $Gems[15] @"
+$pages["16-quantum-cage.html"] = Page "Tagged Boundaries" "$B<span class='sep'>/</span><span>Tagged Boundaries</span>" "quantum-cage" (GemPage $Gems[15] @"
 <h2>Editor</h2>
 <ol>
   <li>Tag enclosing wall cubes <code class="inline">boundary</code>.</li>
-  <li>Keep them static physics so the cage is solid.</li>
+  <li>Keep them static physics so the walls are solid.</li>
 </ol>
 <h2>Script</h2>
 <pre><code><span class="kw">var</span> walls = CurrentScene.<span class="fn">FindNodesWithTag</span>(<span class="st">"boundary"</span>);
@@ -424,42 +413,39 @@ $pages["16-quantum-cage.html"] = Page "Quantum Cage" "$B<span class='sep'>/</spa
     flat = flat.Normalized() * radius;
     <span class="fn">SetWorldPosition</span>(<span class="kw">new</span> <span class="ty">Vector3</span>(flat.X, p.Y, flat.Z));
 }</code></pre>
-<p>Physics walls do the hard job. Soft clamp is a second quantum fence when impulse overshoot leaks.</p>
-<div class="callout"><strong>Why it shines:</strong> Designers resize the cage by moving tagged walls; code can still soft-clamp for extreme speeds.</div>
+<p>Physics walls handle collisions. The soft clamp is a backup when impulse overshoot pushes past them.</p>
 "@)
 
-$pages["17-phantom-cargo.html"] = Page "Phantom Cargo" "$B<span class='sep'>/</span><span>Phantom Cargo</span>" "phantom-cargo" (GemPage $Gems[16] @"
+$pages["17-phantom-cargo.html"] = Page "LoadV3d Child" "$B<span class='sep'>/</span><span>LoadV3d Child</span>" "phantom-cargo" (GemPage $Gems[16] @"
 <h2>Editor</h2>
 <ol>
   <li>Place a project-relative <code class="inline">.v3d</code> under your assets tree.</li>
   <li>Confirm Content Browser lists it from the selected project root.</li>
 </ol>
 <h2>Script</h2>
-<pre><code><span class="kw">var</span> cargo = ResourceManager.<span class="fn">LoadV3d</span>(
+<pre><code><span class="kw">var</span> model = ResourceManager.<span class="fn">LoadV3d</span>(
     <span class="st">"assets/tutorials/models/crystal.v3d"</span>);
-<span class="kw">if</span> (cargo?.PrimaryNode != <span class="kw">null</span>)
-    <span class="fn">AddChild</span>(cargo.PrimaryNode);</code></pre>
-<div class="callout"><strong>Why it shines:</strong> There is no SetVisual. Cargo is a child GraphNode you parent once. Paths stay package-relative.</div>
+<span class="kw">if</span> (model?.PrimaryNode != <span class="kw">null</span>)
+    <span class="fn">AddChild</span>(model.PrimaryNode);</code></pre>
+<div class="callout"><strong>Note:</strong> There is no SetVisual. Parent the PrimaryNode once. Paths stay package-relative.</div>
 "@)
 
-$pages["18-latchbox.html"] = Page "Latchbox" "$B<span class='sep'>/</span><span>Latchbox</span>" "latchbox" (GemPage $Gems[17] @"
+$pages["18-latchbox.html"] = Page "Round Phase Enum" "$B<span class='sep'>/</span><span>Round Phase Enum</span>" "latchbox" (GemPage $Gems[17] @"
 <h2>Script</h2>
-<pre><code><span class="kw">enum</span> <span class="ty">Latch</span> { Open, Won, Lost }
+<pre><code><span class="kw">enum</span> <span class="ty">Phase</span> { Playing, Won, Lost }
 
-<span class="kw">private</span> <span class="ty">Latch</span> _latch = <span class="ty">Latch</span>.Open;
+<span class="kw">private</span> <span class="ty">Phase</span> _phase = <span class="ty">Phase</span>.Playing;
 
 <span class="kw">public override void</span> <span class="fn">Update</span>(<span class="kw">float</span> dt)
 {
-    <span class="kw">if</span> (_latch != <span class="ty">Latch</span>.Open) <span class="kw">return</span>;
-    <span class="comment">// score, damage, timers only while Open</span>
+    <span class="kw">if</span> (_phase != <span class="ty">Phase</span>.Playing) <span class="kw">return</span>;
 }
 
-<span class="kw">void</span> <span class="fn">SealWon</span>() => _latch = <span class="ty">Latch</span>.Won;
-<span class="kw">void</span> <span class="fn">SealLost</span>() => _latch = <span class="ty">Latch</span>.Lost;</code></pre>
-<div class="callout"><strong>Why it shines:</strong> One latch stops double scoring, late deaths, and Restart stacking without a thick state machine.</div>
+<span class="kw">void</span> <span class="fn">SetWon</span>() => _phase = <span class="ty">Phase</span>.Won;
+<span class="kw">void</span> <span class="fn">SetLost</span>() => _phase = <span class="ty">Phase</span>.Lost;</code></pre>
 "@)
 
-$pages["19-timefold.html"] = Page "Timefold" "$B<span class='sep'>/</span><span>Timefold</span>" "timefold" (GemPage $Gems[18] @"
+$pages["19-timefold.html"] = Page "Round Restart" "$B<span class='sep'>/</span><span>Round Restart</span>" "timefold" (GemPage $Gems[18] @"
 <h2>Editor</h2>
 <ol>
   <li>Author spawn markers and a player start transform you are willing to restore.</li>
@@ -473,26 +459,24 @@ $pages["19-timefold.html"] = Page "Timefold" "$B<span class='sep'>/</span><span>
     _spawn = LocalPosition;
 }
 
-<span class="kw">void</span> <span class="fn">TimefoldRound</span>()
+<span class="kw">void</span> <span class="fn">RestartRound</span>()
 {
     <span class="kw">foreach</span> (<span class="kw">var</span> n <span class="kw">in</span> _runtime)
         CurrentScene.<span class="fn">Destroy</span>(n);
     _runtime.Clear();
     LocalPosition = _spawn;
-    <span class="comment">// re-open Latch, reset score, spawn the first beat</span>
 }</code></pre>
-<div class="callout"><strong>Why it shines:</strong> Restart is a fold, not another State. Destroy runtime ghosts before they stack between rounds.</div>
+<div class="callout"><strong>Note:</strong> Destroy runtime-spawned nodes before they accumulate across rounds.</div>
 "@)
 
-$pages["20-eclipse-pass.html"] = Page "Eclipse Pass" "$B<span class='sep'>/</span><span>Eclipse Pass</span>" "eclipse-pass" (GemPage $Gems[19] @"
+$pages["20-eclipse-pass.html"] = Page "Three-Light Setup" "$B<span class='sep'>/</span><span>Three-Light Setup</span>" "eclipse-pass" (GemPage $Gems[19] @"
 <h2>Do this</h2>
 <ol>
-  <li>Place one Directional light as the key sun; rotate until floor planes and walls cast readable silhouettes.</li>
+  <li>Place one Directional light as the key; rotate until floor planes and walls cast readable silhouettes.</li>
   <li>Add a cool point near one corner and a warm point near the opposite side.</li>
   <li>Keep both ranges inside the playable volume; leave intensity modest.</li>
   <li>Play-test from the camera that will ship; fix hot spots before raising bloom.</li>
 </ol>
-<div class="callout"><strong>Why it shines:</strong> Mood lights are a pass, not a single nuclear light. Eclipse the bleach first, then paint temperature.</div>
 "@)
 
 foreach ($kv in $pages.GetEnumerator()) {

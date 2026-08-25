@@ -32,7 +32,7 @@
   <a href="05-content-browser-and-scenes.html" data-search="5. Content Browser and scenes">5. Content Browser and scenes</a>
 </nav>
 <nav class="nav-section">
-  <h3>GameNode craft</h3>
+  <h3>GameNode</h3>
   <a href="06-minimal-gamenode.html" data-search="6. Minimal GameNode">6. Minimal GameNode</a>
   <a href="07-input-actions.html" data-search="7. Input actions">7. Input actions</a>
   <a href="08-transforms-lookat.html" data-search="8. Transforms and LookAt">8. Transforms and LookAt</a>
@@ -86,7 +86,8 @@ DebugDraw.<span class="fn">Line</span>(WorldPosition, end);
 <span class="kw">if</span> (hit.Hit)
 {
     DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.12f, duration: 0.1f);
-    <span class="kw">bool</span> aimedAtOrb = hit.HitGameNode?.<span class="fn">HasTag</span>(<span class="st">"orb"</span>) == <span class="kw">true</span>;
+    <span class="kw">if</span> (hit.HitGameNode?.<span class="fn">HasTag</span>(<span class="st">"orb"</span>) == <span class="kw">true</span>)
+        DebugDraw.<span class="fn">Sphere</span>(hit.Position, 0.25f, duration: 0.15f);
 }</code></pre>
 <p>A GameNode ray helper ignores its owning subtree, preventing the player's child visual from immediately blocking its own aim.</p>
 <div class="code-downloads">
