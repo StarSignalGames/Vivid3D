@@ -1,5 +1,7 @@
 using Virtual3D.UI;
 using Virtual3D.World;
+using VirtualEditor;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using System;
 
@@ -25,7 +27,7 @@ namespace VirtualEditor.UI
 
         public ILightmapperDialog()
         {
-            Title = "Lightmapper";
+            Title = Loc.T("Lightmapper");
             ShowCloseButton = true;
             IsResizable = false;
             BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f);
@@ -39,7 +41,7 @@ namespace VirtualEditor.UI
             };
 
             var qualityRow = CreateFieldRow(24);
-            qualityRow.AddChild(new TextLabel { Text = "Quality", Size = new Vector2(110, 24), TextScale = 0.7f });
+            qualityRow.AddChild(new TextLabel { Text = Loc.T("Quality"), Size = new Vector2(110, 24), TextScale = 0.7f });
             _qualitySelector = new EnumSelector(typeof(LightmapperQuality))
             {
                 Size = new Vector2(0, 24),
@@ -52,7 +54,7 @@ namespace VirtualEditor.UI
             var shadowRow = new IHBox { Size = new Vector2(0, 24), Interval = 10, AutoSizeChildren = false };
             _chkShadows = new ICheckbox
             {
-                Text = "Enable Shadows",
+                Text = Loc.T("Enable Shadows"),
                 Size = new Vector2(200, 24),
                 IsChecked = true,
                 TextScale = 0.7f
@@ -60,12 +62,12 @@ namespace VirtualEditor.UI
             shadowRow.AddChild(_chkShadows);
             root.AddChild(shadowRow);
 
-            _txtShadowSamples = AddNumericField(root, "Shadow Samples", 16, 1, 256);
+            _txtShadowSamples = AddNumericField(root, Loc.T("Shadow Samples"), 16, 1, 256);
 
             var giRow = new IHBox { Size = new Vector2(0, 24), Interval = 10, AutoSizeChildren = false };
             _chkGlobalIllum = new ICheckbox
             {
-                Text = "Enable Global Illumination",
+                Text = Loc.T("Enable Global Illumination"),
                 Size = new Vector2(220, 24),
                 IsChecked = true,
                 TextScale = 0.7f
@@ -73,14 +75,14 @@ namespace VirtualEditor.UI
             giRow.AddChild(_chkGlobalIllum);
             root.AddChild(giRow);
 
-            _txtGiBounces = AddNumericField(root, "GI Bounces", 1, 0, 8);
-            _txtGiSamples = AddNumericField(root, "GI Samples", 64, 1, 1024);
-            _txtGiIntensity = AddNumericField(root, "GI Intensity", 1.0f, 0.0f, 10.0f);
+            _txtGiBounces = AddNumericField(root, Loc.T("GI Bounces"), 1, 0, 8);
+            _txtGiSamples = AddNumericField(root, Loc.T("GI Samples"), 64, 1, 1024);
+            _txtGiIntensity = AddNumericField(root, Loc.T("GI Intensity"), 1.0f, 0.0f, 10.0f);
 
             var normalMapRow = new IHBox { Size = new Vector2(0, 24), Interval = 10, AutoSizeChildren = false };
             _chkNormalMaps = new ICheckbox
             {
-                Text = "Enable Normal Mapping",
+                Text = Loc.T("Enable Normal Mapping"),
                 Size = new Vector2(220, 24),
                 IsChecked = true,
                 TextScale = 0.7f
@@ -88,16 +90,16 @@ namespace VirtualEditor.UI
             normalMapRow.AddChild(_chkNormalMaps);
             root.AddChild(normalMapRow);
 
-            _lblStatus = new TextLabel { Text = "Idle", Size = new Vector2(0, 20), TextScale = 0.65f };
+            _lblStatus = new TextLabel { Text = Loc.T("Idle"), Size = new Vector2(0, 20), TextScale = 0.65f };
             root.AddChild(_lblStatus);
 
             _progressBar = new IProgressBar { Size = new Vector2(0, 16), Progress = 0.0f, ShowPercentage = true };
             root.AddChild(_progressBar);
 
             var btnRow = new IHBox { Interval = 10, Size = new Vector2(0, 26), AutoSizeChildren = false, HorizontalAlignment = HAlignment.Center };
-            _btnCancel = new IButton { Text = "Close", Size = new Vector2(100, 26) };
+            _btnCancel = new IButton { Text = Loc.T("Close"), Size = new Vector2(100, 26) };
             _btnCancel.OnClick = CloseWindow;
-            _btnCreate = new IButton { Text = "Bake", Size = new Vector2(100, 26), Color = new Vector4(0.2f, 0.4f, 0.8f, 1.0f) };
+            _btnCreate = new IButton { Text = Loc.T("Bake"), Size = new Vector2(100, 26), Color = new Vector4(0.2f, 0.4f, 0.8f, 1.0f) };
             _btnCreate.OnClick = StartBake;
             btnRow.AddChild(_btnCancel);
             btnRow.AddChild(_btnCreate);
@@ -195,7 +197,7 @@ namespace VirtualEditor.UI
             }
             else
             {
-                _lblStatus.Text = "Error: No active scene or graph found";
+                _lblStatus.Text = Loc.T("Error: No active scene or graph found");
                 _btnCreate.IsEnabled = true;
                 _btnCancel.IsEnabled = true;
             }

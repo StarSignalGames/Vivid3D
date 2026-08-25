@@ -5,6 +5,7 @@ using OpenTK.Windowing.Common;
 using Virtual3D.Draw;
 using Virtual3D.UI;
 using VirtualEditor;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -39,7 +40,7 @@ namespace VirtualEditor.UI
 
         public IGlobalSettingsDialog()
         {
-            Title = "Global Settings";
+            Title = Loc.T("Global Settings");
             Size = new Vector2(640, 420);
             ShowCloseButton = true;
             IsResizable = true;
@@ -93,8 +94,8 @@ namespace VirtualEditor.UI
             hdr.AddChild(SectionLabel("Display HDR (Vulkan editor)"));
             hdr.AddChild(new TextLabel
             {
-                Text = "Applies to the whole editor window (SceneView + UI). Saved in editor config, not the scene.\n"
-                     + "Defaults follow Windows HDR guidance: paper white ~200 nits (SDR ref), peak 1000, UI scale 1.",
+                Text = Loc.T("Applies to the whole editor window (SceneView + UI). Saved in editor config, not the scene.\n"
+                     + "Defaults follow Windows HDR guidance: paper white ~200 nits (SDR ref), peak 1000, UI scale 1."),
                 TextColor = new Vector4(0.6f, 0.65f, 0.7f, 1f),
                 TextScale = 0.65f,
                 Size = new Vector2(400, 48)
@@ -133,7 +134,7 @@ namespace VirtualEditor.UI
             };
             hdr.AddChild(_lblHdrStatus);
 
-            var btnReset = new IButton { Text = "Reset to Default", Size = new Vector2(140, 28), TextScale = 0.65f };
+            var btnReset = new IButton { Text = Loc.T("Reset to Default"), Size = new Vector2(140, 28), TextScale = 0.65f };
             btnReset.OnClick = () =>
             {
                 HdrDisplay.ResetToDefaults();
@@ -241,15 +242,15 @@ namespace VirtualEditor.UI
             return panel;
         }
 
-        private static string CategoryLabel(GlobalSettingsCategory category) => category switch
+        private static string CategoryLabel(GlobalSettingsCategory category) => Loc.T(category switch
         {
             GlobalSettingsCategory.Hdr => "HDR",
             _ => category.ToString()
-        };
+        });
 
         private static TextLabel SectionLabel(string text) => new TextLabel
         {
-            Text = text,
+            Text = Loc.T(text),
             TextColor = new Vector4(0.75f, 0.8f, 0.9f, 1f),
             TextScale = 0.78f,
             Size = new Vector2(360, 22)
@@ -257,7 +258,7 @@ namespace VirtualEditor.UI
 
         private ICheckbox AddCheckbox(IVBox root, string label, bool isChecked)
         {
-            var cb = new ICheckbox { Text = label, IsChecked = isChecked, Size = new Vector2(360, 24) };
+            var cb = new ICheckbox { Text = Loc.T(label), IsChecked = isChecked, Size = new Vector2(360, 24) };
             root.AddChild(cb);
             return cb;
         }
@@ -265,7 +266,7 @@ namespace VirtualEditor.UI
         private NumberInput AddFloatField(IVBox root, string label, float value, float min, float max)
         {
             var row = new IHBox { Interval = 8, AutoSizeChildren = false, Size = new Vector2(400, 28) };
-            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 28), TextScale = 0.7f });
+            row.AddChild(new TextLabel { Text = Loc.T(label), Size = new Vector2(180, 28), TextScale = 0.7f });
             var input = new NumberInput { Value = value, Min = min, Max = max, Size = new Vector2(120, 26) };
             row.AddChild(input);
             root.AddChild(row);
@@ -275,7 +276,7 @@ namespace VirtualEditor.UI
         private IHBox AddEnumSelectorRow(IVBox root, string label, Type enumType, object initialValue, out EnumSelector selector, out TextLabel valueLabel)
         {
             var row = new IHBox { Interval = 8, AutoSizeChildren = false, Size = new Vector2(400, 28) };
-            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 28), TextScale = 0.7f });
+            row.AddChild(new TextLabel { Text = Loc.T(label), Size = new Vector2(180, 28), TextScale = 0.7f });
             selector = new EnumSelector(enumType)
             {
                 Size = new Vector2(160, 26),

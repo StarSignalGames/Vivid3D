@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -106,14 +107,14 @@ namespace VirtualEditor.UI
 
         public IUIControls()
         {
-            Title = "UI Controls";
+            Title = Loc.T("UI Controls");
             ShowTitleBar = true;
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
 
             var toolBar = new IToolBar();
             var searchBar = new TextInput
             {
-                Placeholder = "Search Controls...",
+                Placeholder = Loc.T("Search Controls..."),
                 Size = new Vector2(200, 24),
                 TextScale = 0.75f
             };

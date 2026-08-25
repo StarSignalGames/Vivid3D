@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.Text.Json;
 using VirtualEditor.Gizmos;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor
 {
@@ -77,6 +78,8 @@ namespace VirtualEditor
         public float HdrPaperWhiteNits { get; set; } = 200f;
         public float HdrMaxNits { get; set; } = 1000f;
         public float HdrUiBrightness { get; set; } = 1f;
+
+        public string UiLanguage { get; set; } = "en";
     }
 
     public static class EditorGlobals
@@ -246,7 +249,8 @@ namespace VirtualEditor
                     HdrOutputMode = Virtual3D.Draw.HdrDisplay.PreferredMode.ToString(),
                     HdrPaperWhiteNits = Virtual3D.Draw.HdrDisplay.PaperWhiteNits,
                     HdrMaxNits = Virtual3D.Draw.HdrDisplay.MaxNits,
-                    HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness
+                    HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness,
+                    UiLanguage = Loc.Current.ToIsoCode()
                 };
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(ConfigFilePath, json);
@@ -284,6 +288,8 @@ namespace VirtualEditor
                         Virtual3D.Draw.HdrDisplay.MaxNits = config.HdrMaxNits > 1f ? config.HdrMaxNits : 1000f;
                         Virtual3D.Draw.HdrDisplay.UiBrightness = config.HdrUiBrightness > 0.01f ? config.HdrUiBrightness : 1f;
                         Virtual3D.Draw.HdrDisplay.ClampSettings();
+
+                        Loc.SetLanguage(AppLanguageCodes.FromIsoCode(config.UiLanguage));
                     }
                 }
             }

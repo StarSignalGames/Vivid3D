@@ -6,6 +6,7 @@ using Virtual3D.Core;
 using OpenTK.Windowing.Common;
 using OpenTK.Mathematics;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using System;
 using System.Linq;
 
@@ -51,28 +52,28 @@ namespace VirtualEditor.States
             };
 
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New UI", OnClick = () => NewUI() });
-            fileMenu.AddItem(new IMenuItem { Text = "Load UI", OnClick = () => LoadUI() });
-            fileMenu.AddItem(new IMenuItem { Text = "Save UI", OnClick = () => SaveUI() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("New UI"), OnClick = () => NewUI() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Load UI"), OnClick = () => LoadUI() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save UI"), OnClick = () => SaveUI() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Back To Editor", OnClick = () => { Window.PopState(); Window.PushState(new SEditorMain()); } });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Back To Editor"), OnClick = () => { Window.PopState(); Window.PushState(new SEditorMain()); } });
 
             var editMenu = new IVerticalMenu();
-            editMenu.AddItem(new IMenuItem { Text = "Undo", OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
-            editMenu.AddItem(new IMenuItem { Text = "Redo", OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Undo"), OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Redo"), OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });
-            editMenu.AddItem(new IMenuItem { Text = "Delete", OnClick = () => _guiViewport?.TryDeleteControl(GUIDesignerGlobals.CurrentControl), ShortcutText = "Del" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Delete"), OnClick = () => _guiViewport?.TryDeleteControl(GUIDesignerGlobals.CurrentControl), ShortcutText = "Del" });
 
             var windowsMenu = new IVerticalMenu();
-            windowsMenu.AddItem(new IMenuItem { Text = "UI Controls", OnClick = () => ShowWindow(_uiControls) });
-            windowsMenu.AddItem(new IMenuItem { Text = "UI Tree", OnClick = () => ShowWindow(_uiTree) });
-            windowsMenu.AddItem(new IMenuItem { Text = "GUI Viewport", OnClick = () => ShowWindow(_guiViewport) });
-            windowsMenu.AddItem(new IMenuItem { Text = "UI Properties", OnClick = () => ShowWindow(_uiProperties) });
-            windowsMenu.AddItem(new IMenuItem { Text = "Content Browser", OnClick = () => ShowWindow(_content) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("UI Controls"), OnClick = () => ShowWindow(_uiControls) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("UI Tree"), OnClick = () => ShowWindow(_uiTree) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("GUI Viewport"), OnClick = () => ShowWindow(_guiViewport) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("UI Properties"), OnClick = () => ShowWindow(_uiProperties) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Content Browser"), OnClick = () => ShowWindow(_content) });
 
-            _mainMenu.AddItem(new IMenuItem { Text = "File", SubMenu = fileMenu });
-            _mainMenu.AddItem(new IMenuItem { Text = "Edit", SubMenu = editMenu });
-            _mainMenu.AddItem(new IMenuItem { Text = "Windows", SubMenu = windowsMenu });
+            _mainMenu.AddItem(new IMenuItem { Text = Loc.T("File"), SubMenu = fileMenu });
+            _mainMenu.AddItem(new IMenuItem { Text = Loc.T("Edit"), SubMenu = editMenu });
+            _mainMenu.AddItem(new IMenuItem { Text = Loc.T("Windows"), SubMenu = windowsMenu });
 
             UI.MainMenu = _mainMenu;
         }
@@ -85,14 +86,14 @@ namespace VirtualEditor.States
                 Position = new Vector2(0, 24)
             };
 
-            var snapGroup = new ControlGroup("Snap");
+            var snapGroup = new ControlGroup(Loc.T("Snap"));
             _btnTranslateStep = new IButton
             {
                 Icon = ProceduralIcons.TranslateStep32,
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Translate step (30 px)",
+                Tooltip = Loc.T("Translate step (30 px)"),
                 OnClick = () =>
                 {
                     GUIDesignerGlobals.TranslateStepMode = !GUIDesignerGlobals.TranslateStepMode;
@@ -108,7 +109,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Resize step (30 px)",
+                Tooltip = Loc.T("Resize step (30 px)"),
                 OnClick = () =>
                 {
                     GUIDesignerGlobals.ResizeStepMode = !GUIDesignerGlobals.ResizeStepMode;
@@ -124,7 +125,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Rotate step (5°)",
+                Tooltip = Loc.T("Rotate step (5°)"),
                 OnClick = () =>
                 {
                     GUIDesignerGlobals.RotateStepMode = !GUIDesignerGlobals.RotateStepMode;
@@ -155,11 +156,11 @@ namespace VirtualEditor.States
             };
             string title = kind switch
             {
-                DesignerStepKind.Resize => "Resize snap (px)",
-                DesignerStepKind.Rotate => "Rotation snap (°)",
-                _ => "Translation snap (px)"
+                DesignerStepKind.Resize => Loc.T("Resize snap (px)"),
+                DesignerStepKind.Rotate => Loc.T("Rotation snap (°)"),
+                _ => Loc.T("Translation snap (px)")
             };
-            string hint = isRotation ? "Degrees per snap step" : "Pixels per snap step";
+            string hint = isRotation ? Loc.T("Degrees per snap step") : Loc.T("Pixels per snap step");
 
             var popup = new IGizmoStepPopup(title, current, isRotation, hint);
             popup.OnClosed = () =>
@@ -201,17 +202,17 @@ namespace VirtualEditor.States
             if (_btnTranslateStep != null)
             {
                 _btnTranslateStep.IsSelected = GUIDesignerGlobals.TranslateStepMode;
-                _btnTranslateStep.Tooltip = $"Translate step ({GUIDesignerGlobals.TranslateStepPx:g} px)";
+                _btnTranslateStep.Tooltip = Loc.Tf("Translate step ({0} px)", GUIDesignerGlobals.TranslateStepPx);
             }
             if (_btnResizeStep != null)
             {
                 _btnResizeStep.IsSelected = GUIDesignerGlobals.ResizeStepMode;
-                _btnResizeStep.Tooltip = $"Resize step ({GUIDesignerGlobals.ResizeStepPx:g} px)";
+                _btnResizeStep.Tooltip = Loc.Tf("Resize step ({0} px)", GUIDesignerGlobals.ResizeStepPx);
             }
             if (_btnRotateStep != null)
             {
                 _btnRotateStep.IsSelected = GUIDesignerGlobals.RotateStepMode;
-                _btnRotateStep.Tooltip = $"Rotate step ({GUIDesignerGlobals.RotateStepDegrees:g}°)";
+                _btnRotateStep.Tooltip = Loc.Tf("Rotate step ({0}°)", GUIDesignerGlobals.RotateStepDegrees);
             }
         }
 
@@ -372,12 +373,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SGUIDesigner.Save",
-                Title = "Save GUI",
+                Title = Loc.T("Save GUI"),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = initialDir,
                 Filter = "*.ui",
-                FilterDisplayName = "UI Files",
-                SelectButtonText = "Save"
+                FilterDisplayName = Loc.T("UI Files"),
+                SelectButtonText = Loc.T("Save")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path) || _guiViewport == null)
@@ -403,12 +404,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SGUIDesigner.Load",
-                Title = "Load GUI",
+                Title = Loc.T("Load GUI"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = initialDir,
                 Filter = "*.ui",
-                FilterDisplayName = "UI Files",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("UI Files"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path) || _guiViewport == null || _uiTree == null)

@@ -4,6 +4,7 @@ using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.States;
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 using VirtualEditor.States;
 using System;
 using System.Collections.Generic;
@@ -48,11 +49,15 @@ namespace VirtualEditor.UI
         private TextLabel? _subtitleLabel;
         private EnumSelector? _themeSelector;
         private EnumSelector? _backendSelector;
+        private EnumSelector? _languageSelector;
         private TextInput? _searchInput;
         private IScrollContainer? _scrollContainer;
         private IVBox? _gridContent;
         private IHBox? _footerBar;
         private TextLabel? _projectPathLabel;
+        private TextButton? _browseBtn;
+        private TextButton? _newBtn;
+        private string _projectPath = "";
 
         private EditorHubCategory _activeCategory = EditorHubCategory.All;
         private string _searchQuery = "";
@@ -61,6 +66,7 @@ namespace VirtualEditor.UI
 
         public EnumSelector? ThemeSelector => _themeSelector;
         public EnumSelector? BackendSelector => _backendSelector;
+        public EnumSelector? LanguageSelector => _languageSelector;
 
         public EditorHubView(IStateHost host, Action browseProject, Action? newProject = null)
         {
@@ -91,11 +97,56 @@ namespace VirtualEditor.UI
             LayoutChrome();
         }
 
+        public void AttachLanguageSelector(EnumSelector selector)
+        {
+            _languageSelector = selector;
+            AddChild(selector);
+            LayoutChrome();
+        }
+
         public void SetProjectPath(string path)
         {
+            _projectPath = path ?? "";
             if (_projectPathLabel != null)
-                _projectPathLabel.Text = string.IsNullOrEmpty(path) ? "No project selected" : path;
+                _projectPathLabel.Text = string.IsNullOrEmpty(_projectPath) ? Loc.T("No project selected") : _projectPath;
         }
+
+        public void RefreshLanguage()
+        {
+            if (_subtitleLabel != null)
+                _subtitleLabel.Text = Loc.T("Choose a workspace to begin");
+            if (_searchInput != null)
+                _searchInput.Placeholder = Loc.T("Search workspaces...");
+            if (_browseBtn != null)
+            {
+                _browseBtn.Text = Loc.T("Browse Project…");
+                _browseBtn.Tooltip = Loc.T("Select the root folder of your game project");
+            }
+            if (_newBtn != null)
+            {
+                _newBtn.Text = Loc.T("New Project…");
+                _newBtn.Tooltip = Loc.T("Create a new project folder with a starter scene and GameMain state");
+            }
+
+            SetProjectPath(_projectPath);
+
+            foreach (var item in _sidebarItems)
+                item.Label = CategoryLabel(item.Category);
+
+            if (_gridBuilt)
+                RebuildGrid();
+            LayoutChrome();
+        }
+
+        private static string CategoryLabel(EditorHubCategory category) => category switch
+        {
+            EditorHubCategory.Scene => Loc.T("Scene & World"),
+            EditorHubCategory.Shading => Loc.T("Shading & Effects"),
+            EditorHubCategory.UI => Loc.T("UI & Scripting"),
+            EditorHubCategory.Project => Loc.T("Project"),
+            EditorHubCategory.Development => Loc.T("Development"),
+            _ => Loc.T("All Workspaces")
+        };
 
         public void HandleResize(Vector2 size)
         {
@@ -171,7 +222,7 @@ namespace VirtualEditor.UI
 
             _subtitleLabel = new TextLabel
             {
-                Text = "Choose a workspace to begin",
+                Text = Loc.T("Choose a workspace to begin"),
                 TextScale = 0.72f,
                 TextColor = new Vector4(0.62f, 0.66f, 0.72f, 1f)
             };
@@ -179,7 +230,7 @@ namespace VirtualEditor.UI
 
             _searchInput = new TextInput
             {
-                Placeholder = "Search workspaces...",
+                Placeholder = Loc.T("Search workspaces..."),
                 TextScale = 0.75f,
                 CanFocus = true,
                 BackgroundColor = new Vector4(0.10f, 0.11f, 0.14f, 1f),
@@ -193,15 +244,6 @@ namespace VirtualEditor.UI
             };
             // Added to tree after scroll container so it paints above the grid if bounds overlap.
 
-            string[] sidebarLabels =
-            {
-                "All Workspaces",
-                "Scene & World",
-                "Shading & Effects",
-                "UI & Scripting",
-                "Project",
-                "Development"
-            };
             EditorHubCategory[] categories =
             {
                 EditorHubCategory.All,
@@ -212,14 +254,14 @@ namespace VirtualEditor.UI
                 EditorHubCategory.Development
             };
 
-            for (int i = 0; i < sidebarLabels.Length; i++)
+            for (int i = 0; i < categories.Length; i++)
             {
                 var cat = categories[i];
                 if (cat != EditorHubCategory.All && !_workspaces.Any(w => w.Category == cat && !w.Hidden))
                     continue;
                 var item = new EditorHubSidebarItem
                 {
-                    Label = sidebarLabels[i],
+                    Label = CategoryLabel(cat),
                     Category = cat,
                     IsSelected = cat == _activeCategory
                 };
@@ -253,39 +295,40 @@ namespace VirtualEditor.UI
                 VerticalAlignment = VAlignment.Center
             };
 
-            var browseBtn = new TextButton
+            _browseBtn = new TextButton
             {
-                Text = "Browse Project…",
+                Text = Loc.T("Browse Project…"),
                 Size = new Vector2(148, 28),
                 TextScale = 0.78f,
                 ShowBody = true,
                 HorizontalAlignment = UIAlignment.Center,
-                Tooltip = "Select the root folder of your game project"
+                Tooltip = Loc.T("Select the root folder of your game project")
             };
-            browseBtn.OnClick = _browseProject;
-            _footerBar.AddChild(browseBtn);
+            _browseBtn.OnClick = _browseProject;
+            _footerBar.AddChild(_browseBtn);
 
             if (_newProject != null)
             {
-                var newBtn = new TextButton
+                _newBtn = new TextButton
                 {
-                    Text = "New Project…",
+                    Text = Loc.T("New Project…"),
                     Size = new Vector2(132, 28),
                     TextScale = 0.78f,
                     ShowBody = true,
                     HorizontalAlignment = UIAlignment.Center,
-                    Tooltip = "Create a new project folder with a starter scene and GameMain state"
+                    Tooltip = Loc.T("Create a new project folder with a starter scene and GameMain state")
                 };
-                newBtn.OnClick = _newProject;
-                _footerBar.AddChild(newBtn);
+                _newBtn.OnClick = _newProject;
+                _footerBar.AddChild(_newBtn);
             }
 
             _projectPathLabel = new TextLabel
             {
-                Text = ProjectInfo.CurrentProjectPath,
+                Text = string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath) ? Loc.T("No project selected") : ProjectInfo.CurrentProjectPath,
                 TextScale = 0.72f,
                 TextColor = new Vector4(0.65f, 0.68f, 0.74f, 1f)
             };
+            _projectPath = ProjectInfo.CurrentProjectPath ?? "";
             _footerBar.AddChild(_projectPathLabel);
 
             AddChild(_footerBar);
@@ -322,6 +365,12 @@ namespace VirtualEditor.UI
             {
                 _subtitleLabel.Position = new Vector2(24f, 46f);
                 _subtitleLabel.Size = new Vector2(360f, 20f);
+            }
+
+            if (_languageSelector != null)
+            {
+                _languageSelector.Position = new Vector2(w - 588f, h - FooterHeight + 10f);
+                _languageSelector.Size = new Vector2(176f, 24f);
             }
 
             if (_backendSelector != null)
@@ -380,7 +429,9 @@ namespace VirtualEditor.UI
             if (_footerBar != null)
             {
                 _footerBar.Position = new Vector2(0, h - FooterHeight);
-                float footerReserve = (_themeSelector != null ? 200f : 0f) + (_backendSelector != null ? 200f : 0f);
+                float footerReserve = (_themeSelector != null ? 200f : 0f)
+                    + (_backendSelector != null ? 200f : 0f)
+                    + (_languageSelector != null ? 200f : 0f);
                 _footerBar.Size = new Vector2(w - footerReserve, FooterHeight);
                 if (_projectPathLabel != null)
                     _projectPathLabel.Size = new Vector2(Math.Max(120f, w - 380f - footerReserve), 28f);
@@ -402,7 +453,7 @@ namespace VirtualEditor.UI
             {
                 var empty = new TextLabel
                 {
-                    Text = "No workspaces match your search.",
+                    Text = Loc.T("No workspaces match your search."),
                     TextScale = 0.8f,
                     TextColor = GameUI.CurrentTheme?.HubMutedTextColor ?? new Vector4(0.55f, 0.58f, 0.64f, 1f),
                     Size = new Vector2(400, 24)
@@ -415,12 +466,12 @@ namespace VirtualEditor.UI
             if (_activeCategory == EditorHubCategory.All)
             {
                 var pinned = visible.Where(IsPinned).ToList();
-                AddSection("Pinned", pinned, showClear: pinned.Count > 0);
-                AddSection("Scene & World", visible.Where(w => w.Category == EditorHubCategory.Scene && !IsPinned(w)));
-                AddSection("Shading & Effects", visible.Where(w => w.Category == EditorHubCategory.Shading && !IsPinned(w)));
-                AddSection("UI & Scripting", visible.Where(w => w.Category == EditorHubCategory.UI && !IsPinned(w)));
-                AddSection("Project", visible.Where(w => w.Category == EditorHubCategory.Project && !IsPinned(w)));
-                AddSection("Development", visible.Where(w => w.Category == EditorHubCategory.Development && !IsPinned(w)));
+                AddSection(Loc.T("Pinned"), pinned, showClear: pinned.Count > 0);
+                AddSection(Loc.T("Scene & World"), visible.Where(w => w.Category == EditorHubCategory.Scene && !IsPinned(w)));
+                AddSection(Loc.T("Shading & Effects"), visible.Where(w => w.Category == EditorHubCategory.Shading && !IsPinned(w)));
+                AddSection(Loc.T("UI & Scripting"), visible.Where(w => w.Category == EditorHubCategory.UI && !IsPinned(w)));
+                AddSection(Loc.T("Project"), visible.Where(w => w.Category == EditorHubCategory.Project && !IsPinned(w)));
+                AddSection(Loc.T("Development"), visible.Where(w => w.Category == EditorHubCategory.Development && !IsPinned(w)));
             }
             else
             {
@@ -445,7 +496,7 @@ namespace VirtualEditor.UI
             if (list.Count == 0)
                 return;
 
-            if (title == "Pinned" && showClear)
+            if (title == Loc.T("Pinned") && showClear)
             {
                 float rowWidth = GetGridRowWidth();
                 var headerRow = new IHBox
@@ -465,12 +516,12 @@ namespace VirtualEditor.UI
 
                 var clearBtn = new TextButton
                 {
-                    Text = "Clear",
+                    Text = Loc.T("Clear"),
                     Size = new Vector2(72f, 26f),
                     TextScale = 0.68f,
                     ShowBody = true,
                     HorizontalAlignment = UIAlignment.Center,
-                    Tooltip = "Unpin all workspaces"
+                    Tooltip = Loc.T("Unpin all workspaces")
                 };
                 clearBtn.OnClick = ClearPinnedWorkspaces;
                 headerRow.AddChild(clearBtn);
@@ -519,12 +570,12 @@ namespace VirtualEditor.UI
                     var card = new EditorHubWorkspaceCard
                     {
                         BaseSize = new Vector2(cardW, CardHeight),
-                        Title = def.Title,
-                        Description = def.Description,
+                        Title = Loc.T(def.Title),
+                        Description = Loc.T(def.Description),
                         Icon = def.Icon,
                         AccentColor = def.Accent,
                         Size = new Vector2(cardW, CardHeight),
-                        Tooltip = def.Title
+                        Tooltip = Loc.T(def.Title)
                     };
                     card.OnClick = () => _host.PushState(def.Create());
                     row.AddChild(card);
@@ -550,6 +601,8 @@ namespace VirtualEditor.UI
                     bool match =
                         ws.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                         ws.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        Loc.T(ws.Title).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        Loc.T(ws.Description).Contains(q, StringComparison.OrdinalIgnoreCase) ||
                         ws.Tags.Any(t => t.Contains(q, StringComparison.OrdinalIgnoreCase));
                     if (!match)
                         continue;

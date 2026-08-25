@@ -5,6 +5,7 @@ using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -42,7 +43,7 @@ namespace VirtualEditor.UI
 
         public IGUIViewport()
         {
-            Title = "GUI Viewport";
+            Title = Loc.T("GUI Viewport");
             Size = new Vector2(800, 600);
             ShowTitleBar = true;
             BackgroundColor = new Vector4(0.05f, 0.05f, 0.05f, 1.0f);

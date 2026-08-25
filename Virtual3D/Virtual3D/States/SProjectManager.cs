@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Virtual3D.Scripting;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using VirtualEditor.Runtime;
 using VirtualEditor.Utils;
 
@@ -126,7 +127,7 @@ namespace VirtualEditor.States
             float menuHeight = 30;
             _bgWindow = new IWindow
             {
-                Title = "Project Manager",
+                Title = Loc.T("Project Manager"),
                 Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y),
                 Position = Vector2.Zero,
                 ShowTitleBar = true,
@@ -151,44 +152,44 @@ namespace VirtualEditor.States
 
             _testProjectBtn = new TextButton
             {
-                Text = "▶ Test Project",
+                Text = Loc.T("▶ Test Project"),
                 Size = new Vector2(140, 32),
                 TextScale = 0.9f,
                 ShowBody = true,
-                Tooltip = "Compile states and run the initial state in a preview window"
+                Tooltip = Loc.T("Compile states and run the initial state in a preview window")
             };
             _testProjectBtn.OnClick = () => TestProject();
             _actionToolbar.AddTool(_testProjectBtn);
 
             _createContentBtn = new TextButton
             {
-                Text = "🎁 Create Content Build",
+                Text = Loc.T("🎁 Create Content Build"),
                 Size = new Vector2(190, 32),
                 TextScale = 0.9f,
                 ShowBody = true,
-                Tooltip = "Pack all project files into a data.content binary blob and data.index"
+                Tooltip = Loc.T("Pack all project files into a data.content binary blob and data.index")
             };
             _createContentBtn.OnClick = () => BuildContent();
             _actionToolbar.AddTool(_createContentBtn);
 
             _createBuildBtn = new TextButton
             {
-                Text = "🚀 Create Build",
+                Text = Loc.T("🚀 Create Build"),
                 Size = new Vector2(140, 32),
                 TextScale = 0.9f,
                 ShowBody = true,
-                Tooltip = "Export a standalone build of the game to a selected folder"
+                Tooltip = Loc.T("Export a standalone build of the game to a selected folder")
             };
             _createBuildBtn.OnClick = () => CreateBuild();
             _actionToolbar.AddTool(_createBuildBtn);
 
             _debugGameBuildCheckbox = new ICheckbox
             {
-                Text = "Debug build",
+                Text = Loc.T("Debug build"),
                 Size = new Vector2(130, 32),
                 TextScale = 0.8f,
                 IsChecked = false,
-                Tooltip = "Export a Debug GamePlayer (symbols, asserts, easier crash diagnosis). Release is faster and closer to shipping."
+                Tooltip = Loc.T("Export a Debug GamePlayer (symbols, asserts, easier crash diagnosis). Release is faster and closer to shipping.")
             };
             _actionToolbar.AddTool(_debugGameBuildCheckbox);
 
@@ -214,7 +215,7 @@ namespace VirtualEditor.States
 
             var sectionHeader1 = new TextLabel
             {
-                Text = "Project States Configuration",
+                Text = Loc.T("Project States Configuration"),
                 Size = new Vector2(300, 24),
                 TextScale = 1.0f,
                 TextColor = new Vector4(0.4f, 0.6f, 1.0f, 1.0f) // Professional blue accent
@@ -234,7 +235,7 @@ namespace VirtualEditor.States
 
             var stateLabel = new TextLabel
             {
-                Text = "Initial State:",
+                Text = Loc.T("Initial State:"),
                 Size = new Vector2(120, 28),
                 TextScale = 0.85f,
                 TextColor = new Vector4(0.9f, 0.9f, 0.9f, 1.0f)
@@ -244,7 +245,7 @@ namespace VirtualEditor.States
             _initialStateInput = new DropTargetInput
             {
                 Text = "",
-                Placeholder = "Drop a .cs State file here, or click Set",
+                Placeholder = Loc.T("Drop a .cs State file here, or click Set"),
                 Size = new Vector2(400, 30),
                 TextScale = 0.85f
             };
@@ -253,11 +254,11 @@ namespace VirtualEditor.States
 
             var setStateBtn = new TextButton
             {
-                Text = "Set Initial State",
+                Text = Loc.T("Set Initial State"),
                 Size = new Vector2(140, 30),
                 TextScale = 0.85f,
                 ShowBody = true,
-                Tooltip = "Browse for a .cs file that inherits from State"
+                Tooltip = Loc.T("Browse for a .cs file that inherits from State")
             };
             setStateBtn.OnClick = () => BrowseForInitialState();
             initialStateRow.AddChild(setStateBtn);
@@ -277,7 +278,7 @@ namespace VirtualEditor.States
 
             var statesLabel = new TextLabel
             {
-                Text = "Additional States:",
+                Text = Loc.T("Additional States:"),
                 Size = new Vector2(140, 28),
                 TextScale = 0.85f,
                 TextColor = new Vector4(0.9f, 0.9f, 0.9f, 1.0f)
@@ -286,11 +287,11 @@ namespace VirtualEditor.States
 
             var addStateBtn = new TextButton
             {
-                Text = "+ Add State",
+                Text = Loc.T("+ Add State"),
                 Size = new Vector2(120, 30),
                 TextScale = 0.85f,
                 ShowBody = true,
-                Tooltip = "Browse for a .cs State file to add"
+                Tooltip = Loc.T("Browse for a .cs State file to add")
             };
             addStateBtn.OnClick = () => BrowseForAdditionalState();
             statesHeaderRow.AddChild(addStateBtn);
@@ -326,10 +327,10 @@ namespace VirtualEditor.States
             FolderBrowser.Show(UI, new FolderBrowserOptions
             {
                 MemoryKey = "SProjectManager.LoadProject",
-                Title = "Load Project Folder",
-                Description = "Choose the root folder of your game project",
+                Title = Loc.T("Load Project Folder"),
+                Description = Loc.T("Choose the root folder of your game project"),
                 InitialPath = ProjectInfo.CurrentProjectPath,
-                SelectButtonText = "Load Project",
+                SelectButtonText = Loc.T("Load Project"),
                 HighlightProjectRoots = true
             }, path =>
             {
@@ -341,8 +342,8 @@ namespace VirtualEditor.States
                 EditorGlobals.SaveEditorConfig();
                 LoadOrCreateProjectInfo();
                 if (_bgWindow != null)
-                    _bgWindow.Title = "Project Manager — " + path;
-                Notifications.Send("Project Loaded", path);
+                    _bgWindow.Title = Loc.Tf("Project Manager — {0}", path);
+                Notifications.Send(Loc.T("Project Loaded"), path);
             });
         }
 
@@ -354,7 +355,7 @@ namespace VirtualEditor.States
             string initialState = _initialStateInput?.Text ?? "";
             if (string.IsNullOrWhiteSpace(initialState))
             {
-                IMessageBox.Show(UI, "No Initial State", "Please set an initial state before testing the project.");
+                IMessageBox.Show(UI, Loc.T("No Initial State"), Loc.T("Please set an initial state before testing the project."));
                 return;
             }
 
@@ -394,7 +395,7 @@ namespace VirtualEditor.States
 
             if (!success)
             {
-                IMessageBox.Show(UI, "Compilation Failed", runner.StatusMessage);
+                IMessageBox.Show(UI, Loc.T("Compilation Failed"), runner.StatusMessage);
                 runner.Dispose();
                 return;
             }
@@ -455,14 +456,14 @@ namespace VirtualEditor.States
                     
                     // Final Success Message
                     UI.Post(() => {
-                        IMessageBox.Show(UI, "Build Complete", $"Successfully packed project assets into:\n{outputDir}");
+                        IMessageBox.Show(UI, Loc.T("Build Complete"), Loc.Tf("Successfully packed project assets into:\n{0}", outputDir));
                     });
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"Failed to pack content: {ex.Message}");
                     UI.Post(() => {
-                        IMessageBox.Show(UI, "Build Error", $"Content packing failed: {ex.Message}");
+                        IMessageBox.Show(UI, Loc.T("Build Error"), Loc.Tf("Content packing failed: {0}", ex.Message));
                     });
                 }
                 finally
@@ -487,7 +488,7 @@ namespace VirtualEditor.States
         {
             if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
             {
-                IMessageBox.Show(UI, "No Project", "Please load a project before creating a build.");
+                IMessageBox.Show(UI, Loc.T("No Project"), Loc.T("Please load a project before creating a build."));
                 return;
             }
 
@@ -495,10 +496,10 @@ namespace VirtualEditor.States
             FolderBrowser.Show(UI, new FolderBrowserOptions
             {
                 MemoryKey = "SProjectManager.BuildDestination",
-                Title = "Select Build Destination",
-                Description = "Choose the folder where the standalone build will be written",
+                Title = Loc.T("Select Build Destination"),
+                Description = Loc.T("Choose the folder where the standalone build will be written"),
                 InitialPath = ProjectInfo.CurrentProjectPath,
-                SelectButtonText = "Create Build",
+                SelectButtonText = Loc.T("Create Build"),
                 HighlightProjectRoots = false
             }, path =>
             {
@@ -599,8 +600,8 @@ namespace VirtualEditor.States
                     // Build Success Message
                     UI.Post(() =>
                     {
-                        IMessageBox.Show(UI, "Build Standalone Complete",
-                            $"Standalone {playerConfiguration} build exported to:\n{targetFolder}");
+                        IMessageBox.Show(UI, Loc.T("Build Standalone Complete"),
+                            Loc.Tf("Standalone {0} build exported to:\n{1}", playerConfiguration, targetFolder));
                     });
                 }
                 catch (Exception ex)
@@ -608,7 +609,7 @@ namespace VirtualEditor.States
                     Console.WriteLine($"Failed to create build: {ex.Message}");
                     UI.Post(() =>
                     {
-                        IMessageBox.Show(UI, "Build Error", $"Build generation failed: {ex.Message}");
+                        IMessageBox.Show(UI, Loc.T("Build Error"), Loc.Tf("Build generation failed: {0}", ex.Message));
                     });
                 }
                 finally
@@ -895,8 +896,8 @@ namespace VirtualEditor.States
             }
             else
             {
-                IMessageBox.Show(UI, "Invalid State File",
-                    $"The selected file does not inherit from State.\n\nFile: {Path.GetFileName(filePath)}");
+                IMessageBox.Show(UI, Loc.T("Invalid State File"),
+                    Loc.Tf("The selected file does not inherit from State.\n\nFile: {0}", Path.GetFileName(filePath)));
             }
         }
 
@@ -949,7 +950,7 @@ namespace VirtualEditor.States
                     Size = new Vector2(26, 22),
                     TextScale = 0.8f,
                     ShowBody = true,
-                    Tooltip = "Remove this state"
+                    Tooltip = Loc.T("Remove this state")
                 };
                 removeBtn.OnClick = () => RemoveAdditionalState(capturedPath);
                 row.AddChild(removeBtn);
@@ -1037,12 +1038,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SProjectManager.InitialState",
-                Title = "Select an Initial State (.cs)",
+                Title = Loc.T("Select an Initial State (.cs)"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
                 Filter = "*.cs",
-                FilterDisplayName = "C# Files",
-                SelectButtonText = "Select"
+                FilterDisplayName = Loc.T("C# Files"),
+                SelectButtonText = Loc.T("Select")
             }, path =>
             {
                 if (!string.IsNullOrWhiteSpace(path))
@@ -1055,12 +1056,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SProjectManager.AdditionalState",
-                Title = "Select a State (.cs) to add",
+                Title = Loc.T("Select a State (.cs) to add"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
                 Filter = "*.cs",
-                FilterDisplayName = "C# Files",
-                SelectButtonText = "Select"
+                FilterDisplayName = Loc.T("C# Files"),
+                SelectButtonText = Loc.T("Select")
             }, path =>
             {
                 if (!string.IsNullOrWhiteSpace(path))

@@ -10,6 +10,7 @@ using Virtual3D.States;
 using Virtual3D.UI;
 using Virtual3D.World;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using Virtual3D.Draw.Particles;
 using Font = Virtual3D.Draw.Font;
 
@@ -166,14 +167,14 @@ namespace VirtualEditor.States
                 Position = new Vector2(0, 24)
             };
 
-            var transformGroup = new ControlGroup("Transform");
+            var transformGroup = new ControlGroup(Loc.T("Transform"));
             _btnOmni = new IButton
             {
                 Icon = ProceduralIcons.Omni32,
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Omni Gizmo (Move, Rotate, Scale)",
+                Tooltip = Loc.T("Omni Gizmo (Move, Rotate, Scale)"),
                 OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Omni; UpdateToolbarHighlights(); }
             };
             transformGroup.AddControl(_btnOmni);
@@ -184,7 +185,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Translate Gizmo",
+                Tooltip = Loc.T("Translate Gizmo"),
                 OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Translate; UpdateToolbarHighlights(); }
             };
             transformGroup.AddControl(_btnTranslate);
@@ -195,7 +196,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Rotate Gizmo",
+                Tooltip = Loc.T("Rotate Gizmo"),
                 OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Rotate; UpdateToolbarHighlights(); }
             };
             transformGroup.AddControl(_btnRotate);
@@ -206,7 +207,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Scale Gizmo",
+                Tooltip = Loc.T("Scale Gizmo"),
                 OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Scale; UpdateToolbarHighlights(); }
             };
             transformGroup.AddControl(_btnScale);
@@ -217,7 +218,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Align Gizmo (snap bounds to surface). Right-click for options.",
+                Tooltip = Loc.T("Align Gizmo (snap bounds to surface). Right-click for options."),
                 OnClick = () => { EditorGlobals.EditMode = ObjectEditMode.Align; UpdateToolbarHighlights(); },
                 OnRightClick = () => IAlignGizmoPopup.ShowBelow(UI, _btnAlign!)
             };
@@ -226,14 +227,14 @@ namespace VirtualEditor.States
 
             _toolBar.AddSeparator(10);
 
-            var editGroup = new ControlGroup("Edit");
+            var editGroup = new ControlGroup(Loc.T("Edit"));
             var btnUndo = new IButton
             {
                 Icon = ProceduralIcons.Undo,
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Undo",
+                Tooltip = Loc.T("Undo"),
                 OnClick = () => HistoryManager.Undo()
             };
             editGroup.AddControl(btnUndo);
@@ -244,7 +245,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Redo",
+                Tooltip = Loc.T("Redo"),
                 OnClick = () => HistoryManager.Redo()
             };
             editGroup.AddControl(btnRedo);
@@ -252,7 +253,7 @@ namespace VirtualEditor.States
 
             _toolBar.AddSeparator(10);
 
-            var playbackGroup = new ControlGroup("Playback")
+            var playbackGroup = new ControlGroup(Loc.T("Playback"))
             {
                 HorizontalAnchor = UIAnchorX.Center
             };
@@ -262,25 +263,25 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Play all — respects each FX Playback mode (Once / Loop)",
+                Tooltip = Loc.T("Play all — respects each FX Playback mode (Once / Loop)"),
                 OnClick = () => PlayAll()
             };
             playbackGroup.AddControl(_btnPlay);
 
             _btnPreviewOnce = new IButton
             {
-                Text = "Preview Once",
+                Text = Loc.T("Preview Once"),
                 Size = new Vector2(88, 20),
-                Tooltip = "Preview selected FX once (or all if none selected)",
+                Tooltip = Loc.T("Preview selected FX once (or all if none selected)"),
                 OnClick = () => PreviewSelectedFx(ParticleFxPlaybackMode.Once)
             };
             playbackGroup.AddControl(_btnPreviewOnce);
 
             _btnPreviewLoop = new IButton
             {
-                Text = "Preview Loop",
+                Text = Loc.T("Preview Loop"),
                 Size = new Vector2(88, 20),
-                Tooltip = "Preview selected FX looped (or all if none selected)",
+                Tooltip = Loc.T("Preview selected FX looped (or all if none selected)"),
                 OnClick = () => PreviewSelectedFx(ParticleFxPlaybackMode.Loop)
             };
             playbackGroup.AddControl(_btnPreviewLoop);
@@ -291,30 +292,30 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Stop playback",
+                Tooltip = Loc.T("Stop playback"),
                 OnClick = () => StopAll()
             };
             playbackGroup.AddControl(_btnStopTest);
             _toolBar.AddTool(playbackGroup);
 
-            var debugGroup = new ControlGroup("Debug")
+            var debugGroup = new ControlGroup(Loc.T("Debug"))
             {
                 HorizontalAnchor = UIAnchorX.Right
             };
             _btnToggleParticles = new IButton
             {
-                Text = "Particles: On",
+                Text = Loc.T("Particles: On"),
                 Size = new Vector2(100, 20),
-                Tooltip = "Toggle GPU particle pass",
+                Tooltip = Loc.T("Toggle GPU particle pass"),
                 OnClick = () => ToggleGpuParticles()
             };
             debugGroup.AddControl(_btnToggleParticles);
 
             _btnLightningDepthDbg = new IButton
             {
-                Text = "LightningDepth: Off",
+                Text = Loc.T("LightningDepth: Off"),
                 Size = new Vector2(140, 20),
-                Tooltip = "Debug: lightning opaque + depth write",
+                Tooltip = Loc.T("Debug: lightning opaque + depth write"),
                 OnClick = () => ToggleLightningDepthDebug()
             };
             debugGroup.AddControl(_btnLightningDepthDbg);
@@ -661,7 +662,7 @@ namespace VirtualEditor.States
 
                 particles.Enabled = !particles.Enabled;
                 if (_btnToggleParticles != null)
-                    _btnToggleParticles.Text = particles.Enabled ? "Particles: On" : "Particles: Off";
+                    _btnToggleParticles.Text = particles.Enabled ? Loc.T("Particles: On") : Loc.T("Particles: Off");
             }
             catch { }
         }
@@ -674,7 +675,7 @@ namespace VirtualEditor.States
                 if (particles == null) return;
                 particles.DebugLightningDepthWriteOpaque = !particles.DebugLightningDepthWriteOpaque;
                 if (_btnLightningDepthDbg != null)
-                    _btnLightningDepthDbg.Text = particles.DebugLightningDepthWriteOpaque ? "LightningDepth: On" : "LightningDepth: Off";
+                    _btnLightningDepthDbg.Text = particles.DebugLightningDepthWriteOpaque ? Loc.T("LightningDepth: On") : Loc.T("LightningDepth: Off");
             }
             catch { }
         }
@@ -723,12 +724,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "S3DParticleFX.Load",
-                Title = "Load Particle FX",
+                Title = Loc.T("Load Particle FX"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = ResolveFxDialogDirectory(),
                 Filter = "*.particlefx.json;*.json",
-                FilterDisplayName = "Particle FX",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Particle FX"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))
@@ -815,13 +816,13 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "S3DParticleFX.Save",
-                Title = saveAs ? "Save Particle FX As" : "Save Particle FX",
+                Title = saveAs ? Loc.T("Save Particle FX As") : Loc.T("Save Particle FX"),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = ResolveFxDialogDirectory(),
                 InitialFileName = SuggestFxFileName(),
                 Filter = "*.particlefx.json",
-                FilterDisplayName = "Particle FX",
-                SelectButtonText = "Save"
+                FilterDisplayName = Loc.T("Particle FX"),
+                SelectButtonText = Loc.T("Save")
             }, selected =>
             {
                 if (!string.IsNullOrWhiteSpace(selected))

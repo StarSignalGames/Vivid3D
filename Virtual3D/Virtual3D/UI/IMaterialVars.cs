@@ -7,6 +7,7 @@ using Virtual3D.Draw;
 using Virtual3D.Graphs;
 using Virtual3D.Core;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -36,7 +37,7 @@ namespace VirtualEditor.UI
 
         public IMaterialVars()
         {
-            Title = "Variables";
+            Title = Loc.T("Variables");
             ShowTitleBar = true;
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
 
@@ -44,7 +45,7 @@ namespace VirtualEditor.UI
             _varsToolbar = new IToolBar { Size = new Vector2(100, 32) };
             var addBtn = new TextButton
             {
-                Text = "+ Create Var",
+                Text = Loc.T("+ Create Var"),
                 Size = new Vector2(110, 24),
                 TextScale = 0.7f,
                 NormalColor = new Vector4(0.2f, 0.45f, 0.2f, 1.0f),
@@ -137,7 +138,7 @@ namespace VirtualEditor.UI
             // Line 2: Value Configuration
             var line2 = new IHBox { Size = new Vector2(rowW, 26), Interval = 8, AutoSizeChildren = false, Padding = new Vector4(10, 0, 0, 0) };
             
-            line2.AddChild(new TextLabel { Text = "Value:", Size = new Vector2(40, 24), TextScale = 0.6f, TextColor = new Vector4(0.7f, 0.7f, 0.7f, 1.0f) });
+            line2.AddChild(new TextLabel { Text = Loc.T("Value:"), Size = new Vector2(40, 24), TextScale = 0.6f, TextColor = new Vector4(0.7f, 0.7f, 0.7f, 1.0f) });
 
             var valueArea = new IHBox { Size = new Vector2(rowW - 65, 24), Interval = 4, AutoSizeChildren = false };
             PopulateValueArea(valueArea, variable);
@@ -204,7 +205,7 @@ namespace VirtualEditor.UI
             }
             else if (variable.Type == GraphVarType.Matrix)
             {
-                var label = new TextLabel { Text = "(Identity Matrix)", Size = new Vector2(container.Size.X, 24), TextScale = 0.6f };
+                var label = new TextLabel { Text = Loc.T("(Identity Matrix)"), Size = new Vector2(container.Size.X, 24), TextScale = 0.6f };
                 container.AddChild(label);
             }
             else if (variable.Type == GraphVarType.Tex2D)
@@ -250,11 +251,11 @@ namespace VirtualEditor.UI
                 renderer.DrawRectOutline(Vector2.Zero, boxSize, new Vector4(0.5f, 0.5f, 0.5f, 1.0f), 1f);
 
                 // Text to the side
-                string fileName = path == "white" ? "Default White" : System.IO.Path.GetFileName(path);
+                string fileName = path == "white" ? Loc.T("Default White") : System.IO.Path.GetFileName(path);
                 if (font != null)
                 {
                     font.DrawString(renderer, fileName, new Vector2(70, Size.Y * 0.5f - 6), 0.65f, Vector4.One);
-                    font.DrawString(renderer, "Drag & Drop to replace", new Vector2(70, Size.Y * 0.5f + 10), 0.5f, new Vector4(1, 1, 1, 0.4f));
+                    font.DrawString(renderer, Loc.T("Drag & Drop to replace"), new Vector2(70, Size.Y * 0.5f + 10), 0.5f, new Vector4(1, 1, 1, 0.4f));
                 }
             }
 

@@ -1,0 +1,25 @@
+---
+description: Keep editor UI localization in sync when adding or changing visible copy
+alwaysApply: true
+---
+
+# Editor UI localization
+
+When you add, rename, or change any **user-visible** editor string (labels, menus, tooltips, placeholders, dialog titles/buttons, notifications, hub cards):
+
+1. Wrap it with `Loc.T("English phrase")` or `Loc.Tf("English {0}", arg)` from `VirtualEditor.Localization`.
+2. Add the exact English phrase (or update it) in [`Virtual3D/Locales/english_base.txt`](Virtual3D/Locales/english_base.txt). One phrase per line; use `\n` for newlines inside a phrase. Do **not** rescan the engine for new languages — this file is the catalog.
+3. Add or rename the same key in every locale JSON under `Virtual3D/Locales/` (currently `fr.json`, `pt-BR.json`). Missing keys fall back to English.
+
+Do not translate inspector reflection names, file paths, logs, or shader/node type ids.
+
+**Enum dropdowns** (`EnumSelector`): catalog keys are `EnumName.MemberName` for values (e.g. `GizmoSpace.Local`) and the enum type name for the prefix label (e.g. `GizmoSpace`). English falls back to camelCase splitting; no code changes needed per enum — add keys to locale files only.
+
+```csharp
+// BAD
+button.Text = "Save Scene";
+
+// GOOD
+button.Text = Loc.T("Save Scene");
+// also add "Save Scene" to english_base.txt and fr.json
+```

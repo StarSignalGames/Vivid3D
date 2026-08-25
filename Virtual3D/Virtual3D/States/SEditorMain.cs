@@ -1,6 +1,7 @@
 using VirtualEditor.Utils;
 using VirtualEditor.UI;
 using VirtualEditor.Docs;
+using VirtualEditor.Localization;
 using Virtual3D.States;
 using Virtual3D.UI;
 using Virtual3D.Draw;
@@ -72,6 +73,7 @@ namespace VirtualEditor.States
             };
             _hubView.AttachThemeSelector(CreateThemeSelector());
             _hubView.AttachBackendSelector(CreateBackendSelector());
+            _hubView.AttachLanguageSelector(CreateLanguageSelector());
             _hubView.SetProjectPath(ProjectInfo.CurrentProjectPath);
             _editorWindow.AddChild(_hubView);
 
@@ -79,7 +81,7 @@ namespace VirtualEditor.States
             Editor.EndSplash();
 
             Notifications.Send(
-                "Project Loaded:",
+                Loc.T("Project Loaded:"),
                 ProjectInfo.CurrentProjectPath,
                 image: ProjectIcons.V3DProject);
 
@@ -139,16 +141,16 @@ namespace VirtualEditor.States
         private void RegisterCommandPalette()
         {
             ICommandPalette.GlobalCommands.Clear();
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to Map Editor", Action = () => Window.PushState(new SMapEditor()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to GUI Designer", Action = () => Window.PushState(new SGUIDesigner()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to Project Manager", Action = () => Window.PushState(new SProjectManager()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to FX Designer", Action = () => Window.PushState(new SFXDesigner()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to S3D Particle FX", Action = () => Window.PushState(new S3DParticleFX()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to Material Editor", Action = () => Window.PushState(new SMaterialEditor()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to PostProcess Designer", Action = () => Window.PushState(new SPostProcessDesigner()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to Logic Graph Editor", Action = () => Window.PushState(new SLogicGraphEditor()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to 3D Scene Editor", Action = () => Window.PushState(new S3DEditor()) });
-            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = "Workspace: Go to Code Editor", Action = () => Window.PushState(new SCodeEditor()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Map Editor"), Action = () => Window.PushState(new SMapEditor()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to GUI Designer"), Action = () => Window.PushState(new SGUIDesigner()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Project Manager"), Action = () => Window.PushState(new SProjectManager()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to FX Designer"), Action = () => Window.PushState(new SFXDesigner()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to S3D Particle FX"), Action = () => Window.PushState(new S3DParticleFX()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Material Editor"), Action = () => Window.PushState(new SMaterialEditor()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to PostProcess Designer"), Action = () => Window.PushState(new SPostProcessDesigner()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Logic Graph Editor"), Action = () => Window.PushState(new SLogicGraphEditor()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to 3D Scene Editor"), Action = () => Window.PushState(new S3DEditor()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Code Editor"), Action = () => Window.PushState(new SCodeEditor()) });
         }
 
         private static void LoadSavedTheme()
@@ -256,6 +258,29 @@ namespace VirtualEditor.States
             return backendSelector;
         }
 
+        private EnumSelector CreateLanguageSelector()
+        {
+            var languageSelector = new EnumSelector(typeof(AppLanguage))
+            {
+                TextScale = 0.7f,
+                ShowTypePrefix = false,
+                SelectedValue = Loc.Current
+            };
+
+            languageSelector.OnValueChanged = val =>
+            {
+                if (val is not AppLanguage language || language == Loc.Current)
+                    return;
+
+                Loc.SetLanguage(language);
+                EditorGlobals.SaveEditorConfig();
+                _hubView?.RefreshLanguage();
+                RegisterCommandPalette();
+            };
+
+            return languageSelector;
+        }
+
         private static void ApplyThemeKind(ThemeKind kind)
         {
             GameUI.CurrentTheme = kind switch
@@ -279,10 +304,10 @@ namespace VirtualEditor.States
             FolderBrowser.Show(UI, new FolderBrowserOptions
             {
                 MemoryKey = "SEditorMain.SelectProject",
-                Title = "Select Project Folder",
-                Description = "Choose the root folder of your game project",
+                Title = Loc.T("Select Project Folder"),
+                Description = Loc.T("Choose the root folder of your game project"),
                 InitialPath = ProjectInfo.CurrentProjectPath,
-                SelectButtonText = "Select Project",
+                SelectButtonText = Loc.T("Select Project"),
                 HighlightProjectRoots = true
             }, path =>
             {
@@ -296,7 +321,7 @@ namespace VirtualEditor.States
                 EditorGlobals.SaveEditorConfig();
 
                 Notifications.Send(
-                    "Project Path Updated",
+                    Loc.T("Project Path Updated"),
                     path,
                     image: ProjectIcons.V3DProject);
             });
@@ -307,10 +332,10 @@ namespace VirtualEditor.States
             FolderBrowser.Show(UI, new FolderBrowserOptions
             {
                 MemoryKey = "SEditorMain.NewProject",
-                Title = "New Project Folder",
-                Description = "Choose an empty folder (or a new folder name) for the project.",
+                Title = Loc.T("New Project Folder"),
+                Description = Loc.T("Choose an empty folder (or a new folder name) for the project."),
                 InitialPath = ProjectInfo.CurrentProjectPath,
-                SelectButtonText = "Create Project",
+                SelectButtonText = Loc.T("Create Project"),
                 HighlightProjectRoots = true
             }, path =>
             {
@@ -320,21 +345,21 @@ namespace VirtualEditor.States
                 if (Directory.Exists(path) && Directory.GetFileSystemEntries(path).Length > 0
                     && !File.Exists(Path.Combine(path, "project.info")))
                 {
-                    IMessageBox.Show(UI, "Folder Not Empty",
-                        "Choose an empty folder, or a folder that already has project.info.");
+                    IMessageBox.Show(UI, Loc.T("Folder Not Empty"),
+                        Loc.T("Choose an empty folder, or a folder that already has project.info."));
                     return;
                 }
 
                 if (!ProjectTemplate.Create(path, out string error))
                 {
-                    IMessageBox.Show(UI, "New Project Failed", error);
+                    IMessageBox.Show(UI, Loc.T("New Project Failed"), error);
                     return;
                 }
 
                 ProjectInfo.CurrentProjectPath = path;
                 _hubView?.SetProjectPath(path);
                 EditorGlobals.SaveEditorConfig();
-                Notifications.Send("Project Created", path, image: ProjectIcons.V3DProject);
+                Notifications.Send(Loc.T("Project Created"), path, image: ProjectIcons.V3DProject);
             });
         }
 

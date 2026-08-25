@@ -1,4 +1,5 @@
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 
 namespace VirtualEditor.UI
@@ -11,7 +12,7 @@ namespace VirtualEditor.UI
 
         public IMaterialPreview()
         {
-            Title = "Material Preview";
+            Title = Loc.T("Material Preview");
             ShowTitleBar = true;
             IsDraggable = false;
             TitleBarColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f); // Dark Slate
@@ -24,7 +25,7 @@ namespace VirtualEditor.UI
 
             _modeBtn = new TextButton
             {
-                Text = "◌ Model",
+                Text = Loc.T("◌ Model"),
                 Size = new Vector2(85, 24),
                 ShowBody = true,
                 TextScale = 0.8f,
@@ -40,10 +41,10 @@ namespace VirtualEditor.UI
             if (OwnerUI == null || _modeBtn == null) return;
 
             var menu = new IVerticalMenu();
-            menu.AddItem(new IMenuItem { Text = "Sphere", Icon = ProceduralIcons.Sphere, OnClick = () => _preview.SetTargetNode(Virtual3D.World.PrefabGen.CreateSphere(1.0f)) });
-            menu.AddItem(new IMenuItem { Text = "Cube", Icon = ProceduralIcons.Cube, OnClick = () => _preview.SetTargetNode(Virtual3D.World.PrefabGen.CreateCube(2.0f)) });
+            menu.AddItem(new IMenuItem { Text = Loc.T("Sphere"), Icon = ProceduralIcons.Sphere, OnClick = () => _preview.SetTargetNode(Virtual3D.World.PrefabGen.CreateSphere(1.0f)) });
+            menu.AddItem(new IMenuItem { Text = Loc.T("Cube"), Icon = ProceduralIcons.Cube, OnClick = () => _preview.SetTargetNode(Virtual3D.World.PrefabGen.CreateCube(2.0f)) });
             menu.AddSeparator();
-            menu.AddItem(new IMenuItem { Text = "Import (FBX/OBJ)...", Icon = ProceduralIcons.Import, OnClick = () => ImportModel() });
+            menu.AddItem(new IMenuItem { Text = Loc.T("Import (FBX/OBJ)..."), Icon = ProceduralIcons.Import, OnClick = () => ImportModel() });
 
             Vector2 btnPos = _modeBtn.GetAbsolutePosition();
             OwnerUI.AddOverlay(menu);
@@ -57,11 +58,11 @@ namespace VirtualEditor.UI
             FileBrowser.Show(OwnerUI, new FileBrowserOptions
             {
                 MemoryKey = "IMaterialPreview.ImportModel",
-                Title = "Select Preview Model",
+                Title = Loc.T("Select Preview Model"),
                 Mode = FileBrowserMode.Open,
                 Filter = "*.fbx;*.obj",
-                FilterDisplayName = "Model Files",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Model Files"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path)) return;

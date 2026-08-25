@@ -7,6 +7,7 @@ using Virtual3D.Draw;
 using Virtual3D.Graphs;
 using Virtual3D.Core;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -31,14 +32,14 @@ namespace VirtualEditor.UI
 
         public ILogicVars()
         {
-            Title = "Logic Variables";
+            Title = Loc.T("Logic Variables");
             ShowTitleBar = true;
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
 
             _varsToolbar = new IToolBar { Size = new Vector2(100, 32) };
             var addBtn = new TextButton
             {
-                Text = "+ Variable",
+                Text = Loc.T("+ Variable"),
                 Size = new Vector2(90, 24),
                 TextScale = 0.7f,
                 NormalColor = new Vector4(0.2f, 0.45f, 0.2f, 1.0f),
@@ -139,7 +140,7 @@ namespace VirtualEditor.UI
             row.AddChild(line1);
 
             var line2 = new IHBox { Size = new Vector2(rowW, 26), Interval = 8, AutoSizeChildren = false, Padding = new Vector4(10, 0, 0, 0) };
-            line2.AddChild(new TextLabel { Text = "Value:", Size = new Vector2(40, 24), TextScale = 0.6f, TextColor = new Vector4(0.7f, 0.7f, 0.7f, 1.0f) });
+            line2.AddChild(new TextLabel { Text = Loc.T("Value:"), Size = new Vector2(40, 24), TextScale = 0.6f, TextColor = new Vector4(0.7f, 0.7f, 0.7f, 1.0f) });
 
             var valueArea = new IHBox { Size = new Vector2(rowW - 65, 24), Interval = 4, AutoSizeChildren = false };
             PopulateValueArea(valueArea, variable);
@@ -214,12 +215,12 @@ namespace VirtualEditor.UI
             }
             else if (variable.Type == GraphVarType.Matrix)
             {
-                var label = new TextLabel { Text = "(Identity Matrix)", Size = new Vector2(availW, 24), TextScale = 0.6f };
+                var label = new TextLabel { Text = Loc.T("(Identity Matrix)"), Size = new Vector2(availW, 24), TextScale = 0.6f };
                 container.AddChild(label);
             }
             else
             {
-                var label = new TextLabel { Text = "(Context Assigned)", Size = new Vector2(availW, 24), TextScale = 0.6f, TextColor = new Vector4(0.5f, 0.5f, 0.5f, 1.0f) };
+                var label = new TextLabel { Text = Loc.T("(Context Assigned)"), Size = new Vector2(availW, 24), TextScale = 0.6f, TextColor = new Vector4(0.5f, 0.5f, 0.5f, 1.0f) };
                 container.AddChild(label);
             }
         }

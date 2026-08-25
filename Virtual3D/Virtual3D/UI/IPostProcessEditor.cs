@@ -5,6 +5,7 @@ using OpenTK.Mathematics;
 using Virtual3D.World;
 using Virtual3D.Core;
 using Virtual3D.Draw;
+using VirtualEditor.Localization;
 
 namespace Virtual3D.UI
 {
@@ -30,7 +31,7 @@ namespace Virtual3D.UI
 
         public IPostProcessEditor()
         {
-            Title = "Post Processes";
+            Title = Loc.T("Post Processes");
             Size = new Vector2(520, 420);
             EnableScrollbar = false;
             ShowCloseButton = true;
@@ -52,7 +53,7 @@ namespace Virtual3D.UI
 
             _presetLabel = new TextLabel
             {
-                Text = "Preset:",
+                Text = Loc.T("Preset:"),
                 Position = new Vector2(6, 8),
                 Size = new Vector2(46, 20),
                 TextColor = new Vector4(0.7f, 0.7f, 0.8f, 1f)
@@ -61,7 +62,7 @@ namespace Virtual3D.UI
 
             _presetButton = new IButton
             {
-                Text = "— Select Preset —",
+                Text = Loc.T("— Select Preset —"),
                 Position = new Vector2(56, 4),
                 Size = new Vector2(200, 26)
             };
@@ -182,7 +183,7 @@ namespace Virtual3D.UI
         {
             _selectedEffect = effect;
             _propEditor.TargetObject = effect;
-            _presetButton.Text = "— Select Preset —";
+            _presetButton.Text = Loc.T("— Select Preset —");
         }
 
         private void RefreshList()
@@ -190,7 +191,7 @@ namespace Virtual3D.UI
             _categorySelector.ClearItems();
             _propEditor.TargetObject = null;
             _selectedEffect = null;
-            _presetButton.Text = "— Select Preset —";
+            _presetButton.Text = Loc.T("— Select Preset —");
 
             foreach (var effect in EnumerateEffects())
             {

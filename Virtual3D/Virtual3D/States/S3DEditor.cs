@@ -20,6 +20,7 @@ using VirtualEditor;
 using VirtualEditor.EditorPlugins;
 using VirtualEditor.Docs;
 using VirtualEditor.Utils;
+using VirtualEditor.Localization;
 using Font = Virtual3D.Draw.Font;
 using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
 
@@ -749,39 +750,39 @@ namespace VirtualEditor.States
         {
             // --- Main Menu ---
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New 3D Scene", Icon = ProceduralIcons.New, OnClick = () => ConfirmIfUnsaved(NewScene) });
-            fileMenu.AddItem(new IMenuItem { Text = "Open 3D Scene", Icon = ProceduralIcons.Load, OnClick = () => ConfirmIfUnsaved(LoadScene) });
-            fileMenu.AddItem(new IMenuItem { Text = "Save 3D Scene", Icon = ProceduralIcons.Save, OnClick = () => SaveScene(), ShortcutText = "Ctrl+S" });
-            fileMenu.AddItem(new IMenuItem { Text = "Save 3D Scene As...", Icon = ProceduralIcons.Save, OnClick = () => SaveSceneAs() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("New 3D Scene"), Icon = ProceduralIcons.New, OnClick = () => ConfirmIfUnsaved(NewScene) });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Open 3D Scene"), Icon = ProceduralIcons.Load, OnClick = () => ConfirmIfUnsaved(LoadScene) });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save 3D Scene"), Icon = ProceduralIcons.Save, OnClick = () => SaveScene(), ShortcutText = "Ctrl+S" });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save 3D Scene As..."), Icon = ProceduralIcons.Save, OnClick = () => SaveSceneAs() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Exit Editor", Icon = ProceduralIcons.Exit, OnClick = () => ConfirmIfUnsaved(ExitEditor) });
-            var fileTab = new IMenuItem("File", null) { SubMenu = fileMenu };
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Exit Editor"), Icon = ProceduralIcons.Exit, OnClick = () => ConfirmIfUnsaved(ExitEditor) });
+            var fileTab = new IMenuItem(Loc.T("File"), null) { SubMenu = fileMenu };
 
             var editMenu = new IVerticalMenu();
-            editMenu.AddItem(new IMenuItem { Text = "Undo", OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
-            editMenu.AddItem(new IMenuItem { Text = "Redo", OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Undo"), OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Redo"), OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });
-            editMenu.AddItem(new IMenuItem { Text = "Cut", OnClick = () => { EditorNodeCommands.CopySelectedNode(); EditorNodeCommands.DeleteSelectedNode(); }, ShortcutText = "Ctrl+X" });
-            editMenu.AddItem(new IMenuItem { Text = "Copy", OnClick = () => EditorNodeCommands.CopySelectedNode(), ShortcutText = "Ctrl+C" });
-            editMenu.AddItem(new IMenuItem { Text = "Paste", OnClick = () => EditorNodeCommands.PasteNode(), ShortcutText = "Ctrl+V" });
-            editMenu.AddItem(new IMenuItem { Text = "Duplicate", OnClick = () => EditorNodeCommands.DuplicateSelectedNode(), ShortcutText = "Ctrl+D" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Cut"), OnClick = () => { EditorNodeCommands.CopySelectedNode(); EditorNodeCommands.DeleteSelectedNode(); }, ShortcutText = "Ctrl+X" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Copy"), OnClick = () => EditorNodeCommands.CopySelectedNode(), ShortcutText = "Ctrl+C" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Paste"), OnClick = () => EditorNodeCommands.PasteNode(), ShortcutText = "Ctrl+V" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Duplicate"), OnClick = () => EditorNodeCommands.DuplicateSelectedNode(), ShortcutText = "Ctrl+D" });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });
-            editMenu.AddItem(new IMenuItem { Text = "Delete", OnClick = () => EditorNodeCommands.DeleteSelectedNode(), ShortcutText = "Del" });
-            var editTab = new IMenuItem("Edit", null) { SubMenu = editMenu };
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Delete"), OnClick = () => EditorNodeCommands.DeleteSelectedNode(), ShortcutText = "Del" });
+            var editTab = new IMenuItem(Loc.T("Edit"), null) { SubMenu = editMenu };
 
             // --- Windows Menu ---
             var windowsMenu = new IVerticalMenu();
-            windowsMenu.AddItem(new IMenuItem { Text = "Scene View",        Icon = ProceduralIcons.SceneView,  Tooltip = "Show Scene View",        OnClick = () => ShowWindow(_sceneViewWindow) });
-            windowsMenu.AddItem(new IMenuItem { Text = "Scene Graph",       Icon = ProceduralIcons.SceneGraph, Tooltip = "Show Scene Graph",       OnClick = () => ShowWindow(_sceneGraphWindow) });
-            windowsMenu.AddItem(new IMenuItem { Text = "Properties Editor", Icon = ProceduralIcons.Properties, Tooltip = "Show Properties Editor", OnClick = () => ShowWindow(_propertiesWindow) });
-            windowsMenu.AddItem(new IMenuItem { Text = "Content Browser",   Icon = ProceduralIcons.Window,     Tooltip = "Show Content Browser",   OnClick = () => ShowWindow(_contentBrowser) });
-            windowsMenu.AddItem(new IMenuItem { Text = "Console Output",    Icon = ProceduralIcons.Window,     Tooltip = "Show Console Output",    OnClick = () => ShowWindow(_consoleWindow) });
-            var windowsTab = new IMenuItem("Windows", null) { SubMenu = windowsMenu };
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene View"),        Icon = ProceduralIcons.SceneView,  Tooltip = Loc.T("Show Scene View"),        OnClick = () => ShowWindow(_sceneViewWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Graph"),       Icon = ProceduralIcons.SceneGraph, Tooltip = Loc.T("Show Scene Graph"),       OnClick = () => ShowWindow(_sceneGraphWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Properties Editor"), Icon = ProceduralIcons.Properties, Tooltip = Loc.T("Show Properties Editor"), OnClick = () => ShowWindow(_propertiesWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Content Browser"),   Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Show Content Browser"),   OnClick = () => ShowWindow(_contentBrowser) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Console Output"),    Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Show Console Output"),    OnClick = () => ShowWindow(_consoleWindow) });
+            var windowsTab = new IMenuItem(Loc.T("Windows"), null) { SubMenu = windowsMenu };
 
             var viewMenu = new IVerticalMenu();
             viewMenu.AddItem(new IMenuItem
             {
-                Text = "Show Grid",
+                Text = Loc.T("Show Grid"),
                 IsCheckable = true,
                 IsChecked = EditorGlobals.ShowViewportGrid,
                 OnToggle = val =>
@@ -790,97 +791,97 @@ namespace VirtualEditor.States
                     EditorGlobals.SaveEditorConfig();
                 }
             });
-            var viewTab = new IMenuItem("View", null) { SubMenu = viewMenu };
+            var viewTab = new IMenuItem(Loc.T("View"), null) { SubMenu = viewMenu };
 
             // --- Tools Menu ---
             var toolsMenu = new IVerticalMenu();
-            toolsMenu.AddItem(new IMenuItem { Text = "Render Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenRenderSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = "Global Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenGlobalSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = "Post Processes", Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
-            toolsMenu.AddItem(new IMenuItem { Text = "Scene Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
-            toolsMenu.AddItem(new IMenuItem { Text = "GUI Settings", Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Render Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenRenderSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Global Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGlobalSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processes"), Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("GUI Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
-            toolsMenu.AddItem(new IMenuItem { Text = "Lightmapper", Icon = ProceduralIcons.Lightmapper, OnClick = () => OpenLightmapper() });
-            toolsMenu.AddItem(new IMenuItem { Text = "CSG Tools", Icon = ProceduralIcons.Node, OnClick = () => OpenCsgTools() });
-            toolsMenu.AddItem(new IMenuItem { Text = "Blend Space Editor", Icon = ProceduralIcons.Cinematic, OnClick = () => OpenBlendSpaceEditor() });
-            toolsMenu.AddItem(new IMenuItem { Text = "Navigation", Icon = ProceduralIcons.Physics, OnClick = () => OpenNavigation() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Lightmapper"), Icon = ProceduralIcons.Lightmapper, OnClick = () => OpenLightmapper() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("CSG Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenCsgTools() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Blend Space Editor"), Icon = ProceduralIcons.Cinematic, OnClick = () => OpenBlendSpaceEditor() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Navigation"), Icon = ProceduralIcons.Physics, OnClick = () => OpenNavigation() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
-            toolsMenu.AddItem(new IMenuItem { Text = "Terrain Tools", Icon = ProceduralIcons.Node, OnClick = () => OpenTerrainTools() });
-            var toolsTab = new IMenuItem("Tools", null) { SubMenu = toolsMenu };
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Terrain Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenTerrainTools() });
+            var toolsTab = new IMenuItem(Loc.T("Tools"), null) { SubMenu = toolsMenu };
 
             // --- Editors Menu ---
             var editorsMenu = new IVerticalMenu();
-            editorsMenu.AddItem(new IMenuItem { Text = "Conversation Editor", Icon = ProceduralIcons.Conversation, Tooltip = "Open the Conversation Editor tool", OnClick = () => OpenConversationEditor() });
-            editorsMenu.AddItem(new IMenuItem { Text = "Event Editor", Icon = ProceduralIcons.Event, Tooltip = "Open the Event Editor tool", OnClick = () => OpenEventEditor() });
-            editorsMenu.AddItem(new IMenuItem { Text = "Cinematic Editor", Icon = ProceduralIcons.Cinematic, Tooltip = "Open the Cinematic Editor tool", OnClick = () => OpenCinematicEditor() });
-            var editorsTab = new IMenuItem("Editors", null) { SubMenu = editorsMenu };
+            editorsMenu.AddItem(new IMenuItem { Text = Loc.T("Conversation Editor"), Icon = ProceduralIcons.Conversation, Tooltip = Loc.T("Open the Conversation Editor tool"), OnClick = () => OpenConversationEditor() });
+            editorsMenu.AddItem(new IMenuItem { Text = Loc.T("Event Editor"), Icon = ProceduralIcons.Event, Tooltip = Loc.T("Open the Event Editor tool"), OnClick = () => OpenEventEditor() });
+            editorsMenu.AddItem(new IMenuItem { Text = Loc.T("Cinematic Editor"), Icon = ProceduralIcons.Cinematic, Tooltip = Loc.T("Open the Cinematic Editor tool"), OnClick = () => OpenCinematicEditor() });
+            var editorsTab = new IMenuItem(Loc.T("Editors"), null) { SubMenu = editorsMenu };
 
             // --- Create Menu ---
             var createMenu = new IVerticalMenu();
-            createMenu.AddItem(new IMenuItem { Text = "Camera", OnClick = () => CreateCameraNode() });
-            createMenu.AddItem(new IMenuItem { Text = "FPS Controller", OnClick = () => CreateFPSControllerNode() });
-            createMenu.AddItem(new IMenuItem { Text = "3D Sound", OnClick = () => CreateSoundNode() });
+            createMenu.AddItem(new IMenuItem { Text = Loc.T("Camera"), OnClick = () => CreateCameraNode() });
+            createMenu.AddItem(new IMenuItem { Text = Loc.T("FPS Controller"), OnClick = () => CreateFPSControllerNode() });
+            createMenu.AddItem(new IMenuItem { Text = Loc.T("3D Sound"), OnClick = () => CreateSoundNode() });
             
             // Add Light Submenu (Point, Directional, Spot)
             var lightMenu = new IVerticalMenu();
-            lightMenu.AddItem(new IMenuItem { Text = "Point Light", OnClick = () => CreateLightNode(Light3DType.Point) });
-            lightMenu.AddItem(new IMenuItem { Text = "Directional Light", OnClick = () => CreateLightNode(Light3DType.Directional) });
-            lightMenu.AddItem(new IMenuItem { Text = "Spot Light", OnClick = () => CreateLightNode(Light3DType.Spot) });
-            createMenu.AddItem(new IMenuItem("Add Light", null) { SubMenu = lightMenu });
+            lightMenu.AddItem(new IMenuItem { Text = Loc.T("Point Light"), OnClick = () => CreateLightNode(Light3DType.Point) });
+            lightMenu.AddItem(new IMenuItem { Text = Loc.T("Directional Light"), OnClick = () => CreateLightNode(Light3DType.Directional) });
+            lightMenu.AddItem(new IMenuItem { Text = Loc.T("Spot Light"), OnClick = () => CreateLightNode(Light3DType.Spot) });
+            createMenu.AddItem(new IMenuItem(Loc.T("Add Light"), null) { SubMenu = lightMenu });
 
             // Add Primitive Submenu (Cube, Sphere, Plane, Torus, Capsule, Pyramid)
             var primitiveMenu = new IVerticalMenu();
-            primitiveMenu.AddItem(new IMenuItem { Text = "Cube", OnClick = () => CreatePrimitiveNode("Cube") });
-            primitiveMenu.AddItem(new IMenuItem { Text = "Sphere", OnClick = () => CreatePrimitiveNode("Sphere") });
-            primitiveMenu.AddItem(new IMenuItem { Text = "Plane", OnClick = () => CreatePrimitiveNode("Plane") });
-            primitiveMenu.AddItem(new IMenuItem { Text = "Torus", OnClick = () => CreatePrimitiveNode("Torus") });
-            primitiveMenu.AddItem(new IMenuItem { Text = "Capsule", OnClick = () => CreatePrimitiveNode("Capsule") });
-            primitiveMenu.AddItem(new IMenuItem { Text = "Pyramid", OnClick = () => CreatePrimitiveNode("Pyramid") });
-            createMenu.AddItem(new IMenuItem("Add Primitive", null) { SubMenu = primitiveMenu });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Cube"), OnClick = () => CreatePrimitiveNode("Cube") });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Sphere"), OnClick = () => CreatePrimitiveNode("Sphere") });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Plane"), OnClick = () => CreatePrimitiveNode("Plane") });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Torus"), OnClick = () => CreatePrimitiveNode("Torus") });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Capsule"), OnClick = () => CreatePrimitiveNode("Capsule") });
+            primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Pyramid"), OnClick = () => CreatePrimitiveNode("Pyramid") });
+            createMenu.AddItem(new IMenuItem(Loc.T("Add Primitive"), null) { SubMenu = primitiveMenu });
 
             // Add Terrain Submenu (Flat, Height Map, Noise)
             var terrainMenu = new IVerticalMenu();
-            terrainMenu.AddItem(new IMenuItem { Text = "Flat Terrain",  OnClick = () => OpenFlatTerrainDialog() });
-            terrainMenu.AddItem(new IMenuItem { Text = "Height Map",    OnClick = () => OpenHeightMapTerrainDialog() });
-            terrainMenu.AddItem(new IMenuItem { Text = "Noise",         OnClick = () => OpenNoiseTerrainDialog() });
-            createMenu.AddItem(new IMenuItem("Add Terrain", null) { SubMenu = terrainMenu });
+            terrainMenu.AddItem(new IMenuItem { Text = Loc.T("Flat Terrain"),  OnClick = () => OpenFlatTerrainDialog() });
+            terrainMenu.AddItem(new IMenuItem { Text = Loc.T("Height Map"),    OnClick = () => OpenHeightMapTerrainDialog() });
+            terrainMenu.AddItem(new IMenuItem { Text = Loc.T("Noise"),         OnClick = () => OpenNoiseTerrainDialog() });
+            createMenu.AddItem(new IMenuItem(Loc.T("Add Terrain"), null) { SubMenu = terrainMenu });
 
-            var createTab = new IMenuItem("Create", null) { SubMenu = createMenu };
+            var createTab = new IMenuItem(Loc.T("Create"), null) { SubMenu = createMenu };
 
             var transformMenu = new IVerticalMenu();
-            transformMenu.AddItem(new IMenuItem { Text = "Reset Transform", OnClick = () => EditorNodeCommands.ResetSelectedNodeRotation() });
+            transformMenu.AddItem(new IMenuItem { Text = Loc.T("Reset Transform"), OnClick = () => EditorNodeCommands.ResetSelectedNodeRotation() });
 
             var nodeMenu = new IVerticalMenu();
-            nodeMenu.AddItem(new IMenuItem("Transform", null) { SubMenu = transformMenu });
+            nodeMenu.AddItem(new IMenuItem(Loc.T("Transform"), null) { SubMenu = transformMenu });
             nodeMenu.AddItem(new IMenuItem { IsSeparator = true });
             nodeMenu.AddItem(new IMenuItem
             {
-                Text = "Align Node To Camera",
+                Text = Loc.T("Align Node To Camera"),
                 OnClick = () => EditorNodeCommands.AlignSelectedNodeToEditorCamera(GlobalWindows.SceneView)
             });
             nodeMenu.AddItem(new IMenuItem
             {
-                Text = "Align Camera To Node",
+                Text = Loc.T("Align Camera To Node"),
                 OnClick = () => EditorNodeCommands.AlignEditorCameraToSelectedNode(GlobalWindows.SceneView)
             });
             nodeMenu.AddItem(new IMenuItem { IsSeparator = true });
             nodeMenu.AddItem(new IMenuItem
             {
-                Text = "Duplicate Node",
+                Text = Loc.T("Duplicate Node"),
                 OnClick = () => EditorNodeCommands.DuplicateSelectedNode(),
                 ShortcutText = "Ctrl+D"
             });
             nodeMenu.AddItem(new IMenuItem
             {
-                Text = "Delete Node",
+                Text = Loc.T("Delete Node"),
                 OnClick = () => EditorNodeCommands.DeleteSelectedNode()
             });
-            var nodeTab = new IMenuItem("Node", null) { SubMenu = nodeMenu };
+            var nodeTab = new IMenuItem(Loc.T("Node"), null) { SubMenu = nodeMenu };
 
             var funMenu = new IVerticalMenu();
-            funMenu.AddItem(new IMenuItem { Text = "Internet Radio", Icon = ProceduralIcons.Window, OnClick = () => OpenInternetRadio() });
-            funMenu.AddItem(new IMenuItem { Text = "Nes Player",     Icon = ProceduralIcons.Window, OnClick = () => OpenNesPlayer() });
-            var funTab = new IMenuItem("Fun", null) { SubMenu = funMenu };
+            funMenu.AddItem(new IMenuItem { Text = Loc.T("Internet Radio"), Icon = ProceduralIcons.Window, OnClick = () => OpenInternetRadio() });
+            funMenu.AddItem(new IMenuItem { Text = Loc.T("Nes Player"),     Icon = ProceduralIcons.Window, OnClick = () => OpenNesPlayer() });
+            var funTab = new IMenuItem(Loc.T("Fun"), null) { SubMenu = funMenu };
 
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
@@ -902,7 +903,7 @@ namespace VirtualEditor.States
             _toolBar.Size = new Vector2(Window.ClientSize.X, 36);
             _toolBar.Position = new Vector2(0, 24);
 
-            var transformGroup = new ControlGroup("Transform");
+            var transformGroup = new ControlGroup(Loc.T("Transform"));
             _transformGroup = transformGroup;
             _btnOmni = new IButton
             {
@@ -910,7 +911,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Omni Gizmo (Move, Rotate, Scale)",
+                Tooltip = Loc.T("Omni Gizmo (Move, Rotate, Scale)"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Omni
             };
             transformGroup.AddControl(_btnOmni);
@@ -921,7 +922,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Translate Gizmo",
+                Tooltip = Loc.T("Translate Gizmo"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Translate
             };
             transformGroup.AddControl(_btnTranslate);
@@ -932,7 +933,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Rotate Gizmo",
+                Tooltip = Loc.T("Rotate Gizmo"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Rotate
             };
             transformGroup.AddControl(_btnRotate);
@@ -943,7 +944,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Scale Gizmo",
+                Tooltip = Loc.T("Scale Gizmo"),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Scale
             };
             transformGroup.AddControl(_btnScale);
@@ -954,7 +955,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Align Gizmo (snap bounds to surface). Right-click for options.",
+                Tooltip = Loc.T("Align Gizmo (snap bounds to surface). Right-click for options."),
                 OnClick = () => EditorGlobals.EditMode = ObjectEditMode.Align,
                 OnRightClick = () => IAlignGizmoPopup.ShowBelow(UI, _btnAlign!)
             };
@@ -963,13 +964,13 @@ namespace VirtualEditor.States
 
             _toolBar.AddSeparator(10);
 
-            var modeGroup = new ControlGroup("Mode");
+            var modeGroup = new ControlGroup(Loc.T("Mode"));
             _modeGroup = modeGroup;
             _editorModeSelector = new EnumSelector(typeof(EditorMode))
             {
                 Size = new Vector2(130, 20),
                 SelectedValue = EditorGlobals.CurrentEditorMode,
-                Tooltip = "Editor Mode (Scene / Terrain)",
+                Tooltip = Loc.T("Editor Mode (Scene / Terrain)"),
                 OnValueChanged = (val) =>
                 {
                     if (val is EditorMode mode)
@@ -982,7 +983,7 @@ namespace VirtualEditor.States
             {
                 Size = new Vector2(140, 20),
                 SelectedValue = EditorGlobals.SpaceMode,
-                Tooltip = "Gizmo Space (Local / World)",
+                Tooltip = Loc.T("Gizmo Space (Local / World)"),
                 OnValueChanged = (val) =>
                 {
                     if (val is GizmoSpace space)
@@ -998,7 +999,7 @@ namespace VirtualEditor.States
             {
                 Size = new Vector2(140, 20),
                 SelectedValue = EditorGlobals.CurrentSelectMode,
-                Tooltip = "Selection Mode",
+                Tooltip = Loc.T("Selection Mode"),
                 OnValueChanged = (val) =>
                 {
                     if (val is SelectMode mode)
@@ -1015,7 +1016,7 @@ namespace VirtualEditor.States
 
             _toolBar.AddSeparator(10);
 
-            var snapGroup = new ControlGroup("Snap");
+            var snapGroup = new ControlGroup(Loc.T("Snap"));
             _snapGroup = snapGroup;
             _btnTranslateStep = new IButton
             {
@@ -1023,7 +1024,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Translate step snap",
+                Tooltip = Loc.T("Translate step snap"),
                 OnClick = () =>
                 {
                     GizmoGlobals.TranslateStepMode = !GizmoGlobals.TranslateStepMode;
@@ -1039,7 +1040,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Rotate step snap",
+                Tooltip = Loc.T("Rotate step snap"),
                 OnClick = () =>
                 {
                     GizmoGlobals.RotateStepMode = !GizmoGlobals.RotateStepMode;
@@ -1052,15 +1053,15 @@ namespace VirtualEditor.States
 
             _toolBar.AddSeparator(10);
 
-            var cameraGroup = new ControlGroup("Camera");
+            var cameraGroup = new ControlGroup(Loc.T("Camera"));
             _cameraGroup = cameraGroup;
             _cameraSelector = new ISelector
             {
-                Label = "Game Cam",
+                Label = Loc.T("Game Cam"),
                 Size = new Vector2(200, 20),
                 Items = new List<string> { "None" },
                 SelectedIndex = 0,
-                Tooltip = "Active Game Camera"
+                Tooltip = Loc.T("Active Game Camera")
             };
             _cameraSelector.OnSelectedIndexChanged = (idx) =>
             {
@@ -1069,7 +1070,7 @@ namespace VirtualEditor.States
             cameraGroup.AddControl(_cameraSelector);
             _toolBar.AddTool(cameraGroup);
 
-            var playbackGroup = new ControlGroup("Playback")
+            var playbackGroup = new ControlGroup(Loc.T("Playback"))
             {
                 HorizontalAnchor = UIAnchorX.Center
             };
@@ -1080,7 +1081,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Play Scene",
+                Tooltip = Loc.T("Play Scene"),
                 OnClick = StartPlay
             };
             playbackGroup.AddControl(_btnPlay);
@@ -1091,7 +1092,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Pause / Resume (F1)",
+                Tooltip = Loc.T("Pause / Resume (F1)"),
                 OnClick = TogglePausePlay
             };
             playbackGroup.AddControl(_btnPause);
@@ -1102,7 +1103,7 @@ namespace VirtualEditor.States
                 IconOnly = true,
                 Size = new Vector2(23, 20),
                 TintIcon = false,
-                Tooltip = "Stop Scene",
+                Tooltip = Loc.T("Stop Scene"),
                 OnClick = StopPlay
             };
             playbackGroup.AddControl(_btnStop);
@@ -1112,7 +1113,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(90, 20),
                 ShowTypePrefix = false,
                 SelectedValue = PlayDisplayMode.Editor,
-                Tooltip = "Play display (Full / Editor)"
+                Tooltip = Loc.T("Play display (Full / Editor)")
             };
             playbackGroup.AddControl(_playDisplaySelector);
             _toolBar.AddTool(playbackGroup);
@@ -1130,7 +1131,7 @@ namespace VirtualEditor.States
                 return;
             }
 
-            IUnsavedChangesDialog.Show(UI, "This scene has unsaved changes. Save before continuing?", choice =>
+            IUnsavedChangesDialog.Show(UI, Loc.T("This scene has unsaved changes. Save before continuing?"), choice =>
             {
                 if (choice == UnsavedChangesChoice.Cancel)
                     return;
@@ -1208,14 +1209,14 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "S3DEditor.SaveScene",
-                Title = "Save 3D Scene",
-                Description = "Choose a folder and file name for the scene.",
+                Title = Loc.T("Save 3D Scene"),
+                Description = Loc.T("Choose a folder and file name for the scene."),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = initialDir,
                 InitialFileName = initialName,
                 Filter = "*.scene",
-                FilterDisplayName = "3D Scene Files",
-                SelectButtonText = "Save"
+                FilterDisplayName = Loc.T("3D Scene Files"),
+                SelectButtonText = Loc.T("Save")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path) || EditorGlobals.CurrentGraph == null)
@@ -1258,14 +1259,14 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "S3DEditor.OpenScene",
-                Title = "Open 3D Scene",
-                Description = "Browse to a .scene file, then click Open.",
+                Title = Loc.T("Open 3D Scene"),
+                Description = Loc.T("Browse to a .scene file, then click Open."),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = initialDir,
                 InitialFileName = initialName,
                 Filter = "*.scene",
-                FilterDisplayName = "3D Scene Files",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("3D Scene Files"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (!string.IsNullOrWhiteSpace(path))
@@ -1789,9 +1790,9 @@ namespace VirtualEditor.States
             if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
             if (_btnRotateStep != null) _btnRotateStep.IsSelected = GizmoGlobals.RotateStepMode;
             if (_btnTranslateStep != null)
-                _btnTranslateStep.Tooltip = $"Translate step snap ({GizmoGlobals.TranslateStepDegrees:g})";
+                _btnTranslateStep.Tooltip = Loc.Tf("Translate step snap ({0})", GizmoGlobals.TranslateStepDegrees);
             if (_btnRotateStep != null)
-                _btnRotateStep.Tooltip = $"Rotate step snap ({GizmoGlobals.RotateStepDegrees:g}°)";
+                _btnRotateStep.Tooltip = Loc.Tf("Rotate step snap ({0}°)", GizmoGlobals.RotateStepDegrees);
             if (_btnPlay != null) _btnPlay.IsSelected = (ProjectInfo.CurrentRunMode == RunMode.Playing);
             if (_btnPause != null) _btnPause.IsSelected = (ProjectInfo.CurrentRunMode == RunMode.Paused);
             if (_btnStop != null) _btnStop.IsSelected = (ProjectInfo.CurrentRunMode == RunMode.Stopped);

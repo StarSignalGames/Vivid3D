@@ -6,6 +6,7 @@ using Virtual3D.Graphs;
 using Virtual3D.Input;
 using Virtual3D.World;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -106,7 +107,7 @@ namespace VirtualEditor.States
             _bgWindow.ToolBar = _toolBar;
 
             // Initialize Components
-            _preview = new IMaterialPreview { Title = "Post Process Preview", GlassTitleBar = false, GlassContent = false, BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f) };
+            _preview = new IMaterialPreview { Title = Loc.T("Post Process Preview"), GlassTitleBar = false, GlassContent = false, BackgroundColor = new Vector4(0.15f, 0.15f, 0.18f, 1.0f) };
             _propertiesEditor = new IProperties { GlassTitleBar = false, GlassContent = false };
             _postProcessGraph = new IPostProcessGraph { GlassTitleBar = false, GlassContent = false, BackgroundColor = new Vector4(0.12f, 0.12f, 0.14f, 1.0f) };
             _contentBrowser = new IContent { GlassTitleBar = false, GlassContent = false };

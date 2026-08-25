@@ -2,6 +2,7 @@ using Virtual3D.UI;
 using Virtual3D.Graphs;
 using OpenTK.Mathematics;
 using System;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -12,7 +13,7 @@ namespace VirtualEditor.UI
 
         public ILogicGraph()
         {
-            Title = "Logic Graph";
+            Title = Loc.T("Logic Graph");
             ShowTitleBar = true;
             IsDraggable = false;
             IsResizable = false;

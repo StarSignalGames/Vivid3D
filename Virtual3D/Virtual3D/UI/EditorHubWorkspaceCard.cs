@@ -3,6 +3,7 @@ using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Draw;
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 using System;
 using Font = Virtual3D.Draw.Font;
 
@@ -170,7 +171,7 @@ namespace VirtualEditor.UI
 
                 if (_hoverT > 0.05f)
                 {
-                    string hint = "Open workspace";
+                    string hint = Loc.T("Open workspace");
                     float hintScale = 0.58f * scale;
                     Vector2 hintSize = drawFont.MeasureString(hint, hintScale);
                     float hintX = cardSize.X - hintSize.X - 14f * scale;

@@ -11,6 +11,7 @@ using System.IO;
 using System.Linq;
 using VirtualEditor.States;
 using Virtual3D.Graphs;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -91,7 +92,7 @@ namespace VirtualEditor.UI
 
         public ISceneGraph()
         {
-            Title = "Scene Graph";
+            Title = Loc.T("Scene Graph");
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
             EnableScrollbar = true;
 
@@ -134,10 +135,10 @@ namespace VirtualEditor.UI
 
             _searchBar = new TextInput
             {
-                Placeholder = "Search scene nodes...",
+                Placeholder = Loc.T("Search scene nodes..."),
                 Size = new Vector2(220, 24),
                 TextScale = 0.75f,
-                Tooltip = "Search scene nodes by name"
+                Tooltip = Loc.T("Search scene nodes by name")
             };
             _searchBar.OnTextChanged = (text) =>
             {
@@ -161,7 +162,7 @@ namespace VirtualEditor.UI
                 _contextMenu = new IVerticalMenu();
 
             _contextMenu.ClearChildren();
-            _contextMenu.AddItem(new IMenuItem("Delete Node", () =>
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Node"), () =>
             {
                 EditorNodeCommands.DeleteNode(node);
                 GameUI.ActiveContextMenu = null;

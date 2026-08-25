@@ -1,5 +1,6 @@
 using Virtual3D.UI;
 using Virtual3D.World;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using System;
 using System.IO;
@@ -103,9 +104,9 @@ namespace VirtualEditor.UI
         private void RefreshSummary()
         {
             if (TryGetValues(out int rx, out int rz, out float ww, out float wd, out float hs))
-                _summary.Text = $"→ {rx}×{rz} heightmap over {ww:0}×{wd:0} m  ·  max elevation {hs:0} m  ·  {(rx * rz):N0} vertices";
+                _summary.Text = Loc.Tf("→ {0}×{1} heightmap over {2:0}×{3:0} m  ·  max elevation {4:0} m  ·  {5} vertices", rx, rz, ww, wd, hs, (rx * rz).ToString("N0"));
             else
-                _summary.Text = "Enter valid dimensions to see mesh summary.";
+                _summary.Text = Loc.T("Enter valid dimensions to see mesh summary.");
         }
 
         private bool TryGetValues(out int rx, out int rz, out float ww, out float wd, out float hs)
@@ -178,8 +179,8 @@ namespace VirtualEditor.UI
                 Size = new Vector2(W, H - TitleBarH)
             };
 
-            root.AddChild(new ILabel(
-                "Import a grayscale image where brightness encodes elevation. Dark is low, bright is high.")
+            root.AddChild(new ILabel(Loc.T(
+                "Import a grayscale image where brightness encodes elevation. Dark is low, bright is high."))
             {
                 Size = new Vector2(ContentW, 22),
                 TextScale = 0.64f,
@@ -208,7 +209,7 @@ namespace VirtualEditor.UI
             settings.AddChild(_importZone);
 
             settings.AddChild(TerrainDialogKit.VGap(8));
-            _fileLabel = new ILabel("No file selected")
+            _fileLabel = new ILabel(Loc.T("No file selected"))
             {
                 Size = new Vector2(InnerW, 18),
                 TextScale = 0.72f,
@@ -263,7 +264,7 @@ namespace VirtualEditor.UI
             previewCol.AddChild(TerrainDialogKit.SectionTitle("Height Preview", previewInnerW));
             previewCol.AddChild(TerrainDialogKit.VGap(previewHeaderGap));
             _preview = new TerrainPreviewControl { Size = new Vector2(previewInnerW, previewH) };
-            _preview.Clear("Import an image to preview");
+            _preview.Clear(Loc.T("Import an image to preview"));
             previewCol.AddChild(_preview);
             body.AddChild(TerrainDialogKit.WrapSection(RightPanelW, BodyH, previewCol));
 
@@ -278,7 +279,7 @@ namespace VirtualEditor.UI
             {
                 if (_loadedData == null)
                 {
-                    _fileLabel.Text = "Please import a height map first";
+                    _fileLabel.Text = Loc.T("Please import a height map first");
                     _fileLabel.TextColor = new Vector4(0.95f, 0.45f, 0.40f, 1f);
                     return;
                 }
@@ -315,11 +316,11 @@ namespace VirtualEditor.UI
             FileBrowser.Show(OwnerUI, new FileBrowserOptions
             {
                 MemoryKey = "ITerrainDialog.SelectHeightMap",
-                Title = "Select Height Map Image",
+                Title = Loc.T("Select Height Map Image"),
                 Mode = FileBrowserMode.Open,
                 Filter = "*.png;*.jpg;*.jpeg;*.bmp;*.tga",
-                FilterDisplayName = "Image Files",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Image Files"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))
@@ -330,20 +331,20 @@ namespace VirtualEditor.UI
                     _loadedData = TerrainData.LoadHeightmapFromFile(path, out _loadedW, out _loadedH);
                     _fileLabel.Text = Path.GetFileName(path);
                     _fileLabel.TextColor = Vector4.One;
-                    _fileMeta.Text = $"{_loadedW} × {_loadedH} px  ·  {FormatBytes(new FileInfo(path).Length)}";
+                    _fileMeta.Text = Loc.Tf("{0} × {1} px  ·  {2}", _loadedW, _loadedH, FormatBytes(new FileInfo(path).Length));
 
                     var preview = BuildScaledPreview(_loadedData, _loadedW, _loadedH, TerrainDialogKit.PreviewPixels, TerrainDialogKit.PreviewPixels);
                     _preview.SetPreviewData(preview, TerrainDialogKit.PreviewPixels, TerrainDialogKit.PreviewPixels,
-                        "Height Map", $"{_loadedW}×{_loadedH}");
+                        Loc.T("Height Map"), Loc.Tf("{0}×{1}", _loadedW, _loadedH));
                     RefreshSummary();
                 }
                 catch (Exception ex)
                 {
                     _loadedData = null;
-                    _fileLabel.Text = "Import failed";
+                    _fileLabel.Text = Loc.T("Import failed");
                     _fileLabel.TextColor = new Vector4(0.95f, 0.45f, 0.40f, 1f);
                     _fileMeta.Text = ex.Message;
-                    _preview.Clear("Import failed");
+                    _preview.Clear(Loc.T("Import failed"));
                     RefreshSummary();
                 }
             });
@@ -353,7 +354,7 @@ namespace VirtualEditor.UI
         {
             if (_loadedData == null)
             {
-                _summary.Text = "Select a height map to continue.";
+                _summary.Text = Loc.T("Select a height map to continue.");
                 return;
             }
             if (TerrainDialogKit.TryParseFloat(_worldW, out float ww) &&
@@ -365,18 +366,18 @@ namespace VirtualEditor.UI
                 int tris = TerrainData.ComputeTriangleCount(res, res);
                 bool smooth = _smoothTerrain.IsChecked;
                 string smoothNote = smooth
-                    ? $" ·  {TerrainData.TerrainHeightmapSettings.SmoothDescription(quality)}"
+                    ? Loc.Tf(" ·  {0}", Loc.T(TerrainData.TerrainHeightmapSettings.SmoothDescription(quality)))
                     : "";
-                _summary.Text =
-                    $"→ {res}×{res} grid ({tris:N0} tris) over {ww:0}×{wd:0} m  ·  vertical {hs:0} m{smoothNote}";
+                _summary.Text = Loc.Tf("→ {0}×{1} grid ({2} tris) over {3:0}×{4:0} m  ·  vertical {5:0} m{6}",
+                    res, res, tris.ToString("N0"), ww, wd, hs, smoothNote);
             }
         }
 
         private static string FormatBytes(long bytes)
         {
-            if (bytes < 1024) return $"{bytes} B";
-            if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.#} KB";
-            return $"{bytes / (1024.0 * 1024.0):0.#} MB";
+            if (bytes < 1024) return Loc.Tf("{0} B", bytes);
+            if (bytes < 1024 * 1024) return Loc.Tf("{0:0.#} KB", bytes / 1024.0);
+            return Loc.Tf("{0:0.#} MB", bytes / (1024.0 * 1024.0));
         }
 
         private static byte[] BuildScaledPreview(float[] src, int srcW, int srcH, int dstW, int dstH)
@@ -569,7 +570,7 @@ namespace VirtualEditor.UI
                 var s = BuildSettings();
                 int px = TerrainDialogKit.PreviewPixels;
                 var rgba = TerrainNoise.GeneratePreviewRGBA(px, px, s);
-                _preview.SetPreviewData(rgba, px, px, "Noise Preview", $"seed {s.Seed}  ·  {s.Octaves} oct");
+                _preview.SetPreviewData(rgba, px, px, Loc.T("Noise Preview"), Loc.Tf("seed {0}  ·  {1} oct", s.Seed, s.Octaves));
             }
             catch { /* mid-edit invalid input */ }
         }
@@ -577,9 +578,9 @@ namespace VirtualEditor.UI
         private void RefreshSummary()
         {
             if (TryGetValues(out int rx, out int rz, out float ww, out float wd, out float hs))
-                _summary.Text = $"→ {rx}×{rz} mesh over {ww:0}×{wd:0} m  ·  max elevation {hs:0} m  ·  {(rx * rz):N0} vertices";
+                _summary.Text = Loc.Tf("→ {0}×{1} mesh over {2:0}×{3:0} m  ·  max elevation {4:0} m  ·  {5} vertices", rx, rz, ww, wd, hs, (rx * rz).ToString("N0"));
             else
-                _summary.Text = "Adjust parameters — preview updates automatically.";
+                _summary.Text = Loc.T("Adjust parameters — preview updates automatically.");
         }
 
         private TerrainNoiseSettings BuildSettings()

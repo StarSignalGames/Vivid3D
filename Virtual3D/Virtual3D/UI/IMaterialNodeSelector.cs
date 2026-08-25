@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -60,7 +61,7 @@ namespace VirtualEditor.UI
 
             _searchBar = new TextInput
             {
-                Placeholder = "Search nodes...",
+                Placeholder = Loc.T("Search nodes..."),
                 Size = new Vector2(Size.X - 10, 24),
                 Position = new Vector2(5, 5),
                 HorizontalAnchor = UIAnchorX.Stretch
@@ -168,7 +169,7 @@ namespace VirtualEditor.UI
         private void ShowNodesInCategory(string category)
         {
             // Back button
-            var backBtn = CreateItemButton("[ Back ]", () => {
+            var backBtn = CreateItemButton(Loc.T("[ Back ]"), () => {
                 _activeCategory = null;
                 UpdateSearch("");
             });
@@ -189,7 +190,7 @@ namespace VirtualEditor.UI
                         OnNodeSelected?.Invoke(nodeType, variable.Name);
                         Close();
                     });
-                    btn.Tooltip = $"Get the current value of variable '{variable.Name}'";
+                    btn.Tooltip = Loc.Tf("Get the current value of variable '{0}'", variable.Name);
                     _listContainer.AddChild(btn);
                 }
             }
@@ -229,7 +230,7 @@ namespace VirtualEditor.UI
                                         OnNodeSelected?.Invoke(typeof(PPPassNode), type.Name);
                                         Close();
                                     });
-                                    btn.Tooltip = $"Post-Process Pass: {type.Name}";
+                                    btn.Tooltip = Loc.Tf("Post-Process Pass: {0}", type.Name);
                                     _listContainer.AddChild(btn);
                                 }
                             }
@@ -256,7 +257,7 @@ namespace VirtualEditor.UI
                     string dir = ScriptManager.Instance.ScriptsDirectory ?? "None";
                     
                     var helpLabel = new TextLabel { 
-                        Text = string.IsNullOrEmpty(error) ? $"No passes found in:\n{dir}" : $"Compilation Error:\n{error}",
+                        Text = string.IsNullOrEmpty(error) ? Loc.Tf("No passes found in:\n{0}", dir) : Loc.Tf("Compilation Error:\n{0}", error),
                         Size = new Vector2(_listContainer.Size.X - 20, 100),
                         TextColor = new Vector4(1, 0.4f, 0.4f, 1),
                         TextScale = 0.6f,

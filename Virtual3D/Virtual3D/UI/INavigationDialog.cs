@@ -4,6 +4,7 @@ using OpenTK.Windowing.Common;
 using Virtual3D.UI;
 using Virtual3D.World;
 using VirtualEditor;
+using VirtualEditor.Localization;
 using VirtualEditor.Navigation;
 
 namespace VirtualEditor.UI
@@ -28,7 +29,7 @@ namespace VirtualEditor.UI
 
         public INavigationDialog()
         {
-            Title = "Navigation";
+            Title = Loc.T("Navigation");
             Size = new Vector2(ContentWidth + 30, ContentHeight + 42);
             ShowCloseButton = true;
             IsResizable = false;
@@ -44,31 +45,31 @@ namespace VirtualEditor.UI
 
             root.AddChild(new TextLabel
             {
-                Text = "Bake a nav mesh from static scene geometry and tune influence volumes.",
+                Text = Loc.T("Bake a nav mesh from static scene geometry and tune influence volumes."),
                 Size = new Vector2(ContentWidth, 34),
                 TextScale = 0.62f
             });
 
-            root.AddChild(SectionLabel("Bake Settings"));
-            _txtCellSize = AddNumericField(root, "Cell Size", NavigationEditor.Settings.CellSize, 0.1f, 4f);
-            _txtAgentHeight = AddNumericField(root, "Agent Height", NavigationEditor.Settings.AgentHeight, 0.5f, 8f);
-            _txtAgentRadius = AddNumericField(root, "Agent Radius", NavigationEditor.Settings.AgentRadius, 0.1f, 4f);
-            _txtOffsetY = AddNumericField(root, "Floor Offset", NavigationEditor.Settings.OffsetY, 0f, 1f);
-            _txtMaxSlope = AddNumericField(root, "Max Slope", NavigationEditor.Settings.MaxSlope, 5f, 75f);
-            _chkUseGpu = AddCheckboxRow(root, "Use GPU Baker", NavigationEditor.Settings.UseGPU);
+            root.AddChild(SectionLabel(Loc.T("Bake Settings")));
+            _txtCellSize = AddNumericField(root, Loc.T("Cell Size"), NavigationEditor.Settings.CellSize, 0.1f, 4f);
+            _txtAgentHeight = AddNumericField(root, Loc.T("Agent Height"), NavigationEditor.Settings.AgentHeight, 0.5f, 8f);
+            _txtAgentRadius = AddNumericField(root, Loc.T("Agent Radius"), NavigationEditor.Settings.AgentRadius, 0.1f, 4f);
+            _txtOffsetY = AddNumericField(root, Loc.T("Floor Offset"), NavigationEditor.Settings.OffsetY, 0f, 1f);
+            _txtMaxSlope = AddNumericField(root, Loc.T("Max Slope"), NavigationEditor.Settings.MaxSlope, 5f, 75f);
+            _chkUseGpu = AddCheckboxRow(root, Loc.T("Use GPU Baker"), NavigationEditor.Settings.UseGPU);
 
-            root.AddChild(SectionLabel("Display"));
-            _chkPreviewNav = AddCheckboxRow(root, "Preview Nav", NavigationEditor.PreviewNav);
+            root.AddChild(SectionLabel(Loc.T("Display")));
+            _chkPreviewNav = AddCheckboxRow(root, Loc.T("Preview Nav"), NavigationEditor.PreviewNav);
             _chkPreviewNav.OnValueChanged = v => NavigationEditor.SetPreviewNav(EditorGlobals.CurrentGraph, v);
-            _chkShowInfluences = AddCheckboxRow(root, "Show Influence Volumes", NavigationEditor.ShowInfluences);
+            _chkShowInfluences = AddCheckboxRow(root, Loc.T("Show Influence Volumes"), NavigationEditor.ShowInfluences);
             _chkShowInfluences.OnValueChanged = v => NavigationEditor.ShowInfluences = v;
-            var chkShowPath = AddCheckboxRow(root, "Show Agent Path", NavigationEditor.ShowNavPath);
+            var chkShowPath = AddCheckboxRow(root, Loc.T("Show Agent Path"), NavigationEditor.ShowNavPath);
             chkShowPath.OnValueChanged = v => NavigationEditor.ShowNavPath = v;
 
             var previewRow = new IHBox { Size = new Vector2(ContentWidth, 28), Interval = 8, AutoSizeChildren = false };
             var btnPreviewNav = new IButton
             {
-                Text = "Preview Navigation Mesh",
+                Text = Loc.T("Preview Navigation Mesh"),
                 Size = new Vector2(200, 28),
                 TextScale = 0.68f,
                 Color = new Vector4(0.2f, 0.35f, 0.5f, 1.0f)
@@ -76,14 +77,14 @@ namespace VirtualEditor.UI
             btnPreviewNav.OnClick = () =>
             {
                 _chkPreviewNav.IsChecked = true;
-                _lblStatus.Text = NavigationEditor.RebuildPreviewMessage(EditorGlobals.CurrentGraph) ?? "Preview failed.";
+                _lblStatus.Text = NavigationEditor.RebuildPreviewMessage(EditorGlobals.CurrentGraph) ?? Loc.T("Preview failed.");
             };
             previewRow.AddChild(btnPreviewNav);
             root.AddChild(previewRow);
 
-            root.AddChild(SectionLabel("Influences"));
-            _txtInfluenceRadius = AddNumericField(root, "Influence Radius", 6f, 1f, 50f);
-            _txtInfluenceStrength = AddNumericField(root, "Influence Strength", -5f, -50f, 50f);
+            root.AddChild(SectionLabel(Loc.T("Influences")));
+            _txtInfluenceRadius = AddNumericField(root, Loc.T("Influence Radius"), 6f, 1f, 50f);
+            _txtInfluenceStrength = AddNumericField(root, Loc.T("Influence Strength"), -5f, -50f, 50f);
             _lblInfluenceCount = new TextLabel
             {
                 Text = InfluenceCountText(),
@@ -93,12 +94,12 @@ namespace VirtualEditor.UI
             root.AddChild(_lblInfluenceCount);
 
             var influenceRow = new IHBox { Size = new Vector2(ContentWidth, 28), Interval = 8, AutoSizeChildren = false };
-            var btnAddInfluence = new IButton { Text = "Add at Selected", Size = new Vector2(130, 28), TextScale = 0.68f };
+            var btnAddInfluence = new IButton { Text = Loc.T("Add at Selected"), Size = new Vector2(130, 28), TextScale = 0.68f };
             btnAddInfluence.OnClick = () =>
             {
                 if (EditorGlobals.SelectedNode == null)
                 {
-                    _lblStatus.Text = "Select a node to place an influence.";
+                    _lblStatus.Text = Loc.T("Select a node to place an influence.");
                     return;
                 }
 
@@ -106,14 +107,14 @@ namespace VirtualEditor.UI
                     (float)_txtInfluenceRadius.Value,
                     (float)_txtInfluenceStrength.Value);
                 RefreshInfluenceCount();
-                _lblStatus.Text = $"Added influence at {EditorGlobals.SelectedNode.Name}.";
+                _lblStatus.Text = Loc.Tf("Added influence at {0}.", EditorGlobals.SelectedNode.Name);
             };
-            var btnClearInfluences = new IButton { Text = "Clear All", Size = new Vector2(96, 28), TextScale = 0.68f };
+            var btnClearInfluences = new IButton { Text = Loc.T("Clear All"), Size = new Vector2(96, 28), TextScale = 0.68f };
             btnClearInfluences.OnClick = () =>
             {
                 NavigationEditor.ClearInfluences();
                 RefreshInfluenceCount();
-                _lblStatus.Text = "Cleared all influences.";
+                _lblStatus.Text = Loc.T("Cleared all influences.");
             };
             influenceRow.AddChild(btnAddInfluence);
             influenceRow.AddChild(btnClearInfluences);
@@ -128,13 +129,13 @@ namespace VirtualEditor.UI
             root.AddChild(_lblStatus);
 
             var btnRow = new IHBox { Interval = 8, Size = new Vector2(ContentWidth, 28), AutoSizeChildren = false };
-            var btnClose = new IButton { Text = "Close", Size = new Vector2(88, 28) };
+            var btnClose = new IButton { Text = Loc.T("Close"), Size = new Vector2(88, 28) };
             btnClose.OnClick = CloseWindow;
-            var btnClear = new IButton { Text = "Clear", Size = new Vector2(88, 28) };
+            var btnClear = new IButton { Text = Loc.T("Clear"), Size = new Vector2(88, 28) };
             btnClear.OnClick = RunClear;
             var btnBake = new IButton
             {
-                Text = "Bake",
+                Text = Loc.T("Bake"),
                 Size = new Vector2(96, 28),
                 Color = new Vector4(0.2f, 0.45f, 0.35f, 1.0f)
             };
@@ -226,7 +227,7 @@ namespace VirtualEditor.UI
         {
             NavigationEditor.Clear(EditorGlobals.CurrentGraph);
             _chkPreviewNav.IsChecked = false;
-            _lblStatus.Text = "Nav mesh cleared.";
+            _lblStatus.Text = Loc.T("Nav mesh cleared.");
         }
 
         private void RefreshInfluenceCount()
@@ -237,23 +238,23 @@ namespace VirtualEditor.UI
         private static string InfluenceCountText()
         {
             int count = EditorGlobals.CurrentGraph?.Influences.Count ?? 0;
-            return $"Active influences: {count}";
+            return Loc.Tf("Active influences: {0}", count);
         }
 
         private static string StatusText()
         {
             var graph = EditorGlobals.CurrentGraph;
             if (graph == null)
-                return "No scene loaded.";
+                return Loc.T("No scene loaded.");
 
             if (graph.NavMesh == null)
-                return "No nav mesh baked yet.";
+                return Loc.T("No nav mesh baked yet.");
 
             int verts = graph.NavMesh.Vertices.Count;
             int tris = graph.NavMesh.Indices.Count / 3;
             if (!NavigationEditor.PreviewNav)
-                return $"Nav mesh loaded ({verts} verts, {tris} tris). Enable Preview Nav to visualize.";
-            return $"Nav mesh: {verts} verts, {tris} tris";
+                return Loc.Tf("Nav mesh loaded ({0} verts, {1} tris). Enable Preview Nav to visualize.", verts, tris);
+            return Loc.Tf("Nav mesh: {0} verts, {1} tris", verts, tris);
         }
 
         private void CloseWindow()

@@ -7,6 +7,7 @@ using Virtual3D.Draw;
 using Virtual3D.Draw.Particles;
 using Virtual3D.UI;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -103,7 +104,7 @@ namespace VirtualEditor.UI
 
         public IFxSceneGraph()
         {
-            Title = "FX Scene Graph";
+            Title = Loc.T("FX Scene Graph");
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
             EnableScrollbar = true;
             GlassTitleBar = false;
@@ -152,10 +153,10 @@ namespace VirtualEditor.UI
 
             _searchBar = new TextInput
             {
-                Placeholder = "Search FX nodes...",
+                Placeholder = Loc.T("Search FX nodes..."),
                 Size = new Vector2(220, 24),
                 TextScale = 0.75f,
-                Tooltip = "Search FX hierarchy by name"
+                Tooltip = Loc.T("Search FX hierarchy by name")
             };
             _searchBar.OnTextChanged = (text) =>
             {

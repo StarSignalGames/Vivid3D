@@ -33,6 +33,9 @@
     <Content Include="editor\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Locales\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <Import Project="..\VirtualEngine\NativeToolBuild.targets" />
   <Import Project="..\VirtualEngine\EngineContentBuild.targets" />

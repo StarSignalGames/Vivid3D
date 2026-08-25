@@ -1,5 +1,6 @@
 using System;
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -13,19 +14,19 @@ namespace VirtualEditor.UI
             var fileMenu = new IVerticalMenu();
             fileMenu.AddItem(new IMenuItem
             {
-                Text = "Load Blend Space...",
-                Tooltip = "Load a saved blend space (.blendspace.json)",
+                Text = Loc.T("Load Blend Space..."),
+                Tooltip = Loc.T("Load a saved blend space (.blendspace.json)"),
                 OnClick = () => OnLoad?.Invoke()
             });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
             fileMenu.AddItem(new IMenuItem
             {
-                Text = "Save Blend Space...",
-                Tooltip = "Save the current blend space to JSON",
+                Text = Loc.T("Save Blend Space..."),
+                Tooltip = Loc.T("Save the current blend space to JSON"),
                 OnClick = () => OnSave?.Invoke()
             });
 
-            AddItem(new IMenuItem { Text = "File", SubMenu = fileMenu });
+            AddItem(new IMenuItem { Text = Loc.T("File"), SubMenu = fileMenu });
         }
     }
 }

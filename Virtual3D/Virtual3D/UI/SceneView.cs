@@ -8,6 +8,7 @@ using VirtualEditor.Gizmos;
 using VirtualEditor.Navigation;
 using VirtualEditor.Rendering;
 using VirtualEditor;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -183,7 +184,7 @@ namespace VirtualEditor.UI
 
         public SceneView()
         {
-            Title = "3D Scene View";
+            Title = Loc.T("3D Scene View");
             BackgroundColor = new Vector4(0.05f, 0.05f, 0.05f, 1.0f);
             EnableScrollbar = false;
 

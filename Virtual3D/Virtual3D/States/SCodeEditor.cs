@@ -4,6 +4,7 @@ using Virtual3D.Draw;
 using Virtual3D.Core;
 using Virtual3D.Input;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -146,12 +147,12 @@ namespace VirtualEditor.States
         private void SetupMainMenu()
         {
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem("Save File", () => SaveActiveFile()));
-            fileMenu.AddItem(new IMenuItem("Reload File", () => ReloadActiveFile()));
+            fileMenu.AddItem(new IMenuItem(Loc.T("Save File"), () => SaveActiveFile()));
+            fileMenu.AddItem(new IMenuItem(Loc.T("Reload File"), () => ReloadActiveFile()));
             fileMenu.AddItem(new IMenuItem("", null) { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem("Close Editor", () => CloseEditor()));
+            fileMenu.AddItem(new IMenuItem(Loc.T("Close Editor"), () => CloseEditor()));
 
-            var fileTab = new IMenuItem("File", null) { SubMenu = fileMenu };
+            var fileTab = new IMenuItem(Loc.T("File"), null) { SubMenu = fileMenu };
 
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
@@ -170,7 +171,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Save,
                 IconOnly = true,
-                Text = "Save",
+                Text = Loc.T("Save"),
                 Size = new Vector2(80, 24),
                 Color = new Vector4(0.15f, 0.4f, 0.25f, 1.0f),
                 HoverColor = new Vector4(0.2f, 0.55f, 0.35f, 1.0f),
@@ -182,7 +183,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Load,
                 IconOnly = true,
-                Text = "Reload",
+                Text = Loc.T("Reload"),
                 Size = new Vector2(90, 24),
                 Color = new Vector4(0.25f, 0.25f, 0.35f, 1.0f),
                 HoverColor = new Vector4(0.35f, 0.35f, 0.45f, 1.0f),
@@ -194,7 +195,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Compile,
                 IconOnly = true,
-                Text = "Build Project",
+                Text = Loc.T("Build Project"),
                 Size = new Vector2(130, 24),
                 Color = new Vector4(0.2f, 0.35f, 0.6f, 1.0f),
                 HoverColor = new Vector4(0.3f, 0.45f, 0.8f, 1.0f),
@@ -206,7 +207,7 @@ namespace VirtualEditor.States
             {
                 Icon = ProceduralIcons.Exit,
                 IconOnly = true,
-                Text = "Exit",
+                Text = Loc.T("Exit"),
                 Size = new Vector2(80, 24),
                 Color = new Vector4(0.4f, 0.15f, 0.15f, 1.0f),
                 HoverColor = new Vector4(0.55f, 0.2f, 0.2f, 1.0f),
@@ -221,7 +222,7 @@ namespace VirtualEditor.States
         {
             _projectTreeWindow = new IWindow
             {
-                Title = "Project Tree",
+                Title = Loc.T("Project Tree"),
                 Size = new Vector2(280, 500),
                 ShowTitleBar = true,
                 ShowCloseButton = false,
@@ -300,7 +301,7 @@ namespace VirtualEditor.States
         {
             _consoleWindow = new IWindow
             {
-                Title = "Console Output",
+                Title = Loc.T("Console Output"),
                 Size = new Vector2(880, 220),
                 ShowTitleBar = true,
                 ShowCloseButton = false,

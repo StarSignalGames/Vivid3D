@@ -9,6 +9,7 @@ using Virtual3D.Scripting;
 using System.Linq;
 using Virtual3D.Draw;
 using Virtual3D.Input;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -38,7 +39,7 @@ namespace VirtualEditor.UI
 
         public IContent()
         {
-            Title = "Content Browser";
+            Title = Loc.T("Content Browser");
             ShowTitleBar = true;
             IsDraggable = true;
             IsResizable = true;
@@ -55,7 +56,7 @@ namespace VirtualEditor.UI
                 Icon = ProceduralIcons.FolderBack32, 
                 IconOnly = true, 
                 Size = new Vector2(38, 38), 
-                Tooltip = "Go to Parent Directory" 
+                Tooltip = Loc.T("Go to Parent Directory") 
             };
             _btnUp.OnClick = () => {
                 GoUp();
@@ -66,10 +67,10 @@ namespace VirtualEditor.UI
 
             _searchBar = new TextInput
             {
-                Placeholder = "Search...",
+                Placeholder = Loc.T("Search..."),
                 Size = new Vector2(250, 24),
                 TextScale = 0.75f,
-                Tooltip = "Search project files"
+                Tooltip = Loc.T("Search project files")
             };
             _searchBar.OnTextChanged = (text) => {
                 Refresh();
@@ -80,9 +81,9 @@ namespace VirtualEditor.UI
 
             _btnFilter = new IButton
             {
-                Text = "Filter",
+                Text = Loc.T("Filter"),
                 Size = new Vector2(60, 24),
-                Tooltip = "Filter asset types"
+                Tooltip = Loc.T("Filter asset types")
             };
             _btnFilter.OnClick = () => OpenFilterDropdown(_btnFilter);
             contentToolBar.AddTool(_btnFilter);
@@ -544,9 +545,9 @@ namespace VirtualEditor.UI
                 Size = new Vector2(130, 0)
             };
 
-            dropdown.Items.Add((_showImages ? "[x] " : "[ ] ") + "Images");
-            dropdown.Items.Add((_showModels ? "[x] " : "[ ] ") + "3D Models");
-            dropdown.Items.Add((_showScripts ? "[x] " : "[ ] ") + "CS Scripts");
+            dropdown.Items.Add((_showImages ? "[x] " : "[ ] ") + Loc.T("Images"));
+            dropdown.Items.Add((_showModels ? "[x] " : "[ ] ") + Loc.T("3D Models"));
+            dropdown.Items.Add((_showScripts ? "[x] " : "[ ] ") + Loc.T("CS Scripts"));
 
             dropdown.OnItemSelected = (idx) =>
             {

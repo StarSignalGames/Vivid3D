@@ -4,6 +4,7 @@ using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Draw;
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 using Font = Virtual3D.Draw.Font;
 
 namespace VirtualEditor.UI
@@ -31,7 +32,7 @@ namespace VirtualEditor.UI
 
         public static void ApplyChrome(IWindow window, string title, Vector2 size, bool resizable = false, bool noDockingAllowed = false, bool noResizing = false)
         {
-            window.Title = title;
+            window.Title = Loc.T(title);
             window.Size = size;
             window.ShowCloseButton = true;
             window.IsResizable = resizable;
@@ -48,7 +49,7 @@ namespace VirtualEditor.UI
             new() { Size = new Vector2(1, height), CanBeEdited = false };
 
         public static ILabel Subtitle(string text, float width) =>
-            new(text)
+            new(Loc.T(text))
             {
                 Size = new Vector2(width, 30),
                 TextScale = 0.64f,
@@ -58,7 +59,7 @@ namespace VirtualEditor.UI
             };
 
         public static ILabel SectionTitle(string text, float width) =>
-            new(text)
+            new(Loc.T(text))
             {
                 Size = new Vector2(width, 16),
                 TextScale = 0.68f,
@@ -68,7 +69,7 @@ namespace VirtualEditor.UI
             };
 
         public static ILabel Summary(string text, float width) =>
-            new(text)
+            new(Loc.T(text))
             {
                 Size = new Vector2(width, 18),
                 TextScale = 0.62f,
@@ -107,7 +108,7 @@ namespace VirtualEditor.UI
 
             row.AddChild(new TextLabel
             {
-                Text = label,
+                Text = Loc.T(label),
                 Size = new Vector2(FormLabelW, FormRowH),
                 TextScale = 0.74f,
                 HorizontalAlignment = UIAlignment.Right
@@ -159,7 +160,7 @@ namespace VirtualEditor.UI
                 VerticalAlignment = VAlignment.Center
             };
             row.AddChild(new UIControl { Size = new Vector2(FormLabelW, 1), CanBeEdited = false });
-            var box = new ICheckbox { Size = new Vector2(24, 24), IsChecked = initial, Text = label, TextScale = 0.72f };
+            var box = new ICheckbox { Size = new Vector2(24, 24), IsChecked = initial, Text = Loc.T(label), TextScale = 0.72f };
             row.AddChild(box);
             parent.AddChild(row);
             return box;
@@ -178,7 +179,7 @@ namespace VirtualEditor.UI
 
             row.AddChild(new TextLabel
             {
-                Text = label,
+                Text = Loc.T(label),
                 Size = new Vector2(FormLabelW, FormRowH),
                 TextScale = 0.74f,
                 HorizontalAlignment = UIAlignment.Right
@@ -205,8 +206,8 @@ namespace VirtualEditor.UI
             {
                 var chip = new IButton
                 {
-                    Text = preset.label,
-                    Size = new Vector2(Math.Max(72, preset.label.Length * 7.5f + 20), 28),
+                    Text = Loc.T(preset.label),
+                    Size = new Vector2(Math.Max(72, Loc.T(preset.label).Length * 7.5f + 20), 28),
                     TextScale = 0.72f,
                     Color = ChipNormal,
                     HoverColor = ChipHover
@@ -253,7 +254,7 @@ namespace VirtualEditor.UI
 
             var cancel = new IButton
             {
-                Text = "Cancel",
+                Text = Loc.T("Cancel"),
                 Size = new Vector2(96, 30),
                 TextScale = 0.78f,
                 Color = new Vector4(0.22f, 0.22f, 0.26f, 1f),
@@ -263,8 +264,8 @@ namespace VirtualEditor.UI
 
             var create = new IButton
             {
-                Text = createLabel,
-                Size = new Vector2(Math.Max(132, createLabel.Length * 7.5f + 40), 30),
+                Text = Loc.T(createLabel),
+                Size = new Vector2(Math.Max(132, Loc.T(createLabel).Length * 7.5f + 40), 30),
                 TextScale = 0.78f,
                 Color = AccentPrimary,
                 HoverColor = AccentPrimaryHover
@@ -418,8 +419,8 @@ namespace VirtualEditor.UI
             Font? drawFont = theme.Font ?? font;
             if (drawFont == null) return;
 
-            string title = hovered ? "Click to browse…" : "Import Height Map";
-            string sub = "PNG · JPG · BMP · TGA";
+            string title = hovered ? Loc.T("Click to browse…") : Loc.T("Import Height Map");
+            string sub = Loc.T("PNG · JPG · BMP · TGA");
             Vector2 titleSize = drawFont.MeasureString(title, 0.76f);
             drawFont.DrawString(renderer, title, new Vector2((Size.X - titleSize.X) * 0.5f, Size.Y * 0.36f), 0.76f, new Vector4(0.88f, 0.91f, 0.95f, 1f));
             Vector2 subSize = drawFont.MeasureString(sub, 0.60f);
@@ -451,7 +452,7 @@ namespace VirtualEditor.UI
 
             var labelCtrl = new TextLabel
             {
-                Text = label,
+                Text = Loc.T(label),
                 Size = new Vector2(labelWidth, TerrainDialogKit.FormRowH),
                 TextScale = 0.74f,
                 HorizontalAlignment = UIAlignment.Right,

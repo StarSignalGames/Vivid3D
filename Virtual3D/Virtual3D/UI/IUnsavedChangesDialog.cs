@@ -3,6 +3,7 @@ using OpenTK.Mathematics;
 using Virtual3D.Draw;
 using Virtual3D.Input;
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -19,7 +20,7 @@ namespace VirtualEditor.UI
 
         public IUnsavedChangesDialog(string message, Action<UnsavedChangesChoice> onChoice)
         {
-            Title = "Unsaved Changes";
+            Title = Loc.T("Unsaved Changes");
             Size = new Vector2(460, 180);
             ShowTitleBar = true;
             IsDraggable = true;
@@ -62,9 +63,9 @@ namespace VirtualEditor.UI
                 row.AddChild(btn);
             }
 
-            AddBtn("Save", UnsavedChangesChoice.Save);
-            AddBtn("Don't Save", UnsavedChangesChoice.DontSave);
-            AddBtn("Cancel", UnsavedChangesChoice.Cancel);
+            AddBtn(Loc.T("Save"), UnsavedChangesChoice.Save);
+            AddBtn(Loc.T("Don't Save"), UnsavedChangesChoice.DontSave);
+            AddBtn(Loc.T("Cancel"), UnsavedChangesChoice.Cancel);
             root.AddChild(row);
 
             OnClose = () => Resolve(UnsavedChangesChoice.Cancel);

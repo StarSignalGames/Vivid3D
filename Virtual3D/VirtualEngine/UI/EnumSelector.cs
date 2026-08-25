@@ -35,14 +35,29 @@ namespace Virtual3D.UI
             Size = GetPreferredSize();
         }
 
+        /// <summary>Optional hook to localize enum member labels (set by the editor).</summary>
+        public static Func<Type, object, string>? LabelFormatter { get; set; }
+
+        /// <summary>Optional hook to localize the enum type prefix (set by the editor).</summary>
+        public static Func<Type, string>? TypeLabelFormatter { get; set; }
+
         private static string FormatEnumLabel(object value) =>
             Regex.Replace(value.ToString() ?? "", "([a-z])([A-Z])", "$1 $2");
+
+        private static string FormatTypeLabel(Type enumType) =>
+            Regex.Replace(enumType.Name, "([a-z])([A-Z])", "$1 $2");
+
+        private string GetEnumLabel(object value) =>
+            LabelFormatter != null ? LabelFormatter(EnumType, value) : FormatEnumLabel(value);
+
+        private string GetTypeLabel() =>
+            TypeLabelFormatter != null ? TypeLabelFormatter(EnumType) : FormatTypeLabel(EnumType);
 
         private List<(object Value, string Label)> GetEntries()
         {
             var entries = Enum.GetValues(EnumType)
                 .Cast<object>()
-                .Select(v => (Value: v, Label: FormatEnumLabel(v)))
+                .Select(v => (Value: v, Label: GetEnumLabel(v)))
                 .ToList();
 
             if (SortAlphabetically)
@@ -56,7 +71,7 @@ namespace Virtual3D.UI
             var font = GameUI.CurrentFont;
             if (font == null) return new Vector2(100, 30);
 
-            float prefixW = ShowTypePrefix ? font.MeasureString(EnumType.Name + ": ", TextScale).X : 0;
+            float prefixW = ShowTypePrefix ? font.MeasureString(GetTypeLabel() + ": ", TextScale).X : 0;
             float maxValW = 0;
             foreach (var entry in GetEntries())
             {
@@ -144,14 +159,13 @@ namespace Virtual3D.UI
 
                 if (ShowTypePrefix)
                 {
-                    string typeName = EnumType.Name;
-                    string prefix = typeName + ": ";
+                    string prefix = GetTypeLabel() + ": ";
                     font.DrawString(renderer, prefix, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor * new Vector4(1, 1, 1, 0.55f));
                     currentX += font.MeasureString(prefix, TextScale).X;
                 }
                 
                 // Draw Value
-                string valueName = FormatEnumLabel(SelectedValue);
+                string valueName = GetEnumLabel(SelectedValue);
                 font.DrawString(renderer, valueName, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor);
 
                 // Draw Dropdown Arrow

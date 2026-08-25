@@ -7,6 +7,7 @@ using Virtual3D.Input;
 using Virtual3D.World;
 using VirtualEditor.UI;
 using VirtualEditor.Docs;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -51,14 +52,14 @@ namespace VirtualEditor.States
 
             // ── File Menu ────────────────────────────────────────────────
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New Material", Icon = ProceduralIcons.New, OnClick = () => ShowNewMaterialDialog() });
-            fileMenu.AddItem(new IMenuItem { Text = "Load Material...", Icon = ProceduralIcons.Load, OnClick = () => LoadMaterial() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("New Material"), Icon = ProceduralIcons.New, OnClick = () => ShowNewMaterialDialog() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Load Material..."), Icon = ProceduralIcons.Load, OnClick = () => LoadMaterial() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Save Material", Icon = ProceduralIcons.Save, OnClick = () => SaveMaterial() });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save Material"), Icon = ProceduralIcons.Save, OnClick = () => SaveMaterial() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Back To Main Editor", Icon = ProceduralIcons.Exit, OnClick = () => { Window.PopState(); Window.PushState(new SEditorMain()); } });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Back To Main Editor"), Icon = ProceduralIcons.Exit, OnClick = () => { Window.PopState(); Window.PushState(new SEditorMain()); } });
 
-            var fileItem = new IMenuItem("File", null) { SubMenu = fileMenu };
+            var fileItem = new IMenuItem(Loc.T("File"), null) { SubMenu = fileMenu };
             _mainMenu = new IMainMenu
             {
                 Size = new Vector2(Window.ClientSize.X, 24),
@@ -68,11 +69,11 @@ namespace VirtualEditor.States
 
             // Edit Menu
             var editMenu = new IVerticalMenu();
-            editMenu.AddItem(new IMenuItem { Text = "Cut", Icon = ProceduralIcons.Cut, OnClick = () => GraphClipboard.Cut(_materialGraph?.Editor), ShortcutText = "Ctrl+X" });
-            editMenu.AddItem(new IMenuItem { Text = "Copy", Icon = ProceduralIcons.Copy, OnClick = () => GraphClipboard.Copy(_materialGraph?.Editor), ShortcutText = "Ctrl+C" });
-            editMenu.AddItem(new IMenuItem { Text = "Paste", Icon = ProceduralIcons.Paste, OnClick = () => GraphClipboard.Paste(_materialGraph?.Editor), ShortcutText = "Ctrl+V" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Cut"), Icon = ProceduralIcons.Cut, OnClick = () => GraphClipboard.Cut(_materialGraph?.Editor), ShortcutText = "Ctrl+X" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Copy"), Icon = ProceduralIcons.Copy, OnClick = () => GraphClipboard.Copy(_materialGraph?.Editor), ShortcutText = "Ctrl+C" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Paste"), Icon = ProceduralIcons.Paste, OnClick = () => GraphClipboard.Paste(_materialGraph?.Editor), ShortcutText = "Ctrl+V" });
 
-            var editItem = new IMenuItem("Edit", null) { SubMenu = editMenu };
+            var editItem = new IMenuItem(Loc.T("Edit"), null) { SubMenu = editMenu };
             _mainMenu.AddItem(editItem);
 
             UI.MainMenu = _mainMenu;
@@ -442,11 +443,11 @@ namespace VirtualEditor.States
                 Size = new Vector2(300, 310);
                 BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 0.98f);
                 
-                var label = new TextLabel { Text = "Select Material Type", Position = new Vector2(10, 10), Size = new Vector2(280, 24), TextScale = 0.8f, HorizontalAlignment = UIAlignment.Center };
+                var label = new TextLabel { Text = Loc.T("Select Material Type"), Position = new Vector2(10, 10), Size = new Vector2(280, 24), TextScale = 0.8f, HorizontalAlignment = UIAlignment.Center };
                 AddChild(label);
 
                 var simpleBtn = new IButton { 
-                    Text = "Simple (Unlit)", 
+                    Text = Loc.T("Simple (Unlit)"), 
                     Size = new Vector2(280, 40), 
                     Position = new Vector2(10, 50),
                     BackgroundColor = new Vector4(0.2f, 0.2f, 0.25f, 1.0f),
@@ -455,7 +456,7 @@ namespace VirtualEditor.States
                 AddChild(simpleBtn);
 
                 var pbrBtn = new IButton { 
-                    Text = "Complex (PBR)", 
+                    Text = Loc.T("Complex (PBR)"), 
                     Size = new Vector2(280, 40), 
                     Position = new Vector2(10, 100),
                     BackgroundColor = new Vector4(0.25f, 0.2f, 0.35f, 1.0f),
@@ -464,7 +465,7 @@ namespace VirtualEditor.States
                 AddChild(pbrBtn);
 
                 var ppBtn = new IButton { 
-                    Text = "Post-Process Pass", 
+                    Text = Loc.T("Post-Process Pass"), 
                     Size = new Vector2(280, 40), 
                     Position = new Vector2(10, 150),
                     BackgroundColor = new Vector4(0.15f, 0.3f, 0.25f, 1.0f),
@@ -473,7 +474,7 @@ namespace VirtualEditor.States
                 AddChild(ppBtn);
 
                 var rtBtn = new IButton { 
-                    Text = "PBR (Raytracer)", 
+                    Text = Loc.T("PBR (Raytracer)"), 
                     Size = new Vector2(280, 40), 
                     Position = new Vector2(10, 200),
                     BackgroundColor = new Vector4(0.35f, 0.15f, 0.15f, 1.0f),
@@ -482,7 +483,7 @@ namespace VirtualEditor.States
                 AddChild(rtBtn);
 
                 var rtSimpleBtn = new IButton {
-                    Text = "Simple (Raytracer)",
+                    Text = Loc.T("Simple (Raytracer)"),
                     Size = new Vector2(280, 40),
                     Position = new Vector2(10, 250),
                     BackgroundColor = new Vector4(0.35f, 0.22f, 0.12f, 1.0f),
@@ -521,12 +522,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SMaterialEditor.Load",
-                Title = "Load Material Graph",
+                Title = Loc.T("Load Material Graph"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = Directory.Exists(materialsDir) ? materialsDir : null,
                 Filter = "*.json",
-                FilterDisplayName = "Material Graph",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Material Graph"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))
@@ -561,12 +562,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SMaterialEditor.Save",
-                Title = "Save Material Graph",
+                Title = Loc.T("Save Material Graph"),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = materialsDir,
                 Filter = "*.json",
-                FilterDisplayName = "Material Graph",
-                SelectButtonText = "Save"
+                FilterDisplayName = Loc.T("Material Graph"),
+                SelectButtonText = Loc.T("Save")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path) || _currentGraph == null)
@@ -618,7 +619,7 @@ namespace VirtualEditor.States
                     string spvPath = fragPath + ".spv";
                     if (!VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string vkCompileErrors))
                     {
-                        IMessageBox.Show(UI, "Shader Compile Error", vkCompileErrors);
+                        IMessageBox.Show(UI, Loc.T("Shader Compile Error"), vkCompileErrors);
                         return;
                     }
 
@@ -629,7 +630,7 @@ namespace VirtualEditor.States
                         {
                             if (!VulkanShaderCompiler.CompileShader(previewFragPath, previewFragPath + ".spv", out string previewErrors))
                             {
-                                IMessageBox.Show(UI, "Shader Compile Error", previewErrors);
+                                IMessageBox.Show(UI, Loc.T("Shader Compile Error"), previewErrors);
                                 return;
                             }
                         }
@@ -652,18 +653,18 @@ namespace VirtualEditor.States
                         string alphaVertSpvPath = alphaVertPath + ".spv";
                         if (!File.Exists(alphaFragPath) || !File.Exists(alphaVertPath))
                         {
-                            IMessageBox.Show(UI, "Shader Compile Error",
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"),
                                 $"Transparent Path shaders missing.\nFrag: {alphaFragPath}\nVert: {alphaVertPath}");
                             return;
                         }
                         if (!VulkanShaderCompiler.CompileShader(alphaVertPath, alphaVertSpvPath, out string alphaVertErrors))
                         {
-                            IMessageBox.Show(UI, "Shader Compile Error", alphaVertErrors);
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"), alphaVertErrors);
                             return;
                         }
                         if (!VulkanShaderCompiler.CompileShader(alphaFragPath, alphaSpvPath, out string alphaCompileErrors))
                         {
-                            IMessageBox.Show(UI, "Shader Compile Error", alphaCompileErrors);
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"), alphaCompileErrors);
                             return;
                         }
 
@@ -671,13 +672,13 @@ namespace VirtualEditor.States
                         shadowColorSpvPath = shadowFragPath + ".spv";
                         if (!File.Exists(shadowFragPath))
                         {
-                            IMessageBox.Show(UI, "Shader Compile Error",
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"),
                                 $"Colored shadow shader missing.\nFrag: {shadowFragPath}");
                             return;
                         }
                         if (!VulkanShaderCompiler.CompileShader(shadowFragPath, shadowColorSpvPath, out string shadowCompileErrors))
                         {
-                            IMessageBox.Show(UI, "Shader Compile Error", shadowCompileErrors);
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"), shadowCompileErrors);
                             return;
                         }
                     }
@@ -686,7 +687,7 @@ namespace VirtualEditor.States
 
                     if (!string.IsNullOrEmpty(ScriptManager.Instance.LastCompilationError))
                     {
-                        IMessageBox.Show(UI, "C# Compilation Failed", ScriptManager.Instance.LastCompilationError);
+                        IMessageBox.Show(UI, Loc.T("C# Compilation Failed"), ScriptManager.Instance.LastCompilationError);
                         return;
                     }
 
@@ -779,12 +780,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "SMaterialEditor.Export",
-                Title = "Export Material",
+                Title = Loc.T("Export Material"),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = Directory.Exists(materialsDir) ? materialsDir : null,
                 Filter = "*.cs",
-                FilterDisplayName = "C# Material Class",
-                SelectButtonText = "Export"
+                FilterDisplayName = Loc.T("C# Material Class"),
+                SelectButtonText = Loc.T("Export")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path) || _currentGraph == null)
@@ -802,7 +803,7 @@ namespace VirtualEditor.States
                         string spvPath = fragPath + ".spv";
                         if (!VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string vkCompileErrors))
                         {
-                            IMessageBox.Show(UI, "Shader Compile Error", vkCompileErrors);
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"), vkCompileErrors);
                             return;
                         }
 
@@ -812,12 +813,12 @@ namespace VirtualEditor.States
                         {
                             if (!VulkanShaderCompiler.CompileShader(alphaVertPath, alphaVertPath + ".spv", out string alphaVertErrors))
                             {
-                                IMessageBox.Show(UI, "Shader Compile Error", alphaVertErrors);
+                                IMessageBox.Show(UI, Loc.T("Shader Compile Error"), alphaVertErrors);
                                 return;
                             }
                             if (!VulkanShaderCompiler.CompileShader(alphaFragPath, alphaFragPath + ".spv", out string alphaFragErrors))
                             {
-                                IMessageBox.Show(UI, "Shader Compile Error", alphaFragErrors);
+                                IMessageBox.Show(UI, Loc.T("Shader Compile Error"), alphaFragErrors);
                                 return;
                             }
                         }
@@ -827,7 +828,7 @@ namespace VirtualEditor.States
                         {
                             if (!VulkanShaderCompiler.CompileShader(shadowFragPath, shadowFragPath + ".spv", out string shadowFragErrors))
                             {
-                                IMessageBox.Show(UI, "Shader Compile Error", shadowFragErrors);
+                                IMessageBox.Show(UI, Loc.T("Shader Compile Error"), shadowFragErrors);
                                 return;
                             }
                         }

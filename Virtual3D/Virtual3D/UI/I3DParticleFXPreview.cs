@@ -12,6 +12,7 @@ using Virtual3D.UI;
 using Virtual3D.World;
 using VirtualEditor.Gizmos;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -34,7 +35,7 @@ namespace VirtualEditor.UI
 
         public I3DParticleFXPreview()
         {
-            Title = "Preview";
+            Title = Loc.T("Preview");
             ShowTitleBar = true;
             IsDraggable = false;
             IsResizable = false;

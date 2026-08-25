@@ -6,6 +6,7 @@ using Virtual3D.World;
 using Virtual3D.Draw;
 using Virtual3D.Input;
 using MouseButton = OpenTK.Windowing.GraphicsLibraryFramework.MouseButton;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -237,7 +238,7 @@ namespace VirtualEditor.UI
 
         public IGameUITree()
         {
-            Title = "UI Tree";
+            Title = Loc.T("UI Tree");
             ShowTitleBar = true;
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
 
@@ -257,7 +258,7 @@ namespace VirtualEditor.UI
             var toolBar = new IToolBar();
             var searchBar = new TextInput 
             { 
-                Placeholder = "Search UI Tree...", 
+                Placeholder = Loc.T("Search UI Tree..."), 
                 Size = new Vector2(200, 24), 
                 TextScale = 0.75f 
             };

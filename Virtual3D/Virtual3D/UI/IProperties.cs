@@ -3,6 +3,7 @@ using Virtual3D.World;
 using Virtual3D.Draw.Particles;
 using OpenTK.Mathematics;
 using System.Collections.Generic;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -29,7 +30,7 @@ namespace VirtualEditor.UI
 
         public IProperties()
         {
-            Title = "Properties";
+            Title = Loc.T("Properties");
             ShowTitleBar = true;
             IsDraggable = false;
             IsResizable = false;

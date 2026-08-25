@@ -9,6 +9,7 @@ using Virtual3D.UI;
 using Virtual3D.Draw;
 using Virtual3D.World;
 using Virtual3D.Core;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -90,8 +91,8 @@ namespace VirtualEditor.UI
                     font.DrawString(renderer, "-1.0", new Vector2(5, 5), 0.6f, new Vector4(0.5f, 0.5f, 0.5f, 1.0f));
                     font.DrawString(renderer, "1.0", new Vector2(5, size.Y - 35), 0.6f, new Vector4(0.5f, 0.5f, 0.5f, 1.0f));
 
-                    font.DrawString(renderer, "BlendX (Horizontal)", new Vector2(size.X * 0.5f - 50, size.Y - 15), 0.65f, new Vector4(0.7f, 0.7f, 0.7f, 1.0f));
-                    font.DrawString(renderer, "BlendY (Vertical)", new Vector2(5, size.Y * 0.5f - 10), 0.65f, new Vector4(0.7f, 0.7f, 0.7f, 1.0f));
+                    font.DrawString(renderer, Loc.T("BlendX (Horizontal)"), new Vector2(size.X * 0.5f - 50, size.Y - 15), 0.65f, new Vector4(0.7f, 0.7f, 0.7f, 1.0f));
+                    font.DrawString(renderer, Loc.T("BlendY (Vertical)"), new Vector2(5, size.Y * 0.5f - 10), 0.65f, new Vector4(0.7f, 0.7f, 0.7f, 1.0f));
                 }
 
                 // 2. Draw Blend Points (Animations)
@@ -221,7 +222,7 @@ namespace VirtualEditor.UI
 
         public IBlendSpaceEditor()
         {
-            Title = "Blend Space Editor";
+            Title = Loc.T("Blend Space Editor");
             Size = new Vector2(960, 640);
             ShowCloseButton = true;
             IsResizable = true;
@@ -272,26 +273,26 @@ namespace VirtualEditor.UI
 
             // FBX Input Row
             var meshRow = new IHBox { Size = new Vector2(400, 26), Interval = 6, AutoSizeChildren = false };
-            meshRow.AddChild(new TextLabel { Text = "Mesh (FBX):", Size = new Vector2(80, 26), TextScale = 0.75f });
-            _meshPathInput = new TextInput { Size = new Vector2(230, 26), Placeholder = "Drag FBX here or browse..." };
+            meshRow.AddChild(new TextLabel { Text = Loc.T("Mesh (FBX):"), Size = new Vector2(80, 26), TextScale = 0.75f });
+            _meshPathInput = new TextInput { Size = new Vector2(230, 26), Placeholder = Loc.T("Drag FBX here or browse...") };
             _meshPathInput.OnTextChanged = (path) => { if (File.Exists(path) && path.ToLower().EndsWith(".fbx")) LoadSkeletalMesh(path); };
             meshRow.AddChild(_meshPathInput);
-            var browseBtn = new TextButton { Text = "Browse", Size = new Vector2(70, 26), ShowBody = true };
+            var browseBtn = new TextButton { Text = Loc.T("Browse"), Size = new Vector2(70, 26), ShowBody = true };
             browseBtn.OnClick = BrowseMesh;
             meshRow.AddChild(browseBtn);
             controlsPane.AddChild(meshRow);
 
             // Status label
-            _statusLabel = new TextLabel { Text = "Drop or select a skeletal mesh (.fbx) to start.", Size = new Vector2(400, 18), TextScale = 0.7f, TextColor = new Vector4(0.6f, 0.6f, 0.6f, 1f) };
+            _statusLabel = new TextLabel { Text = Loc.T("Drop or select a skeletal mesh (.fbx) to start."), Size = new Vector2(400, 18), TextScale = 0.7f, TextColor = new Vector4(0.6f, 0.6f, 0.6f, 1f) };
             controlsPane.AddChild(_statusLabel);
 
             // Parameter controls
             var paramRow = new IHBox { Size = new Vector2(400, 26), Interval = 10, AutoSizeChildren = false };
-            paramRow.AddChild(new TextLabel { Text = "BlendX:", Size = new Vector2(50, 26), TextScale = 0.75f });
+            paramRow.AddChild(new TextLabel { Text = Loc.T("BlendX:"), Size = new Vector2(50, 26), TextScale = 0.75f });
             _blendXInput = new TextInput { Size = new Vector2(100, 26), Text = "0.00" };
             _blendXInput.OnTextChanged = (t) => { if (float.TryParse(t, out float v)) _currentBlendParams.X = Math.Clamp(v, -1f, 1f); };
             paramRow.AddChild(_blendXInput);
-            paramRow.AddChild(new TextLabel { Text = "BlendY:", Size = new Vector2(50, 26), TextScale = 0.75f });
+            paramRow.AddChild(new TextLabel { Text = Loc.T("BlendY:"), Size = new Vector2(50, 26), TextScale = 0.75f });
             _blendYInput = new TextInput { Size = new Vector2(100, 26), Text = "0.00" };
             _blendYInput.OnTextChanged = (t) => { if (float.TryParse(t, out float v)) _currentBlendParams.Y = Math.Clamp(v, -1f, 1f); };
             paramRow.AddChild(_blendYInput);
@@ -300,7 +301,7 @@ namespace VirtualEditor.UI
             // Add Animation button — IButton.OnClick (shadows UIControl.OnClick; must set the IButton property).
             _addAnimBtn = new IButton
             {
-                Text = "Add Animation Point",
+                Text = Loc.T("Add Animation Point"),
                 Size = new Vector2(220, 32),
                 Color = new Vector4(0.2f, 0.4f, 0.6f, 1f),
                 HoverColor = new Vector4(0.3f, 0.55f, 0.8f, 1f)
@@ -373,11 +374,11 @@ namespace VirtualEditor.UI
             FileBrowser.Show(OwnerUI, new FileBrowserOptions
             {
                 MemoryKey = "IBlendSpaceEditor.BrowseMesh",
-                Title = "Select Skeletal Mesh FBX",
+                Title = Loc.T("Select Skeletal Mesh FBX"),
                 Mode = FileBrowserMode.Open,
                 Filter = "*.fbx",
-                FilterDisplayName = "Skeletal Mesh Files",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Skeletal Mesh Files"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path)) return;
@@ -392,10 +393,10 @@ namespace VirtualEditor.UI
                 var imported = LoadMeshAsset(path);
                 if (imported == null || imported.RootNode == null)
                 {
-                    _statusLabel.Text = $"Failed to load mesh: {path}";
+                    _statusLabel.Text = Loc.Tf("Failed to load mesh: {0}", path);
                     System.Windows.Forms.MessageBox.Show(
-                        $"Failed to load mesh:\n{path}",
-                        "Blend Space — Mesh Import Failed",
+                        Loc.Tf("Failed to load mesh:\n{0}", path),
+                        Loc.T("Blend Space — Mesh Import Failed"),
                         System.Windows.Forms.MessageBoxButtons.OK,
                         System.Windows.Forms.MessageBoxIcon.Error);
                     return;
@@ -407,20 +408,20 @@ namespace VirtualEditor.UI
             {
                 string detail = ex.FormatUserMessage();
                 Console.WriteLine($"[BlendSpaceEditor] Failed to load mesh: {detail}");
-                _statusLabel.Text = $"Error: {ex.Message}";
+                _statusLabel.Text = Loc.Tf("Error: {0}", ex.Message);
                 System.Windows.Forms.MessageBox.Show(
                     detail,
-                    "Blend Space — Missing Albedo Texture",
+                    Loc.T("Blend Space — Missing Albedo Texture"),
                     System.Windows.Forms.MessageBoxButtons.OK,
                     System.Windows.Forms.MessageBoxIcon.Warning);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[BlendSpaceEditor] Failed to load mesh: {ex.Message}");
-                _statusLabel.Text = $"Error: {ex.Message}";
+                _statusLabel.Text = Loc.Tf("Error: {0}", ex.Message);
                 System.Windows.Forms.MessageBox.Show(
                     ex.Message,
-                    "Blend Space — Mesh Import Failed",
+                    Loc.T("Blend Space — Mesh Import Failed"),
                     System.Windows.Forms.MessageBoxButtons.OK,
                     System.Windows.Forms.MessageBoxIcon.Error);
             }
@@ -463,14 +464,13 @@ namespace VirtualEditor.UI
             if (!hasSkeletalMesh || imported.Skeleton == null || imported.Skeleton.Bones.Count == 0)
             {
                 string file = Path.GetFileName(path);
-                string hint =
-                    $"'{file}' has no skinned mesh / skeleton.\n\n" +
-                    "Idle / Walk Mixamo FBXs are animation-only — use player.fbx (or another mesh FBX) " +
-                    "as the preview skeletal, then add Idle.fbx / Walking.fbx as animation points.";
-                _statusLabel.Text = $"No skeletal mesh in {file}. Load the mesh FBX first.";
+                string hint = Loc.Tf(
+                    "'{0}' has no skinned mesh / skeleton.\n\nIdle / Walk Mixamo FBXs are animation-only — use player.fbx (or another mesh FBX) as the preview skeletal, then add Idle.fbx / Walking.fbx as animation points.",
+                    file);
+                _statusLabel.Text = Loc.Tf("No skeletal mesh in {0}. Load the mesh FBX first.", file);
                 System.Windows.Forms.MessageBox.Show(
                     hint,
-                    "Blend Space — Need Skeletal Mesh",
+                    Loc.T("Blend Space — Need Skeletal Mesh"),
                     System.Windows.Forms.MessageBoxButtons.OK,
                     System.Windows.Forms.MessageBoxIcon.Warning);
                 return;
@@ -510,8 +510,8 @@ namespace VirtualEditor.UI
             int boneCount = imported.Skeleton.Bones.Count;
             int mapped = _boneNodes.Count;
             _statusLabel.Text = mapped > 0
-                ? $"Loaded {Path.GetFileName(_fbxPath)} ({mapped}/{boneCount} bones linked). Add animations next."
-                : $"Loaded {Path.GetFileName(_fbxPath)} ({boneCount} bones) — warning: bone nodes not linked.";
+                ? Loc.Tf("Loaded {0} ({1}/{2} bones linked). Add animations next.", Path.GetFileName(_fbxPath), mapped, boneCount)
+                : Loc.Tf("Loaded {0} ({1} bones) — warning: bone nodes not linked.", Path.GetFileName(_fbxPath), boneCount);
             _addAnimBtn.Color = new Vector4(0.2f, 0.55f, 0.35f, 1f);
             _preview.InvalidateRenderCache();
         }
@@ -537,13 +537,13 @@ namespace VirtualEditor.UI
         {
             if (_importedModel == null)
             {
-                _statusLabel.Text = "Load a skeletal mesh (.fbx) before adding animations.";
+                _statusLabel.Text = Loc.T("Load a skeletal mesh (.fbx) before adding animations.");
                 return false;
             }
 
             if (_importedModel.Skeleton == null)
             {
-                _statusLabel.Text = "Mesh has no skeleton; cannot add animation.";
+                _statusLabel.Text = Loc.T("Mesh has no skeleton; cannot add animation.");
                 return false;
             }
 
@@ -552,24 +552,22 @@ namespace VirtualEditor.UI
                 string clipName = Path.GetFileNameWithoutExtension(path);
                 if (!ImportAnimationClip(path, clipName))
                 {
-                    _statusLabel.Text = $"Failed to import animation from {Path.GetFileName(path)}.";
+                    _statusLabel.Text = Loc.Tf("Failed to import animation from {0}.", Path.GetFileName(path));
                     return false;
                 }
 
                 var clip = FindAnimationClip(_importedModel.Animations, clipName);
                 if (clip == null)
                 {
-                    _statusLabel.Text = $"Animation '{clipName}' imported but not found in clip list.";
+                    _statusLabel.Text = Loc.Tf("Animation '{0}' imported but not found in clip list.", clipName);
                     return false;
                 }
 
                 if (clip.Channels.Count < Math.Max(4, _importedModel.Skeleton.Bones.Count / 4))
                 {
                     System.Windows.Forms.MessageBox.Show(
-                        $"Animation '{clipName}' only matched {clip.Channels.Count}/{_importedModel.Skeleton.Bones.Count} bones.\n" +
-                        "Check that the animation uses the same Mixamo/skeleton naming as the mesh.\n\n" +
-                        "Tip: load player.fbx as the mesh, then add Idle.fbx / Walking.fbx as animations.",
-                        "Low Bone Match",
+                        Loc.Tf("Animation '{0}' only matched {1}/{2} bones.\nCheck that the animation uses the same Mixamo/skeleton naming as the mesh.\n\nTip: load player.fbx as the mesh, then add Idle.fbx / Walking.fbx as animations.", clipName, clip.Channels.Count, _importedModel.Skeleton.Bones.Count),
+                        Loc.T("Low Bone Match"),
                         System.Windows.Forms.MessageBoxButtons.OK,
                         System.Windows.Forms.MessageBoxIcon.Warning);
                 }
@@ -577,13 +575,13 @@ namespace VirtualEditor.UI
                 SyncAnimatorClips();
                 AddBlendPoint(clipName);
                 RefreshAnimList();
-                _statusLabel.Text = $"Added animation '{clipName}' ({clip.Channels.Count} bones) from {Path.GetFileName(path)}.";
+                _statusLabel.Text = Loc.Tf("Added animation '{0}' ({1} bones) from {2}.", clipName, clip.Channels.Count, Path.GetFileName(path));
                 return true;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[BlendSpaceEditor] Failed to load animation FBX: {ex.Message}");
-                _statusLabel.Text = $"Error loading animation: {ex.Message}";
+                _statusLabel.Text = Loc.Tf("Error loading animation: {0}", ex.Message);
                 return false;
             }
         }
@@ -675,7 +673,7 @@ namespace VirtualEditor.UI
         {
             if (_importedModel == null)
             {
-                _statusLabel.Text = "Load a skeletal mesh (.fbx) before adding animations.";
+                _statusLabel.Text = Loc.T("Load a skeletal mesh (.fbx) before adding animations.");
                 return;
             }
 
@@ -683,18 +681,18 @@ namespace VirtualEditor.UI
             if (ui == null)
             {
                 Console.WriteLine("[BlendSpaceEditor] Add Animation: no OwnerUI / CurrentUI.");
-                _statusLabel.Text = "No UI host for file browser.";
+                _statusLabel.Text = Loc.T("No UI host for file browser.");
                 return;
             }
 
             FileBrowser.Show(ui, new FileBrowserOptions
             {
                 MemoryKey = "IBlendSpaceEditor.AddAnimation",
-                Title = "Select Animation FBX File",
+                Title = Loc.T("Select Animation FBX File"),
                 Mode = FileBrowserMode.Open,
                 Filter = "*.fbx",
-                FilterDisplayName = "Animation FBX Files",
-                SelectButtonText = "Open",
+                FilterDisplayName = Loc.T("Animation FBX Files"),
+                SelectButtonText = Loc.T("Open"),
                 InitialDirectory = !string.IsNullOrEmpty(_fbxPath)
                     ? Path.GetDirectoryName(_fbxPath)
                     : ProjectInfo.CurrentProjectPath
@@ -752,11 +750,11 @@ namespace VirtualEditor.UI
             FileBrowser.Show(OwnerUI, new FileBrowserOptions
             {
                 MemoryKey = "IBlendSpaceEditor.ReplaceAnimation",
-                Title = "Replace Animation Source",
+                Title = Loc.T("Replace Animation Source"),
                 Mode = FileBrowserMode.Open,
                 Filter = "*.fbx",
-                FilterDisplayName = "Animation FBX Files",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Animation FBX Files"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path)) return;
@@ -765,7 +763,7 @@ namespace VirtualEditor.UI
                 {
                     if (_importedModel.Skeleton == null)
                     {
-                        _statusLabel.Text = "Mesh has no skeleton; cannot replace animation.";
+                        _statusLabel.Text = Loc.T("Mesh has no skeleton; cannot replace animation.");
                         return;
                     }
 
@@ -777,12 +775,12 @@ namespace VirtualEditor.UI
                     _selectedPoint = point;
                     SyncAnimatorClips();
                     RefreshAnimList();
-                    _statusLabel.Text = $"Replaced point with '{clipName}'.";
+                    _statusLabel.Text = Loc.Tf("Replaced point with '{0}'.", clipName);
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[BlendSpaceEditor] Failed to replace animation: {ex.Message}");
-                    _statusLabel.Text = $"Error replacing animation: {ex.Message}";
+                    _statusLabel.Text = Loc.Tf("Error replacing animation: {0}", ex.Message);
                 }
             });
         }
@@ -1045,21 +1043,21 @@ namespace VirtualEditor.UI
             _preview.Bake();
 
             _statusLabel.Text = missingClips > 0
-                ? $"Loaded blend space with {missingClips} missing animation(s)."
-                : $"Loaded blend space ({_blendPoints.Count} points, mesh: {Path.GetFileName(data.MeshPath)}).";
+                ? Loc.Tf("Loaded blend space with {0} missing animation(s).", missingClips)
+                : Loc.Tf("Loaded blend space ({0} points, mesh: {1}).", _blendPoints.Count, Path.GetFileName(data.MeshPath));
         }
 
         private void SaveBlendSpace()
         {
             if (_importedModel == null || string.IsNullOrEmpty(_fbxPath))
             {
-                _statusLabel.Text = "Load a skeletal mesh before saving.";
+                _statusLabel.Text = Loc.T("Load a skeletal mesh before saving.");
                 return;
             }
 
             if (_blendPoints.Count == 0)
             {
-                _statusLabel.Text = "Add at least one animation point before saving.";
+                _statusLabel.Text = Loc.T("Add at least one animation point before saving.");
                 return;
             }
 
@@ -1068,15 +1066,15 @@ namespace VirtualEditor.UI
             FileBrowser.Show(OwnerUI, new FileBrowserOptions
             {
                 MemoryKey = "IBlendSpaceEditor.Save",
-                Title = "Save Blend Space",
+                Title = Loc.T("Save Blend Space"),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = BlendSpacesDirectory(),
                 InitialFileName = _currentBlendSpacePath != null
                     ? Path.GetFileName(_currentBlendSpacePath)
                     : "NewBlendSpace.blendspace.json",
                 Filter = "*.blendspace.json;*.json",
-                FilterDisplayName = "Blend Space",
-                SelectButtonText = "Save"
+                FilterDisplayName = Loc.T("Blend Space"),
+                SelectButtonText = Loc.T("Save")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path)) return;
@@ -1086,13 +1084,13 @@ namespace VirtualEditor.UI
                     var data = BuildBlendSpaceData();
                     BlendSpaceSerializer.SaveToFile(path, data);
                     _currentBlendSpacePath = ResourceManager.NormalizePath(path);
-                    _statusLabel.Text = $"Saved blend space to {Path.GetFileName(path)}.";
+                    _statusLabel.Text = Loc.Tf("Saved blend space to {0}.", Path.GetFileName(path));
                     Console.WriteLine($"[BlendSpaceEditor] Saved blend space: {path}");
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[BlendSpaceEditor] Save error: {ex.Message}");
-                    _statusLabel.Text = $"Save error: {ex.Message}";
+                    _statusLabel.Text = Loc.Tf("Save error: {0}", ex.Message);
                 }
             });
         }
@@ -1104,12 +1102,12 @@ namespace VirtualEditor.UI
             FileBrowser.Show(OwnerUI, new FileBrowserOptions
             {
                 MemoryKey = "IBlendSpaceEditor.Load",
-                Title = "Load Blend Space",
+                Title = Loc.T("Load Blend Space"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = BlendSpacesDirectory(),
                 Filter = "*.blendspace.json;*.json",
-                FilterDisplayName = "Blend Space",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Blend Space"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path)) return;
@@ -1119,19 +1117,19 @@ namespace VirtualEditor.UI
                     var data = BlendSpaceSerializer.LoadFromPath(path);
                     if (data == null)
                     {
-                        _statusLabel.Text = "Failed to parse blend space file.";
+                        _statusLabel.Text = Loc.T("Failed to parse blend space file.");
                         return;
                     }
 
                     ApplyBlendSpaceData(data);
                     _currentBlendSpacePath = ResourceManager.NormalizePath(path);
-                    Title = $"Blend Space Editor — {Path.GetFileNameWithoutExtension(path)}";
+                    Title = Loc.Tf("Blend Space Editor — {0}", Path.GetFileNameWithoutExtension(path));
                     Console.WriteLine($"[BlendSpaceEditor] Loaded blend space: {path}");
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[BlendSpaceEditor] Load error: {ex.Message}");
-                    _statusLabel.Text = $"Load error: {ex.Message}";
+                    _statusLabel.Text = Loc.Tf("Load error: {0}", ex.Message);
                 }
             });
         }

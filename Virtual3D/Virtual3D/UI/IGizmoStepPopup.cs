@@ -3,6 +3,7 @@ using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Input;
 using Virtual3D.UI;
+using VirtualEditor.Localization;
 using System;
 
 namespace VirtualEditor.UI
@@ -55,7 +56,7 @@ namespace VirtualEditor.UI
             _input.OnEnter = _ => TryApply();
             var applyBtn = new TextButton
             {
-                Text = "Apply",
+                Text = Loc.T("Apply"),
                 Size = new Vector2(70, 26),
                 TextScale = 0.62f,
                 ShowBody = true,
@@ -68,7 +69,7 @@ namespace VirtualEditor.UI
 
             _hintLabel = new TextLabel
             {
-                Text = hintOverride ?? (isRotation ? "Degrees per snap step" : "World units per snap step"),
+                Text = hintOverride ?? (isRotation ? Loc.T("Degrees per snap step") : Loc.T("World units per snap step")),
                 Size = new Vector2(172, 14),
                 TextScale = 0.52f,
                 TextColor = new Vector4(0.62f, 0.65f, 0.72f, 1.0f)
@@ -117,7 +118,7 @@ namespace VirtualEditor.UI
             float step = (float)_input.Value;
             if (step <= 0f)
             {
-                _hintLabel.Text = "Step must be greater than zero.";
+                _hintLabel.Text = Loc.T("Step must be greater than zero.");
                 _hintLabel.TextColor = new Vector4(1.0f, 0.45f, 0.45f, 1.0f);
                 return;
             }

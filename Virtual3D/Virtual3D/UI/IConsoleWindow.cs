@@ -2,6 +2,7 @@ using Virtual3D.Core;
 using Virtual3D.UI;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -11,7 +12,7 @@ namespace VirtualEditor.UI
 
         public IConsoleWindow()
         {
-            Title = "Console Output";
+            Title = Loc.T("Console Output");
             Size = new Vector2(880, 200);
             ShowTitleBar = true;
             ShowCloseButton = false;

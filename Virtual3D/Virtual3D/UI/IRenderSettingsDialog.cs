@@ -5,6 +5,7 @@ using OpenTK.Windowing.Common;
 using Virtual3D.Draw;
 using Virtual3D.UI;
 using VirtualEditor;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -148,7 +149,7 @@ namespace VirtualEditor.UI
 
         public IRenderSettingsDialog()
         {
-            Title = "Render Settings";
+            Title = Loc.T("Render Settings");
             Size = new Vector2(720, 560);
             ShowCloseButton = true;
             IsResizable = true;
@@ -268,7 +269,7 @@ namespace VirtualEditor.UI
             rayTracing.AddChild(SectionLabel("Ray Tracing (Vulkan)"));
             rayTracing.AddChild(HintLabel("Tracing/denoise pack and reflection look are independent. Manual edits switch that dropdown to Custom."));
             var rtSetupRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
-            rtSetupRow.AddChild(new TextLabel { Text = "Raytracing Setup", Size = new Vector2(180, 28), TextScale = 0.7f });
+            rtSetupRow.AddChild(new TextLabel { Text = Loc.T("Raytracing Setup"), Size = new Vector2(180, 28), TextScale = 0.7f });
             _selectRtSetup = new EnumSelector(typeof(RaytracingSetup))
             {
                 Size = new Vector2(_formWidth - 190, 28),
@@ -292,7 +293,7 @@ namespace VirtualEditor.UI
             rayTracing.AddChild(rtSetupRow);
 
             var rtReflectionRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
-            rtReflectionRow.AddChild(new TextLabel { Text = "Reflections", Size = new Vector2(180, 28), TextScale = 0.7f });
+            rtReflectionRow.AddChild(new TextLabel { Text = Loc.T("Reflections"), Size = new Vector2(180, 28), TextScale = 0.7f });
             _selectRtReflection = new EnumSelector(typeof(RtReflectionQuality))
             {
                 Size = new Vector2(_formWidth - 190, 28),
@@ -380,7 +381,7 @@ namespace VirtualEditor.UI
             var environment = CreateCategoryPanel(RenderSettingsCategory.Environment);
             environment.AddChild(SectionLabel("Environment"));
             var envTypeRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
-            envTypeRow.AddChild(new TextLabel { Text = "Environment Type", Size = new Vector2(180, 28), TextScale = 0.7f });
+            envTypeRow.AddChild(new TextLabel { Text = Loc.T("Environment Type"), Size = new Vector2(180, 28), TextScale = 0.7f });
             _selectEnvironmentType = new EnumSelector(typeof(EnvironmentType))
             {
                 Size = new Vector2(_formWidth - 190, 28),
@@ -422,7 +423,7 @@ namespace VirtualEditor.UI
             };
             _hdrSkyboxSection.AddChild(new TextLabel
             {
-                Text = "HDR Skybox",
+                Text = Loc.T("HDR Skybox"),
                 Size = new Vector2(_formWidth, 20),
                 TextScale = 0.7f
             });
@@ -451,7 +452,7 @@ namespace VirtualEditor.UI
             environment.AddChild(_hdrSkyboxSection);
 
             _environmentColorRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
-            _environmentColorRow.AddChild(new TextLabel { Text = "Background Color", Size = new Vector2(180, 28), TextScale = 0.7f });
+            _environmentColorRow.AddChild(new TextLabel { Text = Loc.T("Background Color"), Size = new Vector2(180, 28), TextScale = 0.7f });
             var color = GameRenderer.EnvironmentColor;
             _environmentColorSwatch = new EnvironmentColorSwatch
             {
@@ -749,7 +750,7 @@ namespace VirtualEditor.UI
 
             performance.AddChild(SectionLabel("Upscaling & Scale"));
             var upscaleRow = new IHBox { Size = new Vector2(_formWidth, 28), Interval = 10, AutoSizeChildren = false };
-            upscaleRow.AddChild(new TextLabel { Text = "Upscaler", Size = new Vector2(160, 28), TextScale = 0.7f });
+            upscaleRow.AddChild(new TextLabel { Text = Loc.T("Upscaler"), Size = new Vector2(160, 28), TextScale = 0.7f });
             _upscaleSelector = new EnumSelector(typeof(GameRenderer.UpScalingType))
             {
                 Size = new Vector2(_formWidth - 170, 28),
@@ -803,7 +804,7 @@ namespace VirtualEditor.UI
                 TextScale = 0.62f
             };
             advanced.AddChild(_lblHint);
-            var btnReset = new IButton { Text = "Reset Defaults", Size = new Vector2(130, 28), TextScale = 0.65f };
+            var btnReset = new IButton { Text = Loc.T("Reset Defaults"), Size = new Vector2(130, 28), TextScale = 0.65f };
             btnReset.OnClick = ResetDefaults;
             advanced.AddChild(btnReset);
         }
@@ -1315,7 +1316,7 @@ namespace VirtualEditor.UI
 
             SyncFromRenderer();
             InvalidateRenderer();
-            _lblHint.Text = "Restored default render settings.";
+            _lblHint.Text = Loc.T("Restored default render settings.");
         }
 
         private IVBox CreateCategoryPanel(RenderSettingsCategory category)
@@ -1346,7 +1347,7 @@ namespace VirtualEditor.UI
             _settingsScroll.UpdateLayout();
         }
 
-        private static string CategoryLabel(RenderSettingsCategory category) => category switch
+        private static string CategoryLabel(RenderSettingsCategory category) => Loc.T(category switch
         {
             RenderSettingsCategory.Shadows => "Shadows",
             RenderSettingsCategory.RayTracing => "Ray Tracing",
@@ -1357,7 +1358,7 @@ namespace VirtualEditor.UI
             RenderSettingsCategory.Viewport => "Viewport",
             RenderSettingsCategory.Advanced => "Advanced",
             _ => category.ToString()
-        };
+        });
 
         // private void UpdateVsmSectionEnabled()
         // {
@@ -1524,9 +1525,9 @@ namespace VirtualEditor.UI
                 if (font == null) return;
 
                 bool empty = string.IsNullOrWhiteSpace(AssetPath);
-                string line1 = empty ? "Drop .hdr here" : System.IO.Path.GetFileName(AssetPath);
+                string line1 = empty ? Loc.T("Drop .hdr here") : System.IO.Path.GetFileName(AssetPath);
                 string line2 = empty
-                    ? "from Content Browser"
+                    ? Loc.T("from Content Browser")
                     : (AssetPath.Length > 54 ? "…" + AssetPath[^53..] : AssetPath);
 
                 const float scale1 = 0.72f;
@@ -1575,7 +1576,7 @@ namespace VirtualEditor.UI
             //     : "Shadows: legacy cubemap / 2D maps only.";
             // string odo = GameRenderer.OdoEnabled ? "ODO: on" : "ODO: off";
             string upscale = GameRenderer.Current?.Upscaling.ToString() ?? "None";
-            return $"Shadows: CSM / 2D / cube (atlas VSM disabled). Upscaler: {upscale}. Save the scene to ship these settings in a game build.";
+            return Loc.Tf("Shadows: CSM / 2D / cube (atlas VSM disabled). Upscaler: {0}. Save the scene to ship these settings in a game build.", upscale);
         }
 
         private static void MarkSceneRenderSettingsDirty()
@@ -1585,16 +1586,16 @@ namespace VirtualEditor.UI
         }
 
         private TextLabel SectionLabel(string text) =>
-            new TextLabel { Text = text, Size = new Vector2(_formWidth, 20), TextScale = 0.72f };
+            new TextLabel { Text = Loc.T(text), Size = new Vector2(_formWidth, 20), TextScale = 0.72f };
 
         private TextLabel HintLabel(string text) =>
-            new TextLabel { Text = text, Size = new Vector2(_formWidth, 28), TextScale = 0.58f };
+            new TextLabel { Text = Loc.T(text), Size = new Vector2(_formWidth, 28), TextScale = 0.58f };
 
         private ICheckbox AddCheckbox(IVBox root, string label, bool isChecked)
         {
             var checkbox = new ICheckbox
             {
-                Text = label,
+                Text = Loc.T(label),
                 Size = new Vector2(_formWidth, 24),
                 IsChecked = isChecked,
                 TextScale = 0.7f
@@ -1606,7 +1607,7 @@ namespace VirtualEditor.UI
         private NumberInput AddFloatField(IVBox root, string label, float defaultValue, float min, float max)
         {
             var row = new IHBox { Size = new Vector2(_formWidth, 22), Interval = 10, AutoSizeChildren = false };
-            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 22), TextScale = 0.7f });
+            row.AddChild(new TextLabel { Text = Loc.T(label), Size = new Vector2(180, 22), TextScale = 0.7f });
             var input = new NumberInput
             {
                 Text = defaultValue.ToString(),
@@ -1625,7 +1626,7 @@ namespace VirtualEditor.UI
         private NumberInput AddIntField(IVBox root, string label, int defaultValue, int min, int max)
         {
             var row = new IHBox { Size = new Vector2(_formWidth, 22), Interval = 10, AutoSizeChildren = false };
-            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 22), TextScale = 0.7f });
+            row.AddChild(new TextLabel { Text = Loc.T(label), Size = new Vector2(180, 22), TextScale = 0.7f });
             var input = new NumberInput
             {
                 Text = defaultValue.ToString(),
@@ -1687,7 +1688,7 @@ namespace VirtualEditor.UI
         private IHBox AddEnumSelectorRow(IVBox root, string label, Type enumType, object initialValue, out EnumSelector selector, out TextLabel valueLabel)
         {
             var row = new IHBox { Size = new Vector2(_formWidth, 24), Interval = 10, AutoSizeChildren = false };
-            row.AddChild(new TextLabel { Text = label, Size = new Vector2(180, 24), TextScale = 0.7f });
+            row.AddChild(new TextLabel { Text = Loc.T(label), Size = new Vector2(180, 24), TextScale = 0.7f });
 
             selector = new EnumSelector(enumType)
             {

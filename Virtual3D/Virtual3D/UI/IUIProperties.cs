@@ -1,6 +1,7 @@
 using Virtual3D.UI;
 using Virtual3D.World;
 using OpenTK.Mathematics;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -11,7 +12,7 @@ namespace VirtualEditor.UI
 
         public IUIProperties()
         {
-            Title = "UI Properties";
+            Title = Loc.T("UI Properties");
             ShowTitleBar = true;
             BackgroundColor = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
 

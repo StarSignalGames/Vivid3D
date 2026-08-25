@@ -6,6 +6,7 @@ using Virtual3D.Draw;
 using Virtual3D.Draw.Particles;
 using Virtual3D.UI;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -22,7 +23,7 @@ namespace VirtualEditor.UI
 
         public I3DParticleTemplateBrowser()
         {
-            Title = "Templates";
+            Title = Loc.T("Templates");
             GlassTitleBar = false;
             GlassContent = false;
             ClipsContent = true;
@@ -56,10 +57,10 @@ namespace VirtualEditor.UI
 
                 var searchBox = new TextInput
                 {
-                    Placeholder = "Search templates...",
+                    Placeholder = Loc.T("Search templates..."),
                     Size = new Vector2(10, 26),
                     TextScale = 0.75f,
-                    Tooltip = "Filter templates"
+                    Tooltip = Loc.T("Filter templates")
                 };
                 searchBox.OnTextChanged = (text) =>
                 {

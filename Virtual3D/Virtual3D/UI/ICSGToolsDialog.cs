@@ -3,6 +3,7 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.World;
 using VirtualEditor;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -21,7 +22,7 @@ namespace VirtualEditor.UI
 
         public ICSGToolsDialog()
         {
-            Title = "CSG Tools";
+            Title = Loc.T("CSG Tools");
             Size = new Vector2(ContentWidth + 30, ContentHeight + 42);
             ShowCloseButton = true;
             IsResizable = false;
@@ -37,16 +38,16 @@ namespace VirtualEditor.UI
 
             root.AddChild(new TextLabel
             {
-                Text = "Apply a boolean CSG operation between two mesh nodes.",
+                Text = Loc.T("Apply a boolean CSG operation between two mesh nodes."),
                 Size = new Vector2(ContentWidth, 36),
                 TextScale = 0.62f
             });
 
-            _editNodeSelector = AddNodeRow(root, "Node to Edit");
-            _toolNodeSelector = AddNodeRow(root, "Node to Use");
+            _editNodeSelector = AddNodeRow(root, Loc.T("Node to Edit"));
+            _toolNodeSelector = AddNodeRow(root, Loc.T("Node to Use"));
 
             var opRow = new IHBox { Size = new Vector2(ContentWidth, 26), Interval = 10, AutoSizeChildren = false };
-            opRow.AddChild(new TextLabel { Text = "Operation", Size = new Vector2(112, 26), TextScale = 0.7f });
+            opRow.AddChild(new TextLabel { Text = Loc.T("Operation"), Size = new Vector2(112, 26), TextScale = 0.7f });
             _operationSelector = new EnumSelector(typeof(CsgOperation))
             {
                 Size = new Vector2(ContentWidth - 122, 26),
@@ -58,18 +59,18 @@ namespace VirtualEditor.UI
 
             _lblStatus = new TextLabel
             {
-                Text = "Select two nodes, then Process.",
+                Text = Loc.T("Select two nodes, then Process."),
                 Size = new Vector2(ContentWidth, 32),
                 TextScale = 0.65f
             };
             root.AddChild(_lblStatus);
 
             var btnRow = new IHBox { Interval = 10, Size = new Vector2(ContentWidth, 28), AutoSizeChildren = false };
-            var btnClose = new IButton { Text = "Close", Size = new Vector2(96, 28) };
+            var btnClose = new IButton { Text = Loc.T("Close"), Size = new Vector2(96, 28) };
             btnClose.OnClick = CloseWindow;
             _btnProcess = new IButton
             {
-                Text = "Process",
+                Text = Loc.T("Process"),
                 Size = new Vector2(110, 28),
                 Color = new Vector4(0.2f, 0.45f, 0.35f, 1.0f)
             };
@@ -97,18 +98,18 @@ namespace VirtualEditor.UI
             };
             row.AddChild(selector);
 
-            var useSelectedBtn = new IButton { Text = "Selected", Size = new Vector2(62, 26), TextScale = 0.65f };
+            var useSelectedBtn = new IButton { Text = Loc.T("Selected"), Size = new Vector2(62, 26), TextScale = 0.65f };
             useSelectedBtn.OnClick = () =>
             {
                 if (!selector.TryUseEditorSelection())
                 {
                     _lblStatus.Text = EditorGlobals.SelectedNode == null
-                        ? "No node selected in the scene."
-                        : "Selected node has no static mesh.";
+                        ? Loc.T("No node selected in the scene.")
+                        : Loc.T("Selected node has no static mesh.");
                     return;
                 }
 
-                _lblStatus.Text = $"Picked {ISceneNodeSelector.GetDisplayName(selector.SelectedNode)}.";
+                _lblStatus.Text = Loc.Tf("Picked {0}.", ISceneNodeSelector.GetDisplayName(selector.SelectedNode));
             };
             row.AddChild(useSelectedBtn);
 
@@ -124,7 +125,7 @@ namespace VirtualEditor.UI
 
             if (editNode == null || toolNode == null)
             {
-                _lblStatus.Text = "Select both nodes before processing.";
+                _lblStatus.Text = Loc.T("Select both nodes before processing.");
                 return;
             }
 

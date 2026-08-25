@@ -3,6 +3,7 @@ using Virtual3D.Graphs;
 using OpenTK.Mathematics;
 using System;
 using System.Linq;
+using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
 {
@@ -12,7 +13,7 @@ namespace VirtualEditor.UI
 
         public IMaterialGraph()
         {
-            Title = "Material Graph";
+            Title = Loc.T("Material Graph");
             ShowTitleBar = true;
             IsDraggable = false;
             IsResizable = false;

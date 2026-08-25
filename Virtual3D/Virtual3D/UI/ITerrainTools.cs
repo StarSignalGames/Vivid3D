@@ -1,6 +1,7 @@
 using Virtual3D.UI;
 using Virtual3D.Draw;
 using Virtual3D.World;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
@@ -31,7 +32,7 @@ namespace VirtualEditor.UI
 
         private ITerrainTools()
         {
-            Title = "Terrain Tools";
+            Title = Loc.T("Terrain Tools");
             Size = new Vector2(320, 520);
             ShowCloseButton = true;
             IsResizable = true;
@@ -178,14 +179,14 @@ namespace VirtualEditor.UI
             float w = 310f;
             _layoutWidth = w;
 
-            AddCategoryHeader("Brush", w);
+            AddCategoryHeader(Loc.T("Brush"), w);
             AddEditModeRow(w);
             AddPaintLayerRow(w);
             AddRadiusRow(w);
             AddStrengthRow(w);
             AddUvScaleRow(w);
 
-            AddCategoryHeader("Layers", w);
+            AddCategoryHeader(Loc.T("Layers"), w);
             for (int i = 0; i < TerrainData.MaxLayers; i++)
             {
                 var section = new TerrainLayerSection(i, w, LabelWidth, AssetRowHeight, HeaderHeight, _onPaintLayerChanged);
@@ -211,7 +212,7 @@ namespace VirtualEditor.UI
         private void AddEditModeRow(float width)
         {
             var row = MakeRow(width, RowHeight, out var bg);
-            var label = MakeLabel("Edit Mode", 15, (RowHeight - 18) / 2f);
+            var label = MakeLabel(Loc.T("Edit Mode"), 15, (RowHeight - 18) / 2f);
             row.AddChild(label);
 
             _editModeSelector = new EnumSelector(typeof(TerrainEditMode))
@@ -238,7 +239,7 @@ namespace VirtualEditor.UI
         {
             _paintLayerRow = MakeRow(width, RowHeight, out _);
             _propRows.Add(_paintLayerRow);
-            _paintLayerRow.AddChild(MakeLabel("Paint Layer", 15, 3));
+            _paintLayerRow.AddChild(MakeLabel(Loc.T("Paint Layer"), 15, 3));
 
             _paintLayerDropdown = new LayerDropdownButton
             {
@@ -255,7 +256,7 @@ namespace VirtualEditor.UI
         private void AddRadiusRow(float width)
         {
             var row = MakeRow(width, RowHeight, out _);
-            row.AddChild(MakeLabel("Radius", 15, 3));
+            row.AddChild(MakeLabel(Loc.T("Radius"), 15, 3));
 
             _radiusSlider = new ISlider
             {
@@ -275,7 +276,7 @@ namespace VirtualEditor.UI
         private void AddUvScaleRow(float width)
         {
             var row = MakeRow(width, RowHeight, out _);
-            _uvScaleLabel = MakeLabel("UV Scale (L0)", 15, 3);
+            _uvScaleLabel = MakeLabel(Loc.T("UV Scale (L0)"), 15, 3);
             row.AddChild(_uvScaleLabel);
 
             _uvScaleSlider = new ISlider
@@ -294,7 +295,7 @@ namespace VirtualEditor.UI
         private void AddStrengthRow(float width)
         {
             var row = MakeRow(width, RowHeight, out _);
-            row.AddChild(MakeLabel("Strength", 15, 3));
+            row.AddChild(MakeLabel(Loc.T("Strength"), 15, 3));
 
             _strengthSlider = new ISlider
             {
@@ -391,7 +392,7 @@ namespace VirtualEditor.UI
             _uvScaleSlider.Value = MapToSlider(GetActiveLayerTileScale(), UvScaleMin, UvScaleMax);
 
             if (_uvScaleLabel != null)
-                _uvScaleLabel.Text = $"UV Scale (L{paintLayer})";
+                _uvScaleLabel.Text = Loc.Tf("UV Scale (L{0})", paintLayer);
         }
     }
 
@@ -496,9 +497,9 @@ namespace VirtualEditor.UI
             AddChild(_header);
 
             _rows = new IVBox { Interval = 0, AutoSizeChildren = false, IsVisible = _expanded };
-            _albedoSlot = AddTextureRow("Albedo", TexSlot.Albedo);
-            _normalSlot = AddTextureRow("Normal", TexSlot.Normal);
-            _specSlot   = AddTextureRow("Specular", TexSlot.Specular);
+            _albedoSlot = AddTextureRow(Loc.T("Albedo"), TexSlot.Albedo);
+            _normalSlot = AddTextureRow(Loc.T("Normal"), TexSlot.Normal);
+            _specSlot   = AddTextureRow(Loc.T("Specular"), TexSlot.Specular);
             AddChild(_rows);
 
             ApplyLayout();
@@ -633,12 +634,12 @@ namespace VirtualEditor.UI
                 float cy = (Size.Y - font.Height * 0.62f) * 0.5f + font.Ascent * 0.62f;
                 DrawChevron(renderer, new Vector2(11, Size.Y * 0.5f), IsExpanded, theme.PropHeaderTextColor * new Vector4(1, 1, 1, 0.75f));
 
-                string name = _layerIndex == 0 ? $"Layer {_layerIndex} (Base)" : $"Layer {_layerIndex}";
+                string name = _layerIndex == 0 ? Loc.Tf("Layer {0} (Base)", _layerIndex) : Loc.Tf("Layer {0}", _layerIndex);
                 font.DrawString(renderer, name, new Vector2(44, cy), 0.62f, theme.PropHeaderTextColor);
 
                 if (IsPaintTarget && EditorGlobals.TerrainBrushMode == TerrainEditMode.Paint)
                 {
-                    string tag = "PAINT";
+                    string tag = Loc.T("PAINT");
                     float tagW = font.MeasureString(tag, 0.55f).X;
                     font.DrawString(renderer, tag, new Vector2(Size.X - tagW - 8, cy), 0.55f, theme.TabActiveHeaderLineColor);
                 }
@@ -733,7 +734,7 @@ namespace VirtualEditor.UI
             }
             else if (font != null)
             {
-                font.DrawString(renderer, "Drop", new Vector2(Size.X * 0.5f - 14, Size.Y * 0.5f - 6), 0.55f,
+                font.DrawString(renderer, Loc.T("Drop"), new Vector2(Size.X * 0.5f - 14, Size.Y * 0.5f - 6), 0.55f,
                     new Vector4(0.55f, 0.55f, 0.58f, 1f));
             }
 

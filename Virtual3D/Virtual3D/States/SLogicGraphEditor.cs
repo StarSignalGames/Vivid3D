@@ -5,6 +5,7 @@ using Virtual3D.Core;
 using Virtual3D.Graphs;
 using Virtual3D.Input;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -93,14 +94,14 @@ namespace VirtualEditor.States
         private void SetupChrome()
         {
             var fileMenu = new IVerticalMenu();
-            fileMenu.AddItem(new IMenuItem { Text = "New Logic Graph", Icon = ProceduralIcons.New, OnClick = NewGraph });
-            fileMenu.AddItem(new IMenuItem { Text = "Load Graph...", Icon = ProceduralIcons.Load, OnClick = LoadGraph });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("New Logic Graph"), Icon = ProceduralIcons.New, OnClick = NewGraph });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Load Graph..."), Icon = ProceduralIcons.Load, OnClick = LoadGraph });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
-            fileMenu.AddItem(new IMenuItem { Text = "Save Graph", Icon = ProceduralIcons.Save, OnClick = SaveGraph });
+            fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save Graph"), Icon = ProceduralIcons.Save, OnClick = SaveGraph });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
             fileMenu.AddItem(new IMenuItem
             {
-                Text = "Back To Main Editor",
+                Text = Loc.T("Back To Main Editor"),
                 Icon = ProceduralIcons.Exit,
                 OnClick = () => { Window.PopState(); Window.PushState(new SEditorMain()); }
             });
@@ -110,7 +111,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(Window.ClientSize.X, 24),
                 Position = Vector2.Zero
             };
-            _mainMenu.AddItem(new IMenuItem("File", null) { SubMenu = fileMenu });
+            _mainMenu.AddItem(new IMenuItem(Loc.T("File"), null) { SubMenu = fileMenu });
             UI.MainMenu = _mainMenu;
 
             _toolBar = new IToolBar
@@ -126,7 +127,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(32, 28),
                 Color = new Vector4(0.15f, 0.35f, 0.15f, 1.0f),
                 HoverColor = new Vector4(0.22f, 0.52f, 0.22f, 1.0f),
-                Tooltip = "Compile",
+                Tooltip = Loc.T("Compile"),
                 OnClick = CompileGraph
             });
 
@@ -137,7 +138,7 @@ namespace VirtualEditor.States
                 Size = new Vector2(32, 28),
                 Color = new Vector4(0.25f, 0.25f, 0.32f, 1.0f),
                 HoverColor = new Vector4(0.35f, 0.35f, 0.44f, 1.0f),
-                Tooltip = "Auto Clean",
+                Tooltip = Loc.T("Auto Clean"),
                 OnClick = AutoClean
             });
 
@@ -228,12 +229,12 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "ILogicGraphEditor.Load",
-                Title = "Load Logic Graph",
+                Title = Loc.T("Load Logic Graph"),
                 Mode = FileBrowserMode.Open,
                 InitialDirectory = initialDir,
                 Filter = "*.lgraph;*.json",
-                FilterDisplayName = "Logic Graph",
-                SelectButtonText = "Open"
+                FilterDisplayName = Loc.T("Logic Graph"),
+                SelectButtonText = Loc.T("Open")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path)) return;
@@ -267,15 +268,15 @@ namespace VirtualEditor.States
             FileBrowser.Show(UI, new FileBrowserOptions
             {
                 MemoryKey = "ILogicGraphEditor.Save",
-                Title = "Save Logic Graph",
+                Title = Loc.T("Save Logic Graph"),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = initialDir,
                 InitialFileName = string.IsNullOrWhiteSpace(_currentFilePath)
                     ? "logic.lgraph"
                     : Path.GetFileName(LogicGraphSerializer.EnsureExtension(_currentFilePath)),
                 Filter = "*.lgraph",
-                FilterDisplayName = "Logic Graph",
-                SelectButtonText = "Save"
+                FilterDisplayName = Loc.T("Logic Graph"),
+                SelectButtonText = Loc.T("Save")
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path) || _graph == null) return;
@@ -354,7 +355,7 @@ namespace VirtualEditor.States
 
             if (errors.Count > 0)
             {
-                IMessageBox.Show(UI, "Logic Graph Compile Failed", string.Join("\n", errors));
+                IMessageBox.Show(UI, Loc.T("Logic Graph Compile Failed"), string.Join("\n", errors));
                 return;
             }
 
