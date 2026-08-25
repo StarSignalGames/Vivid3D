@@ -369,8 +369,9 @@ namespace VirtualEditor.UI
 
             if (_languageSelector != null)
             {
-                _languageSelector.Position = new Vector2(w - 588f, h - FooterHeight + 10f);
-                _languageSelector.Size = new Vector2(176f, 24f);
+                float langW = Math.Max(176f, _languageSelector.GetPreferredSize().X);
+                _languageSelector.Position = new Vector2(w - 588f - (langW - 176f), h - FooterHeight + 10f);
+                _languageSelector.Size = new Vector2(langW, 24f);
             }
 
             if (_backendSelector != null)

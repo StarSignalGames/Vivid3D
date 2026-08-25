@@ -1,51 +1,84 @@
 using OpenTK.Mathematics;
 using StbTrueTypeSharp;
+using System.Collections.Generic;
 using System.IO;
 using System;
+using System.Text;
 
 namespace Virtual3D.Draw
 {
     public class Font
     {
         private Tex2D _fontTexture;
-        private StbTrueType.stbtt_bakedchar[] _cdata;
+        private StbTrueType.stbtt_bakedchar[]? _cdata;
         private int _bitmapWidth = 512;
         private int _bitmapHeight = 512;
         private float _pixelHeight;
+
+        // Unicode / CJK dynamic atlas path
+        private readonly bool _unicodeMode;
+        private StbTrueType.stbtt_fontinfo _fontInfo;
+        private float _scale;
+        private float _ascentUnscaled;
+        private float _descentUnscaled;
+        private byte[] _atlasRgba = Array.Empty<byte>();
+        private int _atlasPenX;
+        private int _atlasPenY;
+        private int _atlasRowHeight;
+        private readonly Dictionary<int, CachedGlyph> _glyphCache = new();
+
+        private const int AtlasPad = 1;
+        private const int AtlasInitialSize = 512;
+        private const int AtlasMaxSize = 2048;
+
+        private struct CachedGlyph
+        {
+            public float U0, V0, U1, V1;
+            public float XOff, YOff;
+            public float XAdvance;
+            public float Width, Height;
+        }
 
         public float Ascent { get; private set; }
         public float Height { get; private set; }
         /// <summary>Baked pixel height used when this font atlas was generated.</summary>
         public float PixelHeight => _pixelHeight;
 
-        public Font(string path, float pixelHeight = 32.0f) : this(File.ReadAllBytes(path), pixelHeight)
+        public Font(string path, float pixelHeight = 32.0f, bool enableUnicode = false)
+            : this(File.ReadAllBytes(path), pixelHeight, enableUnicode)
         {
         }
 
-        public Font(byte[] ttfData, float pixelHeight = 32.0f)
+        public Font(byte[] ttfData, float pixelHeight = 32.0f, bool enableUnicode = false)
         {
             _pixelHeight = pixelHeight;
+            _unicodeMode = enableUnicode;
+
+            if (_unicodeMode)
+                InitUnicodeFont(ttfData);
+            else
+                InitLatinBakedFont(ttfData);
+        }
+
+        private void InitLatinBakedFont(byte[] ttfData)
+        {
             byte[] bitmap = new byte[_bitmapWidth * _bitmapHeight];
-            _cdata = new StbTrueType.stbtt_bakedchar[224]; // ASCII 32..255
+            _cdata = new StbTrueType.stbtt_bakedchar[224];
 
-            StbTrueType.stbtt_BakeFontBitmap(ttfData, 0, pixelHeight, bitmap, _bitmapWidth, _bitmapHeight, 32, 224, _cdata);
+            StbTrueType.stbtt_BakeFontBitmap(ttfData, 0, _pixelHeight, bitmap, _bitmapWidth, _bitmapHeight, 32, 224, _cdata);
 
-            // Calculate Ascent and Height from baked chars
             float minY = 0;
             float maxY = 0;
             for (int i = 0; i < _cdata.Length; i++)
             {
                 var c = _cdata[i];
-                // yoff is top relative to baseline (negative)
                 if (c.yoff < minY) minY = c.yoff;
-                // yoff + (y1 - y0) is bottom relative to baseline
                 float bottom = c.yoff + (c.y1 - c.y0);
                 if (bottom > maxY) maxY = bottom;
             }
             Ascent = -minY;
             Height = maxY - minY;
 
-            // Convert alpha bitmap to RGBA
             byte[] rgba = new byte[_bitmapWidth * _bitmapHeight * 4];
             for (int i = 0; i < bitmap.Length; i++)
             {
@@ -58,19 +91,59 @@ namespace Virtual3D.Draw
             _fontTexture = new Tex2D(_bitmapWidth, _bitmapHeight, rgba);
         }
 
-        public unsafe void DrawString(Draw2D renderer, string text, Vector2 position, float scale, Vector4 color)
+        private unsafe void InitUnicodeFont(byte[] ttfData)
+        {
+            _bitmapWidth = AtlasInitialSize;
+            _bitmapHeight = AtlasInitialSize;
+            _atlasRgba = new byte[_bitmapWidth * _bitmapHeight * 4];
+            for (int i = 3; i < _atlasRgba.Length; i += 4)
+                _atlasRgba[i] = 0;
+
+            _fontInfo = StbTrueType.CreateFont(ttfData, 0);
+            if (_fontInfo.data == null)
+                throw new InvalidOperationException("Failed to initialize Unicode font.");
+
+            _scale = StbTrueType.stbtt_ScaleForPixelHeight(_fontInfo, _pixelHeight);
+            int ascent = 0, descent = 0, lineGap = 0;
+            StbTrueType.stbtt_GetFontVMetrics(_fontInfo, &ascent, &descent, &lineGap);
+            _ascentUnscaled = ascent * _scale;
+            _descentUnscaled = descent * _scale;
+            Ascent = _ascentUnscaled;
+            Height = _ascentUnscaled - _descentUnscaled;
+
+            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight, _atlasRgba);
+            PrewarmUnicodeGlyphs();
+            FlushAtlasToGpu();
+        }
+
+        private void PrewarmUnicodeGlyphs()
+        {
+            var sb = new StringBuilder(512);
+            for (int c = 32; c < 127; c++)
+                sb.Append((char)c);
+
+            // Hiragana, Katakana, full-width punctuation (CJK Unified Ideographs load on demand)
+            for (int c = 0x3000; c <= 0x30FF; c++)
+                sb.Append(char.ConvertFromUtf32(c));
+
+            EnsureGlyphs(sb.ToString());
+        }
+
+        public void DrawString(Draw2D renderer, string text, Vector2 position, float scale, Vector4 color)
         {
             DrawString(renderer, text, position, scale, color, ReadOnlySpan<float>.Empty);
         }
 
-        /// <summary>
-        /// Draws <paramref name="text"/>; when <paramref name="charAlphas"/> length covers the string,
-        /// each glyph's alpha is multiplied by the matching entry (layout still advances for alpha 0).
-        /// </summary>
         public unsafe void DrawString(Draw2D renderer, string text, Vector2 position, float scale, Vector4 color, ReadOnlySpan<float> charAlphas)
         {
             if (renderer == null || string.IsNullOrEmpty(text))
                 return;
+
+            if (_unicodeMode)
+            {
+                DrawStringUnicode(renderer, text, position, scale, color, charAlphas);
+                return;
+            }
 
             bool perChar = charAlphas.Length >= text.Length;
             const int stackLimit = 256;
@@ -119,20 +192,81 @@ namespace Virtual3D.Draw
                 renderer.DrawGlyphQuads(_fontTexture, quads.Slice(0, quadCount));
         }
 
+        private void DrawStringUnicode(Draw2D renderer, string text, Vector2 position, float scale, Vector4 color, ReadOnlySpan<float> charAlphas)
+        {
+            bool perChar = charAlphas.Length >= text.Length;
+            EnsureGlyphs(text);
+
+            const int stackLimit = 256;
+            GlyphQuad[]? rented = text.Length > stackLimit ? new GlyphQuad[text.Length] : null;
+            Span<GlyphQuad> quads = rented != null ? rented : stackalloc GlyphQuad[text.Length];
+            int quadCount = 0;
+
+            float penX = position.X / scale;
+            float baselineY = position.Y / scale;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!TryGetCodepoint(text, ref i, out int codepoint))
+                    continue;
+
+                if (codepoint == '\n')
+                {
+                    penX = position.X / scale;
+                    baselineY += Height;
+                    continue;
+                }
+
+                if (!_glyphCache.TryGetValue(codepoint, out CachedGlyph g))
+                    continue;
+
+                float a = perChar ? Math.Clamp(charAlphas[i], 0f, 1f) : 1f;
+                if (a <= 0.001f)
+                {
+                    penX += g.XAdvance;
+                    continue;
+                }
+
+                Vector4 glyphColor = color;
+                glyphColor.W *= a;
+                quads[quadCount++] = new GlyphQuad
+                {
+                    X = (penX + g.XOff) * scale,
+                    Y = (baselineY + g.YOff) * scale,
+                    W = g.Width * scale,
+                    H = g.Height * scale,
+                    U0 = g.U0,
+                    V0 = g.V0,
+                    U1 = g.U1,
+                    V1 = g.V1,
+                    Color = glyphColor
+                };
+
+                penX += g.XAdvance;
+            }
+
+            if (quadCount > 0)
+                renderer.DrawGlyphQuads(_fontTexture, quads.Slice(0, quadCount));
+        }
+
         public unsafe float DrawChar(Draw2D renderer, char c, Vector2 position, float scale, Vector4 color)
         {
+            if (_unicodeMode)
+            {
+                string s = c.ToString();
+                DrawStringUnicode(renderer, s, position, scale, color, ReadOnlySpan<float>.Empty);
+                return MeasureString(s, scale).X;
+            }
+
             if (c < 32 || c >= 256) return 0;
 
-            float x = position.X / scale; // Stb works in unscaled units internally
+            float x = position.X / scale;
             float y = position.Y / scale;
 
             fixed (StbTrueType.stbtt_bakedchar* cdataPtr = _cdata)
             {
                 StbTrueType.stbtt_aligned_quad q = new StbTrueType.stbtt_aligned_quad();
                 StbTrueType.stbtt_GetBakedQuad(cdataPtr, _bitmapWidth, _bitmapHeight, c - 32, &x, &y, &q, 1);
-
-                float width = q.x1 - q.x0;
-                float height = q.y1 - q.y0;
 
                 if (renderer != null)
                 {
@@ -141,8 +275,8 @@ namespace Virtual3D.Draw
                     {
                         X = q.x0 * scale,
                         Y = q.y0 * scale,
-                        W = width * scale,
-                        H = height * scale,
+                        W = (q.x1 - q.x0) * scale,
+                        H = (q.y1 - q.y0) * scale,
                         U0 = q.s0,
                         V0 = q.t0,
                         U1 = q.s1,
@@ -153,31 +287,229 @@ namespace Virtual3D.Draw
                 }
             }
 
-            return (x * scale) - position.X; // Return the horizontal advance
+            return (x * scale) - position.X;
         }
 
-        public unsafe Vector2 MeasureString(string text, float scale)
+        public Vector2 MeasureString(string text, float scale)
         {
-            float height = 0;
-            float x = 0;
-            float y = 0;
+            if (_unicodeMode)
+                return MeasureStringUnicode(text, scale);
 
-            fixed (StbTrueType.stbtt_bakedchar* cdataPtr = _cdata)
+            unsafe
             {
-                for (int i = 0; i < text.Length; i++)
+                float height = 0;
+                float x = 0;
+                float y = 0;
+
+                fixed (StbTrueType.stbtt_bakedchar* cdataPtr = _cdata)
                 {
-                    char c = text[i];
-                    if (c < 32 || c >= 256) continue;
+                    for (int i = 0; i < text.Length; i++)
+                    {
+                        char c = text[i];
+                        if (c < 32 || c >= 256) continue;
 
-                    StbTrueType.stbtt_aligned_quad q = new StbTrueType.stbtt_aligned_quad();
-                    StbTrueType.stbtt_GetBakedQuad(cdataPtr, _bitmapWidth, _bitmapHeight, c - 32, &x, &y, &q, 1);
+                        StbTrueType.stbtt_aligned_quad q = new StbTrueType.stbtt_aligned_quad();
+                        StbTrueType.stbtt_GetBakedQuad(cdataPtr, _bitmapWidth, _bitmapHeight, c - 32, &x, &y, &q, 1);
 
-                    float h = q.y1 - q.y0;
-                    if (h > height) height = h;
+                        float h = q.y1 - q.y0;
+                        if (h > height) height = h;
+                    }
+                }
+
+                return new Vector2(x * scale, height * scale);
+            }
+        }
+
+        private Vector2 MeasureStringUnicode(string text, float scale)
+        {
+            EnsureGlyphs(text);
+
+            float width = 0;
+            float maxHeight = Height;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!TryGetCodepoint(text, ref i, out int codepoint))
+                    continue;
+
+                if (codepoint == '\n')
+                    break;
+
+                if (_glyphCache.TryGetValue(codepoint, out CachedGlyph g))
+                {
+                    width += g.XAdvance;
+                    if (g.Height > maxHeight) maxHeight = g.Height;
                 }
             }
-            
-            return new Vector2(x * scale, height * scale);
+
+            return new Vector2(width * scale, maxHeight * scale);
+        }
+
+        private void EnsureGlyphs(string text)
+        {
+            bool added = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!TryGetCodepoint(text, ref i, out int codepoint))
+                    continue;
+                if (codepoint < 32)
+                    continue;
+                if (!_glyphCache.ContainsKey(codepoint))
+                {
+                    RasterizeGlyph(codepoint, deferGpuUpload: true);
+                    added = true;
+                }
+            }
+
+            if (added)
+                FlushAtlasToGpu();
+        }
+
+        private static bool TryGetCodepoint(string text, ref int index, out int codepoint)
+        {
+            char c = text[index];
+            if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+            {
+                codepoint = char.ConvertToUtf32(c, text[index + 1]);
+                index++;
+                return true;
+            }
+
+            if (char.IsLowSurrogate(c))
+            {
+                codepoint = 0;
+                return false;
+            }
+
+            codepoint = c;
+            return true;
+        }
+
+        private unsafe void RasterizeGlyph(int codepoint, bool deferGpuUpload = false)
+        {
+            if (_fontInfo.data == null || _glyphCache.ContainsKey(codepoint))
+                return;
+
+            int w = 0, h = 0, xoff = 0, yoff = 0, advance = 0;
+            byte* bitmap = StbTrueType.stbtt_GetCodepointBitmap(_fontInfo, _scale, _scale, codepoint, &w, &h, &xoff, &yoff);
+            try
+            {
+                StbTrueType.stbtt_GetCodepointHMetrics(_fontInfo, codepoint, &advance, null);
+                float xAdvance = advance * _scale;
+
+                if (bitmap == null || w <= 0 || h <= 0)
+                {
+                    _glyphCache[codepoint] = new CachedGlyph { XAdvance = xAdvance };
+                    return;
+                }
+
+                if (!TryPackGlyph(w, h, out int atlasX, out int atlasY))
+                {
+                    GrowAtlas();
+                    if (!TryPackGlyph(w, h, out atlasX, out atlasY))
+                        throw new InvalidOperationException("Font atlas overflow — glyph too large for atlas.");
+                }
+
+                BlitGlyphToAtlas(bitmap, w, h, atlasX, atlasY);
+                if (!deferGpuUpload)
+                    FlushAtlasToGpu();
+
+                float invW = 1f / _bitmapWidth;
+                float invH = 1f / _bitmapHeight;
+                _glyphCache[codepoint] = new CachedGlyph
+                {
+                    U0 = atlasX * invW,
+                    V0 = atlasY * invH,
+                    U1 = (atlasX + w) * invW,
+                    V1 = (atlasY + h) * invH,
+                    XOff = xoff,
+                    YOff = yoff,
+                    XAdvance = xAdvance,
+                    Width = w,
+                    Height = h
+                };
+            }
+            finally
+            {
+                if (bitmap != null)
+                    StbTrueType.stbtt_FreeBitmap(bitmap, null);
+            }
+        }
+
+        private bool TryPackGlyph(int w, int h, out int atlasX, out int atlasY)
+        {
+            int paddedW = w + AtlasPad * 2;
+            int paddedH = h + AtlasPad * 2;
+
+            if (_atlasPenX + paddedW > _bitmapWidth)
+            {
+                _atlasPenX = 0;
+                _atlasPenY += _atlasRowHeight;
+                _atlasRowHeight = 0;
+            }
+
+            if (_atlasPenY + paddedH > _bitmapHeight)
+            {
+                atlasX = atlasY = 0;
+                return false;
+            }
+
+            atlasX = _atlasPenX + AtlasPad;
+            atlasY = _atlasPenY + AtlasPad;
+            _atlasPenX += paddedW;
+            if (paddedH > _atlasRowHeight)
+                _atlasRowHeight = paddedH;
+            return true;
+        }
+
+        private unsafe void BlitGlyphToAtlas(byte* bitmap, int w, int h, int atlasX, int atlasY)
+        {
+            for (int row = 0; row < h; row++)
+            {
+                int dstRow = (atlasY + row) * _bitmapWidth;
+                int srcRow = row * w;
+                for (int col = 0; col < w; col++)
+                {
+                    int dst = (dstRow + atlasX + col) * 4;
+                    byte a = bitmap[srcRow + col];
+                    _atlasRgba[dst + 0] = 255;
+                    _atlasRgba[dst + 1] = 255;
+                    _atlasRgba[dst + 2] = 255;
+                    _atlasRgba[dst + 3] = a;
+                }
+            }
+        }
+
+        private void FlushAtlasToGpu()
+        {
+            // Full atlas upload: UpdateSubRegion is a no-op until PrepareVulkanTexture has run,
+            // so on-demand CJK glyphs never reached the GPU (blank kanji with spacing gaps).
+            _fontTexture.UpdateRgba8Pixels(_atlasRgba);
+        }
+
+        private void GrowAtlas()
+        {
+            int newSize = Math.Min(AtlasMaxSize, _bitmapWidth * 2);
+            if (newSize == _bitmapWidth)
+                throw new InvalidOperationException("Font atlas reached maximum size.");
+
+            var oldGlyphs = new List<KeyValuePair<int, CachedGlyph>>(_glyphCache);
+            _glyphCache.Clear();
+
+            _bitmapWidth = newSize;
+            _bitmapHeight = newSize;
+            _atlasRgba = new byte[_bitmapWidth * _bitmapHeight * 4];
+            _atlasPenX = 0;
+            _atlasPenY = 0;
+            _atlasRowHeight = 0;
+
+            _fontTexture.Dispose();
+            _fontTexture = Tex2D.CreateUiIcon(_bitmapWidth, _bitmapHeight, _atlasRgba);
+
+            foreach (var kv in oldGlyphs)
+                RasterizeGlyph(kv.Key, deferGpuUpload: true);
+
+            FlushAtlasToGpu();
         }
     }
 }

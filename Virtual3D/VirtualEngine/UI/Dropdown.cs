@@ -28,6 +28,20 @@ namespace Virtual3D.UI
         private IVerticalScroller _scroller;
         private float _scrollOffset = 0.0f;
 
+        /// <summary>Row height for each dropdown entry.</summary>
+        public float ItemHeight
+        {
+            get => _itemHeight;
+            set => _itemHeight = Math.Max(20f, value);
+        }
+
+        /// <summary>Resets scroll position (call when opening).</summary>
+        public void ResetScroll()
+        {
+            _scrollOffset = 0f;
+            _scroller.Value = 0f;
+        }
+
         /// <summary>Ignore the opening click so the dropdown is not closed immediately.</summary>
         public bool SuppressOutsideClickOnce { get; set; }
 
@@ -246,12 +260,8 @@ namespace Virtual3D.UI
                     Vector2 itemPos = new Vector2(0, itemY);
                     Vector2 itemSize = new Vector2(Size.X - (_scroller.IsVisible ? _scroller.Size.X : 0), _itemHeight);
 
-                    if (itemY + _itemHeight > Size.Y + 0.1f && i == endIndex - 1)
-                    {
-                        // Check if we should skip the very last partially visible item to keep the border clean
-                        // in case the hardware scissor (AABB) is too loose in 3D.
-                        if (itemY > Size.Y - 2) continue; 
-                    }
+                    if (itemY + _itemHeight <= 0f || itemY >= Size.Y - 1f)
+                        continue;
 
                     // Draw Hover Background and Selection Bar
                     if (i == _hoveredIndex)
@@ -263,12 +273,7 @@ namespace Virtual3D.UI
 
                     // Draw Text with better padding
                     float textY = itemPos.Y + (_itemHeight - font.Height * TextScale) * 0.5f + font.Ascent * TextScale;
-                    
-                    // Final safety against bleeding outside Size.Y
-                    if (textY - font.Height * TextScale < Size.Y)
-                    {
-                        font.DrawString(renderer, Items[i], new Vector2(itemPos.X + 12, textY), TextScale, TextColor);
-                    }
+                    font.DrawString(renderer, Items[i], new Vector2(itemPos.X + 12, textY), TextScale, TextColor);
                 }
             }
 

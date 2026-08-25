@@ -55,11 +55,28 @@ namespace Virtual3D.UI
                     continue;
                 }
 
+                if (NeedsCjkWrap(paragraph))
+                {
+                    WrapCjkParagraph(font, paragraph, maxWidth, scale, lines);
+                    continue;
+                }
+
                 string[] words = paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 string currentLine = "";
 
                 foreach (string word in words)
                 {
+                    if (font.MeasureString(word, scale).X > maxWidth)
+                    {
+                        if (!string.IsNullOrEmpty(currentLine))
+                        {
+                            lines.Add(currentLine);
+                            currentLine = "";
+                        }
+                        WrapCjkParagraph(font, word, maxWidth, scale, lines);
+                        continue;
+                    }
+
                     string testLine = string.IsNullOrEmpty(currentLine) ? word : currentLine + " " + word;
                     if (font.MeasureString(testLine, scale).X > maxWidth && !string.IsNullOrEmpty(currentLine))
                     {
@@ -77,6 +94,51 @@ namespace Virtual3D.UI
             }
 
             return lines;
+        }
+
+        private static bool NeedsCjkWrap(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return false;
+
+            // Japanese/CJK copy often mixes spaces (e.g. around "3D"). Still wrap by character
+            // so long runs without spaces do not overflow the control width.
+            foreach (char c in text)
+            {
+                if (IsCjk(c))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsCjk(char c) =>
+            (c >= 0x3000 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xFF00 && c <= 0xFFEF);
+
+        private static void WrapCjkParagraph(Font font, string paragraph, float maxWidth, float scale, List<string> lines)
+        {
+            string currentLine = "";
+            for (int i = 0; i < paragraph.Length; i++)
+            {
+                string ch = char.IsHighSurrogate(paragraph[i]) && i + 1 < paragraph.Length
+                    ? paragraph.Substring(i, 2)
+                    : paragraph[i].ToString();
+                if (ch.Length == 2) i++;
+
+                string testLine = currentLine + ch;
+                if (!string.IsNullOrEmpty(currentLine) && font.MeasureString(testLine, scale).X > maxWidth)
+                {
+                    lines.Add(currentLine);
+                    currentLine = ch;
+                }
+                else
+                {
+                    currentLine = testLine;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(currentLine))
+                lines.Add(currentLine);
         }
 
         public override void OnRender(Draw2D renderer, Font? font)

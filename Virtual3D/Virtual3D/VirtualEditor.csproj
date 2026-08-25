@@ -36,6 +36,10 @@
     <Content Include="Locales\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="game\UI\NotoSansJP-Regular.otf">
+      <Link>game\UI\NotoSansJP-Regular.otf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <Import Project="..\VirtualEngine\NativeToolBuild.targets" />
   <Import Project="..\VirtualEngine\EngineContentBuild.targets" />

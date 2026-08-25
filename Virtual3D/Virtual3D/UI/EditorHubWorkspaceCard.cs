@@ -42,10 +42,13 @@ namespace VirtualEditor.UI
         {
             CanBeEdited = true;
             AcceptsChildren = true;
+            ClipsContent = true;
 
             _description = new CardDescriptionText
             {
-                TextColor = new Vector4(0.72f, 0.75f, 0.80f, 0.95f)
+                TextColor = new Vector4(0.72f, 0.75f, 0.80f, 0.95f),
+                EllipsisOverflow = true,
+                ClipsContent = true
             };
             AddChild(_description);
 
@@ -76,7 +79,8 @@ namespace VirtualEditor.UI
             float textWidth = Math.Max(40f, Size.X - textX - 14f * scale);
             float titleBlock = (4f + 20f + 6f) * scale;
             float descY = padding + titleBlock;
-            float descHeight = Math.Max(24f, Size.Y - descY - HintReserve * scale);
+            // Keep description clear of the hover "Open workspace" hint.
+            float descHeight = Math.Max(24f, Size.Y - descY - HintReserve * scale - 4f * scale);
 
             _description.TextScale = BaseDescriptionScale * scale;
             _description.Position = new Vector2(textX, descY);
@@ -167,7 +171,9 @@ namespace VirtualEditor.UI
                 float titleScale = BaseTitleScale * scale;
                 float textX = iconPos.X + iconBox + 12f * scale;
                 float titleY = iconPos.Y + 4f * scale;
-                drawFont.DrawString(renderer, Title, new Vector2(textX, titleY), titleScale, theme?.HubCardTitleTextColor ?? Vector4.One);
+                float titleMaxW = Math.Max(40f, cardSize.X - textX - 14f * scale);
+                string title = TruncateTitle(drawFont, Title, titleMaxW, titleScale);
+                drawFont.DrawString(renderer, title, new Vector2(textX, titleY), titleScale, theme?.HubCardTitleTextColor ?? Vector4.One);
 
                 if (_hoverT > 0.05f)
                 {
@@ -183,6 +189,18 @@ namespace VirtualEditor.UI
             _description.TextColor = theme?.HubCardDescTextColor ?? new Vector4(0.72f, 0.75f, 0.80f, 0.95f);
 
             base.OnRender(renderer, font);
+        }
+
+        private static string TruncateTitle(Font font, string title, float maxWidth, float scale)
+        {
+            if (string.IsNullOrEmpty(title) || font.MeasureString(title, scale).X <= maxWidth)
+                return title ?? "";
+
+            const string ellipsis = "…";
+            string trimmed = title;
+            while (trimmed.Length > 0 && font.MeasureString(trimmed + ellipsis, scale).X > maxWidth)
+                trimmed = trimmed[..^1];
+            return trimmed.Length == 0 ? ellipsis : trimmed + ellipsis;
         }
 
         private sealed class CardDescriptionText : ISmartText

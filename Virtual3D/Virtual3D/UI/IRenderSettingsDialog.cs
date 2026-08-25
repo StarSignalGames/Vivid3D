@@ -1533,16 +1533,17 @@ namespace VirtualEditor.UI
                 const float scale1 = 0.72f;
                 const float scale2 = 0.58f;
                 const float gap = 4f;
-                Vector2 m1 = font.MeasureString(line1, scale1);
-                Vector2 m2 = font.MeasureString(line2, scale2);
-                float blockH = m1.Y + gap + m2.Y;
-                float y0 = MathF.Max(4f, (Size.Y - blockH) * 0.5f);
+                const float textNudgeY = 6f;
+                float lineH1 = font.Height * scale1;
+                float lineH2 = font.Height * scale2;
+                float blockH = lineH1 + gap + lineH2;
+                float yTop = MathF.Max(4f, (Size.Y - blockH) * 0.5f) + textNudgeY;
 
-                font.DrawString(renderer, line1, new Vector2(10, y0), scale1, Vector4.One);
+                font.DrawString(renderer, line1, new Vector2(10, yTop + font.Ascent * scale1), scale1, Vector4.One);
                 font.DrawString(
                     renderer,
                     line2,
-                    new Vector2(10, y0 + m1.Y + gap),
+                    new Vector2(10, yTop + lineH1 + gap + font.Ascent * scale2),
                     scale2,
                     empty
                         ? new Vector4(0.65f, 0.68f, 0.75f, 1f)

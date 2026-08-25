@@ -7,7 +7,6 @@ using Virtual3D.UI;
 using Virtual3D.Draw;
 using Virtual3D.Core;
 using Virtual3D.Vulkan;
-using Font = Virtual3D.Draw.Font;
 using OpenTK.Windowing.Common;
 using OpenTK.Mathematics;
 using System.IO;
@@ -35,13 +34,7 @@ namespace VirtualEditor.States
 
             _renderer = new Draw2D(Window.ClientSize.X, Window.ClientSize.Y);
 
-            string menuFontPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "game/UI/menufont.ttf");
-            if (File.Exists(menuFontPath))
-                GameUI.CurrentFont = new Font(menuFontPath, 20);
-
-            string gameFontPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "game/UI/gamefont.ttf");
-            if (File.Exists(gameFontPath))
-                GameUI.NarrationFont = new Font(gameFontPath, 24);
+            EditorUiFonts.Initialize();
 
             LoadSavedTheme();
             EnsureEditorTheme();
@@ -273,6 +266,7 @@ namespace VirtualEditor.States
                     return;
 
                 Loc.SetLanguage(language);
+                EditorUiFonts.ApplyForCurrentLanguage();
                 EditorGlobals.SaveEditorConfig();
                 _hubView?.RefreshLanguage();
                 RegisterCommandPalette();

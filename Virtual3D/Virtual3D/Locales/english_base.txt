@@ -647,6 +647,7 @@ PlayDisplayMode.Editor
 AppLanguage.English
 AppLanguage.French
 AppLanguage.BrazilianPortuguese
+AppLanguage.Japanese
 ThemeKind.Dark
 ThemeKind.Arcade
 ThemeKind.Sky

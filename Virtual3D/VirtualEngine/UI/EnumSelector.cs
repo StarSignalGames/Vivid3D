@@ -97,16 +97,42 @@ namespace Virtual3D.UI
 
                 var entries = GetEntries();
                 var dropdownItems = entries.Select(e => e.Label).ToList();
-                float initialHeight = Math.Min(240, dropdownItems.Count * 30 + 2); // 30 is itemHeight, 2 for padding
+
+                var font = GameUI.CurrentFont;
+                float itemHeight = 30f;
+                float maxLabelWidth = 0f;
+                if (font != null)
+                {
+                    itemHeight = Math.Max(30f, font.Height * TextScale + 8f);
+                    foreach (var entry in entries)
+                    {
+                        float w = font.MeasureString(entry.Label, TextScale).X;
+                        if (w > maxLabelWidth) maxLabelWidth = w;
+                    }
+                }
+
+                float dropdownHeight = Math.Min(240, dropdownItems.Count * itemHeight + 2);
+                float dropdownWidth = Math.Max(Size.X, maxLabelWidth + 36f);
+
+                Vector2 dropdownPos = new Vector2(0, Size.Y);
+                if (OwnerUI != null)
+                {
+                    Vector2 anchorAbs = GetAbsolutePosition();
+                    float screenH = OwnerUI.Size.Y;
+                    if (anchorAbs.Y + Size.Y + dropdownHeight > screenH - 8f)
+                        dropdownPos = new Vector2(0, -dropdownHeight);
+                }
 
                 _activeDropdown = new Dropdown
                 {
-                    Position = new Vector2(0, Size.Y),
-                    Size = new Vector2(Size.X, initialHeight),
+                    Position = dropdownPos,
+                    Size = new Vector2(dropdownWidth, dropdownHeight),
                     Items = dropdownItems,
                     TextScale = this.TextScale,
+                    ItemHeight = itemHeight,
                     SuppressOutsideClickOnce = true
                 };
+                _activeDropdown.ResetScroll();
 
                 _activeDropdown.OnItemSelected = (index) =>
                 {

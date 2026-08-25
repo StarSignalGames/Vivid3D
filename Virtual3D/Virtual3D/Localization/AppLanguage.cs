@@ -5,7 +5,8 @@ namespace VirtualEditor.Localization
     {
         English,
         French,
-        BrazilianPortuguese
+        BrazilianPortuguese,
+        Japanese
     }
 
     public static class AppLanguageCodes
@@ -14,6 +15,7 @@ namespace VirtualEditor.Localization
         {
             AppLanguage.French => "fr",
             AppLanguage.BrazilianPortuguese => "pt-BR",
+            AppLanguage.Japanese => "ja",
             _ => "en"
         };
 
@@ -31,6 +33,11 @@ namespace VirtualEditor.Localization
                 || string.Equals(code, "BrazilianPortuguese", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(code, "Brazilian Portuguese", StringComparison.OrdinalIgnoreCase))
                 return AppLanguage.BrazilianPortuguese;
+
+            if (string.Equals(code, "ja", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(code, "jp", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(code, "Japanese", StringComparison.OrdinalIgnoreCase))
+                return AppLanguage.Japanese;
 
             return AppLanguage.English;
         }

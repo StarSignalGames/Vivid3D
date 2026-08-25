@@ -510,33 +510,68 @@ namespace Virtual3D.Draw
 
         public void Update(byte[] data)
         {
-            if (VulkanEngine.Context == null)
-            {
-                lock (_lock)
-                {
-                    _pendingData = data;
-                    _retainedPixelData = data;
-                }
+            UpdateRgba8Pixels(data);
+        }
+
+        /// <summary>
+        /// Push full RGBA8 pixels to the live GPU texture.
+        /// Dynamic atlases must use this: CreateUiIcon defers upload, and UpdateSubRegion
+        /// is a no-op until the Vulkan texture exists — so later glyph blits never reached the GPU.
+        /// </summary>
+        public void UpdateRgba8Pixels(byte[] data)
+        {
+            if (data == null)
                 return;
+
+            lock (_lock)
+            {
+                _pendingData = data;
+                _retainedPixelData = data;
             }
-            if (VulkanTexture != null && VulkanTexture.Width == Width && VulkanTexture.Height == Height && VulkanTexture.Format == Format.R8G8B8A8Unorm)
+
+            if (HalTexture != null)
+            {
+                if (HalTexture.Width == (uint)Width && HalTexture.Height == (uint)Height)
+                    HalTexture.UploadRGBA8(data);
+                else
+                {
+                    HalTexture.Dispose();
+                    HalTexture = null;
+                }
+            }
+
+            if (VulkanEngine.Context == null)
+                return;
+
+            if (VulkanTexture != null && !VulkanTexture.IsWrapper
+                && VulkanTexture.Width == Width && VulkanTexture.Height == Height
+                && VulkanTexture.Format == Format.R8G8B8A8Unorm)
             {
                 VulkanTexture.UpdateData(VulkanEngine.Transfer, data);
             }
             else
             {
                 VulkanTexture?.Dispose();
-                VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+                VulkanTexture = new VulkanTexture(
+                    VulkanEngine.Context,
+                    VulkanEngine.Transfer,
+                    (uint)Width,
+                    (uint)Height,
+                    data,
+                    GenerateMipmaps,
+                    Format.R8G8B8A8Unorm);
+            }
+
+            lock (_lock)
+            {
+                _pendingData = null;
             }
         }
 
         /// <summary>
-        /// Uploads only a sub-rectangle to the GPU texture.
-        /// Requires that a live, non-wrapper <see cref="VulkanTexture"/> already exists
-        /// (i.e. after the first full <see cref="Update"/> call).
-        /// Falls back to a full <see cref="Update"/> when the texture is not ready yet.
+        /// Uploads a sub-rectangle to an already-live Vulkan texture. No-op if the GPU
+        /// texture does not exist yet — use <see cref="UpdateRgba8Pixels"/> for atlases.
         /// </summary>
-        /// <param name="subData">Tightly-packed RGBA8 bytes for the region (w × h × 4 bytes).</param>
         public void UpdateSubRegion(int x, int y, int w, int h, byte[] subData)
         {
             if (VulkanEngine.Context == null) return;
@@ -545,10 +580,6 @@ namespace Virtual3D.Draw
                 && VulkanTexture.Format == Format.R8G8B8A8Unorm)
             {
                 VulkanTexture.UpdateSubData(VulkanEngine.Transfer, subData, x, y, w, h);
-            }
-            else
-            {
-                // Texture not yet initialised or is a wrapper — skip; caller should do a full Update first.
             }
         }
 
