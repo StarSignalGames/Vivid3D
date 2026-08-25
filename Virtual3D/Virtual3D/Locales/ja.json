@@ -865,5 +865,9 @@
     "Time Track":  "Time Track",
     "Add a track that slows or speeds cinematic/engine time":  "Add a track that slows or speeds cinematic/engine time",
     "Click to expand/collapse folder":  "Click to expand/collapse folder",
-    "Record camera cut at playhead (K)":  "Record camera cut at playhead (K)"
+    "Record camera cut at playhead (K)":  "Record camera cut at playhead (K)",
+    "\u003cDiff\u003e":  "\u003c差分\u003e",
+    "Collapse Folder":  "フォルダーを折りたたむ",
+    "Expand Folder":  "フォルダーを展開",
+    "Select All in Folder":  "フォルダー内をすべて選択"
 }

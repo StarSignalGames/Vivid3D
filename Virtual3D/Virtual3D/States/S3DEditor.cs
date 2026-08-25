@@ -1293,6 +1293,9 @@ namespace VirtualEditor.States
             EditorGlobals.IsSceneLoading = true;
             EditorGlobals.ActiveTerrain = null;
 
+            // Stop any in-flight IBL bake before ReleaseSceneGpuResources / mesh import.
+            _sceneViewWindow?.RequestEnvironmentHdrReload();
+
             Virtual3D.Core.ResourceManager.ClearModelCache();
             Virtual3D.IO.V3dSceneLoader.ClearFileAssetsCache();
             EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);

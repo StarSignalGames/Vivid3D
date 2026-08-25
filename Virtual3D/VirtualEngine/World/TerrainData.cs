@@ -80,8 +80,8 @@ namespace Virtual3D.World
 
         /// <summary>
         /// Push the current CPU <see cref="LayerMap"/> to the GPU texture.
-        /// Creates the texture on the first call; does an in-place update on
-        /// subsequent calls.
+        /// Creates the texture on the first call; refreshes pending pixels when the GPU
+        /// image does not exist yet; does an in-place update only when a live texture exists.
         /// </summary>
         public void UploadLayerMapTexture()
         {
@@ -91,16 +91,25 @@ namespace Virtual3D.World
                 var tex = new Tex2D { GenerateMipmaps = false };
                 tex.SetLoadingData(LayerMapWidth, LayerMapHeight, bytes);
                 LayerMapTexture = tex;
+                return;
             }
-            else
+
+            // GetOrImportTexture may assign a WRAPPER VulkanTexture (IsWrapper=true)
+            // whose UpdateData is a no-op. Clear it so we can stage real pixels.
+            if (LayerMapTexture.VulkanTexture?.IsWrapper == true)
+                LayerMapTexture.VulkanTexture = null;
+
+            // No live GPU image yet — keep pixels pending. Eager Tex2D.Update → VulkanTexture
+            // ctor does a one-shot QueueSubmit and is unsafe during background scene deserialize
+            // (races the present thread → ErrorDeviceLost). Bake / ProcessPendingTextureImports
+            // uploads on the main thread later.
+            if (LayerMapTexture.VulkanTexture == null)
             {
-                // GetOrImportTexture assigns a WRAPPER VulkanTexture (IsWrapper=true)
-                // whose UpdateData is a no-op. Clear it first so Tex2D.Update
-                // takes the else path and allocates a real, writeable texture.
-                if (LayerMapTexture.VulkanTexture?.IsWrapper == true)
-                    LayerMapTexture.VulkanTexture = null; // Dispose is also a no-op for wrappers, safe to clear
-                LayerMapTexture.Update(bytes);
+                LayerMapTexture.SetLoadingData(LayerMapWidth, LayerMapHeight, bytes);
+                return;
             }
+
+            LayerMapTexture.Update(bytes);
         }
 
         /// <summary>

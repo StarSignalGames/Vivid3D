@@ -865,5 +865,9 @@
     "Time Track":  "Time Track",
     "Add a track that slows or speeds cinematic/engine time":  "Add a track that slows or speeds cinematic/engine time",
     "Click to expand/collapse folder":  "Click to expand/collapse folder",
-    "Record camera cut at playhead (K)":  "Record camera cut at playhead (K)"
+    "Record camera cut at playhead (K)":  "Record camera cut at playhead (K)",
+    "\u003cDiff\u003e":  "\u003cDiff\u003e",
+    "Collapse Folder":  "Replier le dossier",
+    "Expand Folder":  "Développer le dossier",
+    "Select All in Folder":  "Tout sélectionner dans le dossier"
 }

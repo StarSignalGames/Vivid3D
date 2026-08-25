@@ -38,7 +38,9 @@ namespace VirtualEditor.UI
         private bool _audioScrubEnabled = true;
         private NumberInput _lengthInput;
         private string _folderLayoutSignature = "";
-        private CineTrackBase? _selectedTrack;
+        private readonly List<CineTrackBase> _selectedTracks = new();
+        private CineTrackBase? PrimarySelectedTrack =>
+            _selectedTracks.Count > 0 ? _selectedTracks[_selectedTracks.Count - 1] : null;
         /// <summary>
         /// Editor-only: when true, timeline scrubbing moves the playhead without applying tracks.
         /// Not saved to .cine files.
@@ -229,6 +231,7 @@ namespace VirtualEditor.UI
                     CurrentCine.PlayRangeIn = 0f;
                     CurrentCine.PlayRangeOut = CurrentCine.GetEffectiveDuration();
                 }
+                CurrentCine.EnsurePlayheadInPlayRange();
                 SyncRangeButton();
             };
             _toolbar.AddTool(_rangeButton);
@@ -1140,27 +1143,25 @@ namespace VirtualEditor.UI
 
         private void SyncTrackSelectionHighlight()
         {
-            CineTrackBase? active = null;
-            if (EditorGlobals.PropertyTarget is CineTrackBase fromProps)
-                active = fromProps;
-            else
-                active = _selectedTrack;
+            var selectedSet = new HashSet<CineTrackBase>(_selectedTracks);
+            foreach (var t in EditorGlobals.PropertyTargets)
+            {
+                if (t is CineTrackBase ct)
+                    selectedSet.Add(ct);
+            }
 
             foreach (var child in _trackList.Children)
             {
                 if (child is ICineTrackNode n)
-                    n.IsSelected = active != null && ReferenceEquals(n.Track, active);
+                    n.IsSelected = selectedSet.Contains(n.Track);
             }
         }
 
-        private void SelectTrackFromSidebar(ICineTrackNode node)
+        private void ApplyTrackPropertyTargets()
         {
-            // Clicking the already-selected track clears selection (and Properties pin).
-            if (node.IsSelected || ReferenceEquals(_selectedTrack, node.Track))
+            if (_selectedTracks.Count == 0)
             {
-                ClearTrackSelectionHighlight();
-                _selectedTrack = null;
-                if (EditorGlobals.PropertyTarget is CineTrackBase t && ReferenceEquals(t, node.Track))
+                if (EditorGlobals.PropertyTarget is CineTrackBase)
                 {
                     EditorGlobals.PropertyTarget = null;
                     EditorGlobals.PropertyTargetPinned = false;
@@ -1168,13 +1169,52 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            ClearTrackSelectionHighlight();
-            node.IsSelected = true;
-            _selectedTrack = node.Track;
             EditorGlobals.SelectedNode = null;
             EditorGlobals.SelectedObject = null;
-            EditorGlobals.PropertyTarget = node.Track;
-            EditorGlobals.PropertyTargetPinned = true;
+            EditorGlobals.SetPropertyTargets(_selectedTracks, PrimarySelectedTrack, pinPropertyTarget: true);
+        }
+
+        private static bool IsShiftHeld()
+        {
+            return Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+        }
+
+        private void SelectTrackFromSidebar(ICineTrackNode node)
+        {
+            var track = node.Track;
+            bool shift = IsShiftHeld();
+            bool alreadySelected = _selectedTracks.Exists(t => ReferenceEquals(t, track));
+
+            if (shift)
+            {
+                if (alreadySelected)
+                {
+                    _selectedTracks.RemoveAll(t => ReferenceEquals(t, track));
+                }
+                else
+                {
+                    _selectedTracks.Add(track);
+                }
+
+                ApplyTrackPropertyTargets();
+                SyncTrackSelectionHighlight();
+                return;
+            }
+
+            // Plain click: toggle clear if this is the only selection; otherwise replace.
+            if (alreadySelected && _selectedTracks.Count == 1)
+            {
+                ClearTrackSelectionHighlight();
+                _selectedTracks.Clear();
+                ApplyTrackPropertyTargets();
+                return;
+            }
+
+            _selectedTracks.Clear();
+            _selectedTracks.Add(track);
+            ApplyTrackPropertyTargets();
+            SyncTrackSelectionHighlight();
         }
 
         private void RefreshTracks()
@@ -1183,8 +1223,13 @@ namespace VirtualEditor.UI
             if (CurrentCine == null)
             {
                 _folderLayoutSignature = "";
+                _selectedTracks.Clear();
                 return;
             }
+
+            // Drop selection for tracks that no longer exist in this cine.
+            var alive = new HashSet<CineTrackBase>(CurrentCine.Tracks);
+            _selectedTracks.RemoveAll(t => !alive.Contains(t));
 
             SyncRangeButton();
             _folderLayoutSignature = BuildFolderLayoutSignature(CurrentCine);
@@ -1222,8 +1267,8 @@ namespace VirtualEditor.UI
                 node.OnFlagsChanged = () => { };
                 WireTrackRecordHandlers(node, track);
                 node.OnSelected = () => SelectTrackFromSidebar(node);
-                node.IsSelected = _selectedTrack != null && ReferenceEquals(_selectedTrack, track)
-                    || (EditorGlobals.PropertyTarget is CineTrackBase pt && ReferenceEquals(pt, track));
+                node.IsSelected = _selectedTracks.Exists(t => ReferenceEquals(t, track))
+                    || EditorGlobals.PropertyTargets.Any(pt => pt is CineTrackBase ct && ReferenceEquals(ct, track));
 
                 if (!string.IsNullOrEmpty(lane.FolderName))
                     node.Position = new Vector2(12, 0);

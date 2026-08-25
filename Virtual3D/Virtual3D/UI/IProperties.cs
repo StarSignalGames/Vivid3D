@@ -3,6 +3,7 @@ using Virtual3D.World;
 using Virtual3D.Draw.Particles;
 using OpenTK.Mathematics;
 using System.Collections.Generic;
+using System.Linq;
 using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
@@ -11,6 +12,7 @@ namespace VirtualEditor.UI
     {
         private IPropertiesEditor _editor;
         private object? _lastTarget;
+        private int _lastTargetsHash;
         private List<CustomProperty>? _lastManualProps;
         private int _lastAttachStamp;
         private bool _mouseInsideBounds;
@@ -75,10 +77,12 @@ namespace VirtualEditor.UI
             if (selected != null)
             {
                 int attachStamp = GetAttachStamp(selected);
-                if (selected != _lastTarget || attachStamp != _lastAttachStamp)
+                int targetsHash = GetTargetsHash(EditorGlobals.PropertyTargets);
+                if (selected != _lastTarget || attachStamp != _lastAttachStamp || targetsHash != _lastTargetsHash)
                 {
                     _lastTarget = selected;
                     _lastAttachStamp = attachStamp;
+                    _lastTargetsHash = targetsHash;
                     _lastManualProps = null;
                     BindTarget(selected);
                 }
@@ -90,6 +94,7 @@ namespace VirtualEditor.UI
                     _lastManualProps = GlobalProperties;
                     _lastTarget = null;
                     _lastAttachStamp = 0;
+                    _lastTargetsHash = 0;
                     _editor.ManualProperties = GlobalProperties;
                 }
             }
@@ -104,6 +109,7 @@ namespace VirtualEditor.UI
             var selected = EditorGlobals.PropertyTarget;
             _lastTarget = selected;
             _lastAttachStamp = GetAttachStamp(selected);
+            _lastTargetsHash = GetTargetsHash(EditorGlobals.PropertyTargets);
             _lastManualProps = null;
             if (selected != null)
                 BindTarget(selected);
@@ -114,21 +120,45 @@ namespace VirtualEditor.UI
         private void BindTarget(object selected)
         {
             // Particle FX placed in the scene: show emitter/layer controls (not only FxAssetPath).
-            if (selected is ParticleFXNode pfxNode)
+            // Multi-edit is not supported for manual particle property builders.
+            if (EditorGlobals.PropertyTargets.Count <= 1)
             {
-                _editor.ManualProperties = pfxNode.BuildEditorProperties();
-                return;
+                if (selected is ParticleFXNode pfxNode)
+                {
+                    _editor.ManualProperties = pfxNode.BuildEditorProperties();
+                    return;
+                }
+
+                if (selected is ParticleEffectInstance fxInstance && !fxInstance.IsGraphRoot)
+                {
+                    _editor.ManualProperties = ParticleFxPropertyBuilder.Build(fxInstance);
+                    return;
+                }
             }
 
-            if (selected is ParticleEffectInstance fxInstance && !fxInstance.IsGraphRoot)
-            {
-                _editor.ManualProperties = ParticleFxPropertyBuilder.Build(fxInstance);
-                return;
-            }
+            var extras = EditorGlobals.PropertyTargets
+                .Where(t => t != null && !ReferenceEquals(t, selected))
+                .Cast<object>()
+                .ToList();
 
-            // Bypass TargetObject's equality short-circuit by clearing first.
-            _editor.TargetObject = null;
-            _editor.TargetObject = selected;
+            if (extras.Count == 0)
+            {
+                // Bypass TargetObject's equality short-circuit by clearing first.
+                _editor.TargetObject = null;
+                _editor.TargetObject = selected;
+            }
+            else
+            {
+                _editor.SetTargets(selected, extras);
+            }
+        }
+
+        private static int GetTargetsHash(IReadOnlyList<object> targets)
+        {
+            int hash = targets.Count;
+            foreach (var t in targets)
+                hash = unchecked(hash * 397) ^ (t?.GetHashCode() ?? 0);
+            return hash;
         }
 
         /// <summary>

@@ -211,12 +211,19 @@ namespace Virtual3D.World
                 ActivePlaybackCount--;
             }
             State = CinePlaybackState.Stopped;
-            CurrentTime = 0f;
+            // Keep the playhead on-screen when a play range is active (0 is often scrolled away).
+            CurrentTime = UsePlayRange ? GetResolvedPlayRangeIn() : 0f;
             _skipNextTimeAdvance = false;
             foreach (var track in Tracks) track.OnPlaybackStop(PlaybackContext);
             foreach (var track in Tracks) track.Stop();
             ResetEventTracks();
             GameManager.ResetTimeScale();
+
+            // Natural end (FinishPlayback) honors StopAtEndOfCine so music can persist into
+            // gameplay. Manual Stop (editor Stop button, abort, skip teardown without commit)
+            // must always silence — including music handed off when StopAtEndOfCine is false.
+            if (!CommittingFinalState)
+                CineAudioTrack.StopAllActive();
 
             // Narration VO always ends with the cinematic; music tracks honor StopAtEndOfCine
             // (false → music keeps playing until the next cinematic starts, another music
@@ -330,6 +337,32 @@ namespace Virtual3D.World
             return Math.Min(dur, outt);
         }
 
+        /// <summary>
+        /// Clamp the playhead into the active play range after In/Out changes.
+        /// While playing, avoids landing exactly on Out (which would end playback on the next tick).
+        /// </summary>
+        public void EnsurePlayheadInPlayRange()
+        {
+            if (!UsePlayRange) return;
+
+            float inn = GetResolvedPlayRangeIn();
+            float outt = GetResolvedPlayRangeOut();
+            if (outt <= inn + 0.01f) return;
+
+            float prev = CurrentTime;
+            float maxT = State == CinePlaybackState.Playing
+                ? Math.Max(inn, outt - 0.001f)
+                : outt;
+            float clamped = Math.Clamp(CurrentTime, inn, maxT);
+            if (Math.Abs(clamped - prev) < 0.0001f)
+                return;
+
+            CurrentTime = clamped;
+            if (State == CinePlaybackState.Playing && CurrentTime < prev - 0.0001f)
+                ResetEventTracks();
+            OnTimeChanged?.Invoke(CurrentTime);
+        }
+
         /// <summary>True when an audible camera-shot director track is present.</summary>
         public bool HasAudibleCameraShotTrack()
         {
@@ -406,6 +439,18 @@ namespace Virtual3D.World
 
             float dt = Math.Min(Math.Max(0f, deltaTime), MaxUpdateDelta);
             CurrentTime += dt * PlaybackSpeed;
+
+            // Play-range In/Out may have moved since last frame — stay inside the window.
+            if (UsePlayRange)
+            {
+                float inn = GetResolvedPlayRangeIn();
+                if (CurrentTime < inn)
+                {
+                    CurrentTime = inn;
+                    ResetEventTracks();
+                }
+            }
+
             float endTime = GetPlaybackEndTime();
 
             if (CurrentTime >= endTime)

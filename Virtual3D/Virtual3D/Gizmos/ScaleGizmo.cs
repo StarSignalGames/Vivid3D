@@ -4,6 +4,7 @@ using Virtual3D.Input;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
+using System.Collections.Generic;
 using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
 
 namespace VirtualEditor.Gizmos
@@ -23,6 +24,9 @@ namespace VirtualEditor.Gizmos
         private Vector3 _initialScale = Vector3.One;
         private Vector2 _initialMousePos;
         private Vector2 _axisScreenDir = Vector2.UnitX;
+        private Vector3 _initialPivotWorld = Vector3.Zero;
+        private List<GizmoMultiTransform.PoseBaseline> _baselines = new();
+        private Matrix4 _scaleBasis = Matrix4.Identity;
 
         public override bool IsDragging => _isDragging;
 
@@ -42,8 +46,13 @@ namespace VirtualEditor.Gizmos
             _isDragging = true;
             _initialMousePos = mousePos;
             _initialScale = EditorGlobals.SelectedNode.LocalScale;
+            _baselines = GizmoMultiTransform.CaptureBaselines();
+            _initialPivotWorld = _baselines.Count > 0
+                ? GizmoMultiTransform.CentroidWorld(_baselines)
+                : EditorGlobals.SelectedNode.WorldPosition;
+            _scaleBasis = RootNode.LocalRotation;
             CaptureAxisScreenDir(camera, viewportSize);
-            GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Scale");
+            GizmoTransformHistory.CaptureSelection("Scale");
             return true;
         }
 
@@ -90,23 +99,32 @@ namespace VirtualEditor.Gizmos
                 || GameInput.IsKeyDown(Keys.LeftShift)
                 || GameInput.IsKeyDown(Keys.RightShift);
 
-            Vector3 next = _initialScale;
+            Vector3 axisScale = Vector3.One;
             if (uniform)
+                axisScale = new Vector3(factor);
+            else if (_activeAxis == "X") axisScale = new Vector3(factor, 1f, 1f);
+            else if (_activeAxis == "Y") axisScale = new Vector3(1f, factor, 1f);
+            else if (_activeAxis == "Z") axisScale = new Vector3(1f, 1f, factor);
+
+            if (_baselines.Count > 1)
             {
-                next = _initialScale * factor;
+                GizmoMultiTransform.ApplyScaleFromPivot(_baselines, _initialPivotWorld, axisScale, _scaleBasis);
             }
-            else if (_activeAxis == "X") next.X = Math.Max(0.001f, _initialScale.X * factor);
-            else if (_activeAxis == "Y") next.Y = Math.Max(0.001f, _initialScale.Y * factor);
-            else if (_activeAxis == "Z") next.Z = Math.Max(0.001f, _initialScale.Z * factor);
+            else
+            {
+                Vector3 next = new Vector3(
+                    Math.Max(0.001f, _initialScale.X * axisScale.X),
+                    Math.Max(0.001f, _initialScale.Y * axisScale.Y),
+                    Math.Max(0.001f, _initialScale.Z * axisScale.Z));
+                if (float.IsFinite(next.X) && float.IsFinite(next.Y) && float.IsFinite(next.Z))
+                    EditorGlobals.SelectedNode.LocalScale = next;
+                EditorGlobals.SelectedNode.Graph?.InvalidateTransformCache();
+            }
 
-            if (float.IsFinite(next.X) && float.IsFinite(next.Y) && float.IsFinite(next.Z))
-                EditorGlobals.SelectedNode.LocalScale = next;
-
-            EditorGlobals.SelectedNode.Graph?.InvalidateTransformCache();
             SetTranslateVisual(
                 _activeAxis,
-                EditorGlobals.SelectedNode.WorldPosition,
-                EditorGlobals.SelectedNode.WorldPosition,
+                _initialPivotWorld,
+                _initialPivotWorld,
                 factor - 1f,
                 false);
         }
@@ -133,7 +151,7 @@ namespace VirtualEditor.Gizmos
             if (RootNode == null || EditorGlobals.SelectedNode == null)
                 return;
 
-            Position = EditorGlobals.SelectedNode.WorldPosition;
+            Position = _isDragging ? _initialPivotWorld : GizmoMultiTransform.GetLivePivotWorld();
             Vector3 cameraPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
             float distance = Math.Max((Position - cameraPos).Length, 1e-3f);
             RootNode.LocalScale = new Vector3(distance * 0.264f);

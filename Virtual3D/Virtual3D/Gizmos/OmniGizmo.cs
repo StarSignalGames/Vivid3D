@@ -3,6 +3,7 @@ using Virtual3D.Draw;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
+using System.Collections.Generic;
 
 namespace VirtualEditor.Gizmos
 {
@@ -39,6 +40,8 @@ namespace VirtualEditor.Gizmos
 
         private Vector3 _initialNodePos = Vector3.Zero;
         private Vector3 _initialWorldNodePos = Vector3.Zero;
+        private Vector3 _initialPivotWorld = Vector3.Zero;
+        private List<GizmoMultiTransform.PoseBaseline> _baselines = new();
         private Vector3 _dragPlaneNormal = Vector3.UnitY;
         private float _initialAxisDistance;
         private Vector3 _lastGoodWorldDelta = Vector3.Zero;
@@ -184,7 +187,7 @@ namespace VirtualEditor.Gizmos
                 _activeAxis = translateAxis;
                 _isDragging = true;
                 CaptureOmniTranslateBaseline(mousePos, camera, viewportSize);
-                GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Move");
+                GizmoTransformHistory.CaptureSelection("Move");
                 UpdateGizmoVisibility();
                 return true;
             }
@@ -197,10 +200,14 @@ namespace VirtualEditor.Gizmos
                 _isDragging = true;
                 _initialMousePos = mousePos;
                 _initialNodeRot = EditorGlobals.SelectedNode.LocalRotation;
+                _baselines = GizmoMultiTransform.CaptureBaselines();
+                _initialPivotWorld = _baselines.Count > 0
+                    ? GizmoMultiTransform.CentroidWorld(_baselines)
+                    : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
                 _dragGizmoRotation = RootNode.LocalRotation;
 
                 BeginRotateDragSession(mousePos, camera, viewportSize);
-                GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Rotate");
+                GizmoTransformHistory.CaptureSelection("Rotate");
                 return true;
             }
 
@@ -222,8 +229,12 @@ namespace VirtualEditor.Gizmos
             if (_activeAxis == null || EditorGlobals.SelectedNode == null || RootNode == null)
                 return;
 
+            _baselines = GizmoMultiTransform.CaptureBaselines();
             _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-            _initialWorldNodePos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld = _baselines.Count > 0
+                ? GizmoMultiTransform.CentroidWorld(_baselines)
+                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialWorldNodePos = _initialPivotWorld;
             _lastGoodWorldDelta = Vector3.Zero;
 
             Vector3 axisX = RootNode.WorldMatrix.Row0.Xyz.Normalized();
@@ -260,7 +271,9 @@ namespace VirtualEditor.Gizmos
                 if (GizmoGlobals.TranslateStepMode)
                     worldDelta = GizmoSnap.SnapAxisDelta(worldDelta, targetAxis, GizmoGlobals.TranslateStepDegrees);
 
-                if (EditorGlobals.SelectedNode.Parent is GraphNode parentNode)
+                if (_baselines.Count > 0)
+                    GizmoMultiTransform.ApplyWorldTranslation(_baselines, worldDelta);
+                else if (EditorGlobals.SelectedNode.Parent is GraphNode parentNode)
                 {
                     Matrix4 invParentWorld = Matrix4.Invert(parentNode.WorldMatrix);
                     Vector3 localDelta = Vector3.TransformVector(worldDelta, invParentWorld);
@@ -271,12 +284,12 @@ namespace VirtualEditor.Gizmos
                     EditorGlobals.SelectedNode.LocalPosition = _initialNodePos + worldDelta;
                 }
 
-                Vector3 worldPos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+                Vector3 worldPos = _initialPivotWorld + worldDelta;
                 Position = worldPos;
                 RootNode.LocalPosition = worldPos;
 
                 GizmoDragMath.BuildTranslateVisualEndpoints(
-                    _initialWorldNodePos,
+                    _initialPivotWorld,
                     worldPos,
                     _activeAxis,
                     axisX,
@@ -303,7 +316,14 @@ namespace VirtualEditor.Gizmos
                 if (GizmoGlobals.RotateStepMode)
                     angle = GizmoSnap.SnapRotationRadians(angle, GizmoGlobals.RotateStepDegrees);
 
-                if (EditorGlobals.SpaceMode == GizmoSpace.Local)
+                // Multi-select: orbit group around centroid on the active gizmo axis
+                // (world cardinal or primary-local — already in _dragRotAxis).
+                if (_baselines.Count > 1)
+                {
+                    GizmoMultiTransform.ApplyWorldRotationAroundPivot(
+                        _baselines, _initialPivotWorld, _dragRotAxis, angle);
+                }
+                else if (EditorGlobals.SpaceMode == GizmoSpace.Local)
                 {
                     Vector3 localAxis = _activeAxis == "X" ? Vector3.UnitX
                                       : _activeAxis == "Y" ? Vector3.UnitY
@@ -316,10 +336,10 @@ namespace VirtualEditor.Gizmos
                     Vector3 worldAxis = _activeAxis == "X" ? Vector3.UnitX
                                       : _activeAxis == "Y" ? Vector3.UnitY
                                       : Vector3.UnitZ;
-                    Matrix4 deltaRot = Matrix4.CreateFromAxisAngle(worldAxis, angle);
 
                     if (EditorGlobals.SelectedNode.Parent is GraphNode parentNode)
                     {
+                        Matrix4 deltaRot = Matrix4.CreateFromAxisAngle(worldAxis, angle);
                         Matrix4 parentWorld = parentNode.WorldMatrix;
                         Matrix4 invParentWorld = Matrix4.Invert(parentWorld);
                         Matrix4 initialWorld = _initialNodeRot * parentWorld;
@@ -330,20 +350,23 @@ namespace VirtualEditor.Gizmos
                     }
                     else
                     {
+                        Matrix4 deltaRot = Matrix4.CreateFromAxisAngle(worldAxis, angle);
                         EditorGlobals.SelectedNode.LocalRotation = _initialNodeRot * deltaRot;
                     }
                 }
 
                 RootNode.LocalRotation = _dragGizmoRotation;
                 SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
-                RootNode.LocalPosition = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+                RootNode.LocalPosition = _baselines.Count > 1
+                    ? _initialPivotWorld
+                    : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
 
                 _dragArcRadius = Math.Max(RootNode.LocalScale.X * GizmoVisualStyle.RingRadius, 0.001f);
 
                 GizmoDragMath.GetRotateReferenceArc(_activeAxis!, RootNode, out Vector3 refU, out Vector3 refV);
                 SetRotateVisual(
                     _activeAxis!,
-                    GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode),
+                    RootNode.LocalPosition,
                     _dragRotAxis,
                     _dragArcBasisU,
                     _dragArcBasisV,
@@ -377,9 +400,13 @@ namespace VirtualEditor.Gizmos
 
             if (_activeAction == "Translate")
             {
-                // Keep the frozen drag plane; only re-baseline distances so re-entry doesn't jump/flip.
+            // Keep the frozen drag plane; only re-baseline distances so re-entry doesn't jump/flip.
+                _baselines = GizmoMultiTransform.CaptureBaselines();
                 _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-                _initialWorldNodePos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+                _initialPivotWorld = _baselines.Count > 0
+                    ? GizmoMultiTransform.CentroidWorld(_baselines)
+                    : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+                _initialWorldNodePos = _initialPivotWorld;
                 _lastGoodWorldDelta = Vector3.Zero;
 
                 Vector3 axisX = RootNode.WorldMatrix.Row0.Xyz.Normalized();
@@ -395,6 +422,10 @@ namespace VirtualEditor.Gizmos
                 // Preserve _sensitivityVec / axis — only reset the mouse origin and current pose.
                 _initialMousePos = mousePos;
                 _initialNodeRot = EditorGlobals.SelectedNode.LocalRotation;
+                _baselines = GizmoMultiTransform.CaptureBaselines();
+                _initialPivotWorld = _baselines.Count > 0
+                    ? GizmoMultiTransform.CentroidWorld(_baselines)
+                    : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
                 _dragGizmoRotation = RootNode.LocalRotation;
             }
         }
@@ -585,8 +616,10 @@ namespace VirtualEditor.Gizmos
             if (EditorGlobals.SelectedNode != null)
             {
                 Position = _isDragging
-                    ? GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode)
-                    : EditorGlobals.SelectedNode.WorldPosition;
+                    ? (_baselines.Count > 1
+                        ? (_activeAction == "Translate" ? _initialPivotWorld + _lastGoodWorldDelta : _initialPivotWorld)
+                        : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode))
+                    : GizmoMultiTransform.GetLivePivotWorld();
                 Vector3 cameraPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
                 float distance = (Position - cameraPos).Length;
                 float scaleFactor = distance * 0.264f;

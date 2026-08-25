@@ -96,6 +96,9 @@ Default White
 Degrees per snap step
 Delete
 Delete Node
+Collapse Folder
+Expand Folder
+Select All in Folder
 Design 2D maps, tiles, and world layout data.
 Development
 Directional Light
@@ -229,6 +232,7 @@ Project States Configuration
 Project Tree
 Properties
 Properties Editor
+<Diff>
 Pyramid
 Redo
 Reload

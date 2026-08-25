@@ -18,33 +18,214 @@ namespace VirtualEditor.UI
     public class SceneGraphProvider : ITreeProvider<GraphNode>
     {
         private readonly HashSet<GraphNode> _expanded = new HashSet<GraphNode>();
+        private readonly Dictionary<string, SceneFolderNode> _folderProxies =
+            new Dictionary<string, SceneFolderNode>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _collapsedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private GameGraph? _boundGraph;
+
         public string Filter { get; set; } = "";
+
+        public static string NormalizeFolderName(string? folder)
+            => string.IsNullOrWhiteSpace(folder) ? "" : folder.Trim();
+
+        public void BindGraph(GameGraph? graph)
+        {
+            if (ReferenceEquals(_boundGraph, graph))
+                return;
+            _boundGraph = graph;
+            _collapsedFolders.Clear();
+            if (graph?.CollapsedFolders != null)
+            {
+                foreach (var f in graph.CollapsedFolders)
+                {
+                    string key = NormalizeFolderName(f);
+                    if (!string.IsNullOrEmpty(key))
+                        _collapsedFolders.Add(key);
+                }
+            }
+        }
+
+        private void PersistCollapsedFolders()
+        {
+            if (_boundGraph == null) return;
+            _boundGraph.CollapsedFolders = _collapsedFolders.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+            _boundGraph.IsDirty = true;
+        }
+
+        /// <summary>
+        /// Builds Scene Graph top-level rows: ungrouped roots, plus folder proxies.
+        /// Nodes with a <see cref="GraphNode.FolderName"/> appear under that folder
+        /// (with their children nested as usual). Transform parent links are unchanged —
+        /// this is display-only grouping.
+        /// </summary>
+        public List<GraphNode> BuildDisplayRoots(IEnumerable<GraphNode> graphRoots)
+        {
+            var allNodes = new List<GraphNode>();
+            foreach (var r in graphRoots)
+            {
+                if (r is SceneFolderNode) continue;
+                if (ShouldHideRoot(r)) continue;
+                CollectNodesRecursive(r, allNodes);
+            }
+
+            // Preserve first-seen order for stable folder membership.
+            var indexed = new List<(GraphNode node, int index)>();
+            for (int i = 0; i < allNodes.Count; i++)
+            {
+                var n = allNodes[i];
+                if (!string.IsNullOrEmpty(Filter) && !NodeMatchesFilter(n, Filter))
+                    continue;
+                indexed.Add((n, i));
+            }
+
+            var unfolderedRoots = new List<(GraphNode node, int index)>();
+            var folderMembers = new Dictionary<string, List<(GraphNode node, int index)>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var item in indexed)
+            {
+                string folder = NormalizeFolderName(item.node.FolderName);
+                if (string.IsNullOrEmpty(folder))
+                {
+                    // Only true scene roots with no folder stay at the top level.
+                    if (item.node.Parent == null)
+                        unfolderedRoots.Add(item);
+                    continue;
+                }
+
+                // Top-of-folder entry: root, or parent is outside this folder.
+                if (!IsTopLevelFolderMember(item.node, folder))
+                    continue;
+
+                if (!folderMembers.TryGetValue(folder, out var list))
+                {
+                    list = new List<(GraphNode node, int index)>();
+                    folderMembers[folder] = list;
+                }
+                list.Add(item);
+            }
+
+            var display = new List<GraphNode>();
+            var usedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Ungrouped roots first (stable order), then folders A–Z.
+            foreach (var item in unfolderedRoots.OrderBy(x => x.index))
+                display.Add(item.node);
+
+            foreach (var folder in folderMembers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
+            {
+                usedFolders.Add(folder);
+                if (!_folderProxies.TryGetValue(folder, out var proxy))
+                {
+                    proxy = new SceneFolderNode(folder);
+                    _folderProxies[folder] = proxy;
+                }
+
+                proxy.Members.Clear();
+                foreach (var item in folderMembers[folder].OrderBy(x => x.index))
+                    proxy.Members.Add(item.node);
+
+                display.Add(proxy);
+            }
+
+            foreach (var key in _folderProxies.Keys.ToList())
+            {
+                if (!usedFolders.Contains(key))
+                    _folderProxies.Remove(key);
+            }
+
+            return display;
+        }
+
+        private static void CollectNodesRecursive(GraphNode node, List<GraphNode> into)
+        {
+            into.Add(node);
+            foreach (var child in node.Children.OfType<GraphNode>())
+                CollectNodesRecursive(child, into);
+        }
+
+        /// <summary>
+        /// True when <paramref name="node"/> should be listed directly under folder
+        /// <paramref name="folderKey"/> (not nested under another member of the same folder).
+        /// </summary>
+        private static bool IsTopLevelFolderMember(GraphNode node, string folderKey)
+        {
+            if (node.Parent is not GraphNode parent)
+                return true;
+            return !string.Equals(NormalizeFolderName(parent.FolderName), folderKey, StringComparison.OrdinalIgnoreCase);
+        }
 
         public string GetLabel(GraphNode item) => item.Name ?? "Node";
 
         public IEnumerable<GraphNode> GetChildren(GraphNode item)
         {
-            var children = item.Children.OfType<GraphNode>();
+            if (item is SceneFolderNode folder)
+            {
+                if (string.IsNullOrEmpty(Filter))
+                    return folder.Members;
+                return folder.Members.Where(c => NodeMatchesFilter(c, Filter));
+            }
+
+            // Children with a different FolderName are shown under that folder instead
+            // (display-only — Parent is unchanged).
+            string parentFolder = NormalizeFolderName(item.FolderName);
+            IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>().Where(c =>
+            {
+                string childFolder = NormalizeFolderName(c.FolderName);
+                if (string.IsNullOrEmpty(childFolder))
+                    return true;
+                // Same folder as parent: keep nesting under the parent row.
+                return string.Equals(childFolder, parentFolder, StringComparison.OrdinalIgnoreCase);
+            });
+
             if (string.IsNullOrEmpty(Filter)) return children;
             return children.Where(c => NodeMatchesFilter(c, Filter));
         }
 
-        public bool IsExpanded(GraphNode item) => _expanded.Contains(item);
+        private static bool ShouldHideRoot(GraphNode r)
+            => string.Equals(r.Name, "Translation Gizmo", StringComparison.Ordinal);
+
+        public bool IsExpanded(GraphNode item)
+        {
+            if (item is SceneFolderNode folder)
+                return !_collapsedFolders.Contains(folder.FolderKey);
+            return _expanded.Contains(item);
+        }
 
         public void SetExpanded(GraphNode item, bool expanded)
         {
+            if (item is SceneFolderNode folder)
+            {
+                bool wasCollapsed = _collapsedFolders.Contains(folder.FolderKey);
+                if (expanded)
+                    _collapsedFolders.Remove(folder.FolderKey);
+                else
+                    _collapsedFolders.Add(folder.FolderKey);
+                if (wasCollapsed == expanded)
+                    PersistCollapsedFolders();
+                return;
+            }
+
             if (expanded) _expanded.Add(item);
             else _expanded.Remove(item);
         }
 
         public bool HasChildren(GraphNode item)
         {
+            if (item is SceneFolderNode folder)
+            {
+                if (string.IsNullOrEmpty(Filter))
+                    return folder.Members.Count > 0;
+                return GetChildren(folder).Any();
+            }
+
             if (string.IsNullOrEmpty(Filter))
-                return item.Children.OfType<GraphNode>().Any();
+                return GetChildren(item).Any();
             return GetChildren(item).Any();
         }
+
         public Tex2D? GetIcon(GraphNode item)
         {
+            if (item is SceneFolderNode) return ProceduralIcons.Folder;
             if (item is SoundNode) return ProceduralIcons.Audio;
             if (item.GetComponent<GameLight3D>() != null) return ProceduralIcons.Light;
             if (item.GetComponent<CameraComponent>() != null) return ProceduralIcons.SceneView;
@@ -55,10 +236,27 @@ namespace VirtualEditor.UI
 
         public void ExpandNode(GraphNode item, bool expanded = true) => SetExpanded(item, expanded);
 
+        public SceneFolderNode? FindFolderProxy(string? folderName)
+        {
+            string key = NormalizeFolderName(folderName);
+            if (string.IsNullOrEmpty(key)) return null;
+            return _folderProxies.TryGetValue(key, out var proxy) ? proxy : null;
+        }
+
         public bool NodeMatchesFilter(GraphNode node, string query)
         {
             if (string.IsNullOrEmpty(query)) return true;
+            if (node is SceneFolderNode folder)
+            {
+                if (folder.FolderKey.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                return folder.Members.Any(m => NodeMatchesFilter(m, query));
+            }
+
             if ((node.Name ?? "Node").Contains(query, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrEmpty(node.FolderName)
+                && node.FolderName.Contains(query, StringComparison.OrdinalIgnoreCase))
                 return true;
             foreach (var child in node.Children.OfType<GraphNode>())
             {
@@ -73,9 +271,26 @@ namespace VirtualEditor.UI
             if (string.IsNullOrEmpty(query)) return;
             foreach (var node in nodes)
             {
+                if (node is SceneFolderNode folder)
+                {
+                    if (NodeMatchesFilter(folder, query))
+                    {
+                        SetExpanded(folder, true);
+                        AutoExpandMatching(folder.Members, query);
+                    }
+                    continue;
+                }
+
                 if (NodeMatchesFilter(node, query))
                 {
                     _expanded.Add(node);
+                    string folderKey = NormalizeFolderName(node.FolderName);
+                    if (!string.IsNullOrEmpty(folderKey) && node.Parent == null)
+                    {
+                        var proxy = FindFolderProxy(folderKey);
+                        if (proxy != null)
+                            SetExpanded(proxy, true);
+                    }
                     AutoExpandMatching(node.Children.OfType<GraphNode>(), query);
                 }
             }
@@ -89,6 +304,7 @@ namespace VirtualEditor.UI
         private TextInput? _searchBar;
         private IVerticalMenu? _contextMenu;
         private GraphNode? _lastRevealedSelection;
+        private string _folderLayoutSignature = "";
 
         public ISceneGraph()
         {
@@ -100,18 +316,37 @@ namespace VirtualEditor.UI
             _treeView = new IGenericTreeView<GraphNode>
             {
                 Provider = _provider,
-                Position = Vector2.Zero
+                Position = Vector2.Zero,
+                IsItemSelectedExtra = n => EditorGlobals.IsNodeSelected(n)
             };
 
             _treeView.OnItemSelected = (node) =>
             {
-                EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
-                // Ensure interaction/component sections appear after re-selecting the same node.
+                if (node is SceneFolderNode folder)
+                {
+                    _provider.SetExpanded(folder, !_provider.IsExpanded(folder));
+                    _treeView.RequestRebuild();
+                    return;
+                }
+
+                bool shift = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                    || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+                if (shift)
+                    EditorGlobals.ToggleNodeInSelection(node);
+                else
+                    EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
                 GlobalWindows.Properties?.ForceRefresh();
             };
 
             _treeView.OnItemDoubleClicked = (node) =>
             {
+                if (node is SceneFolderNode folder)
+                {
+                    _provider.SetExpanded(folder, true);
+                    _treeView.RequestRebuild();
+                    return;
+                }
+
                 EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
                 GlobalWindows.Properties?.ForceRefresh();
                 GlobalWindows.SceneView?.FrameOnNode(node);
@@ -119,6 +354,12 @@ namespace VirtualEditor.UI
 
             _treeView.OnRightClick = (node, screenPos) =>
             {
+                if (node is SceneFolderNode folder)
+                {
+                    ShowFolderContextMenu(folder, screenPos);
+                    return;
+                }
+
                 EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
                 GlobalWindows.Properties?.ForceRefresh();
                 ShowNodeContextMenu(node, screenPos);
@@ -145,12 +386,48 @@ namespace VirtualEditor.UI
                 _provider.Filter = text;
                 if (!string.IsNullOrEmpty(text) && EditorGlobals.CurrentGraph != null)
                 {
-                    _provider.AutoExpandMatching(EditorGlobals.CurrentGraph.Roots, text);
+                    var display = _provider.BuildDisplayRoots(EditorGlobals.CurrentGraph.Roots);
+                    _provider.AutoExpandMatching(display, text);
                 }
             };
             toolBar.AddTool(_searchBar);
 
             ToolBar = toolBar;
+        }
+
+        private void ShowFolderContextMenu(SceneFolderNode folder, Vector2 screenPos)
+        {
+            if (_contextMenu == null)
+                _contextMenu = new IVerticalMenu();
+
+            _contextMenu.ClearChildren();
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Select All in Folder"), () =>
+            {
+                if (folder.Members.Count == 0)
+                {
+                    GameUI.ActiveContextMenu = null;
+                    return;
+                }
+
+                GraphNode primary = folder.Members[0];
+                EditorGlobals.SetNodeSelection(folder.Members, primary);
+                GlobalWindows.Properties?.ForceRefresh();
+                GameUI.ActiveContextMenu = null;
+            }));
+            _contextMenu.AddItem(new IMenuItem(
+                _provider.IsExpanded(folder) ? Loc.T("Collapse Folder") : Loc.T("Expand Folder"),
+                () =>
+                {
+                    _provider.SetExpanded(folder, !_provider.IsExpanded(folder));
+                    _treeView.RequestRebuild();
+                    GameUI.ActiveContextMenu = null;
+                }));
+
+            if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
+                OwnerUI.AddControl(_contextMenu);
+
+            _contextMenu.Open(screenPos);
+            _contextMenu.Focus();
         }
 
         private void ShowNodeContextMenu(GraphNode node, Vector2 screenPos)
@@ -213,13 +490,22 @@ namespace VirtualEditor.UI
             if (Math.Abs(_treeView.Size.X - treeW) > 0.5f || Math.Abs(_treeView.Size.Y - treeH) > 0.5f)
                 _treeView.Size = new Vector2(treeW, treeH);
 
-            // Sync roots from the active 3D Editor (skip alloc when the root list is unchanged).
+            // Sync roots from the active 3D Editor. FolderName edits must regroup the tree
+            // even when the same SceneFolderNode proxy instance stays at the same index.
             if (EditorGlobals.CurrentGraph != null)
             {
-                IEnumerable<GraphNode> roots = string.IsNullOrEmpty(_provider.Filter)
-                    ? EditorGlobals.CurrentGraph.Roots.Where(r => r.Name != "Translation Gizmo")
-                    : EditorGlobals.CurrentGraph.Roots.Where(r => r.Name != "Translation Gizmo" && _provider.NodeMatchesFilter(r, _provider.Filter));
-                _treeView.SetRoots(roots);
+                _provider.BindGraph(EditorGlobals.CurrentGraph);
+                var displayRoots = _provider.BuildDisplayRoots(EditorGlobals.CurrentGraph.Roots);
+                string folderSig = BuildFolderLayoutSignature(EditorGlobals.CurrentGraph);
+                bool folderLayoutChanged = folderSig != _folderLayoutSignature;
+                _folderLayoutSignature = folderSig;
+                _treeView.SetRoots(displayRoots, force: folderLayoutChanged);
+            }
+            else
+            {
+                _provider.BindGraph(null);
+                _folderLayoutSignature = "";
+                _treeView.SetRoots(Array.Empty<GraphNode>(), force: true);
             }
 
             // Sync selection from EditorGlobals and reveal nested picks in the tree.
@@ -241,11 +527,40 @@ namespace VirtualEditor.UI
             }
         }
 
+        private static string BuildFolderLayoutSignature(GameGraph graph)
+        {
+            // Any node FolderName change must regroup the tree (not only roots).
+            var parts = new List<string>();
+            void Walk(GraphNode n)
+            {
+                if (n is SceneFolderNode) return;
+                if (string.Equals(n.Name, "Translation Gizmo", StringComparison.Ordinal)) return;
+                parts.Add($"{n.StableId}\t{SceneGraphProvider.NormalizeFolderName(n.FolderName)}");
+                foreach (var c in n.Children.OfType<GraphNode>())
+                    Walk(c);
+            }
+            foreach (var r in graph.Roots)
+                Walk(r);
+            parts.Sort(StringComparer.Ordinal);
+            return string.Join("\n", parts);
+        }
+
         /// <summary>Expand all ancestors of <paramref name="node"/> and scroll it into view.</summary>
         public void RevealNodeInTree(GraphNode node)
         {
-            if (node == null)
+            if (node == null || node is SceneFolderNode)
                 return;
+
+            // Expand folder group when the node (or an ancestor) has a FolderName.
+            for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
+            {
+                var folder = _provider.FindFolderProxy(n.FolderName);
+                if (folder != null)
+                {
+                    _provider.ExpandNode(folder, expanded: true);
+                    break;
+                }
+            }
 
             // Expand from root down so parent rows are open before we measure Y.
             var chain = new List<GraphNode>();
@@ -313,6 +628,7 @@ namespace VirtualEditor.UI
             newNode.Friction = oldNode.Friction;
             newNode.Restitution = oldNode.Restitution;
             newNode.CollisionLayer = oldNode.CollisionLayer;
+            newNode.FolderName = oldNode.FolderName;
             newNode.LogicGraphPath = oldNode.LogicGraphPath;
             newNode.LogicGraph = oldNode.LogicGraph;
 

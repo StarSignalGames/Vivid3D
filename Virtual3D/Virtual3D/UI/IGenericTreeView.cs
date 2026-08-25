@@ -51,6 +51,8 @@ namespace VirtualEditor.UI
         public Func<T, T?, bool>? OnItemReparented { get; set; }
 
         public T? SelectedItem { get; set; }
+        /// <summary>Optional extra multi-select highlight predicate (in addition to <see cref="SelectedItem"/>).</summary>
+        public Func<T, bool>? IsItemSelectedExtra { get; set; }
         public float MinHeight { get; set; } = 100f;
         public float RowHeight { get; set; } = 24f;
 
@@ -68,13 +70,13 @@ namespace VirtualEditor.UI
             CanBeEdited = false;
         }
 
-        public void SetRoots(IEnumerable<T> roots)
+        public void SetRoots(IEnumerable<T> roots, bool force = false)
         {
             _setRootsScratch.Clear();
             foreach (var r in roots)
                 _setRootsScratch.Add(r);
 
-            if (_setRootsScratch.Count == _roots.Count)
+            if (!force && _setRootsScratch.Count == _roots.Count)
             {
                 bool same = true;
                 for (int i = 0; i < _roots.Count; i++)
@@ -216,7 +218,7 @@ namespace VirtualEditor.UI
                 renderer.DrawRectOutline(nodePos, nodeSize, new Vector4(1.0f, 0.9f, 0.2f, 0.8f), 1.0f);
                 textColor = new Vector4(1.0f, 0.9f, 0.2f, 1.0f);
             }
-            else if (AreItemsEqual(SelectedItem, item))
+            else if (AreItemsEqual(SelectedItem, item) || (IsItemSelectedExtra?.Invoke(item) ?? false))
             {
                 // Highlight the selected node clearly with background rectangle
                 renderer.DrawRect(nodePos, nodeSize, new Vector4(0.18f, 0.35f, 0.55f, 0.9f), null);
@@ -260,7 +262,7 @@ namespace VirtualEditor.UI
             font?.DrawString(renderer, label, new Vector2(nodePos.X + indent + nameOffset, textY), textScale, textColor);
 
             // Draw Node Toggles on the right side of the tree row
-            if (item is GraphNode node)
+            if (item is GraphNode node && node is not SceneFolderNode)
             {
                 // Visibility Toggle (Eye icon) — dim when self OR an ancestor is hidden.
                 Tex2D visIcon = ProceduralIcons.Eye;
@@ -317,6 +319,23 @@ namespace VirtualEditor.UI
 
                 if (clickedItem != null)
                 {
+                    if (clickedItem is SceneFolderNode)
+                    {
+                        // Folder rows: expand chevron or click-to-toggle via OnItemSelected — no property toggles / drag.
+                        if (clickedToggle)
+                        {
+                            Provider.SetExpanded(clickedItem, !Provider.IsExpanded(clickedItem));
+                            RequestRebuild();
+                        }
+                        else
+                        {
+                            _draggedItem = clickedItem;
+                            _dragStart = GameInput.MousePosition;
+                            _isDragging = true;
+                        }
+                        return;
+                    }
+
                     if (clickedItem is GraphNode node)
                     {
                         float localX = localMouse.X;
@@ -387,10 +406,28 @@ namespace VirtualEditor.UI
 
             if (_isDragging && _draggedItem != null && GameUI.DragData == null)
             {
+                if (_draggedItem is SceneFolderNode)
+                {
+                    // Folder headers are not draggable.
+                    return;
+                }
+
                 if (Vector2.Distance(position, _dragStart) > 20.0f)
                 {
                     var item = _draggedItem;
+                    int multiCount = 1;
+                    if (item is GraphNode draggedNode
+                        && EditorGlobals.SelectedNodes.Count > 1
+                        && EditorGlobals.SelectedNodes.Any(n => ReferenceEquals(n, draggedNode)))
+                    {
+                        multiCount = EditorGlobals.SelectedNodes.Count(n =>
+                            n != null && n is not SceneFolderNode && !IsSceneGraphNodeBlocked(n));
+                        if (multiCount < 1) multiCount = 1;
+                    }
+
                     string label = Provider?.GetLabel(item) ?? "Node";
+                    if (multiCount > 1)
+                        label = $"{label} (+{multiCount - 1})";
                     var font = GameUI.CurrentFont;
                     Vector2 textSize = font != null ? font.MeasureString(label, 0.8f) : new Vector2(120, 16);
                     Vector2 previewSize = textSize + new Vector2(36, 20);
@@ -610,9 +647,51 @@ namespace VirtualEditor.UI
 
         private static bool IsSceneGraphNodeBlocked(GraphNode node)
         {
-            return node.IsEditorTransient
+            return node is SceneFolderNode
+                || node.IsEditorTransient
                 || string.Equals(node.Name, "Translation Gizmo", StringComparison.Ordinal)
                 || string.Equals(node.Name, "Editor Camera", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Nodes affected by a folder drop: all current selection if the drag is part of a multi-select,
+        /// otherwise just the dragged node.
+        /// </summary>
+        private static List<GraphNode> CollectNodesForFolderDrop(GraphNode dragged)
+        {
+            var selected = EditorGlobals.SelectedNodes;
+            if (selected.Count > 1 && selected.Any(n => ReferenceEquals(n, dragged)))
+            {
+                var list = new List<GraphNode>(selected.Count);
+                foreach (var n in selected)
+                {
+                    if (n == null || IsSceneGraphNodeBlocked(n)) continue;
+                    if (list.Exists(x => ReferenceEquals(x, n))) continue;
+                    list.Add(n);
+                }
+                if (list.Count > 0)
+                    return list;
+            }
+
+            return new List<GraphNode> { dragged };
+        }
+
+        /// <summary>
+        /// Makes <paramref name="node"/> a scene root and sets its FolderName.
+        /// Returns the previous parent (if any).
+        /// </summary>
+        private static GraphNode? AssignNodeToFolder(GameGraph graph, GraphNode node, string folderKey)
+        {
+            GraphNode? oldParent = node.Parent as GraphNode;
+            if (oldParent != null)
+                oldParent.RemoveChild(node);
+            if (!graph.Roots.Contains(node))
+                graph.AddRoot(node);
+
+            if (!string.Equals(SceneGraphProvider.NormalizeFolderName(node.FolderName), folderKey, StringComparison.OrdinalIgnoreCase))
+                node.FolderName = folderKey;
+
+            return oldParent;
         }
 
         /// <summary>
@@ -643,8 +722,40 @@ namespace VirtualEditor.UI
         private bool TryReparentGraphNode(GraphNode dragged, GraphNode? target)
         {
             var graph = EditorGlobals.CurrentGraph;
-            if (graph == null || IsSceneGraphNodeBlocked(dragged))
+            if (graph == null || dragged is SceneFolderNode || IsSceneGraphNodeBlocked(dragged))
                 return false;
+
+            // Drop onto a folder header → assign FolderName and keep/make root (no transform parent).
+            // If multiple nodes are selected and the drag includes one of them, apply to all selected.
+            if (target is SceneFolderNode folder)
+            {
+                var nodes = CollectNodesForFolderDrop(dragged);
+                GraphNode? lastOldParent = null;
+                foreach (var node in nodes)
+                {
+                    lastOldParent = AssignNodeToFolder(graph, node, folder.FolderKey);
+                    SyncParticleFxAfterReparent(node);
+                    OnGraphNodeReparented?.Invoke(node, lastOldParent, null);
+                }
+
+                graph.StructureDirty = true;
+                graph.IsDirty = true;
+                graph.InvalidateBVH();
+                Provider?.SetExpanded((T)(object)folder, true);
+
+                if (nodes.Count > 1)
+                    EditorGlobals.SetNodeSelection(nodes, dragged);
+                else
+                {
+                    EditorGlobals.SelectedNode = dragged;
+                    EditorGlobals.SelectedObject = dragged;
+                }
+
+                SetSelected((T)(object)dragged);
+                VirtualEditor.GlobalWindows.Properties?.ForceRefresh();
+                RequestRebuild();
+                return true;
+            }
 
             if (target != null && IsSceneGraphNodeBlocked(target))
                 return false;
@@ -652,22 +763,32 @@ namespace VirtualEditor.UI
             if (target != null && (ReferenceEquals(dragged, target) || IsAncestorOf(dragged, target)))
                 return false;
 
-            GraphNode? oldParent = dragged.Parent as GraphNode;
-            bool wasRoot = dragged.Parent == null && graph.Roots.Contains(dragged);
+            GraphNode? prevParent = dragged.Parent as GraphNode;
+            bool wasRootNode = dragged.Parent == null && graph.Roots.Contains(dragged);
 
             if (target == null)
             {
-                if (wasRoot)
+                if (wasRootNode)
+                {
+                    // Already a root — dropping on empty clears folder grouping.
+                    if (!string.IsNullOrWhiteSpace(dragged.FolderName))
+                    {
+                        dragged.FolderName = "";
+                        graph.IsDirty = true;
+                        RequestRebuild();
+                    }
                     return true;
+                }
 
-                if (oldParent != null)
-                    oldParent.RemoveChild(dragged);
+                if (prevParent != null)
+                    prevParent.RemoveChild(dragged);
 
                 graph.AddRoot(dragged);
+                dragged.FolderName = "";
             }
             else
             {
-                if (wasRoot)
+                if (wasRootNode)
                     graph.RemoveRoot(dragged);
 
                 target.AttachChildPreserveWorld(dragged);
@@ -681,7 +802,7 @@ namespace VirtualEditor.UI
             // Particle FX keep a separate GPU emitter pose — re-sync after hierarchy change.
             SyncParticleFxAfterReparent(dragged);
 
-            OnGraphNodeReparented?.Invoke(dragged, oldParent, target);
+            OnGraphNodeReparented?.Invoke(dragged, prevParent, target);
 
             EditorGlobals.SelectedNode = dragged;
             EditorGlobals.SelectedObject = dragged;

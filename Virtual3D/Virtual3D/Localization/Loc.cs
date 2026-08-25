@@ -33,6 +33,7 @@ namespace VirtualEditor.Localization
         {
             EnumSelector.LabelFormatter = TEnum;
             EnumSelector.TypeLabelFormatter = TEnumType;
+            IPropertiesEditor.MixedValueLabelProvider = () => T("<Diff>");
         }
 
         public static void SetLanguage(AppLanguage language)

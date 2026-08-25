@@ -13,6 +13,8 @@ namespace Virtual3D.UI
     {
         public Type EnumType { get; set; }
         public object SelectedValue { get; set; }
+        /// <summary>When set, drawn instead of the selected enum label (multi-select mixed values).</summary>
+        public string? ValueDisplayOverride { get; set; }
         public Action<object> OnValueChanged { get; set; }
         public bool ShowTypePrefix { get; set; } = true;
         /// <summary>When true, dropdown entries are ordered A–Z by their display label.</summary>
@@ -138,6 +140,7 @@ namespace Virtual3D.UI
                 {
                     if (index >= 0 && index < entries.Count)
                     {
+                        ValueDisplayOverride = null;
                         SelectedValue = entries[index].Value;
                         OnValueChanged?.Invoke(SelectedValue);
                     }
@@ -178,12 +181,12 @@ namespace Virtual3D.UI
             Vector4 borderColor = IsHovered ? GameUI.CurrentTheme.EnumBorderHoverColor : GameUI.CurrentTheme.EnumBorderColor;
             renderer.DrawRectOutline(Vector2.One, Size - Vector2.One * 2, borderColor, 1.0f);
 
-            if (font != null && SelectedValue != null)
+            if (font != null && (SelectedValue != null || !string.IsNullOrEmpty(ValueDisplayOverride)))
             {
                 float textY = (Size.Y - font.Height * TextScale) * 0.5f + font.Ascent * TextScale;
                 float currentX = 8;
 
-                if (ShowTypePrefix)
+                if (ShowTypePrefix && string.IsNullOrEmpty(ValueDisplayOverride))
                 {
                     string prefix = GetTypeLabel() + ": ";
                     font.DrawString(renderer, prefix, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor * new Vector4(1, 1, 1, 0.55f));
@@ -191,7 +194,9 @@ namespace Virtual3D.UI
                 }
                 
                 // Draw Value
-                string valueName = GetEnumLabel(SelectedValue);
+                string valueName = !string.IsNullOrEmpty(ValueDisplayOverride)
+                    ? ValueDisplayOverride
+                    : GetEnumLabel(SelectedValue);
                 font.DrawString(renderer, valueName, new Vector2(currentX, textY), TextScale, GameUI.CurrentTheme.TextColor);
 
                 // Draw Dropdown Arrow

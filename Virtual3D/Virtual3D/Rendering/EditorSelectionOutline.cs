@@ -410,6 +410,7 @@ namespace VirtualEditor.Rendering
         /// <summary>
         /// Resolves which renderable entities should receive the selection outline.
         /// When the property editor target is pinned, outline follows that edit target instead of hover selection.
+        /// Otherwise outlines every node in the multi-selection (and their visible mesh descendants).
         /// </summary>
         public static int ResolveOutlineEntityIds(Span<int> destination)
         {
@@ -430,6 +431,21 @@ namespace VirtualEditor.Rendering
                     case Material mat when EditorGlobals.SelectedNode != null:
                         return CollectNodeLocalMeshesWithMaterial(EditorGlobals.SelectedNode, mat, destination);
                 }
+            }
+
+            int count = 0;
+            var selected = EditorGlobals.SelectedNodes;
+            if (selected.Count > 0)
+            {
+                foreach (var node in selected)
+                {
+                    if (node == null || node is TerrainData)
+                        continue;
+                    CollectRenderableEntityIdsRecursive(node, destination, ref count);
+                    if (count >= destination.Length)
+                        break;
+                }
+                return count;
             }
 
             if (EditorGlobals.SelectedNode != null)

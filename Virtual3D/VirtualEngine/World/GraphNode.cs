@@ -383,6 +383,16 @@ namespace Virtual3D.World
         public ushort CollisionLayer { get; set; } = 1;
 
         /// <summary>
+        /// Optional editor folder / layer label. Empty = scene-graph root list.
+        /// Root nodes that share the same name are grouped under a folder row in the Scene Graph.
+        /// Does not change transform parent/child hierarchy.
+        /// </summary>
+        [ShowInEditor]
+        [Category("General")]
+        [Description("Editor folder/layer for Scene Graph grouping (empty = ungrouped).")]
+        public string FolderName { get; set; } = "";
+
+        /// <summary>
         /// When set, scene load recreates the procedural mesh via <see cref="PrefabGen"/>.
         /// </summary>
         [Browsable(false)]

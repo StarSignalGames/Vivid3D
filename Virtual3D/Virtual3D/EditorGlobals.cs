@@ -1,7 +1,9 @@
 using Virtual3D.World;
 using Virtual3D.Core;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using VirtualEditor.Gizmos;
 using VirtualEditor.Localization;
@@ -89,6 +91,11 @@ namespace VirtualEditor
         private static GameObject? _selectedObject;
         private static object? _propertyTarget;
         private static bool _propertyTargetPinned;
+        private static readonly List<object> _propertyTargets = new();
+        private static readonly List<GraphNode> _selectedNodes = new();
+
+        /// <summary>All scene nodes in the current multi-selection (primary last-clicked is <see cref="SelectedNode"/>).</summary>
+        public static IReadOnlyList<GraphNode> SelectedNodes => _selectedNodes;
 
         public static bool PropertyTargetPinned
         {
@@ -99,8 +106,18 @@ namespace VirtualEditor
         public static object? PropertyTarget
         {
             get => _propertyTarget;
-            set => _propertyTarget = value;
+            set
+            {
+                _propertyTarget = value;
+                SyncPropertyTargetsListFromPrimary();
+            }
         }
+
+        /// <summary>
+        /// All objects currently bound for Properties multi-edit.
+        /// When Count &lt;= 1, behavior matches a single <see cref="PropertyTarget"/>.
+        /// </summary>
+        public static IReadOnlyList<object> PropertyTargets => _propertyTargets;
 
         public static GameObject? SelectedObject 
         { 
@@ -109,24 +126,162 @@ namespace VirtualEditor
             {
                 _selectedObject = value;
                 if (!_propertyTargetPinned)
+                {
                     _propertyTarget = value;
+                    SyncPropertyTargetsListFromPrimary();
+                }
             }
         }
 
         public static void SetSelection(GraphNode? node, object? propertyTarget, bool pinPropertyTarget)
         {
-            SelectedNode = node;
+            if (!ReferenceEquals(_selectedNode, node))
+                CurrentGizmo?.CancelDrag();
+
+            _selectedNode = node;
+            _selectedNodes.Clear();
+            if (node != null)
+                _selectedNodes.Add(node);
+
             _selectedObject = node;
             _propertyTarget = propertyTarget;
             _propertyTargetPinned = pinPropertyTarget;
+            SyncPropertyTargetsListFromPrimary();
+        }
+
+        /// <summary>
+        /// Replace the scene-node multi-selection. <paramref name="primary"/> is the active
+        /// node (gizmo orientation / Properties primary).
+        /// </summary>
+        public static void SetNodeSelection(IEnumerable<GraphNode?> nodes, GraphNode? primary, bool pinPropertyTarget = false)
+        {
+            CurrentGizmo?.CancelDrag();
+            _selectedNodes.Clear();
+            foreach (var n in nodes)
+            {
+                if (n == null) continue;
+                if (_selectedNodes.Exists(x => ReferenceEquals(x, n))) continue;
+                _selectedNodes.Add(n);
+            }
+
+            if (primary != null && !_selectedNodes.Exists(x => ReferenceEquals(x, primary)))
+                _selectedNodes.Add(primary);
+
+            _selectedNode = primary ?? (_selectedNodes.Count > 0 ? _selectedNodes[_selectedNodes.Count - 1] : null);
+            _selectedObject = _selectedNode;
+            _propertyTargetPinned = pinPropertyTarget;
+            SetPropertyTargets(_selectedNodes, _selectedNode, pinPropertyTarget);
+        }
+
+        /// <summary>Shift-click: add or remove a node from the scene selection.</summary>
+        public static void ToggleNodeInSelection(GraphNode node)
+        {
+            if (node == null) return;
+            CurrentGizmo?.CancelDrag();
+
+            int idx = _selectedNodes.FindIndex(x => ReferenceEquals(x, node));
+            if (idx >= 0)
+            {
+                _selectedNodes.RemoveAt(idx);
+                if (ReferenceEquals(_selectedNode, node))
+                    _selectedNode = _selectedNodes.Count > 0 ? _selectedNodes[_selectedNodes.Count - 1] : null;
+            }
+            else
+            {
+                _selectedNodes.Add(node);
+                _selectedNode = node;
+            }
+
+            _selectedObject = _selectedNode;
+            _propertyTargetPinned = false;
+            SetPropertyTargets(_selectedNodes, _selectedNode, pinPropertyTarget: false);
+        }
+
+        public static bool IsNodeSelected(GraphNode? node)
+        {
+            if (node == null) return false;
+            return _selectedNodes.Exists(x => ReferenceEquals(x, node));
+        }
+
+        /// <summary>
+        /// Nodes the gizmo should transform. Drops descendants of other selected nodes
+        /// so a parent+child pair is not double-moved.
+        /// </summary>
+        public static IReadOnlyList<GraphNode> GetGizmoTransformTargets()
+        {
+            if (_selectedNodes.Count <= 1)
+                return _selectedNodes;
+
+            var result = new List<GraphNode>(_selectedNodes.Count);
+            foreach (var n in _selectedNodes)
+            {
+                bool childOfSelected = false;
+                for (GraphNode? p = n.Parent as GraphNode; p != null; p = p.Parent as GraphNode)
+                {
+                    if (_selectedNodes.Exists(x => ReferenceEquals(x, p)))
+                    {
+                        childOfSelected = true;
+                        break;
+                    }
+                }
+                if (!childOfSelected)
+                    result.Add(n);
+            }
+            return result;
         }
 
         public static void ClearSelection()
         {
-            SelectedNode = null;
+            if (_selectedNode != null || _selectedNodes.Count > 0)
+                CurrentGizmo?.CancelDrag();
+
+            _selectedNode = null;
+            _selectedNodes.Clear();
             _selectedObject = null;
             _propertyTarget = null;
             _propertyTargetPinned = false;
+            _propertyTargets.Clear();
+        }
+
+        /// <summary>
+        /// Bind Properties to one or more targets. <paramref name="primary"/> is shown as the
+        /// main target; shared editable properties apply to every entry in <paramref name="targets"/>.
+        /// </summary>
+        public static void SetPropertyTargets(IEnumerable<object?> targets, object? primary, bool pinPropertyTarget)
+        {
+            _propertyTargets.Clear();
+            foreach (var t in targets)
+            {
+                if (t == null) continue;
+                if (_propertyTargets.Exists(x => ReferenceEquals(x, t))) continue;
+                _propertyTargets.Add(t);
+            }
+
+            if (primary != null && !_propertyTargets.Exists(x => ReferenceEquals(x, primary)))
+                _propertyTargets.Insert(0, primary);
+
+            if (_propertyTargets.Count == 0)
+            {
+                _propertyTarget = null;
+                _propertyTargetPinned = false;
+                return;
+            }
+
+            _propertyTarget = primary ?? _propertyTargets[0];
+            if (_propertyTarget != null && !ReferenceEquals(_propertyTargets[0], _propertyTarget))
+            {
+                _propertyTargets.RemoveAll(x => ReferenceEquals(x, _propertyTarget));
+                _propertyTargets.Insert(0, _propertyTarget);
+            }
+
+            _propertyTargetPinned = pinPropertyTarget;
+        }
+
+        private static void SyncPropertyTargetsListFromPrimary()
+        {
+            _propertyTargets.Clear();
+            if (_propertyTarget != null)
+                _propertyTargets.Add(_propertyTarget);
         }
         public static ObjectEditMode EditMode { get; set; } = ObjectEditMode.Translate;
         public static GizmoSpace GizmoSpace { get; set; } = GizmoSpace.Local;
@@ -219,10 +374,16 @@ namespace VirtualEditor
             get => _selectedNode;
             set
             {
-                if (_selectedNode == value)
+                if (ReferenceEquals(_selectedNode, value)
+                    && _selectedNodes.Count <= 1
+                    && (_selectedNodes.Count == 0 || ReferenceEquals(_selectedNodes[0], value)))
                     return;
+
                 _selectedNode = value;
                 CurrentGizmo?.CancelDrag();
+                _selectedNodes.Clear();
+                if (value != null)
+                    _selectedNodes.Add(value);
             }
         }
 

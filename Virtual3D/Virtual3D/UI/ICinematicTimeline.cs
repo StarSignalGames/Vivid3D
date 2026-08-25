@@ -142,21 +142,31 @@ namespace VirtualEditor.UI
                         }
 
                         var track = lane.Track!;
-                        Vector4 trackTop = theme.TimelineTrackTopColor;
-                        Vector4 trackBottom = theme.TimelineTrackBottomColor;
+                        Vector4 accent = track.TrackColor;
+                        // Tint the timeline row with the track color (keep theme readable).
+                        Vector4 trackTop = Vector4.Lerp(theme.TimelineTrackTopColor, accent, 0.22f);
+                        Vector4 trackBottom = Vector4.Lerp(theme.TimelineTrackBottomColor, accent, 0.16f);
+                        trackTop.W = theme.TimelineTrackTopColor.W;
+                        trackBottom.W = theme.TimelineTrackBottomColor.W;
                         if (track.IsMuted)
                         {
                             trackTop *= new Vector4(0.55f, 0.55f, 0.55f, 1f);
                             trackBottom *= new Vector4(0.55f, 0.55f, 0.55f, 1f);
+                            accent *= new Vector4(0.5f, 0.5f, 0.5f, 1f);
                         }
+                        if (track.IsSoloed)
+                            accent = Vector4.Lerp(accent, new Vector4(1f, 0.85f, 0.2f, 1f), 0.45f);
+
                         renderer.DrawRectVerticalGradient(new Vector2(0, currentY), new Vector2(size.X, lane.Height), trackTop, trackBottom, null);
+                        // Color stripe matching the left track head accent.
+                        renderer.DrawRect(new Vector2(0, currentY), new Vector2(3f, lane.Height), accent, null);
                         renderer.DrawRect(new Vector2(0, currentY + lane.Height - 1), new Vector2(size.X, 1), theme.TimelineTrackSeparatorColor, null);
                         DrawTrackKeyframes(renderer, font, track, new Vector2(0, currentY));
                         currentY += lane.Height;
                     }
 
                     DrawMarkerLines(renderer, font, stickyY, size, theme);
-                    DrawPlayRange(renderer, stickyY, size);
+                    DrawPlayRangeOverlay(renderer, stickyY, size);
                 }
 
                 // 7. Draw Selection Rect
@@ -178,7 +188,10 @@ namespace VirtualEditor.UI
                 renderer.DrawRect(new Vector2(0, stickyY + TimeGuideHeight - 1), new Vector2(size.X, 1), theme.TimelineTrackSeparatorColor, null);
                 DrawTimeGuide(renderer, font, new Vector2(0, stickyY), theme);
 
-                // 9. Playhead on top of ruler + tracks (skip when far off-screen so stem cannot bleed left)
+                // 9. Play-range In/Out mini-playheads on the ruler (above ticks, under main playhead)
+                DrawPlayRangeHandles(renderer, theme, stickyY, size);
+
+                // 10. Playhead on top of ruler + tracks (skip when far off-screen so stem cannot bleed left)
                 if (Cinematic != null)
                 {
                     float playheadX = HorizontalPadding + (Cinematic.CurrentTime - TimeOffset) * ZoomScale;
@@ -258,7 +271,7 @@ namespace VirtualEditor.UI
             }
         }
 
-        private void DrawPlayRange(Draw2D renderer, float stickyY, Vector2 size)
+        private void DrawPlayRangeOverlay(Draw2D renderer, float stickyY, Vector2 size)
         {
             if (Cinematic == null || !Cinematic.UsePlayRange)
                 return;
@@ -268,14 +281,16 @@ namespace VirtualEditor.UI
             float inX = HorizontalPadding + (inn - TimeOffset) * ZoomScale;
             float outX = HorizontalPadding + (outt - TimeOffset) * ZoomScale;
 
-            // Dim regions outside the play range
+            // Dim regions outside the play range (track area in content space)
             float left = HorizontalPadding;
             float right = size.X;
+            float trackTop = TimeGuideHeight;
+            float trackH = Math.Max(0f, size.Y - trackTop);
             if (inX > left)
             {
                 float w = Math.Min(right, inX) - left;
                 if (w > 0)
-                    renderer.DrawRect(new Vector2(left, TimeGuideHeight), new Vector2(w, size.Y - TimeGuideHeight),
+                    renderer.DrawRect(new Vector2(left, trackTop), new Vector2(w, trackH),
                         new Vector4(0f, 0f, 0f, 0.35f), null);
             }
             if (outX < right)
@@ -283,16 +298,89 @@ namespace VirtualEditor.UI
                 float x0 = Math.Max(left, outX);
                 float w = right - x0;
                 if (w > 0)
-                    renderer.DrawRect(new Vector2(x0, TimeGuideHeight), new Vector2(w, size.Y - TimeGuideHeight),
+                    renderer.DrawRect(new Vector2(x0, trackTop), new Vector2(w, trackH),
                         new Vector4(0f, 0f, 0f, 0.35f), null);
             }
-
-            Vector4 grip = new Vector4(0.35f, 0.85f, 0.55f, 1f);
-            renderer.DrawRect(new Vector2(inX - 2f, stickyY), new Vector2(4f, TimeGuideHeight), grip, null);
-            renderer.DrawRect(new Vector2(outX - 2f, stickyY), new Vector2(4f, TimeGuideHeight), grip, null);
-            renderer.DrawRect(new Vector2(inX, stickyY + TimeGuideHeight - 3f), new Vector2(Math.Max(0f, outX - inX), 3f),
-                grip * new Vector4(1, 1, 1, 0.55f), null);
         }
+
+        private void DrawPlayRangeHandles(Draw2D renderer, UITheme theme, float stickyY, Vector2 size)
+        {
+            if (Cinematic == null || !Cinematic.UsePlayRange)
+                return;
+
+            float inn = Cinematic.GetResolvedPlayRangeIn();
+            float outt = Cinematic.GetResolvedPlayRangeOut();
+            float inX = HorizontalPadding + (inn - TimeOffset) * ZoomScale;
+            float outX = HorizontalPadding + (outt - TimeOffset) * ZoomScale;
+
+            // Range highlight strip along the bottom of the sticky ruler
+            float barX = Math.Max(0f, inX);
+            float barW = Math.Max(0f, Math.Min(size.X, outX) - barX);
+            if (barW > 0.5f)
+            {
+                renderer.DrawRect(
+                    new Vector2(barX, stickyY + TimeGuideHeight - 3f),
+                    new Vector2(barW, 3f),
+                    new Vector4(0.3f, 0.9f, 0.55f, 0.55f),
+                    null);
+            }
+
+            Vector4 inAccent = new Vector4(0.25f, 0.92f, 0.55f, 1f);
+            Vector4 outAccent = new Vector4(0.95f, 0.45f, 0.35f, 1f);
+            if (_isDraggingPlayRangeIn)
+                inAccent = Vector4.Lerp(inAccent, Vector4.One, 0.35f);
+            if (_isDraggingPlayRangeOut)
+                outAccent = Vector4.Lerp(outAccent, Vector4.One, 0.35f);
+            if (inX >= -20f && inX <= size.X + 20f)
+                DrawRangeMiniPlayhead(renderer, theme, inX, stickyY, inAccent, isIn: true);
+            if (outX >= -20f && outX <= size.X + 20f)
+                DrawRangeMiniPlayhead(renderer, theme, outX, stickyY, outAccent, isIn: false);
+        }
+
+        /// <summary>
+        /// Compact ruler handle for play-range In/Out — smaller than the main playhead,
+        /// with a bracket tip so In vs Out stay distinguishable while dragging.
+        /// </summary>
+        private void DrawRangeMiniPlayhead(Draw2D renderer, UITheme theme, float x, float stickyY, Vector4 accent, bool isIn)
+        {
+            const float headW = 12f;
+            const float headH = 11f;
+            const float stemW = 2f;
+            float headY = stickyY + 2f;
+            float headX = isIn ? x - 2f : x - headW + 2f;
+            Vector4 darkOutline = theme.TimelinePlayheadOutlineColor;
+            Vector4 headTop = Vector4.Lerp(accent, Vector4.One, 0.35f);
+            Vector4 headBottom = Vector4.Lerp(accent, accent * new Vector4(0.5f, 0.5f, 0.5f, 1f), 0.5f);
+
+            // Short stem through the ruler into the first track row
+            float stemTop = headY + headH - 1f;
+            float stemH = TimeGuideHeight - (stemTop - stickyY) + 10f;
+            renderer.DrawRect(new Vector2(x - 1.5f, stemTop), new Vector2(3f, stemH), darkOutline, null);
+            renderer.DrawRect(new Vector2(x - stemW * 0.5f, stemTop), new Vector2(stemW, stemH), accent, null);
+
+            // Head capsule on the ruler
+            renderer.DrawRoundedRect(new Vector2(headX - 1f, headY - 1f), new Vector2(headW + 2f, headH + 2f), darkOutline, 4f);
+            renderer.DrawRoundedRectGradientVertical(new Vector2(headX, headY), new Vector2(headW, headH), headTop, headBottom, 3.5f);
+            renderer.DrawRoundedRectOutline(new Vector2(headX, headY), new Vector2(headW, headH), darkOutline, 3.5f, 1.25f);
+
+            // Bracket notch: In opens right, Out opens left
+            float notchY = headY + 2.5f;
+            float notchH = headH - 5f;
+            if (isIn)
+            {
+                renderer.DrawRect(new Vector2(headX + 2f, notchY), new Vector2(2f, notchH), darkOutline, null);
+                renderer.DrawRect(new Vector2(headX + 2f, notchY), new Vector2(5f, 2f), darkOutline, null);
+                renderer.DrawRect(new Vector2(headX + 2f, notchY + notchH - 2f), new Vector2(5f, 2f), darkOutline, null);
+            }
+            else
+            {
+                renderer.DrawRect(new Vector2(headX + headW - 4f, notchY), new Vector2(2f, notchH), darkOutline, null);
+                renderer.DrawRect(new Vector2(headX + headW - 7f, notchY), new Vector2(5f, 2f), darkOutline, null);
+                renderer.DrawRect(new Vector2(headX + headW - 7f, notchY + notchH - 2f), new Vector2(5f, 2f), darkOutline, null);
+            }
+        }
+
+        private const float PlayRangeHandleHitPx = 10f;
 
         private bool HitPlayRangeGrip(Vector2 localMouse, out bool hitIn)
         {
@@ -302,9 +390,20 @@ namespace VirtualEditor.UI
 
             float inX = HorizontalPadding + (Cinematic.GetResolvedPlayRangeIn() - TimeOffset) * ZoomScale;
             float outX = HorizontalPadding + (Cinematic.GetResolvedPlayRangeOut() - TimeOffset) * ZoomScale;
-            if (Math.Abs(localMouse.X - inX) <= 6f) { hitIn = true; return true; }
-            if (Math.Abs(localMouse.X - outX) <= 6f) { hitIn = false; return true; }
-            return false;
+            float dIn = Math.Abs(localMouse.X - inX);
+            float dOut = Math.Abs(localMouse.X - outX);
+
+            bool inHit = dIn <= PlayRangeHandleHitPx;
+            bool outHit = dOut <= PlayRangeHandleHitPx;
+            if (!inHit && !outHit)
+                return false;
+
+            // Prefer the closer handle when In/Out are near each other.
+            if (inHit && outHit)
+                hitIn = dIn <= dOut;
+            else
+                hitIn = inHit;
+            return true;
         }
 
         /// <summary>
@@ -1280,6 +1379,7 @@ namespace VirtualEditor.UI
                     if (Cinematic.PlayRangeOut <= Cinematic.PlayRangeIn)
                         Cinematic.PlayRangeOut = Cinematic.PlayRangeIn + 1f;
                     Cinematic.UsePlayRange = true;
+                    Cinematic.EnsurePlayheadInPlayRange();
                     GameUI.ActiveContextMenu = null;
                 }));
                 _contextMenu.AddItem(new IMenuItem(Loc.T("Set Out Here"), () =>
@@ -1288,6 +1388,7 @@ namespace VirtualEditor.UI
                     if (Cinematic.PlayRangeOut <= Cinematic.PlayRangeIn)
                         Cinematic.PlayRangeIn = Math.Max(0f, Cinematic.PlayRangeOut - 1f);
                     Cinematic.UsePlayRange = true;
+                    Cinematic.EnsurePlayheadInPlayRange();
                     GameUI.ActiveContextMenu = null;
                 }));
                 _contextMenu.AddItem(new IMenuItem(
@@ -1300,6 +1401,7 @@ namespace VirtualEditor.UI
                             Cinematic.PlayRangeIn = 0f;
                             Cinematic.PlayRangeOut = Cinematic.GetEffectiveDuration();
                         }
+                        Cinematic.EnsurePlayheadInPlayRange();
                         GameUI.ActiveContextMenu = null;
                     }));
                 _contextMenu.AddItem(new IMenuItem(
@@ -1485,6 +1587,8 @@ namespace VirtualEditor.UI
                         Cinematic.PlayRangeOut = Math.Max(t, Cinematic.GetResolvedPlayRangeIn() + 0.05f);
                         Cinematic.UsePlayRange = true;
                     }
+                    // Keep the main playhead inside the edited window (don't end playback / jump to 0).
+                    Cinematic.EnsurePlayheadInPlayRange();
                 }
             }
             else if (_isPanning)

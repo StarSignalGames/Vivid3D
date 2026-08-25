@@ -34,6 +34,8 @@ namespace VirtualEditor.Gizmos
         private string? _activeAxis = null; // "X", "Y", "Z", "XY", "YZ", or "XZ"
         private Vector3 _initialNodePos = Vector3.Zero;
         private Vector3 _initialWorldNodePos = Vector3.Zero;
+        private Vector3 _initialPivotWorld = Vector3.Zero;
+        private List<GizmoMultiTransform.PoseBaseline> _baselines = new();
         /// <summary>Frozen camera-facing plane normal for the whole drag (axis or plane translate).</summary>
         private Vector3 _dragPlaneNormal = Vector3.UnitY;
         /// <summary>Signed axis distance (or unused for plane) at mouse-down.</summary>
@@ -68,7 +70,7 @@ namespace VirtualEditor.Gizmos
             _isDragging = true;
             _initialMousePos = mousePos;
             CaptureTranslateBaseline(mousePos, camera, viewportSize);
-            GizmoTransformHistory.Capture(EditorGlobals.SelectedNode, "Move");
+            GizmoTransformHistory.CaptureSelection("Move");
             UpdateHandleVisibility();
             return true;
         }
@@ -88,8 +90,8 @@ namespace VirtualEditor.Gizmos
                 return;
 
             Position = _isDragging
-                ? GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode)
-                : EditorGlobals.SelectedNode.WorldPosition;
+                ? _initialPivotWorld + _lastGoodWorldDelta
+                : GizmoMultiTransform.GetLivePivotWorld();
             Vector3 cameraPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
             float distance = Math.Max((Position - cameraPos).Length, 1e-3f);
             RootNode.LocalScale = new Vector3(distance * 0.264f);
@@ -106,8 +108,12 @@ namespace VirtualEditor.Gizmos
                 return;
 
             // Keep the frozen drag plane; only re-baseline distances so re-entry doesn't jump/flip.
+            _baselines = GizmoMultiTransform.CaptureBaselines();
             _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-            _initialWorldNodePos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld = _baselines.Count > 0
+                ? GizmoMultiTransform.CentroidWorld(_baselines)
+                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialWorldNodePos = _initialPivotWorld;
             _lastGoodWorldDelta = Vector3.Zero;
             _initialMousePos = mousePos;
 
@@ -136,8 +142,12 @@ namespace VirtualEditor.Gizmos
             if (_activeAxis == null || EditorGlobals.SelectedNode == null || RootNode == null)
                 return;
 
+            _baselines = GizmoMultiTransform.CaptureBaselines();
             _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-            _initialWorldNodePos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld = _baselines.Count > 0
+                ? GizmoMultiTransform.CentroidWorld(_baselines)
+                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialWorldNodePos = _initialPivotWorld;
             _lastGoodWorldDelta = Vector3.Zero;
 
             Vector3 axisX = GizmoDragMath.SafeNormalize(RootNode.WorldMatrix.Row0.Xyz, Vector3.UnitX);
@@ -214,7 +224,9 @@ namespace VirtualEditor.Gizmos
             else if (deltaLenSq > maxDelta * maxDelta)
                 worldDelta *= maxDelta / MathF.Sqrt(deltaLenSq);
 
-            if (EditorGlobals.SelectedNode.Parent is GraphNode parentNode)
+            if (_baselines.Count > 0)
+                GizmoMultiTransform.ApplyWorldTranslation(_baselines, worldDelta);
+            else if (EditorGlobals.SelectedNode.Parent is GraphNode parentNode)
             {
                 Matrix4 invParentWorld = Matrix4.Invert(parentNode.WorldMatrix);
                 Vector3 localDelta = Vector3.TransformVector(worldDelta, invParentWorld);
@@ -229,12 +241,12 @@ namespace VirtualEditor.Gizmos
                     EditorGlobals.SelectedNode.LocalPosition = next;
             }
 
-            Vector3 worldPos = GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            Vector3 worldPos = _initialPivotWorld + worldDelta;
             Position = worldPos;
             RootNode.LocalPosition = worldPos;
 
             GizmoDragMath.BuildTranslateVisualEndpoints(
-                _initialWorldNodePos,
+                _initialPivotWorld,
                 worldPos,
                 _activeAxis,
                 axisX,

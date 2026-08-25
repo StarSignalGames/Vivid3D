@@ -439,6 +439,11 @@ namespace Virtual3D.World
         public bool IsDirty { get; set; } = true;
         public bool StructureDirty { get; set; } = true;
 
+        /// <summary>
+        /// Scene Graph folder headers that are collapsed in the editor (by <see cref="GraphNode.FolderName"/>).
+        /// </summary>
+        public List<string> CollapsedFolders { get; set; } = new List<string>();
+
         /// <summary>Optional HudBase script class name for this scene (see Tools → Scene Settings).</summary>
         [ShowInEditor]
         [ClassReference(typeof(HudBase))]

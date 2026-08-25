@@ -18,6 +18,9 @@ namespace Virtual3D.UI
         private float _visualPos;
         private bool _isAnimating;
 
+        /// <summary>When set, drawn instead of ON/OFF (multi-select mixed values).</summary>
+        public string? StateTextOverride { get; set; }
+
         [ShowInEditor]
         [Category("State")]
         public bool IsOn
@@ -77,6 +80,7 @@ namespace Virtual3D.UI
             base.OnMouseDown(button);
             if (button == MouseButton.Left && IsHovered)
             {
+                StateTextOverride = null;
                 SetIsOn(!_isOn, animate: true);
                 OnValueChanged?.Invoke(_isOn);
             }
@@ -115,14 +119,17 @@ namespace Virtual3D.UI
 
             Font? drawFont = theme.Font ?? font ?? GameUI.CurrentFont;
             float textScale = 0.52f;
-            string stateText = _visualPos > 0.5f ? "ON" : "OFF";
+            string stateText = !string.IsNullOrEmpty(StateTextOverride)
+                ? StateTextOverride
+                : (_visualPos > 0.5f ? "ON" : "OFF");
             float textY = drawFont != null
                 ? (Size.Y - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale
                 : (Size.Y - 10f) * 0.5f;
 
             if (drawFont != null)
             {
-                Vector4 textColor = theme.PropHeaderTextColor * new Vector4(1f, 1f, 1f, 0.32f + _visualPos * 0.38f);
+                Vector4 textColor = theme.PropHeaderTextColor * new Vector4(1f, 1f, 1f,
+                    string.IsNullOrEmpty(StateTextOverride) ? (0.32f + _visualPos * 0.38f) : 0.85f);
                 drawFont.DrawString(renderer, stateText, new Vector2(ContentLeft, textY), textScale, textColor);
             }
 

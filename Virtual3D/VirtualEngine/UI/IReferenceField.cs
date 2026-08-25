@@ -21,6 +21,9 @@ namespace Virtual3D.UI
         /// <summary>Text shown when no value is assigned.</summary>
         public string Placeholder { get; set; } = "Drop here";
 
+        /// <summary>When set, shown instead of <see cref="DisplayText"/> (e.g. multi-select &lt;Diff&gt;).</summary>
+        public string? PlaceholderOverride { get; set; }
+
         /// <summary>Only payloads whose resolved type is assignable to this type are accepted.</summary>
         public Type FilterType { get; set; } = typeof(object);
 
@@ -103,7 +106,8 @@ namespace Virtual3D.UI
 
             float scale = 0.74f;
             float ty = (Size.Y - drawFont.Height * scale) * 0.5f + drawFont.Ascent * scale;
-            drawFont.DrawString(renderer, DisplayText, new Vector2(textX, ty), scale, textColor);
+            string text = !string.IsNullOrEmpty(PlaceholderOverride) ? PlaceholderOverride : DisplayText;
+            drawFont.DrawString(renderer, text, new Vector2(textX, ty), scale, textColor);
 
             if (HasValue)
             {

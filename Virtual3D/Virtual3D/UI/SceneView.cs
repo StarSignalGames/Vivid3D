@@ -999,6 +999,14 @@ namespace VirtualEditor.UI
             NodeInteractionSystem.UpdateCenterPick(
                 allowClickInput: ProjectInfo.CurrentRunMode == RunMode.Playing);
 
+            // While a scene file is loading, skip IBL GPU work — concurrent HDR bake +
+            // mesh/texture import during Bake has caused ErrorDeviceLost.
+            if (EditorGlobals.IsSceneLoading)
+            {
+                // fall through to camera update below
+            }
+            else
+            {
             // IBL task is created at init, but ProjectPath may still be empty on the first
             // SceneView frame — retry until the HDR is found so we don't stay on white stubs.
             // Always re-check: mid-play OpenScene updates EnvironmentHdrPath without disposing
@@ -1080,6 +1088,7 @@ namespace VirtualEditor.UI
                     Console.WriteLine("[SceneView] IBL Task Completed Successfully.");
                 }
             }
+            } // end !IsSceneLoading IBL block
 
             if (EditorCameraNode != null && ProjectInfo.CurrentRunMode != RunMode.Playing)
             {
@@ -1858,8 +1867,11 @@ namespace VirtualEditor.UI
 
                         if (!sceneHit.Hit || sceneHit.HitNode == null)
                         {
-                            EditorGlobals.ClearSelection();
-                            Console.WriteLine("[SceneView] Clicked empty space, deselecting.");
+                            if (!IsShiftHeld())
+                            {
+                                EditorGlobals.ClearSelection();
+                                Console.WriteLine("[SceneView] Clicked empty space, deselecting.");
+                            }
                         }
                     }
                 }
@@ -2555,9 +2567,18 @@ namespace VirtualEditor.UI
 
         private void CommitIconSelection(GraphNode node)
         {
-            EditorGlobals.PropertyTargetPinned = false;
-            EditorGlobals.SelectedNode = node;
-            EditorGlobals.SelectedObject = node;
+            if (IsShiftHeld() && EditorGlobals.CurrentSelectMode == SelectMode.Node)
+            {
+                EditorGlobals.ToggleNodeInSelection(node);
+                return;
+            }
+
+            EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
+        }
+
+        private static bool IsShiftHeld()
+        {
+            return GameInput.IsKeyDown(Keys.LeftShift) || GameInput.IsKeyDown(Keys.RightShift);
         }
 
         private static bool IsGizmoAxisNode(GraphNode node)
@@ -2591,7 +2612,10 @@ namespace VirtualEditor.UI
             var hitNode = sceneHit.HitNode!;
             if (EditorGlobals.CurrentSelectMode == SelectMode.Node)
             {
-                EditorGlobals.SetSelection(hitNode, hitNode, pinPropertyTarget: false);
+                if (IsShiftHeld())
+                    EditorGlobals.ToggleNodeInSelection(hitNode);
+                else
+                    EditorGlobals.SetSelection(hitNode, hitNode, pinPropertyTarget: false);
             }
             else if (EditorGlobals.CurrentSelectMode == SelectMode.Mesh)
             {

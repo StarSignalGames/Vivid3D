@@ -117,6 +117,8 @@ namespace Virtual3D.Core
             public float InteractionRange { get; set; } = 3.0f;
             public string InteractionCollision { get; set; } = "Tris";
             public int CollisionLayer { get; set; } = 1;
+            /// <summary>Editor Scene Graph folder/layer (empty = ungrouped).</summary>
+            public string FolderName { get; set; } = "";
 
             public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
             public List<ComponentData> Components { get; set; } = new List<ComponentData>();
@@ -279,6 +281,8 @@ namespace Virtual3D.Core
             public CameraComponentData? EditorCameraSettings { get; set; }
             public RenderSettingsData? RenderSettings { get; set; }
             public List<PostProcessData>? PostProcesses { get; set; }
+            /// <summary>Collapsed Scene Graph folder names (editor UI state).</summary>
+            public List<string>? CollapsedFolders { get; set; }
             public List<NodeData> Roots { get; set; } = new List<NodeData>();
         }
 
@@ -808,6 +812,9 @@ namespace Virtual3D.Core
             scene.StartEvent = graph.StartEvent;
             scene.GuiTheme = graph.GuiTheme.ToString();
             scene.GuiFontPath = graph.GuiFontPath;
+            scene.CollapsedFolders = graph.CollapsedFolders != null && graph.CollapsedFolders.Count > 0
+                ? new List<string>(graph.CollapsedFolders)
+                : null;
 
             // Save render settings
             scene.RenderSettings = new RenderSettingsData
@@ -1183,6 +1190,9 @@ namespace Virtual3D.Core
                 graph.ConversationUI = scene.ConversationUI;
                 graph.StartEvent = scene.StartEvent;
                 graph.GuiFontPath = scene.GuiFontPath;
+                graph.CollapsedFolders = scene.CollapsedFolders != null
+                    ? new List<string>(scene.CollapsedFolders)
+                    : new List<string>();
                 if (!string.IsNullOrWhiteSpace(scene.GuiTheme)
                     && System.Enum.TryParse(scene.GuiTheme, ignoreCase: true, out Virtual3D.UI.ThemeKind guiTheme))
                 {
@@ -1342,13 +1352,10 @@ namespace Virtual3D.Core
                     RtSettings.TemporalHistory = scene.RenderSettings.RtTemporalHistory;
                     RtSettings.Clamp();
 
-                    // Mid-play OpenScene / GameState.SetScene apply HdrPath here — SceneView (or
-                    // other IBL hosts) must restart probes; editor File→Open already notifies.
-                    try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
-                    }
+                    // Do NOT invoke OnSceneRenderSettingsApplied here. That restarts IBL HDR
+                    // bake on the GPU while the rest of the scene is still loading meshes/
+                    // textures and will Bake shortly — concurrent submits → ErrorDeviceLost.
+                    // Notify after Bake (below) once the graph is built.
                 }
 
                 ApplyPostProcesses(scene.PostProcesses, GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
@@ -1418,6 +1425,13 @@ namespace Virtual3D.Core
                 // system yet. After Bake, bind + preview-play so afterburners/etc. render.
                 BindParticleFxAfterSceneLoad(graph, renderer);
 
+                // Safe to restart IBL now that mesh/texture import for this load is done.
+                try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                }
+
                 string? navigationPath = scene.NavigationPath;
                 if (string.IsNullOrEmpty(navigationPath) && !string.IsNullOrEmpty(filePath))
                     navigationPath = ResourceManager.GetNavigationRelativePath(filePath);
@@ -1462,6 +1476,9 @@ namespace Virtual3D.Core
                 _deferredReferences.Clear();
                 _currentSceneDirectory = null;
                 Console.WriteLine($"[SceneSerializer] Error loading scene: {ex.Message}");
+                if (ex.InnerException != null)
+                    Console.WriteLine($"[SceneSerializer] Inner: {ex.InnerException.Message}");
+                Console.WriteLine(ex.StackTrace);
                 throw;
             }
             finally
@@ -1540,7 +1557,8 @@ namespace Virtual3D.Core
                 Interaction = node.Interaction,
                 InteractionRange = node.InteractionRange,
                 InteractionCollision = node.InteractionCollision.ToString(),
-                CollisionLayer = node.CollisionLayer
+                CollisionLayer = node.CollisionLayer,
+                FolderName = node.FolderName ?? ""
             };
 
             // Custom properties for custom node subclasses
@@ -2412,6 +2430,7 @@ namespace Virtual3D.Core
             else
                 node.InteractionCollision = InteractionCollisionType.Tris;
             node.CollisionLayer = (ushort)data.CollisionLayer;
+            node.FolderName = data.FolderName ?? "";
 
             string logicGraphPath = GetPropString(data.Properties, "LogicGraphPath");
             if (!string.IsNullOrEmpty(logicGraphPath))

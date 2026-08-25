@@ -169,7 +169,9 @@ namespace Virtual3D.World
 
         public override void ScrubAudio(float time, object? context = null)
         {
-            if (context is GameCine cine && !cine.IsTrackAudible(this))
+            GameCine? cine = context as GameCine
+                ?? (context as CinePlaybackContext)?.Cinematic;
+            if (cine != null && !cine.IsTrackAudible(this))
             {
                 StopAudio();
                 return;

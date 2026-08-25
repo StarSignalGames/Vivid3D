@@ -94,30 +94,20 @@ namespace Virtual3D.UI
             /// <summary>
             /// Resolves a property by name when the runtime type has ambiguous matches
             /// (same name, different declaring types / property types).
+            /// Never returns a <see cref="PropertyInfo"/> that cannot be invoked on
+            /// <paramref name="actualTarget"/> (avoids TargetException on multi-select).
             /// </summary>
             private static PropertyInfo ResolveProperty(object actualTarget, PropertyInfo info)
             {
-                Type runtimeType = actualTarget.GetType();
-                if (info.ReflectedType == runtimeType || info.DeclaringType == runtimeType)
+                if (TryResolvePropertyForTarget(actualTarget, info, out var resolved))
+                    return resolved;
+                // Only reuse original metadata when it was reflected on this exact runtime type.
+                if (info.ReflectedType == actualTarget.GetType()
+                    && info.DeclaringType != null
+                    && info.DeclaringType.IsInstanceOfType(actualTarget))
                     return info;
-
-                try
-                {
-                    return runtimeType.GetProperty(info.Name, BindingFlags.Public | BindingFlags.Instance) ?? info;
-                }
-                catch (AmbiguousMatchException)
-                {
-                    PropertyInfo[] matches = runtimeType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                        .Where(p => p.Name == info.Name)
-                        .ToArray();
-                    if (matches.Length == 0)
-                        return info;
-                    if (matches.Length == 1)
-                        return matches[0];
-                    return matches.FirstOrDefault(p => p.PropertyType == info.PropertyType)
-                        ?? matches.FirstOrDefault(p => p.DeclaringType == info.DeclaringType)
-                        ?? matches[0];
-                }
+                throw new TargetException(
+                    $"Object type '{actualTarget.GetType().FullName}' does not match target type '{info.ReflectedType?.FullName ?? info.DeclaringType?.FullName}'.");
             }
 
             public T? GetCustomAttribute<T>() where T : Attribute
@@ -202,6 +192,9 @@ namespace Virtual3D.UI
         public static Action<NodeComponent>? OnMeshMaterialAssigned;
 
         private object? _target;
+        private readonly List<object> _extraTargets = new();
+        /// <summary>Per-target values at focus-gain, so multi undo works after live WritePropertyToAllTargets.</summary>
+        private List<(object Target, object? OldValue)>? _multiEditBaselines;
         private IVBox _rootContainer;
         private IScrollContainer _scroller;
         private IVBox _propertiesContainer;
@@ -227,12 +220,413 @@ namespace Virtual3D.UI
                 if (_target != value)
                 {
                     _target = value;
+                    _extraTargets.Clear();
                     _manualProperties = null; // Clear manual properties when target is set
                     _binders.Clear(); // Clear immediately to prevent SyncBoundProperties crash before rebuild
                     CaptureDefaultValues();
                     RebuildUI();
                 }
             }
+        }
+
+        /// <summary>
+        /// Primary + additional targets for multi-edit. Shared properties apply to all.
+        /// </summary>
+        public void SetTargets(object? primary, IEnumerable<object>? additional)
+        {
+            _manualProperties = null;
+            _binders.Clear();
+            _extraTargets.Clear();
+            _target = primary;
+            if (additional != null)
+            {
+                foreach (var t in additional)
+                {
+                    if (t == null || ReferenceEquals(t, primary)) continue;
+                    if (_extraTargets.Exists(x => ReferenceEquals(x, t))) continue;
+                    _extraTargets.Add(t);
+                }
+            }
+            CaptureDefaultValues();
+            RebuildUI();
+        }
+
+        public bool HasMultipleTargets => _extraTargets.Count > 0 && _target != null;
+
+        private static PropertyInfo ResolvePropertyInfo(object actualTarget, PropertyInfo info)
+        {
+            if (TryResolvePropertyForTarget(actualTarget, info, out var resolved))
+                return resolved;
+            throw new TargetException(
+                $"Object type '{actualTarget.GetType().FullName}' does not match target type '{info.ReflectedType?.FullName ?? info.DeclaringType?.FullName}'.");
+        }
+
+        // Thin wrapper so helpers outside PropertyData can resolve ambiguous members.
+        private static PropertyInfo PropertyDataResolve(object actualTarget, PropertyInfo info)
+            => ResolvePropertyInfo(actualTarget, info);
+
+        /// <summary>
+        /// Finds a property on <paramref name="actualTarget"/>'s runtime type that matches
+        /// <paramref name="info"/> by name / declaring type / property type.
+        /// Always returns a <see cref="PropertyInfo"/> whose <see cref="MemberInfo.ReflectedType"/>
+        /// is compatible with the target — never reuse another subclass's PropertyInfo
+        /// (that causes TargetException on GetValue/SetValue across CineAudioTrack vs CineNarrationTrack etc.).
+        /// </summary>
+        private static bool TryResolvePropertyForTarget(object actualTarget, PropertyInfo info, out PropertyInfo resolved)
+        {
+            resolved = null!;
+            if (actualTarget == null || info == null) return false;
+
+            Type runtimeType = actualTarget.GetType();
+
+            // Same runtime type — original metadata is valid.
+            if (info.ReflectedType == runtimeType
+                && info.DeclaringType != null
+                && info.DeclaringType.IsInstanceOfType(actualTarget))
+            {
+                resolved = info;
+                return true;
+            }
+
+            PropertyInfo[] matches;
+            try
+            {
+                PropertyInfo? single = runtimeType.GetProperty(info.Name, BindingFlags.Public | BindingFlags.Instance);
+                matches = single != null
+                    ? new[] { single }
+                    : Array.Empty<PropertyInfo>();
+            }
+            catch (AmbiguousMatchException)
+            {
+                matches = runtimeType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .Where(p => p.Name == info.Name)
+                    .ToArray();
+            }
+
+            if (matches.Length == 0)
+                return false;
+
+            PropertyInfo? best = matches.FirstOrDefault(p =>
+                    p.DeclaringType == info.DeclaringType && p.PropertyType == info.PropertyType)
+                ?? matches.FirstOrDefault(p =>
+                    p.PropertyType == info.PropertyType
+                    && p.DeclaringType != null
+                    && p.DeclaringType.IsInstanceOfType(actualTarget))
+                ?? matches.FirstOrDefault(p => p.DeclaringType == info.DeclaringType)
+                ?? matches.FirstOrDefault(p =>
+                    p.DeclaringType != null && p.DeclaringType.IsInstanceOfType(actualTarget));
+
+            if (best == null || best.DeclaringType == null || !best.DeclaringType.IsInstanceOfType(actualTarget))
+                return false;
+
+            // Same name but unrelated property type → not a shared editable field.
+            if (best.PropertyType != info.PropertyType
+                && !info.PropertyType.IsAssignableFrom(best.PropertyType)
+                && !best.PropertyType.IsAssignableFrom(info.PropertyType))
+                return false;
+
+            resolved = best;
+            return true;
+        }
+
+        private bool IsSharedAcrossExtraTargets(PropertyData prop)
+        {
+            if (prop.Info == null || _extraTargets.Count == 0) return true;
+            // Component/interaction-scoped rows are single-target only for now.
+            if (prop.TargetObject != null && !ReferenceEquals(prop.TargetObject, _target))
+                return false;
+            // Lists are mutated in place — not safe to fan out across multi-select.
+            if (prop.PropertyType != null && prop.PropertyType.IsGenericType
+                && prop.PropertyType.GetGenericTypeDefinition() == typeof(List<>))
+                return false;
+
+            foreach (var t in _extraTargets)
+            {
+                if (!TryFindWritableProperty(t, prop, out _))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool TryFindWritableProperty(object target, PropertyData prop, out PropertyInfo pi)
+        {
+            pi = null!;
+            if (prop.Info == null) return false;
+            if (!TryResolvePropertyForTarget(target, prop.Info, out pi))
+                return false;
+            return pi.CanWrite;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="newVal"/> to the primary target and every multi-select extra
+        /// that exposes the same property (live typing / toggles before undo commit).
+        /// </summary>
+        private void WritePropertyToAllTargets(PropertyData prop, object? newVal)
+        {
+            prop.SetValue(_target, newVal);
+
+            if (_target is GameObject primaryGo)
+                primaryGo.SaveConfig();
+
+            if (prop.Info == null || _extraTargets.Count == 0)
+                return;
+            if (prop.TargetObject != null && !ReferenceEquals(prop.TargetObject, _target))
+                return;
+
+            foreach (var t in _extraTargets)
+            {
+                if (!TryFindWritableProperty(t, prop, out var pi))
+                    continue;
+                object? converted = CoerceValue(newVal, pi.PropertyType);
+                try
+                {
+                    pi.SetValue(t, converted);
+                }
+                catch (TargetException)
+                {
+                    continue;
+                }
+
+                if (t is GameObject go) go.SaveConfig();
+                if (t is NodeComponent comp && comp.Owner?.Graph != null)
+                {
+                    comp.Owner.Graph.IsDirty = true;
+                    GameRenderer.InvalidateAllCaches();
+                }
+                else if (t is GraphNode gn && gn.Graph != null)
+                {
+                    gn.Graph.IsDirty = true;
+                    GameRenderer.InvalidateAllCaches();
+                }
+            }
+        }
+
+        private object? CoerceValue(object? value, Type targetType)
+        {
+            if (value == null) return null;
+            Type nonNull = Nullable.GetUnderlyingType(targetType) ?? targetType;
+            if (nonNull.IsInstanceOfType(value)) return value;
+            try
+            {
+                if (nonNull.IsEnum)
+                {
+                    if (value is string s) return Enum.Parse(nonNull, s);
+                    return Enum.ToObject(nonNull, value);
+                }
+                return Convert.ChangeType(value, nonNull, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return value;
+            }
+        }
+
+        private static bool ValuesEqual(object? a, object? b)
+        {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            if (a is float fa && b is float fb) return Math.Abs(fa - fb) < 0.0001f;
+            if (a is double da && b is double db) return Math.Abs(da - db) < 0.0001;
+            return Equals(a, b);
+        }
+
+        /// <summary>
+        /// Localized label for mixed multi-select property values (default <c>&lt;Diff&gt;</c>).
+        /// Wired from the editor via <see cref="MixedValueLabelProvider"/>.
+        /// </summary>
+        public static Func<string>? MixedValueLabelProvider { get; set; }
+
+        private static string MixedValueLabel => MixedValueLabelProvider?.Invoke() ?? "<Diff>";
+
+        private readonly struct DisplayValue
+        {
+            public object? Value { get; }
+            public bool IsMixed { get; }
+            public DisplayValue(object? value, bool isMixed)
+            {
+                Value = value;
+                IsMixed = isMixed;
+            }
+        }
+
+        /// <summary>
+        /// Value shown in the inspector for the current target set.
+        /// When multi-selected targets disagree, <see cref="DisplayValue.IsMixed"/> is true.
+        /// </summary>
+        private DisplayValue GetDisplayValue(PropertyData prop)
+        {
+            object? primary = prop.GetValue(_target);
+            if (_extraTargets.Count == 0)
+                return new DisplayValue(primary, false);
+
+            foreach (var t in _extraTargets)
+            {
+                if (!TryFindWritableProperty(t, prop, out var pi))
+                    return new DisplayValue(primary, true);
+                object? v = pi.GetValue(t);
+                if (!ValuesEqual(primary, v))
+                    return new DisplayValue(primary, true);
+            }
+            return new DisplayValue(primary, false);
+        }
+
+        /// <summary>
+        /// Per-component mixed check for Vector2/3/4 fields.
+        /// </summary>
+        private bool IsVectorComponentMixed(PropertyData prop, int vectorIndex)
+        {
+            if (_extraTargets.Count == 0 || vectorIndex < 0) return false;
+            object? primary = prop.GetValue(_target);
+            if (primary == null) return true;
+            double p = GetVectorValue(primary, vectorIndex);
+            foreach (var t in _extraTargets)
+            {
+                if (!TryFindWritableProperty(t, prop, out var pi))
+                    return true;
+                object? v = pi.GetValue(t);
+                if (v == null) return true;
+                if (Math.Abs(GetVectorValue(v, vectorIndex) - p) > 0.0001)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool AnyExtraDiffers(PropertyData prop, object? newVal)
+        {
+            foreach (var t in _extraTargets)
+            {
+                if (!TryFindWritableProperty(t, prop, out var pi))
+                    continue;
+                if (!ValuesEqual(pi.GetValue(t), newVal))
+                    return true;
+            }
+            return false;
+        }
+
+        private bool ShouldCommitPropertyChange(PropertyData prop, object? oldPrimary, object? newVal)
+        {
+            if (!Equals(oldPrimary, newVal))
+                return true;
+            return _extraTargets.Count > 0 && AnyExtraDiffers(prop, newVal);
+        }
+
+        private void CaptureMultiEditBaselines(PropertyData prop)
+        {
+            _multiEditBaselines = null;
+            if (_target == null || prop.Info == null || _extraTargets.Count == 0)
+                return;
+            if (prop.TargetObject != null && !ReferenceEquals(prop.TargetObject, _target))
+                return;
+
+            var list = new List<(object Target, object? OldValue)>(_extraTargets.Count + 1)
+            {
+                (_target, prop.GetValue(_target))
+            };
+            foreach (var t in _extraTargets)
+            {
+                if (!TryFindWritableProperty(t, prop, out var pi))
+                    continue;
+                list.Add((t, pi.GetValue(t)));
+            }
+            _multiEditBaselines = list;
+        }
+
+        private void ClearMultiEditBaselines() => _multiEditBaselines = null;
+
+        /// <summary>
+        /// Records undo and fans the edit out to extra multi-select targets.
+        /// Call after the primary target has already been written (existing call-site pattern),
+        /// or with <paramref name="primaryAlreadyApplied"/> false to write primary as well.
+        /// When <see cref="_multiEditBaselines"/> is set (focus-gain capture), those old values
+        /// are used so undo stays correct after live multi writes.
+        /// </summary>
+        private void PushPropertyChange(
+            PropertyData prop,
+            object? targetObj,
+            object? oldVal,
+            object? newVal,
+            string? description = null,
+            bool primaryAlreadyApplied = true)
+        {
+            if (prop.Info == null || targetObj == null) return;
+
+            var extras = new List<object>();
+            if (prop.TargetObject == null || ReferenceEquals(prop.TargetObject, _target))
+            {
+                foreach (var t in _extraTargets)
+                {
+                    if (TryFindWritableProperty(t, prop, out _))
+                        extras.Add(t);
+                }
+            }
+
+            if (extras.Count == 0)
+            {
+                var pi = PropertyDataResolve(targetObj, prop.Info);
+                if (!primaryAlreadyApplied)
+                    pi.SetValue(targetObj, CoerceValue(newVal, pi.PropertyType));
+                HistoryManager.Push(new PropertyChangeCommand(targetObj, pi, oldVal, newVal, description));
+                ClearMultiEditBaselines();
+                return;
+            }
+
+            var entries = new List<MultiPropertyChangeCommand.Entry>();
+            var primaryPi = PropertyDataResolve(targetObj, prop.Info);
+            object? primaryNew = CoerceValue(newVal, primaryPi.PropertyType);
+            object? primaryOld = oldVal;
+            if (_multiEditBaselines != null)
+            {
+                foreach (var b in _multiEditBaselines)
+                {
+                    if (ReferenceEquals(b.Target, targetObj))
+                    {
+                        primaryOld = b.OldValue;
+                        break;
+                    }
+                }
+            }
+
+            if (!primaryAlreadyApplied)
+                primaryPi.SetValue(targetObj, primaryNew);
+            entries.Add(new MultiPropertyChangeCommand.Entry(targetObj, primaryPi, primaryOld, primaryNew));
+
+            foreach (var t in extras)
+            {
+                if (!TryFindWritableProperty(t, prop, out var pi))
+                    continue;
+                object? converted = CoerceValue(newVal, pi.PropertyType);
+                object? old = pi.GetValue(t);
+                if (_multiEditBaselines != null)
+                {
+                    foreach (var b in _multiEditBaselines)
+                    {
+                        if (ReferenceEquals(b.Target, t))
+                        {
+                            old = b.OldValue;
+                            break;
+                        }
+                    }
+                }
+
+                if (!ValuesEqual(old, converted))
+                    pi.SetValue(t, converted);
+
+                if (t is GameObject go) go.SaveConfig();
+                if (t is NodeComponent comp && comp.Owner?.Graph != null)
+                {
+                    comp.Owner.Graph.IsDirty = true;
+                    GameRenderer.InvalidateAllCaches();
+                }
+                else if (t is GraphNode gn && gn.Graph != null)
+                {
+                    gn.Graph.IsDirty = true;
+                    GameRenderer.InvalidateAllCaches();
+                }
+                entries.Add(new MultiPropertyChangeCommand.Entry(t, pi, old, converted));
+            }
+
+            HistoryManager.PushExecuted(new MultiPropertyChangeCommand(entries, description ?? prop.Name));
+            ClearMultiEditBaselines();
         }
 
         private List<CustomProperty>? _manualProperties;
@@ -466,7 +860,7 @@ namespace Virtual3D.UI
                     if (Math.Abs(clamped - f) > 0.0001f)
                     {
                         object finalVal = propType == typeof(int) ? (object)(int)MathF.Round(clamped) : clamped;
-                        prop.SetValue(_target, finalVal);
+                        WritePropertyToAllTargets(prop, finalVal);
                     }
                 }
 
@@ -499,13 +893,18 @@ namespace Virtual3D.UI
             if (_defaultValues.TryGetValue((targetObj, prop.Name), out var def))
             {
                 var current = prop.GetValue(_target);
-                if (!Equals(current, def))
+                CaptureMultiEditBaselines(prop);
+                if (ShouldCommitPropertyChange(prop, current, def))
                 {
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObj, prop.Info, current, def));
+                        PushPropertyChange(prop, targetObj, current, def, null, primaryAlreadyApplied: false);
                     else
-                        prop.SetValue(_target, def);
+                        WritePropertyToAllTargets(prop, def);
                     RebuildUI();
+                }
+                else
+                {
+                    ClearMultiEditBaselines();
                 }
             }
         }
@@ -598,23 +997,74 @@ namespace Virtual3D.UI
             return 0;
         }
 
+        private static void ApplyMixedDisplay(UIControl control, string diffLabel)
+        {
+            if (control is NumberInput num)
+            {
+                if (num.Text != diffLabel)
+                    num.Text = diffLabel;
+            }
+            else if (control is TextInput text)
+            {
+                if (text.Text != diffLabel)
+                    text.Text = diffLabel;
+            }
+            else if (control is TextLabel label)
+            {
+                if (label.Text != diffLabel)
+                    label.Text = diffLabel;
+            }
+            else if (control is EnumSelector selector)
+            {
+                selector.ValueDisplayOverride = diffLabel;
+            }
+            else if (control is IToggleSwitch toggle)
+            {
+                toggle.StateTextOverride = diffLabel;
+            }
+            else if (control is ColorSwatch swatch)
+            {
+                swatch.Color = new Vector4(0.35f, 0.35f, 0.38f, 1f);
+            }
+            else if (control is IReferenceField refField)
+            {
+                refField.PlaceholderOverride = diffLabel;
+            }
+        }
+
+        private static void ClearMixedDisplay(UIControl control)
+        {
+            if (control is EnumSelector selector)
+                selector.ValueDisplayOverride = null;
+            if (control is IToggleSwitch toggle)
+                toggle.StateTextOverride = null;
+            if (control is IReferenceField refField)
+                refField.PlaceholderOverride = null;
+        }
+
         private void SyncBoundProperties()
         {
             if (_needsRebuild) return;
             if (_target == null && (_manualProperties == null || _manualProperties.Count == 0)) return;
 
+            string diffLabel = MixedValueLabel;
             var binders = _binders;
             for (int i = 0; i < binders.Count; i++)
             {
                 var binder = binders[i];
-                var val = binder.Property.GetValue(_target);
+                var display = GetDisplayValue(binder.Property);
+                object? val = display.Value;
+                bool isMixed = display.IsMixed;
+                if (binder.VectorIndex >= 0 && !isMixed)
+                    isMixed = IsVectorComponentMixed(binder.Property, binder.VectorIndex);
+
                 bool keepMaterialPreview = binder.Control is AssetPreviewControl matPreview
                     && binder.Property.Name == "Material"
                     && (matPreview.IgnoreSyncFrames > 0 || _materialAssignCooldown > 0);
-                if (val == null && !keepMaterialPreview) continue;
+                if (val == null && !keepMaterialPreview && !isMixed) continue;
 
                 // Update Slider if present and not being dragged
-                if (binder.Slider != null && GameUI.MouseLockedControl != binder.Slider)
+                if (binder.Slider != null && GameUI.MouseLockedControl != binder.Slider && !isMixed && val != null)
                 {
                     var range = GetPropertyRange(binder.Property);
                     float fVal = (float)Convert.ChangeType(binder.VectorIndex >= 0 ? GetVectorValue(val, binder.VectorIndex) : val, typeof(float));
@@ -625,12 +1075,21 @@ namespace Virtual3D.UI
                 if (binder.Background != null)
                 {
                     var targetObj = binder.Property.TargetObject ?? _target;
-                    bool isModified = targetObj != null && _defaultValues.TryGetValue((targetObj, binder.Property.Name), out var def) && !Equals(val, def);
+                    bool isModified = !isMixed && targetObj != null && val != null
+                        && _defaultValues.TryGetValue((targetObj, binder.Property.Name), out var def) && !Equals(val, def);
                     if (binder.Background.IsModified != isModified) binder.Background.IsModified = isModified;
                 }
 
                 // Skip if current control or its parents are focused (to avoid interrupting typing)
                 if (IsControlOrChildrenFocused(binder.Control)) continue;
+
+                if (isMixed)
+                {
+                    ApplyMixedDisplay(binder.Control, diffLabel);
+                    continue;
+                }
+
+                ClearMixedDisplay(binder.Control);
 
                 if (binder.Control is NumberInput numInput)
                 {
@@ -748,7 +1207,8 @@ namespace Virtual3D.UI
                 }
                 else if (binder.Control is EnumSelector selector)
                 {
-                    if (selector.SelectedValue != val) selector.SelectedValue = val;
+                    if (val != null && !Equals(selector.SelectedValue, val))
+                        selector.SelectedValue = val;
                 }
                 else if (binder.Control is ColorSwatch swatch)
                 {
@@ -1025,7 +1485,8 @@ namespace Virtual3D.UI
                     categories[catName].Add(data);
                 }
 
-                if (_target is GraphNode gn)
+                // Multi-edit: only shared root properties (skip components / interactions).
+                if (_target is GraphNode gn && _extraTargets.Count == 0)
                 {
                     foreach (var comp in gn.Components)
                     {
@@ -1079,8 +1540,18 @@ namespace Virtual3D.UI
                 }
 
                 var ixOwner = ResolveNodeForInteractions(_target);
-                if (ixOwner != null)
+                if (ixOwner != null && _extraTargets.Count == 0)
                     AppendInteractionCategories(ixOwner, categories);
+
+                if (_extraTargets.Count > 0)
+                {
+                    foreach (var cat in categories.Keys.ToList())
+                    {
+                        categories[cat] = categories[cat].Where(IsSharedAcrossExtraTargets).ToList();
+                        if (categories[cat].Count == 0)
+                            categories.Remove(cat);
+                    }
+                }
             }
             else if (_manualProperties != null)
             {
@@ -1502,11 +1973,13 @@ namespace Virtual3D.UI
             }
         }
 
-        private NumberInput CreateVectorInput(UIControl container, float value, float width, Vector4 color, Action<string> onChanged, PropertyData prop)
+        private NumberInput CreateVectorInput(UIControl container, float value, float width, Vector4 color, Action<string> onChanged, PropertyData prop, bool showMixed = false)
         {
             var box = new IHBox { Size = new Vector2(width, 24), Interval = 0, AutoSizeChildren = false };
             var accent = new VectorAccentControl { Size = new Vector2(4, 24), Color = color };
             var input = new NumberInput { Value = value, Size = new Vector2(width - 4, 24), TextScale = 0.65f, CanFocus = true };
+            if (showMixed)
+                input.Text = MixedValueLabel;
 
             // LocalScale: don't apply each keystroke — typing "0.2" briefly becomes "0" and
             // used to singularize the transform / crash skeletal skinning.
@@ -1516,6 +1989,7 @@ namespace Virtual3D.UI
             HashSet<string>? visibilityBeforeEdit = null;
             input.OnFocusGained = (t) => {
                 originalVal = prop.GetValue(_target);
+                CaptureMultiEditBaselines(prop);
                 visibilityBeforeEdit = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
             };
             
@@ -1529,17 +2003,21 @@ namespace Virtual3D.UI
                     onChanged(t);
 
                 var currentVal = prop.GetValue(_target);
-                if (originalVal != null && !Equals(originalVal, currentVal))
+                if (ShouldCommitPropertyChange(prop, originalVal, currentVal))
                 {
                     var targetObj = prop.TargetObject ?? _target;
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObj, prop.Info, originalVal, currentVal));
+                        PushPropertyChange(prop, targetObj, originalVal, currentVal);
                     else
                         prop.SetValue(_target, currentVal);
 
                     originalVal = currentVal; // Update original to avoid double push if both Enter and FocusLost fire
                     if (visibilityBeforeEdit != null)
                         RebuildIfDynamicVisibilityChanged(visibilityBeforeEdit);
+                }
+                else
+                {
+                    ClearMultiEditBaselines();
                 }
             };
             
@@ -1623,20 +2101,25 @@ namespace Virtual3D.UI
 
             var picker = new IColorPicker { Color = swatch.Color, Position = targetPos };
             object? oldValue = prop.GetValue(_target);
+            CaptureMultiEditBaselines(prop);
             picker.OnColorChanged = (c) => {
                 object newValue = (prop.PropertyType == typeof(Vector3)) ? new Vector3(c.X, c.Y, c.Z) : c;
-                prop.SetValue(_target, newValue);
+                WritePropertyToAllTargets(prop, newValue);
                 swatch.Color = c;
             };
             picker.OnClose = () => {
                 object? newValue = prop.GetValue(_target);
-                if (!Equals(oldValue, newValue))
+                if (ShouldCommitPropertyChange(prop, oldValue, newValue))
                 {
                     var targetObj = prop.TargetObject ?? _target;
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObj, prop.Info, oldValue, newValue));
+                        PushPropertyChange(prop, targetObj, oldValue, newValue);
                     else
-                        prop.SetValue(_target, newValue);
+                        WritePropertyToAllTargets(prop, newValue);
+                }
+                else
+                {
+                    ClearMultiEditBaselines();
                 }
             };
             OwnerUI?.AddEditorControl(picker);
@@ -1920,11 +2403,16 @@ namespace Virtual3D.UI
 
             object? oldVal = prop.GetValue(_target);
             string normalized = Virtual3D.Core.ResourceManager.NormalizePath(path);
-            if (Equals(oldVal, normalized)) return;
-            prop.SetValue(_target, normalized);
+            CaptureMultiEditBaselines(prop);
+            if (!ShouldCommitPropertyChange(prop, oldVal, normalized))
+            {
+                ClearMultiEditBaselines();
+                return;
+            }
+            WritePropertyToAllTargets(prop, normalized);
             var targetObjLocal = prop.TargetObject ?? _target;
             if (prop.Info != null)
-                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, normalized));
+                PushPropertyChange(prop, targetObjLocal, oldVal, normalized);
             RebuildUI();
         }
 
@@ -2041,6 +2529,7 @@ namespace Virtual3D.UI
 
             if (isList)
             {
+                if (_extraTargets.Count > 0) return;
                 AddListPropertyRow(prop, targetContainer, binders);
                 return;
             }
@@ -2079,9 +2568,12 @@ namespace Virtual3D.UI
             float labelWidth = ComputePropertyLabelColumnWidth(formattedName, w);
 
             // Background
-            var val = prop.GetValue(_target);
+            var display = GetDisplayValue(prop);
+            object? val = display.Value;
+            bool isMixed = display.IsMixed;
             var targetObj = prop.TargetObject ?? _target;
-            bool isModified = targetObj != null && _defaultValues.TryGetValue((targetObj, prop.Name), out var def) && !Equals(val, def);
+            bool isModified = !isMixed && targetObj != null && val != null
+                && _defaultValues.TryGetValue((targetObj, prop.Name), out var def) && !Equals(val, def);
 
             var bg = new PropertyRowBackground { Position = Vector2.Zero, Size = row.Size, LabelWidth = labelWidth, IsModified = isModified };
             row.Bg = bg;
@@ -2131,9 +2623,10 @@ namespace Virtual3D.UI
                             {
                                 var targetObjLocal = prop.TargetObject ?? _target;
                                 object? oldVal = prop.GetValue(_target);
-                                prop.SetValue(_target, node);
+                                CaptureMultiEditBaselines(prop);
+                                WritePropertyToAllTargets(prop, node);
                                 if (prop.Info != null)
-                                    Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, node));
+                                    PushPropertyChange(prop, targetObjLocal, oldVal, node);
                                 RebuildUI();
                             }
                             else if (typeof(NodeComponent).IsAssignableFrom(propType))
@@ -2143,9 +2636,10 @@ namespace Virtual3D.UI
                                 {
                                     var targetObjLocal = prop.TargetObject ?? _target;
                                     object? oldVal = prop.GetValue(_target);
-                                    prop.SetValue(_target, comp);
+                                    CaptureMultiEditBaselines(prop);
+                                    WritePropertyToAllTargets(prop, comp);
                                     if (prop.Info != null)
-                                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, comp));
+                                        PushPropertyChange(prop, targetObjLocal, oldVal, comp);
                                     RebuildUI();
                                 }
                             }
@@ -2156,9 +2650,10 @@ namespace Virtual3D.UI
                                 {
                                     var targetObjLocal = prop.TargetObject ?? _target;
                                     object? oldVal = prop.GetValue(_target);
-                                    prop.SetValue(_target, interaction);
+                                    CaptureMultiEditBaselines(prop);
+                                    WritePropertyToAllTargets(prop, interaction);
                                     if (prop.Info != null)
-                                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, interaction));
+                                        PushPropertyChange(prop, targetObjLocal, oldVal, interaction);
                                     RebuildUI();
                                 }
                             }
@@ -2249,7 +2744,8 @@ namespace Virtual3D.UI
                 preview.AcceptedExtensions = new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp" };
                 preview.OnPathDropped = (path) => {
                     var newTex = Core.ResourceManager.LoadTexture(path);
-                    prop.SetValue(_target, newTex);
+                    CaptureMultiEditBaselines(prop);
+                    WritePropertyToAllTargets(prop, newTex);
                     preview.Texture = newTex;
                     RebuildUI();
                 };
@@ -2262,7 +2758,8 @@ namespace Virtual3D.UI
                         {
                             string path = Core.ResourceManager.NormalizePath(dc.FilePath);
                             var newTex = Core.ResourceManager.LoadTexture(path);
-                            prop.SetValue(_target, newTex);
+                            CaptureMultiEditBaselines(prop);
+                            WritePropertyToAllTargets(prop, newTex);
                             RebuildUI();
                         }
                     });
@@ -2294,10 +2791,13 @@ namespace Virtual3D.UI
                     if (dropped == null) return;
                     object? oldVal = prop.GetValue(_target);
                     string? newVal = dropped.Name;
-                    prop.SetValue(_target, newVal);
+                    CaptureMultiEditBaselines(prop);
+                    WritePropertyToAllTargets(prop, newVal);
                     var targetObjLocal = prop.TargetObject ?? _target;
-                    if (prop.Info != null && !Equals(oldVal, newVal))
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newVal));
+                    if (prop.Info != null && ShouldCommitPropertyChange(prop, oldVal, newVal))
+                        PushPropertyChange(prop, targetObjLocal, oldVal, newVal);
+                    else
+                        ClearMultiEditBaselines();
                     RebuildUI();
                 };
                 row.AddChild(preview);
@@ -2312,10 +2812,13 @@ namespace Virtual3D.UI
                         if (dropped == null) return;
                         object? oldVal = prop.GetValue(_target);
                         string? newVal = dropped.Name;
-                        prop.SetValue(_target, newVal);
+                        CaptureMultiEditBaselines(prop);
+                        WritePropertyToAllTargets(prop, newVal);
                         var targetObjLocal = prop.TargetObject ?? _target;
-                        if (prop.Info != null && !Equals(oldVal, newVal))
-                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newVal));
+                        if (prop.Info != null && ShouldCommitPropertyChange(prop, oldVal, newVal))
+                            PushPropertyChange(prop, targetObjLocal, oldVal, newVal);
+                        else
+                            ClearMultiEditBaselines();
                         if (data is DragContent dc)
                             preview.AssetPath = Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath);
                         else
@@ -2415,9 +2918,10 @@ namespace Virtual3D.UI
                     // Accept GraphNode / GameNode / SoundNode (any GraphNode subclass) into typed slots.
                     if (node != null && !propType!.IsInstanceOfType(node))
                         return;
-                    prop.SetValue(_target, node);
+                    CaptureMultiEditBaselines(prop);
+                    WritePropertyToAllTargets(prop, node);
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, node));
+                        PushPropertyChange(prop, targetObjLocal, oldVal, node);
                 };
                 valArea.AddChild(nodeField);
                 binders.Add(new PropertyBinder { Property = prop, Control = nodeField, Background = bg });
@@ -2499,9 +3003,10 @@ namespace Virtual3D.UI
                     object? oldVal = prop.GetValue(_target);
                     string? newName = node?.Name;
                     if (Equals(oldVal, newName)) return;
-                    prop.SetValue(_target, newName);
+                    CaptureMultiEditBaselines(prop);
+                    WritePropertyToAllTargets(prop, newName);
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newName));
+                        PushPropertyChange(prop, targetObjLocal, oldVal, newName);
                 };
                 valArea.AddChild(nodeField);
                 binders.Add(new PropertyBinder { Property = prop, Control = nodeField, Background = bg });
@@ -2515,9 +3020,10 @@ namespace Virtual3D.UI
                         object? oldVal = prop.GetValue(_target);
                         string? newName = node.Name;
                         if (Equals(oldVal, newName)) return;
-                        prop.SetValue(_target, newName);
+                        CaptureMultiEditBaselines(prop);
+                        WritePropertyToAllTargets(prop, newName);
                         if (prop.Info != null)
-                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newName));
+                            PushPropertyChange(prop, targetObjLocal, oldVal, newName);
                         // Keep field in sync immediately.
                         var cb = nodeField.OnValueChanged;
                         nodeField.OnValueChanged = null;
@@ -2542,10 +3048,13 @@ namespace Virtual3D.UI
                 {
                     object? oldVal = prop.GetValue(_target);
                     string? newVal = t?.Name;
-                    prop.SetValue(_target, newVal);
+                    CaptureMultiEditBaselines(prop);
+                    WritePropertyToAllTargets(prop, newVal);
                     var targetObjLocal = prop.TargetObject ?? _target;
-                    if (prop.Info != null && !Equals(oldVal, newVal))
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, newVal));
+                    if (prop.Info != null && ShouldCommitPropertyChange(prop, oldVal, newVal))
+                        PushPropertyChange(prop, targetObjLocal, oldVal, newVal);
+                    else
+                        ClearMultiEditBaselines();
                     RebuildUI();
                 };
 
@@ -2554,22 +3063,30 @@ namespace Virtual3D.UI
             }
             else if (propType == typeof(string))
             {
-                var input = new TextInput { Text = val?.ToString() ?? "", Size = new Vector2(valWidth, 24), TextScale = 0.75f, CanFocus = true };
+                var input = new TextInput { Text = isMixed ? MixedValueLabel : (val?.ToString() ?? ""), Size = new Vector2(valWidth, 24), TextScale = 0.75f, CanFocus = true };
                 object? originalVal = null;
-                input.OnFocusGained = (t) => originalVal = prop.GetValue(_target);
+                input.OnFocusGained = (t) =>
+                {
+                    originalVal = prop.GetValue(_target);
+                    CaptureMultiEditBaselines(prop);
+                };
                 input.OnTextChanged = (text) => {
-                    prop.SetValue(_target, text);
+                    WritePropertyToAllTargets(prop, text);
                 };
                 Action<string> commit = (t) => {
                     var currentVal = prop.GetValue(_target);
-                    if (originalVal != null && !Equals(originalVal, currentVal)) {
+                    if (ShouldCommitPropertyChange(prop, originalVal, currentVal)) {
                         var targetObjLocal = prop.TargetObject ?? _target;
                         if (prop.Info != null)
-                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, originalVal, currentVal));
+                            PushPropertyChange(prop, targetObjLocal, originalVal, currentVal);
                         else
                             prop.SetValue(_target, currentVal);
 
                         originalVal = currentVal;
+                    }
+                    else
+                    {
+                        ClearMultiEditBaselines();
                     }
                 };
                 input.OnFocusLost = commit;
@@ -2581,14 +3098,17 @@ namespace Virtual3D.UI
             {
                 var valContainer = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 ISlider? slider = null;
-                float? startValue = (float?)Convert.ChangeType(val, typeof(float));
+                float? startValue = isMixed ? null : (float?)Convert.ChangeType(val, typeof(float));
                 var fullRange = GetPropertyRange(prop);
                 float min = fullRange.min;
                 float max = fullRange.max;
 
                 var input = new NumberInput { Value = Convert.ToDouble(val ?? 0), Size = new Vector2(55, 24), TextScale = 0.70f, Min = min, Max = max, CanFocus = true, IntegerMode = propType == typeof(int) };
+                if (isMixed)
+                    input.Text = MixedValueLabel;
 
                 object? originalVal = null;
+                bool sliderDragCaptured = false;
 
                 if (propType == typeof(float) || (propType == typeof(int) && (min != 0 || max != 10)))
                 {
@@ -2597,43 +3117,65 @@ namespace Virtual3D.UI
                         slider = new ISlider { Size = new Vector2(valWidth - 60, 24), Value = Math.Clamp(((startValue ?? 0) - min) / (max - min), 0, 1) };
                         slider.OnRightClick = () => ShowPropertyRangePopup(prop, slider, propType);
                         slider.OnValueChanged = (v) => {
+                            // Only apply from real slider drags. Text typing also assigns
+                            // slider.Value for the thumb — that must not re-capture baselines
+                            // after live WritePropertyToAllTargets already ran.
+                            bool fromDrag = ReferenceEquals(GameUI.MouseLockedControl, slider);
+                            if (!fromDrag)
+                                return;
+
+                            if (!sliderDragCaptured)
+                            {
+                                originalVal = prop.GetValue(_target);
+                                CaptureMultiEditBaselines(prop);
+                                sliderDragCaptured = true;
+                            }
                             float fval = min + v * (max - min);
                             if (propType == typeof(int)) fval = MathF.Round(fval);
                             
                             object finalVal = (propType == typeof(int)) ? (int)fval : fval;
-                            prop.SetValue(_target, finalVal);
+                            WritePropertyToAllTargets(prop, finalVal);
                             input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
                         };
 
                         slider.OnDragEnd = (v) => {
+                            sliderDragCaptured = false;
                             var currentVal = prop.GetValue(_target);
-                            if (originalVal != null && !Equals(originalVal, currentVal))
+                            if (ShouldCommitPropertyChange(prop, originalVal, currentVal))
                             {
                                 var targetObjLocal = prop.TargetObject ?? _target;
                                 if (prop.Info != null)
-                                    Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, originalVal, currentVal));
+                                    PushPropertyChange(prop, targetObjLocal, originalVal, currentVal);
                                 else
                                     prop.SetValue(_target, currentVal);
 
                                 originalVal = currentVal;
                             }
+                            else
+                            {
+                                ClearMultiEditBaselines();
+                            }
                         };
                     }
                 }
 
-                input.OnFocusGained = (t) => originalVal = prop.GetValue(_target);
+                input.OnFocusGained = (t) =>
+                {
+                    originalVal = prop.GetValue(_target);
+                    CaptureMultiEditBaselines(prop);
+                };
                 
                 input.OnTextChanged = (text) => {
                     var culture = System.Globalization.CultureInfo.InvariantCulture;
                     if (propType == typeof(float)) { 
                         if (float.TryParse(text, culture, out float r)) {
-                            prop.SetValue(_target, r);
+                            WritePropertyToAllTargets(prop, r);
                             if (slider != null && max > min) slider.Value = Math.Clamp((r - min) / (max - min), 0, 1);
                         }
                     }
                     else { 
                         if (int.TryParse(text, culture, out int r)) { 
-                            prop.SetValue(_target, r); 
+                            WritePropertyToAllTargets(prop, r); 
                             if (slider != null && max > min) slider.Value = Math.Clamp(((float)r - min) / (max - min), 0, 1);
                         } 
                     }
@@ -2641,14 +3183,18 @@ namespace Virtual3D.UI
 
                 Action<string> commit = (t) => {
                     var currentVal = prop.GetValue(_target);
-                    if (originalVal != null && !Equals(originalVal, currentVal)) {
+                    if (ShouldCommitPropertyChange(prop, originalVal, currentVal)) {
                         var targetObjLocal = prop.TargetObject ?? _target;
                         if (prop.Info != null)
-                            Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, originalVal, currentVal));
+                            PushPropertyChange(prop, targetObjLocal, originalVal, currentVal);
                         else
                             prop.SetValue(_target, currentVal);
 
                         originalVal = currentVal;
+                    }
+                    else
+                    {
+                        ClearMultiEditBaselines();
                     }
                 };
                 input.OnFocusLost = commit;
@@ -2661,16 +3207,29 @@ namespace Virtual3D.UI
             else if (propType == typeof(bool))
             {
                 var toggle = new IToggleSwitch { Size = new Vector2(92, 24) };
-                toggle.SetIsOn(val is bool b && b, animate: false);
+                if (isMixed)
+                    toggle.StateTextOverride = MixedValueLabel;
+                else
+                    toggle.SetIsOn(val is bool b && b, animate: false);
                 toggle.OnValueChanged = (on) => {
+                    toggle.StateTextOverride = null;
                     var targetObjLocal = prop.TargetObject ?? _target;
+                    CaptureMultiEditBaselines(prop);
                     object? oldVal = prop.GetValue(_target);
                     HashSet<string>? beforeKeys = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
-                    prop.SetValue(_target, on);
-                    if (_target is GraphNode graphNode && (prop.Name == "IsActive" || prop.Name == "IsVisible"))
-                        GraphNode.NotifySceneGraphStateChanged(graphNode);
+                    WritePropertyToAllTargets(prop, on);
+                    if (prop.Name == "IsActive" || prop.Name == "IsVisible")
+                    {
+                        if (_target is GraphNode graphNode)
+                            GraphNode.NotifySceneGraphStateChanged(graphNode);
+                        foreach (var t in _extraTargets)
+                        {
+                            if (t is GraphNode extraNode)
+                                GraphNode.NotifySceneGraphStateChanged(extraNode);
+                        }
+                    }
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, on));
+                        PushPropertyChange(prop, targetObjLocal, oldVal, on);
 
                     if (beforeKeys != null)
                         RebuildIfDynamicVisibilityChanged(beforeKeys);
@@ -2688,14 +3247,18 @@ namespace Virtual3D.UI
                     TextScale = 0.75f,
                     SortAlphabetically = propType == typeof(GameActionType)
                 };
-                selector.SelectedValue = val!;
+                selector.SelectedValue = val ?? Enum.GetValues(propType).GetValue(0)!;
+                if (isMixed)
+                    selector.ValueDisplayOverride = MixedValueLabel;
                 selector.OnValueChanged = (v) => {
+                    selector.ValueDisplayOverride = null;
                     var targetObjLocal = prop.TargetObject ?? _target;
+                    CaptureMultiEditBaselines(prop);
                     object? oldVal = prop.GetValue(_target);
                     HashSet<string>? beforeKeys = UsesDynamicPropertyVisibility() ? GetVisiblePropertyKeys() : null;
-                    prop.SetValue(_target, v);
+                    WritePropertyToAllTargets(prop, v);
                     if (prop.Info != null)
-                        Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(targetObjLocal, prop.Info, oldVal, v));
+                        PushPropertyChange(prop, targetObjLocal, oldVal, v);
 
                     if (beforeKeys != null)
                         RebuildIfDynamicVisibilityChanged(beforeKeys);
@@ -2712,21 +3275,23 @@ namespace Virtual3D.UI
                 Vector2 v = (Vector2)(val ?? Vector2.Zero);
                 float itemW = (valWidth - 5) / 2;
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
+                bool mixX = isMixed || IsVectorComponentMixed(prop, 0);
+                bool mixY = isMixed || IsVectorComponentMixed(prop, 1);
                 
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) {
                         var val2 = (Vector2)prop.GetValue(_target)!;
                         var final = new Vector2(x, val2.Y);
-                        prop.SetValue(_target, final);
+                        WritePropertyToAllTargets(prop, final);
                     }
-                }, prop);
+                }, prop, mixX);
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
                     if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) {
                         var val2 = (Vector2)prop.GetValue(_target)!;
                         var final = new Vector2(val2.X, y);
-                        prop.SetValue(_target, final);
+                        WritePropertyToAllTargets(prop, final);
                     }
-                }, prop);
+                }, prop, mixY);
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
                 binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
@@ -2738,14 +3303,14 @@ namespace Virtual3D.UI
                 float itemW = (valWidth - 10) / 3;
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector3)prop.GetValue(_target)!; prop.SetValue(_target, new Vector3(x, curVal.Y, curVal.Z)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(x, curVal.Y, curVal.Z)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 0));
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector3)prop.GetValue(_target)!; prop.SetValue(_target, new Vector3(curVal.X, y, curVal.Z)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(curVal.X, y, curVal.Z)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 1));
                 var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector3)prop.GetValue(_target)!; prop.SetValue(_target, new Vector3(curVal.X, curVal.Y, z)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector3)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector3(curVal.X, curVal.Y, z)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 2));
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
                 binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
@@ -2758,17 +3323,17 @@ namespace Virtual3D.UI
                 float itemW = (valWidth - 15) / 4;
                 var vrow = new IHBox { Size = new Vector2(valWidth, 24), Interval = 5, AutoSizeChildren = false };
                 var xIn = CreateVectorInput(vrow, v.X, itemW, new Vector4(0.8f, 0.2f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float x)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(x, curVal.Y, curVal.Z, curVal.W)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 0));
                 var yIn = CreateVectorInput(vrow, v.Y, itemW, new Vector4(0.2f, 0.8f, 0.2f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float y)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, y, curVal.Z, curVal.W)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 1));
                 var zIn = CreateVectorInput(vrow, v.Z, itemW, new Vector4(0.2f, 0.2f, 0.8f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float z)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, z, curVal.W)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 2));
                 var wIn = CreateVectorInput(vrow, v.W, itemW, new Vector4(0.8f, 0.8f, 0.8f, 1.0f), (t) => {
-                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float w)) { var curVal = (Vector4)prop.GetValue(_target)!; prop.SetValue(_target, new Vector4(curVal.X, curVal.Y, curVal.Z, w)); }
-                }, prop);
+                    if (float.TryParse(t, System.Globalization.CultureInfo.InvariantCulture, out float w)) { var curVal = (Vector4)prop.GetValue(_target)!; WritePropertyToAllTargets(prop, new Vector4(curVal.X, curVal.Y, curVal.Z, w)); }
+                }, prop, isMixed || IsVectorComponentMixed(prop, 3));
                 
                 binders.Add(new PropertyBinder { Property = prop, Control = xIn, VectorIndex = 0, Background = bg });
                 binders.Add(new PropertyBinder { Property = prop, Control = yIn, VectorIndex = 1, Background = bg });
@@ -2856,7 +3421,7 @@ namespace Virtual3D.UI
                     Action<string> commit = (t) => {
                         if (originalVal != null && !Equals(originalVal, list[index])) {
                             if (prop.Info != null)
-                                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(_target, prop.Info, originalVal, list[index], $"Edit List Item [{index}]"));
+                                PushPropertyChange(prop, _target, originalVal, list[index], $"Edit List Item [{index}]");
                             
                             originalVal = list[index];
                         }
@@ -2886,7 +3451,7 @@ namespace Virtual3D.UI
                     Action<string> commit = (t) => {
                         if (originalVal != null && !Equals(originalVal, list[index])) {
                             if (prop.Info != null)
-                                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.PropertyChangeCommand(_target, prop.Info, originalVal, list[index], $"Edit List Item [{index}]"));
+                                PushPropertyChange(prop, _target, originalVal, list[index], $"Edit List Item [{index}]");
                             
                             originalVal = list[index];
                         }
@@ -2937,7 +3502,14 @@ namespace Virtual3D.UI
 
             var pasteBtn = new TextButton { Text = "Paste Value", Size = new Vector2(136, 22), TextScale = 0.65f, IsEnabled = _propertyClipboard != null && _propertyClipboard.GetType() == prop.PropertyType };
             pasteBtn.OnClick = () => {
-                prop.SetValue(_target, _propertyClipboard);
+                CaptureMultiEditBaselines(prop);
+                object? oldVal = prop.GetValue(_target);
+                WritePropertyToAllTargets(prop, _propertyClipboard);
+                var targetObjLocal = prop.TargetObject ?? _target;
+                if (prop.Info != null && ShouldCommitPropertyChange(prop, oldVal, _propertyClipboard))
+                    PushPropertyChange(prop, targetObjLocal, oldVal, _propertyClipboard);
+                else
+                    ClearMultiEditBaselines();
                 RebuildUI();
                 OwnerUI?.Roots.Remove(menu);
             };

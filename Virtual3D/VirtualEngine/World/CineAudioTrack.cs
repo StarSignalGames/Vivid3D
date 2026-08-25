@@ -274,7 +274,9 @@ namespace Virtual3D.World
         {
             for (int i = 0; i < _activeCineMusic.Count; i++)
             {
-                try { _activeCineMusic[i]?.Stop(); }
+                // Hard stop — editor Stop / leave play mode must silence immediately
+                // (soft Stop can leave a streaming thread feeding buffers briefly).
+                try { _activeCineMusic[i]?.StopImmediate(); }
                 catch (Exception ex) { Console.WriteLine($"[CineAudioTrack] StopAllActive failed: {ex.Message}"); }
             }
             _activeCineMusic.Clear();
@@ -346,7 +348,7 @@ namespace Virtual3D.World
                 if (keep._audioInstance != null && ReferenceEquals(music, keep._audioInstance))
                     continue;
 
-                try { music.Stop(); }
+                try { music.StopImmediate(); }
                 catch (Exception ex) { Console.WriteLine($"[CineAudioTrack] StopOtherActiveMusic failed: {ex.Message}"); }
                 _activeCineMusic.RemoveAt(i);
             }
@@ -545,8 +547,11 @@ namespace Virtual3D.World
                 string trigger = TriggerTrack.Evaluate(time);
                 if (trigger.Equals("Play", StringComparison.OrdinalIgnoreCase))
                 {
+                    // Editor Seek passes CinePlaybackContext, not GameCine — resolve either.
+                    GameCine? cine = context as GameCine
+                        ?? (context as CinePlaybackContext)?.Cinematic;
                     bool canPlay = true;
-                    if (context is GameCine cine && cine.State != CinePlaybackState.Playing
+                    if (cine != null && cine.State != CinePlaybackState.Playing
                         && !GameCine.IsAudioScrubbing)
                         canPlay = false;
 
@@ -566,7 +571,9 @@ namespace Virtual3D.World
 
         public override void ScrubAudio(float time, object? context = null)
         {
-            if (context is GameCine cine && !cine.IsTrackAudible(this))
+            GameCine? cine = context as GameCine
+                ?? (context as CinePlaybackContext)?.Cinematic;
+            if (cine != null && !cine.IsTrackAudible(this))
             {
                 Stop();
                 return;
@@ -679,7 +686,8 @@ namespace Virtual3D.World
             if (_audioInstance != null)
             {
                 UnregisterMusic(_audioInstance);
-                _audioInstance.Stop();
+                // Immediate halt so editor/manual Stop doesn't leave a streaming bed running.
+                _audioInstance.StopImmediate();
                 _audioInstance = null;
             }
             _currentPlayingPath = null;
