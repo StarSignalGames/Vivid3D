@@ -276,6 +276,13 @@ namespace Virtual3D.States
                 UI.Render(UIRenderer, includePlayOverlays: false);
                 _activeHud?.DrawFrame(UIRenderer);
                 UI.RenderPlayOverlays(UIRenderer);
+                CineVideoTrack.RenderActiveOverlay(
+                    UIRenderer,
+                    Vector2.Zero,
+                    new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
+                CineTextTrack.RenderActiveOverlay(
+                    UIRenderer,
+                    new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
                 GameMap.RenderNarration(
                     UIRenderer,
                     new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
@@ -305,6 +312,13 @@ namespace Virtual3D.States
             UI.Render(UIRenderer, includePlayOverlays: false);
             _activeHud?.DrawFrame(UIRenderer);
             UI.RenderPlayOverlays(UIRenderer);
+            CineVideoTrack.RenderActiveOverlay(
+                UIRenderer,
+                Vector2.Zero,
+                new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
+            CineTextTrack.RenderActiveOverlay(
+                UIRenderer,
+                new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
             GameMap.RenderNarration(
                 UIRenderer,
                 new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));

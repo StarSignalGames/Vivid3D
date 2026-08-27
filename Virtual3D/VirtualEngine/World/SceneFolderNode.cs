@@ -9,7 +9,7 @@ namespace Virtual3D.World
     /// </summary>
     public sealed class SceneFolderNode : GraphNode
     {
-        public string FolderKey { get; }
+        public string FolderKey { get; private set; }
 
         /// <summary>Root nodes currently displayed under this folder (rebuilt each frame).</summary>
         public List<GraphNode> Members { get; } = new List<GraphNode>();
@@ -20,6 +20,13 @@ namespace Virtual3D.World
             Name = FolderKey;
             FolderName = FolderKey;
             IsEditorTransient = true;
+        }
+
+        public void SetFolderKey(string folderKey)
+        {
+            FolderKey = (folderKey ?? "").Trim();
+            Name = FolderKey;
+            FolderName = FolderKey;
         }
     }
 }

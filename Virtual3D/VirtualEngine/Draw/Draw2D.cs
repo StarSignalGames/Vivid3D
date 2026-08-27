@@ -135,6 +135,9 @@ namespace Virtual3D.Draw
 
         public void ForceStateReset() { _stateReset = true; }
 
+        /// <summary>Increments on every <see cref="Begin"/>; used to dedupe once-per-frame overlays.</summary>
+        public int BeginSerial { get; private set; }
+
         // State Tracking for Redundant Command Elimination
         private Virtual3D.Graphics.Viewport _lastViewport;
         private Virtual3D.Graphics.ScissorRect _lastScissor;
@@ -396,6 +399,75 @@ namespace Virtual3D.Draw
             _stateReset = true;
         }
 
+        private readonly Stack<Virtual3D.Graphics.ColorTargetInfo?> _uiColorTargetStack = new();
+        private Tex2D? _activeUiColorTex;
+        private Virtual3D.Graphics.ResourceState _activeUiColorState;
+
+        /// <summary>
+        /// Redirect subsequent Draw2D draws into <paramref name="tex"/> (must be a color-target via
+        /// <see cref="Tex2D.EnsureGpuColorTarget"/>). Pair with <see cref="PopUiColorTarget"/>.
+        /// </summary>
+        public bool TryPushUiColorTarget(Tex2D tex)
+        {
+            if (tex == null) return false;
+            if (_api.Backend != Virtual3D.Graphics.GraphicsBackend.Vulkan)
+                return false;
+            if (tex.VulkanTexture == null || tex.VulkanTexture.ImageView.Handle == 0)
+                return false;
+
+            Flush();
+            EnsureOutsideRenderPass();
+
+            var vk = tex.VulkanTexture;
+            var before = _activeUiColorTex == tex
+                ? _activeUiColorState
+                : Virtual3D.Graphics.ResourceState.Undefined;
+            CurrentHalCommandBuffer.TransitionImage(
+                (nint)(long)vk.Handle.Handle,
+                before,
+                Virtual3D.Graphics.ResourceState.ColorAttachment);
+            vk.CachedLayout = Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal;
+
+            _uiColorTargetStack.Push(_offscreenHalTarget);
+            _offscreenHalTarget = new Virtual3D.Graphics.ColorTargetInfo
+            {
+                ViewHandle = (nint)(long)vk.ImageView.Handle,
+                Width = (uint)Math.Max(1, tex.Width),
+                Height = (uint)Math.Max(1, tex.Height)
+            };
+            _state.PushRenderTarget(tex.Width, tex.Height);
+            SyncRenderStateFromCpu();
+            _stateReset = true;
+            _activeUiColorTex = tex;
+            _activeUiColorState = Virtual3D.Graphics.ResourceState.ColorAttachment;
+            return true;
+        }
+
+        /// <summary>End a <see cref="TryPushUiColorTarget"/> pass and leave the texture in shader-read layout.</summary>
+        public void PopUiColorTarget()
+        {
+            Flush();
+            EnsureOutsideRenderPass();
+
+            if (_activeUiColorTex?.VulkanTexture != null)
+            {
+                var vk = _activeUiColorTex.VulkanTexture;
+                CurrentHalCommandBuffer.TransitionImage(
+                    (nint)(long)vk.Handle.Handle,
+                    Virtual3D.Graphics.ResourceState.ColorAttachment,
+                    Virtual3D.Graphics.ResourceState.ShaderRead);
+                vk.CachedLayout = Silk.NET.Vulkan.ImageLayout.ShaderReadOnlyOptimal;
+                vk.PreferredLayout = Silk.NET.Vulkan.ImageLayout.ShaderReadOnlyOptimal;
+            }
+
+            _offscreenHalTarget = _uiColorTargetStack.Count > 0 ? _uiColorTargetStack.Pop() : null;
+            _state.PopRenderTarget();
+            SyncRenderStateFromCpu();
+            _stateReset = true;
+            _activeUiColorTex = null;
+            _activeUiColorState = Virtual3D.Graphics.ResourceState.Undefined;
+        }
+
         public void PushTransform(Matrix4 transform)
         {
             _queryTransformStack.Push(_queryTransform);
@@ -462,6 +534,7 @@ namespace Virtual3D.Draw
         public void Begin(BlendMode mode = BlendMode.Alpha)
         {
             Current = this;
+            BeginSerial++;
             _currentTexture = null;
             _currentPipeline = _halPipelineDefault;
             _isInsideRenderPass = false;

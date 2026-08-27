@@ -918,9 +918,28 @@ namespace VirtualEditor.UI
             // 4. Render Window Furniture, Title Bar, and Overlays (Children in _scrollContainer)
             base.OnRender(renderer, font);
 
-            // 5. Draw Narration Overlay (Force top of all UI, even guest windows)
+            // 5. Draw Video then Narration overlays (Force top of all UI, even guest windows)
             renderer.Flush();
             renderer.PushScissor(Vector2.Zero, Size); // Force local clipping only to the viewport area
+            renderer.Flush();
+
+            if (CineVideoTrack.HasActiveOverlay)
+            {
+                float titleH = ShowTitleBar && !IsTabbed && !IsDockedGuest ? TitleBarHeight : 0f;
+                Vector2 videoPos = new Vector2(0, titleH);
+                Vector2 videoSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                renderer.PushScissor(videoPos, videoSize);
+                renderer.Flush();
+                CineVideoTrack.RenderActiveOverlay(renderer, videoPos, videoSize);
+                renderer.PopScissor();
+            }
+
+            if (CineTextTrack.HasActiveOverlay)
+            {
+                float titleH = ShowTitleBar && !IsTabbed && !IsDockedGuest ? TitleBarHeight : 0f;
+                Vector2 textSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                CineTextTrack.RenderActiveOverlay(renderer, textSize);
+            }
             
             if (Map != null)
             {

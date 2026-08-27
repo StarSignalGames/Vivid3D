@@ -813,6 +813,9 @@ namespace Virtual3D.UI
 
             // Render background docking layout first
             Dock?.Render(renderer, CurrentFont);
+            // Cine / viewport overlays draw mid-tree; repaint tab strips so no ghost remains in chrome.
+            if (Dock != null)
+                EditorTabGroup.RepaintAllTabStrips(Dock, renderer, CurrentFont);
 
             foreach (var root in Roots.ToList())
             {

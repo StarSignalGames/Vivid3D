@@ -67,8 +67,9 @@ namespace VirtualEditor.Rendering
         }
 
         /// <summary>
-        /// Record selection depth + outline compute into the in-flight command buffer
-        /// (on HDR scene color, before ACES).
+        /// Record selection depth + outline compute into the in-flight command buffer.
+        /// Prefer calling this on HDR after post-process (or on the non-PP path before ACES)
+        /// so bloom/anamorphic streaks do not smear the outline color.
         /// </summary>
         public void RecordInCommandBuffer(CommandBuffer cmd, Matrix4 view, Matrix4 proj, int frameIdx, List<int> selectedEntityIds)
         {

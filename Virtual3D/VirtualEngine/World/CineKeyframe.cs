@@ -45,6 +45,8 @@ namespace Virtual3D.World
     [JsonDerivedType(typeof(Cine3DSoundKeyframe), "sound3d")]
     [JsonDerivedType(typeof(CineSkeletalAnimKeyframe), "skeletal")]
     [JsonDerivedType(typeof(CineCameraShotKeyframe), "camerashot")]
+    [JsonDerivedType(typeof(CineVideoKeyframe), "video")]
+    [JsonDerivedType(typeof(CineTextKeyframe), "text")]
     public abstract class CineKeyframe : GameObject
     {
         [ShowInEditor]

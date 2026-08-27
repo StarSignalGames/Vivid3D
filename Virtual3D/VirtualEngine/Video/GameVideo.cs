@@ -97,6 +97,12 @@ namespace Virtual3D.Video
         public bool HasEnded { get; private set; }
         public bool IsLooping { get; set; } = true;
 
+        /// <summary>Container duration in seconds (set after successful <see cref="Open"/>).</summary>
+        public double DurationSeconds { get; private set; }
+
+        /// <summary>Presentation clock in seconds (audio-synced when available).</summary>
+        public double PresentationTime => GetPresentationTime();
+
         public Tex2D? TexY => _texY;
         public Tex2D? TexU => _texU;
         public Tex2D? TexV => _texV;
@@ -197,6 +203,15 @@ namespace Virtual3D.Video
             
             _videoTimeBase = ffmpeg.av_q2d(vStream->time_base);
 
+            // Duration from container (fallback: stream duration).
+            DurationSeconds = 0.0;
+            if (_pFormatContext->duration > 0)
+                DurationSeconds = _pFormatContext->duration / (double)ffmpeg.AV_TIME_BASE;
+            else if (vStream->duration > 0)
+                DurationSeconds = vStream->duration * _videoTimeBase;
+            if (DurationSeconds < 0.01)
+                DurationSeconds = 1.0;
+
             int w = _pVideoCodecContext->width;
             int h = _pVideoCodecContext->height;
             _planeYSize = w * h;
@@ -274,6 +289,7 @@ namespace Virtual3D.Video
         public void Play()
         {
             if (IsPlaying) return;
+            if (_pFormatContext == null) return;
             IsPlaying = true;
             HasEnded = false;
             _shouldStop = false;
@@ -285,6 +301,160 @@ namespace Virtual3D.Video
             _decodeThread.IsBackground = true;
             _decodeThread.Name = "GameVideo.Decode";
             _decodeThread.Start();
+        }
+
+        /// <summary>
+        /// Seek to <paramref name="seconds"/>. When <paramref name="resumePlayback"/> is true,
+        /// restarts the decode thread from that point; otherwise presents a still frame.
+        /// </summary>
+        public void Seek(double seconds, bool resumePlayback = false)
+        {
+            if (_pFormatContext == null) return;
+
+            seconds = Math.Clamp(seconds, 0.0, Math.Max(0.0, DurationSeconds - 0.01));
+
+            Stop();
+
+            long ts = (long)(seconds / _videoTimeBase);
+            if (_videoStreamIndex >= 0 && _videoTimeBase > 1e-9)
+                ffmpeg.av_seek_frame(_pFormatContext, _videoStreamIndex, ts, ffmpeg.AVSEEK_FLAG_BACKWARD);
+            else
+                ffmpeg.av_seek_frame(_pFormatContext, -1, (long)(seconds * ffmpeg.AV_TIME_BASE), ffmpeg.AVSEEK_FLAG_BACKWARD);
+
+            if (_pVideoCodecContext != null)
+                ffmpeg.avcodec_flush_buffers(_pVideoCodecContext);
+            if (_pAudioCodecContext != null)
+                ffmpeg.avcodec_flush_buffers(_pAudioCodecContext);
+
+            _startTimePts = seconds;
+            _currentPts = seconds;
+            HasEnded = false;
+            _firstFrameUploaded = false;
+            _playbackArmed = false;
+
+            if (resumePlayback)
+                Play();
+            else
+                DecodeAndPresentOneFrame();
+        }
+
+        /// <summary>Stop continuous playback but keep the last uploaded frame for drawing.</summary>
+        public void Pause()
+        {
+            if (!IsPlaying) return;
+            _shouldStop = true;
+            _decodeThread?.Join();
+            _decodeThread = null;
+            _masterClock.Stop();
+            IsPlaying = false;
+            _playbackArmed = false;
+            _audioChannel?.Pause();
+        }
+
+        /// <summary>Probe container duration without creating a full player.</summary>
+        public static double ProbeDurationSeconds(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return 1.0;
+            SetupFFmpeg();
+            AVFormatContext* fmt = null;
+            try
+            {
+                if (ffmpeg.avformat_open_input(&fmt, path, null, null) < 0)
+                    return 1.0;
+                if (ffmpeg.avformat_find_stream_info(fmt, null) < 0)
+                    return 1.0;
+
+                double dur = 0.0;
+                if (fmt->duration > 0)
+                    dur = fmt->duration / (double)ffmpeg.AV_TIME_BASE;
+                else
+                {
+                    for (uint i = 0; i < fmt->nb_streams; i++)
+                    {
+                        var st = fmt->streams[i];
+                        if (st->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO)
+                            continue;
+                        if (st->duration > 0)
+                        {
+                            dur = st->duration * ffmpeg.av_q2d(st->time_base);
+                            break;
+                        }
+                    }
+                }
+                return dur > 0.01 ? dur : 1.0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameVideo] ProbeDuration failed: {ex.Message}");
+                return 1.0;
+            }
+            finally
+            {
+                if (fmt != null)
+                    ffmpeg.avformat_close_input(&fmt);
+            }
+        }
+
+        /// <summary>Decode a single frame at the current demux position and upload it (for scrub / stills).</summary>
+        private void DecodeAndPresentOneFrame()
+        {
+            if (_pFormatContext == null || _pVideoCodecContext == null) return;
+
+            var pPacket = ffmpeg.av_packet_alloc();
+            var pFrame = ffmpeg.av_frame_alloc();
+            try
+            {
+                int safety = 0;
+                while (safety++ < 200)
+                {
+                    if (ffmpeg.av_read_frame(_pFormatContext, pPacket) < 0)
+                        break;
+
+                    if (pPacket->stream_index != _videoStreamIndex)
+                    {
+                        ffmpeg.av_packet_unref(pPacket);
+                        continue;
+                    }
+
+                    if (ffmpeg.avcodec_send_packet(_pVideoCodecContext, pPacket) < 0)
+                    {
+                        ffmpeg.av_packet_unref(pPacket);
+                        continue;
+                    }
+                    ffmpeg.av_packet_unref(pPacket);
+
+                    if (ffmpeg.avcodec_receive_frame(_pVideoCodecContext, pFrame) >= 0)
+                    {
+                        int w = _pVideoCodecContext->width;
+                        int h = _pVideoCodecContext->height;
+                        byte[] yData = RentPlane(_poolY, _planeYSize);
+                        byte[] uData = RentPlane(_poolU, _planeUvSize);
+                        byte[] vData = RentPlane(_poolV, _planeUvSize);
+
+                        for (int i = 0; i < h; i++)
+                            Marshal.Copy((IntPtr)(pFrame->data[0] + i * pFrame->linesize[0]), yData, i * w, w);
+                        for (int i = 0; i < h / 2; i++)
+                        {
+                            Marshal.Copy((IntPtr)(pFrame->data[1] + i * pFrame->linesize[1]), uData, i * (w / 2), w / 2);
+                            Marshal.Copy((IntPtr)(pFrame->data[2] + i * pFrame->linesize[2]), vData, i * (w / 2), w / 2);
+                        }
+
+                        UploadYuvFrame(yData, uData, vData);
+                        _poolY.Add(yData);
+                        _poolU.Add(uData);
+                        _poolV.Add(vData);
+                        _firstFrameUploaded = true;
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                var pf = pFrame;
+                var pp = pPacket;
+                ffmpeg.av_frame_free(&pf);
+                ffmpeg.av_packet_free(&pp);
+            }
         }
 
         public void Update()
@@ -448,6 +618,11 @@ namespace Virtual3D.Video
             DrawVideo(position, size, Vector4.One);
         }
 
+        /// <summary>
+        /// Draw the current frame as a UI quad in <paramref name="position"/>/<paramref name="size"/>
+        /// (local control space). Always clips to the active Draw2D scissor intersected with the
+        /// transformed quad AABB so docked editor panels cannot show a second "ghost" copy.
+        /// </summary>
         public void DrawVideo(Vector2 position, Vector2 size, Vector4 color)
         {
             var renderer = Draw2D.Current;
@@ -491,34 +666,16 @@ namespace Virtual3D.Video
                 LastViewV = vkV.ImageView.Handle;
             }
 
-            // Flush pending quads (and apply PushTransform/PushScissor from Game Preview).
+            // Flush so pending PushScissor/PushTransform are applied to Draw2D state before we read them.
             renderer.Flush();
             renderer.EnsureInsideRenderPass();
 
             var cmd = renderer.ActiveCommandBuffer.Handle;
             var ctx = VulkanEngine.Context;
 
-            // Match Draw2D: full render viewport, clip to active UI scissor (preview content rect).
             var viewport = new Viewport(0, 0, renderer.ScreenWidth, renderer.ScreenHeight, 0, 1);
             ctx.Vk.CmdSetViewport(cmd, 0, 1, &viewport);
 
-            renderer.GetCurrentScissor(out int sx, out int sy, out int sw, out int sh);
-            if (sw <= 0 || sh <= 0)
-                return;
-            var scissor = new Rect2D(new Offset2D(sx, sy), new Extent2D((uint)sw, (uint)sh));
-            ctx.Vk.CmdSetScissor(cmd, 0, 1, &scissor);
-
-            // Bind video pipeline
-            ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _videoPipeline.Handle);
-
-            // Bind push constants (projection matrix)
-            Matrix4 proj = renderer.Projection;
-            ctx.Vk.CmdPushConstants(cmd, _videoPipeline.Layout, ShaderStageFlags.VertexBit, 0, 64, &proj);
-
-            // Bind descriptor set
-            ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _videoPipeline.Layout, 0, 1, &descSet, 0, null);
-
-            // Apply Draw2D transform so video sits in Game Preview (not main-window origin).
             Matrix4 transform = renderer.CurrentTransform;
             Vector4 Map(float x, float y) => new Vector4(x, y, 0.0f, 1.0f) * transform;
 
@@ -527,39 +684,77 @@ namespace Virtual3D.Video
             float top = position.Y;
             float bottom = position.Y + size.Y;
 
+            // Screen-space AABB of the quad — never allow a scissor larger than this.
+            Vector4 c0 = Map(left, top);
+            Vector4 c1 = Map(left, bottom);
+            Vector4 c2 = Map(right, bottom);
+            Vector4 c3 = Map(right, top);
+            float minX = MathF.Min(MathF.Min(c0.X, c1.X), MathF.Min(c2.X, c3.X));
+            float maxX = MathF.Max(MathF.Max(c0.X, c1.X), MathF.Max(c2.X, c3.X));
+            float minY = MathF.Min(MathF.Min(c0.Y, c1.Y), MathF.Min(c2.Y, c3.Y));
+            float maxY = MathF.Max(MathF.Max(c0.Y, c1.Y), MathF.Max(c2.Y, c3.Y));
+
+            int qx = (int)MathF.Floor(minX);
+            int qy = (int)MathF.Floor(minY);
+            int qw = (int)MathF.Ceiling(maxX) - qx;
+            int qh = (int)MathF.Ceiling(maxY) - qy;
+
+            renderer.GetCurrentScissor(out int sx, out int sy, out int sw, out int sh);
+
+            // Intersect UI scissor with quad AABB, then clamp to the framebuffer.
+            int x1 = Math.Max(sx, qx);
+            int y1 = Math.Max(sy, qy);
+            int x2 = Math.Min(sx + sw, qx + qw);
+            int y2 = Math.Min(sy + sh, qy + qh);
+            sx = Math.Clamp(x1, 0, Math.Max(0, renderer.ScreenWidth));
+            sy = Math.Clamp(y1, 0, Math.Max(0, renderer.ScreenHeight));
+            sw = Math.Clamp(x2 - x1, 0, Math.Max(0, renderer.ScreenWidth - sx));
+            sh = Math.Clamp(y2 - y1, 0, Math.Max(0, renderer.ScreenHeight - sy));
+            if (sw <= 0 || sh <= 0)
+                return;
+
+            var scissor = new Rect2D(new Offset2D(sx, sy), new Extent2D((uint)sw, (uint)sh));
+            ctx.Vk.CmdSetScissor(cmd, 0, 1, &scissor);
+
+            ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _videoPipeline.Handle);
+
+            Matrix4 proj = renderer.Projection;
+            ctx.Vk.CmdPushConstants(cmd, _videoPipeline.Layout, ShaderStageFlags.VertexBit, 0, 64, &proj);
+
+            ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _videoPipeline.Layout, 0, 1, &descSet, 0, null);
+
             Draw2DVertex* vertices = (Draw2DVertex*)_vbo.MappedData;
             
-            vertices[0].Position = Map(left, top);
+            vertices[0].Position = c0;
             vertices[0].TexCoord = new Vector2(0.0f, 0.0f);
             vertices[0].Color = color;
 
-            vertices[1].Position = Map(left, bottom);
+            vertices[1].Position = c1;
             vertices[1].TexCoord = new Vector2(0.0f, 1.0f);
             vertices[1].Color = color;
 
-            vertices[2].Position = Map(right, bottom);
+            vertices[2].Position = c2;
             vertices[2].TexCoord = new Vector2(1.0f, 1.0f);
             vertices[2].Color = color;
 
-            vertices[3].Position = Map(left, top);
+            vertices[3].Position = c0;
             vertices[3].TexCoord = new Vector2(0.0f, 0.0f);
             vertices[3].Color = color;
 
-            vertices[4].Position = Map(right, bottom);
+            vertices[4].Position = c2;
             vertices[4].TexCoord = new Vector2(1.0f, 1.0f);
             vertices[4].Color = color;
 
-            vertices[5].Position = Map(right, top);
+            vertices[5].Position = c3;
             vertices[5].TexCoord = new Vector2(1.0f, 0.0f);
             vertices[5].Color = color;
 
-            // Bind VBO and Draw
             var vboHandle = _vbo.Buffer;
             ulong offset = 0;
             ctx.Vk.CmdBindVertexBuffers(cmd, 0, 1, &vboHandle, &offset);
             ctx.Vk.CmdDraw(cmd, 6, 1, 0, 0);
 
-            // Tell Draw2D to reset its state, as we have overwritten the bound pipeline and VBO
+            // Pipeline/VBO hijacked — force Draw2D to rebind on next flush (including scissor).
             renderer.ForceStateReset();
         }
 

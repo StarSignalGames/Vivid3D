@@ -1,0 +1,48 @@
+#version 450
+
+// Scene + Jimenez bloom + KinoStreak anamorphic contribution.
+// Final streak filter matches Kino frag_composite (horizontal 3-tap × intensity × 5).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uScene;
+layout(set = 0, binding = 1) uniform sampler2D uBloom;
+layout(set = 0, binding = 2) uniform sampler2D uStreaks;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uDst;
+
+layout(push_constant) uniform Push {
+    ivec2 uSize;
+    float uIntensity;
+    float uClampMax;
+    vec3 uTint;
+    float uAnamorphic;
+    vec3 uStreakTint;
+    float uStreakTexelX;
+    float uPad0;
+} push;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= push.uSize.x || px.y >= push.uSize.y)
+        return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(push.uSize);
+    vec3 scene = texture(uScene, uv).rgb;
+    vec3 bloom = texture(uBloom, uv).rgb * push.uTint * push.uIntensity;
+
+    float dx = push.uStreakTexelX;
+    vec3 s0 = texture(uStreaks, vec2(uv.x - dx, uv.y)).rgb;
+    vec3 s1 = texture(uStreaks, uv).rgb;
+    vec3 s2 = texture(uStreaks, vec2(uv.x + dx, uv.y)).rgb;
+    vec3 streaks = (s0 * 0.25 + s1 * 0.5 + s2 * 0.25)
+                 * push.uStreakTint * push.uAnamorphic * 5.0;
+
+    if (push.uClampMax > 1e-4)
+    {
+        bloom = min(bloom, vec3(push.uClampMax));
+        streaks = min(streaks, vec3(push.uClampMax * 1.5));
+    }
+
+    imageStore(uDst, px, vec4(scene + bloom + streaks, 1.0));
+}

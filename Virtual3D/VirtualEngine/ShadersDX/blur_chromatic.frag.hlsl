@@ -1,17 +1,14 @@
-// Port of ShadersVK/blur_chromatic.frag — Draw2D blur + chromatic aberration (DX12 / DXIL)
-//
-// Vulkan: layout(offset = 64) after the 64-byte mat4 projection in the shared
-// push-constant blob. Keep float4x4 _padProjection so the C# blob stays identical.
+// Port of ShadersVK/blur_chromatic.frag — Draw2D blur (DX12 / DXIL)
 
 Texture2D texture0 : register(t0);
 SamplerState sampler0 : register(s0);
 
 cbuffer PushConstants : register(b0)
 {
-    float4x4 _padProjection; // offset 0..63 (VS projection; unused in PS)
-    float2 resolution;       // offset 64 — resolution of the texture
-    float radius;            // blur radius in pixels
-    float amount;            // chromatic aberration amount (0.0 to 1.0)
+    float4x4 _padProjection;
+    float2 resolution;
+    float radius;
+    float amount;
 };
 
 struct PSInput
@@ -23,49 +20,59 @@ struct PSInput
 
 float4 main(PSInput input) : SV_Target
 {
-    float2 texelSize = 1.0 / resolution;
-    float chromOffset = amount * 0.02; // Scaled offset
+    float2 texelSize = 1.0 / max(resolution, float2(1.0, 1.0));
+    float chromOffset = amount * 0.015;
+    float r = clamp(radius, 0.0, 40.0);
 
-    // Chromatic sampling (R, G, B with offsets)
-    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (r < 0.5)
+        return texture0.Sample(sampler0, input.TexCoord) * input.Color;
+
+    float stepPx = max(1.0, r / 14.0);
+    float4 accum = float4(0.0, 0.0, 0.0, 0.0);
     float totalWeight = 0.0;
+    float sigma = max(r * 0.45, 0.5);
+    float invTwoSigmaSq = 1.0 / (2.0 * sigma * sigma);
+    bool chroma = chromOffset > 1e-5;
 
-    int iRadius = (int)radius;
-    int iStep = 1; // renamed: HLSL has built-in step()
-    if (iRadius > 5)
-        iStep = 2;
-    if (iRadius > 10)
-        iStep = 3;
-
-    for (int x = -iRadius; x <= iRadius; x += iStep)
+    [loop]
+    for (float y = -r; y <= r + 0.001; y += stepPx)
     {
-        for (int y = -iRadius; y <= iRadius; y += iStep)
+        [loop]
+        for (float x = -r; x <= r + 0.001; x += stepPx)
         {
-            float dist = length(float2(x, y));
-            float weight = 1.0;
-            if (iRadius > 0)
-                weight = 1.0 - (dist / (float)iRadius);
+            float distSq = x * x + y * y;
+            if (distSq > r * r)
+                continue;
 
-            if (weight > 0.0 || dist < 0.01)
+            float w = exp(-distSq * invTwoSigmaSq);
+            float2 uv = input.TexCoord + float2(x, y) * texelSize;
+
+            float4 s;
+            if (chroma)
             {
-                float2 offset = float2((float)x, (float)y) * texelSize;
-
-                // Sample R with positive offset, B with negative offset, G centered
-                float r = texture0.Sample(sampler0, input.TexCoord + offset + float2(chromOffset, 0.0)).r;
-                float g = texture0.Sample(sampler0, input.TexCoord + offset).g;
-                float b = texture0.Sample(sampler0, input.TexCoord + offset - float2(chromOffset, 0.0)).b;
-                float a = texture0.Sample(sampler0, input.TexCoord + offset).a;
-
-                result += float4(r, g, b, a) * weight;
-                totalWeight += weight;
+                float rr = texture0.Sample(sampler0, uv + float2(chromOffset, 0.0)).r;
+                float gg = texture0.Sample(sampler0, uv).g;
+                float bb = texture0.Sample(sampler0, uv - float2(chromOffset, 0.0)).b;
+                float aa = texture0.Sample(sampler0, uv).a;
+                s = float4(rr, gg, bb, aa);
             }
+            else
+            {
+                s = texture0.Sample(sampler0, uv);
+            }
+
+            accum += float4(s.rgb * s.a, s.a) * w;
+            totalWeight += w;
         }
     }
 
-    if (totalWeight > 0.0)
-    {
-        result /= totalWeight;
-    }
+    if (totalWeight < 1e-5)
+        return float4(0.0, 0.0, 0.0, 0.0);
 
-    return result * input.Color;
+    accum /= totalWeight;
+    float outA = saturate(accum.a);
+    float3 outRgb = outA > 1e-4 ? saturate(accum.rgb / outA) : float3(0.0, 0.0, 0.0);
+    float luma = max(outRgb.r, max(outRgb.g, outRgb.b));
+    outRgb = lerp(outRgb, float3(1.0, 1.0, 1.0), smoothstep(0.05, 0.4, luma));
+    return float4(outRgb, outA) * input.Color;
 }

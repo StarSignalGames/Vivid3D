@@ -7608,6 +7608,10 @@ namespace Virtual3D.Draw
             // because they replace the image with something obviously different when PP lands).
             bool deferSdrToPostProcess = ShouldDeferToneMapToPostProcess();
 
+            // Selection outline is neon-green on HDR. When bloom/anamorphic PP runs, that
+            // outline must NOT be in the HDR buffer yet or KinoStreak smears it into
+            // full-width green bands. Defer outline to RenderToneMapAfterPostProcessing
+            // (same as gizmos) whenever SDR/tonemap is deferred for the PP path.
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
                 var outlineIds = ((uint)_frameIndex < (uint)_outlineEntitySnapshots.Length)
@@ -7615,11 +7619,14 @@ namespace Virtual3D.Draw
                     : null;
                 if (outlineIds != null && outlineIds.Count > 0)
                 {
-                    Profiler.BeginSample("VK: Selection Outline");
                     _outlineView = view;
                     _outlineProj = proj;
-                    RecordSelectionOutlinePass?.Invoke(cmd, view, proj, _frameIndex, outlineIds);
-                    Profiler.EndSample("VK: Selection Outline");
+                    if (!deferSdrToPostProcess)
+                    {
+                        Profiler.BeginSample("VK: Selection Outline");
+                        RecordSelectionOutlinePass?.Invoke(cmd, view, proj, _frameIndex, outlineIds);
+                        Profiler.EndSample("VK: Selection Outline");
+                    }
                 }
             }
 

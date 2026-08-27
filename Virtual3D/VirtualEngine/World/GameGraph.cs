@@ -444,6 +444,12 @@ namespace Virtual3D.World
         /// </summary>
         public List<string> CollapsedFolders { get; set; } = new List<string>();
 
+        /// <summary>
+        /// Named Scene Graph folders (including empty ones). Members are still keyed by
+        /// <see cref="GraphNode.FolderName"/>; this list preserves folders with no members yet.
+        /// </summary>
+        public List<string> SceneFolders { get; set; } = new List<string>();
+
         /// <summary>Optional HudBase script class name for this scene (see Tools → Scene Settings).</summary>
         [ShowInEditor]
         [ClassReference(typeof(HudBase))]
@@ -1149,6 +1155,8 @@ namespace Virtual3D.World
             Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Stop();
             ConversationRuntime.Stop(invokeFinished: false);
             CineAudioTrack.StopAllActive();
+            CineVideoTrack.StopAllActive();
+            CineTextTrack.StopAllActive();
             GameManager.ResetTimeScale();
             GameManager.ActiveNarrationText = null;
             GameManager.ActiveNarrationProgress = 0f;

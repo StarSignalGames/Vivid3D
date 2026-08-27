@@ -730,6 +730,157 @@ namespace VirtualEditor.UI
                 }
             }
 
+            if (track is CineVideoTrack videoTrack)
+            {
+                float viewLeft = rowStart.X + HorizontalPadding;
+                float viewRight = rowStart.X + Size.X;
+                float blockTop = rowStart.Y + 4;
+                float blockH = TrackHeight - 8;
+
+                foreach (var kf in videoTrack.Keyframes)
+                {
+                    if (kf == null || string.IsNullOrWhiteSpace(kf.VideoPath)) continue;
+
+                    float t = kf.Time;
+                    float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
+                    float dur = Math.Max(0.01f, kf.Duration);
+                    float endX = x + dur * ZoomScale;
+
+                    float startDraw = Math.Max(viewLeft, x);
+                    float endDraw = Math.Min(viewRight, endX);
+                    if (endDraw <= startDraw) continue;
+
+                    bool isSelected = _selectedKeyframes.Exists(sk => sk.Keyframe == kf);
+                    Vector4 bgColor = isSelected
+                        ? new Vector4(0.25f, 0.65f, 0.95f, 0.92f)
+                        : new Vector4(0.1f, 0.35f, 0.55f, 0.88f);
+
+                    renderer.DrawRect(new Vector2(startDraw, blockTop), new Vector2(endDraw - startDraw, blockH), bgColor, null);
+
+                    // 1-second filmstrip: frame N at N seconds. Cells clip to the clip bounds
+                    // and use UV subrects so partial cells never stretch.
+                    int frameCount = Math.Max(1, (int)Math.Ceiling(dur - 1e-4f));
+                    float secPx = ZoomScale;
+                    for (int s = 0; s < frameCount; s++)
+                    {
+                        float cellX0 = x + s * secPx;
+                        float cellX1 = x + (s + 1) * secPx;
+                        // Never draw past the clip end (avoids a hard cut through a stretched cell).
+                        float clippedX1 = Math.Min(cellX1, endX);
+                        if (clippedX1 <= cellX0) continue;
+
+                        float draw0 = Math.Max(viewLeft, cellX0);
+                        float draw1 = Math.Min(viewRight, clippedX1);
+                        if (draw1 <= draw0) continue;
+
+                        // UV follows the visible fraction of the full 1s cell (not the clipped width alone).
+                        float u0 = Math.Clamp((draw0 - cellX0) / secPx, 0f, 1f);
+                        float u1 = Math.Clamp((draw1 - cellX0) / secPx, 0f, 1f);
+                        if (u1 <= u0) continue;
+
+                        var thumb = Virtual3D.Video.VideoFilmstripCache.GetFrame(kf.VideoPath, s);
+                        if (thumb != null)
+                        {
+                            renderer.DrawRect(
+                                new Vector2(draw0, blockTop),
+                                new Vector2(draw1 - draw0, blockH),
+                                Vector4.One,
+                                thumb,
+                                new Vector2(u0, 0f),
+                                new Vector2(u1, 1f));
+                        }
+                        else
+                        {
+                            float shade = 0.15f + (s % 2) * 0.08f;
+                            renderer.DrawRect(
+                                new Vector2(draw0, blockTop),
+                                new Vector2(draw1 - draw0, blockH),
+                                new Vector4(shade, shade + 0.05f, shade + 0.12f, 0.9f),
+                                null);
+                        }
+
+                        // Second separators (skip the clip start; never past clip end).
+                        if (s > 0 && cellX0 > startDraw && cellX0 < endDraw)
+                            renderer.DrawRect(new Vector2(cellX0, blockTop), new Vector2(1f, blockH),
+                                new Vector4(0f, 0f, 0f, 0.35f), null);
+                    }
+
+                    // Top/bottom rails only — no vertical end caps (those looked like a hard "edge").
+                    Vector4 rail = isSelected ? Vector4.One : new Vector4(0.4f, 0.8f, 1f, 0.85f);
+                    float railW = endDraw - startDraw;
+                    renderer.DrawRect(new Vector2(startDraw, blockTop), new Vector2(railW, 1f), rail, null);
+                    renderer.DrawRect(new Vector2(startDraw, blockTop + blockH - 1f), new Vector2(railW, 1f), rail, null);
+
+                    if (font != null && x + 40f > viewLeft && x < viewRight)
+                    {
+                        string fileName = System.IO.Path.GetFileName(kf.VideoPath);
+                        float labelX = Math.Max(x + 4f, viewLeft + 4f);
+                        if (endDraw - labelX > 40f)
+                        {
+                            font.DrawString(renderer, fileName,
+                                new Vector2(labelX, rowStart.Y + 12), 0.6f,
+                                new Vector4(1f, 1f, 1f, 0.95f));
+                        }
+                    }
+                }
+            }
+
+            if (track is CineTextTrack textTrack)
+            {
+                float viewLeft = rowStart.X + HorizontalPadding;
+                float viewRight = rowStart.X + Size.X;
+                float blockTop = rowStart.Y + 4;
+                float blockH = TrackHeight - 8;
+
+                foreach (var kf in textTrack.Keyframes)
+                {
+                    if (kf == null) continue;
+
+                    float t = kf.Time;
+                    float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
+                    float dur = Math.Max(0.01f, kf.Duration);
+                    float endX = x + dur * ZoomScale;
+
+                    float startDraw = Math.Max(viewLeft, x);
+                    float endDraw = Math.Min(viewRight, endX);
+                    if (endDraw <= startDraw) continue;
+
+                    bool isSelected = _selectedKeyframes.Exists(sk => sk.Keyframe == kf);
+                    Vector4 bgColor = isSelected
+                        ? new Vector4(0.95f, 0.85f, 0.35f, 0.95f)
+                        : new Vector4(0.55f, 0.45f, 0.12f, 0.9f);
+
+                    renderer.DrawRect(new Vector2(startDraw, blockTop), new Vector2(endDraw - startDraw, blockH), bgColor, null);
+
+                    // Equal thirds: fade-in | stable | fade-out
+                    float thirdPx = (endX - x) / 3f;
+                    for (int i = 1; i <= 2; i++)
+                    {
+                        float mx = x + thirdPx * i;
+                        if (mx > startDraw && mx < endDraw)
+                            renderer.DrawRect(new Vector2(mx, blockTop), new Vector2(1f, blockH),
+                                new Vector4(0f, 0f, 0f, 0.28f), null);
+                    }
+
+                    Vector4 rail = isSelected ? Vector4.One : new Vector4(1f, 0.92f, 0.55f, 0.9f);
+                    float railW = endDraw - startDraw;
+                    renderer.DrawRect(new Vector2(startDraw, blockTop), new Vector2(railW, 1f), rail, null);
+                    renderer.DrawRect(new Vector2(startDraw, blockTop + blockH - 1f), new Vector2(railW, 1f), rail, null);
+
+                    if (font != null && endDraw - startDraw > 28f)
+                    {
+                        string label = string.IsNullOrWhiteSpace(kf.Text) ? "Text" : kf.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                        float labelX = Math.Max(x + 4f, viewLeft + 4f);
+                        if (endDraw - labelX > 24f)
+                        {
+                            font.DrawString(renderer, label,
+                                new Vector2(labelX, rowStart.Y + 12), 0.6f,
+                                new Vector4(1f, 1f, 1f, 0.95f));
+                        }
+                    }
+                }
+            }
+
             // Draw diamonds for all keyframes
             VisitKeyframes(track, (parentTrack, kf, t) => {
                 // Deduplicate Play triggers and Narration segments
@@ -741,6 +892,8 @@ namespace VirtualEditor.UI
                 if (parentTrack is CineNarrationTrack) return;
                 if (parentTrack is CineTimeTrack) return;
                 if (parentTrack is CineSkeletalAnimTrack) return;
+                if (parentTrack is CineVideoTrack) return;
+                if (parentTrack is CineTextTrack) return;
 
                 float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
                 if (x >= rowStart.X + HorizontalPadding && x <= rowStart.X + Size.X)
@@ -1024,6 +1177,26 @@ namespace VirtualEditor.UI
                             }
                         }
 
+                        // Video clip block hit test
+                        if (track is CineVideoTrack && kf is CineVideoKeyframe videoKf)
+                        {
+                            float endX = x + videoKf.Duration * ZoomScale;
+                            if (localMousePos.X >= x && localMousePos.X <= endX)
+                            {
+                                bestHit = new SelectedKeyframe { Track = track, Keyframe = videoKf };
+                            }
+                        }
+
+                        // Text credits block hit test
+                        if (track is CineTextTrack && kf is CineTextKeyframe textKf)
+                        {
+                            float endX = x + textKf.Duration * ZoomScale;
+                            if (localMousePos.X >= x && localMousePos.X <= endX)
+                            {
+                                bestHit = new SelectedKeyframe { Track = track, Keyframe = textKf };
+                            }
+                        }
+
                         // Diamond hit test
                         if (Math.Abs(localMousePos.X - x) < 12) // Slightly larger tolerance
                         {
@@ -1103,6 +1276,18 @@ namespace VirtualEditor.UI
                     if (!hit && kf is CineSkeletalAnimKeyframe skelKf)
                     {
                         float endX = x + skelKf.Duration * ZoomScale;
+                        if (!(x > max.X || endX < min.X)) hit = true;
+                    }
+
+                    if (!hit && kf is CineVideoKeyframe videoKf)
+                    {
+                        float endX = x + videoKf.Duration * ZoomScale;
+                        if (!(x > max.X || endX < min.X)) hit = true;
+                    }
+
+                    if (!hit && kf is CineTextKeyframe textKf)
+                    {
+                        float endX = x + textKf.Duration * ZoomScale;
                         if (!(x > max.X || endX < min.X)) hit = true;
                     }
 
@@ -1195,6 +1380,17 @@ namespace VirtualEditor.UI
                         EditorGlobals.PropertyTarget = skelKf;
                         EditorGlobals.PropertyTargetPinned = true;
                         OnKeyframeSelected?.Invoke(skelKf);
+                        return;
+                    }
+                    if (hit.Keyframe is CineTextKeyframe textKf && TryBeginDurationResize(localMousePos, hit.Track, textKf.Time, textKf.Duration, textKf))
+                    {
+                        _selectedKeyframes.Clear();
+                        _selectedKeyframes.Add(hit);
+                        EditorGlobals.SelectedNode = null;
+                        EditorGlobals.SelectedObject = textKf;
+                        EditorGlobals.PropertyTarget = textKf;
+                        EditorGlobals.PropertyTargetPinned = true;
+                        OnKeyframeSelected?.Invoke(textKf);
                         return;
                     }
 
@@ -1339,6 +1535,13 @@ namespace VirtualEditor.UI
             {
                 skelKf.Time = newTime;
                 skelKf.Duration = newDuration;
+            }
+            else if (_resizeKeyframe is CineTextKeyframe textKf)
+            {
+                if (_resizeTrack is CineTextTrack textTrack)
+                    textTrack.ClampResize(textKf, ref newTime, ref newDuration, _resizeFromLeft, _resizeInitialTime, _resizeInitialEnd);
+                textKf.Time = newTime;
+                textKf.Duration = newDuration;
             }
         }
 
@@ -1660,6 +1863,10 @@ namespace VirtualEditor.UI
                     {
                         if (IsTrackLocked(sk.Track)) continue;
                         float newTime = Math.Max(0, sk.InitialTime + snappedDelta);
+                        if (sk.Keyframe is CineVideoKeyframe videoKf && sk.Track is CineVideoTrack videoTrack)
+                            newTime = videoTrack.ClampKeyframeTime(videoKf, newTime, sk.InitialTime);
+                        if (sk.Keyframe is CineTextKeyframe textKf && sk.Track is CineTextTrack textTrack)
+                            newTime = textTrack.ClampKeyframeTime(textKf, newTime, sk.InitialTime);
                         var prop = sk.Keyframe.GetType().GetProperty("Time");
                         if (prop != null) prop.SetValue(sk.Keyframe, newTime);
                     }
@@ -1765,6 +1972,7 @@ namespace VirtualEditor.UI
                 {
                     CineTimeKeyframe tk => tk.Duration,
                     CineSkeletalAnimKeyframe sk => sk.Duration,
+                    CineTextKeyframe tx => tx.Duration,
                     _ => _resizeInitialDuration
                 };
 
@@ -1969,6 +2177,17 @@ namespace VirtualEditor.UI
                     OnKeyframeSelected?.Invoke(kf);
                     RequestRebuild();
                 }
+                else if (track is CineTextTrack textTrack)
+                {
+                    float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                    var kf = textTrack.AddClip(Math.Max(0, time));
+                    EditorGlobals.SelectedNode = null;
+                    EditorGlobals.SelectedObject = kf;
+                    EditorGlobals.PropertyTarget = kf;
+                    EditorGlobals.PropertyTargetPinned = true;
+                    OnKeyframeSelected?.Invoke(kf);
+                    RequestRebuild();
+                }
             }
             base.OnDoubleClick(button);
         }
@@ -2056,6 +2275,17 @@ namespace VirtualEditor.UI
                         RequestRebuild();
                     }
                 }
+                else if (track is CineVideoTrack videoTrack)
+                {
+                    if (data is DragContent content && !content.IsFolder
+                        && CineVideoTrack.IsVideoExtension(content.Extension))
+                    {
+                        float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                        string path = ResourceManager.NormalizePath(content.FilePath);
+                        videoTrack.AddClip(Math.Max(0, time), path);
+                        RequestRebuild();
+                    }
+                }
             }
             else
             {
@@ -2114,6 +2344,15 @@ namespace VirtualEditor.UI
                         float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
                         eventTrack.AddKeyframe(Math.Max(0, time), path);
                         Cinematic?.AddTrack(eventTrack);
+                        RequestRebuild();
+                    }
+                    else if (CineVideoTrack.IsVideoExtension(ext))
+                    {
+                        var videoTrack = new CineVideoTrack();
+                        float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                        string path = ResourceManager.NormalizePath(content.FilePath);
+                        videoTrack.AddClip(Math.Max(0, time), path);
+                        Cinematic?.AddTrack(videoTrack);
                         RequestRebuild();
                     }
                 }

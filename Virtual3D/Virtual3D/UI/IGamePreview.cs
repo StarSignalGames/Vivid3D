@@ -301,6 +301,8 @@ namespace VirtualEditor.UI
                                 contentSize);
                         }
                         gameState.UI.RenderPlayOverlays(renderer);
+                        Virtual3D.World.CineVideoTrack.RenderActiveOverlay(renderer, Vector2.Zero, contentSize);
+                        Virtual3D.World.CineTextTrack.RenderActiveOverlay(renderer, contentSize);
                         Virtual3D.World.GameMap.RenderNarration(renderer, contentSize);
 
                         renderer.PopTransform();

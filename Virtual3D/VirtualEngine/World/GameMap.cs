@@ -1277,7 +1277,7 @@ namespace Virtual3D.World
 
                 ProjectInfo.CurrentRunMode = RunMode.Playing;
 
-                // Fresh play session — no save loaded yet, so gameplay flags start blank.
+                // Fresh play session â€” no save loaded yet, so gameplay flags start blank.
                 Register.Clear();
                 GlobalEventHost.Clear();
 
@@ -1329,6 +1329,8 @@ namespace Virtual3D.World
                 // Stop music / cine / conversation audio when exiting play mode
                 Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Stop();
                 CineAudioTrack.StopAllActive();
+                CineVideoTrack.StopAllActive();
+                CineTextTrack.StopAllActive();
                 Virtual3D.Core.GameManager.ActiveNarrationText = null;
                 Virtual3D.Core.GameManager.ActiveNarrationProgress = 0f;
                 ConversationRuntime.Stop(invokeFinished: false);
@@ -2541,7 +2543,7 @@ namespace Virtual3D.World
                     }
                     else
                     {
-                        // Current word does not fit — emit previous words and wrap before it.
+                        // Current word does not fit â€” emit previous words and wrap before it.
                         lines.Add(new NarrationLine(lineStart, lineEnd - lineStart));
                         i = lineEnd;
                         while (i < n && char.IsWhiteSpace(text[i]))

@@ -1113,6 +1113,12 @@ namespace Virtual3D.UI
 
                     if (input.Text != newVal) input.Text = newVal;
                 }
+                else if (binder.Control is ITextEditor textEditor)
+                {
+                    string newVal = Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                    if (textEditor.FullText != newVal && !textEditor.IsFocused)
+                        textEditor.FullText = newVal;
+                }
                 else if (binder.Control is INodeReferenceField nodeField)
                 {
                     GraphNode? expected = val as GraphNode;
@@ -2536,6 +2542,14 @@ namespace Virtual3D.UI
 
             float w = _propertiesContainer.Size.X - 20; // Increased margin
             bool isClassRef = propType == typeof(string) && prop.GetCustomAttribute<ClassReferenceAttribute>() != null;
+            var multiLineAttr = propType == typeof(string) ? prop.GetCustomAttribute<MultilineTextAttribute>() : null;
+            bool isMultiline = multiLineAttr != null;
+            const float multiLineRowPad = 4f;
+            const float multiLineLineH = 18f;
+            int multiLines = isMultiline ? Math.Max(1, multiLineAttr!.Lines) : 0;
+            float multiEditorH = isMultiline
+                ? multiLineRowPad * 2f + multiLines * multiLineLineH
+                : 0f;
             bool isAssetPath = prop.Name.EndsWith("TexturePath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "Particle Image"
                 || prop.Name == "Shield Mesh"
@@ -2561,7 +2575,9 @@ namespace Virtual3D.UI
                 || prop.Name == "LogicGraphPath"
                 || prop.Category == "Materials"
                 || typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
-            float rowHeight = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D)) ? 74 : 24;
+            float rowHeight = isMultiline
+                ? multiEditorH + 4f
+                : ((isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D)) ? 74 : 24);
             var row = new PropertyRow { Size = new Vector2(w, rowHeight) };
 
             string formattedName = GetPropertyDisplayName(prop);
@@ -2666,7 +2682,7 @@ namespace Virtual3D.UI
             
 
             // Label column — width follows measured text + gap before value controls
-            float labelY = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D))
+            float labelY = (isAssetPath || isClassRef || isReferenceProp || propType == typeof(Tex2D) || isMultiline)
                 ? (rowHeight - 18) / 2f
                 : 3;
             var description = prop.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
@@ -2838,7 +2854,16 @@ namespace Virtual3D.UI
             }
 
             float valWidth = w - valX;
-            var valArea = new IHBox { Position = new Vector2(valX, (rowHeight - 22) / 2f), Size = new Vector2(valWidth, 22), Padding = new Vector4(5, 0, 5, 0), AutoSizeChildren = false, VerticalAlignment = VAlignment.Center };
+            float valAreaH = isMultiline ? multiEditorH : 22f;
+            float valAreaY = isMultiline ? (rowHeight - valAreaH) * 0.5f : (rowHeight - 22) / 2f;
+            var valArea = new IHBox
+            {
+                Position = new Vector2(valX, valAreaY),
+                Size = new Vector2(valWidth, valAreaH),
+                Padding = new Vector4(5, 0, 5, 0),
+                AutoSizeChildren = false,
+                VerticalAlignment = isMultiline ? VAlignment.Top : VAlignment.Center
+            };
             row.AddChild(valArea);
 
             // Sync background and value area size if row is resized by IVBox
@@ -2862,6 +2887,10 @@ namespace Virtual3D.UI
                         else if (child is TextInput ti && !ti.GetType().Name.Contains("Number"))
                         {
                             ti.Size = new Vector2(internalW, ti.Size.Y);
+                        }
+                        else if (child is ITextEditor multiEditor)
+                        {
+                            multiEditor.Size = new Vector2(internalW, multiEditor.Size.Y);
                         }
                         else if (child is EnumSelector sel)
                         {
@@ -3060,6 +3089,55 @@ namespace Virtual3D.UI
 
                 binders.Add(new PropertyBinder { Property = prop, Control = classField, Background = bg });
                 valArea.AddChild(classField);
+            }
+            else if (propType == typeof(string) && prop.GetCustomAttribute<MultilineTextAttribute>() is MultilineTextAttribute multiAttr)
+            {
+                int lines = Math.Max(1, multiAttr.Lines);
+                float editorH = multiLineRowPad * 2f + lines * multiLineLineH;
+                var editor = new ITextEditor
+                {
+                    FullText = isMixed ? MixedValueLabel : (val?.ToString() ?? ""),
+                    Size = new Vector2(Math.Max(40f, valWidth - 10f), editorH),
+                    TextScale = 0.7f,
+                    LineHeight = multiLineLineH,
+                    Padding = multiLineRowPad,
+                    WordWrap = true,
+                    ShowScrollbar = true,
+                    CanFocus = true,
+                    IsReadOnly = false
+                };
+                object? originalVal = null;
+                bool captured = false;
+                editor.OnTextChanged = (text) =>
+                {
+                    if (!captured)
+                    {
+                        originalVal = prop.GetValue(_target);
+                        CaptureMultiEditBaselines(prop);
+                        captured = true;
+                    }
+                    WritePropertyToAllTargets(prop, text);
+                };
+                editor.OnFocusLost = () =>
+                {
+                    var currentVal = prop.GetValue(_target);
+                    if (ShouldCommitPropertyChange(prop, originalVal, currentVal))
+                    {
+                        var targetObjLocal = prop.TargetObject ?? _target;
+                        if (prop.Info != null)
+                            PushPropertyChange(prop, targetObjLocal, originalVal, currentVal);
+                        else
+                            prop.SetValue(_target, currentVal);
+                        originalVal = currentVal;
+                    }
+                    else
+                    {
+                        ClearMultiEditBaselines();
+                    }
+                    captured = false;
+                };
+                binders.Add(new PropertyBinder { Property = prop, Control = editor, Background = bg });
+                valArea.AddChild(editor);
             }
             else if (propType == typeof(string))
             {

@@ -123,6 +123,8 @@ namespace VirtualEditor.UI
             _menu.OnLoad = LoadCinematic;
             _menu.OnAddSpriteTrack = () => AddTrack(new CineSpriteTrack());
             _menu.OnAddAudioTrack = () => AddTrack(new CineAudioTrack());
+            _menu.OnAddVideoTrack = () => AddTrack(new CineVideoTrack());
+            _menu.OnAddTextTrack = () => AddTrack(new CineTextTrack());
             _menu.OnAddCameraTrack = () => AddTrack(new CineCameraTrack());
             _menu.OnAddPostProcessTrack = () => AddTrack(new CinePostProcessTrack());
             _menu.OnAddScriptTrack = () => AddTrack(new CineScriptTrack { Name = "New Script Track" });
@@ -408,6 +410,8 @@ namespace VirtualEditor.UI
                 if (CurrentCine != null)
                 {
                     CurrentCine.Seek(time, BuildPlaybackContext(), applyTracks: !_editMode);
+                    // Edit Mode skips full track Apply — still preview text / narration / video overlays.
+                    ApplyOverlayPreviewTracks(time);
                     if (_previewCamera)
                         PreviewCinematicCamera(time);
                 }
@@ -749,6 +753,29 @@ namespace VirtualEditor.UI
         {
             if (_previewCameraButton == null) return;
             _previewCameraButton.Text = _previewCamera ? "Preview Camera: On" : "Preview Camera: Off";
+        }
+
+        /// <summary>
+        /// Apply visual overlay tracks while scrubbing. Edit Mode uses applyTracks:false so
+        /// scene nodes stay put, but credits / narration / video must still update in Scene View.
+        /// </summary>
+        private void ApplyOverlayPreviewTracks(float time)
+        {
+            if (CurrentCine == null) return;
+            var ctx = BuildPlaybackContext();
+            foreach (var track in CurrentCine.Tracks)
+            {
+                if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack))
+                    continue;
+
+                if (!CurrentCine.IsTrackAudible(track))
+                {
+                    track.Stop();
+                    continue;
+                }
+
+                track.Apply(time, ctx);
+            }
         }
 
         private void SyncSkippableButton()

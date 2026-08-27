@@ -73,6 +73,17 @@ namespace Virtual3D.Core
         public static CameraComponent? AudioListenerCameraOverride { get; set; }
         public static string? ActiveNarrationText { get; set; }
         public static float ActiveNarrationProgress { get; set; }
+        /// <summary>Active cinematic Text Track credits / title card (game font overlay).</summary>
+        public static string? ActiveCinematicText { get; set; }
+        public static float ActiveCinematicTextAlpha { get; set; }
+        /// <summary>0 = sharp, 1 = fully blurred (Blur fade in/out).</summary>
+        public static float ActiveCinematicTextBlur { get; set; }
+        /// <summary>Proportional text anchor X (0 = left, 1 = right).</summary>
+        public static float ActiveCinematicTextPosX { get; set; } = 0.5f;
+        /// <summary>Proportional text anchor Y (0 = top, 1 = bottom).</summary>
+        public static float ActiveCinematicTextPosY { get; set; } = 0.5f;
+        /// <summary>Text font size in pixels (re-baked).</summary>
+        public static float ActiveCinematicTextFontSize { get; set; } = 48f;
         public static string? ProjectPath { get; set; }
         /// <summary>
         /// Initializes the engine systems for the game.

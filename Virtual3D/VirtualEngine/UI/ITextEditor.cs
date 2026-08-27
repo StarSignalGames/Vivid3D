@@ -14,6 +14,8 @@ namespace Virtual3D.UI
         public override Vector2 DefaultSize => new Vector2(300, 200);
         public List<string> Lines { get; set; } = new List<string> { "" };
         public Action<string>? OnTextChanged { get; set; }
+        /// <summary>Fired when the editor loses keyboard focus (commit hook for property binders).</summary>
+        public Action? OnFocusLost { get; set; }
         public bool IsFocused { get; private set; }
         
         public Vector4 BackgroundColor { get; set; } = new Vector4(0.1f, 0.1f, 0.12f, 1.0f);
@@ -114,6 +116,7 @@ namespace Virtual3D.UI
         public override void OnUnfocused()
         {
             IsFocused = false;
+            OnFocusLost?.Invoke();
         }
 
         private void ClampCursor()
@@ -287,70 +290,55 @@ namespace Virtual3D.UI
 
             for (int lineIdx = 0; lineIdx < Lines.Count; lineIdx++)
             {
-                var line = Lines[lineIdx];
-                if (string.IsNullOrEmpty(line))
+                string line = Lines[lineIdx] ?? "";
+                if (line.Length == 0)
                 {
-                    _wrappedLines.Add(new WrappedLineInfo { OriginalLineIndex = lineIdx, StartCharIndex = 0, Text = "" });
-                    _wrappedDisplayLines.Add("");
+                    EmitWrapSegment(lineIdx, 0, "");
                     continue;
                 }
 
-                int currentCharIndex = 0;
-                string currentLineText = "";
-                string[] words = line.Split(' ');
-                
-                for (int i = 0; i < words.Length; i++)
+                // Character-preserving wrap: never Split on spaces (that collapses
+                // leading / multiple whitespace and breaks caret mapping).
+                int start = 0;
+                while (start < line.Length)
                 {
-                    string word = words[i];
-                    bool isFirst = string.IsNullOrEmpty(currentLineText);
-                    string testLine = isFirst ? word : currentLineText + " " + word;
-                    float testWidth = font.MeasureString(testLine, TextScale).X;
+                    int fitEnd = start; // exclusive end of largest prefix that fits
+                    int breakEnd = -1;  // exclusive end after last whitespace in that prefix
 
-                    if (testWidth > maxWidth)
+                    for (int i = start; i < line.Length; i++)
                     {
-                        if (!isFirst)
-                        {
-                            _wrappedLines.Add(new WrappedLineInfo { OriginalLineIndex = lineIdx, StartCharIndex = currentCharIndex, Text = currentLineText });
-                            _wrappedDisplayLines.Add(currentLineText);
-                            currentCharIndex += currentLineText.Length + 1; // +1 for space
-                            currentLineText = "";
-                            i--; // Reprocess same word
-                            continue;
-                        }
-
-                        // Word is longer than maxWidth, break it down char by char
-                        string subWord = "";
-                        foreach (char c in word)
-                        {
-                            string nextSub = subWord + c;
-                            if (font.MeasureString(nextSub, TextScale).X > maxWidth)
-                            {
-                                if (!string.IsNullOrEmpty(subWord))
-                                {
-                                    _wrappedLines.Add(new WrappedLineInfo { OriginalLineIndex = lineIdx, StartCharIndex = currentCharIndex, Text = subWord });
-                                    _wrappedDisplayLines.Add(subWord);
-                                    currentCharIndex += subWord.Length;
-                                }
-                                subWord = c.ToString();
-                            }
-                            else subWord = nextSub;
-                        }
-                        currentLineText = subWord;
+                        string slice = line.Substring(start, i - start + 1);
+                        if (font.MeasureString(slice, TextScale).X > maxWidth)
+                            break;
+                        fitEnd = i + 1;
+                        if (char.IsWhiteSpace(line[i]))
+                            breakEnd = i + 1;
                     }
+
+                    int emitEnd;
+                    if (fitEnd == start)
+                        emitEnd = start + 1; // force at least one char (glyph wider than view)
+                    else if (fitEnd >= line.Length)
+                        emitEnd = line.Length;
                     else
-                    {
-                        currentLineText = testLine;
-                    }
-                }
-                
-                if (!string.IsNullOrEmpty(currentLineText))
-                {
-                    _wrappedLines.Add(new WrappedLineInfo { OriginalLineIndex = lineIdx, StartCharIndex = currentCharIndex, Text = currentLineText });
-                    _wrappedDisplayLines.Add(currentLineText);
+                        emitEnd = breakEnd > start ? breakEnd : fitEnd;
+
+                    EmitWrapSegment(lineIdx, start, line.Substring(start, emitEnd - start));
+                    start = emitEnd;
                 }
             }
             _wrapCacheDirty = false;
+        }
 
+        private void EmitWrapSegment(int originalLineIndex, int startCharIndex, string text)
+        {
+            _wrappedLines.Add(new WrappedLineInfo
+            {
+                OriginalLineIndex = originalLineIndex,
+                StartCharIndex = startCharIndex,
+                Text = text
+            });
+            _wrappedDisplayLines.Add(text);
         }
 
         private void HandleKeys(FrameEventArgs args)
@@ -587,11 +575,13 @@ namespace Virtual3D.UI
                 return;
             }
 
+            int fallbackVisual = -1;
             for (int i = 0; i < _wrappedLines.Count; i++)
             {
                 var wl = _wrappedLines[i];
                 if (wl.OriginalLineIndex == line)
                 {
+                    fallbackVisual = i;
                     int len = wl.Text.Length;
                     bool isLast = (i == _wrappedLines.Count - 1 || _wrappedLines[i + 1].OriginalLineIndex != line);
                     int maxCol = isLast ? len : len + 1;
@@ -604,6 +594,17 @@ namespace Virtual3D.UI
                     }
                 }
             }
+
+            // Stale/missing wrap segment: keep caret on the logical line's last wrap row.
+            if (fallbackVisual >= 0)
+            {
+                visualLine = fallbackVisual;
+                visualCol = Math.Clamp(col - _wrappedLines[fallbackVisual].StartCharIndex, 0, _wrappedLines[fallbackVisual].Text.Length);
+                return;
+            }
+
+            visualLine = Math.Clamp(line, 0, Math.Max(0, _wrappedDisplayLines.Count - 1));
+            visualCol = 0;
         }
 
         private float GetContentScrollHeight()
@@ -691,10 +692,16 @@ namespace Virtual3D.UI
 
 
 
-            // Use local coordinates (relative to Vector2.Zero)
-            // because the renderer already has our world transform pushed.
-            renderer.DrawRect(Vector2.Zero, Size, IsFocused ? FocusedBackgroundColor : BackgroundColor, null, BlendMode.Solid);
-            renderer.DrawRectOutline(Vector2.Zero, Size, BorderColor, 1.0f);
+            // Theme input chrome so properties multiline matches TextInput.
+            var theme = GameUI.CurrentTheme;
+            Vector4 bg = IsFocused ? theme.InputFocusedBgColor : theme.InputBgColor;
+            Vector4 border = theme.InputBorderColor;
+            Vector4 selection = theme.InputSelectionColor;
+            Vector4 cursor = theme.InputCursorColor;
+            Vector4 textColor = theme.TextColor;
+
+            renderer.DrawRect(Vector2.Zero, Size, bg, null, BlendMode.Solid);
+            renderer.DrawRectOutline(Vector2.Zero, Size, border, 1.0f);
 
             if (drawFont == null) return;
             float textScale = TextScale;
@@ -745,20 +752,20 @@ namespace Virtual3D.UI
                     float selX = drawFont.MeasureString(lineText.Substring(0, startCol), textScale).X;
                     float selW = drawFont.MeasureString(lineText.Substring(startCol, endCol - startCol), textScale).X;
                     if (i < visualEndLine) selW += 5; // Visual hint for newline
-                    renderer.DrawRect(new Vector2(Padding + selX - _scroll.X, y), new Vector2(selW, LineHeight), SelectionColor, null, BlendMode.Alpha);
+                    renderer.DrawRect(new Vector2(Padding + selX - _scroll.X, y), new Vector2(selW, LineHeight), selection, null, BlendMode.Alpha);
                 }
 
                 float drawY = y + (LineHeight - drawFont.Height * textScale) * 0.5f + drawFont.Ascent * textScale;
                 float drawX = Padding - _scroll.X;
 
-                drawFont.DrawString(renderer, lineText, new Vector2(drawX, drawY), textScale, Vector4.One);
+                drawFont.DrawString(renderer, lineText, new Vector2(drawX, drawY), textScale, textColor);
 
                 // Cursor - Show cursor when ReadOnly is false, support both word wrap and standard modes
                 if (!IsReadOnly && IsFocused && i == visualCursorLine && (int)(_blinkTimer * 3) % 2 == 0)
                 {
                     int safeCursorCol = Math.Clamp(visualCursorCol, 0, lineText.Length);
                     float cursorX = drawFont.MeasureString(lineText.Substring(0, safeCursorCol), textScale).X;
-                    renderer.DrawRect(new Vector2(Padding + cursorX - _scroll.X, y + 2), new Vector2(2, LineHeight - 4), CursorColor, null, BlendMode.Solid);
+                    renderer.DrawRect(new Vector2(Padding + cursorX - _scroll.X, y + 2), new Vector2(2, LineHeight - 4), cursor, null, BlendMode.Solid);
                 }
             }
             

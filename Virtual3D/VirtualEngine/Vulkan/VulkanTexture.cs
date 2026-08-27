@@ -541,6 +541,91 @@ namespace Virtual3D.Vulkan
             return tex;
         }
 
+        /// <summary>Empty texture usable as a color attachment and as a sampled UI blur source.</summary>
+        public static VulkanTexture CreateEmptyColorTarget(VulkanRTContext ctx, uint width, uint height, Format format)
+        {
+            var tex = new VulkanTexture();
+            tex._ctx = ctx;
+            tex._width = width;
+            tex._height = height;
+            tex._mipLevels = 1;
+            tex._format = format;
+
+            var imageInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Extent = new Extent3D(width, height, 1),
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Format = format,
+                Tiling = ImageTiling.Optimal,
+                InitialLayout = ImageLayout.Undefined,
+                Usage = ImageUsageFlags.ColorAttachmentBit
+                    | ImageUsageFlags.SampledBit
+                    | ImageUsageFlags.TransferDstBit
+                    | ImageUsageFlags.TransferSrcBit,
+                SharingMode = SharingMode.Exclusive,
+                Samples = SampleCountFlags.Count1Bit
+            };
+
+            if (ctx.Vk.CreateImage(ctx.Device, &imageInfo, null, out tex._image) != Result.Success)
+                throw new Exception("Failed to create UI color-target texture image.");
+
+            MemoryRequirements memReqs;
+            ctx.Vk.GetImageMemoryRequirements(ctx.Device, tex._image, out memReqs);
+
+            var allocInfo = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = memReqs.Size,
+                MemoryTypeIndex = tex.FindMemoryType(memReqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+
+            if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
+                throw new Exception("Failed to allocate UI color-target texture memory.");
+
+            ctx.Vk.BindImageMemory(ctx.Device, tex._image, tex._memory, 0);
+
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = tex._image,
+                ViewType = ImageViewType.Type2D,
+                Format = format,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+
+            if (ctx.Vk.CreateImageView(ctx.Device, &viewInfo, null, out tex._imageView) != Result.Success)
+                throw new Exception("Failed to create UI color-target texture view.");
+
+            var samplerInfo = new SamplerCreateInfo
+            {
+                SType = StructureType.SamplerCreateInfo,
+                MagFilter = Filter.Linear,
+                MinFilter = Filter.Linear,
+                AddressModeU = SamplerAddressMode.ClampToEdge,
+                AddressModeV = SamplerAddressMode.ClampToEdge,
+                AddressModeW = SamplerAddressMode.ClampToEdge,
+                AnisotropyEnable = false,
+                BorderColor = BorderColor.IntOpaqueBlack,
+                UnnormalizedCoordinates = false,
+                CompareEnable = false,
+                CompareOp = CompareOp.Always,
+                MipmapMode = SamplerMipmapMode.Linear,
+                MipLodBias = 0.0f,
+                MinLod = 0.0f,
+                MaxLod = 1.0f
+            };
+
+            if (ctx.Vk.CreateSampler(ctx.Device, &samplerInfo, null, out tex._sampler) != Result.Success)
+                throw new Exception("Failed to create UI color-target texture sampler.");
+
+            tex.CachedLayout = ImageLayout.Undefined;
+            tex.PreferredLayout = ImageLayout.ShaderReadOnlyOptimal;
+            return tex;
+        }
+
         public void Dispose()
         {
             if (IsWrapper) return;

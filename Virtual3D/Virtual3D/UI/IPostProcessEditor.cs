@@ -23,11 +23,13 @@ namespace Virtual3D.UI
         private PostProcessManager? _boundMapManager;
 
         private ISplitter _splitter;
+        private bool _splitInitialized;
 
         private UIControl _rightPanel;
         private TextLabel _presetLabel;
         private IButton _presetButton;
         private const float PRESET_BAR_HEIGHT = 36f;
+        private const float LEFT_PANE_WIDTH = 160f;
 
         public IPostProcessEditor()
         {
@@ -39,7 +41,8 @@ namespace Virtual3D.UI
             _splitter = new ISplitter
             {
                 Orientation = SplitterOrientation.Horizontal,
-                SplitPoint = 160
+                KeepSplitPointFixed = true,
+                SplitPoint = 0.32f
             };
 
             _categorySelector = new ICategorySelector();
@@ -48,7 +51,7 @@ namespace Virtual3D.UI
             _rightPanel = new UIControl
             {
                 BackgroundColor = new Vector4(0, 0, 0, 0),
-                ClipsContent = false
+                ClipsContent = true
             };
 
             _presetLabel = new TextLabel
@@ -95,14 +98,14 @@ namespace Virtual3D.UI
             };
 
             foreach (var preset in _selectedEffect.Presets)
-                dropdown.Items.Add(preset.Name);
+                dropdown.Items.Add(Loc.T(preset.Name));
 
             dropdown.OnItemSelected = (idx) =>
             {
                 var preset = _selectedEffect?.Presets.ElementAtOrDefault(idx);
                 if (preset == null) return;
                 preset.Apply(_selectedEffect!);
-                _presetButton.Text = preset.Name;
+                _presetButton.Text = Loc.T(preset.Name);
                 _propEditor.TargetObject = null;
                 _propEditor.TargetObject = _selectedEffect;
             };
@@ -118,11 +121,18 @@ namespace Virtual3D.UI
             _splitter.Position = new Vector2(1, offset);
             _splitter.Size = new Vector2(Size.X - 2, Size.Y - offset - 1);
 
-            float rightWidth = _splitter.Size.X - _splitter.SplitPoint - 4;
-            float rightHeight = _splitter.Size.Y;
-            _rightPanel.Size = new Vector2(rightWidth, rightHeight);
+            // SplitPoint=160 at construct time was ignored (splitter size was 0 → ratio 0.5).
+            // Prop editor then sized to "full width - 0.5", overflowing the right pane.
+            if (!_splitInitialized && _splitter.Size.X > LEFT_PANE_WIDTH + 80f)
+            {
+                _splitter.SplitPoint = LEFT_PANE_WIDTH;
+                _splitInitialized = true;
+            }
+
+            float rightWidth = Math.Max(1f, _rightPanel.Size.X);
+            float rightHeight = Math.Max(1f, _rightPanel.Size.Y);
             _presetButton.Size = new Vector2(Math.Max(80f, rightWidth - 62), 26);
-            _propEditor.Size = new Vector2(rightWidth, rightHeight - PRESET_BAR_HEIGHT);
+            _propEditor.Size = new Vector2(rightWidth, Math.Max(1f, rightHeight - PRESET_BAR_HEIGHT));
 
             bool hasPresets = (_selectedEffect?.Presets?.Count ?? 0) > 0;
             _presetLabel.IsVisible = hasPresets;

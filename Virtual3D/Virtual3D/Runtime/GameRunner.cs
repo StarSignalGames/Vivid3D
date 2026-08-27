@@ -341,6 +341,8 @@ namespace VirtualEditor.Runtime
         {
             ThemeMusic.StopImmediate();
             Virtual3D.World.CineAudioTrack.StopAllActive();
+            Virtual3D.World.CineVideoTrack.StopAllActive();
+            Virtual3D.World.CineTextTrack.StopAllActive();
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
             Virtual3D.Input.GameInput.SuppressHostCursorGrab = false;
             Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, _window);

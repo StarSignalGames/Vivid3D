@@ -119,6 +119,10 @@ namespace Virtual3D.Core
             public int CollisionLayer { get; set; } = 1;
             /// <summary>Editor Scene Graph folder/layer (empty = ungrouped).</summary>
             public string FolderName { get; set; } = "";
+            /// <summary>
+            /// Viewport visibility. Null on legacy scenes (treat as true).
+            /// </summary>
+            public bool? IsVisible { get; set; }
 
             public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
             public List<ComponentData> Components { get; set; } = new List<ComponentData>();
@@ -267,7 +271,7 @@ namespace Virtual3D.Core
 
         public class SceneData
         {
-            public int Version { get; set; } = 3;
+            public int Version { get; set; } = 4;
             public string? ActiveGameCameraNodeName { get; set; }
             public string? SceneHud { get; set; }
             public string? ConversationUI { get; set; }
@@ -283,6 +287,8 @@ namespace Virtual3D.Core
             public List<PostProcessData>? PostProcesses { get; set; }
             /// <summary>Collapsed Scene Graph folder names (editor UI state).</summary>
             public List<string>? CollapsedFolders { get; set; }
+            /// <summary>All Scene Graph folder names, including empty folders.</summary>
+            public List<string>? SceneFolders { get; set; }
             public List<NodeData> Roots { get; set; } = new List<NodeData>();
         }
 
@@ -591,7 +597,7 @@ namespace Virtual3D.Core
 
         private static readonly HashSet<string> PostProcessSkipProps = new(StringComparer.Ordinal)
         {
-            "Name", "Presets", "IsAltered", "Enabled"
+            "Name", "Presets", "IsAltered", "Enabled", "BlurRadius"
         };
 
         private static bool IsPostProcessPropertySerializable(Type type)
@@ -602,6 +608,102 @@ namespace Virtual3D.Core
             if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4))
                 return true;
             return false;
+        }
+
+        /// <summary>
+        /// Ensures the editor Vulkan post stack has the standard effects (including Bloom)
+        /// so save/load always has something to round-trip against.
+        /// </summary>
+        public static void EnsureStandardPostProcesses(IList<PostProcess>? live)
+        {
+            if (live == null) return;
+            EnsureLivePostProcess(live, typeof(CinematicSSR), () => new CinematicSSR { Enabled = false, DebugMode = 0 });
+            EnsureLivePostProcess(live, typeof(CinematicMotionBlur), () => new CinematicMotionBlur
+            {
+                Enabled = false,
+                ShutterAngle = 0.5f,
+                SampleCount = 64,
+                Strength = 1.0f,
+                DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
+            });
+            EnsureLivePostProcess(live, typeof(BloomPostProcess), () => new BloomPostProcess { Enabled = false });
+            EnsureLivePostProcess(live, typeof(AcesTonemapPostProcess), () => new AcesTonemapPostProcess { Enabled = false });
+        }
+
+        private static void EnsureLivePostProcess(IList<PostProcess> live, Type type, Func<PostProcess> factory)
+        {
+            foreach (var pp in live)
+            {
+                if (pp != null && type.IsInstanceOfType(pp))
+                    return;
+            }
+
+            var created = factory();
+            int insertAt = live.Count;
+            for (int i = 0; i < live.Count; i++)
+            {
+                if (live[i] is AcesTonemapPostProcess)
+                {
+                    insertAt = i;
+                    break;
+                }
+            }
+            // Tonemap itself always appends.
+            if (type == typeof(AcesTonemapPostProcess))
+                live.Add(created);
+            else
+                live.Insert(insertAt, created);
+        }
+
+        private static PostProcess? CreatePostProcessByTypeName(string? typeName)
+        {
+            if (string.IsNullOrWhiteSpace(typeName)) return null;
+            Type? type = ResolvePostProcessType(typeName);
+            if (type == null || type.IsAbstract || !typeof(PostProcess).IsAssignableFrom(type))
+                return null;
+            try
+            {
+                return (PostProcess?)Activator.CreateInstance(type);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Failed to create PostProcess '{typeName}': {ex.Message}");
+                return null;
+            }
+        }
+
+        private static Type? ResolvePostProcessType(string typeName)
+        {
+            Type? type = Type.GetType(typeName, throwOnError: false);
+            if (type != null) return type;
+
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    type = asm.GetType(typeName, throwOnError: false);
+                    if (type != null) return type;
+                    type = asm.GetTypes().FirstOrDefault(t =>
+                        typeof(PostProcess).IsAssignableFrom(t)
+                        && (string.Equals(t.FullName, typeName, StringComparison.Ordinal)
+                            || string.Equals(t.Name, typeName, StringComparison.OrdinalIgnoreCase)));
+                    if (type != null) return type;
+                }
+                catch
+                {
+                    // Dynamic assemblies may throw on GetTypes.
+                }
+            }
+            return null;
+        }
+
+        private static bool PostProcessTypeMatches(PostProcess pp, string typeName)
+        {
+            string full = pp.GetType().FullName ?? "";
+            string name = pp.GetType().Name;
+            return string.Equals(full, typeName, StringComparison.Ordinal)
+                || string.Equals(name, typeName, StringComparison.Ordinal)
+                || full.EndsWith("." + typeName, StringComparison.Ordinal);
         }
 
         private static List<PostProcessData> SerializePostProcesses(IReadOnlyList<PostProcess>? list)
@@ -662,12 +764,24 @@ namespace Virtual3D.Core
 
         private static void ApplyPostProcesses(List<PostProcessData>? saved, IList<PostProcess>? live, bool? legacyEnableSsr)
         {
-            if (live == null || live.Count == 0)
+            if (live == null)
             {
                 _pendingPostProcessLoad = saved;
                 _pendingLegacyEnableSsr = legacyEnableSsr;
                 return;
             }
+
+            // Empty stack at load time: keep pending until SceneView registers effects.
+            if (live.Count == 0 && (saved == null || saved.Count == 0) && !legacyEnableSsr.HasValue)
+                return;
+            if (live.Count == 0)
+            {
+                _pendingPostProcessLoad = saved;
+                _pendingLegacyEnableSsr = legacyEnableSsr;
+                return;
+            }
+
+            EnsureStandardPostProcesses(live);
 
             if (saved != null && saved.Count > 0)
             {
@@ -676,16 +790,34 @@ namespace Virtual3D.Core
                     PostProcess? match = null;
                     foreach (var pp in live)
                     {
-                        string full = pp.GetType().FullName ?? "";
-                        string name = pp.GetType().Name;
-                        if (string.Equals(full, data.TypeName, StringComparison.Ordinal)
-                            || string.Equals(name, data.TypeName, StringComparison.Ordinal)
-                            || full.EndsWith("." + data.TypeName, StringComparison.Ordinal))
+                        if (PostProcessTypeMatches(pp, data.TypeName))
                         {
                             match = pp;
                             break;
                         }
                     }
+
+                    if (match == null)
+                    {
+                        match = CreatePostProcessByTypeName(data.TypeName);
+                        if (match != null)
+                        {
+                            int insertAt = live.Count;
+                            for (int i = 0; i < live.Count; i++)
+                            {
+                                if (live[i] is AcesTonemapPostProcess)
+                                {
+                                    insertAt = i;
+                                    break;
+                                }
+                            }
+                            if (match is AcesTonemapPostProcess)
+                                live.Add(match);
+                            else
+                                live.Insert(insertAt, match);
+                        }
+                    }
+
                     if (match == null) continue;
 
                     match.Enabled = data.Enabled;
@@ -803,6 +935,62 @@ namespace Virtual3D.Core
             return JsonSerializer.Deserialize(je.GetRawText(), targetType);
         }
 
+        /// <summary>
+        /// Union of explicit <see cref="GameGraph.SceneFolders"/> and every non-empty
+        /// <see cref="GraphNode.FolderName"/> in the hierarchy.
+        /// </summary>
+        private static List<string>? CollectSceneFolders(GameGraph graph)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (graph.SceneFolders != null)
+            {
+                foreach (var f in graph.SceneFolders)
+                {
+                    string key = NormalizeFolderKey(f);
+                    if (!string.IsNullOrEmpty(key))
+                        set.Add(key);
+                }
+            }
+
+            void Walk(GraphNode n)
+            {
+                if (n is SceneFolderNode) return;
+                string key = NormalizeFolderKey(n.FolderName);
+                if (!string.IsNullOrEmpty(key))
+                    set.Add(key);
+                foreach (var c in n.Children.OfType<GraphNode>())
+                    Walk(c);
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+
+            if (set.Count == 0) return null;
+            return set.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static void MergeFolderNamesFromNodes(GameGraph graph, List<NodeData> roots)
+        {
+            var set = new HashSet<string>(graph.SceneFolders ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            void Walk(NodeData n)
+            {
+                string key = NormalizeFolderKey(n.FolderName);
+                if (!string.IsNullOrEmpty(key))
+                    set.Add(key);
+                if (n.Children != null)
+                {
+                    foreach (var c in n.Children)
+                        Walk(c);
+                }
+            }
+            foreach (var r in roots)
+                Walk(r);
+            graph.SceneFolders = set.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static string NormalizeFolderKey(string? folder)
+            => string.IsNullOrWhiteSpace(folder) ? "" : folder.Trim();
+
         public static string SaveSceneToString(GameGraph graph, CameraComponent? activeGameCamera = null, GraphNode? editorCameraNode = null, float editorCameraYaw = 0f, float editorCameraPitch = 0f, string? navigationPath = null)
         {
             var scene = new SceneData();
@@ -815,6 +1003,7 @@ namespace Virtual3D.Core
             scene.CollapsedFolders = graph.CollapsedFolders != null && graph.CollapsedFolders.Count > 0
                 ? new List<string>(graph.CollapsedFolders)
                 : null;
+            scene.SceneFolders = CollectSceneFolders(graph);
 
             // Save render settings
             scene.RenderSettings = new RenderSettingsData
@@ -924,6 +1113,7 @@ namespace Virtual3D.Core
                 RtTemporalHistory = RtSettings.TemporalHistory
             };
 
+            EnsureStandardPostProcesses(GameRenderer.PostProcesses);
             scene.PostProcesses = SerializePostProcesses(GameRenderer.PostProcesses);
 
             // Legacy flag: keep in sync with the Cinematic SSR list entry when present.
@@ -960,10 +1150,12 @@ namespace Virtual3D.Core
 
             foreach (var root in graph.Roots)
             {
-                // Skip editor camera and gizmos during serialization
+                // Skip editor camera, gizmos, and editor-only folder proxies
+                if (root is SceneFolderNode || root.IsEditorTransient)
+                    continue;
                 if (root.Name == "Editor Camera" || root.Name == "Translation Gizmo" || root.Name == "Rotation Gizmo"
                     || root.Name == "Omni Gizmo" || root.Name == "Scale Gizmo"
-                    || root.Name == "NavMesh_Debug" || root.IsEditorTransient)
+                    || root.Name == "NavMesh_Debug")
                     continue;
 
                 scene.Roots.Add(SerializeNode(root));
@@ -1193,6 +1385,11 @@ namespace Virtual3D.Core
                 graph.CollapsedFolders = scene.CollapsedFolders != null
                     ? new List<string>(scene.CollapsedFolders)
                     : new List<string>();
+                graph.SceneFolders = scene.SceneFolders != null
+                    ? new List<string>(scene.SceneFolders)
+                    : new List<string>();
+                // Folders referenced by nodes but missing from SceneFolders (legacy scenes).
+                MergeFolderNamesFromNodes(graph, scene.Roots);
                 if (!string.IsNullOrWhiteSpace(scene.GuiTheme)
                     && System.Enum.TryParse(scene.GuiTheme, ignoreCase: true, out Virtual3D.UI.ThemeKind guiTheme))
                 {
@@ -1558,7 +1755,8 @@ namespace Virtual3D.Core
                 InteractionRange = node.InteractionRange,
                 InteractionCollision = node.InteractionCollision.ToString(),
                 CollisionLayer = node.CollisionLayer,
-                FolderName = node.FolderName ?? ""
+                FolderName = node.FolderName ?? "",
+                IsVisible = node.IsVisible
             };
 
             // Custom properties for custom node subclasses
@@ -2431,6 +2629,7 @@ namespace Virtual3D.Core
                 node.InteractionCollision = InteractionCollisionType.Tris;
             node.CollisionLayer = (ushort)data.CollisionLayer;
             node.FolderName = data.FolderName ?? "";
+            node.IsVisible = data.IsVisible ?? true;
 
             string logicGraphPath = GetPropString(data.Properties, "LogicGraphPath");
             if (!string.IsNullOrEmpty(logicGraphPath))

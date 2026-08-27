@@ -30,9 +30,12 @@ namespace VirtualEditor.UI
 
         public void BindGraph(GameGraph? graph)
         {
-            if (ReferenceEquals(_boundGraph, graph))
-                return;
+            bool graphChanged = !ReferenceEquals(_boundGraph, graph);
             _boundGraph = graph;
+            if (graphChanged)
+                _expanded.Clear();
+
+            // Always re-sync collapsed folders — scene load replaces the list on the same graph instance.
             _collapsedFolders.Clear();
             if (graph?.CollapsedFolders != null)
             {
@@ -50,6 +53,85 @@ namespace VirtualEditor.UI
             if (_boundGraph == null) return;
             _boundGraph.CollapsedFolders = _collapsedFolders.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
             _boundGraph.IsDirty = true;
+        }
+
+        private void PersistSceneFolders()
+        {
+            if (_boundGraph == null) return;
+            var set = new HashSet<string>(_boundGraph.SceneFolders ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            foreach (var key in _folderProxies.Keys)
+            {
+                string n = NormalizeFolderName(key);
+                if (!string.IsNullOrEmpty(n))
+                    set.Add(n);
+            }
+            // Also keep any empty folders that have no proxy yet but are registered.
+            _boundGraph.SceneFolders = set.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+            _boundGraph.IsDirty = true;
+        }
+
+        /// <summary>Registers an empty (or existing) folder name so it survives save/load.</summary>
+        public bool EnsureFolder(string? folderName)
+        {
+            string key = NormalizeFolderName(folderName);
+            if (string.IsNullOrEmpty(key) || _boundGraph == null)
+                return false;
+            if (_boundGraph.SceneFolders == null)
+                _boundGraph.SceneFolders = new List<string>();
+            bool exists = _boundGraph.SceneFolders.Any(f =>
+                string.Equals(NormalizeFolderName(f), key, StringComparison.OrdinalIgnoreCase));
+            if (!exists)
+            {
+                _boundGraph.SceneFolders.Add(key);
+                _boundGraph.IsDirty = true;
+            }
+            if (!_folderProxies.ContainsKey(key))
+                _folderProxies[key] = new SceneFolderNode(key);
+            return true;
+        }
+
+        /// <summary>Renames a folder group and updates all member <see cref="GraphNode.FolderName"/> values.</summary>
+        public bool RenameFolder(string? oldName, string? newName)
+        {
+            string oldKey = NormalizeFolderName(oldName);
+            string newKey = NormalizeFolderName(newName);
+            if (_boundGraph == null || string.IsNullOrEmpty(oldKey) || string.IsNullOrEmpty(newKey))
+                return false;
+            if (string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            void Walk(GraphNode n)
+            {
+                if (n is SceneFolderNode) return;
+                if (string.Equals(NormalizeFolderName(n.FolderName), oldKey, StringComparison.OrdinalIgnoreCase))
+                    n.FolderName = newKey;
+                foreach (var c in n.Children.OfType<GraphNode>())
+                    Walk(c);
+            }
+            foreach (var r in _boundGraph.Roots)
+                Walk(r);
+
+            if (_boundGraph.SceneFolders == null)
+                _boundGraph.SceneFolders = new List<string>();
+            _boundGraph.SceneFolders.RemoveAll(f =>
+                string.Equals(NormalizeFolderName(f), oldKey, StringComparison.OrdinalIgnoreCase));
+            if (!_boundGraph.SceneFolders.Any(f =>
+                    string.Equals(NormalizeFolderName(f), newKey, StringComparison.OrdinalIgnoreCase)))
+                _boundGraph.SceneFolders.Add(newKey);
+
+            if (_collapsedFolders.Remove(oldKey))
+                _collapsedFolders.Add(newKey);
+            PersistCollapsedFolders();
+
+            if (_folderProxies.TryGetValue(oldKey, out var proxy))
+            {
+                _folderProxies.Remove(oldKey);
+                proxy.SetFolderKey(newKey);
+                _folderProxies[newKey] = proxy;
+            }
+
+            _boundGraph.IsDirty = true;
+            return true;
         }
 
         /// <summary>
@@ -102,6 +184,18 @@ namespace VirtualEditor.UI
                     folderMembers[folder] = list;
                 }
                 list.Add(item);
+            }
+
+            // Empty folders registered on the graph still appear.
+            if (_boundGraph?.SceneFolders != null)
+            {
+                foreach (var registered in _boundGraph.SceneFolders)
+                {
+                    string key = NormalizeFolderName(registered);
+                    if (string.IsNullOrEmpty(key)) continue;
+                    if (!folderMembers.ContainsKey(key))
+                        folderMembers[key] = new List<(GraphNode node, int index)>();
+                }
             }
 
             var display = new List<GraphNode>();
@@ -392,6 +486,24 @@ namespace VirtualEditor.UI
             };
             toolBar.AddTool(_searchBar);
 
+            var newFolderBtn = new TextButton
+            {
+                Text = Loc.T("New Folder"),
+                Size = new Vector2(88, 24),
+                TextScale = 0.7f,
+                ShowBody = true,
+                Tooltip = Loc.T("Create an empty Scene Graph folder")
+            };
+            newFolderBtn.OnClick = () =>
+            {
+                OpenFolderNamePopup(Loc.T("Create Folder"), "Folder", name =>
+                {
+                    if (_provider.EnsureFolder(name))
+                        _treeView.RequestRebuild();
+                });
+            };
+            toolBar.AddTool(newFolderBtn);
+
             ToolBar = toolBar;
         }
 
@@ -422,6 +534,30 @@ namespace VirtualEditor.UI
                     _treeView.RequestRebuild();
                     GameUI.ActiveContextMenu = null;
                 }));
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Rename Folder"), () =>
+            {
+                GameUI.ActiveContextMenu = null;
+                OpenFolderNamePopup(Loc.T("Rename Folder"), folder.FolderKey, name =>
+                {
+                    if (_provider.RenameFolder(folder.FolderKey, name))
+                        _treeView.RequestRebuild();
+                });
+            }));
+            if (folder.Members.Count == 0)
+            {
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Folder"), () =>
+                {
+                    if (EditorGlobals.CurrentGraph?.SceneFolders != null)
+                    {
+                        string key = SceneGraphProvider.NormalizeFolderName(folder.FolderKey);
+                        EditorGlobals.CurrentGraph.SceneFolders.RemoveAll(f =>
+                            string.Equals(SceneGraphProvider.NormalizeFolderName(f), key, StringComparison.OrdinalIgnoreCase));
+                        EditorGlobals.CurrentGraph.IsDirty = true;
+                    }
+                    GameUI.ActiveContextMenu = null;
+                    _treeView.RequestRebuild();
+                }));
+            }
 
             if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
                 OwnerUI.AddControl(_contextMenu);
@@ -444,12 +580,61 @@ namespace VirtualEditor.UI
                 EditorNodeCommands.DeleteNode(node);
                 GameUI.ActiveContextMenu = null;
             }));
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Create Folder Here"), () =>
+            {
+                GameUI.ActiveContextMenu = null;
+                OpenFolderNamePopup(Loc.T("Create Folder"), "Folder", name =>
+                {
+                    if (string.IsNullOrWhiteSpace(name) || EditorGlobals.CurrentGraph == null)
+                        return;
+                    string key = SceneGraphProvider.NormalizeFolderName(name);
+                    node.FolderName = key;
+                    _provider.EnsureFolder(key);
+                    _treeView.RequestRebuild();
+                });
+            }));
 
             if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
                 OwnerUI.AddControl(_contextMenu);
 
             _contextMenu.Open(screenPos);
             _contextMenu.Focus();
+        }
+
+        private IFolderNamePopup? _folderNamePopup;
+
+        private void OpenFolderNamePopup(string title, string initialName, Action<string> onApply)
+        {
+            if (OwnerUI == null) return;
+            if (_folderNamePopup != null)
+            {
+                OwnerUI.RemoveControl(_folderNamePopup);
+                _folderNamePopup = null;
+            }
+
+            _folderNamePopup = new IFolderNamePopup(title, initialName);
+            _folderNamePopup.OnApply = name =>
+            {
+                onApply(name);
+                if (_folderNamePopup != null)
+                {
+                    OwnerUI.RemoveControl(_folderNamePopup);
+                    _folderNamePopup = null;
+                }
+            };
+            _folderNamePopup.OnClosed = () =>
+            {
+                if (_folderNamePopup != null)
+                {
+                    OwnerUI.RemoveControl(_folderNamePopup);
+                    _folderNamePopup = null;
+                }
+            };
+            _folderNamePopup.Position = new Vector2(
+                Math.Max(40f, Size.X * 0.5f - 100f),
+                Math.Max(80f, Size.Y * 0.35f));
+            OwnerUI.AddControl(_folderNamePopup);
+            _folderNamePopup.FocusInput();
         }
 
         /// <summary>Expand a node row in the tree (used by tutorial docs capture).</summary>
@@ -535,12 +720,17 @@ namespace VirtualEditor.UI
             {
                 if (n is SceneFolderNode) return;
                 if (string.Equals(n.Name, "Translation Gizmo", StringComparison.Ordinal)) return;
-                parts.Add($"{n.StableId}\t{SceneGraphProvider.NormalizeFolderName(n.FolderName)}");
+                parts.Add($"{n.StableId}\t{SceneGraphProvider.NormalizeFolderName(n.FolderName)}\t{(n.IsVisible ? 1 : 0)}");
                 foreach (var c in n.Children.OfType<GraphNode>())
                     Walk(c);
             }
             foreach (var r in graph.Roots)
                 Walk(r);
+            if (graph.SceneFolders != null)
+            {
+                foreach (var f in graph.SceneFolders)
+                    parts.Add($"FOLDER\t{SceneGraphProvider.NormalizeFolderName(f)}");
+            }
             parts.Sort(StringComparer.Ordinal);
             return string.Join("\n", parts);
         }
@@ -1072,6 +1262,119 @@ namespace VirtualEditor.UI
             {
                 renderer.DrawRectOutline(Vector2.Zero, Size, new Vector4(1, 1, 0, 1), 3.0f);
             }
+        }
+    }
+
+    /// <summary>Small overlay to create/rename a Scene Graph folder.</summary>
+    public class IFolderNamePopup : UIControl
+    {
+        private readonly TextInput _input;
+        private readonly TextLabel _hintLabel;
+        public bool SuppressOutsideClickOnce { get; set; } = true;
+
+        public Action<string>? OnApply { get; set; }
+        public Action? OnClosed { get; set; }
+
+        public IFolderNamePopup(string title, string initialName)
+        {
+            Size = new Vector2(220, 78);
+            BackgroundColor = new Vector4(0.14f, 0.14f, 0.17f, 0.98f);
+            ClipsContent = false;
+
+            var root = new IVBox
+            {
+                Position = new Vector2(8, 6),
+                Size = new Vector2(204, 66),
+                Interval = 6,
+                AutoSizeChildren = false
+            };
+            AddChild(root);
+
+            root.AddChild(new TextLabel
+            {
+                Text = title,
+                Size = new Vector2(204, 18),
+                TextScale = 0.62f,
+                TextColor = new Vector4(0.85f, 0.88f, 0.95f, 1.0f)
+            });
+
+            var row = new IHBox { Size = new Vector2(204, 26), Interval = 6, AutoSizeChildren = false };
+            _input = new TextInput
+            {
+                Text = initialName ?? "",
+                Size = new Vector2(128, 26),
+                TextScale = 0.68f
+            };
+            _input.OnEnter = _ => TryApply();
+            var applyBtn = new TextButton
+            {
+                Text = Loc.T("Apply"),
+                Size = new Vector2(70, 26),
+                TextScale = 0.62f,
+                ShowBody = true,
+                NormalColor = new Vector4(0.2f, 0.42f, 0.78f, 1.0f)
+            };
+            applyBtn.OnClick = TryApply;
+            row.AddChild(_input);
+            row.AddChild(applyBtn);
+            root.AddChild(row);
+
+            _hintLabel = new TextLabel
+            {
+                Text = Loc.T("Folder name for Scene Graph grouping"),
+                Size = new Vector2(204, 14),
+                TextScale = 0.52f,
+                TextColor = new Vector4(0.62f, 0.65f, 0.72f, 1.0f)
+            };
+            root.AddChild(_hintLabel);
+        }
+
+        public void FocusInput()
+        {
+            _input.Focus();
+            string t = _input.Text ?? "";
+            _input.SelectionStart = 0;
+            _input.CursorPos = t.Length;
+        }
+
+        public void Close()
+        {
+            if (!IsVisible) return;
+            IsVisible = false;
+            IsEnabled = false;
+            OnClosed?.Invoke();
+            if (OwnerUI != null)
+            {
+                if (OwnerUI.Overlays.Contains(this)) OwnerUI.RemoveOverlay(this);
+                else OwnerUI.RemoveControl(this);
+            }
+            if (Parent != null) Parent.RemoveChild(this);
+            Parent = null;
+        }
+
+        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            if (SuppressOutsideClickOnce)
+            {
+                SuppressOutsideClickOnce = false;
+                return;
+            }
+            if (Virtual3D.Input.GameInput.IsButtonPressed(0) && !IsMouseWithinBounds())
+                Close();
+        }
+
+        private void TryApply()
+        {
+            string name = (_input.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                _hintLabel.Text = Loc.T("Folder name cannot be empty.");
+                _hintLabel.TextColor = new Vector4(1.0f, 0.45f, 0.45f, 1.0f);
+                return;
+            }
+            OnApply?.Invoke(name);
+            Close();
         }
     }
 }

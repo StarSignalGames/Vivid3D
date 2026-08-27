@@ -506,6 +506,7 @@ namespace VirtualEditor.UI
             || ext == ".ui" || ext == ".obj" || ext == ".cine" || ext == ".fbx" || ext == ".v3d" || ext == ".scene"
             || ext == ".node" || ext == ".pk3" || ext == ".ttf" || ext == ".otf" || ext == ".hdr"
             || ext == ".lgraph"
+            || ext == ".mp4" || ext == ".mov" || ext == ".webm" || ext == ".mkv" || ext == ".avi" || ext == ".m4v" || ext == ".wmv"
             || ParticleFXNode.IsParticleFxPath(filePath);
 
         private void SetIconColor(ContentItem item, string ext, string? filePath = null)
@@ -515,6 +516,8 @@ namespace VirtualEditor.UI
             else if (ext == ".cs") item.IconColor = new Vector4(0.2f, 0.6f, 0.2f, 1.0f); // Green for scripts
             else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga") item.IconColor = new Vector4(0.6f, 0.2f, 0.6f, 1.0f); // Purple for images
             else if (ext == ".mp3" || ext == ".wav") item.IconColor = new Vector4(0.2f, 0.4f, 0.8f, 1.0f); // Blue for audio
+            else if (ext == ".mp4" || ext == ".mov" || ext == ".webm" || ext == ".mkv" || ext == ".avi" || ext == ".m4v" || ext == ".wmv")
+                item.IconColor = new Vector4(0.15f, 0.55f, 0.85f, 1.0f); // Blue-cyan for video
             else if (ext == ".pfx") item.IconColor = new Vector4(0.9f, 0.6f, 0.1f, 1.0f); // Orange for FX
             else if (ext == ".event") item.IconColor = new Vector4(0.2f, 0.8f, 0.8f, 1.0f); // Cyan for Events
             else if (ext == ".conv") item.IconColor = new Vector4(0.8f, 0.2f, 0.4f, 1.0f); // Pink for Conversations

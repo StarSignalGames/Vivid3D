@@ -29,6 +29,8 @@ namespace Virtual3D.World
     [JsonDerivedType(typeof(Cine3DSoundTrack), typeDiscriminator: "sound3d")]
     [JsonDerivedType(typeof(CineSkeletalAnimTrack), typeDiscriminator: "skeletal")]
     [JsonDerivedType(typeof(CineCameraShotTrack), typeDiscriminator: "camerashot")]
+    [JsonDerivedType(typeof(CineVideoTrack), typeDiscriminator: "video")]
+    [JsonDerivedType(typeof(CineTextTrack), typeDiscriminator: "text")]
     public abstract class CineTrackBase
     {
         /// <summary>Display name of the track (e.g. "Camera Position", "Music Volume").</summary>

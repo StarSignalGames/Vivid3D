@@ -691,6 +691,16 @@ namespace VirtualEditor.UI
             if (!string.Equals(SceneGraphProvider.NormalizeFolderName(node.FolderName), folderKey, StringComparison.OrdinalIgnoreCase))
                 node.FolderName = folderKey;
 
+            string key = SceneGraphProvider.NormalizeFolderName(folderKey);
+            if (!string.IsNullOrEmpty(key))
+            {
+                if (graph.SceneFolders == null)
+                    graph.SceneFolders = new List<string>();
+                if (!graph.SceneFolders.Any(f =>
+                        string.Equals(SceneGraphProvider.NormalizeFolderName(f), key, StringComparison.OrdinalIgnoreCase)))
+                    graph.SceneFolders.Add(key);
+            }
+
             return oldParent;
         }
 

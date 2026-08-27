@@ -31,7 +31,15 @@ namespace Virtual3D.World
                 var prop = type.GetProperty(kv.Key, BindingFlags.Public | BindingFlags.Instance);
                 if (prop != null && prop.CanWrite)
                 {
-                    try { prop.SetValue(target, Convert.ChangeType(kv.Value, prop.PropertyType)); }
+                    try
+                    {
+                        object? value = kv.Value;
+                        // Convert.ChangeType cannot construct Vector2/3/4; assign when already the right type.
+                        if (value != null && prop.PropertyType.IsInstanceOfType(value))
+                            prop.SetValue(target, value);
+                        else
+                            prop.SetValue(target, Convert.ChangeType(value, prop.PropertyType));
+                    }
                     catch { /* silently skip mismatched types */ }
                 }
             }

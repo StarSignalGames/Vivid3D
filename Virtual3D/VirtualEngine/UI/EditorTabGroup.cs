@@ -329,7 +329,21 @@ namespace Virtual3D.UI
             var theme = GameUI.CurrentTheme;
             renderer.DrawRect(Vector2.Zero, Size, theme.TabGroupBgColor, null);
 
+            DrawTabStrip(renderer, font);
+
+            base.OnRender(renderer, font);
+
+            // Child viewports (e.g. cine Video Track) can paint after the first strip pass.
+            // Re-paint the strip on top so translucent inactive tabs never show a ghost frame.
+            DrawTabStrip(renderer, font);
+        }
+
+        /// <summary>Draws the tab bar chrome + tab buttons in local space.</summary>
+        public void DrawTabStrip(Draw2D renderer, Font? font)
+        {
+            var theme = GameUI.CurrentTheme;
             float tabBarHeight = 28f;
+            // Opaque bar first so inactive tabs (often alpha < 1) never reveal underlying viewport content.
             renderer.DrawRectGradientVertical(Vector2.Zero, new Vector2(Size.X, tabBarHeight), theme.TabBarBgColorTop, theme.TabBarBgColorBottom, null);
             renderer.DrawLine(new Vector2(0, tabBarHeight), new Vector2(Size.X, tabBarHeight), theme.TabBarSeparatorColor);
 
@@ -343,6 +357,12 @@ namespace Virtual3D.UI
 
                 Vector4 tabColorTop = isActive ? theme.TabActiveTopColor : theme.TabInactiveTopColor;
                 Vector4 tabColorBottom = isActive ? theme.TabActiveBottomColor : theme.TabInactiveBottomColor;
+                // Force inactive tabs opaque when covering possible viewport bleed.
+                if (!isActive)
+                {
+                    tabColorTop.W = 1f;
+                    tabColorBottom.W = 1f;
+                }
                 renderer.DrawRoundedRectGradientVertical(new Vector2(currentX, 0), new Vector2(tabWidth, tabBarHeight), tabColorTop, tabColorBottom, 4f);
 
                 if (isActive)
@@ -369,8 +389,29 @@ namespace Virtual3D.UI
 
                 currentX += tabWidth + 2f;
             }
+        }
 
-            base.OnRender(renderer, font);
+        /// <summary>
+        /// After the full dock tree has rendered, repaint every tab strip on top so a mid-tree
+        /// viewport overlay cannot leave a ghost in neighboring tab bars.
+        /// </summary>
+        public static void RepaintAllTabStrips(UIControl? root, Draw2D renderer, Font? font)
+        {
+            if (root == null || !root.IsVisible) return;
+
+            if (root is EditorTabGroup group)
+            {
+                renderer.PushTransform(group.GetWorldMatrix());
+                group.DrawTabStrip(renderer, font);
+                renderer.PopTransform();
+            }
+
+            var children = root.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is UIControl child)
+                    RepaintAllTabStrips(child, renderer, font);
+            }
         }
 
         public override void ResetInteractionState()

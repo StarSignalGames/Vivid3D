@@ -45,6 +45,16 @@ namespace Virtual3D.Core
                 skelKf.Time = time;
                 skelKf.Duration = duration;
             }
+            else if (_keyframe is CineTextKeyframe textKf)
+            {
+                textKf.Time = time;
+                textKf.Duration = duration;
+            }
+            else if (_keyframe is CineVideoKeyframe videoKf)
+            {
+                videoKf.Time = time;
+                videoKf.Duration = duration;
+            }
             _track.SortKeyframes();
         }
     }

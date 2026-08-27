@@ -528,6 +528,8 @@ namespace VirtualEditor.States
                 UI?.ResetAllControls();
                 _cinematicEditor?.StopPlayback();
                 Virtual3D.World.CineAudioTrack.StopAllActive();
+                Virtual3D.World.CineVideoTrack.StopAllActive();
+                Virtual3D.World.CineTextTrack.StopAllActive();
 
                 // Restore Camera which might have been hijacked by a cinematic event
                 if (_viewport != null && _viewport.Camera != null)

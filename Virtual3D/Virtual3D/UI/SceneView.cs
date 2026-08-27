@@ -566,6 +566,8 @@ namespace VirtualEditor.UI
             Virtual3D.Audio.GameAudio.ForbiddenEditorListenerCamera = null;
 
             CineAudioTrack.StopAllActive();
+            CineVideoTrack.StopAllActive();
+            CineTextTrack.StopAllActive();
             StopPlayHud();
             GameInput.MouseMode = MouseMode.GUI;
             GameInput.SyncHostCursor(OwnerUI?.Host);
@@ -790,8 +792,12 @@ namespace VirtualEditor.UI
                     Strength = 1.0f,
                     DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
                 });
+                GameRenderer.InstancePostProcesses.Add(new BloomPostProcess { Enabled = false });
             }
             GameRenderer.InstancePostProcesses.Add(new AcesTonemapPostProcess { Enabled = false });
+            // Ensure Bloom (and other standard effects) exist even on backends that skip
+            // constructing them above, so scene save/load always round-trips settings.
+            Virtual3D.Core.SceneSerializer.EnsureStandardPostProcesses(GameRenderer.InstancePostProcesses);
             Virtual3D.Core.SceneSerializer.ApplyPendingPostProcesses(GameRenderer.InstancePostProcesses);
             if (useDx12)
             {
@@ -1470,6 +1476,31 @@ namespace VirtualEditor.UI
             }
 
             RenderPlayHud(renderer);
+
+            // Fullscreen cinematic video overlay (Video Track) — under narration / text.
+            // Local rect + flushed scissor (same path as the SDR blit) so it cannot escape the viewport.
+            if (CineVideoTrack.HasActiveOverlay)
+            {
+                float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+                Vector2 localPos = new Vector2(0, titleH);
+                Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                renderer.Flush();
+                renderer.PushScissor(localPos, localSize);
+                renderer.Flush();
+                CineVideoTrack.RenderActiveOverlay(renderer, localPos, localSize);
+                renderer.PopScissor();
+            }
+
+            if (CineTextTrack.HasActiveOverlay)
+            {
+                float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+                Vector2 localPos = new Vector2(0, titleH);
+                Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                renderer.Flush();
+                renderer.PushScissor(localPos, localSize);
+                CineTextTrack.RenderActiveOverlay(renderer, localSize);
+                renderer.PopScissor();
+            }
 
             // Cinematic narration / subtitle bar (same overlay as 2D IViewport).
             // Text is set by CineNarrationTrack → GameManager.ActiveNarrationText.

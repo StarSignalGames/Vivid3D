@@ -224,6 +224,8 @@ namespace Virtual3D.World
             // must always silence — including music handed off when StopAtEndOfCine is false.
             if (!CommittingFinalState)
                 CineAudioTrack.StopAllActive();
+            CineVideoTrack.StopAllActive();
+            CineTextTrack.StopAllActive();
 
             // Narration VO always ends with the cinematic; music tracks honor StopAtEndOfCine
             // (false → music keeps playing until the next cinematic starts, another music
@@ -389,8 +391,10 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Playback end time: latest keyframe across enabled unmuted tracks.
-        /// Does not wait on audio clip tails — those can outlive the cinematic.
+        /// Playback end time. Matches the timeline Length / auto duration so Play
+        /// continues through music, video, and text clip extents — not just the last
+        /// discrete keyframe (which for audio is often only the Play trigger, and for
+        /// text is the first credits block).
         /// When a play range is active, ends at Out.
         /// </summary>
         public float GetPlaybackEndTime()
@@ -398,21 +402,7 @@ namespace Virtual3D.World
             if (UsePlayRange)
                 return GetResolvedPlayRangeOut();
 
-            float max = 0f;
-            foreach (var track in Tracks)
-            {
-                if (!IsTrackAudible(track))
-                    continue;
-                float t = track.GetLastKeyframeTime();
-                if (t > max)
-                    max = t;
-            }
-
-            if (max > 0f)
-                return max;
-
-            // Empty / all-muted: fall back to workspace duration so Play still completes.
-            return Math.Max(0.1f, Duration);
+            return Math.Max(0.1f, GetEffectiveDuration());
         }
 
         // ── Update Loop ────────────────────────────────

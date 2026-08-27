@@ -46,5 +46,23 @@ namespace Virtual3D.UI
             FilterType = filterType ?? throw new ArgumentNullException(nameof(filterType));
         }
     }
+
+    /// <summary>
+    /// Marks a string property for a multi-line text editor in the properties panel
+    /// (newlines preserved; word-wrap in the editor).
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Property)]
+    public class MultilineTextAttribute : Attribute
+    {
+        /// <summary>Visible height of the editor, in text lines (pushes following properties down).</summary>
+        public int Lines { get; set; } = 4;
+
+        public MultilineTextAttribute() { }
+
+        public MultilineTextAttribute(int lines)
+        {
+            Lines = Math.Max(1, lines);
+        }
+    }
 }
 

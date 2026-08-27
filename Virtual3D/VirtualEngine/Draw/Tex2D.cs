@@ -273,6 +273,32 @@ namespace Virtual3D.Draw
                 format);
         }
 
+        /// <summary>Ensure a GPU texture exists that can be rendered into and sampled (UI blur targets).</summary>
+        public void EnsureGpuColorTarget(uint width, uint height, Silk.NET.Vulkan.Format format = Silk.NET.Vulkan.Format.R8G8B8A8Unorm)
+        {
+            Width = (int)width;
+            Height = (int)height;
+            GenerateMipmaps = false;
+            if (VulkanTexture != null
+                && VulkanTexture.Width == width
+                && VulkanTexture.Height == height
+                && VulkanTexture.Format == format
+                && _isColorTarget)
+                return;
+            if (VulkanEngine.Context == null)
+                return;
+
+            VulkanTexture?.Dispose();
+            VulkanTexture = Vulkan.VulkanTexture.CreateEmptyColorTarget(
+                VulkanEngine.Context,
+                width,
+                height,
+                format);
+            _isColorTarget = true;
+        }
+
+        private bool _isColorTarget;
+
         private void TryUploadPixelData(byte[] data)
         {
             try

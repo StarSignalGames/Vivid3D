@@ -35,6 +35,8 @@ namespace VirtualEditor.UI
         public Action? OnAddParticleTrack { get; set; }
         public Action? OnAdd3DSoundTrack { get; set; }
         public Action? OnAddSkeletalAnimTrack { get; set; }
+        public Action? OnAddVideoTrack { get; set; }
+        public Action? OnAddTextTrack { get; set; }
 
         public ICinematicEditorMainMenu()
         {
@@ -56,6 +58,8 @@ namespace VirtualEditor.UI
             var addMenu = new IVerticalMenu();
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Sprite Track"), Tooltip = Loc.T("Add a new Sprite animation track"), OnClick = () => OnAddSpriteTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Music Track"), Tooltip = Loc.T("Add a 2D music bed track (only one plays at a time)"), OnClick = () => OnAddMusicTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Video Track"), Tooltip = Loc.T("Add a fullscreen video clip track (drop mp4/mov from Content Browser)"), OnClick = () => OnAddVideoTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Text Track"), Tooltip = Loc.T("Add a credits / title text track (double-click to add 3s text keys)"), OnClick = () => OnAddTextTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("3D Sound Track"), Tooltip = Loc.T("Add a track to animate a SoundNode (drop from Scene Graph)"), OnClick = () => OnAdd3DSoundTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Map Camera"), Tooltip = Loc.T("Add a track to animate the viewport camera"), OnClick = () => OnAddCameraTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("3D Node Track"), Tooltip = Loc.T("Add a track to animate a 3D scene node (drop from Scene Graph)"), OnClick = () => OnAdd3DNodeTrack?.Invoke() });
