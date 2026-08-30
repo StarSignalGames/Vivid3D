@@ -151,6 +151,8 @@ void main()
     bool isAfterburner = (p.TypeFlags & (1u << 6)) != 0u;
     bool isRibbon = (p.TypeFlags & (1u << 1)) != 0u;
     bool isTipRibbon = isRibbon && p.Extra.x > 1.5;
+    bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
+    bool rainAgeRecycle = false;
 
     // Afterburner: snap to live emitter transform/params while a matching spawn request exists.
     // Continuous nozzles keep the emitter active with spawnCount=0 after the first spawn.
@@ -277,21 +279,32 @@ void main()
         if (!found)
             p.Age += dt;
     }
-    else
+    else if (!isRain)
     {
         p.Age += dt;
     }
 
     if (p.Age >= p.MaxAge)
     {
-        p.TypeFlags &= ~(1u << 3);
-        p.TypeFlags |= (1u << 4); // Dead
-        gParticles.Particles[idx] = p;
+        // Rain is a looping volume: age-out must recycle, not free the slot.
+        // Drops over voids never hit the height map and used to die after ~10s,
+        // which is why the storm looked heavy at first then thinned out.
+        if (isRain)
+        {
+            p.Age = 0.0;
+            rainAgeRecycle = true;
+        }
+        else
+        {
+            p.TypeFlags &= ~(1u << 3);
+            p.TypeFlags |= (1u << 4); // Dead
+            gParticles.Particles[idx] = p;
 
-        int deadSlot = atomicAdd(gCnt.DeadCount, 1);
-        if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
-            gDead.Indices[deadSlot] = idx;
-        return;
+            int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+            if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+                gDead.Indices[deadSlot] = idx;
+            return;
+        }
     }
 
     // Lightning / ForceField / Afterburner: geometry reconstructed in vertex shader.
@@ -416,7 +429,6 @@ void main()
         float gravityScale = max(0.0, p.Extra.x);
         vel += uSim.uGravityDrag.xyz * (gravityScale * dt);
 
-        bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
         bool isSplash = (p.TypeFlags & (1u << 12)) != 0u;
         if (!isRain)
             vel *= exp(-uSim.uGravityDrag.w * dt);
@@ -446,6 +458,8 @@ void main()
             p.Position.z = boxC.z + rel.z;
 
             bool hitGround = false;
+            float groundY = boxC.y - boxH.y;
+            bool validH = false;
             if (hasHeight)
             {
                 vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
@@ -454,24 +468,45 @@ void main()
                 if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
                 {
                     vec4 hn = textureLod(uRainHeight, uv, 0.0);
-                    float groundY = hn.r;
+                    groundY = hn.r;
                     // fp16 cannot store 1e10; empty texels are stored as -1999.
-                    bool validH = groundY > -500.0 && groundY < 4000.0;
+                    validH = groundY > -500.0 && groundY < 4000.0;
+                    float ny = hn.b * 2.0 - 1.0;
                     // GPU Rainfall: stored Y is the highest surface in this XZ column.
-                    // Recycle when the drop reaches or passes that surface (ground or roof).
-                    if (validH && p.Position.y < groundY + 0.08)
+                    // Ignore steep/noisy hits (foliage cards) so drops still reach the floor.
+                    if (validH && ny > 0.42 && p.Position.y < groundY + 0.08)
                         hitGround = true;
                 }
             }
-            if (p.Position.y < boxC.y - boxH.y || hitGround)
+            // Voids have no height hit — let drops fall the full box, then recycle.
+            // Recycling at camera height made void rain hover and drift with the wind.
+            if (p.Position.y < boxC.y - boxH.y || hitGround || rainAgeRecycle)
             {
-                float hsh = fract(sin(float(idx) * 12.9898) * 43758.5453);
-                p.Position.y = boxC.y + boxH.y * mix(0.82, 0.98, hsh);
+                // Respawn through the whole air column (including below the camera).
+                // The previous "upper 18–97%" band sat entirely above the camera
+                // (box center is cam+12), so after the first hits the storm only
+                // existed when looking up.
+                float hsh = fract(sin(float(idx) * 12.9898 + float(uSim.uFrameIndex) * 0.13) * 43758.5453);
+                float top = boxC.y + boxH.y * 0.95;
+                float bot = boxC.y - boxH.y * 0.38;
+                if (validH)
+                    bot = max(bot, groundY + 1.8);
+                bot = min(bot, top - 2.0);
+                p.Position.y = mix(bot, top, hsh);
+                if (validH)
+                    p.Position.y = max(p.Position.y, groundY + 1.8);
+                float fall = -(5.4 + clamp(uSim.uWindIntensity.w, 0.0, 1.0) * 3.6);
+                p.Velocity.y = fall;
+                p.Velocity.xz = uSim.uWindIntensity.xz;
                 p.Age = 0.0;
             }
             else if (p.Position.y > boxC.y + boxH.y)
             {
-                p.Position.y = boxC.y + boxH.y - 0.02;
+                float hsh = fract(sin(float(idx) * 91.7) * 43758.5453);
+                float top = boxC.y + boxH.y * 0.95;
+                float bot = boxC.y - boxH.y * 0.20;
+                p.Position.y = mix(bot, top, hsh);
+                p.Velocity.y = min(p.Velocity.y, -5.5);
             }
         }
         else if (isSplash && hasHeight)
@@ -504,35 +539,43 @@ void main()
 
     gParticles.Particles[idx] = p;
 
+    uint cap = uSim.uTotalParticleCapacity;
+
     // Route to the correct alive list for rendering.
     if ((p.TypeFlags & (1u << 6)) != 0u)
     {
         uint outSlot = atomicAdd(gCnt.AliveAfterburnerCount, 1u);
-        gAliveAfterburner.Indices[outSlot] = idx;
+        if (outSlot < cap)
+            gAliveAfterburner.Indices[outSlot] = idx;
     }
     else if ((p.TypeFlags & (1u << 5)) != 0u)
     {
         uint outSlot = atomicAdd(gCnt.AliveForceFieldCount, 1u);
-        gAliveForceField.Indices[outSlot] = idx;
+        if (outSlot < cap)
+            gAliveForceField.Indices[outSlot] = idx;
     }
     else if ((p.TypeFlags & (1u << 2)) != 0u)
     {
         uint outSlot = atomicAdd(gCnt.AliveLightningCount, 1u);
-        gAliveLightning.Indices[outSlot] = idx;
+        if (outSlot < cap)
+            gAliveLightning.Indices[outSlot] = idx;
     }
     else if ((p.TypeFlags & (1u << 1)) != 0u)
     {
         uint outSlot = atomicAdd(gCnt.AliveRibbonCount, 1u);
-        gAliveRibbon.Indices[outSlot] = idx;
+        if (outSlot < cap)
+            gAliveRibbon.Indices[outSlot] = idx;
     }
     else
     {
         uint outSlot = atomicAdd(gCnt.AliveQuadCount, 1u);
-        gAliveQuads.Indices[outSlot] = idx;
+        if (outSlot < cap)
+            gAliveQuads.Indices[outSlot] = idx;
     }
 
     // Always append to unified alive list for next-frame simulation.
     uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
-    gAliveAll.Indices[allSlot] = idx;
+    if (allSlot < cap)
+        gAliveAll.Indices[allSlot] = idx;
 }
 

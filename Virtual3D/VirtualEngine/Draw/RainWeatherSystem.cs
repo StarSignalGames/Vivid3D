@@ -15,6 +15,7 @@ namespace Virtual3D.Draw
         private QuadParticleEmitter? _splash;
         private ParticleSystemManager? _bound;
         private bool _registered;
+        private bool _rainPrewarmed;
 
         public void SyncEmitters(ParticleSystemManager particles, RainWeatherGpu gpu, Vector3 cameraPos, Vector3 cameraForward)
         {
@@ -50,10 +51,10 @@ namespace Virtual3D.Draw
                 _rain.SpawnRate = (900f + i * 2800f) * Math.Clamp(half.Y / 16f, 0.85f, 3.5f);
                 _rain.MaxParticles = 65536;
                 _rain.Lifetime = 10f;
-                _rain.Size = 0.032f;
-                _rain.EndSize = 0.026f;
-                _rain.StartColor = new Vector4(0.58f, 0.64f, 0.72f, 0.28f + i * 0.10f);
-                _rain.EndColor = new Vector4(0.48f, 0.54f, 0.62f, 0.08f);
+                _rain.Size = 0.042f;
+                _rain.EndSize = 0.036f;
+                _rain.StartColor = new Vector4(0.78f, 0.84f, 0.92f, 0.40f + i * 0.12f);
+                _rain.EndColor = new Vector4(0.78f, 0.84f, 0.92f, 0.40f + i * 0.12f);
                 // Already at terminal velocity (NASA / Gunn–Kinzer: ~2 m/s drizzle, ~6.5 m/s
                 // typical 2 mm drops, ~9–10 m/s max). Extra gravity would keep speeding them up.
                 _rain.GravityEnabled = false;
@@ -69,6 +70,21 @@ namespace Virtual3D.Draw
                 _rain.WorldTransform = box;
                 _rain.Position = center;
                 _rain.FreezeRenderPose();
+                if (!_rainPrewarmed)
+                {
+                    // Fill the column as if rain had already been falling (scene load / play).
+                    float fallSpeed = Math.Max(4f, 5.4f + i * 3.6f);
+                    float fillSec = Math.Clamp(2f * half.Y / fallSpeed, 3.5f, 5.5f);
+                    _rain.Accumulator += _rain.SpawnRate * fillSec;
+                    _rainPrewarmed = true;
+                }
+                else
+                {
+                    // Immortal drops recycle in simulate. Keeping SpawnRate on filled the
+                    // 262k pool in ~20s, overflowed alive-index buffers, and looked like
+                    // the height map "broke" (rain only visible looking up, puddles junk).
+                    _rain.SpawnRate = 0f;
+                }
             }
 
             bool wantSplash = RainWeatherSettings.Splashes && i > 0.08f;
@@ -98,7 +114,7 @@ namespace Virtual3D.Draw
                 _splash.FreezeRenderPose();
             }
 
-            if (!_registered)
+            if (!_registered || _bound.RegisteredEmitterCount == 0)
             {
                 if (_rain != null) particles.RegisterEmitter(_rain);
                 if (_splash != null) particles.RegisterEmitter(_splash);
@@ -114,6 +130,7 @@ namespace Virtual3D.Draw
                 if (_splash != null) _bound.UnregisterEmitter(_splash);
             }
             _registered = false;
+            _rainPrewarmed = false;
             _bound = null;
         }
 

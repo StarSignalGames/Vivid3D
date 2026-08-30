@@ -152,7 +152,10 @@ void main()
 
     float sizeStart = max(0.0001, p.Size);
     float sizeEnd = max(0.0001, p.Extra.w);
+    bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
     float lifeT = (p.MaxAge > 1e-5) ? clamp(p.Age / p.MaxAge, 0.0, 1.0) : 1.0;
+    if (isRain)
+        lifeT = 0.0;
     // SizeInertia in TextureIndex high half (default ~1 when missing).
     float sizeInertia = unpackHalf2x16((p.TextureIndex >> 16) & 0xFFFFu).x;
     if (sizeInertia < 1e-4)
@@ -162,7 +165,6 @@ void main()
 
     uint mode = (p.TypeFlags >> 8) & 3u;
     bool stretch = (p.TypeFlags & (1u << 13)) != 0u;
-    bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
     vRainFar = 0.0;
 
     vec3 right = uSim.uCameraRight.xyz;
@@ -207,8 +209,8 @@ void main()
             float h0 = fract(sin(float(aliveIndex) * 12.9898) * 43758.5453);
             float h1 = fract(sin(float(aliveIndex) * 78.233) * 43758.5453);
             // World length/width vary per drop so the field isn't a cloned stamp.
-            stretchAlong = mix(3.2, 7.4, clamp(speed / 10.0, 0.0, 1.0)) * mix(0.62, 1.28, h0);
-            stretchAcross = mix(0.28, 0.62, h1);
+            stretchAlong = mix(3.6, 8.0, clamp(speed / 10.0, 0.0, 1.0)) * mix(0.70, 1.28, h0);
+            stretchAcross = mix(0.38, 0.78, h1);
 
             float dist = length(p.Position.xyz - uSim.uCameraPosition.xyz);
             // Do NOT fatten distant streaks to a constant pixel width — that kills perspective.
@@ -237,8 +239,8 @@ void main()
         float h2 = fract(sin(float(aliveIndex) * 37.719) * 24634.634);
         float nearW = 1.0 - vRainFar;
         // Additive billboards: far drops must add much less or the volume becomes a white curtain.
-        rgb *= mix(0.42, 0.92, nearW) * mix(0.75, 1.0, h2);
-        a *= mix(0.16, 0.72, nearW) * mix(0.55, 1.0, h2);
+        rgb *= mix(0.55, 1.0, nearW) * mix(0.80, 1.0, h2);
+        a *= mix(0.28, 0.85, nearW) * mix(0.65, 1.0, h2);
     }
     else
         vRainFar = 0.0;

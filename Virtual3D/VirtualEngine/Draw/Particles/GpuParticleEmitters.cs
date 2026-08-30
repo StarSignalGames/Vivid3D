@@ -276,6 +276,7 @@ namespace Virtual3D.Draw.Particles
                 case ParticleSpawnMode3D.Constant:
                     Accumulator += deltaTime * SpawnRate;
                     spawnCount = (uint)Accumulator;
+                    spawnCount = Math.Min(spawnCount, 8192u);
                     Accumulator -= spawnCount;
                     break;
                 case ParticleSpawnMode3D.Timed:

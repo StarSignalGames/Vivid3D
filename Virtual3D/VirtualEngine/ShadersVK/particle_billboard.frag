@@ -49,7 +49,7 @@ void main()
         float x = abs(vUV.x * 2.0 - 1.0);
         float y = vUV.y;
         float aa = max(fwidth(x) * 1.15, 0.03);
-        float halfW = mix(0.16, 0.055, clamp(vRainFar, 0.0, 1.0));
+        float halfW = mix(0.22, 0.09, clamp(vRainFar, 0.0, 1.0));
         float core = 1.0 - smoothstep(aa, halfW + aa, x);
         float head = smoothstep(0.0, 0.10, y) * smoothstep(1.0, 0.78, y);
         float a = clamp(vColor.a * core * head, 0.0, 1.0);

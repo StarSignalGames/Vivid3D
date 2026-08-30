@@ -320,6 +320,8 @@ namespace Virtual3D.Draw
             };
             VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 3, barriers);
 
+            RainWeatherGpu.Current?.CaptureReflectColor(cmd, _hybridHdrImage);
+
             _ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _particleOverlayPipeline);
             var ds = _particleOverlayDescriptorSets[frameIdx];
             _ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _particleOverlayPipelineLayout, 0, 1, &ds, 0, null);

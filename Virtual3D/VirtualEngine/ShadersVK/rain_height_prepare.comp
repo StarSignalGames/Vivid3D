@@ -20,7 +20,7 @@ float ValueNoise(vec2 p)
 {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float a = Hash11(i);
     float b = Hash11(i + vec2(1.0, 0.0));
     float c = Hash11(i + vec2(0.0, 1.0));
@@ -31,10 +31,11 @@ float ValueNoise(vec2 p)
 // World-space puddle coverage. Stable as the camera (and height map origin) move.
 float PuddleNoise(vec2 xz)
 {
-    float macro = ValueNoise(xz * 0.085);
-    float meso  = ValueNoise(xz * 0.31 + 17.2);
-    float micro = ValueNoise(xz * 1.45 + 91.0);
-    return macro * 0.52 + meso * 0.33 + micro * 0.15;
+    vec2 warp = vec2(ValueNoise(xz * 0.12 + 4.2), ValueNoise(xz * 0.12 + 19.7));
+    xz += (warp - 0.5) * 4.2;
+    float macro = ValueNoise(xz * 0.09);
+    float meso  = ValueNoise(xz * 0.21 + 17.2);
+    return macro * 0.68 + meso * 0.32;
 }
 
 void main()
@@ -77,17 +78,15 @@ void main()
     vec2 world = pc.uOriginSize.xy + (uv - 0.5) * pc.uOriginSize.z;
     float dist = length(world - pc.uCamRadius.xz);
     float rad = max(1.0, pc.uCamRadius.w);
-    float fade = 1.0 - smoothstep(rad * 0.72, rad, dist);
+    float fade = 1.0 - smoothstep(rad * 0.90, rad, dist);
 
-    float flatness = valid ? smoothstep(0.70, 0.92, n.y) : 0.0;
-    float wet = clamp(pc.uAmountIndoor.z, 0.0, 1.0);
+    float flatness = valid ? smoothstep(0.55, 0.82, n.y) : 0.0;
     float amount = clamp(pc.uAmountIndoor.x, 0.0, 1.0);
-    float intensity = clamp(pc.uAmountIndoor.w, 0.0, 1.0);
-    float cover = max(wet, intensity * 0.45) * amount;
-    // Higher threshold = fewer, patchier puddles. Intensity opens more of the noise.
-    float thresh = mix(0.64, 0.42, cover);
+    float cover = amount;
+    // Keep puddles as islands, not a wet sheet over the whole floor.
+    float thresh = mix(0.74, 0.60, cover);
     float nP = PuddleNoise(world);
-    float blob = smoothstep(thresh, thresh + 0.14, nP);
-    float puddle = blob * flatness * fade * cover * (1.0 - cliff);
+    float blob = smoothstep(thresh - 0.04, thresh + 0.18, nP);
+    float puddle = blob * flatness * fade * (1.0 - cliff);
     imageStore(uPuddle, p, vec4(puddle, 0.0, 0.0, 0.0));
 }

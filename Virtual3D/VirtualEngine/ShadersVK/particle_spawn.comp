@@ -157,9 +157,13 @@ void main()
     // IdTypeMaxSpawn.w = requested spawn count, .z = emitter MaxParticles budget.
     uint requested = uint(max(0, r.IdTypeMaxSpawn.w));
     uint budget = uint(max(1, r.IdTypeMaxSpawn.z));
-    uint count = min(requested, min(budget, 2048u)); // hard cap for dispatch safety
+    uint count = min(requested, min(budget, 8192u)); // hard cap for dispatch safety
 
     uint typeFlagsReq = uint(r.IdTypeMaxSpawn.y);
+    // Rain is immortal and recycles. MaxParticles is a *total* live budget, not a
+    // per-frame spawn cap — otherwise the 262k pool fills in ~20s.
+    if ((typeFlagsReq & (1u << 11)) != 0u && gCnt.PrevAliveQuadCount >= budget)
+        count = 0u;
     bool reqLightning = (typeFlagsReq & (1u << 2)) != 0u;
     bool reqForceField = (typeFlagsReq & (1u << 5)) != 0u;
     bool reqAfterburner = (typeFlagsReq & (1u << 6)) != 0u;
@@ -578,6 +582,11 @@ void main()
         if (spawnBox)
         {
             vec3 local = vec3(rand01(seed), rand01(seed), rand01(seed)) * 2.0 - 1.0;
+            bool isRain = (typeFlagsReq & (1u << 11)) != 0u;
+            // Rain: spawn in the air column (not underground). Underground spawns
+            // recycle to the box lid the same frame, so the field looks empty for seconds.
+            if (isRain)
+                local.y = mix(-0.42, 0.96, rand01(seed));
             spawnPos = (r.WorldTransform * vec4(local, 1.0)).xyz;
         }
         else if (spawnRadius > 1e-5)
@@ -639,11 +648,13 @@ void main()
 
         {
             uint outSlot = atomicAdd(gCnt.AliveQuadCount, 1u);
-            gAliveQuads.Indices[outSlot] = idx;
+            if (outSlot < uSim.uTotalParticleCapacity)
+                gAliveQuads.Indices[outSlot] = idx;
         }
 
         uint allSlotQ = atomicAdd(gCnt.AliveTotalCount, 1u);
-        gAliveAll.Indices[allSlotQ] = idx;
+        if (allSlotQ < uSim.uTotalParticleCapacity)
+            gAliveAll.Indices[allSlotQ] = idx;
     }
 }
 

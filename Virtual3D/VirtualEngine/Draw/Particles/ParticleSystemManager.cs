@@ -656,8 +656,9 @@ namespace Virtual3D.Draw.Particles
             // b) Simulate survivors from previous alive list (O(Nalive), not O(Npool))
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _simulatePipeline);
             _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _computePipelineLayout, 0, 1, &ds, 0, null);
-            uint prevAlive = GetPrevAliveQuadCountCpu();
-            uint simGroups = Math.Max(1u, (prevAlive + WorkgroupSize - 1) / WorkgroupSize);
+            // Host-mapped PrevAlive lags the GPU (in-flight frames). Under-dispatch drops
+            // live particles from the alive list. Extra threads early-out in the shader.
+            uint simGroups = Math.Max(1u, (_maxParticles + WorkgroupSize - 1) / WorkgroupSize);
             _vk.CmdDispatch(cmd, simGroups, 1, 1);
 
             VulkanSync.MemoryBarrier(

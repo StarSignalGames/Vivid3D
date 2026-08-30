@@ -1730,6 +1730,7 @@ namespace Virtual3D.Draw
                 return;
             }
 
+            _rainGpu?.CaptureReflectColor(cmd, _rt.RenderColorImage);
             RecordGpuParticleDraws(cmd, HalImageView(GBuffer.ColorView));
         }
 

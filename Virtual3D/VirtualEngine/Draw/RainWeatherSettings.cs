@@ -9,7 +9,7 @@ namespace Virtual3D.Draw
     /// </summary>
     public static class RainWeatherSettings
     {
-        public const int HeightMapResolution = 512;
+        public const int HeightMapResolution = 1024;
         public const int WaveMapResolution = 256;
 
         public static bool Enabled { get; set; }
@@ -27,7 +27,7 @@ namespace Virtual3D.Draw
         public static float PuddleAmount { get; set; } = 0.85f;
 
         /// <summary>Meters around the active camera that receive puddles / rain volume.</summary>
-        public static float PuddleRadius { get; set; } = 22f;
+        public static float PuddleRadius { get; set; } = 44f;
 
         /// <summary>Kill rain and skip puddles under roofs (top-down height map).</summary>
         public static bool IndoorOcclusion { get; set; } = true;
@@ -56,7 +56,7 @@ namespace Virtual3D.Draw
             Wind = new Vector3(1.8f, 0f, 0.4f);
             Wetness = 0f;
             PuddleAmount = 0.85f;
-            PuddleRadius = 22f;
+            PuddleRadius = 44f;
             IndoorOcclusion = true;
             Splashes = true;
             LensFlecks = true;

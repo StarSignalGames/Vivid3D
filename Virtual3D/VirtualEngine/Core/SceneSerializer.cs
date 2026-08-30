@@ -235,7 +235,7 @@ namespace Virtual3D.Core
             public float RainIntensity { get; set; } = 0.55f;
             public Vector3Data? RainWind { get; set; }
             public float RainPuddleAmount { get; set; } = 0.85f;
-            public float RainPuddleRadius { get; set; } = 22f;
+            public float RainPuddleRadius { get; set; } = 44f;
             public bool RainIndoorOcclusion { get; set; } = true;
             public bool RainSplashes { get; set; } = true;
             public bool RainLensFlecks { get; set; } = true;
@@ -1532,7 +1532,7 @@ namespace Virtual3D.Core
                     if (scene.RenderSettings.RainWind != null)
                         RainWeatherSettings.Wind = scene.RenderSettings.RainWind.ToVector3();
                     RainWeatherSettings.PuddleAmount = Math.Clamp(scene.RenderSettings.RainPuddleAmount, 0f, 1f);
-                    RainWeatherSettings.PuddleRadius = Math.Clamp(scene.RenderSettings.RainPuddleRadius, 4f, 80f);
+                    RainWeatherSettings.PuddleRadius = Math.Clamp(scene.RenderSettings.RainPuddleRadius, 4f, 160f);
                     RainWeatherSettings.IndoorOcclusion = scene.RenderSettings.RainIndoorOcclusion;
                     RainWeatherSettings.Splashes = scene.RenderSettings.RainSplashes;
                     RainWeatherSettings.LensFlecks = scene.RenderSettings.RainLensFlecks;

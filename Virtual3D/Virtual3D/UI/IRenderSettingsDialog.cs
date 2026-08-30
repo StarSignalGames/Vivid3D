@@ -688,10 +688,10 @@ namespace VirtualEditor.UI
                 RainWeatherSettings.PuddleAmount = Math.Clamp((float)_txtRainPuddleAmount.Value, 0f, 1f);
                 MarkSceneRenderSettingsDirty();
             };
-            _txtRainPuddleRadius = AddFloatField(_rainSection, "Puddle Radius", RainWeatherSettings.PuddleRadius, 6f, 64f);
+            _txtRainPuddleRadius = AddFloatField(_rainSection, "Puddle Radius", RainWeatherSettings.PuddleRadius, 6f, 120f);
             _txtRainPuddleRadius.OnTextChanged = _ =>
             {
-                RainWeatherSettings.PuddleRadius = Math.Clamp((float)_txtRainPuddleRadius.Value, 6f, 64f);
+                RainWeatherSettings.PuddleRadius = Math.Clamp((float)_txtRainPuddleRadius.Value, 6f, 120f);
                 MarkSceneRenderSettingsDirty();
             };
             _chkRainIndoor = AddCheckbox(_rainSection, "Indoor Occlusion", RainWeatherSettings.IndoorOcclusion);
