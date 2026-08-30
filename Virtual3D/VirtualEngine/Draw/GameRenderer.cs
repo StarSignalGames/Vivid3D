@@ -120,6 +120,7 @@ namespace Virtual3D.Draw
             EnvironmentIntensity = 0.35f;
             PbrSkySettings.ResetToDefaults();
             CloudSettings.ResetToDefaults();
+            RainWeatherSettings.ResetToDefaults();
             RtSettings.Reset();
 
             if (Current != null)

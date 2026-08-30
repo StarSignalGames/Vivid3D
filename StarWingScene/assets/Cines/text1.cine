@@ -1,0 +1,194 @@
+{
+  "Name": "New Cinematic",
+  "Duration": 30,
+  "AutoDuration": false,
+  "IsLooping": false,
+  "CanBeSkipped": false,
+  "PlaybackSpeed": 1,
+  "Tracks": [
+    {
+      "$type": "text",
+      "Keyframes": [
+        {
+          "Time": 1.49,
+          "Easing": 13,
+          "Text": "Star Signal Games\n        Presents",
+          "Duration": 3,
+          "FadeInType": 1,
+          "FadeOutType": 1,
+          "PositionX": 0.5,
+          "PositionY": 0.5,
+          "FontSize": 48,
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Star Signal Games    ...",
+          "Category": "Cinematic",
+          "StableId": "c3ab1d95876545af85144e58285f17ba",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 7.18,
+          "Easing": 13,
+          "Text": "An Anthony Wells\n        Engine\n",
+          "Duration": 3,
+          "FadeInType": 1,
+          "FadeOutType": 1,
+          "PositionX": 0.5,
+          "PositionY": 0.5,
+          "FontSize": 48,
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "An Anthony Wells     ...",
+          "Category": "Cinematic",
+          "StableId": "ed441c1a6eb9405aab05edf464ca0337",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        },
+        {
+          "Time": 13.04,
+          "Easing": 13,
+          "Text": "Virtual3D\n",
+          "Duration": 5.34766,
+          "FadeInType": 0,
+          "FadeOutType": 0,
+          "PositionX": 0.5,
+          "PositionY": 0.5,
+          "FontSize": 48,
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "Virtual3D",
+          "Category": "Cinematic",
+          "StableId": "a5fc3784ee8748aabb5933c4f3c1bea2",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 3,
+      "Duration": 18.387661,
+      "Name": "Text Track",
+      "FolderName": "",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.95,
+        0.85,
+        0.35,
+        1
+      ]
+    },
+    {
+      "$type": "audio",
+      "AudioPath": "C:\\GameProjects\\StarWingScene\\game\\music\\StarFall.mp3",
+      "IsLooping": false,
+      "MasterVolumeMultiplier": 1,
+      "StopAtEndOfCine": true,
+      "AffectedByTimeTracks": false,
+      "AudioDuration": 254.952,
+      "VolumeTrack": {
+        "Keyframes": [],
+        "KeyframeCount": 0,
+        "Duration": 0,
+        "Name": "Volume",
+        "FolderName": "",
+        "IsEnabled": true,
+        "IsMuted": false,
+        "IsSoloed": false,
+        "IsLocked": false,
+        "TrackColor": [
+          0.4,
+          0.6,
+          0.9,
+          1
+        ]
+      },
+      "TriggerTrack": {
+        "Name": "Triggers",
+        "IsEnabled": true,
+        "IsMuted": false,
+        "IsSoloed": false,
+        "IsLocked": false,
+        "KeyframeCount": 1,
+        "Duration": 0,
+        "Keyframes": [
+          {
+            "Time": 0,
+            "Easing": 13,
+            "Value": "Play",
+            "Volume": 1,
+            "Name": "Keyframe",
+            "Category": "Cinematic",
+            "IsActive": true
+          }
+        ]
+      },
+      "KeyframeCount": 1,
+      "Duration": 254.952,
+      "Name": "Music Track",
+      "FolderName": "",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.8,
+        0.4,
+        0.8,
+        1
+      ]
+    }
+  ],
+  "Markers": [],
+  "UsePlayRange": false,
+  "PlayRangeIn": 0,
+  "PlayRangeOut": 0,
+  "LoopPlayRange": true,
+  "CollapsedFolders": []
+}

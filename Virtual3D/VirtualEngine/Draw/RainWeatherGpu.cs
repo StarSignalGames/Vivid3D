@@ -1,0 +1,764 @@
+using System;
+using System.Runtime.InteropServices;
+using OpenTK.Mathematics;
+using Silk.NET.Vulkan;
+using Virtual3D.Draw.Particles;
+using Virtual3D.Vulkan;
+using Virtual3D.World;
+
+namespace Virtual3D.Draw
+{
+    /// <summary>
+    /// GPU resources for camera-local rain: top-down ortho height map, basin mask, wave field,
+    /// puddle composite, and lens flecks.
+    /// Height is captured with a 512² orthographic depth pass (Remember Me / Unity rain),
+    /// not OpenCL rays — a 512² map would be 262k casts plus a CPU round-trip.
+    /// </summary>
+    public sealed unsafe class RainWeatherGpu : IDisposable
+    {
+        public const int HeightRes = RainWeatherSettings.HeightMapResolution;
+        public const int WaveRes = RainWeatherSettings.WaveMapResolution;
+
+        public static RainWeatherGpu? Current { get; private set; }
+
+        private readonly VulkanRTManager _rt;
+        private readonly Vk _vk;
+        private readonly Device _device;
+
+        private bool _ready;
+        private Sampler _sampler;
+        private Sampler _depthSampler;
+
+        private Image _heightBits;
+        private DeviceMemory _heightBitsMem;
+        private ImageView _heightBitsView;
+
+        private Image _topDownDepth;
+        private DeviceMemory _topDownDepthMem;
+        private ImageView _topDownDepthView;
+        private ImageLayout _topDownDepthLayout = ImageLayout.Undefined;
+
+        private Image _height;
+        private DeviceMemory _heightMem;
+        private ImageView _heightView;
+        private ImageLayout _heightLayout = ImageLayout.Undefined;
+
+        private Image _puddle;
+        private DeviceMemory _puddleMem;
+        private ImageView _puddleView;
+
+        private Image[] _wave = new Image[2];
+        private DeviceMemory[] _waveMem = new DeviceMemory[2];
+        private ImageView[] _waveView = new ImageView[2];
+        private int _wavePing;
+
+        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wavePipe, _puddlePipe, _lensPipe;
+        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _waveLayout, _puddleLayout, _lensLayout;
+        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _waveSetLayout, _puddleSetLayout, _lensSetLayout;
+        private DescriptorSet _clearSet, _splatSet, _prepareSet, _waveSet, _puddleSet, _lensSet;
+        private DescriptorPool _pool;
+
+        public Image HeightImage => _height;
+        public ImageView HeightView => _heightView;
+        public ImageLayout HeightLayout
+        {
+            get => _heightLayout;
+            set => _heightLayout = value;
+        }
+        public Sampler HeightSampler => _depthSampler;
+        public ImageView PuddleView => _puddleView;
+        public Image TopDownDepthImage => _topDownDepth;
+        public ImageView TopDownDepthView => _topDownDepthView;
+        public ImageLayout TopDownDepthLayout
+        {
+            get => _topDownDepthLayout;
+            set => _topDownDepthLayout = value;
+        }
+        public ImageView WaveView => _waveView[_wavePing];
+        public bool Ready => _ready;
+
+        public Vector2 MapOriginXz { get; private set; }
+        public float MapWorldSize { get; private set; } = 48f;
+        public Vector3 BoxCenter { get; private set; }
+        public Vector3 BoxHalfExtents { get; private set; } = new Vector3(16f, 9f, 16f);
+        public float CaptureYTop { get; private set; }
+
+        private Vector2 _stableOriginXz;
+        private bool _originInitialized;
+
+        public RainWeatherGpu(VulkanRTManager rt)
+        {
+            _rt = rt;
+            _vk = rt.Context.Vk;
+            _device = rt.Context.Device;
+            Current = this;
+        }
+
+        public void Ensure()
+        {
+            if (_ready)
+                return;
+            try
+            {
+                CreateSampler(Filter.Linear, out _sampler);
+                CreateSampler(Filter.Nearest, out _depthSampler);
+                CreateImage(HeightRes, HeightRes, Format.R32Uint,
+                    ImageUsageFlags.StorageBit | ImageUsageFlags.TransferDstBit,
+                    out _heightBits, out _heightBitsMem, out _heightBitsView);
+                CreateDepthImage(HeightRes, HeightRes,
+                    out _topDownDepth, out _topDownDepthMem, out _topDownDepthView);
+                _topDownDepthLayout = ImageLayout.Undefined;
+                CreateImage(HeightRes, HeightRes, Format.R16G16B16A16Sfloat,
+                    ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.ColorAttachmentBit,
+                    out _height, out _heightMem, out _heightView);
+                _heightLayout = ImageLayout.Undefined;
+                CreateImage(HeightRes, HeightRes, Format.R16Sfloat,
+                    ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit,
+                    out _puddle, out _puddleMem, out _puddleView);
+                for (int i = 0; i < 2; i++)
+                {
+                    CreateImage(WaveRes, WaveRes, Format.R16G16Sfloat,
+                        ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit,
+                        out _wave[i], out _waveMem[i], out _waveView[i]);
+                }
+
+                CreatePool();
+                CreateClearPipe();
+                CreateSplatPipe();
+                CreatePreparePipe();
+                CreateWavePipe();
+                CreatePuddlePipe();
+                CreateLensPipe();
+                _ready = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[RainWeather] GPU init failed: {ex.Message}");
+                _ready = false;
+            }
+        }
+
+        public void UpdateBox(Vector3 cameraPos) => UpdateBox(cameraPos, Vector3.Zero);
+
+        public void UpdateBox(Vector3 cameraPos, Vector3 cameraForward)
+        {
+            _ = cameraForward;
+            // Keep a tall column at every pitch so looking up isn't a slab above the near plane.
+            // The top-down height capture uses its own vertical range (ground to roofs), not this box.
+            float radius = Math.Max(18f, RainWeatherSettings.PuddleRadius);
+            float height = Math.Max(80f, RainWeatherSettings.RainBoxHeight);
+            BoxHalfExtents = new Vector3(radius, height * 0.5f, radius);
+            // Camera sits inside the volume (slightly below center) so looking up
+            // looks through rain, not at a slab floating above the near plane.
+            BoxCenter = new Vector3(cameraPos.X, cameraPos.Y + 12f, cameraPos.Z);
+            MapWorldSize = radius * 2.15f;
+            var desiredOrigin = new Vector2(BoxCenter.X, BoxCenter.Z);
+            if (!_originInitialized || (desiredOrigin - _stableOriginXz).LengthSquared > 0.4f * 0.4f)
+            {
+                _stableOriginXz = desiredOrigin;
+                _originInitialized = true;
+            }
+            MapOriginXz = _stableOriginXz;
+        }
+
+        public void RecordHeightAndWaves(
+            CommandBuffer cmd,
+            Matrix4 invViewProj,
+            float captureYTop,
+            float orthoNear,
+            float orthoFar,
+            float dt)
+        {
+            if (!_ready)
+                return;
+            CaptureYTop = captureYTop;
+
+            Transition(cmd, _puddle, Format.R16Sfloat, ImageLayout.General);
+            Transition(cmd, _wave[0], Format.R16G16Sfloat, ImageLayout.General);
+            Transition(cmd, _wave[1], Format.R16G16Sfloat, ImageLayout.General);
+
+            uint groupsH = (uint)(HeightRes + 15) / 16;
+            uint groupsW = (uint)(WaveRes + 15) / 16;
+
+            // Height was just rasterized as world-Y (GPU Rainfall collision texture).
+            // Refine normals + puddle mask; do not decode depth.
+            var hInfo = new DescriptorImageInfo { ImageView = _heightView, ImageLayout = ImageLayout.General };
+            var pInfo = new DescriptorImageInfo { ImageView = _puddleView, ImageLayout = ImageLayout.General };
+            var prepWrites = stackalloc WriteDescriptorSet[2];
+            prepWrites[0] = StorageWrite(_prepareSet, 0, &hInfo);
+            prepWrites[1] = StorageWrite(_prepareSet, 1, &pInfo);
+            _vk.UpdateDescriptorSets(_device, 2, prepWrites, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _preparePipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _prepareLayout, 0, 1, in _prepareSet, 0, null);
+            var prepPc = new PreparePush
+            {
+                OriginSize = new Vector4(MapOriginXz.X, MapOriginXz.Y, MapWorldSize, HeightRes),
+                CamRadius = new Vector4(BoxCenter.X, BoxCenter.Y, BoxCenter.Z, RainWeatherSettings.PuddleRadius),
+                AmountIndoor = new Vector4(
+                    RainWeatherSettings.PuddleAmount,
+                    RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
+                    RainWeatherSettings.Wetness,
+                    RainWeatherSettings.LiveIntensity)
+            };
+            _vk.CmdPushConstants(cmd, _prepareLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PreparePush), &prepPc);
+            _vk.CmdDispatch(cmd, groupsH, groupsH, 1);
+            MemoryBarrier(cmd);
+
+            // Wave Verlet
+            int src = _wavePing;
+            int dst = 1 - _wavePing;
+            var wSrc = new DescriptorImageInfo { ImageView = _waveView[src], ImageLayout = ImageLayout.General };
+            var wDst = new DescriptorImageInfo { ImageView = _waveView[dst], ImageLayout = ImageLayout.General };
+            var pRead = new DescriptorImageInfo { ImageView = _puddleView, ImageLayout = ImageLayout.General };
+            var waveWrites = stackalloc WriteDescriptorSet[3];
+            waveWrites[0] = StorageWrite(_waveSet, 0, &wSrc);
+            waveWrites[1] = StorageWrite(_waveSet, 1, &wDst);
+            waveWrites[2] = StorageWrite(_waveSet, 2, &pRead);
+            _vk.UpdateDescriptorSets(_device, 3, waveWrites, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _wavePipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _waveLayout, 0, 1, in _waveSet, 0, null);
+            var wavePc = new Vector4(dt, RainWeatherSettings.LiveIntensity, (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0), WaveRes);
+            _vk.CmdPushConstants(cmd, _waveLayout, ShaderStageFlags.ComputeBit, 0, 16, &wavePc);
+            _vk.CmdDispatch(cmd, groupsW, groupsW, 1);
+            MemoryBarrier(cmd);
+            _wavePing = dst;
+            _imagesInitialized = true;
+        }
+
+        public void RecordPuddle(
+            CommandBuffer cmd,
+            Image sourceImage,
+            ImageView sourceView,
+            Image dstImage,
+            ImageView dstView,
+            Matrix4 viewProj,
+            Matrix4 invViewProj,
+            Vector3 camPos,
+            Vector2 screenSize,
+            bool cinematicSsrOn)
+        {
+            if (!_ready)
+                return;
+            TransitionSrcDst(cmd, sourceImage, dstImage);
+            var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
+            var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = _rt.MainDepthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
+            var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
+            var puddle = new DescriptorImageInfo { Sampler = _sampler, ImageView = _puddleView, ImageLayout = ImageLayout.General };
+            var wave = new DescriptorImageInfo { Sampler = _sampler, ImageView = _waveView[_wavePing], ImageLayout = ImageLayout.General };
+            var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
+            var writes = stackalloc WriteDescriptorSet[6];
+            writes[0] = SampledWrite(_puddleSet, 0, &color);
+            writes[1] = SampledWrite(_puddleSet, 1, &depth);
+            writes[2] = SampledWrite(_puddleSet, 2, &height);
+            writes[3] = SampledWrite(_puddleSet, 3, &puddle);
+            writes[4] = SampledWrite(_puddleSet, 4, &wave);
+            writes[5] = StorageWrite(_puddleSet, 5, &output);
+            _vk.UpdateDescriptorSets(_device, 6, writes, 0, null);
+
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _puddlePipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _puddleLayout, 0, 1, in _puddleSet, 0, null);
+            var pc = new PuddlePush
+            {
+                InvViewProj = invViewProj,
+                ViewProj = viewProj,
+                OriginSize = new Vector4(MapOriginXz.X, MapOriginXz.Y, MapWorldSize, RainWeatherSettings.LiveIntensity),
+                CamPos = new Vector4(camPos, (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0)),
+                ScreenSize = screenSize,
+                DepthSky = 0.9999f,
+                PuddleAmount = RainWeatherSettings.PuddleAmount,
+                Indoor = RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
+                Wetness = RainWeatherSettings.Wetness,
+                HasSsr = cinematicSsrOn ? 1f : 0f
+            };
+            _vk.CmdPushConstants(cmd, _puddleLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PuddlePush), &pc);
+            _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
+        }
+
+        public void RecordLens(
+            CommandBuffer cmd,
+            ImageView sourceView,
+            Image dstImage,
+            ImageView dstView,
+            Vector2 screenSize,
+            float lookUp,
+            Vector3 camPos)
+        {
+            if (!_ready)
+                return;
+            var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
+            var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
+            var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
+            var writes = stackalloc WriteDescriptorSet[3];
+            writes[0] = SampledWrite(_lensSet, 0, &color);
+            writes[1] = StorageWrite(_lensSet, 1, &output);
+            writes[2] = SampledWrite(_lensSet, 2, &height);
+            _vk.UpdateDescriptorSets(_device, 3, writes, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _lensPipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _lensLayout, 0, 1, in _lensSet, 0, null);
+            float aspect = screenSize.Y > 1f ? screenSize.X / screenSize.Y : 1f;
+            var pc = new LensPush
+            {
+                IntensityTime = new Vector4(
+                    RainWeatherSettings.LiveIntensity,
+                    (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0),
+                    Math.Clamp(lookUp, 0f, 1f),
+                    aspect),
+                ScreenSize = screenSize,
+                OriginSize = new Vector4(
+                    MapOriginXz.X,
+                    MapOriginXz.Y,
+                    MapWorldSize,
+                    RainWeatherSettings.IndoorOcclusion ? 1f : 0f),
+                CamPos = new Vector4(camPos, 1f)
+            };
+            _vk.CmdPushConstants(cmd, _lensLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(LensPush), &pc);
+            _ = dstImage;
+            _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
+        }
+
+        private bool _imagesInitialized;
+
+        private void Transition(CommandBuffer cmd, Image image, Format format, ImageLayout layout)
+        {
+            var oldLayout = _imagesInitialized ? ImageLayout.General : ImageLayout.Undefined;
+            if (oldLayout == layout && _imagesInitialized)
+                return;
+            _rt.TransitionPublicImageLayout(cmd, image, format, oldLayout, layout);
+        }
+
+        public static unsafe void CopyColor(
+            VulkanRTManager rt,
+            CommandBuffer cmd,
+            Image sourceImage,
+            Image dstImage)
+        {
+            if (sourceImage.Handle == 0 || dstImage.Handle == 0 || sourceImage.Handle == dstImage.Handle)
+                return;
+            int width = rt.RenderWidth;
+            int height = rt.RenderHeight;
+            if (width <= 0 || height <= 0)
+                return;
+
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = ColorBarrier(sourceImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferReadBit);
+            barriers[1] = ColorBarrier(dstImage, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, AccessFlags.TransferWriteBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+            var subresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1);
+            var region = new ImageCopy
+            {
+                SrcSubresource = subresource,
+                DstSubresource = subresource,
+                Extent = new Extent3D((uint)width, (uint)height, 1)
+            };
+            rt.Context.Vk.CmdCopyImage(cmd, sourceImage, ImageLayout.General, dstImage, ImageLayout.General, 1, &region);
+
+            var restore = ColorBarrier(dstImage, AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
+        }
+
+        private void TransitionSrcDst(CommandBuffer cmd, Image src, Image dst)
+        {
+            _rt.TransitionPublicImageLayout(cmd, src, Format.R16G16B16A16Sfloat, ImageLayout.General, ImageLayout.General);
+            _rt.TransitionPublicImageLayout(cmd, dst, Format.R16G16B16A16Sfloat, ImageLayout.General, ImageLayout.General);
+        }
+
+        private static ImageMemoryBarrier ColorBarrier(Image image, AccessFlags src, AccessFlags dst) =>
+            new()
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.General,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Image = image,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                SrcAccessMask = src,
+                DstAccessMask = dst,
+            };
+
+        private void MemoryBarrier(CommandBuffer cmd)
+        {
+            var b = new MemoryBarrier
+            {
+                SType = StructureType.MemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit
+            };
+            _vk.CmdPipelineBarrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit,
+                0, 1, &b, 0, null, 0, null);
+        }
+
+        private void CreateSampler(Filter filter, out Sampler sampler)
+        {
+            var info = new SamplerCreateInfo
+            {
+                SType = StructureType.SamplerCreateInfo,
+                MagFilter = filter,
+                MinFilter = filter,
+                AddressModeU = SamplerAddressMode.ClampToEdge,
+                AddressModeV = SamplerAddressMode.ClampToEdge,
+                AddressModeW = SamplerAddressMode.ClampToEdge,
+                MipmapMode = SamplerMipmapMode.Nearest,
+                MaxLod = 1f
+            };
+            _vk.CreateSampler(_device, &info, null, out sampler);
+        }
+
+        private void CreateImage(int w, int h, Format format, ImageUsageFlags usage,
+            out Image image, out DeviceMemory memory, out ImageView view)
+        {
+            var imgInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Format = format,
+                Extent = new Extent3D((uint)w, (uint)h, 1),
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = usage,
+                SharingMode = SharingMode.Exclusive,
+                InitialLayout = ImageLayout.Undefined
+            };
+            _vk.CreateImage(_device, &imgInfo, null, out image);
+            _vk.GetImageMemoryRequirements(_device, image, out MemoryRequirements req);
+            var alloc = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = req.Size,
+                MemoryTypeIndex = _rt.Context.FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+            _vk.AllocateMemory(_device, &alloc, null, out memory);
+            _vk.BindImageMemory(_device, image, memory, 0);
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = image,
+                ViewType = ImageViewType.Type2D,
+                Format = format,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            _vk.CreateImageView(_device, &viewInfo, null, out view);
+        }
+
+        private void CreateDepthImage(int w, int h, out Image image, out DeviceMemory memory, out ImageView view)
+        {
+            var imgInfo = new ImageCreateInfo
+            {
+                SType = StructureType.ImageCreateInfo,
+                ImageType = ImageType.Type2D,
+                Format = Format.D32Sfloat,
+                Extent = new Extent3D((uint)w, (uint)h, 1),
+                MipLevels = 1,
+                ArrayLayers = 1,
+                Samples = SampleCountFlags.Count1Bit,
+                Tiling = ImageTiling.Optimal,
+                Usage = ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit,
+                SharingMode = SharingMode.Exclusive,
+                InitialLayout = ImageLayout.Undefined
+            };
+            _vk.CreateImage(_device, &imgInfo, null, out image);
+            _vk.GetImageMemoryRequirements(_device, image, out MemoryRequirements req);
+            var alloc = new MemoryAllocateInfo
+            {
+                SType = StructureType.MemoryAllocateInfo,
+                AllocationSize = req.Size,
+                MemoryTypeIndex = _rt.Context.FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit)
+            };
+            _vk.AllocateMemory(_device, &alloc, null, out memory);
+            _vk.BindImageMemory(_device, image, memory, 0);
+            var viewInfo = new ImageViewCreateInfo
+            {
+                SType = StructureType.ImageViewCreateInfo,
+                Image = image,
+                ViewType = ImageViewType.Type2D,
+                Format = Format.D32Sfloat,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1)
+            };
+            _vk.CreateImageView(_device, &viewInfo, null, out view);
+        }
+
+        private void CreatePool()
+        {
+            var sizes = stackalloc DescriptorPoolSize[2];
+            sizes[0] = new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 32 };
+            sizes[1] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = 32 };
+            var info = new DescriptorPoolCreateInfo
+            {
+                SType = StructureType.DescriptorPoolCreateInfo,
+                PoolSizeCount = 2,
+                PPoolSizes = sizes,
+                MaxSets = 16,
+                Flags = DescriptorPoolCreateFlags.FreeDescriptorSetBit
+            };
+            _vk.CreateDescriptorPool(_device, &info, null, out _pool);
+        }
+
+        private void CreateClearPipe()
+        {
+            _clearSetLayout = MakeLayout(
+                Bind(0, DescriptorType.StorageImage));
+            _clearLayout = MakePipeLayout(_clearSetLayout, 8);
+            _clearSet = AllocSet(_clearSetLayout);
+            _clearPipe = MakePipe("rain_height_clear.comp.spv", _clearLayout);
+        }
+
+        private void CreateSplatPipe()
+        {
+            _splatSetLayout = MakeLayout(
+                Bind(0, DescriptorType.StorageImage),
+                Bind(1, DescriptorType.CombinedImageSampler));
+            _splatLayout = MakePipeLayout(_splatSetLayout, (uint)sizeof(SplatPush));
+            _splatSet = AllocSet(_splatSetLayout);
+            _splatPipe = MakePipe("rain_height_splat.comp.spv", _splatLayout);
+        }
+
+        private void CreatePreparePipe()
+        {
+            _prepareSetLayout = MakeLayout(
+                Bind(0, DescriptorType.StorageImage),
+                Bind(1, DescriptorType.StorageImage));
+            _prepareLayout = MakePipeLayout(_prepareSetLayout, (uint)sizeof(PreparePush));
+            _prepareSet = AllocSet(_prepareSetLayout);
+            _preparePipe = MakePipe("rain_height_prepare.comp.spv", _prepareLayout);
+        }
+
+        private void CreateWavePipe()
+        {
+            _waveSetLayout = MakeLayout(
+                Bind(0, DescriptorType.StorageImage),
+                Bind(1, DescriptorType.StorageImage),
+                Bind(2, DescriptorType.StorageImage));
+            _waveLayout = MakePipeLayout(_waveSetLayout, 16);
+            _waveSet = AllocSet(_waveSetLayout);
+            _wavePipe = MakePipe("rain_wave_sim.comp.spv", _waveLayout);
+        }
+
+        private void CreatePuddlePipe()
+        {
+            _puddleSetLayout = MakeLayout(
+                Bind(0, DescriptorType.CombinedImageSampler),
+                Bind(1, DescriptorType.CombinedImageSampler),
+                Bind(2, DescriptorType.CombinedImageSampler),
+                Bind(3, DescriptorType.CombinedImageSampler),
+                Bind(4, DescriptorType.CombinedImageSampler),
+                Bind(5, DescriptorType.StorageImage));
+            _puddleLayout = MakePipeLayout(_puddleSetLayout, (uint)sizeof(PuddlePush));
+            _puddleSet = AllocSet(_puddleSetLayout);
+            _puddlePipe = MakePipe("rain_puddle.comp.spv", _puddleLayout);
+        }
+
+        private void CreateLensPipe()
+        {
+            _lensSetLayout = MakeLayout(
+                Bind(0, DescriptorType.CombinedImageSampler),
+                Bind(1, DescriptorType.StorageImage),
+                Bind(2, DescriptorType.CombinedImageSampler));
+            _lensLayout = MakePipeLayout(_lensSetLayout, (uint)sizeof(LensPush));
+            _lensSet = AllocSet(_lensSetLayout);
+            _lensPipe = MakePipe("rain_lens.comp.spv", _lensLayout);
+        }
+
+        private static DescriptorSetLayoutBinding Bind(uint b, DescriptorType t) => new()
+        {
+            Binding = b,
+            DescriptorType = t,
+            DescriptorCount = 1,
+            StageFlags = ShaderStageFlags.ComputeBit
+        };
+
+        private DescriptorSetLayout MakeLayout(params DescriptorSetLayoutBinding[] bindings)
+        {
+            fixed (DescriptorSetLayoutBinding* p = bindings)
+            {
+                var info = new DescriptorSetLayoutCreateInfo
+                {
+                    SType = StructureType.DescriptorSetLayoutCreateInfo,
+                    BindingCount = (uint)bindings.Length,
+                    PBindings = p
+                };
+                _vk.CreateDescriptorSetLayout(_device, &info, null, out var layout);
+                return layout;
+            }
+        }
+
+        private PipelineLayout MakePipeLayout(DescriptorSetLayout setLayout, uint pushSize)
+        {
+            var range = new PushConstantRange
+            {
+                StageFlags = ShaderStageFlags.ComputeBit,
+                Offset = 0,
+                Size = pushSize
+            };
+            var sl = setLayout;
+            var info = new PipelineLayoutCreateInfo
+            {
+                SType = StructureType.PipelineLayoutCreateInfo,
+                SetLayoutCount = 1,
+                PSetLayouts = &sl,
+                PushConstantRangeCount = 1,
+                PPushConstantRanges = &range
+            };
+            _vk.CreatePipelineLayout(_device, &info, null, out var layout);
+            return layout;
+        }
+
+        private DescriptorSet AllocSet(DescriptorSetLayout layout)
+        {
+            var sl = layout;
+            var info = new DescriptorSetAllocateInfo
+            {
+                SType = StructureType.DescriptorSetAllocateInfo,
+                DescriptorPool = _pool,
+                DescriptorSetCount = 1,
+                PSetLayouts = &sl
+            };
+            _vk.AllocateDescriptorSets(_device, &info, out var set);
+            return set;
+        }
+
+        private Pipeline MakePipe(string spv, PipelineLayout layout)
+        {
+            var code = VulkanShaderCompiler.LoadShaderBytes(spv);
+            var module = _rt.CreatePublicShaderModule(code);
+            var name = System.Runtime.InteropServices.Marshal.StringToHGlobalAnsi("main");
+            var stage = new PipelineShaderStageCreateInfo
+            {
+                SType = StructureType.PipelineShaderStageCreateInfo,
+                Stage = ShaderStageFlags.ComputeBit,
+                Module = module,
+                PName = (byte*)name
+            };
+            var info = new ComputePipelineCreateInfo
+            {
+                SType = StructureType.ComputePipelineCreateInfo,
+                Layout = layout,
+                Stage = stage
+            };
+            _vk.CreateComputePipelines(_device, default, 1, &info, null, out var pipe);
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(name);
+            _vk.DestroyShaderModule(_device, module, null);
+            if (pipe.Handle == 0)
+                throw new InvalidOperationException($"Failed to create rain compute pipeline for {spv}");
+            return pipe;
+        }
+
+        private static WriteDescriptorSet StorageWrite(DescriptorSet set, uint binding, DescriptorImageInfo* info) => new()
+        {
+            SType = StructureType.WriteDescriptorSet,
+            DstSet = set,
+            DstBinding = binding,
+            DescriptorCount = 1,
+            DescriptorType = DescriptorType.StorageImage,
+            PImageInfo = info
+        };
+
+        private static WriteDescriptorSet SampledWrite(DescriptorSet set, uint binding, DescriptorImageInfo* info) => new()
+        {
+            SType = StructureType.WriteDescriptorSet,
+            DstSet = set,
+            DstBinding = binding,
+            DescriptorCount = 1,
+            DescriptorType = DescriptorType.CombinedImageSampler,
+            PImageInfo = info
+        };
+
+        private void UpdateStorage(DescriptorSet set, uint binding, ImageView view, ImageLayout layout)
+        {
+            var info = new DescriptorImageInfo { ImageView = view, ImageLayout = layout };
+            var write = StorageWrite(set, binding, &info);
+            _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+        }
+
+        public void Dispose()
+        {
+            if (Current == this)
+                Current = null;
+            if (_device.Handle == 0)
+                return;
+            DestroyPipe(ref _clearPipe, ref _clearLayout, ref _clearSetLayout);
+            DestroyPipe(ref _splatPipe, ref _splatLayout, ref _splatSetLayout);
+            DestroyPipe(ref _preparePipe, ref _prepareLayout, ref _prepareSetLayout);
+            DestroyPipe(ref _wavePipe, ref _waveLayout, ref _waveSetLayout);
+            DestroyPipe(ref _puddlePipe, ref _puddleLayout, ref _puddleSetLayout);
+            DestroyPipe(ref _lensPipe, ref _lensLayout, ref _lensSetLayout);
+            if (_pool.Handle != 0) _vk.DestroyDescriptorPool(_device, _pool, null);
+            if (_sampler.Handle != 0) _vk.DestroySampler(_device, _sampler, null);
+            if (_depthSampler.Handle != 0) _vk.DestroySampler(_device, _depthSampler, null);
+            DestroyImage(ref _heightBits, ref _heightBitsMem, ref _heightBitsView);
+            DestroyImage(ref _height, ref _heightMem, ref _heightView);
+            if (_topDownDepthView.Handle != 0) { _vk.DestroyImageView(_device, _topDownDepthView, null); _topDownDepthView = default; }
+            if (_topDownDepth.Handle != 0) { _vk.DestroyImage(_device, _topDownDepth, null); _topDownDepth = default; }
+            if (_topDownDepthMem.Handle != 0) { _vk.FreeMemory(_device, _topDownDepthMem, null); _topDownDepthMem = default; }
+            DestroyImage(ref _puddle, ref _puddleMem, ref _puddleView);
+            for (int i = 0; i < 2; i++)
+                DestroyImage(ref _wave[i], ref _waveMem[i], ref _waveView[i]);
+            _ready = false;
+        }
+
+        private void DestroyPipe(ref Pipeline p, ref PipelineLayout l, ref DescriptorSetLayout s)
+        {
+            if (p.Handle != 0) { _vk.DestroyPipeline(_device, p, null); p = default; }
+            if (l.Handle != 0) { _vk.DestroyPipelineLayout(_device, l, null); l = default; }
+            if (s.Handle != 0) { _vk.DestroyDescriptorSetLayout(_device, s, null); s = default; }
+        }
+
+        private void DestroyImage(ref Image img, ref DeviceMemory mem, ref ImageView view)
+        {
+            if (view.Handle != 0) { _vk.DestroyImageView(_device, view, null); view = default; }
+            if (img.Handle != 0) { _vk.DestroyImage(_device, img, null); img = default; }
+            if (mem.Handle != 0) { _vk.FreeMemory(_device, mem, null); mem = default; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct UInt2Pc { public uint A; public uint B; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SplatPush
+        {
+            public Matrix4 InvViewProj;
+            public Vector4 OriginSize;
+            public Vector4 YNearFar;
+            public Vector2 MapPixels;
+            public float Pad0;
+            public float Pad1;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PreparePush
+        {
+            public Vector4 OriginSize;
+            public Vector4 CamRadius;
+            public Vector4 AmountIndoor;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PuddlePush
+        {
+            public Matrix4 InvViewProj;
+            public Matrix4 ViewProj;
+            public Vector4 OriginSize;
+            public Vector4 CamPos;
+            public Vector2 ScreenSize;
+            public float DepthSky;
+            public float PuddleAmount;
+            public float Indoor;
+            public float Wetness;
+            public float HasSsr;
+            public float Pad1;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LensPush
+        {
+            public Vector4 IntensityTime;
+            public Vector2 ScreenSize;
+            public float Pad0;
+            public float Pad1;
+            public Vector4 OriginSize;
+            public Vector4 CamPos;
+        }
+    }
+}

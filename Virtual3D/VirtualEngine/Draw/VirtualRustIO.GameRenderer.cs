@@ -637,8 +637,8 @@ namespace Virtual3D.Draw
 
         // ── Cinematic SSR (mirrors rust/vulkan/raster/ssr.rs) ─────────────────
 
-        /// Mirrors Rust `CinematicSSRPush` (212 bytes).
-        [StructLayout(LayoutKind.Sequential)]
+        /// Mirrors Rust `CinematicSSRPush` (256 bytes).
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
         public struct CinematicSSRPushRust
         {
             public Matrix4 Projection;
@@ -649,6 +649,11 @@ namespace Virtual3D.Draw
             public float   Thickness;
             public float   ResolutionScale;
             public int     DebugMode;
+            public int     EnvironmentMode;
+            public float   NightFactor;
+            public float   SunDiscIntensity;
+            public Vector4 SunDir;
+            public Vector4 EnvironmentColor;
         }
 
         /// Mirrors Rust `CinematicSSRPassParams`.
@@ -662,7 +667,7 @@ namespace Virtual3D.Draw
             public uint  DispatchX;       // offset 32
             public uint  DispatchY;       // offset 36
             public ulong Pad;             // offset 40 (explicit 8-byte pad before push)
-            public CinematicSSRPushRust Push; // offset 48 (212 bytes)
+            public CinematicSSRPushRust Push; // offset 48 (256 bytes)
         }
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "vr_raster_record_cinematic_ssr")]

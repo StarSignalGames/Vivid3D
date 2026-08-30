@@ -1,0 +1,97 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uColor;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uOut;
+layout(set = 0, binding = 2) uniform sampler2D uHeight;
+
+layout(push_constant) uniform PC
+{
+    vec4 uIntensityTime; // x intensity, y time, z lookUp, w aspect
+    vec2 uScreenSize;
+    float _pad0;
+    float _pad1;
+    vec4 uOriginSize; // xy origin XZ, z worldSize, w indoor
+    vec4 uCamPos;
+} pc;
+
+float Hash(vec2 p)
+{
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+// Layered sparse refractive flecks (MGS2-like, not a full windshield).
+vec2 FleckNormal(vec2 uv, float t, float amount, out float mask)
+{
+    mask = 0.0;
+    vec2 nAcc = vec2(0.0);
+    for (int layer = 0; layer < 3; layer++)
+    {
+        float scale = 7.0 + float(layer) * 5.0;
+        vec2 cell = uv * scale;
+        vec2 id = floor(cell);
+        vec2 f = fract(cell);
+        float rnd = Hash(id + float(layer) * 17.2);
+        if (rnd > amount * 0.55)
+            continue;
+        vec2 c = 0.25 + 0.5 * vec2(Hash(id + 1.3), Hash(id + 4.7));
+        float life = fract(t * (0.07 + rnd * 0.05) + rnd);
+        float fade = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.72, 1.0, life));
+        vec2 d = (f - c) * vec2(pc.uIntensityTime.w, 1.0);
+        float r = 0.035 + rnd * 0.05;
+        float sd = length(d) - r;
+        float m = (1.0 - smoothstep(0.0, 0.018, sd)) * fade;
+        if (m <= 0.0)
+            continue;
+        vec2 nn = normalize(d + 1e-5) * m;
+        nAcc += nn;
+        mask = max(mask, m);
+    }
+    return nAcc;
+}
+
+void main()
+{
+    ivec2 sp = ivec2(gl_GlobalInvocationID.xy);
+    if (sp.x >= int(pc.uScreenSize.x) || sp.y >= int(pc.uScreenSize.y))
+        return;
+
+    vec2 uv = (vec2(sp) + 0.5) / pc.uScreenSize;
+    vec3 scene = textureLod(uColor, uv, 0.0).rgb;
+
+    float intensity = pc.uIntensityTime.x;
+    float lookUp = pc.uIntensityTime.z;
+    float amount = intensity * mix(0.22, 1.0, lookUp);
+    if (pc.uOriginSize.w > 0.5)
+    {
+        float mapSize = max(1.0, pc.uOriginSize.z);
+        vec2 hUv = (pc.uCamPos.xz - pc.uOriginSize.xy) / mapSize + 0.5;
+        hUv.x = 1.0 - hUv.x;
+        if (hUv.x > 0.0 && hUv.x < 1.0 && hUv.y > 0.0 && hUv.y < 1.0)
+        {
+            float roofY = textureLod(uHeight, hUv, 0.0).r;
+            if (roofY > -500.0 && roofY < 4000.0 && pc.uCamPos.y < roofY - 0.35)
+                amount *= 0.06;
+        }
+    }
+    if (amount < 0.02)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    // Prefer flecks toward the screen edge / when looking up.
+    float edge = smoothstep(0.15, 0.72, length(uv - 0.5));
+    amount *= mix(0.35, 1.0, edge);
+
+    float mask;
+    vec2 n = FleckNormal(uv, pc.uIntensityTime.y, amount, mask);
+    vec2 duv = n * 0.035;
+    vec3 rC = textureLod(uColor, clamp(uv + duv * 1.08, 0.0, 1.0), 0.0).rgb;
+    vec3 gC = textureLod(uColor, clamp(uv + duv, 0.0, 1.0), 0.0).rgb;
+    vec3 bC = textureLod(uColor, clamp(uv + duv * 0.92, 0.0, 1.0), 0.0).rgb;
+    vec3 refr = vec3(rC.r, gC.g, bC.b);
+    vec3 spec = vec3(0.55, 0.62, 0.72) * pow(clamp(1.0 - length(n) * 2.0, 0.0, 1.0), 4.0) * mask;
+    vec3 outC = mix(scene, refr + spec * 0.35, clamp(mask * 0.85, 0.0, 0.75));
+    imageStore(uOut, sp, vec4(outC, 1.0));
+}

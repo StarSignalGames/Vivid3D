@@ -17,6 +17,14 @@ namespace Virtual3D.Draw.Particles
         Dead       = 1u << 4,
         ForceField = 1u << 5,
         Afterburner = 1u << 6,
+        /// <summary>Spawn in the emitter WorldTransform box (local [-1,1]^3) instead of a sphere.</summary>
+        SpawnBox = 1u << 10,
+        /// <summary>Camera-box rain streak: wrap, wind, height-map recycle.</summary>
+        WeatherRain = 1u << 11,
+        /// <summary>Ground splash snapped to the rain height map.</summary>
+        WeatherSplash = 1u << 12,
+        /// <summary>Elongate the billboard along velocity (rain streaks).</summary>
+        VelocityStretch = 1u << 13,
     }
 
     /// <summary>Fixed topology constants used by indirect draw commands (vertex-buffer-less paths).</summary>
@@ -239,6 +247,18 @@ namespace Virtual3D.Draw.Particles
         public uint ParticleTextureIndex;
         /// <summary>Wall-clock frame dt (seconds). Used to ease tip-ribbon length; may differ from <see cref="DeltaTime"/> on 0-dt snap steps.</summary>
         public float FrameDelta;
+
+        /// <summary>xyz = wind m/s, w = rain intensity 0–1.</summary>
+        public Vector4 WindIntensity;
+
+        /// <summary>xyz = rain box center, w = 1 when a rain height map is bound.</summary>
+        public Vector4 RainBoxCenter;
+
+        /// <summary>xyz = rain box half-extents, w = height-map world size (meters, XZ).</summary>
+        public Vector4 RainBoxHalfExtents;
+
+        /// <summary>xy = height-map world origin XZ, z = indoor flag, w = capture eye Y.</summary>
+        public Vector4 RainMapOrigin;
     }
 
     /// <summary>
@@ -411,8 +431,10 @@ namespace Virtual3D.Draw.Particles
         /// Graphics only; compute sets still bind a valid placeholder view.
         /// </summary>
         public const uint SceneDepth = 15;
+        /// <summary>RGBA height/normal map around the camera (R = world Y, GBA = normal).</summary>
+        public const uint RainHeight = 16;
 
-        public const uint BindingCount = 16;
+        public const uint BindingCount = 17;
     }
 
     /// <summary>Blend mode for afterburner / emissive solid particle draws.</summary>

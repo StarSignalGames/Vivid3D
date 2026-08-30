@@ -5,10 +5,16 @@
 //   t2/s2 - uNormalMap       (Vulkan binding 2, sampler2D)
 //   t3/s3 - uAlbedoRoughMap  (Vulkan binding 3, sampler2D)
 //   u4    - uSsrOutput       (Vulkan binding 4, rgba16f storage image, write-only)
-//   b0    - PushConstants    (push_constant SSRConstants)
+//   t5/s5 - uSkybox          (samplerCube)
+//   t6/s6 - uTransmittance   (PBR sky LUT)
+//   t7/s7 - uMultiScatter    (PBR sky LUT)
+//   b0    - PushConstants    (push_constant SSRConstants, 256 bytes)
 //
 // Primary SSR pass used by World/CinematicSSR.cs. Linear screen-space march with
 // coarse crossing detection followed by an 8-step ping-pong binary search refine.
+// Misses / sky-depth samples fall back to the active environment (cubemap or PBR).
+
+#include "Common/atmosphere_common.hlsli"
 
 Texture2D uMainColorMap : register(t0);
 SamplerState sMainColorMap : register(s0);
@@ -24,6 +30,15 @@ SamplerState sAlbedoRoughMap : register(s3);
 
 RWTexture2D<float4> uSsrOutput : register(u4);
 
+TextureCube uSkybox : register(t5);
+SamplerState sSkybox : register(s5);
+
+Texture2D uTransmittance : register(t6);
+SamplerState sTransmittance : register(s6);
+
+Texture2D uMultiScatter : register(t7);
+SamplerState sMultiScatter : register(s7);
+
 cbuffer PushConstants : register(b0)
 {
     float4x4 uProjection;
@@ -34,6 +49,11 @@ cbuffer PushConstants : register(b0)
     float uThickness;
     float uResolutionScale;
     int uDebugMode;
+    int uEnvironmentMode;
+    float uNightFactor;
+    float uSunDiscIntensity;
+    float4 uSunDir;
+    float4 uEnvironmentColor;
 };
 
 float3 GetViewPos(float2 uv, float depth)
@@ -58,6 +78,56 @@ float FresnelSchlick(float cosTheta, float F0)
     return F0 + (1.0 - F0) * pow(max(1.0 - cosTheta, 0.0), 5.0);
 }
 
+float3 ViewToWorldDir(float3 v)
+{
+    return normalize(mul((float3x3)transpose(uView), v));
+}
+
+float3 SampleSky(float3 viewReflect)
+{
+    float3 ray = ViewToWorldDir(viewReflect);
+    float3 skyColor;
+    if (uEnvironmentMode == 1)
+    {
+        skyColor = uEnvironmentColor.rgb;
+    }
+    else if (uEnvironmentMode == 2)
+    {
+        float3 sunDir = normalize(uSunDir.xyz);
+        if (ray.y < 0.0)
+        {
+            float3 horizonRay = normalize(float3(ray.x, 0.02, ray.z));
+            float3 horizonCol = atmSkyLuminance(uTransmittance, sTransmittance, uMultiScatter, sMultiScatter,
+                horizonRay, sunDir, 8);
+            skyColor = atmBelowHorizon(ray, horizonCol, uNightFactor);
+        }
+        else
+        {
+            skyColor = atmSkyLuminance(uTransmittance, sTransmittance, uMultiScatter, sMultiScatter,
+                ray, sunDir, 12);
+            if (sunDir.y > -0.02)
+                skyColor += atmSunDisc(ray, sunDir, uSunDiscIntensity);
+        }
+    }
+    else
+    {
+        skyColor = uSkybox.SampleLevel(sSkybox, ray, 0.0).rgb;
+    }
+    if (any(isnan(skyColor)) || any(isinf(skyColor)))
+        skyColor = float3(0.0, 0.0, 0.0);
+    return clamp(skyColor, float3(0.0, 0.0, 0.0), float3(16.0, 16.0, 16.0));
+}
+
+float3 FetchLitMax(int2 c)
+{
+    float3 s = uMainColorMap.Load(int3(c, 0)).rgb;
+    s = max(s, uMainColorMap.Load(int3(c + int2(1, 0), 0)).rgb);
+    s = max(s, uMainColorMap.Load(int3(c + int2(-1, 0), 0)).rgb);
+    s = max(s, uMainColorMap.Load(int3(c + int2(0, 1), 0)).rgb);
+    s = max(s, uMainColorMap.Load(int3(c + int2(0, -1), 0)).rgb);
+    return clamp(s, float3(0.0, 0.0, 0.0), float3(16.0, 16.0, 16.0));
+}
+
 [numthreads(16, 16, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 {
@@ -76,8 +146,12 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 
     float3 sceneColor = uMainColorMap.Load(int3(coords, 0)).rgb;
 
-    // Skip sky / highly rough / non-metals
-    if (depth >= 0.9999 || (metallic < 0.01 && roughness > 0.95))
+    // Diffuse / fully rough: no mirror, no sky fallback.
+    float dielectricGloss = (1.0 - roughness) * (1.0 - roughness);
+    float envWeight = max(metallic, dielectricGloss);
+
+    // Skip background sky pixels (nothing to reflect from).
+    if (depth >= 0.9999 || envWeight < 0.02)
     {
         if (uDebugMode == 1) { uSsrOutput[coords] = float4((float3)pow(depth, 50.0), 1.0); return; }
         if (uDebugMode == 2) { uSsrOutput[coords] = float4(0.0, 0.0, 0.0, 1.0); return; }
@@ -152,9 +226,12 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     int maxSteps = min(int(stepCount), uMaxSteps);
     bool hit = false;
     float3 hitPos = float3(0.0, 0.0, 0.0);
+    bool doMarch = envWeight >= 0.02;
 
     for (int i = 0; i < maxSteps; i++)
     {
+        if (!doMarch)
+            break;
         ssPos += ssStep;
 
         if (ssPos.x < 0.0 || ssPos.x > 1.0 || ssPos.y < 0.0 || ssPos.y > 1.0 || ssPos.z < 0.0 || ssPos.z > 1.0)
@@ -240,13 +317,13 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         // Thickness check after binary search against uThickness
         if (viewThickness <= 0.05 && viewThickness >= -0.08)
         {
-            reflectionColor = clamp(uMainColorMap.SampleLevel(sMainColorMap, searchPos.xy, 0.0).rgb, float3(0.0, 0.0, 0.0), float3(10.0, 10.0, 10.0));
+            reflectionColor = FetchLitMax(int2(searchPos.xy * float2(size)));
 
             float2 dCoords = smoothstep(0.2, 0.6, abs(float2(0.5, 0.5) - searchPos.xy));
             float screenFade = clamp(1.0 - (dCoords.x + dCoords.y), 0.0, 1.0);
 
             float3 hitViewPos = GetViewPos(searchPos.xy, searchPos.z);
-            float distFade = 1.0 - clamp(length(hitViewPos - viewPos) / 20.0, 0.0, 1.0);
+            float distFade = 1.0 - clamp(length(hitViewPos - viewPos) / 40.0, 0.0, 1.0);
 
             float fresnel = FresnelSchlick(dot(-viewDir, viewNormal), 0.04);
             float scattering = lerp(1.0, 0.4, roughness);
@@ -299,6 +376,14 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
         return;
     }
 
-    float3 finalColor = sceneColor + reflectionColor * hitAlpha * uIntensity;
+    // Sky only on a true miss, and only if this surface can actually reflect.
+    if (hitAlpha < 0.001 && envWeight >= 0.02)
+    {
+        reflectionColor = SampleSky(reflectDir);
+        float spec = max(metallic, FresnelSchlick(dot(-viewDir, viewNormal), 0.04));
+        hitAlpha = spec * envWeight;
+    }
+
+    float3 finalColor = lerp(sceneColor, reflectionColor, saturate(hitAlpha * uIntensity));
     uSsrOutput[coords] = float4(finalColor, 1.0);
 }

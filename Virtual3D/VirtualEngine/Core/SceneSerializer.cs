@@ -231,6 +231,15 @@ namespace Virtual3D.Core
             public float ShaftCookieContrast { get; set; } = 2.0f;
             public float ShaftContrast { get; set; } = 1.7f;
 
+            public bool RainEnabled { get; set; }
+            public float RainIntensity { get; set; } = 0.55f;
+            public Vector3Data? RainWind { get; set; }
+            public float RainPuddleAmount { get; set; } = 0.85f;
+            public float RainPuddleRadius { get; set; } = 22f;
+            public bool RainIndoorOcclusion { get; set; } = true;
+            public bool RainSplashes { get; set; } = true;
+            public bool RainLensFlecks { get; set; } = true;
+
             public int RtSetup { get; set; }
             public int RtReflectionQuality { get; set; }
             public int RtBounceCount { get; set; } = 2;
@@ -618,6 +627,8 @@ namespace Virtual3D.Core
         {
             if (live == null) return;
             EnsureLivePostProcess(live, typeof(CinematicSSR), () => new CinematicSSR { Enabled = false, DebugMode = 0 });
+            EnsureLivePostProcess(live, typeof(RainPuddlePostProcess), () => new RainPuddlePostProcess { Enabled = false });
+            EnsureLivePostProcess(live, typeof(RainLensPostProcess), () => new RainLensPostProcess { Enabled = false });
             EnsureLivePostProcess(live, typeof(CinematicMotionBlur), () => new CinematicMotionBlur
             {
                 Enabled = false,
@@ -822,6 +833,9 @@ namespace Virtual3D.Core
 
                     match.Enabled = data.Enabled;
                     ApplyPostProcessProperties(match, data.Properties);
+                    // Old inspector range was 0–10; scenes saved while clamped still have 10.
+                    if (match is CinematicSSR ssr && ssr.MaxSteps <= 10)
+                        ssr.MaxSteps = 300;
                 }
             }
             else if (legacyEnableSsr.HasValue)
@@ -1083,6 +1097,14 @@ namespace Virtual3D.Core
                 EpipolarShaftIntensity = CloudSettings.EpipolarShaftIntensity,
                 ShaftCookieContrast = CloudSettings.ShaftCookieContrast,
                 ShaftContrast = CloudSettings.ShaftContrast,
+                RainEnabled = RainWeatherSettings.Enabled,
+                RainIntensity = RainWeatherSettings.Intensity,
+                RainWind = new Vector3Data(RainWeatherSettings.Wind),
+                RainPuddleAmount = RainWeatherSettings.PuddleAmount,
+                RainPuddleRadius = RainWeatherSettings.PuddleRadius,
+                RainIndoorOcclusion = RainWeatherSettings.IndoorOcclusion,
+                RainSplashes = RainWeatherSettings.Splashes,
+                RainLensFlecks = RainWeatherSettings.LensFlecks,
                 RtSetup = (int)RtSettings.Setup,
                 RtReflectionQuality = (int)RtSettings.ReflectionQuality,
                 RtBounceCount = RtSettings.BounceCount,
@@ -1504,6 +1526,16 @@ namespace Virtual3D.Core
                         CloudSettings.EpipolarShaftIntensity = Math.Max(0f, scene.RenderSettings.CloudGodRayIntensity);
                     }
                     CloudSettings.MarkBakeDirty();
+
+                    RainWeatherSettings.Enabled = scene.RenderSettings.RainEnabled;
+                    RainWeatherSettings.Intensity = Math.Clamp(scene.RenderSettings.RainIntensity, 0f, 1f);
+                    if (scene.RenderSettings.RainWind != null)
+                        RainWeatherSettings.Wind = scene.RenderSettings.RainWind.ToVector3();
+                    RainWeatherSettings.PuddleAmount = Math.Clamp(scene.RenderSettings.RainPuddleAmount, 0f, 1f);
+                    RainWeatherSettings.PuddleRadius = Math.Clamp(scene.RenderSettings.RainPuddleRadius, 4f, 80f);
+                    RainWeatherSettings.IndoorOcclusion = scene.RenderSettings.RainIndoorOcclusion;
+                    RainWeatherSettings.Splashes = scene.RenderSettings.RainSplashes;
+                    RainWeatherSettings.LensFlecks = scene.RenderSettings.RainLensFlecks;
 
                     if (Enum.TryParse<GameRenderer.UpscaleMethod>(scene.RenderSettings.UpscaleMethod, out var upscaleMethod))
                     {

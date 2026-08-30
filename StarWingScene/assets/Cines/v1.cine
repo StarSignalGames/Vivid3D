@@ -1,0 +1,63 @@
+{
+  "Name": "New Cinematic",
+  "Duration": 30,
+  "AutoDuration": false,
+  "IsLooping": false,
+  "CanBeSkipped": false,
+  "PlaybackSpeed": 1,
+  "Tracks": [
+    {
+      "$type": "video",
+      "Keyframes": [
+        {
+          "Time": 3.07,
+          "Easing": 13,
+          "VideoPath": "assets/videos/HWIntro.mp4",
+          "Duration": 24.810667,
+          "Position": [
+            0,
+            0
+          ],
+          "Rotation": 0,
+          "Scale": 1,
+          "Z": 0,
+          "Direction": 0,
+          "Name": "HWIntro",
+          "Category": "Cinematic",
+          "StableId": "ef142aafc324454582132eb3717354ad",
+          "IsActive": true,
+          "Children": [],
+          "IsExpanded": true,
+          "WorldRotation": 0,
+          "WorldDirection": 0,
+          "WorldScale": 1,
+          "WorldPosition": [
+            0,
+            0
+          ],
+          "IsEditorTransient": false
+        }
+      ],
+      "KeyframeCount": 1,
+      "Duration": 27.880667,
+      "Name": "Video Track",
+      "FolderName": "",
+      "IsEnabled": true,
+      "IsMuted": false,
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.15,
+        0.55,
+        0.85,
+        1
+      ]
+    }
+  ],
+  "Markers": [],
+  "UsePlayRange": false,
+  "PlayRangeIn": 0,
+  "PlayRangeOut": 0,
+  "LoopPlayRange": true,
+  "CollapsedFolders": []
+}

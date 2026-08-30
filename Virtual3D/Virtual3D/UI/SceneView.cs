@@ -782,6 +782,8 @@ namespace VirtualEditor.UI
                 Enabled = false,
                 DebugMode = 0
             });
+            GameRenderer.InstancePostProcesses.Add(new RainPuddlePostProcess { Enabled = false });
+            GameRenderer.InstancePostProcesses.Add(new RainLensPostProcess { Enabled = false });
             if (!useDx12)
             {
                 GameRenderer.InstancePostProcesses.Add(new CinematicMotionBlur

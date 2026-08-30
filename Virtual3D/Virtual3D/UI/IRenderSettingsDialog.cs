@@ -102,6 +102,16 @@ namespace VirtualEditor.UI
         private NumberInput _txtCloudExtentY = null!;
         private NumberInput _txtCloudExtentZ = null!;
         private NumberInput _txtCloudSeed = null!;
+        private ICheckbox _chkRainEnabled = null!;
+        private NumberInput _txtRainIntensity = null!;
+        private NumberInput _txtRainWindX = null!;
+        private NumberInput _txtRainWindZ = null!;
+        private NumberInput _txtRainPuddleAmount = null!;
+        private NumberInput _txtRainPuddleRadius = null!;
+        private ICheckbox _chkRainIndoor = null!;
+        private ICheckbox _chkRainSplashes = null!;
+        private ICheckbox _chkRainLens = null!;
+        private IVBox _rainSection = null!;
         private ICheckbox _chkRtReflections = null!;
         private ICheckbox _chkRtBillboardReflections = null!;
         private ICheckbox _chkRtShadows = null!;
@@ -638,6 +648,73 @@ namespace VirtualEditor.UI
             _txtCloudExtentZ.OnTextChanged = _ => ApplyCloudExtents();
             environment.AddChild(_pbrSkySection);
 
+            _rainSection = new IVBox
+            {
+                Size = new Vector2(_formWidth + FormPadding * 2f, 280),
+                Padding = Vector4.Zero,
+                Interval = 8,
+                AutoSizeChildren = false
+            };
+            _rainSection.AddChild(SectionLabel("Rain"));
+            _rainSection.AddChild(HintLabel("Rain, splashes, and puddles follow the active camera."));
+            _chkRainEnabled = AddCheckbox(_rainSection, "Enable Rain", RainWeatherSettings.Enabled);
+            _chkRainEnabled.OnValueChanged = v =>
+            {
+                RainWeatherSettings.Enabled = v;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtRainIntensity = AddFloatField(_rainSection, "Rain Intensity", RainWeatherSettings.Intensity, 0f, 1f);
+            _txtRainIntensity.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.Intensity = Math.Clamp((float)_txtRainIntensity.Value, 0f, 1f);
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainWindX = AddFloatField(_rainSection, "Rain Wind X", RainWeatherSettings.Wind.X, -40f, 40f);
+            _txtRainWindZ = AddFloatField(_rainSection, "Rain Wind Z", RainWeatherSettings.Wind.Z, -40f, 40f);
+            void ApplyRainWind()
+            {
+                RainWeatherSettings.Wind = new Vector3(
+                    (float)_txtRainWindX.Value,
+                    0f,
+                    (float)_txtRainWindZ.Value);
+                MarkSceneRenderSettingsDirty();
+            }
+            _txtRainWindX.OnTextChanged = _ => ApplyRainWind();
+            _txtRainWindZ.OnTextChanged = _ => ApplyRainWind();
+            _txtRainPuddleAmount = AddFloatField(_rainSection, "Puddle Amount", RainWeatherSettings.PuddleAmount, 0f, 1f);
+            _txtRainPuddleAmount.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.PuddleAmount = Math.Clamp((float)_txtRainPuddleAmount.Value, 0f, 1f);
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainPuddleRadius = AddFloatField(_rainSection, "Puddle Radius", RainWeatherSettings.PuddleRadius, 6f, 64f);
+            _txtRainPuddleRadius.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.PuddleRadius = Math.Clamp((float)_txtRainPuddleRadius.Value, 6f, 64f);
+                MarkSceneRenderSettingsDirty();
+            };
+            _chkRainIndoor = AddCheckbox(_rainSection, "Indoor Occlusion", RainWeatherSettings.IndoorOcclusion);
+            _chkRainIndoor.OnValueChanged = v =>
+            {
+                RainWeatherSettings.IndoorOcclusion = v;
+                MarkSceneRenderSettingsDirty();
+            };
+            _chkRainSplashes = AddCheckbox(_rainSection, "Rain Splashes", RainWeatherSettings.Splashes);
+            _chkRainSplashes.OnValueChanged = v =>
+            {
+                RainWeatherSettings.Splashes = v;
+                MarkSceneRenderSettingsDirty();
+            };
+            _chkRainLens = AddCheckbox(_rainSection, "Screen Flecks", RainWeatherSettings.LensFlecks);
+            _chkRainLens.OnValueChanged = v =>
+            {
+                RainWeatherSettings.LensFlecks = v;
+                MarkSceneRenderSettingsDirty();
+            };
+            environment.AddChild(_rainSection);
+            _rainSection.Size = new Vector2(_formWidth + FormPadding * 2f, Math.Max(120f, _rainSection.GetContentHeight()));
+
             var post = CreateCategoryPanel(RenderSettingsCategory.PostProcessing);
             post.AddChild(SectionLabel("Screen-Space Effects"));
             // Cinematic SSR is toggled in Tools → Post Processes (list checkbox), not here.
@@ -988,6 +1065,20 @@ namespace VirtualEditor.UI
             if (!_txtCloudExtentY.IsEditing) _txtCloudExtentY.SetValue(CloudSettings.HalfExtents.Y, notify: false);
             if (!_txtCloudExtentZ.IsEditing) _txtCloudExtentZ.SetValue(CloudSettings.HalfExtents.Z, notify: false);
             if (!_txtCloudSeed.IsEditing) _txtCloudSeed.SetValue(CloudSettings.Seed, notify: false);
+            if (_chkRainEnabled != null) _chkRainEnabled.IsChecked = RainWeatherSettings.Enabled;
+            if (_txtRainIntensity != null && !_txtRainIntensity.IsEditing)
+                _txtRainIntensity.SetValue(RainWeatherSettings.Intensity, notify: false);
+            if (_txtRainWindX != null && !_txtRainWindX.IsEditing)
+                _txtRainWindX.SetValue(RainWeatherSettings.Wind.X, notify: false);
+            if (_txtRainWindZ != null && !_txtRainWindZ.IsEditing)
+                _txtRainWindZ.SetValue(RainWeatherSettings.Wind.Z, notify: false);
+            if (_txtRainPuddleAmount != null && !_txtRainPuddleAmount.IsEditing)
+                _txtRainPuddleAmount.SetValue(RainWeatherSettings.PuddleAmount, notify: false);
+            if (_txtRainPuddleRadius != null && !_txtRainPuddleRadius.IsEditing)
+                _txtRainPuddleRadius.SetValue(RainWeatherSettings.PuddleRadius, notify: false);
+            if (_chkRainIndoor != null) _chkRainIndoor.IsChecked = RainWeatherSettings.IndoorOcclusion;
+            if (_chkRainSplashes != null) _chkRainSplashes.IsChecked = RainWeatherSettings.Splashes;
+            if (_chkRainLens != null) _chkRainLens.IsChecked = RainWeatherSettings.LensFlecks;
 
             if (_selectRtSetup != null)
                 _selectRtSetup.SelectedValue = RtSettings.Setup;
@@ -1363,6 +1454,11 @@ namespace VirtualEditor.UI
             // Collapse when hidden so the category panel doesn't leave a blank gap.
             float contentH = show ? Math.Max(120f, _pbrSkySection.GetContentHeight()) : 0f;
             _pbrSkySection.Size = new Vector2(_formWidth + FormPadding * 2f, contentH);
+            if (_rainSection != null)
+            {
+                float rainH = Math.Max(120f, _rainSection.GetContentHeight());
+                _rainSection.Size = new Vector2(_formWidth + FormPadding * 2f, rainH);
+            }
         }
 
         private void OpenEnvironmentColorPicker()

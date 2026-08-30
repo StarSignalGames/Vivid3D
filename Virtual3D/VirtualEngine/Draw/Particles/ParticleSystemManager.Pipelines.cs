@@ -61,6 +61,13 @@ namespace Virtual3D.Draw.Particles
                 DescriptorCount = 1,
                 StageFlags = ShaderStageFlags.FragmentBit,
             };
+            bindings[16] = new DescriptorSetLayoutBinding
+            {
+                Binding = ParticleBindings.RainHeight,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                DescriptorCount = 1,
+                StageFlags = ShaderStageFlags.ComputeBit,
+            };
 
             var layoutInfo = new DescriptorSetLayoutCreateInfo
             {
@@ -131,12 +138,12 @@ namespace Virtual3D.Draw.Particles
         {
             const uint setsPerFrame = 2;
             // Bindings 0-14 are mostly SSBOs; binding 8 is UBO; binding 15 is combined image sampler.
-            uint ssboPerSet = ParticleBindings.BindingCount - 2; // exclude UBO + image sampler
+            uint ssboPerSet = ParticleBindings.BindingCount - 3; // exclude UBO + 2 image samplers
             uint ssboCount = ssboPerSet * setsPerFrame * 2;
             var poolSizes = stackalloc DescriptorPoolSize[3];
             poolSizes[0] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = ssboCount };
             poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.UniformBuffer, DescriptorCount = setsPerFrame * 2 };
-            poolSizes[2] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = setsPerFrame * 2 };
+            poolSizes[2] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = setsPerFrame * 4 };
 
             var poolInfo = new DescriptorPoolCreateInfo
             {
@@ -225,7 +232,7 @@ namespace Virtual3D.Draw.Particles
             }
 
             const int bufferBindingCount = (int)ParticleBindings.SceneDepth;
-            var writes = stackalloc WriteDescriptorSet[bufferBindingCount + 1];
+            var writes = stackalloc WriteDescriptorSet[bufferBindingCount + 2];
             for (int i = 0; i < bufferBindingCount; i++)
             {
                 writes[i] = new WriteDescriptorSet
@@ -257,7 +264,25 @@ namespace Virtual3D.Draw.Particles
                 PImageInfo = &depthInfo,
             };
 
-            _vk.UpdateDescriptorSets(_device, (uint)(bufferBindingCount + 1), writes, 0, null);
+            EnsureRainHeightSampler();
+            bool rainReady = _rainHeightImageView.Handle != 0;
+            var rainInfo = new DescriptorImageInfo
+            {
+                Sampler = rainReady && _rainHeightSampler.Handle != 0 ? _rainHeightSampler : _sceneDepthSampler,
+                ImageView = rainReady ? _rainHeightImageView : _sceneDepthImageView,
+                ImageLayout = rainReady ? ImageLayout.General : ImageLayout.DepthStencilReadOnlyOptimal,
+            };
+            writes[bufferBindingCount + 1] = new WriteDescriptorSet
+            {
+                SType = StructureType.WriteDescriptorSet,
+                DstSet = set,
+                DstBinding = ParticleBindings.RainHeight,
+                DescriptorCount = 1,
+                DescriptorType = DescriptorType.CombinedImageSampler,
+                PImageInfo = &rainInfo,
+            };
+
+            _vk.UpdateDescriptorSets(_device, (uint)(bufferBindingCount + 2), writes, 0, null);
         }
 
         private void CreateSceneDepthSampler()
@@ -302,6 +327,46 @@ namespace Virtual3D.Draw.Particles
                     DescriptorCount = 1,
                     DescriptorType = DescriptorType.CombinedImageSampler,
                     PImageInfo = &depthInfo,
+                };
+                _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
+            }
+
+            for (int i = 0; i < _graphicsDescriptorSets.Length; i++)
+                WriteSet(_graphicsDescriptorSets[i]);
+            for (int i = 0; i < _computeDescriptorSets.Length; i++)
+                WriteSet(_computeDescriptorSets[i]);
+        }
+
+        private void EnsureRainHeightSampler()
+        {
+            if (_rainHeightSampler.Handle != 0)
+                return;
+            CreateSceneDepthSampler();
+            _rainHeightSampler = _sceneDepthSampler;
+        }
+
+        private void UpdateRainHeightDescriptors()
+        {
+            if (!_descriptorResourcesCreated || _rainHeightImageView.Handle == 0)
+                return;
+            EnsureRainHeightSampler();
+
+            void WriteSet(DescriptorSet set)
+            {
+                var rainInfo = new DescriptorImageInfo
+                {
+                    Sampler = _rainHeightSampler,
+                    ImageView = _rainHeightImageView,
+                    ImageLayout = ImageLayout.General,
+                };
+                var write = new WriteDescriptorSet
+                {
+                    SType = StructureType.WriteDescriptorSet,
+                    DstSet = set,
+                    DstBinding = ParticleBindings.RainHeight,
+                    DescriptorCount = 1,
+                    DescriptorType = DescriptorType.CombinedImageSampler,
+                    PImageInfo = &rainInfo,
                 };
                 _vk.UpdateDescriptorSets(_device, 1, &write, 0, null);
             }

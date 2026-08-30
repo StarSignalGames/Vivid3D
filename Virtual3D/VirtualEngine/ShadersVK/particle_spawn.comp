@@ -574,7 +574,13 @@ void main()
 
         vec3 spawnPos = r.PositionSpawnRate.xyz;
         float spawnRadius = max(0.0, r.Params2.x);
-        if (spawnRadius > 1e-5)
+        bool spawnBox = (typeFlagsReq & (1u << 10)) != 0u;
+        if (spawnBox)
+        {
+            vec3 local = vec3(rand01(seed), rand01(seed), rand01(seed)) * 2.0 - 1.0;
+            spawnPos = (r.WorldTransform * vec4(local, 1.0)).xyz;
+        }
+        else if (spawnRadius > 1e-5)
         {
             // Uniform random point inside a sphere of radius spawnRadius.
             float z = rand01(seed) * 2.0 - 1.0;

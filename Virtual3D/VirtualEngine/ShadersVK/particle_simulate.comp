@@ -117,7 +117,13 @@ layout(std140, set = 0, binding = 8) uniform SimParams
     uint  uTotalParticleCapacity;
     uint  uParticleTextureIndex;
     float uFrameDelta;
+    vec4  uWindIntensity;
+    vec4  uRainBoxCenter;
+    vec4  uRainBoxHalfExtents;
+    vec4  uRainMapOrigin;
 } uSim;
+
+layout(set = 0, binding = 16) uniform sampler2D uRainHeight;
 
 const uint RIBBON_MAX_NODES = 100u;
 
@@ -409,9 +415,91 @@ void main()
         vec3 vel = p.Velocity.xyz;
         float gravityScale = max(0.0, p.Extra.x);
         vel += uSim.uGravityDrag.xyz * (gravityScale * dt);
-        vel *= exp(-uSim.uGravityDrag.w * dt);
+
+        bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
+        bool isSplash = (p.TypeFlags & (1u << 12)) != 0u;
+        if (!isRain)
+            vel *= exp(-uSim.uGravityDrag.w * dt);
+        vec3 boxC = uSim.uRainBoxCenter.xyz;
+        vec3 boxH = max(uSim.uRainBoxHalfExtents.xyz, vec3(0.5));
+        bool hasHeight = uSim.uRainBoxCenter.w > 0.5;
+        vec2 mapOrigin = uSim.uRainMapOrigin.xy;
+        float mapSize = max(1.0, uSim.uRainBoxHalfExtents.w);
+
+        if (isRain)
+        {
+            vec3 wind = uSim.uWindIntensity.xyz;
+            vel.xz = mix(vel.xz, wind.xz, 1.0 - exp(-2.4 * dt));
+        }
+
         p.Velocity.xyz = vel;
         p.Position.xyz += vel * dt;
+
+        if (isRain)
+        {
+            vec3 rel = p.Position.xyz - boxC;
+            // Wrap XZ so density follows the camera. Do NOT wrap Y — that stacked every
+            // recycled drop on the box lid (a visible "plane of rain" when looking up).
+            rel.x -= (2.0 * boxH.x) * floor((rel.x + boxH.x) / (2.0 * boxH.x));
+            rel.z -= (2.0 * boxH.z) * floor((rel.z + boxH.z) / (2.0 * boxH.z));
+            p.Position.x = boxC.x + rel.x;
+            p.Position.z = boxC.z + rel.z;
+
+            bool hitGround = false;
+            if (hasHeight)
+            {
+                vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+                // LookAt(down, up=+Z) mirrors world X in clip X. Undo so roofs sit on the mesh.
+                uv.x = 1.0 - uv.x;
+                if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
+                {
+                    vec4 hn = textureLod(uRainHeight, uv, 0.0);
+                    float groundY = hn.r;
+                    // fp16 cannot store 1e10; empty texels are stored as -1999.
+                    bool validH = groundY > -500.0 && groundY < 4000.0;
+                    // GPU Rainfall: stored Y is the highest surface in this XZ column.
+                    // Recycle when the drop reaches or passes that surface (ground or roof).
+                    if (validH && p.Position.y < groundY + 0.08)
+                        hitGround = true;
+                }
+            }
+            if (p.Position.y < boxC.y - boxH.y || hitGround)
+            {
+                float hsh = fract(sin(float(idx) * 12.9898) * 43758.5453);
+                p.Position.y = boxC.y + boxH.y * mix(0.82, 0.98, hsh);
+                p.Age = 0.0;
+            }
+            else if (p.Position.y > boxC.y + boxH.y)
+            {
+                p.Position.y = boxC.y + boxH.y - 0.02;
+            }
+        }
+        else if (isSplash && hasHeight)
+        {
+            vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+            uv.x = 1.0 - uv.x;
+            vec4 hn = textureLod(uRainHeight, clamp(uv, vec2(0.001), vec2(0.999)), 0.0);
+            float ny = hn.b * 2.0 - 1.0;
+            float groundY = hn.r;
+            bool valid = groundY > -500.0 && groundY < 4000.0 && ny > 0.55;
+            if (!valid)
+            {
+                p.Age = p.MaxAge;
+            }
+            else
+            {
+                p.Position.y = groundY + 0.03;
+                if (p.Age < dt * 1.5)
+                {
+                    vec3 n = vec3(hn.g * 2.0 - 1.0, ny, hn.a * 2.0 - 1.0);
+                    n = normalize(n);
+                    p.Velocity.xyz = n * 1.8 + vec3(
+                        (fract(sin(float(idx) * 12.9898) * 43758.5453) - 0.5) * 1.6,
+                        1.4,
+                        (fract(sin(float(idx) * 78.233) * 43758.5453) - 0.5) * 1.6);
+                }
+            }
+        }
     }
 
     gParticles.Particles[idx] = p;

@@ -815,6 +815,7 @@ namespace Virtual3D.UI
             if (prop.Name.Contains("Intensity")) return (0, 80);
             if (prop.Name.Contains("Threshold")) return (0, 1);
             if (prop.Name.Contains("Range")) return (0, 1500);
+            if (prop.Name.Contains("MaxSteps") || prop.Name.Contains("StepCount")) return (1, 512);
             return (0, 10);
         }
 

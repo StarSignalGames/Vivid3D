@@ -594,6 +594,9 @@ namespace Virtual3D.Graphics.DX12
                     new DescriptorBinding { Binding = 2, Type = DescriptorType.CombinedImageSampler, Count = 1, Stages = ShaderStage.Compute },
                     new DescriptorBinding { Binding = 3, Type = DescriptorType.CombinedImageSampler, Count = 1, Stages = ShaderStage.Compute },
                     new DescriptorBinding { Binding = 4, Type = DescriptorType.StorageImage, Count = 1, Stages = ShaderStage.Compute },
+                    new DescriptorBinding { Binding = 5, Type = DescriptorType.CombinedImageSampler, Count = 1, Stages = ShaderStage.Compute },
+                    new DescriptorBinding { Binding = 6, Type = DescriptorType.CombinedImageSampler, Count = 1, Stages = ShaderStage.Compute },
+                    new DescriptorBinding { Binding = 7, Type = DescriptorType.CombinedImageSampler, Count = 1, Stages = ShaderStage.Compute },
                 });
                 _skyboxLayout = _api.CreateDescriptorSetLayout(new[]
                 {
@@ -2276,6 +2279,27 @@ namespace Virtual3D.Graphics.DX12
         {
             var gb = _ctx.Deferred;
             cmd.TransitionTexture(gb.SsrColor, ResourceState.Undefined, ResourceState.ShaderWrite);
+
+            Texture lutDummy = EnsureDummySkyLut2d();
+            var atm = _atmosphereLuts ?? GameRenderer.Atmosphere as AtmosphereLutsDX12;
+            Texture? trans = atm?.Transmittance;
+            Texture? multi = atm?.MultiScatter;
+            bool haveLuts = trans != null && !IsDisposedTexture(trans) && multi != null && !IsDisposedTexture(multi);
+            Texture transTex = haveLuts ? trans! : lutDummy;
+            Texture multiTex = haveLuts ? multi! : lutDummy;
+
+            Texture? skyCube = GameRenderer.EnvironmentMap?.HalTexture;
+            if (skyCube == null || IsDisposedTexture(skyCube))
+                skyCube = atm?.EnvCube;
+            if (skyCube == null || IsDisposedTexture(skyCube))
+                skyCube = _pbrSkyEnvTex;
+            if (skyCube == null || IsDisposedTexture(skyCube))
+                skyCube = _prefilter;
+            if (skyCube == null || IsDisposedTexture(skyCube))
+                skyCube = _envCube;
+            if (skyCube == null || IsDisposedTexture(skyCube))
+                skyCube = lutDummy;
+
             _api.UpdateDescriptorSet(_ssrSet!, new[]
             {
                 Sampled(0, gb.Color.SampledView),
@@ -2283,6 +2307,9 @@ namespace Virtual3D.Graphics.DX12
                 Sampled(2, gb.Normal.SampledView),
                 Sampled(3, gb.Albedo.SampledView),
                 new DescriptorWrite { Binding = 4, Type = DescriptorType.StorageImage, ImageView = gb.SsrColor.StorageView, ImageState = ResourceState.ShaderWrite },
+                Sampled(5, skyCube.SampledView),
+                Sampled(6, transTex.SampledView),
+                Sampled(7, multiTex.SampledView),
             });
             cmd.BindComputePipeline(_ssrPipeline!);
             cmd.BindDescriptorSet(PipelineBindPoint.Compute, _ssrPipeline!, 0, _ssrSet!);
@@ -2298,6 +2325,7 @@ namespace Virtual3D.Graphics.DX12
                 uResolutionScale = 1f,
                 uDebugMode = 0
             };
+            CinematicSSR.FillSkyConstants(ref constants);
             cmd.PushConstants(_ssrPipeline!, ShaderStage.Compute, 0, (uint)sizeof(CinematicSSRConstants), &constants);
             cmd.Dispatch((gb.Width + 15) / 16, (gb.Height + 15) / 16, 1);
             cmd.TransitionTexture(gb.SsrColor, ResourceState.ShaderWrite, ResourceState.TransferSrc);

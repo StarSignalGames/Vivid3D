@@ -1,0 +1,308 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uColor;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2) uniform sampler2D uHeight;
+layout(set = 0, binding = 3) uniform sampler2D uPuddle;
+layout(set = 0, binding = 4) uniform sampler2D uWave;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOut;
+
+layout(push_constant) uniform PC
+{
+    mat4 uInvViewProj;
+    mat4 uViewProj;
+    vec4 uOriginSize;   // xy origin XZ, z worldSize, w intensity
+    vec4 uCamPos;       // xyz cam, w time
+    vec2 uScreenSize;
+    float uDepthSky;
+    float uPuddleAmount;
+    float uIndoor;
+    float uWetness;
+    float uHasSsr;
+    float _pad1;
+} pc;
+
+float Hash11(vec2 p)
+{
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float ValueNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = Hash11(i);
+    float b = Hash11(i + vec2(1.0, 0.0));
+    float c = Hash11(i + vec2(0.0, 1.0));
+    float d = Hash11(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float PuddleNoise(vec2 xz)
+{
+    float macro = ValueNoise(xz * 0.085);
+    float meso  = ValueNoise(xz * 0.31 + 17.2);
+    float micro = ValueNoise(xz * 1.45 + 91.0);
+    return macro * 0.52 + meso * 0.33 + micro * 0.15;
+}
+
+vec3 ReconstructWorld(vec2 uv, float depth)
+{
+    vec2 ndc = uv * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vec4 world4 = pc.uInvViewProj * vec4(ndc, depth, 1.0);
+    return world4.xyz / max(abs(world4.w), 1e-8);
+}
+
+vec3 ClipToScreen(vec4 clip)
+{
+    float w = max(abs(clip.w), 1e-5);
+    vec2 uv = (clip.xy / w) * 0.5 + 0.5;
+    uv.y = 1.0 - uv.y;
+    return vec3(uv, clip.z / w);
+}
+
+vec3 FetchColor(vec2 suv)
+{
+    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    vec3 s = textureLod(uColor, suv, 0.0).rgb;
+    s = max(s, textureLod(uColor, suv + vec2(texel.x, 0.0), 0.0).rgb);
+    s = max(s, textureLod(uColor, suv + vec2(-texel.x, 0.0), 0.0).rgb);
+    s = max(s, textureLod(uColor, suv + vec2(0.0, texel.y), 0.0).rgb);
+    s = max(s, textureLod(uColor, suv + vec2(0.0, -texel.y), 0.0).rgb);
+    return clamp(s, vec3(0.0), vec3(16.0));
+}
+
+vec3 HitNormal(vec2 suv)
+{
+    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    float d = textureLod(uDepth, suv, 0.0).r;
+    float dR = textureLod(uDepth, suv + vec2(texel.x, 0.0), 0.0).r;
+    float dU = textureLod(uDepth, suv + vec2(0.0, texel.y), 0.0).r;
+    if (d >= pc.uDepthSky || dR >= pc.uDepthSky || dU >= pc.uDepthSky)
+        return vec3(0.0, 1.0, 0.0);
+    vec3 p = ReconstructWorld(suv, d);
+    vec3 pR = ReconstructWorld(suv + vec2(texel.x, 0.0), dR);
+    vec3 pU = ReconstructWorld(suv + vec2(0.0, texel.y), dU);
+    vec3 n = cross(pR - p, pU - p);
+    float n2 = dot(n, n);
+    n = n2 > 1e-12 ? n * inversesqrt(n2) : vec3(0.0, 1.0, 0.0);
+    if (n.y < 0.0)
+        n = -n;
+    return n;
+}
+
+// Standing meshes only. Same-plane terrain must not count as a reflection.
+bool IsStandingGeo(vec2 suv, float waterY)
+{
+    float d = textureLod(uDepth, suv, 0.0).r;
+    if (d >= pc.uDepthSky)
+        return false;
+    vec3 p = ReconstructWorld(suv, d);
+    if (p.y > waterY + 0.45)
+        return true;
+    if (p.y < waterY + 0.10)
+        return false;
+    return HitNormal(suv).y < 0.55;
+}
+
+// March the 3D reflection ray. Screen DDA was accepting the truck silhouette
+// on any water pixel whose UV-line crossed it, which slides the image down
+// toward the camera when the truck is near the middle of the frame.
+vec4 SampleReflectedColor(vec3 world, vec3 n, vec3 V, vec2 uv, float waterY)
+{
+    vec3 R = reflect(-V, n);
+    if (R.y < 0.02)
+        return vec4(0.0);
+
+    float t = 0.35;
+    vec3 prevSs = ClipToScreen(pc.uViewProj * vec4(world + R * t, 1.0));
+
+    for (int i = 0; i < 160; i++)
+    {
+        vec3 probe = world + R * (t + 0.20);
+        vec4 probeClip = pc.uViewProj * vec4(probe, 1.0);
+        if (probeClip.w < 0.08)
+            break;
+        vec3 ssProbe = ClipToScreen(probeClip);
+        float pix = length((ssProbe.xy - prevSs.xy) * pc.uScreenSize);
+        float dt = pix > 0.05 ? (0.20 * 1.6 / max(pix, 0.4)) : 0.45;
+        dt = clamp(dt, 0.10, 0.85);
+        t += dt;
+        if (t > 55.0)
+            break;
+
+        vec3 p = world + R * t;
+        vec4 clip = pc.uViewProj * vec4(p, 1.0);
+        if (clip.w < 0.08)
+            break;
+        vec3 ss = ClipToScreen(clip);
+        if (ss.x < 0.0 || ss.x > 1.0 || ss.y < 0.0 || ss.y > 1.0 ||
+            ss.z < 0.0 || ss.z > 1.0)
+            break;
+        prevSs = ss;
+
+        if (length((ss.xy - uv) * pc.uScreenSize) < 14.0)
+            continue;
+
+        float sampledDepth = textureLod(uDepth, ss.xy, 0.0).r;
+        if (sampledDepth >= pc.uDepthSky)
+            continue;
+        if (ss.z <= sampledDepth)
+            continue;
+        if (!IsStandingGeo(ss.xy, waterY))
+            continue;
+
+        vec3 hitW = ReconstructWorld(ss.xy, sampledDepth);
+        float along = dot(hitW - world, R);
+        if (along < 0.30)
+            continue;
+        vec3 closest = world + R * along;
+        float rad = 0.16 + along * 0.008;
+        if (length(hitW - closest) > rad)
+            continue;
+        if (length(p - hitW) > 0.40 + along * 0.012)
+            continue;
+
+        return vec4(FetchColor(ss.xy), 1.0);
+    }
+
+    return vec4(0.0);
+}
+
+// Sparse, small impacts. Returns (dH/dx, dH/dz, height) — keep amplitude tiny so
+// rings show up as reflection wobble, not black/white bands.
+vec3 RippleGrad(vec2 xz, float time, float intensity)
+{
+    vec3 acc = vec3(0.0);
+    float cellSize[2] = float[](3.4, 5.6);
+    float freq[2] = float[](0.55, 0.32);
+    int layers = intensity > 0.65 ? 2 : 1;
+    for (int layer = 0; layer < 2; layer++)
+    {
+        if (layer >= layers)
+            break;
+        float cs = cellSize[layer];
+        vec2 g = xz / cs;
+        vec2 id = floor(g);
+        vec2 f = fract(g);
+        for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++)
+        {
+            vec2 cell = id + vec2(float(i), float(j));
+            float h0 = Hash11(cell + vec2(17.0, float(layer) * 9.1));
+            float h1 = Hash11(cell + vec2(91.0, float(layer) * 3.7));
+            float h2 = Hash11(cell + vec2(5.2, float(layer) * 13.0));
+            // Only a small fraction of cells spawn a drop.
+            if (h0 > 0.07 + intensity * 0.10)
+                continue;
+            vec2 center = vec2(0.2 + 0.6 * h1, 0.2 + 0.6 * h2);
+            vec2 d = (f - vec2(float(i), float(j))) - center;
+            float r = length(d) * cs;
+            float maxR = mix(0.28, 0.48, h1);
+            if (r > maxR)
+                continue;
+            float age = fract(time * freq[layer] + h0 * 0.97);
+            float envR = exp(-r * 9.0);
+            float envT = exp(-age * 4.2) * smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(0.55, 1.0, age));
+            float k = mix(52.0, 78.0, h2);
+            float omega = mix(28.0, 42.0, h1);
+            float phase = k * r - age * omega;
+            float amp = 0.045 * (0.6 + intensity * 0.5);
+            float s = sin(phase);
+            float c = cos(phase);
+            if (r > 1e-4)
+            {
+                float dHdr = (k * c - 9.0 * s) * envR * envT * amp;
+                vec2 dir = d / max(length(d), 1e-5);
+                acc.x += dHdr * dir.x;
+                acc.y += dHdr * dir.y;
+            }
+            acc.z += s * envR * envT * amp;
+        }
+    }
+    return acc;
+}
+
+void main()
+{
+    ivec2 sp = ivec2(gl_GlobalInvocationID.xy);
+    if (sp.x >= int(pc.uScreenSize.x) || sp.y >= int(pc.uScreenSize.y))
+        return;
+
+    vec2 uv = (vec2(sp) + 0.5) / pc.uScreenSize;
+    vec3 scene = textureLod(uColor, uv, 0.0).rgb;
+    float depth = textureLod(uDepth, uv, 0.0).r;
+    float cover = clamp(pc.uPuddleAmount * max(pc.uWetness, pc.uOriginSize.w * 0.45), 0.0, 1.0);
+    if (depth >= pc.uDepthSky || cover < 0.02)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    vec3 world = ReconstructWorld(uv, depth);
+    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    vec3 worldR = ReconstructWorld(uv + vec2(texel.x, 0.0), textureLod(uDepth, uv + vec2(texel.x, 0.0), 0.0).r);
+    vec3 worldU = ReconstructWorld(uv + vec2(0.0, texel.y), textureLod(uDepth, uv + vec2(0.0, texel.y), 0.0).r);
+    vec3 geoN = cross(worldR - world, worldU - world);
+    float g2 = dot(geoN, geoN);
+    geoN = g2 > 1e-12 ? geoN * inversesqrt(g2) : vec3(0.0, 1.0, 0.0);
+    if (geoN.y < 0.0)
+        geoN = -geoN;
+    if (geoN.y < 0.55)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    float mapSize = max(1.0, pc.uOriginSize.z);
+    vec2 hUv = (world.xz - pc.uOriginSize.xy) / mapSize + 0.5;
+    hUv.x = 1.0 - hUv.x;
+    if (hUv.x < 0.01 || hUv.x > 0.99 || hUv.y < 0.01 || hUv.y > 0.99)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    vec4 hn = textureLod(uHeight, hUv, 0.0);
+    float groundY = hn.r;
+    float ny = hn.b * 2.0 - 1.0;
+    bool validH = groundY > -500.0 && groundY < 4000.0;
+    bool underCover = validH && pc.uIndoor > 0.5 && world.y < groundY - 0.4;
+    bool onRainHit = validH && abs(world.y - groundY) < 0.55;
+    if (!onRainHit || underCover || ny < 0.68)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    float intensity = clamp(pc.uOriginSize.w, 0.0, 1.0);
+    float thresh = mix(0.64, 0.42, cover);
+    float nP = PuddleNoise(world.xz);
+    float blob = smoothstep(thresh, thresh + 0.16, nP);
+    float mask = blob * smoothstep(0.55, 0.85, geoN.y) * cover;
+    if (mask < 0.03)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    vec3 rip = RippleGrad(world.xz, pc.uCamPos.w, intensity);
+    // Standing water is a horizontal plane. Depth-buffer normals at grazing
+    // angles stair-step and each facet re-projects the vehicle a second time.
+    vec3 n = normalize(vec3(-rip.x * 0.12, 1.0, -rip.y * 0.12));
+    vec3 V = normalize(pc.uCamPos.xyz - world);
+    float ndv = clamp(dot(n, V), 0.0, 1.0);
+    float fres = pow(1.0 - ndv, 3.2);
+
+    vec4 traced = SampleReflectedColor(world, n, V, uv, world.y);
+    vec3 wetAlbedo = scene * vec3(0.22, 0.26, 0.30);
+    float reflAmt = mix(0.35, 0.82, fres) * traced.a;
+    vec3 waterCol = mix(wetAlbedo, traced.rgb, reflAmt);
+    waterCol += vec3(0.06, 0.07, 0.08) * fres * (0.4 + abs(rip.z) * 2.5);
+
+    vec3 outC = mix(scene, waterCol, smoothstep(0.03, 0.22, mask));
+    imageStore(uOut, sp, vec4(outC, 1.0));
+}

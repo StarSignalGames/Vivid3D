@@ -57,6 +57,9 @@ namespace Virtual3D.Draw.Particles
         private Sampler _sceneDepthSampler;
         private ImageView _sceneDepthImageView;
         private bool _sceneDepthBound;
+        private Sampler _rainHeightSampler;
+        private ImageView _rainHeightImageView;
+        private bool _rainHeightBound;
 
         // ── Descriptor resources ──────────────────────────────────────────────
         private DescriptorPool _descriptorPool;
@@ -146,6 +149,17 @@ namespace Virtual3D.Draw.Particles
             _sceneDepthBound = depthView.Handle != 0;
             if (_descriptorResourcesCreated && _sceneDepthBound)
                 UpdateSceneDepthDescriptors();
+        }
+
+        /// <summary>Bind the camera-local rain height/normal map for weather particle collide / snap.</summary>
+        public void ConfigureRainHeightMap(ImageView heightView, Sampler sampler)
+        {
+            _rainHeightImageView = heightView;
+            if (sampler.Handle != 0)
+                _rainHeightSampler = sampler;
+            _rainHeightBound = heightView.Handle != 0;
+            if (_descriptorResourcesCreated && _rainHeightBound)
+                UpdateRainHeightDescriptors();
         }
 
         public bool TryGetCounters(out ParticleCounterBlock counters)

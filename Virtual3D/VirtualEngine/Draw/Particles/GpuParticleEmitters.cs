@@ -396,7 +396,15 @@ namespace Virtual3D.Draw.Particles
         public Tex2D? Texture { get; set; }
         public uint GpuTextureIndex { get; set; }
 
-        public override ParticleTypeFlags TypeFlags => ParticleTypeFlags.Quad;
+        public bool SpawnInBox { get; set; }
+
+        /// <summary>OR'd into <see cref="TypeFlags"/> (rain wrap, splash snap, velocity stretch).</summary>
+        public ParticleTypeFlags ExtraTypeFlags { get; set; }
+
+        public override ParticleTypeFlags TypeFlags =>
+            ParticleTypeFlags.Quad
+            | ExtraTypeFlags
+            | (SpawnInBox ? ParticleTypeFlags.SpawnBox : 0);
 
         public void SetParticleImage(string path)
         {

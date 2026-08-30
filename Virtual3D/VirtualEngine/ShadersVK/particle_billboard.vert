@@ -52,6 +52,8 @@ layout(std140, set = 0, binding = 8) uniform SimParams
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec2 vUV;
 layout(location = 2) flat out uint vTexIndex;
+layout(location = 3) flat out uint vTypeFlags;
+layout(location = 4) out float vRainFar;
 
 vec3 unpackEndRgb(uint packed)
 {
@@ -114,6 +116,29 @@ void basisFaceCameraDirection(vec3 vel, vec3 camRight, vec3 camUp, out vec3 righ
     up = cross(right, camFwd);
 }
 
+// Unity Stretched Billboard / Niagara Velocity-Aligned:
+// long axis = world velocity (never screen-projected), width = cross(vel, view).
+// Projecting velocity onto the camera plane is what turns rain into horizontal
+// lines when looking up (only wind remainder survives).
+void basisStretchedBillboard(vec3 pos, vec3 vel, vec3 camPos, vec3 camRight, out vec3 across, out vec3 along)
+{
+    float len2 = dot(vel, vel);
+    along = (len2 > 1e-10) ? vel * inversesqrt(len2) : vec3(0.0, -1.0, 0.0);
+
+    vec3 toCam = camPos - pos;
+    across = cross(along, toCam);
+    float ac2 = dot(across, across);
+    if (ac2 < 1e-8)
+    {
+        across = cross(along, camRight);
+        ac2 = dot(across, across);
+        if (ac2 < 1e-8)
+            across = cross(along, vec3(1.0, 0.0, 0.0));
+        ac2 = max(dot(across, across), 1e-12);
+    }
+    across *= inversesqrt(ac2);
+}
+
 void main()
 {
     uint aliveIndex = gAliveQuads.Indices[gl_InstanceIndex];
@@ -136,6 +161,9 @@ void main()
     float size = mix(sizeStart, sizeEnd, sizeT);
 
     uint mode = (p.TypeFlags >> 8) & 3u;
+    bool stretch = (p.TypeFlags & (1u << 13)) != 0u;
+    bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
+    vRainFar = 0.0;
 
     vec3 right = uSim.uCameraRight.xyz;
     vec3 up = uSim.uCameraUp.xyz;
@@ -159,7 +187,43 @@ void main()
     }
     // mode 0 = FaceCamera (default axes)
 
-    vec3 worldPos = p.Position.xyz + (right * corner.x + up * corner.y) * size;
+    float stretchAlong = 1.0;
+    float stretchAcross = 1.0;
+    vec3 along = up;
+    vec3 across = right;
+    if (stretch || isRain)
+    {
+        basisStretchedBillboard(
+            p.Position.xyz,
+            p.Velocity.xyz,
+            uSim.uCameraPosition.xyz,
+            uSim.uCameraRight.xyz,
+            across,
+            along);
+
+        if (isRain)
+        {
+            float speed = length(p.Velocity.xyz);
+            float h0 = fract(sin(float(aliveIndex) * 12.9898) * 43758.5453);
+            float h1 = fract(sin(float(aliveIndex) * 78.233) * 43758.5453);
+            // World length/width vary per drop so the field isn't a cloned stamp.
+            stretchAlong = mix(3.2, 7.4, clamp(speed / 10.0, 0.0, 1.0)) * mix(0.62, 1.28, h0);
+            stretchAcross = mix(0.28, 0.62, h1);
+
+            float dist = length(p.Position.xyz - uSim.uCameraPosition.xyz);
+            // Do NOT fatten distant streaks to a constant pixel width — that kills perspective.
+            vec3 camFwd = cross(uSim.uCameraRight.xyz, uSim.uCameraUp.xyz);
+            float cf2 = dot(camFwd, camFwd);
+            if (cf2 > 1e-8)
+                camFwd *= inversesqrt(cf2);
+            float sinView = length(cross(along, camFwd));
+            stretchAlong *= mix(0.5, 1.0, sinView);
+            stretchAcross *= mix(1.12, 1.0, sinView);
+            vRainFar = smoothstep(5.0, 28.0, dist);
+        }
+    }
+
+    vec3 worldPos = p.Position.xyz + (across * corner.x * stretchAcross + along * corner.y * stretchAlong) * size;
 
     gl_Position = uSim.uViewProj * vec4(worldPos, 1.0);
 
@@ -168,7 +232,18 @@ void main()
     float endA = float(p.SegmentIndex & 255u) / 255.0;
     vec3 rgb = mix(p.Color.rgb, endRgb, t);
     float a = mix(p.Color.a, endA, t);
+    if (isRain)
+    {
+        float h2 = fract(sin(float(aliveIndex) * 37.719) * 24634.634);
+        float nearW = 1.0 - vRainFar;
+        // Additive billboards: far drops must add much less or the volume becomes a white curtain.
+        rgb *= mix(0.42, 0.92, nearW) * mix(0.75, 1.0, h2);
+        a *= mix(0.16, 0.72, nearW) * mix(0.55, 1.0, h2);
+    }
+    else
+        vRainFar = 0.0;
     vColor = vec4(rgb, a);
     vUV = corner * 0.5 + 0.5;
     vTexIndex = p.TextureIndex & 0xFFFFu;
+    vTypeFlags = p.TypeFlags;
 }
