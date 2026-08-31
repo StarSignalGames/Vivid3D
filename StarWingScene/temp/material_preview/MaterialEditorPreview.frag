@@ -122,7 +122,7 @@ layout(push_constant) uniform Constants {
 layout(rg32ui, set = 2, binding = 0) uniform readonly uimage2D uVisBuffer;
 layout(set = 2, binding = 1) uniform usampler2DMS uVisBufferMS;
 
-layout(set = 3, binding = 0) uniform sampler2D u_tex_WoodChipsAndGrass_albedo_263BFCAF;
+layout(set = 3, binding = 0) uniform sampler2D u_tex_SmoothRockFloor_normal_859456A;
 
 
 struct ResolvedVertex {
@@ -411,21 +411,19 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     {
     
     // --- Graph Output Overrides ---
-    vec4 texColor_263BFCAF = textureGrad(u_tex_WoodChipsAndGrass_albedo_263BFCAF, vTexCoord, duv_dx, duv_dy);
-    texColor_263BFCAF.rgb = pow(texColor_263BFCAF.rgb, vec3(2.2));
-    ivec2 texColor_263BFCAF_size = textureSize(u_tex_WoodChipsAndGrass_albedo_263BFCAF, 0);
-    vec2 texColor_263BFCAF_dx = duv_dx * vec2(texColor_263BFCAF_size);
-    vec2 texColor_263BFCAF_dy = duv_dy * vec2(texColor_263BFCAF_size);
-    float texColor_263BFCAF_maxD = max(dot(texColor_263BFCAF_dx, texColor_263BFCAF_dx), dot(texColor_263BFCAF_dy, texColor_263BFCAF_dy));
-    float texColor_263BFCAF_lod = max(0.0, 0.5 * log2(texColor_263BFCAF_maxD));
-    texColor_263BFCAF.a = clamp(texColor_263BFCAF.a * (1.0 + texColor_263BFCAF_lod * 0.75), 0.0, 1.0);
-    albedo = texColor_263BFCAF.rgb;
-    alpha = texColor_263BFCAF.a;
-    float node_f_16230349 = 0;
-    metallic = node_f_16230349;
-    float node_f_5714634 = 1;
-    roughness = node_f_5714634;
-    if (alpha < 0.001) discard;
+    vec4 node_v4_22993468 = vec4(0, 1, 1, 1);
+    albedo = node_v4_22993468.rgb;
+    alpha = node_v4_22993468.a;
+    vec4 texColor_859456A = textureGrad(u_tex_SmoothRockFloor_normal_859456A, vTexCoord, duv_dx, duv_dy);
+    texColor_859456A.rgb = pow(texColor_859456A.rgb, vec3(2.2));
+    ivec2 texColor_859456A_size = textureSize(u_tex_SmoothRockFloor_normal_859456A, 0);
+    vec2 texColor_859456A_dx = duv_dx * vec2(texColor_859456A_size);
+    vec2 texColor_859456A_dy = duv_dy * vec2(texColor_859456A_size);
+    float texColor_859456A_maxD = max(dot(texColor_859456A_dx, texColor_859456A_dx), dot(texColor_859456A_dy, texColor_859456A_dy));
+    float texColor_859456A_lod = max(0.0, 0.5 * log2(texColor_859456A_maxD));
+    texColor_859456A.a = clamp(texColor_859456A.a * (1.0 + texColor_859456A_lod * 0.75), 0.0, 1.0);
+    vec3 node_make3_60690907 = vec3(texColor_859456A.r, texColor_859456A.g, texColor_859456A.a);
+    N = normalize(vTBN * node_make3_60690907);
 
     }
 

@@ -646,6 +646,7 @@
     "Reflect Min Metallic":  "Metallique min reflect.",
     "Reflection Softness":  "Douceur des reflexions",
     "Reflections":  "Reflexions",
+    "Refraction Path shaders missing.\nFrag: {0}\nVert: {1}":  "Shaders du chemin de refraction manquants.\nFrag : {0}\nVert : {1}",
     "Reload":  "Recharger",
     "Reload File":  "Recharger le fichier",
     "Remove this state":  "Retirer cet etat",

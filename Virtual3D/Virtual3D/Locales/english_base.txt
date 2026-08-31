@@ -512,6 +512,7 @@ RaytracingSetup
 Reflect Min Metallic
 Reflection Softness
 Reflections
+Refraction Path shaders missing.\nFrag: {0}\nVert: {1}
 Replace Animation Source
 Reset Defaults
 Reset to Default

@@ -6847,7 +6847,7 @@ namespace Virtual3D.Draw
             Profiler.SetContext("ResolveDraws", 1 + customResolveDraws.Count);
             foreach (var draw in customResolveDraws)
             {
-                if (draw.mat.UsesAlphaBlend)
+                if (draw.mat.UsesAlphaBlend || draw.mat.UsesRefraction)
                     continue;
                 var userMat = draw.mat;
                 var matIdx = draw.matIdx;
@@ -7453,6 +7453,7 @@ namespace Virtual3D.Draw
 
             GatherForwardEntities(registry, visibleEntities);
             GatherTransparentUserEntities(registry, visibleEntities);
+            GatherRefractionUserEntities(registry, visibleEntities);
             _rasterVisibleEntitiesScratch.Clear();
             if (visibleEntities != null)
             {
@@ -7641,6 +7642,7 @@ namespace Virtual3D.Draw
                 EnsureOverlayMsaaResources();
                 EnsureTerrainMsaaResources();
                 EnsureForwardMsaaResources();
+                EnsureRefractionGrabResources();
             }
 
             Hal(cmd).Begin();
@@ -7820,8 +7822,13 @@ namespace Virtual3D.Draw
                 RenderGpuParticles(cmd, view, vulkanProj, invView, registry);
             Profiler.EndSample("VK: GPU Particles");
 
-            // Transparent last: opaque+sky+clouds already in HDR, depth from vis still valid.
-            // Depth test on / depth write off so soft alpha sorts into the scene.
+            // Refraction writes the distorted pre-transparency HDR (no alpha overlay).
+            // Transparent Path without refraction still alpha-blends last.
+            Profiler.BeginSample("VK: User Material Refraction");
+            if (hasSceneGeo)
+                RenderRefractionUserMaterials(cmd, registry, view, vulkanProj);
+            Profiler.EndSample("VK: User Material Refraction");
+
             Profiler.BeginSample("VK: Transparent User Materials");
             if (hasSceneGeo)
                 RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
@@ -11173,6 +11180,7 @@ namespace Virtual3D.Draw
                 DestroyOverlayMsaaResources();
                 DestroyTerrainMsaaResources();
                 DestroyForwardMsaaResources();
+                DestroyRefractionGrabResources();
 
                 if (_gridPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gridPipeline, null);
                 if (_gizmoPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gizmoPipeline, null);
@@ -11418,6 +11426,11 @@ namespace Virtual3D.Draw
                         InvalidateForwardAlphaPipelinesFor(userMat.VulkanForwardAlphaSpvPath);
                         QueueUserMaterialForwardAlphaPipelineBuild(userMat);
                     }
+                    if (userMat.UsesRefraction && !string.IsNullOrEmpty(userMat.VulkanRefractionSpvPath))
+                    {
+                        InvalidateForwardAlphaPipelinesFor(userMat.VulkanRefractionSpvPath);
+                        QueueUserMaterialRefractionPipelineBuild(userMat);
+                    }
                     if (userMat.UsesAlphaBlend && !string.IsNullOrEmpty(userMat.VulkanShadowColorSpvPath))
                     {
                         InvalidateShadowColorPipelinesFor(userMat.VulkanShadowColorSpvPath);
@@ -11617,8 +11630,8 @@ namespace Virtual3D.Draw
             return Path.IsPathRooted(spvPath) && File.Exists(spvPath) ? spvPath : resolved;
         }
 
-        private static string MakeForwardAlphaPipelineKey(string spvPath, bool cullBackface, int sampleCount = 1) =>
-            spvPath + (cullBackface ? "|cull|straight" : "|nocull|straight") + "|msaa" + Math.Max(1, sampleCount);
+        private static string MakeForwardAlphaPipelineKey(string spvPath, bool cullBackface, int sampleCount = 1, bool opaque = false) =>
+            spvPath + (cullBackface ? "|cull|straight" : "|nocull|straight") + "|msaa" + Math.Max(1, sampleCount) + (opaque ? "|opaq" : "");
 
         public void QueueUserMaterialPipelineBuild(UserMaterial userMat)
         {
@@ -12152,9 +12165,9 @@ namespace Virtual3D.Draw
             }
         }
 
-        private unsafe CustomResolvePipelineData GetOrCreateCustomForwardAlphaPipeline(string spvPath, UserMaterial userMat, bool cullBackface, int sampleCount = 1)
+        private unsafe CustomResolvePipelineData GetOrCreateCustomForwardAlphaPipeline(string spvPath, UserMaterial userMat, bool cullBackface, int sampleCount = 1, bool opaqueColor = false)
         {
-            string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, cullBackface, sampleCount);
+            string pipelineKey = MakeForwardAlphaPipelineKey(spvPath, cullBackface, sampleCount, opaqueColor);
             if (_customForwardAlphaPipelines.TryGetValue(pipelineKey, out var existing))
                 return existing;
 
@@ -12298,7 +12311,7 @@ namespace Virtual3D.Draw
                 additiveBlend: false,
                 vertexLayout: vertexLayout,
                 cull: cullBackface ? Virtual3D.Graphics.CullMode.Back : Virtual3D.Graphics.CullMode.None,
-                colorBlends: [Virtual3D.Graphics.BlendState.Alpha],
+                colorBlends: [opaqueColor ? Virtual3D.Graphics.BlendState.Opaque : Virtual3D.Graphics.BlendState.Alpha],
                 colorFormats: [Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat],
                 depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
                 hasDepthAttachment: true,
@@ -12307,7 +12320,7 @@ namespace Virtual3D.Draw
             data.Pipeline = ((PipelineStateVK)data.HalPipeline).VkPipeline;
 
             _customForwardAlphaPipelines[pipelineKey] = data;
-            Console.WriteLine($"[VulkanRasterManager] Created mesh forward alpha pipeline for: {System.IO.Path.GetFileName(spvPath)}");
+            Console.WriteLine($"[VulkanRasterManager] Created mesh {(opaqueColor ? "refraction" : "forward alpha")} pipeline for: {System.IO.Path.GetFileName(spvPath)}");
             return data;
         }
 
@@ -12602,9 +12615,33 @@ namespace Virtual3D.Draw
                 uint binding = kvp.Value;
 
                 Tex2D? tex = null;
-                if (userMat.Textures.TryGetValue(textureName, out var foundTex))
+                if (textureName == "uRefractionScene")
+                {
+                    imageInfos[imgIdx] = _refractionGrabView.Handle != 0
+                        ? new DescriptorImageInfo
+                        {
+                            ImageLayout = ImageLayout.General,
+                            ImageView = _refractionGrabView,
+                            Sampler = _rt.BloomSampler.Handle != 0 ? _rt.BloomSampler : _rt.Sampler
+                        }
+                        : CreateCustomTextureDescriptor(null);
+                }
+                else if (textureName == "uRefractionDepth")
+                {
+                    var depthSampler = _rt.NearestSampler.Handle != 0 ? _rt.NearestSampler : _rt.Sampler;
+                    imageInfos[imgIdx] = _refractionDepthGrabView.Handle != 0
+                        ? new DescriptorImageInfo
+                        {
+                            ImageLayout = ImageLayout.General,
+                            ImageView = _refractionDepthGrabView,
+                            Sampler = depthSampler
+                        }
+                        : CreateCustomTextureDescriptor(null);
+                }
+                else if (userMat.Textures.TryGetValue(textureName, out var foundTex))
                 {
                     tex = foundTex;
+                    imageInfos[imgIdx] = CreateCustomTextureDescriptor(tex);
                 }
                 else
                 {
@@ -12616,9 +12653,8 @@ namespace Virtual3D.Draw
                             break;
                         }
                     }
+                    imageInfos[imgIdx] = CreateCustomTextureDescriptor(tex);
                 }
-
-                imageInfos[imgIdx] = CreateCustomTextureDescriptor(tex);
 
                 writes[writeCount++] = new WriteDescriptorSet
                 {
@@ -12669,6 +12705,8 @@ namespace Virtual3D.Draw
                 Virtual3D.Graphics.GPUBuffer? uBuf = null;
                 if (_customForwardAlphaPipelines.TryGetValue(MakeForwardAlphaPipelineKey(customShaderPath, userMat.CullBackface), out var forwardPipelineData))
                     uBuf = forwardPipelineData.UniformBuffers[frameIdx];
+                else if (_customForwardAlphaPipelines.TryGetValue(MakeForwardAlphaPipelineKey(customShaderPath, userMat.CullBackface, 1, opaque: true), out var refractionPipelineData))
+                    uBuf = refractionPipelineData.UniformBuffers[frameIdx];
                 else if (_customResolvePipelines.TryGetValue(customShaderPath, out var pipelineData))
                     uBuf = pipelineData.UniformBuffers[frameIdx];
                 else

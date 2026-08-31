@@ -1361,6 +1361,7 @@ namespace Virtual3D.Core
             }
 
             EnsureTransparentPathShadowShaders(material);
+            EnsureRefractionPathShaders(material);
 
             if (!string.IsNullOrEmpty(material.VulkanChitSpvPath))
             {
@@ -1473,6 +1474,61 @@ namespace Virtual3D.Core
 
             if (File.Exists(shadowSpvPath))
                 material.VulkanShadowColorSpvPath = shadowSpvPath;
+        }
+
+        /// <summary>
+        /// Compiles Refraction Path sibling shaders next to the resolve shader.
+        /// </summary>
+        private static void EnsureRefractionPathShaders(UserMaterial material)
+        {
+            string? refractSpv = material.VulkanRefractionSpvPath;
+            if (string.IsNullOrEmpty(refractSpv) && !string.IsNullOrEmpty(material.VulkanResolveSpvPath))
+            {
+                string resolve = GetPath(material.VulkanResolveSpvPath);
+                string guess = resolve.Replace(".frag.spv", "_refract.frag.spv", StringComparison.OrdinalIgnoreCase);
+                if (!string.Equals(guess, resolve, StringComparison.OrdinalIgnoreCase)
+                    && (File.Exists(guess) || File.Exists(guess.EndsWith(".spv", StringComparison.OrdinalIgnoreCase) ? guess[..^4] : guess)))
+                {
+                    refractSpv = guess;
+                    material.VulkanRefractionSpvPath = guess;
+                    material.UsesRefraction = true;
+                }
+            }
+
+            if (string.IsNullOrEmpty(refractSpv))
+                return;
+
+            string refractSpvPath = GetPath(refractSpv);
+            string refractFrag = refractSpvPath.EndsWith(".spv", StringComparison.OrdinalIgnoreCase)
+                ? refractSpvPath[..^4]
+                : refractSpvPath;
+            if (File.Exists(refractFrag)
+                && (!File.Exists(refractSpvPath) || File.GetLastWriteTimeUtc(refractSpvPath) < File.GetLastWriteTimeUtc(refractFrag)))
+            {
+                if (VulkanShaderCompiler.CompileShader(refractFrag, refractSpvPath, out string refractErrors))
+                    Console.WriteLine($"[ResourceManager] Compiled refraction shader: {refractSpvPath}");
+                else
+                    Console.WriteLine($"[ResourceManager] Failed to compile refraction '{refractFrag}': {refractErrors}");
+            }
+
+            string refractVert = refractFrag.EndsWith(".frag", StringComparison.OrdinalIgnoreCase)
+                ? string.Concat(refractFrag.AsSpan(0, refractFrag.Length - 5), ".vert")
+                : Path.ChangeExtension(refractFrag, ".vert");
+            string refractVertSpv = refractVert + ".spv";
+            if (File.Exists(refractVert)
+                && (!File.Exists(refractVertSpv) || File.GetLastWriteTimeUtc(refractVertSpv) < File.GetLastWriteTimeUtc(refractVert)))
+            {
+                if (VulkanShaderCompiler.CompileShader(refractVert, refractVertSpv, out string vertErrors))
+                    Console.WriteLine($"[ResourceManager] Compiled refraction vertex shader: {refractVertSpv}");
+                else
+                    Console.WriteLine($"[ResourceManager] Failed to compile refraction vert '{refractVert}': {vertErrors}");
+            }
+
+            if (File.Exists(refractSpvPath))
+            {
+                material.VulkanRefractionSpvPath = refractSpvPath;
+                material.UsesRefraction = true;
+            }
         }
 
         /// <summary>

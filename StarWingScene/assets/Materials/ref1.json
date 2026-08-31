@@ -1,0 +1,194 @@
+{
+  "Nodes": [
+    {
+      "Id": "673712e4-9802-4376-b7dc-971613d69e72",
+      "Name": "Material Output",
+      "TypeName": "Virtual3D.Graphs.MaterialOutputNode",
+      "X": 400,
+      "Y": 298,
+      "Inputs": [
+        {
+          "Name": "Albedo",
+          "Type": 5,
+          "Direction": 0
+        },
+        {
+          "Name": "Metallic",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Roughness",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Normal",
+          "Type": 4,
+          "Direction": 0
+        },
+        {
+          "Name": "Emissive",
+          "Type": 4,
+          "Direction": 0
+        },
+        {
+          "Name": "AO",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Alpha",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Displacement",
+          "Type": 4,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [],
+      "Properties": {
+        "DiscardThreshold": "0.001",
+        "FlipNormalY": "False",
+        "TransparentPath": "True",
+        "RefractionPath": "True",
+        "RefractionStrength": "0.12",
+        "CullBackface": "True"
+      }
+    },
+    {
+      "Id": "e2c98275-28e8-49dd-9c00-514854ec1a0e",
+      "Name": "Vector4 Constant",
+      "TypeName": "Virtual3D.Graphs.Vector4ConstantNode",
+      "X": 9.5,
+      "Y": 206.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "Value",
+          "Type": 5,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "Value": "0,1,1,1"
+      }
+    },
+    {
+      "Id": "14de7ef7-91a8-42cf-ac8d-8bd038008feb",
+      "Name": "Texture Sample",
+      "TypeName": "Virtual3D.Graphs.Texture2DNode",
+      "X": -181.5,
+      "Y": 443.5,
+      "Inputs": [],
+      "Outputs": [
+        {
+          "Name": "RGBA",
+          "Type": 5,
+          "Direction": 1
+        },
+        {
+          "Name": "R",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "G",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "B",
+          "Type": 2,
+          "Direction": 1
+        },
+        {
+          "Name": "A",
+          "Type": 2,
+          "Direction": 1
+        }
+      ],
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\StarWingScene\\Terrain\\SmoothRockFloor_normal.png",
+        "IsSRGB": "True"
+      }
+    },
+    {
+      "Id": "d63c3f3e-200a-4c29-92ba-823c0a34c86b",
+      "Name": "Make Vec3",
+      "TypeName": "Virtual3D.Graphs.MakeVec3Node",
+      "X": 87.5,
+      "Y": 470.5,
+      "Inputs": [
+        {
+          "Name": "X",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Y",
+          "Type": 2,
+          "Direction": 0
+        },
+        {
+          "Name": "Z",
+          "Type": 2,
+          "Direction": 0
+        }
+      ],
+      "Outputs": [
+        {
+          "Name": "Out",
+          "Type": 4,
+          "Direction": 1
+        }
+      ],
+      "Properties": {}
+    }
+  ],
+  "Links": [
+    {
+      "StartNodeId": "e2c98275-28e8-49dd-9c00-514854ec1a0e",
+      "StartNode": "Vector4 Constant",
+      "StartPin": "Value",
+      "EndNodeId": "673712e4-9802-4376-b7dc-971613d69e72",
+      "EndNode": "Material Output",
+      "EndPin": "Albedo"
+    },
+    {
+      "StartNodeId": "14de7ef7-91a8-42cf-ac8d-8bd038008feb",
+      "StartNode": "Texture Sample",
+      "StartPin": "R",
+      "EndNodeId": "d63c3f3e-200a-4c29-92ba-823c0a34c86b",
+      "EndNode": "Make Vec3",
+      "EndPin": "X"
+    },
+    {
+      "StartNodeId": "14de7ef7-91a8-42cf-ac8d-8bd038008feb",
+      "StartNode": "Texture Sample",
+      "StartPin": "G",
+      "EndNodeId": "d63c3f3e-200a-4c29-92ba-823c0a34c86b",
+      "EndNode": "Make Vec3",
+      "EndPin": "Y"
+    },
+    {
+      "StartNodeId": "14de7ef7-91a8-42cf-ac8d-8bd038008feb",
+      "StartNode": "Texture Sample",
+      "StartPin": "A",
+      "EndNodeId": "d63c3f3e-200a-4c29-92ba-823c0a34c86b",
+      "EndNode": "Make Vec3",
+      "EndPin": "Z"
+    },
+    {
+      "StartNodeId": "d63c3f3e-200a-4c29-92ba-823c0a34c86b",
+      "StartNode": "Make Vec3",
+      "StartPin": "Out",
+      "EndNodeId": "673712e4-9802-4376-b7dc-971613d69e72",
+      "EndNode": "Material Output",
+      "EndPin": "Normal"
+    }
+  ],
+  "Variables": []
+}

@@ -145,6 +145,7 @@ namespace Virtual3D.Graphs
 
                 string? relativeAlphaFrag = null;
                 string? relativeShadowColorFrag = null;
+                string? relativeRefractFrag = null;
                 if (WantsTransparentPath(outputNode) && Renderer.IsVulkan && !isRaytracer)
                 {
                     string alphaFragPath = Path.Combine(projectMaterialsDir, $"{className}_alpha.frag");
@@ -162,6 +163,20 @@ namespace Virtual3D.Graphs
 
                     Console.WriteLine($"[MaterialCompiler] Generated mesh forward alpha shaders: {alphaFragPath}");
                     Console.WriteLine($"[MaterialCompiler] Generated colored shadow transmittance shader: {shadowColorFragPath}");
+                }
+
+                if (WantsRefractionPath(outputNode) && Renderer.IsVulkan && !isRaytracer)
+                {
+                    string refractFragPath = Path.Combine(projectMaterialsDir, $"{className}_refract.frag");
+                    File.WriteAllText(refractFragPath, BuildVulkanRefractionFrag(graph, context, GetRefractionStrength(outputNode)));
+                    relativeRefractFrag = ResourceManager.NormalizePath(refractFragPath);
+
+                    string refractVertPath = Path.Combine(projectMaterialsDir, $"{className}_refract.vert");
+                    string refractVertSrc = VulkanShaderCompiler.ResolveShaderSourcePath("user_mat_forward_alpha.vert");
+                    if (File.Exists(refractVertSrc))
+                        File.Copy(refractVertSrc, refractVertPath, true);
+
+                    Console.WriteLine($"[MaterialCompiler] Generated mesh refraction shaders: {refractFragPath}");
                 }
 
                 // 7. Copy Vertex Shader (Rasterizer only)
@@ -212,7 +227,8 @@ namespace Virtual3D.Graphs
                     relativeAlphaFrag,
                     WantsCullBackface(outputNode),
                     relativeShadowColorFrag,
-                    previewResolveFragPath != null ? ResourceManager.NormalizePath(previewResolveFragPath) : null);
+                    previewResolveFragPath != null ? ResourceManager.NormalizePath(previewResolveFragPath) : null,
+                    relativeRefractFrag);
 
                 return true;
             }
@@ -279,10 +295,24 @@ namespace Virtual3D.Graphs
         private static string GetVulkanMeshForwardAlphaTemplatePath()
             => VulkanShaderCompiler.ResolveShaderSourcePath("user_mat_forward_alpha_template.frag");
 
+        private static string GetVulkanRefractionTemplatePath()
+            => VulkanShaderCompiler.ResolveShaderSourcePath("user_mat_refraction_template.frag");
+
         private static string BuildVulkanMeshForwardAlphaFrag(EditorGraph graph, CompilerContext context)
         {
             string fragSource = File.ReadAllText(GetVulkanMeshForwardAlphaTemplatePath());
             return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 0);
+        }
+
+        private static string BuildVulkanRefractionFrag(EditorGraph graph, CompilerContext context, float strength)
+        {
+            string fragSource = File.ReadAllText(GetVulkanRefractionTemplatePath());
+            fragSource = fragSource.Replace("#version 450", "#version 450\n#define V3D_USER_GRAPH 1");
+            fragSource = InjectVulkanGraphIntoResolveTemplate(
+                fragSource, graph, context, descriptorSet: 0,
+                extraEngineSamplers: ["uRefractionScene", "uRefractionDepth"]);
+            string strengthLit = strength.ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+            return fragSource.Replace("REFRACTION_STRENGTH", strengthLit);
         }
 
         private static string GetVulkanShadowColorTemplatePath()
@@ -303,7 +333,12 @@ namespace Virtual3D.Graphs
             return InjectVulkanGraphIntoResolveTemplate(fragSource, graph, context, descriptorSet: 3);
         }
 
-        private static string InjectVulkanGraphIntoResolveTemplate(string fragSource, EditorGraph graph, CompilerContext context, int descriptorSet = 3)
+        private static string InjectVulkanGraphIntoResolveTemplate(
+            string fragSource,
+            EditorGraph graph,
+            CompilerContext context,
+            int descriptorSet = 3,
+            string[]? extraEngineSamplers = null)
         {
             var allSamplers = new Dictionary<string, string>();
             foreach (var kvp in context.Samplers)
@@ -315,6 +350,14 @@ namespace Virtual3D.Graphs
                 if (variable.Type == GraphVarType.Tex2D)
                 {
                     allSamplers[variable.Name] = variable.DefaultValue?.ToString() ?? "white";
+                }
+            }
+            if (extraEngineSamplers != null)
+            {
+                foreach (string name in extraEngineSamplers)
+                {
+                    if (!string.IsNullOrEmpty(name) && !allSamplers.ContainsKey(name))
+                        allSamplers[name] = "";
                 }
             }
 
@@ -472,6 +515,18 @@ namespace Virtual3D.Graphs
             outputNode is MaterialOutputSimple simple && simple.TransparentPath
             || outputNode is MaterialOutputNode full && full.TransparentPath;
 
+        private static bool WantsRefractionPath(MaterialNode? outputNode) =>
+            outputNode is MaterialOutputSimple simple && simple.RefractionPath
+            || outputNode is MaterialOutputNode full && full.RefractionPath;
+
+        private static float GetRefractionStrength(MaterialNode? outputNode) =>
+            outputNode switch
+            {
+                MaterialOutputSimple simple => simple.RefractionStrength,
+                MaterialOutputNode full => full.RefractionStrength,
+                _ => 0.04f
+            };
+
         private static bool WantsCullBackface(MaterialNode? outputNode) =>
             outputNode switch
             {
@@ -621,7 +676,7 @@ namespace Virtual3D.Graphs
             return null;
         }
 
-        public static string GenerateCSharp(string className, Dictionary<string, string> samplers, List<GraphVariable> variables, bool isPostProcess = false, bool inlineShaderLoading = false, string? vertPath = null, string? fragPath = null, bool isRaytracer = false, string? alphaFragPath = null, bool cullBackface = true, string? shadowColorFragPath = null, string? previewResolveFragPath = null)
+        public static string GenerateCSharp(string className, Dictionary<string, string> samplers, List<GraphVariable> variables, bool isPostProcess = false, bool inlineShaderLoading = false, string? vertPath = null, string? fragPath = null, bool isRaytracer = false, string? alphaFragPath = null, bool cullBackface = true, string? shadowColorFragPath = null, string? previewResolveFragPath = null, string? refractionFragPath = null)
         {
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("using Virtual3D.Draw;");
@@ -689,6 +744,12 @@ namespace Virtual3D.Graphs
             {
                 string shadowSpvPath = ResourceManager.NormalizePath(shadowColorFragPath + ".spv");
                 sb.AppendLine($"        VulkanShadowColorSpvPath = @\"{shadowSpvPath}\";");
+            }
+            if (!string.IsNullOrEmpty(refractionFragPath))
+            {
+                string refractionSpvPath = ResourceManager.NormalizePath(refractionFragPath + ".spv");
+                sb.AppendLine("        UsesRefraction = true;");
+                sb.AppendLine($"        VulkanRefractionSpvPath = @\"{refractionSpvPath}\";");
             }
             sb.AppendLine($"        CullBackface = {(cullBackface ? "true" : "false")};");
             if (isRaytracer && !string.IsNullOrEmpty(previewResolveFragPath))

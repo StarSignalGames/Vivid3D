@@ -50,6 +50,17 @@ namespace Virtual3D.Draw
         public string? VulkanForwardAlphaSpvPath { get; set; }
 
         /// <summary>
+        /// When true, a screen-space refraction pass runs after opaque+sky+particles.
+        /// Distorts the grabbed HDR using this material's normal. The forward alpha-blend
+        /// pass is skipped so the grab is not composited with an undistorted see-through.
+        /// Colored-shadow transmittance from Transparent Path is unchanged.
+        /// </summary>
+        public bool UsesRefraction { get; set; }
+
+        /// <summary>SPIR-V for the screen-space refraction pass.</summary>
+        public string? VulkanRefractionSpvPath { get; set; }
+
+        /// <summary>
         /// SPIR-V for point-light cubemap colored-shadow transmittance (Transparent Path).
         /// Writes tinted T into the color cube alongside D32 depth.
         /// </summary>

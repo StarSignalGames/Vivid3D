@@ -265,13 +265,18 @@ namespace VirtualEditor.UI
             // Absolute cursor orbit (MouseState.Delta is often 0 at uncapped editor update rates).
             UpdateOrbitFromInput();
 
-            // This preview owns a private GameGraph, so nothing else starts its simulation tick.
-            // Without this, _animationMatricesFresh latches true after the first bake and every
-            // later UpdateAnimationMatrices() early-returns — world transforms (floor, FX, target)
-            // stay frozen and the viewport renders empty until some other path forces a rebuild.
-            Graph.BeginSimulationFrame();
-            Graph.Update(GameManager.ScaledDeltaTime(dt));
-            Graph.UpdateAnimationMatrices();
+            // Isolated preview records on a worker (SkipRaytracePass). Mutating the graph
+            // while that task is in-flight races UpdateWorldTransform / BakeToECS (NRE).
+            if (!IsPreviewRenderInFlight)
+            {
+                // This preview owns a private GameGraph, so nothing else starts its simulation tick.
+                // Without this, _animationMatricesFresh latches true after the first bake and every
+                // later UpdateAnimationMatrices() early-returns — world transforms (floor, FX, target)
+                // stay frozen and the viewport renders empty until some other path forces a rebuild.
+                Graph.BeginSimulationFrame();
+                Graph.Update(GameManager.ScaledDeltaTime(dt));
+                Graph.UpdateAnimationMatrices();
+            }
             GameRenderer?.Update(dt);
 
             // Rate-limit by elapsed time only. Gating on "camera dirty / orbiting" re-armed every
@@ -339,11 +344,15 @@ namespace VirtualEditor.UI
                 }
             }
 
-            if (_cameraNode != null && !Graph.Roots.Contains(_cameraNode))
-                Graph.AddRoot(_cameraNode);
+            if (!IsPreviewRenderInFlight)
+            {
+                if (_cameraNode != null && !Graph.Roots.Contains(_cameraNode))
+                    Graph.AddRoot(_cameraNode);
 
-            UpdateOrbitCamera();
-            Camera.AspectRatio = Size.X / Math.Max(1f, Size.Y);
+                UpdateOrbitCamera();
+            }
+            if (Camera != null)
+                Camera.AspectRatio = Size.X / Math.Max(1f, Size.Y);
 
             // SceneView pattern: blit last SDR during UI. Never record/submit Vulkan 3D here —
             // that shared the graphics queue with swapchain layout and made orbit appear ~1 FPS
@@ -924,9 +933,14 @@ namespace VirtualEditor.UI
             }
         }
 
+        private bool IsPreviewRenderInFlight =>
+            GameRenderer is Virtual3D.Draw.GameRenderer csharp && csharp.IsRenderTaskInFlight;
+
         private void UpdateOrbitCamera()
         {
-            if (_cameraNode == null || Camera == null)
+            var cameraNode = _cameraNode;
+            var camera = Camera;
+            if (cameraNode == null || camera == null)
                 return;
 
             float rX = MathHelper.DegreesToRadians(_orbitYaw);
@@ -936,19 +950,19 @@ namespace VirtualEditor.UI
                 (float)(_orbitRadius * Math.Sin(rY)),
                 (float)(_orbitRadius * Math.Cos(rY) * Math.Sin(rX)));
 
-            _cameraNode.LocalPosition = cameraPosition;
+            cameraNode.LocalPosition = cameraPosition;
             var view = Matrix4.LookAt(cameraPosition, CameraTarget, Vector3.UnitY);
-            _cameraNode.LocalRotation = Matrix4.Invert(view).ClearTranslation();
-            Camera.FieldOfView = FOV;
-            Camera.NearPlane = Near;
-            Camera.FarPlane = Far;
+            cameraNode.LocalRotation = Matrix4.Invert(view).ClearTranslation();
+            camera.FieldOfView = FOV;
+            camera.NearPlane = Near;
+            camera.FarPlane = Far;
             // Do NOT ApplyToRenderer() here — that writes GameRenderer statics / Current
             // (SceneView) and permanently pollutes the main viewport while this tool is open.
             //
             // UpdateAnimationMatrices() early-returns once the graph is marked fresh for the
             // frame, which left GetViewMatrix() reading a world matrix baked before this orbit
             // step. Refresh the camera root directly so the view matches the pose we just set.
-            _cameraNode.UpdateWorldTransform(Matrix4.Identity);
+            cameraNode.UpdateWorldTransform(Matrix4.Identity);
             Graph.UpdateAnimationMatrices();
         }
 

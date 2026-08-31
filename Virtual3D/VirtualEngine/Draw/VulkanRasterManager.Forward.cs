@@ -52,11 +52,21 @@ namespace Virtual3D.Draw
             && renderable.Mesh != null
             && renderable.Material is UserMaterial um
             && um.UsesAlphaBlend
+            && !um.UsesRefraction
             && !string.IsNullOrEmpty(um.VulkanForwardAlphaSpvPath);
+
+        private static bool IsRefractionUserMaterial(in ERenderable renderable) =>
+            !renderable.IsSkeletal
+            && renderable.Mesh != null
+            && renderable.Material is UserMaterial um
+            && um.UsesRefraction
+            && !string.IsNullOrEmpty(um.VulkanRefractionSpvPath);
 
         /// <summary>Excluded from opaque vis / G-buffer — drawn after deferred lighting.</summary>
         private static bool IsDeferredVisExcluded(in ERenderable renderable) =>
-            IsForwardRenderable(renderable) || IsTransparentUserMaterial(renderable);
+            IsForwardRenderable(renderable)
+            || IsTransparentUserMaterial(renderable)
+            || IsRefractionUserMaterial(renderable);
 
         private void GatherForwardEntities(
             ECSRegistry registry,

@@ -1958,6 +1958,8 @@ namespace Virtual3D.World
                 {
                     foreach (var root in Roots)
                     {
+                        if (root == null)
+                            continue;
                         if (root.HasMoved || root.BVHDirty)
                         {
                             worldRefresh = true;
@@ -1975,6 +1977,8 @@ namespace Virtual3D.World
                     bool motionDirty = false;
                     foreach (var root in Roots)
                     {
+                        if (root == null)
+                            continue;
                         root.UpdateWorldTransform(Matrix4.Identity);
                         if (root.BVHDirty || root.HasMoved)
                         {
@@ -1985,7 +1989,7 @@ namespace Virtual3D.World
 
                     foreach (var root in GizmoRoots)
                     {
-                        root.UpdateWorldTransform(Matrix4.Identity);
+                        root?.UpdateWorldTransform(Matrix4.Identity);
                     }
 
                     // Gizmo drags only need LocalPosition → WorldMatrix for BakeToECS.
@@ -2098,6 +2102,8 @@ namespace Virtual3D.World
                 AllRenderables.Clear();
                 foreach (var root in Roots)
                 {
+                    if (root == null)
+                        continue;
                     CollectRenderableComponentsRecursive(root, AllRenderables);
                     // root.ClearMovedFlag(); // REMOVED: Do not clear HasMoved prematurely before BakeToECS consumes it
                 }

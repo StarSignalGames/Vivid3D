@@ -41,6 +41,18 @@ namespace Virtual3D.Graphs
         [NodeProperty]
         public bool TransparentPath { get; set; } = false;
 
+        /// <summary>
+        /// When true, the lit scene is grabbed and distorted by this material's normal
+        /// (screen-space refraction). Replaces forward alpha blending so the undistorted
+        /// scene is not composited on top. Transparent Path still drives colored shadows.
+        /// </summary>
+        [NodeProperty]
+        public bool RefractionPath { get; set; } = false;
+
+        /// <summary>View-space travel distance scale for Refraction Path ray march (default 0.04 ≈ 2 m).</summary>
+        [NodeProperty]
+        public float RefractionStrength { get; set; } = 0.04f;
+
         [NodeProperty]
         public bool CullBackface { get; set; } = true;
 

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using OpenTK.Mathematics;
 using Virtual3D.Graphs;
@@ -16,53 +18,7 @@ namespace VirtualEditor.Graphs
             var data = new GraphGraphData();
 
             foreach (var node in graph.Nodes)
-            {
-                var nodeData = new GraphNodeData
-                {
-                    Id = node.Id,
-                    Name = node.Name,
-                    TypeName = node.GetType().FullName ?? node.GetType().Name,
-                    X = node.Position.X,
-                    Y = node.Position.Y
-                };
-
-                foreach (var input in node.Inputs)
-                {
-                    nodeData.Inputs.Add(new GraphPinData { Name = input.Name, Type = input.Type, Direction = input.Direction });
-                }
-
-                foreach (var output in node.Outputs)
-                {
-                    nodeData.Outputs.Add(new GraphPinData { Name = output.Name, Type = output.Type, Direction = output.Direction });
-                }
-
-                // Property Serialization
-                var props = node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-                foreach (var p in props)
-                {
-                    if (p.CanRead && p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsPrimitive))
-                    {
-                        var val = p.GetValue(node);
-                        if (val != null) nodeData.Properties[p.Name] = val.ToString() ?? "";
-                    }
-                }
-
-                if (node is PPPassNode ppNode && ppNode.Material != null)
-                {
-                    // Serialize material properties as well
-                    var matProps = ppNode.Material.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-                    foreach (var p in matProps)
-                    {
-                        if (p.CanRead && p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsPrimitive))
-                        {
-                            var val = p.GetValue(ppNode.Material);
-                            if (val != null) nodeData.Properties[p.Name] = val.ToString() ?? "";
-                        }
-                    }
-                }
-
-                data.Nodes.Add(nodeData);
-            }
+                data.Nodes.Add(BuildNodeData(node));
 
             foreach (var link in graph.Links)
             {
@@ -83,7 +39,7 @@ namespace VirtualEditor.Graphs
                 {
                     Name = variable.Name,
                     Type = variable.Type,
-                    DefaultValue = variable.DefaultValue?.ToString() ?? ""
+                    DefaultValue = variable.DefaultValue != null ? FormatPropertyValue(variable.DefaultValue) : ""
                 });
             }
 
@@ -136,30 +92,134 @@ namespace VirtualEditor.Graphs
             foreach (var output in node.Outputs)
                 nodeData.Outputs.Add(new GraphPinData { Name = output.Name, Type = output.Type, Direction = output.Direction });
 
-            var props = node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-            foreach (var p in props)
-            {
-                if (p.CanRead && p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsPrimitive))
-                {
-                    var val = p.GetValue(node);
-                    if (val != null) nodeData.Properties[p.Name] = val.ToString() ?? "";
-                }
-            }
+            WriteProperties(node, nodeData.Properties);
 
             if (node is PPPassNode ppNode && ppNode.Material != null)
-            {
-                var matProps = ppNode.Material.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-                foreach (var p in matProps)
-                {
-                    if (p.CanRead && p.CanWrite && (p.PropertyType == typeof(string) || p.PropertyType.IsPrimitive))
-                    {
-                        var val = p.GetValue(ppNode.Material);
-                        if (val != null) nodeData.Properties[p.Name] = val.ToString() ?? "";
-                    }
-                }
-            }
+                WriteProperties(ppNode.Material, nodeData.Properties, skipEditorNodeFilter: true);
 
             return nodeData;
+        }
+
+        private static void WriteProperties(object target, Dictionary<string, string> dest, bool skipEditorNodeFilter = false)
+        {
+            var props = target.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
+            foreach (var p in props)
+            {
+                if (!p.CanRead || !p.CanWrite || p.GetIndexParameters().Length > 0)
+                    continue;
+                if (!skipEditorNodeFilter && (p.DeclaringType == typeof(EditorNode) || p.DeclaringType == typeof(object)))
+                    continue;
+                if (!IsSerializablePropertyType(p.PropertyType))
+                    continue;
+
+                try
+                {
+                    var val = p.GetValue(target);
+                    if (val == null)
+                        continue;
+                    dest[p.Name] = FormatPropertyValue(val);
+                }
+                catch { }
+            }
+        }
+
+        private static bool IsSerializablePropertyType(Type t) =>
+            t == typeof(string)
+            || t.IsPrimitive
+            || t.IsEnum
+            || t == typeof(Vector2)
+            || t == typeof(Vector3)
+            || t == typeof(Vector4)
+            || t == typeof(Matrix3)
+            || t == typeof(Matrix4);
+
+        private static string FormatPropertyValue(object val)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            return val switch
+            {
+                Vector2 v2 => string.Format(inv, "{0},{1}", v2.X, v2.Y),
+                Vector3 v3 => string.Format(inv, "{0},{1},{2}", v3.X, v3.Y, v3.Z),
+                Vector4 v4 => string.Format(inv, "{0},{1},{2},{3}", v4.X, v4.Y, v4.Z, v4.W),
+                Matrix3 m3 => FormatMatrix(m3, 3),
+                Matrix4 m4 => FormatMatrix(m4, 4),
+                IFormattable f => f.ToString(null, inv) ?? "",
+                _ => val.ToString() ?? ""
+            };
+        }
+
+        private static string FormatMatrix(Matrix3 m, int dim)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            for (int r = 0; r < dim; r++)
+            {
+                for (int c = 0; c < dim; c++)
+                {
+                    if (sb.Length > 0) sb.Append(',');
+                    sb.Append(m[r, c].ToString(inv));
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string FormatMatrix(Matrix4 m, int dim)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            for (int r = 0; r < dim; r++)
+            {
+                for (int c = 0; c < dim; c++)
+                {
+                    if (sb.Length > 0) sb.Append(',');
+                    sb.Append(m[r, c].ToString(inv));
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static bool TryParsePropertyValue(string text, Type type, out object? value)
+        {
+            value = null;
+            if (type == typeof(string))
+            {
+                value = text;
+                return true;
+            }
+
+            if (type == typeof(Vector2))
+            {
+                value = ParseVector2(text);
+                return true;
+            }
+            if (type == typeof(Vector3))
+            {
+                value = ParseVector3(text);
+                return true;
+            }
+            if (type == typeof(Vector4))
+            {
+                value = ParseVector4(text);
+                return true;
+            }
+            if (type == typeof(Matrix3))
+            {
+                value = ParseMatrix3(text);
+                return true;
+            }
+            if (type == typeof(Matrix4))
+            {
+                value = ParseMatrix4(text);
+                return true;
+            }
+            if (type.IsEnum)
+            {
+                value = Enum.Parse(type, text, ignoreCase: true);
+                return true;
+            }
+
+            value = Convert.ChangeType(text, type, CultureInfo.InvariantCulture);
+            return value != null;
         }
 
         public static EditorGraph Deserialize(string json)
@@ -174,8 +234,8 @@ namespace VirtualEditor.Graphs
                 object defVal = 0.0f;
                 try {
                     switch (varData.Type) {
-                        case GraphVarType.Float: defVal = float.Parse(varData.DefaultValue); break;
-                        case GraphVarType.Int: defVal = int.Parse(varData.DefaultValue); break;
+                        case GraphVarType.Float: defVal = float.Parse(varData.DefaultValue, CultureInfo.InvariantCulture); break;
+                        case GraphVarType.Int: defVal = int.Parse(varData.DefaultValue, CultureInfo.InvariantCulture); break;
                         case GraphVarType.String: defVal = varData.DefaultValue; break;
                         case GraphVarType.Vec2: defVal = ParseVector2(varData.DefaultValue); break;
                         case GraphVarType.Vec3: defVal = ParseVector3(varData.DefaultValue); break;
@@ -212,15 +272,14 @@ namespace VirtualEditor.Graphs
                 foreach (var propEntry in nodeData.Properties)
                 {
                     var p = node.GetType().GetProperty(propEntry.Key, BindingFlags.Public | BindingFlags.Instance);
-                    if (p != null && p.CanWrite)
+                    if (p == null || !p.CanWrite)
+                        continue;
+                    try
                     {
-                        try
-                        {
-                            object val = Convert.ChangeType(propEntry.Value, p.PropertyType);
+                        if (TryParsePropertyValue(propEntry.Value, p.PropertyType, out object? val) && val != null)
                             p.SetValue(node, val);
-                        }
-                        catch { }
                     }
+                    catch { }
                 }
 
                 if (node is PPPassNode ppNode)
@@ -307,8 +366,57 @@ namespace VirtualEditor.Graphs
             public string EndNode { get; set; } = string.Empty;
             public string EndPin { get; set; } = string.Empty;
         }
-        private static Vector2 ParseVector2(string s) { var p = s.Split(','); return new Vector2(float.Parse(p[0]), float.Parse(p[1])); }
-        private static Vector3 ParseVector3(string s) { var p = s.Split(','); return new Vector3(float.Parse(p[0]), float.Parse(p[1]), float.Parse(p[2])); }
-        private static Vector4 ParseVector4(string s) { var p = s.Split(','); return new Vector4(float.Parse(p[0]), float.Parse(p[1]), float.Parse(p[2]), float.Parse(p[3])); }
+        private static float[] SplitFloats(string s, int expected)
+        {
+            string cleaned = s.Trim().Trim('(', ')', '{', '}', '[', ']');
+            var parts = cleaned.Split(new[] { ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            var values = new float[expected];
+            for (int i = 0; i < expected; i++)
+            {
+                if (i < parts.Length)
+                    float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]);
+            }
+            return values;
+        }
+
+        private static Vector2 ParseVector2(string s)
+        {
+            var p = SplitFloats(s, 2);
+            return new Vector2(p[0], p[1]);
+        }
+
+        private static Vector3 ParseVector3(string s)
+        {
+            var p = SplitFloats(s, 3);
+            return new Vector3(p[0], p[1], p[2]);
+        }
+
+        private static Vector4 ParseVector4(string s)
+        {
+            var p = SplitFloats(s, 4);
+            return new Vector4(p[0], p[1], p[2], p[3]);
+        }
+
+        private static Matrix3 ParseMatrix3(string s)
+        {
+            var p = SplitFloats(s, 9);
+            var m = new Matrix3();
+            int i = 0;
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                    m[r, c] = p[i++];
+            return m;
+        }
+
+        private static Matrix4 ParseMatrix4(string s)
+        {
+            var p = SplitFloats(s, 16);
+            var m = new Matrix4();
+            int i = 0;
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 4; c++)
+                    m[r, c] = p[i++];
+            return m;
+        }
     }
 }

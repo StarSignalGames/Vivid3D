@@ -16,7 +16,7 @@ layout(push_constant) uniform Constants {
     vec4 uCamPosPad;
 } push;
 
-layout(set = 0, binding = 0) uniform sampler2D u_tex_tex2_A8B1B67;
+layout(set = 0, binding = 0) uniform sampler2D u_tex_SmoothRockFloor_normal_859456A;
 
 
 
@@ -36,20 +36,20 @@ void main() {
     vec2 duv_dy = dFdy(vTexCoord);
 
     
-    // --- Graph Output Overrides (Simple) ---
-    vec4 texColor_A8B1B67 = textureGrad(u_tex_tex2_A8B1B67, vTexCoord, duv_dx, duv_dy);
-    texColor_A8B1B67.rgb = pow(texColor_A8B1B67.rgb, vec3(2.2));
-    ivec2 texColor_A8B1B67_size = textureSize(u_tex_tex2_A8B1B67, 0);
-    vec2 texColor_A8B1B67_dx = duv_dx * vec2(texColor_A8B1B67_size);
-    vec2 texColor_A8B1B67_dy = duv_dy * vec2(texColor_A8B1B67_size);
-    float texColor_A8B1B67_maxD = max(dot(texColor_A8B1B67_dx, texColor_A8B1B67_dx), dot(texColor_A8B1B67_dy, texColor_A8B1B67_dy));
-    float texColor_A8B1B67_lod = max(0.0, 0.5 * log2(texColor_A8B1B67_maxD));
-    texColor_A8B1B67.a = clamp(texColor_A8B1B67.a * (1.0 + texColor_A8B1B67_lod * 0.75), 0.0, 1.0);
-    vec4 node_make4_56781915 = vec4(texColor_A8B1B67.r, texColor_A8B1B67.g, texColor_A8B1B67.b, texColor_A8B1B67.a);
-    albedo = node_make4_56781915.rgb;
-    alpha = node_make4_56781915.a;
-    emissive = node_make4_56781915.rgb;
-    metallic = -2.0;
+    // --- Graph Output Overrides ---
+    vec4 node_v4_22993468 = vec4(0, 1, 1, 1);
+    albedo = node_v4_22993468.rgb;
+    alpha = node_v4_22993468.a;
+    vec4 texColor_859456A = textureGrad(u_tex_SmoothRockFloor_normal_859456A, vTexCoord, duv_dx, duv_dy);
+    texColor_859456A.rgb = pow(texColor_859456A.rgb, vec3(2.2));
+    ivec2 texColor_859456A_size = textureSize(u_tex_SmoothRockFloor_normal_859456A, 0);
+    vec2 texColor_859456A_dx = duv_dx * vec2(texColor_859456A_size);
+    vec2 texColor_859456A_dy = duv_dy * vec2(texColor_859456A_size);
+    float texColor_859456A_maxD = max(dot(texColor_859456A_dx, texColor_859456A_dx), dot(texColor_859456A_dy, texColor_859456A_dy));
+    float texColor_859456A_lod = max(0.0, 0.5 * log2(texColor_859456A_maxD));
+    texColor_859456A.a = clamp(texColor_859456A.a * (1.0 + texColor_859456A_lod * 0.75), 0.0, 1.0);
+    vec3 node_make3_60690907 = vec3(texColor_859456A.r, texColor_859456A.g, texColor_859456A.a);
+    N = normalize(vTBN * node_make3_60690907);
 
 
     float a = clamp(alpha, 0.0, 1.0);

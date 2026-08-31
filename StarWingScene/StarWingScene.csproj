@@ -279,6 +279,7 @@
     <Compile Include="Components\SpaceStarfieldNode.cs" Link="Nodes\SpaceStarfieldNode.cs" />
     <Compile Include="Components\StarshipNode.cs" Link="Nodes\StarshipNode.cs" />
     <Compile Include="game\floormat1.cs" Link="Materials\floormat1.cs" />
+    <Compile Include="game\ref1mat.cs" Link="Materials\ref1mat.cs" />
     <Compile Include="assets\Materials\ssr1.cs" Link="Materials\ssr1.cs" />
     <Compile Include="assets\Materials\test1.cs" Link="Materials\test1.cs" />
     <Compile Include="assets\Materials\test2.cs" Link="Materials\test2.cs" />

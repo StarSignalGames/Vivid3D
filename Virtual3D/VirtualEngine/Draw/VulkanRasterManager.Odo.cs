@@ -649,7 +649,7 @@ namespace Virtual3D.Draw
             }
             if (renderable.Material is UserMaterial userMat)
             {
-                if (userMat.UsesAlphaBlend)
+                if (userMat.UsesAlphaBlend || userMat.UsesRefraction)
                     return OdoEligibilityResult.Disabled;
                 return OdoEligibilityResult.Eligible;
             }

@@ -640,11 +640,16 @@ namespace VirtualEditor.States
                         !isRaytracer
                         && ((_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.TransparentPath ?? false)
                         || (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.TransparentPath ?? false));
+                    bool wantsRefractionPath =
+                        !isRaytracer
+                        && ((_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.RefractionPath ?? false)
+                        || (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.RefractionPath ?? false));
                     bool wantsCullBackface =
                         (_currentGraph.Nodes.OfType<MaterialOutputSimple>().FirstOrDefault()?.CullBackface ?? true)
                         && (_currentGraph.Nodes.OfType<MaterialOutputNode>().FirstOrDefault()?.CullBackface ?? true);
                     string? alphaSpvPath = null;
                     string? shadowColorSpvPath = null;
+                    string? refractionSpvPath = null;
                     if (wantsTransparentPath)
                     {
                         string alphaFragPath = Path.Combine(previewDir, PreviewMaterialClassName + "_alpha.frag");
@@ -683,6 +688,30 @@ namespace VirtualEditor.States
                         }
                     }
 
+                    if (wantsRefractionPath)
+                    {
+                        string refractFragPath = Path.Combine(previewDir, PreviewMaterialClassName + "_refract.frag");
+                        string refractVertPath = Path.Combine(previewDir, PreviewMaterialClassName + "_refract.vert");
+                        refractionSpvPath = refractFragPath + ".spv";
+                        string refractVertSpvPath = refractVertPath + ".spv";
+                        if (!File.Exists(refractFragPath) || !File.Exists(refractVertPath))
+                        {
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"),
+                                Loc.Tf("Refraction Path shaders missing.\nFrag: {0}\nVert: {1}", refractFragPath, refractVertPath));
+                            return;
+                        }
+                        if (!VulkanShaderCompiler.CompileShader(refractVertPath, refractVertSpvPath, out string refractVertErrors))
+                        {
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"), refractVertErrors);
+                            return;
+                        }
+                        if (!VulkanShaderCompiler.CompileShader(refractFragPath, refractionSpvPath, out string refractCompileErrors))
+                        {
+                            IMessageBox.Show(UI, Loc.T("Shader Compile Error"), refractCompileErrors);
+                            return;
+                        }
+                    }
+
                     Type? materialType = ScriptManager.Instance.CompilePreviewSource(csharpSource, PreviewMaterialClassName);
 
                     if (!string.IsNullOrEmpty(ScriptManager.Instance.LastCompilationError))
@@ -717,6 +746,11 @@ namespace VirtualEditor.States
                             userMat.VulkanForwardAlphaSpvPath = alphaSpvPath;
                             if (shadowColorSpvPath != null)
                                 userMat.VulkanShadowColorSpvPath = shadowColorSpvPath;
+                        }
+                        if (wantsRefractionPath && refractionSpvPath != null)
+                        {
+                            userMat.UsesRefraction = true;
+                            userMat.VulkanRefractionSpvPath = refractionSpvPath;
                         }
 
                         foreach (var sampler in samplers)
@@ -829,6 +863,22 @@ namespace VirtualEditor.States
                             if (!VulkanShaderCompiler.CompileShader(shadowFragPath, shadowFragPath + ".spv", out string shadowFragErrors))
                             {
                                 IMessageBox.Show(UI, Loc.T("Shader Compile Error"), shadowFragErrors);
+                                return;
+                            }
+                        }
+
+                        string refractFragPath = Path.Combine(exportDir, exportName + "_refract.frag");
+                        string refractVertPath = Path.Combine(exportDir, exportName + "_refract.vert");
+                        if (File.Exists(refractFragPath) && File.Exists(refractVertPath))
+                        {
+                            if (!VulkanShaderCompiler.CompileShader(refractVertPath, refractVertPath + ".spv", out string refractVertErrors))
+                            {
+                                IMessageBox.Show(UI, Loc.T("Shader Compile Error"), refractVertErrors);
+                                return;
+                            }
+                            if (!VulkanShaderCompiler.CompileShader(refractFragPath, refractFragPath + ".spv", out string refractFragErrors))
+                            {
+                                IMessageBox.Show(UI, Loc.T("Shader Compile Error"), refractFragErrors);
                                 return;
                             }
                         }
