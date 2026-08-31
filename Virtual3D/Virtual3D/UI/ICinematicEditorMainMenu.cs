@@ -37,6 +37,7 @@ namespace VirtualEditor.UI
         public Action? OnAddSkeletalAnimTrack { get; set; }
         public Action? OnAddVideoTrack { get; set; }
         public Action? OnAddTextTrack { get; set; }
+        public Action? OnExportCineToVideo { get; set; }
 
         public ICinematicEditorMainMenu()
         {
@@ -74,6 +75,15 @@ namespace VirtualEditor.UI
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Time Track"), Tooltip = Loc.T("Add a track that slows or speeds cinematic/engine time"), OnClick = () => OnAddTimeTrack?.Invoke() });
             
             AddItem(new IMenuItem { Text = Loc.T("Add"), SubMenu = addMenu });
+
+            var exportMenu = new IVerticalMenu();
+            exportMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Export Cine to Video"),
+                Tooltip = Loc.T("Render the cinematic to an MP4 file (3D scene, overlays, and audio)"),
+                OnClick = () => OnExportCineToVideo?.Invoke()
+            });
+            AddItem(new IMenuItem { Text = Loc.T("Export"), SubMenu = exportMenu });
         }
     }
 }

@@ -667,6 +667,7 @@ GraphicsBackend.DX12
 TextFadeType
 TextFadeType.Smooth
 TextFadeType.Blur
+TextFadeType.CyberGlitch
 GraphVarType.Float
 GraphVarType.Int
 GraphVarType.Vec2
@@ -990,3 +991,50 @@ Soft Cinematic
 Soft Knee
 Subtle Glow
 Tint
+Export Cine to Video
+Render the cinematic to an MP4 file (3D scene, overlays, and audio)
+Export Cinematic to Video
+Render the cinematic offline at the chosen resolution and encode MP4 with FFmpeg.
+Preparing export…
+Open the 3D Scene View with a loaded scene before exporting.
+Video Files
+Export complete.
+Export failed — see the console for details.
+Cinematic export failed. See the console for details.
+Cinematic export failed:\n{0}
+Saved cinematic video to:\n{0}
+No cinematic is loaded.
+Invalid frame rate.
+Invalid custom resolution.
+Custom Size
+Frame Rate
+Video Codec
+Resolution
+CineExportResolutionPreset
+CineExportResolutionPreset.Hd720
+CineExportResolutionPreset.Hd1080
+CineExportResolutionPreset.Uhd4K
+CineExportResolutionPreset.Custom
+CineExportVideoCodec
+CineExportVideoCodec.H264
+CineExportVideoCodec.H265
+CineExportQualityPreset
+CineExportQualityPreset.Low
+CineExportQualityPreset.Medium
+CineExportQualityPreset.High
+Planning audio…
+Rendering frame {0}/{1}…
+Encoding frame {0}/{1}…
+Encoding audio…
+Encoding video…
+Export cancelled.
+GPU Accel: Yes
+GPU Accel: No
+Output Encoder
+GPU encoder unavailable — falling back to CPU for this export.
+CineExportEncoderType
+CineExportEncoderType.CpuH264
+CineExportEncoderType.GpuH264
+CineExportEncoderType.CpuH265
+CineExportEncoderType.GpuH265
+CineExportEncoderType.GpuAv1

@@ -24,10 +24,16 @@ namespace Virtual3D.Video
     public unsafe class GameVideo : IDisposable
     {
         private static bool _ffmpegInitialized = false;
+        private static readonly object _ffmpegInitLock = new();
+
+        /// <summary>Ensure native FFmpeg libraries are loaded (decode or encode).</summary>
+        public static void EnsureFfmpegInitialized() => SetupFFmpeg();
 
         private static void SetupFFmpeg()
         {
-            if (_ffmpegInitialized) return;
+            lock (_ffmpegInitLock)
+            {
+                if (_ffmpegInitialized) return;
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string runtimesPath = System.IO.Path.Combine(baseDir, "runtimes", "win-x64", "native");
@@ -88,6 +94,7 @@ namespace Virtual3D.Video
             }
             
             _ffmpegInitialized = true;
+            }
         }
 
         public string Path { get; private set; }

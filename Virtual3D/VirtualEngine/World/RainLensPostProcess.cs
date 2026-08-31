@@ -16,7 +16,8 @@ namespace Virtual3D.World
 
         public override void ApplyVulkan(VulkanRTManager rt, CommandBuffer cmd, Image sourceImage, ImageView sourceView, Image dstImage, ImageView dstView, CameraComponent camera)
         {
-            var gpu = RainWeatherGpu.Current;
+            var gpu = RainWeatherGpu.Current
+                ?? GameRenderer.Current?.RasterManager?.RainGpu;
             if (gpu == null || !gpu.Ready || !RainWeatherSettings.LensFlecks || RainWeatherSettings.LiveIntensity < 0.02f)
             {
                 RainWeatherGpu.CopyColor(rt, cmd, sourceImage, dstImage);

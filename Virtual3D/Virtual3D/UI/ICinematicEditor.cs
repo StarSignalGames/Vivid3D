@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using VirtualEditor;
 using VirtualEditor.Localization;
+using Virtual3D.Video;
 using Font = Virtual3D.Draw.Font;
 
 namespace VirtualEditor.UI
@@ -36,6 +37,11 @@ namespace VirtualEditor.UI
         private TextButton _rangeButton;
         private TextButton _audioScrubButton;
         private bool _audioScrubEnabled = true;
+        private ICineExportDialog? _exportDialog;
+        private CineVideoExportSession? _exportSession;
+        private bool _exportFinishedNotified;
+        private string? _exportOutputPath;
+        private GameRenderer? _exportPrevRenderer;
         private NumberInput _lengthInput;
         private string _folderLayoutSignature = "";
         private readonly List<CineTrackBase> _selectedTracks = new();
@@ -138,6 +144,7 @@ namespace VirtualEditor.UI
             _menu.OnAddCameraShotTrack = () => AddTrack(new CineCameraShotTrack());
             _menu.OnUndo = () => HistoryManager.Undo();
             _menu.OnRedo = () => HistoryManager.Redo();
+            _menu.OnExportCineToVideo = ShowExportCineDialog;
             MainMenu = _menu;
 
             // 2. Setup Toolbar
@@ -622,6 +629,9 @@ namespace VirtualEditor.UI
             MaybeRefreshFolderLayout();
             SyncTrackSelectionHighlight();
             _trackList.BackgroundColor = GameUI.CurrentTheme.TimelineSidebarBgColor;
+
+            if (TickExportSession())
+                return;
             
             if (CurrentCine != null)
             {
@@ -1143,6 +1153,194 @@ namespace VirtualEditor.UI
                 SetCinematic(loadedCine);
                 Console.WriteLine($"[ICinematicEditor] Loaded cinematic: {path}");
             });
+        }
+
+        private void ShowExportCineDialog()
+        {
+            if (CurrentCine == null)
+            {
+                if (OwnerUI != null)
+                    IMessageBox.Show(OwnerUI, Loc.T("Export"), Loc.T("No cinematic is loaded."));
+                return;
+            }
+
+            if (GlobalWindows.SceneView?.GameRenderer == null || EditorGlobals.CurrentGraph == null)
+            {
+                if (OwnerUI != null)
+                    IMessageBox.Show(OwnerUI, Loc.T("Export"), Loc.T("Open the 3D Scene View with a loaded scene before exporting."));
+                return;
+            }
+
+            if (_exportDialog == null)
+            {
+                _exportDialog = new ICineExportDialog();
+                _exportDialog.OnBeginExport = settings => BeginExportCineToVideo(settings);
+                _exportDialog.OnCancelExport = () => _exportSession?.Cancel();
+                if (OwnerUI != null)
+                    OwnerUI.AddControl(_exportDialog);
+            }
+
+            _exportDialog.ResetProgress();
+            _exportDialog.Position = Position + new Vector2(Size.X * 0.5f - 210f, 40f);
+            _exportDialog.IsVisible = true;
+            _exportDialog.IsEnabled = true;
+        }
+
+        private void BeginExportCineToVideo(CineExportSettings settings)
+        {
+            if (CurrentCine == null || OwnerUI == null || _exportDialog == null)
+                return;
+
+            var sceneView = GlobalWindows.SceneView;
+            if (sceneView?.GameRenderer == null || EditorGlobals.CurrentGraph == null)
+            {
+                _exportDialog.ReportProgress(0f, Loc.T("Open the 3D Scene View with a loaded scene before exporting."));
+                _exportDialog.SetBusy(false);
+                return;
+            }
+
+            string moviesDir = Path.GetFullPath(Path.Combine(ProjectInfo.CurrentProjectPath, "Assets/Movies")).Replace('\\', '/');
+            if (!Directory.Exists(moviesDir))
+                Directory.CreateDirectory(moviesDir);
+
+            FileBrowser.Show(OwnerUI, new FileBrowserOptions
+            {
+                MemoryKey = "ICinematicEditor.ExportVideo",
+                Title = Loc.T("Export Cinematic to Video"),
+                Mode = FileBrowserMode.Save,
+                InitialDirectory = moviesDir,
+                InitialFileName = (CurrentCine.Name ?? "Cinematic") + ".mp4",
+                Filter = "*.mp4",
+                FilterDisplayName = Loc.T("Video Files"),
+                SelectButtonText = Loc.T("Export")
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    _exportDialog.SetBusy(false);
+                    return;
+                }
+
+                if (!path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+                    path += ".mp4";
+
+                StartCineVideoExport(path, settings);
+            });
+        }
+
+        private void StartCineVideoExport(string outputPath, CineExportSettings settings)
+        {
+            if (CurrentCine == null || _exportDialog == null)
+                return;
+
+            var sceneView = GlobalWindows.SceneView;
+            if (sceneView?.GameRenderer == null)
+            {
+                _exportDialog.ReportProgress(0f, Loc.T("Export failed — Scene View is not available."));
+                _exportDialog.SetBusy(false);
+                return;
+            }
+
+            if (CurrentCine.State == CinePlaybackState.Playing)
+            {
+                CurrentCine.Pause();
+                if (_playButton != null) _playButton.Text = "Play";
+            }
+
+            sceneView.GameRenderer?.Wait();
+
+            _exportSession?.Dispose();
+            _exportSession = null;
+            _exportFinishedNotified = false;
+            _exportOutputPath = outputPath;
+
+            var context = BuildPlaybackContext();
+            _exportPrevRenderer = GameRenderer.Current;
+
+            if (sceneView.GameRenderer is GameRendererRust rustBackend)
+                GameRendererRust.BindCurrent(rustBackend);
+            else if (sceneView.GameRenderer is GameRenderer csharpRenderer)
+                GameRenderer.Current = csharpRenderer;
+
+            _exportSession = new CineVideoExportSession();
+            if (!_exportSession.Begin(
+                    CurrentCine,
+                    context,
+                    settings,
+                    outputPath,
+                    sceneView.TryCaptureCinematicExportFrame))
+            {
+                _exportDialog.ReportProgress(0f, Loc.T("Export failed — see the console for details."));
+                _exportDialog.SetBusy(false);
+                GameRenderer.Current = _exportPrevRenderer;
+                _exportPrevRenderer = null;
+                _exportSession.Dispose();
+                _exportSession = null;
+                return;
+            }
+
+            _exportDialog.SetBusy(true);
+            _exportDialog.ReportProgress(0f, _exportSession.StatusMessage);
+        }
+
+        /// <returns>True while export is actively capturing (skips normal timeline updates).</returns>
+        private bool TickExportSession()
+        {
+            if (_exportSession == null)
+                return false;
+
+            if (_exportSession.IsActive)
+                _exportSession.TickMainThread();
+
+            _exportSession.PollCompletion();
+
+            if (_exportDialog != null)
+                _exportDialog.ReportProgress(_exportSession.Progress, _exportSession.StatusMessage);
+
+            if (!_exportFinishedNotified &&
+                (_exportSession.Phase == CineVideoExportPhase.Succeeded ||
+                 _exportSession.Phase == CineVideoExportPhase.Failed))
+            {
+                _exportFinishedNotified = true;
+                FinishExportSessionUi();
+                return false;
+            }
+
+            return _exportSession.IsActive;
+        }
+
+        private void FinishExportSessionUi()
+        {
+            if (_exportSession == null)
+                return;
+
+            GameRenderer.Current = _exportPrevRenderer;
+            _exportPrevRenderer = null;
+
+            if (_exportSession.Phase == CineVideoExportPhase.Succeeded)
+            {
+                _exportDialog?.ReportProgress(1f, Loc.T("Export complete."));
+                if (OwnerUI != null && !string.IsNullOrWhiteSpace(_exportOutputPath))
+                {
+                    IMessageBox.Show(OwnerUI, Loc.T("Export"),
+                        Loc.Tf("Saved cinematic video to:\n{0}", _exportOutputPath));
+                }
+            }
+            else
+            {
+                _exportDialog?.ReportProgress(0f, Loc.T("Export failed — see the console for details."));
+                if (OwnerUI != null)
+                {
+                    string detail = _exportSession.ErrorMessage ?? Loc.T("Cinematic export failed. See the console for details.");
+                    IMessageBox.Show(OwnerUI, Loc.T("Export"), detail);
+                }
+            }
+
+            _exportDialog?.SetBusy(false);
+            GlobalWindows.SceneView?.ReleaseCinematicExportTarget();
+            _exportSession.Dispose();
+            _exportSession = null;
+            _exportOutputPath = null;
         }
 
         private static string BuildFolderLayoutSignature(GameCine? cine)

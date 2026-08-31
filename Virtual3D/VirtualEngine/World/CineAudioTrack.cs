@@ -652,6 +652,7 @@ namespace Virtual3D.World
         private void Play(float triggerVolume = 1f)
         {
             if (string.IsNullOrEmpty(AudioPath)) return;
+            if (GameManager.CineExportInProgress) return;
 
             // Exclusive music bed: a new Play kills any other cine music still running
             // (other tracks in this cine, or music left from a previous cine).

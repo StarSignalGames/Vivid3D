@@ -21,6 +21,13 @@ namespace Virtual3D.Draw
 
         public static RainWeatherGpu? Current { get; private set; }
 
+        /// <summary>Restore the active rain GPU after sharing/disposal (export offscreen path).</summary>
+        public static void Activate(RainWeatherGpu gpu)
+        {
+            if (gpu != null)
+                Current = gpu;
+        }
+
         private readonly VulkanRTManager _rt;
         private readonly Vk _vk;
         private readonly Device _device;
@@ -239,27 +246,29 @@ namespace Virtual3D.Draw
             && (RainWeatherSettings.LiveIntensity > 0.02f || RainWeatherSettings.Wetness > 0.02f);
 
         /// <summary>Copy scene HDR before particles are drawn into it. Puddle reflections sample this.</summary>
-        public void CaptureReflectColor(CommandBuffer cmd, Image src)
+        public void CaptureReflectColor(CommandBuffer cmd, Image src, VulkanRTManager renderRt)
         {
             if (!_ready || src.Handle == 0 || !PuddleReflectionsNeedSnapshot)
                 return;
-            EnsureReflectColor();
+            int w = renderRt.RenderWidth;
+            int h = renderRt.RenderHeight;
+            if (w <= 0 || h <= 0)
+                return;
+            EnsureReflectColor(w, h);
             if (!_reflectReady || _reflectColor.Handle == 0)
                 return;
             if (_reflectNeedsInit)
             {
-                _rt.TransitionPublicImageLayout(cmd, _reflectColor, Format.R16G16B16A16Sfloat,
+                renderRt.TransitionPublicImageLayout(cmd, _reflectColor, Format.R16G16B16A16Sfloat,
                     ImageLayout.Undefined, ImageLayout.General);
                 _reflectNeedsInit = false;
             }
-            CopyColor(_rt, cmd, src, _reflectColor);
+            CopyColor(renderRt, cmd, src, _reflectColor, w, h);
             _reflectValid = true;
         }
 
-        private void EnsureReflectColor()
+        private void EnsureReflectColor(int w, int h)
         {
-            int w = _rt.RenderWidth;
-            int h = _rt.RenderHeight;
             if (w <= 0 || h <= 0)
                 return;
             if (_reflectReady && _reflectW == w && _reflectH == h && _reflectColor.Handle != 0)
@@ -284,6 +293,7 @@ namespace Virtual3D.Draw
             Matrix4 viewProj,
             Matrix4 invViewProj,
             Vector3 camPos,
+            ImageView depthView,
             Vector2 screenSize,
             bool cinematicSsrOn)
         {
@@ -291,7 +301,7 @@ namespace Virtual3D.Draw
                 return;
             TransitionSrcDst(cmd, sourceImage, dstImage);
             var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
-            var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = _rt.MainDepthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
+            var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = depthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
             var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
             var puddle = new DescriptorImageInfo { Sampler = _sampler, ImageView = _puddleView, ImageLayout = ImageLayout.General };
             var wave = new DescriptorImageInfo { Sampler = _sampler, ImageView = _waveView[_wavePing], ImageLayout = ImageLayout.General };
@@ -385,10 +395,19 @@ namespace Virtual3D.Draw
             Image sourceImage,
             Image dstImage)
         {
+            CopyColor(rt, cmd, sourceImage, dstImage, rt.RenderWidth, rt.RenderHeight);
+        }
+
+        public static unsafe void CopyColor(
+            VulkanRTManager rt,
+            CommandBuffer cmd,
+            Image sourceImage,
+            Image dstImage,
+            int width,
+            int height)
+        {
             if (sourceImage.Handle == 0 || dstImage.Handle == 0 || sourceImage.Handle == dstImage.Handle)
                 return;
-            int width = rt.RenderWidth;
-            int height = rt.RenderHeight;
             if (width <= 0 || height <= 0)
                 return;
 

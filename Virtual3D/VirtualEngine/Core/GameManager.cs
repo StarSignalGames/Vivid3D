@@ -64,6 +64,12 @@ namespace Virtual3D.Core
         }
 
         public static CinePlaybackContext? ActiveCinematicContext { get; set; }
+
+        /// <summary>True while the cinematic editor is exporting to video (forces sync GPU render).</summary>
+        public static bool CineExportInProgress { get; set; }
+
+        /// <summary>When true, export captures overlays on black — no Scene View 3D render.</summary>
+        public static bool CineExportOverlayOnly { get; set; }
         /// <summary>Currently playing cinematic (editor preview or in-game EventRunner), if any.</summary>
         public static GameCine? ActiveCinematic { get; set; }
         /// <summary>
@@ -78,6 +84,12 @@ namespace Virtual3D.Core
         public static float ActiveCinematicTextAlpha { get; set; }
         /// <summary>0 = sharp, 1 = fully blurred (Blur fade in/out).</summary>
         public static float ActiveCinematicTextBlur { get; set; }
+        /// <summary>0 = clean, 1 = full cyber glitch (RGB split + horizontal tear bands).</summary>
+        public static float ActiveCinematicTextGlitch { get; set; }
+        /// <summary>0 = fully corrupted, 1 = fully assembled (staggered slice handover).</summary>
+        public static float ActiveCinematicTextGlitchSettle { get; set; } = 1f;
+        /// <summary>Local clip time (seconds) for animating glitch noise during fades.</summary>
+        public static float ActiveCinematicTextGlitchPhase { get; set; }
         /// <summary>Proportional text anchor X (0 = left, 1 = right).</summary>
         public static float ActiveCinematicTextPosX { get; set; } = 0.5f;
         /// <summary>Proportional text anchor Y (0 = top, 1 = bottom).</summary>

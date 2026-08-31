@@ -286,6 +286,111 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// Applies tracks at <paramref name="time"/> without moving the editor playhead or firing <see cref="OnTimeChanged"/>.
+        /// Used by offline MP4 export so the Scene View / timeline stay frozen.
+        /// </summary>
+        public void ApplyTracksAtTime(float time, object? context = null)
+        {
+            SuppressOneShotEvents = true;
+            try
+            {
+                object? effectiveContext = context ?? PlaybackContext;
+                bool offlineExport = effectiveContext is CinePlaybackContext { OfflineExport: true };
+
+                // Offline export advances sequentially — do not reset trigger state every frame.
+                if (!offlineExport)
+                    ResetEventTracks();
+
+                if (effectiveContext is CinePlaybackContext playback)
+                    playback.Cinematic = this;
+                ApplyAllTracks(time, effectiveContext);
+
+                if (effectiveContext is CinePlaybackContext exportCtx && exportCtx.OfflineExport)
+                    SyncOfflineExportCamera(time, exportCtx);
+            }
+            finally
+            {
+                SuppressOneShotEvents = false;
+            }
+        }
+
+        /// <summary>
+        /// Prepare tracks for offline MP4 export (camera stash, skeletal baselines, etc.).
+        /// Does not change editor playhead or <see cref="State"/>.
+        /// </summary>
+        public void BeginOfflineExport(CinePlaybackContext context)
+        {
+            PlaybackContext = context;
+            context.Cinematic = this;
+            ResetEventTracks();
+            foreach (var track in Tracks)
+            {
+                if (IsTrackAudible(track))
+                    track.OnPlaybackStart(context);
+            }
+        }
+
+        /// <summary>Tear down offline export track state and restore scene poses / host camera.</summary>
+        public void EndOfflineExport(CinePlaybackContext context)
+        {
+            foreach (var track in Tracks)
+                track.OnPlaybackStop(context);
+            foreach (var track in Tracks)
+                track.Stop();
+            ResetEventTracks();
+        }
+
+        /// <summary>
+        /// Pick the render camera for offline export (mirrors Play + Preview Camera selection).
+        /// Skipped when a camera-shot director track is active — it sets the override in Apply.
+        /// </summary>
+        public void SyncOfflineExportCamera(float time, CinePlaybackContext context)
+        {
+            if (HasAudibleCameraShotTrack())
+                return;
+
+            Cine3DNodeTrack? chosen = null;
+            CameraComponent? chosenCam = null;
+            GraphNode? chosenNode = null;
+
+            foreach (var track in Tracks)
+            {
+                if (track is not Cine3DNodeTrack nodeTrack || !IsTrackAudible(nodeTrack))
+                    continue;
+                if (nodeTrack.KeyframeCount == 0)
+                    continue;
+
+                GraphNode? node = nodeTrack.ResolveNode(context);
+                CameraComponent? cam = Cine3DNodeTrack.FindCameraOnNode(node);
+                if (cam == null)
+                    continue;
+
+                if (chosen == null || nodeTrack.ActivateCamera)
+                {
+                    chosen = nodeTrack;
+                    chosenCam = cam;
+                    chosenNode = node;
+                    if (nodeTrack.ActivateCamera)
+                        break;
+                }
+            }
+
+            if (chosen == null || chosenCam == null || chosenNode == null)
+                return;
+
+            // Ensure the active camera node's pose matches this export time before render.
+            chosen.Evaluate(time).ApplyTo(chosenNode);
+
+            if (!context.Camera3DStashed)
+            {
+                context.SavedActiveCamera3D = context.CaptureActiveCamera3D();
+                context.Camera3DStashed = true;
+            }
+
+            context.ApplyCinematicCameraOverride(chosenCam);
+        }
+
+        /// <summary>
         /// Skip to the playback end: apply the final moment (continuous tracks + remaining one-shots),
         /// then stop. Same path as natural completion.
         /// </summary>

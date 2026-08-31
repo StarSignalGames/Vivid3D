@@ -20,34 +20,158 @@ float Hash(vec2 p)
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
-// Layered sparse refractive flecks (MGS2-like, not a full windshield).
-vec2 FleckNormal(vec2 uv, float t, float amount, out float mask)
+// True when this XZ column has a rain-blocking surface (flat-ish, like a roof)
+// above the camera — same height map rain drops collide with.
+bool ColumnBlocksRain(vec2 worldXz)
 {
-    mask = 0.0;
-    vec2 nAcc = vec2(0.0);
-    for (int layer = 0; layer < 3; layer++)
+    float mapSize = max(1.0, pc.uOriginSize.z);
+    vec2 hUv = (worldXz - pc.uOriginSize.xy) / mapSize + 0.5;
+    hUv.x = 1.0 - hUv.x;
+    if (hUv.x <= 0.0 || hUv.x >= 1.0 || hUv.y <= 0.0 || hUv.y >= 1.0)
+        return false;
+    vec4 hn = textureLod(uHeight, hUv, 0.0);
+    float y = hn.r;
+    float ny = hn.b * 2.0 - 1.0;
+    if (y <= -500.0 || y >= 4000.0 || ny <= 0.42)
+        return false;
+    return pc.uCamPos.y < y - 0.55;
+}
+
+bool CameraShelteredFromRain()
+{
+    vec2 xz = pc.uCamPos.xz;
+    int hits = 0;
+    if (ColumnBlocksRain(xz))
+        return true;
+    hits += ColumnBlocksRain(xz + vec2(0.45, 0.0)) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(-0.45, 0.0)) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(0.0, 0.45)) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(0.0, -0.45)) ? 1 : 0;
+    return hits >= 2;
+}
+
+float ValueNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = Hash(i);
+    float b = Hash(i + vec2(1.0, 0.0));
+    float c = Hash(i + vec2(0.0, 1.0));
+    float d = Hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float smin(float a, float b, float k)
+{
+    float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float sdCircle(vec2 p, float r)
+{
+    return length(p) - r;
+}
+
+float sdTaperedSegment(vec2 p, vec2 a, vec2 b, float ra, float rb)
+{
+    vec2 pa = p - a;
+    vec2 ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
+    return length(pa - ba * h) - mix(ra, rb, h);
+}
+
+// Lumpy, stretched blob — not a circle.
+float OrganicBlob(vec2 p, float radius, vec2 seed)
+{
+    float ang = Hash(seed + 13.7) * 6.2831853;
+    float ca = cos(ang);
+    float sa = sin(ang);
+    p = mat2(ca, -sa, sa, ca) * p;
+    p *= vec2(mix(0.68, 1.28, Hash(seed + 2.1)), mix(0.72, 1.22, Hash(seed + 3.4)));
+
+    float d = 1e5;
+    for (int k = 0; k < 3; k++)
     {
-        float scale = 7.0 + float(layer) * 5.0;
-        vec2 cell = uv * scale;
-        vec2 id = floor(cell);
-        vec2 f = fract(cell);
-        float rnd = Hash(id + float(layer) * 17.2);
-        if (rnd > amount * 0.55)
-            continue;
-        vec2 c = 0.25 + 0.5 * vec2(Hash(id + 1.3), Hash(id + 4.7));
-        float life = fract(t * (0.07 + rnd * 0.05) + rnd);
-        float fade = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.72, 1.0, life));
-        vec2 d = (f - c) * vec2(pc.uIntensityTime.w, 1.0);
-        float r = 0.035 + rnd * 0.05;
-        float sd = length(d) - r;
-        float m = (1.0 - smoothstep(0.0, 0.018, sd)) * fade;
-        if (m <= 0.0)
-            continue;
-        vec2 nn = normalize(d + 1e-5) * m;
-        nAcc += nn;
-        mask = max(mask, m);
+        vec2 o = (vec2(Hash(seed + float(k) * 5.1), Hash(seed + float(k) * 8.3 + 1.7)) - 0.5) * radius * 0.62;
+        float rk = radius * mix(0.48, 1.05, Hash(seed + float(k) + 19.0));
+        d = smin(d, sdCircle(p - o, rk), radius * 0.38);
     }
-    return nAcc;
+    d += (ValueNoise(p * 0.038 + seed * 3.0) - 0.5) * radius * 0.28;
+    return d;
+}
+
+float DropSd(vec2 pixel, vec2 origin, float radius, float dripT, vec2 seed)
+{
+    if (dripT < 0.04)
+        return OrganicBlob(pixel - origin, radius, seed);
+
+    float fall = dripT * dripT * mix(240.0, 520.0, Hash(seed + 11.0));
+    float wobble = sin(dripT * 7.2 + Hash(seed) * 6.2831853) * mix(6.0, 22.0, Hash(seed + 2.2)) * dripT;
+    wobble += dripT * mix(-28.0, 28.0, Hash(seed + 6.6));
+    vec2 head = origin + vec2(wobble, fall);
+
+    float restR = radius * mix(1.0, 0.10, smoothstep(0.0, 0.80, dripT));
+    float headR = radius * mix(0.58, 0.16, dripT);
+    float dRest = OrganicBlob(pixel - origin, max(restR, 2.0), seed);
+    float dHead = OrganicBlob(pixel - head, max(headR, 2.0), seed + 4.2);
+
+    vec2 q = pixel;
+    q.x -= sin((pixel.y - origin.y) * 0.028 + Hash(seed) * 6.2831853) * (8.0 * dripT);
+    float trailA = restR * mix(0.50, 0.05, dripT);
+    float trailB = headR * mix(0.80, 0.28, dripT);
+    float dTrail = sdTaperedSegment(q, origin, head, max(trailA, 1.2), max(trailB, 1.2));
+    dTrail += (ValueNoise(pixel * 0.027 + seed) - 0.5) * mix(5.0, 1.6, dripT);
+
+    float k = mix(14.0, 7.0, dripT);
+    return smin(dRest, smin(dHead, dTrail, k), k);
+}
+
+void BestFleck(vec2 pixel, float t, float spawn, int layer, float cellPx, float rMin, float rMax,
+               inout float bestMask, inout vec2 bestOrigin, inout float bestRadius,
+               inout float bestDrip, inout vec2 bestSeed)
+{
+    vec2 cell = pixel / cellPx;
+    vec2 id = floor(cell);
+    vec2 f = fract(cell);
+    // Search extra cells above: drips run +Y (down the screen) out of their birth cell.
+    for (int j = -4; j <= 1; j++)
+    for (int i = -1; i <= 1; i++)
+    {
+        vec2 cid = id + vec2(float(i), float(j));
+        float rnd = Hash(cid + float(layer) * 17.2);
+        if (rnd > spawn)
+            continue;
+
+        vec2 seed = cid + vec2(float(layer) * 9.1, 3.3);
+        float sit = mix(0.45, 1.25, Hash(seed + 1.0));
+        float dripDur = mix(0.75, 1.70, Hash(seed + 5.0));
+        float gap = mix(0.90, 2.40, Hash(seed + 8.0));
+        float cycle = sit + dripDur + gap;
+        float age = mod(t + Hash(seed) * cycle, cycle);
+        if (age > sit + dripDur)
+            continue;
+
+        float appear = smoothstep(0.0, 0.12, age);
+        float dripT = age < sit ? 0.0 : clamp((age - sit) / dripDur, 0.0, 1.0);
+        float fade = appear * (1.0 - smoothstep(0.70, 1.0, dripT));
+        if (fade < 0.02)
+            continue;
+
+        float radius = mix(rMin, rMax, Hash(seed + 1.3));
+        vec2 origin = (cid + vec2(0.18 + 0.64 * Hash(seed + 1.3), 0.16 + 0.62 * Hash(seed + 4.7))) * cellPx;
+
+        float sd = DropSd(pixel, origin, radius, dripT, seed);
+        float m = fade * (1.0 - smoothstep(0.0, 2.6, sd));
+        if (m <= bestMask)
+            continue;
+
+        bestMask = m;
+        bestOrigin = origin;
+        bestRadius = radius;
+        bestDrip = dripT;
+        bestSeed = seed;
+    }
 }
 
 void main()
@@ -59,39 +183,71 @@ void main()
     vec2 uv = (vec2(sp) + 0.5) / pc.uScreenSize;
     vec3 scene = textureLod(uColor, uv, 0.0).rgb;
 
-    float intensity = pc.uIntensityTime.x;
-    float lookUp = pc.uIntensityTime.z;
-    float amount = intensity * mix(0.22, 1.0, lookUp);
-    if (pc.uOriginSize.w > 0.5)
+    if (CameraShelteredFromRain())
     {
-        float mapSize = max(1.0, pc.uOriginSize.z);
-        vec2 hUv = (pc.uCamPos.xz - pc.uOriginSize.xy) / mapSize + 0.5;
-        hUv.x = 1.0 - hUv.x;
-        if (hUv.x > 0.0 && hUv.x < 1.0 && hUv.y > 0.0 && hUv.y < 1.0)
-        {
-            float roofY = textureLod(uHeight, hUv, 0.0).r;
-            if (roofY > -500.0 && roofY < 4000.0 && pc.uCamPos.y < roofY - 0.35)
-                amount *= 0.06;
-        }
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
     }
+
+    float intensity = clamp(pc.uIntensityTime.x, 0.0, 1.0);
+    float lookUp = pc.uIntensityTime.z;
+    float amount = intensity * mix(0.70, 1.0, lookUp);
     if (amount < 0.02)
     {
         imageStore(uOut, sp, vec4(scene, 1.0));
         return;
     }
 
-    // Prefer flecks toward the screen edge / when looking up.
-    float edge = smoothstep(0.15, 0.72, length(uv - 0.5));
-    amount *= mix(0.35, 1.0, edge);
+    float edge = smoothstep(0.08, 0.62, length(uv - 0.5));
+    float spawn = mix(0.16, 0.38, amount) * mix(0.78, 1.0, edge);
 
-    float mask;
-    vec2 n = FleckNormal(uv, pc.uIntensityTime.y, amount, mask);
-    vec2 duv = n * 0.035;
-    vec3 rC = textureLod(uColor, clamp(uv + duv * 1.08, 0.0, 1.0), 0.0).rgb;
+    vec2 pixel = vec2(sp) + 0.5;
+    float bestMask = 0.0;
+    vec2 bestOrigin = vec2(0.0);
+    float bestRadius = 40.0;
+    float bestDrip = 0.0;
+    vec2 bestSeed = vec2(0.0);
+    BestFleck(pixel, pc.uIntensityTime.y, spawn, 0, 210.0, 25.6, 40.0,
+              bestMask, bestOrigin, bestRadius, bestDrip, bestSeed);
+    BestFleck(pixel, pc.uIntensityTime.y, spawn * 0.72, 1, 300.0, 38.4, 51.2,
+              bestMask, bestOrigin, bestRadius, bestDrip, bestSeed);
+
+    if (bestMask < 0.02)
+    {
+        imageStore(uOut, sp, vec4(scene, 1.0));
+        return;
+    }
+
+    float sd = DropSd(pixel, bestOrigin, bestRadius, bestDrip, bestSeed);
+    float e = 1.4;
+    float gx = DropSd(pixel + vec2(e, 0.0), bestOrigin, bestRadius, bestDrip, bestSeed)
+             - DropSd(pixel - vec2(e, 0.0), bestOrigin, bestRadius, bestDrip, bestSeed);
+    float gy = DropSd(pixel + vec2(0.0, e), bestOrigin, bestRadius, bestDrip, bestSeed)
+             - DropSd(pixel - vec2(0.0, e), bestOrigin, bestRadius, bestDrip, bestSeed);
+    vec2 gn = normalize(vec2(gx, gy) + 1e-5);
+    float thick = clamp(-sd / max(bestRadius * 0.55, 6.0), 0.0, 1.0);
+
+    // Body = magnifying lens (pull samples toward the water mass). Surface
+    // refract alone goes to ~0 in the interior where the normal faces the camera.
+    float fall = bestDrip * bestDrip * mix(240.0, 520.0, Hash(bestSeed + 11.0));
+    float wobble = sin(bestDrip * 7.2 + Hash(bestSeed) * 6.2831853) * mix(6.0, 22.0, Hash(bestSeed + 2.2)) * bestDrip;
+    wobble += bestDrip * mix(-28.0, 28.0, Hash(bestSeed + 6.6));
+    vec2 massPos = bestOrigin + vec2(wobble, fall) * smoothstep(0.04, 0.50, bestDrip);
+    vec2 inward = massPos - pixel;
+    float mag = mix(0.22, 0.62, thick * thick);
+    vec2 offsetPx = inward * mag;
+    vec3 nrm = normalize(vec3(gn * mix(1.0, 0.35, thick), 0.22 + thick * 0.55));
+    vec3 T = refract(vec3(0.0, 0.0, -1.0), nrm, 0.72);
+    offsetPx += T.xy * mix(28.0, 12.0, thick);
+
+    vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
+    vec3 rC = textureLod(uColor, clamp(uv + duv * 1.12, 0.0, 1.0), 0.0).rgb;
     vec3 gC = textureLod(uColor, clamp(uv + duv, 0.0, 1.0), 0.0).rgb;
-    vec3 bC = textureLod(uColor, clamp(uv + duv * 0.92, 0.0, 1.0), 0.0).rgb;
+    vec3 bC = textureLod(uColor, clamp(uv + duv * 0.88, 0.0, 1.0), 0.0).rgb;
     vec3 refr = vec3(rC.r, gC.g, bC.b);
-    vec3 spec = vec3(0.55, 0.62, 0.72) * pow(clamp(1.0 - length(n) * 2.0, 0.0, 1.0), 4.0) * mask;
-    vec3 outC = mix(scene, refr + spec * 0.35, clamp(mask * 0.85, 0.0, 0.75));
+
+    float rim = (1.0 - smoothstep(0.0, 3.2, abs(sd))) * mix(0.12, 0.28, thick);
+    vec3 spec = vec3(0.40, 0.46, 0.54) * rim * bestMask;
+    vec3 outC = mix(scene, refr, clamp(bestMask, 0.0, 1.0)) + spec;
     imageStore(uOut, sp, vec4(outC, 1.0));
 }

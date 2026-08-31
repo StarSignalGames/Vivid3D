@@ -37,6 +37,9 @@ namespace VirtualEditor.UI
         private bool _isDropTarget;
         private EditorSelectionOutline? _selectionOutline;
         private VulkanRTManager? _rt;
+        private VulkanRTManager? _exportRt;
+        private int _exportRtWidth;
+        private int _exportRtHeight;
         private Virtual3D.Graphics.DX12.RenderContextDX12? _dxCtx;
         private TerrainBrushGizmo? _terrainBrushGizmo;
         private bool _isBrushPainting;  // true while LMB held in terrain mode
@@ -1344,13 +1347,13 @@ namespace VirtualEditor.UI
                 // Blit last SDR during UI. Kick Vulkan 3D after swapchain present so
                 // Content Browser / Scene Graph 2D cannot push 3D onto the graphics
                 // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
-                if (ProjectInfo.Mode == EngineMode.Editor)
+                if (ProjectInfo.Mode == EngineMode.Editor && !GameManager.CineExportInProgress)
                 {
                     _defer3dAfterPresent = true;
                     _useDx12Deferred = useDx12;
                     _deferred3dCamera = activeCam;
                 }
-                else
+                else if (!GameManager.CineExportInProgress)
                 {
                     if (useDx12 && _dxCtx != null)
                         GameRenderer!.Render(_dxCtx, activeCam, EditorGlobals.CurrentGraph!);
@@ -1479,39 +1482,39 @@ namespace VirtualEditor.UI
 
             RenderPlayHud(renderer);
 
-            // Fullscreen cinematic video overlay (Video Track) — under narration / text.
-            // Local rect + flushed scissor (same path as the SDR blit) so it cannot escape the viewport.
-            if (CineVideoTrack.HasActiveOverlay)
+            // Fullscreen cinematic overlays — hidden during offline export (frames are captured offscreen).
+            if (!GameManager.CineExportInProgress)
             {
-                float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
-                Vector2 localPos = new Vector2(0, titleH);
-                Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
-                renderer.Flush();
-                renderer.PushScissor(localPos, localSize);
-                renderer.Flush();
-                CineVideoTrack.RenderActiveOverlay(renderer, localPos, localSize);
-                renderer.PopScissor();
-            }
+                if (CineVideoTrack.HasActiveOverlay)
+                {
+                    float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+                    Vector2 localPos = new Vector2(0, titleH);
+                    Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                    renderer.Flush();
+                    renderer.PushScissor(localPos, localSize);
+                    renderer.Flush();
+                    CineVideoTrack.RenderActiveOverlay(renderer, localPos, localSize);
+                    renderer.PopScissor();
+                }
 
-            if (CineTextTrack.HasActiveOverlay)
-            {
-                float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
-                Vector2 localPos = new Vector2(0, titleH);
-                Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
-                renderer.Flush();
-                renderer.PushScissor(localPos, localSize);
-                CineTextTrack.RenderActiveOverlay(renderer, localSize);
-                renderer.PopScissor();
-            }
+                if (CineTextTrack.HasActiveOverlay)
+                {
+                    float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+                    Vector2 localPos = new Vector2(0, titleH);
+                    Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                    renderer.Flush();
+                    renderer.PushScissor(localPos, localSize);
+                    CineTextTrack.RenderActiveOverlay(renderer, localSize);
+                    renderer.PopScissor();
+                }
 
-            // Cinematic narration / subtitle bar (same overlay as 2D IViewport).
-            // Text is set by CineNarrationTrack → GameManager.ActiveNarrationText.
-            if (!string.IsNullOrEmpty(GameManager.ActiveNarrationText))
-            {
-                renderer.Flush();
-                renderer.PushScissor(Vector2.Zero, Size);
-                GameMap.RenderNarration(renderer, Size);
-                renderer.PopScissor();
+                if (!string.IsNullOrEmpty(GameManager.ActiveNarrationText))
+                {
+                    renderer.Flush();
+                    renderer.PushScissor(Vector2.Zero, Size);
+                    GameMap.RenderNarration(renderer, Size);
+                    renderer.PopScissor();
+                }
             }
         }
 
@@ -1572,6 +1575,15 @@ namespace VirtualEditor.UI
 
         private CameraComponent? GetActiveCamera()
         {
+            if (GameManager.CineExportInProgress)
+            {
+                if (GameManager.ActiveCinematicContext?.ActiveCamera3DOverride is CameraComponent exportOverride)
+                    return exportOverride;
+
+                if (IsLiveSceneCamera(CurrentScene.ActiveCamera))
+                    return CurrentScene.ActiveCamera;
+            }
+
             // Play / Paused: prefer a live game/cinematic camera; fall back to the SceneView editor camera.
             if (ProjectInfo.IsPlaySession)
             {
@@ -3788,7 +3800,7 @@ namespace VirtualEditor.UI
 
         private void PumpDeferred3dAfterPresent()
         {
-            if (!_defer3dAfterPresent)
+            if (!_defer3dAfterPresent || GameManager.CineExportInProgress)
                 return;
             _defer3dAfterPresent = false;
             if (GameRenderer == null || EditorGlobals.CurrentGraph == null)
@@ -3824,8 +3836,120 @@ namespace VirtualEditor.UI
             // Outline is recorded in the main Vulkan frame after ACES (see VulkanRasterManager).
         }
 
+        /// <summary>Release the dedicated cinematic export render target.</summary>
+        public void ReleaseCinematicExportTarget()
+        {
+            if (_exportRt == null)
+                return;
+
+            try
+            {
+                _exportRt.WaitIdle();
+            }
+            catch { }
+
+            _exportRt.Dispose();
+            _exportRt = null;
+            _exportRtWidth = 0;
+            _exportRtHeight = 0;
+        }
+
+        /// <summary>
+        /// Renders one export frame at the given resolution (3D + cinematic overlays) for MP4 export.
+        /// Uses a dedicated offscreen target — never resizes or drives the visible Scene View.
+        /// </summary>
+        public bool TryCaptureCinematicExportFrame(int width, int height, out byte[] bgra, out int outW, out int outH)
+        {
+            bgra = Array.Empty<byte>();
+            outW = outH = 0;
+
+            if (GameRenderer == null || EditorGlobals.CurrentGraph == null)
+                return false;
+
+            if (GameManager.CineExportOverlayOnly)
+            {
+                return Virtual3D.Video.CineExportFrameCapture.TryCaptureOverlaysOnly(
+                    width, height, out bgra, out outW, out outH);
+            }
+
+            var cam = GetActiveCamera();
+            if (cam == null)
+                return false;
+
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph != null)
+            {
+                // ApplyTracksAtTime may have latched _animationMatricesFresh; ensure Render's
+                // BakeToECS uploads the pose for this exact export timestep.
+                graph.BeginSimulationFrame();
+                graph.IsDirty = true;
+                foreach (var root in graph.Roots)
+                    root.UpdateWorldTransform(Matrix4.Identity);
+            }
+
+            float savedAspect = cam.AspectRatio;
+
+            try
+            {
+                cam.AspectRatio = width / (float)Math.Max(1, height);
+                var exportRt = EnsureExportRenderTarget(width, height);
+                if (exportRt == null)
+                    return false;
+
+                if (GameRenderer is GameRendererRust rustBackend)
+                {
+                    GameRendererRust.BindCurrent(rustBackend);
+                    GameRenderer.Wait();
+                    _defer3dAfterPresent = false;
+                    GameRenderer.Render(exportRt, cam, EditorGlobals.CurrentGraph);
+                    GameRenderer.Wait();
+                }
+                else if (GameRenderer is GameRenderer csharpRenderer)
+                {
+                    RainWeatherSystem.SyncPostProcesses();
+                    RainWeatherGpu.Activate(csharpRenderer.RasterManager?.RainGpu);
+                    csharpRenderer.Wait();
+                    _defer3dAfterPresent = false;
+                    csharpRenderer.RenderIsolated(exportRt, cam, EditorGlobals.CurrentGraph);
+                }
+                else
+                {
+                    return false;
+                }
+
+                var sdr = exportRt.SdrOutputTex ?? exportRt.UiStableSdrTex ?? exportRt.RasterColorOutputTex;
+                if (sdr == null)
+                    return false;
+
+                exportRt.CopySdrToUiStable();
+
+                return Virtual3D.Video.CineExportFrameCapture.TryCaptureComposite(
+                    exportRt.UiStableSdrTex ?? sdr, width, height, out bgra, out outW, out outH);
+            }
+            finally
+            {
+                cam.AspectRatio = savedAspect;
+            }
+        }
+
+        private VulkanRTManager? EnsureExportRenderTarget(int width, int height)
+        {
+            if (_rt?.Context == null)
+                return null;
+
+            if (_exportRt != null && _exportRtWidth == width && _exportRtHeight == height)
+                return _exportRt;
+
+            ReleaseCinematicExportTarget();
+            _exportRt = new VulkanRTManager(_rt.Context, width, height);
+            _exportRtWidth = width;
+            _exportRtHeight = height;
+            return _exportRt;
+        }
+
         public void Dispose()
         {
+            ReleaseCinematicExportTarget();
             Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
             LightWindow.AfterSwapchainPresent -= PumpDeferred3dAfterPresent;
             Virtual3D.Draw.VulkanRasterManager.CollectSelectionOutlineEntities = null;

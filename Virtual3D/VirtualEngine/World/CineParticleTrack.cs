@@ -520,9 +520,10 @@ namespace Virtual3D.World
 
         private void TriggerTrackFire(string trigger)
         {
-            if (GameCine.SuppressOneShotEvents)
+            bool offlineExport = GameManager.ActiveCinematicContext is CinePlaybackContext { OfflineExport: true };
+            if (GameCine.SuppressOneShotEvents && !offlineExport)
                 return;
-            if (!GameCine.IsAnyPlaying)
+            if (!GameCine.IsAnyPlaying && !offlineExport)
                 return;
             HandleTrigger(trigger);
         }

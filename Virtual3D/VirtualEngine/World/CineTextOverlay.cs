@@ -21,6 +21,7 @@ namespace Virtual3D.World
         /// Cinematic credits / title text. Uses a game font baked at <paramref name="fontSize"/>
         /// pixels (cached per size). Explicit newlines are preserved; long lines still word-wrap.
         /// Blur fades render via an offscreen pass + UI blur shader.
+        /// CyberGlitch fades use macro horizontal slices and block displacement (Resolve-style).
         /// </summary>
         public static void Render(
             Draw2D renderer,
@@ -28,6 +29,9 @@ namespace Virtual3D.World
             string text,
             float alpha,
             float blur,
+            float glitch,
+            float glitchSettle,
+            float glitchPhase,
             float posX = 0.5f,
             float posY = 0.5f,
             float fontSize = 48f)
@@ -61,35 +65,52 @@ namespace Virtual3D.World
 
             float a = Math.Clamp(alpha, 0f, 1f);
             float blurAmt = Math.Clamp(blur, 0f, 1f);
+            float glitchAmt = Math.Clamp(glitch, 0f, 1f);
+            float settle = Math.Clamp(glitchSettle, 0f, 1f);
+
             float maxBlurPx = Math.Clamp(bakeSize * 0.45f, 12f, 40f);
             float blurRadiusPx = blurAmt * maxBlurPx;
-            float pad = blurAmt > 0.001f ? MathF.Ceiling(blurRadiusPx) + 8f : 2f;
+            float glitchPad = MathF.Ceiling(Math.Clamp(blockWidth * 0.28f, 28f, 96f) * glitchAmt) + 8f;
+            float pad = blurAmt > 0.001f
+                ? MathF.Ceiling(blurRadiusPx) + 8f
+                : glitchAmt > 0.001f
+                    ? glitchPad
+                    : 2f;
 
             float anchorX = Math.Clamp(posX, 0f, 1f) * viewportSize.X;
             float anchorY = Math.Clamp(posY, 0f, 1f) * viewportSize.Y;
             float blockLeft = anchorX - blockWidth * 0.5f;
             float firstBaseline = anchorY - blockHeight * 0.5f + (font.Ascent * textScale);
 
-            // Gaussian blit is slightly dimmer than crisp atlas glyphs. Crossfade the last
-            // ~20% of blur so the handoff into hold (and out of hold) doesn't pop brighter.
-            const float sharpCrossEnd = 0.22f;
-            float sharpMix = blurAmt <= 1e-4f
-                ? 1f
-                : 1f - Smooth01(Math.Clamp(blurAmt / sharpCrossEnd, 0f, 1f));
+            // Glitch snaps to clean glyphs; blur crossfades softly.
+            const float sharpCrossEnd = 0.2f;
+            float sharpMix = 1f;
+            if (blurAmt > 1e-4f)
+                sharpMix = 1f - Smooth01(Math.Clamp(blurAmt / sharpCrossEnd, 0f, 1f));
+            else if (glitchAmt > 1e-4f)
+                sharpMix = settle > 0.92f ? 1f : 0f;
 
-            bool drewBlur = false;
-            if (blurAmt > 0.001f && blurRadiusPx >= 0.5f && sharpMix < 0.995f)
+            bool drewEffect = false;
+            if (glitchAmt > 0.001f && sharpMix < 0.995f)
+            {
+                float glitchAlpha = Math.Clamp(a * (1f - sharpMix), 0f, 1f);
+                drewEffect = TryDrawCyberGlitch(
+                    renderer, font, text, lines, textScale, lineHeight,
+                    blockLeft, firstBaseline, blockWidth, blockHeight, pad,
+                    glitchAlpha, glitchAmt, settle, glitchPhase);
+            }
+            else if (blurAmt > 0.001f && blurRadiusPx >= 0.5f && sharpMix < 0.995f)
             {
                 float blurAlpha = Math.Clamp(a * (1f - sharpMix), 0f, 1f);
-                drewBlur = TryDrawBlurred(
+                drewEffect = TryDrawBlurred(
                     renderer, font, text, lines, textScale, lineHeight,
                     blockLeft, firstBaseline, blockWidth, blockHeight, pad,
                     blurAlpha, blurRadiusPx);
             }
 
-            if (!drewBlur || sharpMix > 0.005f)
+            if (!drewEffect || sharpMix > 0.005f)
             {
-                float sharpAlpha = drewBlur ? Math.Clamp(a * sharpMix, 0f, 1f) : a;
+                float sharpAlpha = drewEffect ? Math.Clamp(a * sharpMix, 0f, 1f) : a;
                 if (sharpAlpha > 0.001f)
                 {
                     DrawSharp(
@@ -149,8 +170,244 @@ namespace Virtual3D.World
             float alpha,
             float blurRadiusPx)
         {
-            int rtW = Math.Max(8, (int)MathF.Ceiling(blockWidth + pad * 2f));
-            int rtH = Math.Max(8, (int)MathF.Ceiling(blockHeight + pad * 2f));
+            if (!TryRenderTextToRt(renderer, font, text, lines, textScale, lineHeight,
+                    blockWidth, blockHeight, pad, out int rtW, out int rtH))
+                return false;
+
+            try
+            {
+                float destX = blockLeft - pad;
+                float destY = (firstBaseline - font.Ascent * textScale) - pad;
+                var destPos = new Vector2(destX, destY);
+                var destSize = new Vector2(rtW, rtH);
+                var tint = new Vector4(1f, 1f, 1f, Math.Clamp(alpha, 0f, 1f));
+                float drawRadius = Math.Clamp(blurRadiusPx, 0.5f, 40f);
+                renderer.DrawBlurred(destPos, destSize, tint, _blurRt!, drawRadius, chromaticAmount: 0f, BlendMode.Alpha);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CineTextOverlay] Blur RT failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// RGB-split horizontal slice glitch (cyan left, red right, white center) — reference-style
+        /// chromatic tear where colored layers are displaced letterform chunks, not solid blocks.
+        /// </summary>
+        private static bool TryDrawCyberGlitch(
+            Draw2D renderer,
+            Font font,
+            string text,
+            List<TextLine> lines,
+            float textScale,
+            float lineHeight,
+            float blockLeft,
+            float firstBaseline,
+            float blockWidth,
+            float blockHeight,
+            float pad,
+            float alpha,
+            float glitch,
+            float settle,
+            float glitchPhase)
+        {
+            if (!TryRenderTextToRt(renderer, font, text, lines, textScale, lineHeight,
+                    blockWidth, blockHeight, pad, out int rtW, out int rtH))
+                return false;
+
+            float destX = blockLeft - pad;
+            float destY = (firstBaseline - font.Ascent * textScale) - pad;
+
+            float g = Math.Clamp(glitch, 0f, 1f);
+            float settleProgress = Math.Clamp(settle, 0f, 1f);
+            if (g < 0.001f && settleProgress > 0.99f)
+                return false;
+
+            int glitchFrame = (int)MathF.Floor(glitchPhase * 14f);
+            float seed = glitchFrame;
+
+            float baseAlpha = Math.Clamp(alpha, 0f, 1f);
+            if (Hash01(seed * 3.17f + 11.4f) > 0.86f && g > 0.3f)
+                baseAlpha *= 0.2f;
+
+            float maxShift = Math.Clamp(blockWidth * 0.18f, 16f, 90f) * g;
+
+            const float staggerSpread = 0.68f;
+            // Finer horizontal bands — closer to reference "GLITCH" poster slices.
+            int numSlices = Math.Clamp((int)(rtH / Math.Max(8f, rtH * 0.055f)), 10, 28);
+            float sliceH = rtH / (float)numSlices;
+
+            // Saturated digital cyan / red (reference chromatic aberration).
+            var cyanTint = new Vector4(0.05f, 0.98f, 1f, 1f);
+            var redTint = new Vector4(1f, 0.06f, 0.38f, 1f);
+
+            for (int s = 0; s < numSlices; s++)
+            {
+                float v0s = s / (float)numSlices;
+                float v1s = (s + 1) / (float)numSlices;
+                float y = destY + s * sliceH;
+
+                if (!TryGetTextSpanForBand(font, text, lines, textScale, lineHeight, blockWidth, pad, rtH,
+                        v0s, v1s, out float bandX, out float bandW) || bandW < 2f)
+                    continue;
+
+                var uvMin = new Vector2(bandX / rtW, v0s);
+                var uvMax = new Vector2((bandX + bandW) / rtW, v1s);
+                float bandDestX = destX + bandX;
+
+                float sliceNorm = numSlices > 1 ? s / (float)(numSlices - 1) : 0f;
+                float sliceThreshold = sliceNorm * staggerSpread;
+                float sliceSettle = Math.Clamp((settleProgress - sliceThreshold) / Math.Max(1f - staggerSpread, 0.05f), 0f, 1f);
+                float sliceGlitch = (1f - sliceSettle) * g;
+
+                if (sliceGlitch < 0.04f)
+                {
+                    renderer.DrawRect(
+                        new Vector2(bandDestX, y),
+                        new Vector2(bandW, sliceH),
+                        new Vector4(1f, 1f, 1f, baseAlpha),
+                        _blurRt, uvMin, uvMax, BlendMode.Alpha);
+                    continue;
+                }
+
+                float hSlice = Hash01(s * 19.31f + seed);
+                float hDir = Hash01(s * 47.17f + seed * 1.9f);
+
+                if (hDir > 0.92f && sliceGlitch > 0.35f)
+                    continue;
+
+                int dir = hDir > 0.5f ? 1 : -1;
+                float stepMag = MathF.Floor(hSlice * 5f + 0.001f) / 5f + 0.15f;
+                float tearOffset = dir * maxShift * stepMag * sliceGlitch;
+
+                float sliceAlpha = baseAlpha * (0.6f + 0.4f * sliceSettle);
+                float splitPx = (5f + sliceGlitch * 22f) * (0.75f + hSlice * 0.5f);
+                float colorAlpha = sliceAlpha * Math.Clamp(0.55f + sliceGlitch * 0.45f, 0f, 1f);
+
+                // Cyan ghost — shifted left (behind).
+                DrawGlitchColorSlice(
+                    renderer, bandDestX, y, tearOffset - splitPx, bandW, sliceH,
+                    colorAlpha, uvMin, uvMax, cyanTint, BlendMode.Additive);
+
+                // Red ghost — shifted right (behind).
+                DrawGlitchColorSlice(
+                    renderer, bandDestX, y, tearOffset + splitPx, bandW, sliceH,
+                    colorAlpha, uvMin, uvMax, redTint, BlendMode.Additive);
+
+                // White center letterform on top.
+                renderer.DrawRect(
+                    new Vector2(bandDestX + tearOffset, y),
+                    new Vector2(bandW, sliceH),
+                    new Vector4(1f, 1f, 1f, sliceAlpha),
+                    _blurRt, uvMin, uvMax, BlendMode.Alpha);
+            }
+
+            return true;
+        }
+
+        /// <summary>Displaced horizontal slice tinted to one chroma channel (letterform-shaped).</summary>
+        private static void DrawGlitchColorSlice(
+            Draw2D renderer,
+            float bandDestX,
+            float y,
+            float offsetX,
+            float bandW,
+            float sliceH,
+            float alpha,
+            Vector2 uvMin,
+            Vector2 uvMax,
+            Vector4 tint,
+            BlendMode mode)
+        {
+            if (alpha < 0.01f)
+                return;
+
+            renderer.DrawRect(
+                new Vector2(bandDestX + offsetX, y),
+                new Vector2(bandW, sliceH),
+                tint * new Vector4(1f, 1f, 1f, alpha),
+                _blurRt,
+                uvMin,
+                uvMax,
+                mode);
+        }
+
+        /// <summary>Horizontal extent of glyph pixels for a horizontal band of the RT.</summary>
+        private static bool TryGetTextSpanForBand(
+            Font font,
+            string text,
+            List<TextLine> lines,
+            float textScale,
+            float lineHeight,
+            float blockWidth,
+            float pad,
+            int rtH,
+            float v0,
+            float v1,
+            out float rtX,
+            out float rtW)
+        {
+            rtX = 0f;
+            rtW = 0f;
+            float bandTop = v0 * rtH;
+            float bandBottom = v1 * rtH;
+            float minX = float.MaxValue;
+            float maxX = float.MinValue;
+            bool any = false;
+
+            for (int lineIdx = 0; lineIdx < lines.Count; lineIdx++)
+            {
+                var line = lines[lineIdx];
+                string lineText = text.Substring(line.SourceStart, line.Length);
+                if (string.IsNullOrWhiteSpace(lineText))
+                    continue;
+
+                float lineW = font.MeasureString(lineText, textScale).X;
+                float lineX = pad + (blockWidth - lineW) * 0.5f;
+                float baselineY = pad + font.Ascent * textScale + lineIdx * lineHeight;
+                float topY = baselineY - font.Ascent * textScale;
+                float bottomY = topY + font.Height * textScale;
+
+                if (bottomY <= bandTop || topY >= bandBottom)
+                    continue;
+
+                minX = Math.Min(minX, lineX);
+                maxX = Math.Max(maxX, lineX + lineW);
+                any = true;
+            }
+
+            if (!any)
+                return false;
+
+            rtX = minX;
+            rtW = maxX - minX;
+            return true;
+        }
+
+
+        private static float Hash01(float x)
+        {
+            float s = MathF.Sin(x * 127.1f) * 43758.5453f;
+            return s - MathF.Floor(s);
+        }
+
+        private static bool TryRenderTextToRt(
+            Draw2D renderer,
+            Font font,
+            string text,
+            List<TextLine> lines,
+            float textScale,
+            float lineHeight,
+            float blockWidth,
+            float blockHeight,
+            float pad,
+            out int rtW,
+            out int rtH)
+        {
+            rtW = Math.Max(8, (int)MathF.Ceiling(blockWidth + pad * 2f));
+            rtH = Math.Max(8, (int)MathF.Ceiling(blockHeight + pad * 2f));
             rtW = Math.Min(rtW, 4096);
             rtH = Math.Min(rtH, 2048);
 
@@ -192,18 +449,11 @@ namespace Virtual3D.World
                     renderer.PopUiColorTarget();
                 }
 
-                float destX = blockLeft - pad;
-                float destY = (firstBaseline - font.Ascent * textScale) - pad;
-                var destPos = new Vector2(destX, destY);
-                var destSize = new Vector2(rtW, rtH);
-                var tint = new Vector4(1f, 1f, 1f, Math.Clamp(alpha, 0f, 1f));
-                float drawRadius = Math.Clamp(blurRadiusPx, 0.5f, 40f);
-                renderer.DrawBlurred(destPos, destSize, tint, _blurRt, drawRadius, chromaticAmount: 0f, BlendMode.Alpha);
                 return true;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[CineTextOverlay] Blur RT failed: {ex.Message}");
+                Console.WriteLine($"[CineTextOverlay] Glitch RT failed: {ex.Message}");
                 return false;
             }
         }

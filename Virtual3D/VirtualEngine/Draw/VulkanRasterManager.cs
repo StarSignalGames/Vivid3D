@@ -55,7 +55,24 @@ namespace Virtual3D.Draw
         private bool _particlePipelinesInitialized;
         private int _previewParticleSimSlot;
         private RainWeatherGpu? _rainGpu;
+        private bool _ownsRainGpu = true;
         private RainWeatherSystem? _rainSystem;
+
+        public RainWeatherGpu? RainGpu => _rainGpu;
+
+        /// <summary>Reuse warmed rain height/wave state (e.g. cinematic export offscreen RT).</summary>
+        public void ShareRainGpu(RainWeatherGpu gpu)
+        {
+            if (gpu == null)
+                return;
+            if (_ownsRainGpu)
+            {
+                try { _rainGpu?.Dispose(); } catch { }
+            }
+            _rainGpu = gpu;
+            _ownsRainGpu = false;
+            RainWeatherGpu.Activate(gpu);
+        }
 
         private DescriptorSetLayout _shadowDescriptorSetLayout;
         private PipelineLayout _shadowPipelineLayout;
@@ -1730,7 +1747,7 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            _rainGpu?.CaptureReflectColor(cmd, _rt.RenderColorImage);
+            _rainGpu?.CaptureReflectColor(cmd, _rt.RenderColorImage, _rt);
             RecordGpuParticleDraws(cmd, HalImageView(GBuffer.ColorView));
         }
 
@@ -11097,8 +11114,12 @@ namespace Virtual3D.Draw
 
                 CleanupCustomResolveResources();
                 _rainSystem?.Unregister();
-                _rainGpu?.Dispose();
+                if (_ownsRainGpu)
+                {
+                    try { _rainGpu?.Dispose(); } catch { }
+                }
                 _rainGpu = null;
+                _ownsRainGpu = true;
                 _particleSystem?.Dispose();
                 _particleSystem = null;
                 DisposeForwardResources();

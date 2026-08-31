@@ -116,6 +116,7 @@ namespace Virtual3D.World
 
         private void PlayNodeAudio(string audioPath)
         {
+            if (GameManager.CineExportInProgress) return;
             if (string.IsNullOrEmpty(audioPath))
             {
                 StopAudio();

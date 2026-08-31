@@ -27,6 +27,9 @@ namespace Virtual3D.World
         /// <summary>Owning cinematic when applying tracks (shot track resolution, etc.).</summary>
         public GameCine? Cinematic { get; set; }
 
+        /// <summary>Offline MP4 export — tracks update visuals/subtitles but skip OpenAL playback.</summary>
+        public bool OfflineExport { get; set; }
+
         /// <summary>Camera that was active before a 3D cinematic camera override.</summary>
         public CameraComponent? SavedActiveCamera3D { get; set; }
 

@@ -13,7 +13,9 @@ namespace Virtual3D.World
     public enum TextFadeType
     {
         Smooth,
-        Blur
+        Blur,
+        /// <summary>RGB-split horizontal slices — cyan left, red right, white center.</summary>
+        CyberGlitch
     }
 
     /// <summary>
@@ -146,25 +148,36 @@ namespace Virtual3D.World
             => Math.Max(0f, cineTime - Time);
 
         /// <summary>
-        /// Evaluate display alpha (0..1) and blur amount (0..1) at a local time within the clip.
+        /// Evaluate display alpha (0..1), blur amount (0..1), and cyber-glitch intensity (0..1).
         /// Duration is split into equal thirds: fade-in, stable, fade-out.
         /// </summary>
-        public void EvaluateVisual(float localTime, out float alpha, out float blur)
+        public void EvaluateVisual(float localTime, out float alpha, out float blur, out float glitch, out float glitchSettle)
         {
             float dur = Math.Max(0.01f, Duration);
             float phase = dur / 3f;
             localTime = Math.Clamp(localTime, 0f, dur);
+            glitch = 0f;
+            glitchSettle = 1f;
 
             if (localTime < phase)
             {
                 float t = phase > 1e-6f ? localTime / phase : 1f;
                 if (FadeInType == TextFadeType.Blur)
                 {
-                    // Professional blur-to-focus (AE / CSS): ease-out opacity+blur together over the full fade.
-                    // https://abduarrahman.com/blog/css-text-animations-part-2 — blur 12px→0 with opacity 0→1.
                     float e = EaseOutCubic(t);
                     alpha = e;
                     blur = 1f - e;
+                }
+                else if (FadeInType == TextFadeType.CyberGlitch)
+                {
+                    // Hold/step keyframes — Resolve glitches snap between states, they don't ease.
+                    float stepped = StepHold(t, CyberGlitchSteps);
+                    glitchSettle = stepped;
+                    // Brief intensity bursts at step boundaries (AE 3–5 frame impact rule).
+                    float burst = GlitchBurst(t);
+                    glitch = Math.Clamp((1f - stepped) * CyberGlitchPeak * burst, 0f, 1f);
+                    alpha = glitch < 0.08f ? 1f : Math.Clamp(0.5f + stepped * 0.5f, 0f, 1f);
+                    blur = 0f;
                 }
                 else
                 {
@@ -186,6 +199,15 @@ namespace Virtual3D.World
                     alpha = 1f - e;
                     blur = e;
                 }
+                else if (FadeOutType == TextFadeType.CyberGlitch)
+                {
+                    float stepped = StepHold(t, CyberGlitchSteps);
+                    glitchSettle = 1f - stepped;
+                    float burst = GlitchBurst(t);
+                    glitch = Math.Clamp(stepped * CyberGlitchPeak * burst, 0f, 1f);
+                    alpha = glitch < 0.08f ? 1f - Smooth01(t) : Math.Clamp(1f - stepped, 0f, 1f);
+                    blur = 0f;
+                }
                 else
                 {
                     alpha = 1f - Smooth01(t);
@@ -195,6 +217,30 @@ namespace Virtual3D.World
 
             alpha = Math.Clamp(alpha, 0f, 1f);
             blur = Math.Clamp(blur, 0f, 1f);
+            glitch = Math.Clamp(glitch, 0f, 1f);
+        }
+
+        /// <summary>Peak glitch strength during CyberGlitch fade thirds (0..1).</summary>
+        private const float CyberGlitchPeak = 1f;
+
+        /// <summary>Discrete hold steps per fade third (Resolve-style, not smooth).</summary>
+        private const int CyberGlitchSteps = 10;
+
+        private static float StepHold(float t, int steps)
+        {
+            t = Math.Clamp(t, 0f, 1f);
+            steps = Math.Max(2, steps);
+            return MathF.Floor(t * steps) / (steps - 1);
+        }
+
+        /// <summary>Spiky micro-bursts at step edges — subliminal jolt, not constant noise.</summary>
+        private static float GlitchBurst(float t)
+        {
+            float stepIdx = MathF.Floor(t * CyberGlitchSteps);
+            float within = t * CyberGlitchSteps - stepIdx;
+            float edge = Math.Min(within, 1f - within) * CyberGlitchSteps;
+            float spike = edge < 0.35f ? 1.25f : 0.88f;
+            return spike;
         }
 
         private static float Smooth01(float t)
@@ -445,11 +491,14 @@ namespace Virtual3D.World
             _drawOwner = this;
 
             float local = clip.LocalTimeSeconds(time);
-            clip.EvaluateVisual(local, out float alpha, out float blur);
+            clip.EvaluateVisual(local, out float alpha, out float blur, out float glitch, out float glitchSettle);
 
             GameManager.ActiveCinematicText = clip.Text;
             GameManager.ActiveCinematicTextAlpha = alpha;
             GameManager.ActiveCinematicTextBlur = blur;
+            GameManager.ActiveCinematicTextGlitch = glitch;
+            GameManager.ActiveCinematicTextGlitchSettle = glitchSettle;
+            GameManager.ActiveCinematicTextGlitchPhase = local;
             GameManager.ActiveCinematicTextPosX = clip.PositionX;
             GameManager.ActiveCinematicTextPosY = clip.PositionY;
             GameManager.ActiveCinematicTextFontSize = clip.FontSize;
@@ -483,6 +532,9 @@ namespace Virtual3D.World
             GameManager.ActiveCinematicText = null;
             GameManager.ActiveCinematicTextAlpha = 0f;
             GameManager.ActiveCinematicTextBlur = 0f;
+            GameManager.ActiveCinematicTextGlitch = 0f;
+            GameManager.ActiveCinematicTextGlitchSettle = 1f;
+            GameManager.ActiveCinematicTextGlitchPhase = 0f;
             GameManager.ActiveCinematicTextPosX = 0.5f;
             GameManager.ActiveCinematicTextPosY = 0.5f;
             GameManager.ActiveCinematicTextFontSize = 48f;
@@ -508,6 +560,9 @@ namespace Virtual3D.World
                 GameManager.ActiveCinematicText!,
                 GameManager.ActiveCinematicTextAlpha,
                 GameManager.ActiveCinematicTextBlur,
+                GameManager.ActiveCinematicTextGlitch,
+                GameManager.ActiveCinematicTextGlitchSettle,
+                GameManager.ActiveCinematicTextGlitchPhase,
                 GameManager.ActiveCinematicTextPosX,
                 GameManager.ActiveCinematicTextPosY,
                 GameManager.ActiveCinematicTextFontSize);

@@ -35,9 +35,13 @@ namespace Virtual3D.Draw
         private volatile int _dirtyBakeFrames = 0;
         private volatile int _cacheReuseAllowedAfterFrame = 0;
         private VulkanRasterManager? _rasterManager;
+        private VulkanRasterManager? _isolatedRasterManager;
+        /// <summary>Raster manager bound to the RT being rendered this frame (scene vs export).</summary>
+        private VulkanRasterManager? _renderRasterManager;
+        private VulkanRasterManager? Rm => _renderRasterManager ?? _rasterManager;
 
         /// <summary>Concrete Vulkan raster manager (particles / custom resolve still Vulkan-bound).</summary>
-        public VulkanRasterManager? RasterManager => _rasterManager;
+        public VulkanRasterManager? RasterManager => _renderRasterManager ?? _rasterManager;
         private Virtual3D.Graphics.DX12.RasterManagerDX12? _rasterManagerDx12;
         private Virtual3D.Graphics.DX12.RenderContextDX12? _renderContextDx12;
         Virtual3D.Graphics.IRasterManager? Virtual3D.Draw.IGameRenderer.RasterManager =>
@@ -1229,7 +1233,7 @@ namespace Virtual3D.Draw
             // Skip the kick if the previous record/submit is still running.
             // Embedded tool previews (SkipRaytracePass) call Wait()/WaitForPresentationComplete
             // after Render — skipping here leaves the blit on a black/stale SDR buffer.
-            if (ProjectInfo.Mode == EngineMode.Editor && IsRenderTaskInFlight && !SkipRaytracePass)
+            if (ProjectInfo.Mode == EngineMode.Editor && IsRenderTaskInFlight && !SkipRaytracePass && !GameManager.CineExportInProgress)
                 return;
 
             if (_activeRenderTask != null)
@@ -1250,11 +1254,17 @@ namespace Virtual3D.Draw
                 Profiler.EndSample("CPU: Wait For Render Task");
             }
 
+            int fbW = rt.Width;
+            int fbH = rt.Height;
+            EnsureResources(rt, fbW, fbH);
+            _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
+
             // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
             // not fully ping-ponged. Waiting only the last submit left the other slot's
             // async compute / instance buffers live — gizmo drags then memcpy'd over
             // them and aborted with 0xC0000409. UI already presented; this stalls 3D kick.
-            if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass)
+            // Shared GPU slots: skip during offline export capture (uses an isolated offscreen RT).
+            if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass && !GameManager.CineExportInProgress)
             {
                 Profiler.BeginSample("CPU: Wait GPU Slot Before Bake");
                 try
@@ -1273,17 +1283,17 @@ namespace Virtual3D.Draw
             // fences, so ExecuteRenderPipeline must await this task before recording starts.
             // For C# frame lifecycle, next FrameIndex = (_frameCount+1) % 2.
             // With UseRustFrameLifecycle, FrameIndex is already set by Rust before HostRender runs.
-            if (_rasterManager != null)
-                _rasterManager.SignalRasterFinishedSemaphore = !SkipRaytracePass;
+            if (Rm != null)
+                Rm.SignalRasterFinishedSemaphore = !SkipRaytracePass;
             bool waitPostProcessFence = !SkipRaytracePass;
             // Tool previews: do not kick a background pre-wait. That wait used to block on compute
             // fences stuck behind SceneView FrameSync, and RenderIsolated.Wait() joined it.
-            if (!UseOverlappedGameRendering && !SkipRaytracePass)
+            if (!UseOverlappedGameRendering && !SkipRaytracePass && !GameManager.CineExportInProgress)
             {
                 int preWaitIdx = UseRustFrameLifecycle
                     ? FrameIndex
                     : (int)((_frameCount + 1) % 2);
-                var rm  = _rasterManager;
+                var rm  = Rm;
                 var rtm = rt;
                 _framePreWaitTask = System.Threading.Tasks.Task.Run(() =>
                 {
@@ -1341,8 +1351,8 @@ namespace Virtual3D.Draw
 
             Current = this;
             VulkanRTManager.Current = rt;
-            if (!SkipRaytracePass && _rasterManager != null)
-                VulkanRasterManager.PromoteInstance(_rasterManager);
+            if (!SkipRaytracePass && Rm != null)
+                VulkanRasterManager.PromoteInstance(Rm);
             _nearPlane = camera.NearPlane;
             _farPlane = camera.FarPlane;
             _currentFOV = camera.FieldOfView;
@@ -1397,12 +1407,9 @@ namespace Virtual3D.Draw
             rt.UpdateBoneMatrices(_ecsWorld.Registry);
             Profiler.EndSample("CPU: Bone Matrix Update");
 
-            int fbW = rt.Width;
-            int fbH = rt.Height;
-            EnsureResources(rt, fbW, fbH);
             // After raster manager exists: freeze VFX to the same graph pose BakeToECS just
             // copied into ECS. The render task must not re-read the live graph.
-            _rasterManager?.CaptureParticlePosesForFrame(graph);
+            Rm?.CaptureParticlePosesForFrame(graph);
 
             HasAnyRTNodes = false;
             HasSkeletalNodes = false;
@@ -1432,7 +1439,7 @@ namespace Virtual3D.Draw
 
             // Sync celestial Sun/Moon into the live ECS before cache matching / snapshot copy.
             // Always run so switching away from PBR sky deactivates the injected sun/moon (+ shadows).
-            _rasterManager?.SyncPbrSkyCelestialLightsToRegistry(_ecsWorld.Registry);
+            Rm?.SyncPbrSkyCelestialLightsToRegistry(_ecsWorld.Registry);
             _rasterManagerDx12?.SyncPbrSkyCelestialLightsToRegistry(_ecsWorld.Registry);
 
             var editorKeys = GetEditorStateKeys?.Invoke() ?? (null, Vector3.Zero, 0, 0);
@@ -1517,8 +1524,8 @@ namespace Virtual3D.Draw
                         canReuseCachedCommands = !tsrActive
                             && _frameCount >= _cacheReuseAllowedAfterFrame
                             && !hasSkeletal
-                            && (_rasterManager?.HasPendingUserMaterialPipelines != true)
-                            && (_rasterManager?.BypassHiZFrames == 0)
+                            && (Rm?.HasPendingUserMaterialPipelines != true)
+                            && (Rm?.BypassHiZFrames == 0)
                             && (_dirtyBakeFrames == 0)
                             && !(RtSettings.EnableReflections && RtSettings.EnableTemporal && RtSettings.ReflectionSoftness >= 0.002f);
 
@@ -1594,7 +1601,7 @@ namespace Virtual3D.Draw
             Profiler.SetContext("Entities", reg.EntityCount);
             Profiler.SetContext("VisibleEntities", _ecsWorld.VisibleEntities.Count);
             Profiler.SetContext("VRS",
-                _rasterManager != null && rt?.Context.VRSSupported == true
+                Rm != null && rt?.Context.VRSSupported == true
                     ? (ProjectInfo.Mode == EngineMode.Editor ? "supported-off-in-editor" : "active")
                     : "unsupported");
 
@@ -1618,7 +1625,18 @@ namespace Virtual3D.Draw
                 }
             }
 
-            _rasterManager?.CaptureGizmoDrawsForFrame(submitFrameIdx);
+            Rm?.CaptureGizmoDrawsForFrame(submitFrameIdx);
+
+            // Offline export: full raster + tonemap on this thread, then CPU readback.
+            if (GameManager.CineExportInProgress)
+            {
+                ExecuteRenderPipeline(rt, cached!, camera, record, submitFrameIdx);
+                Rm?.WaitForFrameGpuComplete(submitFrameIdx);
+                rt.WaitForPostProcessGpuComplete(submitFrameIdx);
+                _activeRenderTask = null;
+                _renderRasterManager = null;
+                return;
+            }
 
             // Tool previews: fire-and-forget like SceneView's deferred 3D. Never GPU-wait on the
             // UI / AfterSwapchainPresent thread — that is what made orbit feel like 1 FPS while
@@ -1643,7 +1661,7 @@ namespace Virtual3D.Draw
                         // Submit returns before the GPU finishes. Keep the task in-flight until
                         // this preview's fences signal so AfterPresent / Resize cannot treat
                         // "CPU submit done" as "GPU idle" and stomp in-flight SDR targets.
-                        _rasterManager?.WaitForFrameGpuComplete(pinnedFrame);
+                        Rm?.WaitForFrameGpuComplete(pinnedFrame);
                     }
                     catch (Exception ex)
                     {
@@ -1712,7 +1730,7 @@ namespace Virtual3D.Draw
             {
                 // We are not recording! Simply wait for fences and submit the pre-recorded command buffers directly on this thread.
                 // 1. Wait for Rasterizer fence & submit
-                _rasterManager?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: true, record: false, frameIdx: submitFrameIdx);
+                Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: true, record: false, frameIdx: submitFrameIdx);
 
                 if (!SkipRaytracePass)
                 {
@@ -1737,7 +1755,7 @@ namespace Virtual3D.Draw
             bool recordedRaster = false;
             if (serialRecord)
             {
-                recordedRaster = _rasterManager?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
+                recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
 
                 if (needsFullRtPass)
                 {
@@ -1749,7 +1767,7 @@ namespace Virtual3D.Draw
             {
                 var recordRasterTask = System.Threading.Tasks.Task.Run(() =>
                 {
-                    recordedRaster = _rasterManager?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
+                    recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
                 });
 
                 var recordRTTask = System.Threading.Tasks.Task.Run(() =>
@@ -1768,7 +1786,7 @@ namespace Virtual3D.Draw
             {
                 // Only submit when RenderECS actually recorded (not GPU-busy skip).
                 if (recordedRaster)
-                    _rasterManager?.SubmitECS();
+                    Rm?.SubmitECS();
                 return;
             }
 
@@ -1778,7 +1796,7 @@ namespace Virtual3D.Draw
 
             // Sequentially submit recorded command buffers in strict Vulkan semaphore sequence
             // 1. Submit Rasterizer
-            _rasterManager?.SubmitECS();
+            Rm?.SubmitECS();
 
             // 2. Submit Raytracing (if active)
             if (needsRtSubmit)
@@ -1848,7 +1866,7 @@ namespace Virtual3D.Draw
             System.Threading.Volatile.Write(ref _cachedSnapshots[1], null);
             // Both FrameIndex slots must re-record before replay is safe (e.g. after custom material pipelines build).
             _cacheReuseAllowedAfterFrame = _frameCount + 4;
-            _rasterManager?.InvalidateResolveCaches();
+            Rm?.InvalidateResolveCaches();
         }
 
         /// <summary>
@@ -1957,23 +1975,45 @@ namespace Virtual3D.Draw
 
             // Never keep a RasterManager that was accidentally baked against a foreign RT
             // (I3DPreview Bake used to attach to SceneView's RT via ambient Current).
-            if (_rasterManager != null && rt != null && !ReferenceEquals(_rasterManager.BoundRt, rt))
-            {
-                Console.WriteLine("[GameRenderer] Rebinding RasterManager — was attached to a different RT (preview/SceneView mixup).");
-                try { _rasterManager.Dispose(); }
-                catch (Exception ex) { Console.WriteLine($"[GameRenderer] RasterManager dispose: {ex.Message}"); }
-                _rasterManager = null;
-            }
-
-            if (_rasterManager == null && rt != null)
-            {
-                _rasterManager = new VulkanRasterManager(rt, MinimalToolPreview, EnableParticles);
-            }
+            _ = EnsureRasterManagerForRenderTarget(rt);
 
             if (_currentUpscaler != null)
             {
                 _currentUpscaler.Resize(w, h, renderW, renderH);
             }
+        }
+
+        private VulkanRasterManager EnsureRasterManagerForRenderTarget(VulkanRTManager rt)
+        {
+            if (_rasterManager != null && ReferenceEquals(_rasterManager.BoundRt, rt))
+                return _rasterManager;
+
+            if (_isolatedRasterManager != null && ReferenceEquals(_isolatedRasterManager.BoundRt, rt))
+                return _isolatedRasterManager;
+
+            if (_rasterManager == null)
+            {
+                _rasterManager = new VulkanRasterManager(rt, MinimalToolPreview, EnableParticles);
+                return _rasterManager;
+            }
+
+            // Offscreen targets (cinematic export, embedded previews): keep the scene manager.
+            if (_isolatedRasterManager != null && !ReferenceEquals(_isolatedRasterManager.BoundRt, rt))
+            {
+                Console.WriteLine("[GameRenderer] Rebinding isolated RasterManager for a different offscreen RT.");
+                try { _isolatedRasterManager.Dispose(); }
+                catch (Exception ex) { Console.WriteLine($"[GameRenderer] Isolated RasterManager dispose: {ex.Message}"); }
+                _isolatedRasterManager = null;
+            }
+
+            if (_isolatedRasterManager == null)
+            {
+                _isolatedRasterManager = new VulkanRasterManager(rt, MinimalToolPreview, EnableParticles);
+                if (_rasterManager.RainGpu != null)
+                    _isolatedRasterManager.ShareRainGpu(_rasterManager.RainGpu);
+            }
+
+            return _isolatedRasterManager;
         }
 
         public void Dispose()
@@ -2004,6 +2044,8 @@ namespace Virtual3D.Draw
                 _instances.Remove(this);
             }
             _rasterManager?.Dispose();
+            try { _isolatedRasterManager?.Dispose(); } catch { }
+            _isolatedRasterManager = null;
             _rasterManagerDx12?.Dispose();
             _renderContextDx12?.Dispose();
             _rasterManager = null;

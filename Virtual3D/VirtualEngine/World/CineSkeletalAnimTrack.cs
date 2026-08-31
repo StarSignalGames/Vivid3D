@@ -382,6 +382,9 @@ namespace Virtual3D.World
             if (graph == null && context is CinePlaybackContext playback)
                 graph = playback.Graph;
             graph ??= CurrentScene.Graph;
+            // Animator.Seek() only updates bone locals — force a full bone-matrix pass even when
+            // the model root HasMoved is false (common for in-place skeletal clips).
+            graph?.InvalidateTransformCache();
             graph?.UpdateAnimationMatrices();
         }
 

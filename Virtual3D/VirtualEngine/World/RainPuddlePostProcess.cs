@@ -16,7 +16,8 @@ namespace Virtual3D.World
 
         public override void ApplyVulkan(VulkanRTManager rt, CommandBuffer cmd, Image sourceImage, ImageView sourceView, Image dstImage, ImageView dstView, CameraComponent camera)
         {
-            var gpu = RainWeatherGpu.Current;
+            var gpu = RainWeatherGpu.Current
+                ?? GameRenderer.Current?.RasterManager?.RainGpu;
             if (gpu == null || !gpu.Ready || (RainWeatherSettings.LiveIntensity < 0.02f && RainWeatherSettings.Wetness < 0.02f))
             {
                 RainWeatherGpu.CopyColor(rt, cmd, sourceImage, dstImage);
@@ -37,7 +38,9 @@ namespace Virtual3D.World
             bool ssrOn = GameRenderer.EnableCinematicSSR
                 || (GameRenderer.PostProcesses != null && GameRenderer.PostProcesses.Exists(p => p is CinematicSSR { Enabled: true }));
             gpu.RecordPuddle(cmd, sourceImage, sourceView, dstImage, dstView, viewProj, invViewProj, camPos,
-                new OpenTK.Mathematics.Vector2(rt.RenderWidth, rt.RenderHeight), ssrOn);
+                rt.MainDepthView,
+                new OpenTK.Mathematics.Vector2(rt.RenderWidth, rt.RenderHeight),
+                ssrOn);
         }
     }
 }
