@@ -46,7 +46,12 @@ layout(std140, set = 0, binding = 8) uniform SimParams
     uint  uActiveEmitterCount;
     uint  uTotalParticleCapacity;
     uint  uParticleTextureIndex;
-    uint  _pad1;
+    float uFrameDelta;
+    vec4  uWindIntensity;
+    vec4  uRainBoxCenter;
+    vec4  uRainBoxHalfExtents;
+    vec4  uRainMapOrigin;
+    vec4  uRainLight;
 } uSim;
 
 layout(location = 0) out vec4 vColor;
@@ -54,6 +59,8 @@ layout(location = 1) out vec2 vUV;
 layout(location = 2) flat out uint vTexIndex;
 layout(location = 3) flat out uint vTypeFlags;
 layout(location = 4) out float vRainFar;
+layout(location = 5) out vec2 vRainAtlas;
+layout(location = 6) out float vRainLit;
 
 vec3 unpackEndRgb(uint packed)
 {
@@ -125,18 +132,25 @@ void basisStretchedBillboard(vec3 pos, vec3 vel, vec3 camPos, vec3 camRight, out
     float len2 = dot(vel, vel);
     along = (len2 > 1e-10) ? vel * inversesqrt(len2) : vec3(0.0, -1.0, 0.0);
 
+    // Unity VFX: axisY = velocity, axisX = SafeCross(velocity, toCamera).
+    // Lock the sign to a world fallback so the quad cannot flip 180° and scribble loops.
+    vec3 fallback = cross(along, vec3(0.0, 0.0, 1.0));
+    float fb2 = dot(fallback, fallback);
+    if (fb2 < 1e-8)
+        fallback = cross(along, vec3(1.0, 0.0, 0.0));
+    fallback *= inversesqrt(max(dot(fallback, fallback), 1e-12));
+
     vec3 toCam = camPos - pos;
     across = cross(along, toCam);
     float ac2 = dot(across, across);
     if (ac2 < 1e-8)
+        across = fallback;
+    else
     {
-        across = cross(along, camRight);
-        ac2 = dot(across, across);
-        if (ac2 < 1e-8)
-            across = cross(along, vec3(1.0, 0.0, 0.0));
-        ac2 = max(dot(across, across), 1e-12);
+        across *= inversesqrt(ac2);
+        if (dot(across, fallback) < 0.0)
+            across = -across;
     }
-    across *= inversesqrt(ac2);
 }
 
 void main()
@@ -166,6 +180,8 @@ void main()
     uint mode = (p.TypeFlags >> 8) & 3u;
     bool stretch = (p.TypeFlags & (1u << 13)) != 0u;
     vRainFar = 0.0;
+    vRainAtlas = vec2(0.0);
+    vRainLit = 1.0;
 
     vec3 right = uSim.uCameraRight.xyz;
     vec3 up = uSim.uCameraUp.xyz;
@@ -208,20 +224,69 @@ void main()
             float speed = length(p.Velocity.xyz);
             float h0 = fract(sin(float(aliveIndex) * 12.9898) * 43758.5453);
             float h1 = fract(sin(float(aliveIndex) * 78.233) * 43758.5453);
-            // World length/width vary per drop so the field isn't a cloned stamp.
-            stretchAlong = mix(3.6, 8.0, clamp(speed / 10.0, 0.0, 1.0)) * mix(0.70, 1.28, h0);
-            stretchAcross = mix(0.38, 0.78, h1);
+            // Niagara/Unity: velocity-aligned sprite. Keep streaks thin — additive overlap
+            // of wide quads reads as a white curtain.
+            stretchAlong = mix(6.2, 10.5, clamp(speed / 10.0, 0.0, 1.0)) * mix(0.85, 1.12, h0);
+            stretchAcross = mix(0.30, 0.44, h1);
 
             float dist = length(p.Position.xyz - uSim.uCameraPosition.xyz);
-            // Do NOT fatten distant streaks to a constant pixel width — that kills perspective.
             vec3 camFwd = cross(uSim.uCameraRight.xyz, uSim.uCameraUp.xyz);
             float cf2 = dot(camFwd, camFwd);
             if (cf2 > 1e-8)
                 camFwd *= inversesqrt(cf2);
             float sinView = length(cross(along, camFwd));
-            stretchAlong *= mix(0.5, 1.0, sinView);
-            stretchAcross *= mix(1.12, 1.0, sinView);
-            vRainFar = smoothstep(5.0, 28.0, dist);
+            float sideOn = pow(clamp(sinView, 0.0, 1.0), 1.15);
+            stretchAlong *= mix(0.14, 1.0, sideOn);
+            stretchAcross *= mix(0.55, 1.0, sideOn);
+            float layer = p.Extra.y;
+            bool nearLayer = layer > 0.5 && layer < 1.5;
+            bool farLayer = layer > 1.5;
+            float depthW = smoothstep(2.5, 38.0, dist);
+            stretchAlong *= mix(1.06, 0.64, depthW);
+            stretchAcross *= mix(1.12, 0.72, depthW);
+            if (nearLayer)
+            {
+                stretchAlong *= 0.90;
+                stretchAcross *= 1.20;
+                vRainFar = 0.0;
+            }
+            else if (farLayer)
+            {
+                stretchAlong *= 0.74;
+                stretchAcross *= 0.80;
+                vRainFar = mix(0.40, 1.0, smoothstep(18.0, 58.0, dist));
+            }
+            else
+                vRainFar = smoothstep(16.0, 44.0, dist);
+
+            float uSize = fract(sin(float(aliveIndex) * 91.371) * 43758.5453);
+            float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - uSize)) / 4.5, 0.0, 1.0));
+            stretchAlong *= sizeMul;
+            stretchAcross *= mix(0.80, 1.08, sizeMul * 0.45);
+
+            // Garg atlas: columns = view vs fall, rows = lighting (back / side / top / ambient).
+            float viewAlong = clamp(abs(dot(camFwd, along)), 0.0, 1.0);
+            vec3 toCam = normalize(uSim.uCameraPosition.xyz - p.Position.xyz);
+            vec3 L = uSim.uRainLight.xyz;
+            float Llen = length(L);
+            if (Llen > 1e-5)
+                L *= inversesqrt(Llen);
+            else
+                L = vec3(0.2, 0.9, 0.3);
+            float backlit = clamp(dot(L, toCam), 0.0, 1.0);
+            float sideLit = 1.0 - abs(dot(L, along));
+            float col = clamp(viewAlong * 3.99, 0.0, 3.0);
+            float row = 3.0;
+            if (backlit > 0.45)
+                row = 0.0;
+            else if (sideLit > 0.55)
+                row = 1.0;
+            else if (L.y > 0.62)
+                row = 2.0;
+            float j = fract(sin(float(aliveIndex) * 12.9898) * 43758.5453);
+            col = clamp(floor(col + (j - 0.5) * 0.35), 0.0, 3.0);
+            vRainAtlas = vec2(col, row) / 4.0;
+            vRainLit = clamp(uSim.uRainLight.w, 0.28, 1.05) * mix(0.62, 1.05, backlit);
         }
     }
 
@@ -239,8 +304,12 @@ void main()
         float h2 = fract(sin(float(aliveIndex) * 37.719) * 24634.634);
         float nearW = 1.0 - vRainFar;
         // Additive billboards: far drops must add much less or the volume becomes a white curtain.
-        rgb *= mix(0.55, 1.0, nearW) * mix(0.80, 1.0, h2);
-        a *= mix(0.28, 0.85, nearW) * mix(0.65, 1.0, h2);
+        rgb *= mix(0.55, 0.88, nearW) * mix(0.85, 1.0, h2);
+        a *= mix(0.42, 0.78, nearW) * mix(0.80, 1.0, h2);
+        float uSize = fract(sin(float(aliveIndex) * 91.371) * 43758.5453);
+        float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - uSize)) / 4.5, 0.0, 1.0));
+        a *= mix(0.50, 1.0, smoothstep(0.38, 1.15, sizeMul));
+        rgb *= vRainLit;
     }
     else
         vRainFar = 0.0;

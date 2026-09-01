@@ -414,6 +414,9 @@ namespace Virtual3D.Draw.Particles
 
         public bool SpawnInBox { get; set; }
 
+        /// <summary>0 = mid follow volume, 1 = close camera, 2 = far. Packed into Extra.y for rain.</summary>
+        public int RainVolumeLayer { get; set; }
+
         /// <summary>OR'd into <see cref="TypeFlags"/> (rain wrap, splash snap, velocity stretch).</summary>
         public ParticleTypeFlags ExtraTypeFlags { get; set; }
 
@@ -466,6 +469,8 @@ namespace Virtual3D.Draw.Particles
             }
 
             float gravity = GravityEnabled ? Math.Max(0f, GravityScale) : 0f;
+            if ((ExtraTypeFlags & ParticleTypeFlags.WeatherRain) != 0)
+                collideMode = RainVolumeLayer;
             req.Params2 = new Vector4(Math.Max(0f, SpawnRadius), gravity, collideMode, collideParam);
 
             int mode = (int)OrientationMode;

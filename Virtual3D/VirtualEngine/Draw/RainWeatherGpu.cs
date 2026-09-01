@@ -10,7 +10,7 @@ namespace Virtual3D.Draw
 {
     /// <summary>
     /// GPU resources for camera-local rain: top-down ortho height map, basin mask, wave field,
-    /// puddle composite, and lens flecks.
+    /// puddle composite, far-field rain layers, haze, and lens flecks.
     /// Height is captured with a 1024² orthographic depth pass (Remember Me / Unity rain),
     /// not OpenCL rays — a 1024² map would be a million casts plus a CPU round-trip.
     /// </summary>
@@ -68,10 +68,10 @@ namespace Virtual3D.Draw
         private bool _reflectValid;
         private bool _reflectNeedsInit;
 
-        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wavePipe, _puddlePipe, _lensPipe;
-        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _waveLayout, _puddleLayout, _lensLayout;
-        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _waveSetLayout, _puddleSetLayout, _lensSetLayout;
-        private DescriptorSet _clearSet, _splatSet, _prepareSet, _waveSet, _puddleSet, _lensSet;
+        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wavePipe, _puddlePipe, _lensPipe, _volumePipe;
+        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _waveLayout, _puddleLayout, _lensLayout, _volumeLayout;
+        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _waveSetLayout, _puddleSetLayout, _lensSetLayout, _volumeSetLayout;
+        private DescriptorSet _clearSet, _splatSet, _prepareSet, _waveSet, _puddleSet, _lensSet, _volumeSet;
         private DescriptorPool _pool;
 
         public Image HeightImage => _height;
@@ -145,6 +145,7 @@ namespace Virtual3D.Draw
                 CreateWavePipe();
                 CreatePuddlePipe();
                 CreateLensPipe();
+                CreateVolumePipe();
                 _ready = true;
             }
             catch (Exception ex)
@@ -375,6 +376,57 @@ namespace Virtual3D.Draw
                 CamPos = new Vector4(camPos, 1f)
             };
             _vk.CmdPushConstants(cmd, _lensLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(LensPush), &pc);
+            _ = dstImage;
+            _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
+        }
+
+        public void RecordVolume(
+            CommandBuffer cmd,
+            ImageView sourceView,
+            ImageView depthView,
+            Image dstImage,
+            ImageView dstView,
+            Matrix4 invViewProj,
+            Vector2 screenSize,
+            Vector3 camPos,
+            Vector3 rainDir,
+            Vector3 lightDir)
+        {
+            if (!_ready)
+                return;
+            var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
+            var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = depthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
+            var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
+            var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
+            var writes = stackalloc WriteDescriptorSet[4];
+            writes[0] = SampledWrite(_volumeSet, 0, &color);
+            writes[1] = SampledWrite(_volumeSet, 1, &depth);
+            writes[2] = SampledWrite(_volumeSet, 2, &height);
+            writes[3] = StorageWrite(_volumeSet, 3, &output);
+            _vk.UpdateDescriptorSets(_device, 4, writes, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _volumePipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _volumeLayout, 0, 1, in _volumeSet, 0, null);
+            if (rainDir.LengthSquared < 1e-8f)
+                rainDir = new Vector3(0f, -1f, 0f);
+            else
+                rainDir.Normalize();
+            var pc = new VolumePush
+            {
+                InvViewProj = invViewProj,
+                OriginSize = new Vector4(
+                    MapOriginXz.X,
+                    MapOriginXz.Y,
+                    MapWorldSize,
+                    RainWeatherSettings.IndoorOcclusion ? 1f : 0f),
+                CamPos = new Vector4(camPos, RainWeatherSettings.LiveIntensity),
+                RainDirTime = new Vector4(
+                    rainDir.X,
+                    rainDir.Y,
+                    rainDir.Z,
+                    (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0)),
+                LightHaze = new Vector4(lightDir, 0f)
+            };
+            _vk.CmdPushConstants(cmd, _volumeLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(VolumePush), &pc);
             _ = dstImage;
             _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
         }
@@ -634,6 +686,18 @@ namespace Virtual3D.Draw
             _lensPipe = MakePipe("rain_lens.comp.spv", _lensLayout);
         }
 
+        private void CreateVolumePipe()
+        {
+            _volumeSetLayout = MakeLayout(
+                Bind(0, DescriptorType.CombinedImageSampler),
+                Bind(1, DescriptorType.CombinedImageSampler),
+                Bind(2, DescriptorType.CombinedImageSampler),
+                Bind(3, DescriptorType.StorageImage));
+            _volumeLayout = MakePipeLayout(_volumeSetLayout, (uint)sizeof(VolumePush));
+            _volumeSet = AllocSet(_volumeSetLayout);
+            _volumePipe = MakePipe("rain_volume.comp.spv", _volumeLayout);
+        }
+
         private static DescriptorSetLayoutBinding Bind(uint b, DescriptorType t) => new()
         {
             Binding = b,
@@ -757,6 +821,7 @@ namespace Virtual3D.Draw
             DestroyPipe(ref _wavePipe, ref _waveLayout, ref _waveSetLayout);
             DestroyPipe(ref _puddlePipe, ref _puddleLayout, ref _puddleSetLayout);
             DestroyPipe(ref _lensPipe, ref _lensLayout, ref _lensSetLayout);
+            DestroyPipe(ref _volumePipe, ref _volumeLayout, ref _volumeSetLayout);
             if (_pool.Handle != 0) _vk.DestroyDescriptorPool(_device, _pool, null);
             if (_sampler.Handle != 0) _vk.DestroySampler(_device, _sampler, null);
             if (_depthSampler.Handle != 0) _vk.DestroySampler(_device, _depthSampler, null);
@@ -835,6 +900,16 @@ namespace Virtual3D.Draw
             public float Pad1;
             public Vector4 OriginSize;
             public Vector4 CamPos;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct VolumePush
+        {
+            public Matrix4 InvViewProj;
+            public Vector4 OriginSize;
+            public Vector4 CamPos;
+            public Vector4 RainDirTime;
+            public Vector4 LightHaze;
         }
     }
 }

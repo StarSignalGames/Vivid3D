@@ -628,6 +628,7 @@ namespace Virtual3D.Core
             if (live == null) return;
             EnsureLivePostProcess(live, typeof(CinematicSSR), () => new CinematicSSR { Enabled = false, DebugMode = 0 });
             EnsureLivePostProcess(live, typeof(RainPuddlePostProcess), () => new RainPuddlePostProcess { Enabled = false });
+            EnsureLivePostProcess(live, typeof(RainVolumePostProcess), () => new RainVolumePostProcess { Enabled = false });
             EnsureLivePostProcess(live, typeof(RainLensPostProcess), () => new RainLensPostProcess { Enabled = false });
             EnsureLivePostProcess(live, typeof(CinematicMotionBlur), () => new CinematicMotionBlur
             {

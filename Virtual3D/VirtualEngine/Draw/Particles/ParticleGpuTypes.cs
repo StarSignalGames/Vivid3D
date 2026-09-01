@@ -259,6 +259,9 @@ namespace Virtual3D.Draw.Particles
 
         /// <summary>xy = height-map world origin XZ, z = indoor flag, w = capture eye Y.</summary>
         public Vector4 RainMapOrigin;
+
+        /// <summary>xyz = incoming light direction (photons), w = luminance 0–2 (Garg lighting index).</summary>
+        public Vector4 RainLight;
     }
 
     /// <summary>

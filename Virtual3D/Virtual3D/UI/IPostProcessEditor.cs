@@ -205,7 +205,7 @@ namespace Virtual3D.UI
 
             foreach (var effect in EnumerateEffects())
             {
-                var item = _categorySelector.AddItem(effect.Name, () => SelectEffect(effect));
+                var item = _categorySelector.AddItem(Loc.T(effect.Name), () => SelectEffect(effect));
                 item.Tag = effect;
 
                 var cb = new ICheckbox { IsChecked = effect.Enabled, Size = new Vector2(16, 16) };

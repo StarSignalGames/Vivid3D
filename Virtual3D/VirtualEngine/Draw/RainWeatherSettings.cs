@@ -40,6 +40,10 @@ namespace Virtual3D.Draw
         /// <summary>Half-height of the camera-following rain box (meters).</summary>
         public static float RainBoxHeight { get; set; } = 32f;
 
+        /// <summary>World-space rain follow volume (half-extents, meters). Keep in sync with particle_simulate.comp.</summary>
+        public const float RainFollowRadius = 26f;
+        public const float RainFollowHalfHeight = 22f;
+
         public static float LiveIntensity => Enabled ? Math.Clamp(Intensity, 0f, 1f) : 0f;
 
         public static void Tick(float dt)

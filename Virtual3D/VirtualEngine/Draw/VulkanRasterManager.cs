@@ -1745,7 +1745,7 @@ namespace Virtual3D.Draw
             }
             RainWeatherSystem.SyncPostProcesses();
 
-            if (!RecordGpuParticleSimulation(cmd, view, vulkanProj, invView))
+            if (!RecordGpuParticleSimulation(cmd, view, vulkanProj, invView, registry))
                 return;
 
             if (ShouldDeferParticleDrawForHybrid)
@@ -1764,7 +1764,7 @@ namespace Virtual3D.Draw
             && _rt.HybridHdrImage.Handle != 0
             && GameRenderer.Current is { HasAnyRTNodes: true, SkipRaytracePass: false };
 
-        private bool RecordGpuParticleSimulation(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView)
+        private bool RecordGpuParticleSimulation(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView, ECSRegistry? registry)
         {
             if (_particleSystem == null)
                 return false;
@@ -1842,6 +1842,7 @@ namespace Virtual3D.Draw
                 RainMapOrigin = _rainGpu != null
                     ? new Vector4(_rainGpu.MapOriginXz.X, _rainGpu.MapOriginXz.Y, RainWeatherSettings.IndoorOcclusion ? 1f : 0f, _rainGpu.CaptureYTop)
                     : Vector4.Zero,
+                RainLight = ResolveRainLight(registry),
             };
 
             // CPU bridge: collide with wall-clock dt (not TimeScale) so cine time tracks
@@ -1863,6 +1864,30 @@ namespace Virtual3D.Draw
 
             _particleSystem.RecordComputeFrame(cmd, dt, simParams, particleSlot);
             return true;
+        }
+
+        private static Vector4 ResolveRainLight(ECSRegistry? registry)
+        {
+            Vector3 dir = new Vector3(0.22f, 0.88f, 0.35f);
+            float amt = 0.75f;
+            if (registry != null)
+            {
+                for (int i = 0; i < registry.EntityCount; i++)
+                {
+                    if (!registry.EntityActive[i])
+                        continue;
+                    if ((registry.ComponentMask[i] & ECSRegistry.MaskLight) == 0)
+                        continue;
+                    ref var light = ref registry.Lights[i];
+                    if (light.Type != Light3DType.Directional)
+                        continue;
+                    if (light.Direction.LengthSquared > 1e-8f)
+                        dir = light.Direction.Normalized();
+                    amt = Math.Clamp(light.Intensity * 0.4f, 0.28f, 2.0f);
+                    break;
+                }
+            }
+            return new Vector4(dir.X, dir.Y, dir.Z, amt);
         }
 
         private void RecordGpuParticleDraws(

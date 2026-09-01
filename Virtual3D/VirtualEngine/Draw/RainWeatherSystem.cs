@@ -8,10 +8,13 @@ namespace Virtual3D.Draw
 {
     /// <summary>
     /// Owns the camera-following rain + splash GPU emitters driven by <see cref="RainWeatherSettings"/>.
+    /// Close / mid / far world boxes so the field has density at the lens and depth toward the horizon.
     /// </summary>
     public sealed class RainWeatherSystem
     {
+        private QuadParticleEmitter? _rainNear;
         private QuadParticleEmitter? _rain;
+        private QuadParticleEmitter? _rainFar;
         private QuadParticleEmitter? _splash;
         private ParticleSystemManager? _bound;
         private bool _registered;
@@ -37,56 +40,58 @@ namespace Virtual3D.Draw
 
             EnsureCreated();
             gpu.UpdateBox(cameraPos, cameraForward);
-            Vector3 half = gpu.BoxHalfExtents;
-            Vector3 center = gpu.BoxCenter;
-            var box = Matrix4.CreateTranslation(center) * Matrix4.CreateScale(half.X, half.Y, half.Z);
 
             float i = RainWeatherSettings.LiveIntensity;
             Vector3 wind = RainWeatherSettings.Wind;
+            float fall = -(6.6f + i * 3.2f);
+            Tex2D atlas = RainStreakAtlas.Get();
 
-            if (_rain != null)
+            ConfigureRain(
+                _rainNear!,
+                cameraPos + new Vector3(0f, 1.6f, 0f),
+                new Vector3(7f, 8f, 7f),
+                size: 0.034f,
+                alpha: 0.50f + i * 0.10f,
+                layer: 1,
+                spawnRate: 50_000f,
+                atlas,
+                wind,
+                fall);
+
+            ConfigureRain(
+                _rain!,
+                cameraPos + new Vector3(0f, 5f, 0f),
+                new Vector3(22f, 18f, 22f),
+                size: 0.018f,
+                alpha: 0.36f + i * 0.08f,
+                layer: 0,
+                spawnRate: 95_000f,
+                atlas,
+                wind,
+                fall);
+
+            ConfigureRain(
+                _rainFar!,
+                cameraPos + new Vector3(0f, 8f, 0f),
+                new Vector3(42f, 26f, 42f),
+                size: 0.012f,
+                alpha: 0.24f + i * 0.06f,
+                layer: 2,
+                spawnRate: 75_000f,
+                atlas,
+                wind,
+                fall);
+
+            if (!_rainPrewarmed)
             {
-                _rain.IsActive = true;
-                _rain.SpawnMode = ParticleSpawnMode3D.Constant;
-                _rain.SpawnRate = (900f + i * 2800f) * Math.Clamp(half.Y / 16f, 0.85f, 3.5f);
-                _rain.MaxParticles = 65536;
-                _rain.Lifetime = 10f;
-                _rain.Size = 0.042f;
-                _rain.EndSize = 0.036f;
-                _rain.StartColor = new Vector4(0.78f, 0.84f, 0.92f, 0.40f + i * 0.12f);
-                _rain.EndColor = new Vector4(0.78f, 0.84f, 0.92f, 0.40f + i * 0.12f);
-                // Already at terminal velocity (NASA / Gunn–Kinzer: ~2 m/s drizzle, ~6.5 m/s
-                // typical 2 mm drops, ~9–10 m/s max). Extra gravity would keep speeding them up.
-                _rain.GravityEnabled = false;
-                _rain.GravityScale = 0f;
-                float fall = -(5.4f + i * 3.6f); // 5.4–9.0 m/s from light rain to storm
-                _rain.InitialVelocityMin = new Vector3(wind.X - 0.35f, fall - 0.8f, wind.Z - 0.35f);
-                _rain.InitialVelocityMax = new Vector3(wind.X + 0.35f, fall + 0.4f, wind.Z + 0.35f);
-                _rain.OrientationMode = ParticleBillboardOrientation.FaceCameraDirection;
-                _rain.SpawnInBox = true;
-                _rain.ExtraTypeFlags = ParticleTypeFlags.WeatherRain | ParticleTypeFlags.VelocityStretch;
-                if (GameManager.BlankWhite != null)
-                    _rain.Texture = GameManager.BlankWhite;
-                _rain.WorldTransform = box;
-                _rain.Position = center;
-                _rain.FreezeRenderPose();
-                if (!_rainPrewarmed)
-                {
-                    // Fill the column as if rain had already been falling (scene load / play).
-                    float fallSpeed = Math.Max(4f, 5.4f + i * 3.6f);
-                    float fillSec = Math.Clamp(2f * half.Y / fallSpeed, 3.5f, 5.5f);
-                    _rain.Accumulator += _rain.SpawnRate * fillSec;
-                    _rainPrewarmed = true;
-                }
-                else
-                {
-                    // Immortal drops recycle in simulate. Keeping SpawnRate on filled the
-                    // 262k pool in ~20s, overflowed alive-index buffers, and looked like
-                    // the height map "broke" (rain only visible looking up, puddles junk).
-                    _rain.SpawnRate = 0f;
-                }
+                _rainNear!.Accumulator += 3072f;
+                _rain!.Accumulator += 4096f;
+                _rainFar!.Accumulator += 3072f;
+                _rainPrewarmed = true;
             }
 
+            Vector3 splashCenter = new Vector3(cameraPos.X, cameraPos.Y + 5f, cameraPos.Z);
+            Vector3 splashHalf = new Vector3(22f, 18f, 22f);
             bool wantSplash = RainWeatherSettings.Splashes && i > 0.08f;
             if (_splash != null)
             {
@@ -106,27 +111,65 @@ namespace Virtual3D.Draw
                 _splash.OrientationMode = ParticleBillboardOrientation.FaceCamera;
                 _splash.SpawnInBox = true;
                 _splash.ExtraTypeFlags = ParticleTypeFlags.WeatherSplash;
-                // Flatten splash box onto the ground slab of the rain volume.
-                var splashBox = Matrix4.CreateTranslation(new Vector3(center.X, center.Y - half.Y * 0.65f, center.Z))
-                    * Matrix4.CreateScale(half.X * 0.92f, 0.35f, half.Z * 0.92f);
+                var splashBox = Matrix4.CreateTranslation(new Vector3(splashCenter.X, splashCenter.Y - splashHalf.Y * 0.65f, splashCenter.Z))
+                    * Matrix4.CreateScale(splashHalf.X * 0.92f, 0.35f, splashHalf.Z * 0.92f);
                 _splash.WorldTransform = splashBox;
-                _splash.Position = new Vector3(center.X, center.Y - half.Y * 0.65f, center.Z);
+                _splash.Position = new Vector3(splashCenter.X, splashCenter.Y - splashHalf.Y * 0.65f, splashCenter.Z);
                 _splash.FreezeRenderPose();
             }
 
             if (!_registered || _bound.RegisteredEmitterCount == 0)
             {
+                if (_rainNear != null) particles.RegisterEmitter(_rainNear);
                 if (_rain != null) particles.RegisterEmitter(_rain);
+                if (_rainFar != null) particles.RegisterEmitter(_rainFar);
                 if (_splash != null) particles.RegisterEmitter(_splash);
                 _registered = true;
             }
+        }
+
+        private static void ConfigureRain(
+            QuadParticleEmitter e,
+            Vector3 center,
+            Vector3 half,
+            float size,
+            float alpha,
+            int layer,
+            float spawnRate,
+            Tex2D atlas,
+            Vector3 wind,
+            float fall)
+        {
+            e.IsActive = true;
+            e.SpawnMode = ParticleSpawnMode3D.Constant;
+            e.SpawnRate = spawnRate;
+            e.MaxParticles = 180000;
+            e.Lifetime = 10f;
+            e.Size = size;
+            e.EndSize = size * 0.9f;
+            e.StartColor = new Vector4(0.74f, 0.82f, 0.92f, alpha);
+            e.EndColor = new Vector4(0.74f, 0.82f, 0.92f, alpha);
+            e.GravityEnabled = false;
+            e.GravityScale = 0f;
+            e.InitialVelocityMin = new Vector3(wind.X - 0.35f, fall - 0.8f, wind.Z - 0.35f);
+            e.InitialVelocityMax = new Vector3(wind.X + 0.35f, fall + 0.4f, wind.Z + 0.35f);
+            e.OrientationMode = ParticleBillboardOrientation.FaceCamera;
+            e.SpawnInBox = true;
+            e.RainVolumeLayer = layer;
+            e.ExtraTypeFlags = ParticleTypeFlags.WeatherRain | ParticleTypeFlags.VelocityStretch;
+            e.Texture = atlas;
+            e.WorldTransform = Matrix4.CreateTranslation(center) * Matrix4.CreateScale(half.X, half.Y, half.Z);
+            e.Position = center;
+            e.FreezeRenderPose();
         }
 
         public void Unregister()
         {
             if (_bound != null)
             {
+                if (_rainNear != null) _bound.UnregisterEmitter(_rainNear);
                 if (_rain != null) _bound.UnregisterEmitter(_rain);
+                if (_rainFar != null) _bound.UnregisterEmitter(_rainFar);
                 if (_splash != null) _bound.UnregisterEmitter(_splash);
             }
             _registered = false;
@@ -146,9 +189,10 @@ namespace Virtual3D.Draw
                     puddle.Enabled = rain && RainWeatherSettings.PuddleAmount > 0.02f;
                 else if (pp is RainLensPostProcess lens)
                     lens.Enabled = RainWeatherSettings.LensFlecks && RainWeatherSettings.LiveIntensity > 0.02f;
+                else if (pp is RainVolumePostProcess volume)
+                    volume.Enabled = RainWeatherSettings.LiveIntensity > 0.02f;
             }
 
-            // Sample Cinematic SSR's output: puddles must run after it in the ping-pong chain.
             int ssrIdx = list.FindIndex(p => p is CinematicSSR);
             int puddleIdx = list.FindIndex(p => p is RainPuddlePostProcess);
             if (ssrIdx >= 0 && puddleIdx >= 0 && puddleIdx < ssrIdx)
@@ -159,11 +203,30 @@ namespace Virtual3D.Draw
                     ssrIdx--;
                 list.Insert(Math.Min(ssrIdx + 1, list.Count), puddlePp);
             }
+
+            int volIdx = list.FindIndex(p => p is RainVolumePostProcess);
+            puddleIdx = list.FindIndex(p => p is RainPuddlePostProcess);
+            int lensIdx = list.FindIndex(p => p is RainLensPostProcess);
+            if (volIdx >= 0)
+            {
+                var vol = list[volIdx];
+                list.RemoveAt(volIdx);
+                int insert = list.Count;
+                puddleIdx = list.FindIndex(p => p is RainPuddlePostProcess);
+                lensIdx = list.FindIndex(p => p is RainLensPostProcess);
+                if (lensIdx >= 0)
+                    insert = lensIdx;
+                else if (puddleIdx >= 0)
+                    insert = puddleIdx + 1;
+                list.Insert(Math.Min(insert, list.Count), vol);
+            }
         }
 
         private void EnsureCreated()
         {
+            _rainNear ??= new QuadParticleEmitter();
             _rain ??= new QuadParticleEmitter();
+            _rainFar ??= new QuadParticleEmitter();
             _splash ??= new QuadParticleEmitter();
         }
     }

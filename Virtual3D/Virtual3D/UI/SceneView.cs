@@ -786,6 +786,7 @@ namespace VirtualEditor.UI
                 DebugMode = 0
             });
             GameRenderer.InstancePostProcesses.Add(new RainPuddlePostProcess { Enabled = false });
+            GameRenderer.InstancePostProcesses.Add(new RainVolumePostProcess { Enabled = false });
             GameRenderer.InstancePostProcesses.Add(new RainLensPostProcess { Enabled = false });
             if (!useDx12)
             {

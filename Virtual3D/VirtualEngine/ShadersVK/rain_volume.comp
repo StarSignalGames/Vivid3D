@@ -1,0 +1,87 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Exponential rain haze only (Graphics Gems). Camera-centered cylinder/sphere
+// streak layers always look like one heading-locked curtain — near rain is particles.
+
+layout(set = 0, binding = 0) uniform sampler2D uColor;
+layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 2) uniform sampler2D uHeight;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uOut;
+
+layout(push_constant) uniform PC
+{
+    mat4 uInvViewProj;
+    vec4 uOriginSize;    // xy origin XZ, z worldSize, w indoor
+    vec4 uCamPos;        // xyz cam, w intensity
+    vec4 uRainDirTime;
+    vec4 uLightHaze;
+} pc;
+
+vec3 ReconstructWorld(vec2 uv, float depth)
+{
+    vec2 ndc = uv * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vec4 world4 = pc.uInvViewProj * vec4(ndc, depth, 1.0);
+    return world4.xyz / max(abs(world4.w), 1e-8);
+}
+
+bool ColumnBlocksRain(vec2 worldXz)
+{
+    float mapSize = max(1.0, pc.uOriginSize.z);
+    vec2 hUv = (worldXz - pc.uOriginSize.xy) / mapSize + 0.5;
+    hUv.x = 1.0 - hUv.x;
+    if (hUv.x <= 0.0 || hUv.x >= 1.0 || hUv.y <= 0.0 || hUv.y >= 1.0)
+        return false;
+    vec4 hn = textureLod(uHeight, hUv, 0.0);
+    float y = hn.r;
+    float ny = hn.b * 2.0 - 1.0;
+    if (y <= -500.0 || y >= 4000.0 || ny <= 0.42)
+        return false;
+    return pc.uCamPos.y < y - 0.55;
+}
+
+bool CameraSheltered()
+{
+    if (pc.uOriginSize.w < 0.5)
+        return false;
+    vec2 xz = pc.uCamPos.xz;
+    int hits = 0;
+    hits += ColumnBlocksRain(xz) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(2.2, 0.0)) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(-2.2, 0.0)) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(0.0, 2.2)) ? 1 : 0;
+    hits += ColumnBlocksRain(xz + vec2(0.0, -2.2)) ? 1 : 0;
+    return hits >= 3;
+}
+
+void main()
+{
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(uOut);
+    if (pix.x >= size.x || pix.y >= size.y)
+        return;
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(size);
+    vec3 color = textureLod(uColor, uv, 0.0).rgb;
+    float rawDepth = textureLod(uDepth, uv, 0.0).r;
+    float intensity = clamp(pc.uCamPos.w, 0.0, 1.0);
+
+    if (intensity < 0.02 || CameraSheltered())
+    {
+        imageStore(uOut, pix, vec4(color, 1.0));
+        return;
+    }
+
+    vec3 world = ReconstructWorld(uv, rawDepth);
+    float dist = length(world - pc.uCamPos.xyz);
+    bool sky = rawDepth >= 0.9999;
+
+    vec3 hazeCol = vec3(0.50, 0.58, 0.66);
+    float haze = 1.0 - exp(-dist * (0.003 + intensity * 0.008));
+    if (sky)
+        haze *= 0.45;
+    color = mix(color, hazeCol, haze * intensity * 0.28);
+
+    imageStore(uOut, pix, vec4(color, 1.0));
+}

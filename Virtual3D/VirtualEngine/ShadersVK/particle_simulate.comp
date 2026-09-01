@@ -279,10 +279,8 @@ void main()
         if (!found)
             p.Age += dt;
     }
-    else if (!isRain)
-    {
+    else
         p.Age += dt;
-    }
 
     if (p.Age >= p.MaxAge)
     {
@@ -300,6 +298,22 @@ void main()
             p.TypeFlags |= (1u << 4); // Dead
             gParticles.Particles[idx] = p;
 
+            int deadSlot = atomicAdd(gCnt.DeadCount, 1);
+            if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
+                gDead.Indices[deadSlot] = idx;
+            return;
+        }
+    }
+
+    // Immortal rain from a denser session can fill the pool; shed until the visual budget.
+    if (isRain && gCnt.PrevAliveQuadCount > 42000u)
+    {
+        float kill = fract(sin(float(idx) * 78.233 + float(uSim.uFrameIndex) * 0.31) * 43758.5453);
+        if (kill < 0.15)
+        {
+            p.TypeFlags &= ~(1u << 3);
+            p.TypeFlags |= (1u << 4);
+            gParticles.Particles[idx] = p;
             int deadSlot = atomicAdd(gCnt.DeadCount, 1);
             if (deadSlot >= 0 && uint(deadSlot) < uSim.uTotalParticleCapacity)
                 gDead.Indices[deadSlot] = idx;
@@ -449,16 +463,25 @@ void main()
 
         if (isRain)
         {
-            vec3 rel = p.Position.xyz - boxC;
-            // Wrap XZ so density follows the camera. Do NOT wrap Y — that stacked every
-            // recycled drop on the box lid (a visible "plane of rain" when looking up).
-            rel.x -= (2.0 * boxH.x) * floor((rel.x + boxH.x) / (2.0 * boxH.x));
-            rel.z -= (2.0 * boxH.z) * floor((rel.z + boxH.z) / (2.0 * boxH.z));
-            p.Position.x = boxC.x + rel.x;
-            p.Position.z = boxC.z + rel.z;
+            // Follow-camera wrap: close / mid / far world boxes (Extra.y = 1 / 0 / 2).
+            float layer = p.Extra.y;
+            bool nearLayer = layer > 0.5 && layer < 1.5;
+            bool farLayer = layer > 1.5;
+            vec3 wrapH = nearLayer ? vec3(7.0, 8.0, 7.0)
+                : (farLayer ? vec3(42.0, 26.0, 42.0) : vec3(22.0, 18.0, 22.0));
+            vec3 wrapC = nearLayer
+                ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 1.6, uSim.uCameraPosition.z)
+                : (farLayer
+                    ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 8.0, uSim.uCameraPosition.z)
+                    : vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 5.0, uSim.uCameraPosition.z));
+            vec3 rel = p.Position.xyz - wrapC;
+            rel.x -= (2.0 * wrapH.x) * floor((rel.x + wrapH.x) / (2.0 * wrapH.x));
+            rel.z -= (2.0 * wrapH.z) * floor((rel.z + wrapH.z) / (2.0 * wrapH.z));
+            p.Position.x = wrapC.x + rel.x;
+            p.Position.z = wrapC.z + rel.z;
 
             bool hitGround = false;
-            float groundY = boxC.y - boxH.y;
+            float groundY = wrapC.y - wrapH.y;
             bool validH = false;
             if (hasHeight)
             {
@@ -478,35 +501,29 @@ void main()
                         hitGround = true;
                 }
             }
-            // Voids have no height hit — let drops fall the full box, then recycle.
-            // Recycling at camera height made void rain hover and drift with the wind.
-            if (p.Position.y < boxC.y - boxH.y || hitGround || rainAgeRecycle)
+            if (p.Position.y < wrapC.y - wrapH.y || hitGround || rainAgeRecycle)
             {
-                // Respawn through the whole air column (including below the camera).
-                // The previous "upper 18–97%" band sat entirely above the camera
-                // (box center is cam+12), so after the first hits the storm only
-                // existed when looking up.
                 float hsh = fract(sin(float(idx) * 12.9898 + float(uSim.uFrameIndex) * 0.13) * 43758.5453);
-                float top = boxC.y + boxH.y * 0.95;
-                float bot = boxC.y - boxH.y * 0.38;
+                float top = wrapC.y + wrapH.y * 0.95;
+                float bot = wrapC.y - wrapH.y * 0.38;
                 if (validH)
                     bot = max(bot, groundY + 1.8);
                 bot = min(bot, top - 2.0);
                 p.Position.y = mix(bot, top, hsh);
                 if (validH)
                     p.Position.y = max(p.Position.y, groundY + 1.8);
-                float fall = -(5.4 + clamp(uSim.uWindIntensity.w, 0.0, 1.0) * 3.6);
+                float fall = -(6.6 + clamp(uSim.uWindIntensity.w, 0.0, 1.0) * 3.2);
                 p.Velocity.y = fall;
                 p.Velocity.xz = uSim.uWindIntensity.xz;
                 p.Age = 0.0;
             }
-            else if (p.Position.y > boxC.y + boxH.y)
+            else if (p.Position.y > wrapC.y + wrapH.y)
             {
                 float hsh = fract(sin(float(idx) * 91.7) * 43758.5453);
-                float top = boxC.y + boxH.y * 0.95;
-                float bot = boxC.y - boxH.y * 0.20;
+                float top = wrapC.y + wrapH.y * 0.95;
+                float bot = wrapC.y - wrapH.y * 0.20;
                 p.Position.y = mix(bot, top, hsh);
-                p.Velocity.y = min(p.Velocity.y, -5.5);
+                p.Velocity.y = min(p.Velocity.y, -6.6);
             }
         }
         else if (isSplash && hasHeight)

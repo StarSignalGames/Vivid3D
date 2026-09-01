@@ -963,6 +963,7 @@ Puddle Radius
 Rain
 Rain Intensity
 Rain Splashes
+Rain Volume
 Rain Wind X
 Rain Wind Z
 Rain, splashes, and puddles follow the active camera.

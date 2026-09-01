@@ -160,9 +160,9 @@ void main()
     uint count = min(requested, min(budget, 8192u)); // hard cap for dispatch safety
 
     uint typeFlagsReq = uint(r.IdTypeMaxSpawn.y);
-    // Rain is immortal and recycles. MaxParticles is a *total* live budget, not a
-    // per-frame spawn cap — otherwise the 262k pool fills in ~20s.
-    if ((typeFlagsReq & (1u << 11)) != 0u && gCnt.PrevAliveQuadCount >= budget)
+    // Rain is immortal. Shared live cap so close/mid/far can all fill without
+    // stacking into a white additive curtain.
+    if ((typeFlagsReq & (1u << 11)) != 0u && gCnt.PrevAliveQuadCount >= 42000u)
         count = 0u;
     bool reqLightning = (typeFlagsReq & (1u << 2)) != 0u;
     bool reqForceField = (typeFlagsReq & (1u << 5)) != 0u;
