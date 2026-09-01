@@ -1583,6 +1583,14 @@ namespace Virtual3D.Draw
         /// </summary>
         public void CaptureParticlePosesForFrame(GameGraph? graph)
         {
+            if (GameManager.CineExportInProgress && _particleSystem != null)
+            {
+                ParticleFXNode.RegisterAllEmittersInGraph(graph, _particleSystem);
+                float exportDt = GameManager.CineExportFrameDelta;
+                if (exportDt > 1e-5f)
+                    ParticleFXNode.TickAllPlaybackInGraph(graph, exportDt, _particleSystem);
+            }
+
             ParticleFXNode.SyncAllGpuEmittersInGraph(graph);
             _particleSystem?.FreezeEmitterRenderPoses();
         }
@@ -1787,7 +1795,12 @@ namespace Virtual3D.Draw
             // here (it may already be scaled by GameManager.Update).
             long now = Stopwatch.GetTimestamp();
             float dt;
-            if (_lastParticleFallbackTick == 0)
+            if (GameManager.CineExportInProgress && GameManager.CineExportFrameDelta > 1e-5f)
+            {
+                dt = GameManager.CineExportFrameDelta;
+                _lastParticleFallbackTick = now;
+            }
+            else if (_lastParticleFallbackTick == 0)
             {
                 _lastParticleFallbackTick = now;
                 dt = 1.0f / 60.0f;

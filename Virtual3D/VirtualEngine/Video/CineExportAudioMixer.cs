@@ -1,10 +1,30 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using OpenTK.Mathematics;
 using Virtual3D.Audio;
 
 namespace Virtual3D.Video
 {
+    public sealed class CineExportSpatialVoice
+    {
+        public string FilePath { get; init; } = "";
+        public Vector3 Position { get; init; }
+        public float Volume { get; init; } = 1f;
+        public float MaxDistance { get; init; } = 50f;
+        public float Pitch { get; init; } = 1f;
+        public bool Playing { get; init; }
+        public bool Looping { get; init; }
+    }
+
+    public sealed class CineExportSpatialFrame
+    {
+        public Vector3 ListenerPos { get; init; }
+        public Vector3 ListenerForward { get; init; }
+        public Vector3 ListenerRight { get; init; }
+        public List<CineExportSpatialVoice> Voices { get; init; } = new();
+    }
+
     /// <summary>Decodes export audio segments to PCM and mixes to stereo float at the export sample rate.</summary>
     public static class CineExportAudioMixer
     {
@@ -31,6 +51,163 @@ namespace Virtual3D.Video
 
             NormalizePeak(mix, 0.98f);
             return mix;
+        }
+
+        /// <summary>
+        /// Mix scene 3D sounds onto an existing stereo buffer using per-video-frame listener/source poses.
+        /// </summary>
+        public static void Mix3D(float[] mix, IReadOnlyList<CineExportSpatialFrame> frames, float videoDt)
+        {
+            if (mix == null || mix.Length < 2 || frames == null || frames.Count == 0 || videoDt <= 1e-6f)
+                return;
+
+            int totalFrames = mix.Length / 2;
+            var decoded = new Dictionary<string, RawSoundData>(StringComparer.OrdinalIgnoreCase);
+
+            int voiceCount = 0;
+            for (int f = 0; f < frames.Count; f++)
+                voiceCount = Math.Max(voiceCount, frames[f].Voices.Count);
+
+            if (voiceCount == 0)
+                return;
+
+            var firstPlay = new int[voiceCount];
+            Array.Fill(firstPlay, -1);
+            for (int f = 0; f < frames.Count; f++)
+            {
+                var fr = frames[f];
+                for (int v = 0; v < fr.Voices.Count; v++)
+                {
+                    if (fr.Voices[v].Playing && firstPlay[v] < 0)
+                        firstPlay[v] = f;
+                }
+            }
+
+            for (int d = 0; d < totalFrames; d++)
+            {
+                double t = d / (double)ExportSampleRate;
+                float vf = (float)(t / videoDt);
+                int i0 = Math.Clamp((int)Math.Floor(vf), 0, frames.Count - 1);
+                int i1 = Math.Min(i0 + 1, frames.Count - 1);
+                float frac = Math.Clamp(vf - i0, 0f, 1f);
+
+                var a = frames[i0];
+                var b = frames[i1];
+                Vector3 lpos = Vector3.Lerp(a.ListenerPos, b.ListenerPos, frac);
+                Vector3 lfwd = LerpDir(a.ListenerForward, b.ListenerForward, frac, -Vector3.UnitZ);
+                Vector3 lrt = LerpDir(a.ListenerRight, b.ListenerRight, frac, Vector3.UnitX);
+
+                int n = Math.Min(a.Voices.Count, b.Voices.Count);
+                for (int v = 0; v < n; v++)
+                {
+                    if (firstPlay[v] < 0)
+                        continue;
+
+                    var va = a.Voices[v];
+                    var vb = b.Voices[v];
+                    bool playing = frac < 0.5f ? va.Playing : vb.Playing;
+                    if (!playing)
+                        continue;
+
+                    string path = frac < 0.5f ? va.FilePath : vb.FilePath;
+                    if (string.IsNullOrWhiteSpace(path))
+                        continue;
+
+                    if (!decoded.TryGetValue(path, out RawSoundData raw))
+                    {
+                        if (!TryDecodePcm(path, out raw))
+                            continue;
+                        decoded[path] = raw;
+                    }
+
+                    if (raw.PCM == null || raw.PCM.Length == 0 || raw.SampleRate == 0 || raw.Channels == 0)
+                        continue;
+
+                    int bytesPerSample = Math.Max(1, (int)(raw.BitsPerSample / 8));
+                    int channels = (int)raw.Channels;
+                    int frameSize = channels * bytesPerSample;
+                    if (frameSize <= 0)
+                        continue;
+
+                    int srcFrames = raw.PCM.Length / frameSize;
+                    double fileDur = srcFrames / (double)raw.SampleRate;
+                    if (fileDur <= 1e-4)
+                        continue;
+
+                    double srcTime = t - firstPlay[v] * videoDt;
+                    if (srcTime < 0)
+                        continue;
+
+                    bool looping = frac < 0.5f ? va.Looping : vb.Looping;
+                    if (looping)
+                        srcTime %= fileDur;
+                    else if (srcTime >= fileDur)
+                        continue;
+
+                    float pitch = Math.Max(0.01f, va.Pitch + (vb.Pitch - va.Pitch) * frac);
+                    srcTime *= pitch;
+
+                    if (looping)
+                    {
+                        srcTime %= fileDur;
+                        if (srcTime < 0)
+                            srcTime += fileDur;
+                    }
+                    else if (srcTime >= fileDur)
+                        continue;
+
+                    double srcFrameExact = srcTime * raw.SampleRate;
+                    int srcFrame0 = (int)Math.Floor(srcFrameExact);
+                    if (srcFrame0 < 0 || srcFrame0 >= srcFrames)
+                        continue;
+                    int srcFrame1 = looping
+                        ? (srcFrame0 + 1) % srcFrames
+                        : Math.Min(srcFrame0 + 1, srcFrames - 1);
+                    float sfrac = (float)(srcFrameExact - srcFrame0);
+
+                    ReadStereoSample(raw, srcFrame0, bytesPerSample, channels, out float sl0, out float sr0);
+                    ReadStereoSample(raw, srcFrame1, bytesPerSample, channels, out float sl1, out float sr1);
+                    float sl = sl0 + (sl1 - sl0) * sfrac;
+                    float sr = sr0 + (sr1 - sr0) * sfrac;
+                    float mono = (sl + sr) * 0.5f;
+
+                    Vector3 spos = Vector3.Lerp(va.Position, vb.Position, frac);
+                    float vol = Math.Clamp(va.Volume + (vb.Volume - va.Volume) * frac, 0f, 2f);
+                    float maxDist = Math.Max(0.1f, va.MaxDistance + (vb.MaxDistance - va.MaxDistance) * frac);
+                    Vector3 toSrc = spos - lpos;
+                    float dist = toSrc.Length;
+                    float gain = vol * GameAudio.DistanceGain(dist, maxDist);
+                    if (gain <= 1e-5f)
+                        continue;
+
+                    float pan = 0f;
+                    if (dist > 1e-4f)
+                    {
+                        Vector3 dir = toSrc / dist;
+                        pan = Math.Clamp(Vector3.Dot(dir, lrt), -1f, 1f);
+                        // Behind the listener: slight extra attenuation, keep stereo.
+                        float front = Vector3.Dot(dir, lfwd);
+                        if (front < 0f)
+                            gain *= 0.65f + 0.35f * (1f + front);
+                    }
+
+                    float ang = (pan * 0.5f + 0.5f) * (MathF.PI * 0.5f);
+                    float lg = gain * MathF.Cos(ang);
+                    float rg = gain * MathF.Sin(ang);
+
+                    int di = d * 2;
+                    mix[di] += mono * lg;
+                    mix[di + 1] += mono * rg;
+                }
+            }
+
+            NormalizePeak(mix, 0.98f);
+        }
+
+        private static Vector3 LerpDir(Vector3 a, Vector3 b, float t, Vector3 fallback)
+        {
+            Vector3 d = Vector3.Lerp(a, b, t);
+            return d.LengthSquared > 1e-8f ? Vector3.Normalize(d) : fallback;
         }
 
         private static void AddSegmentToMix(float[] mix, int totalFrames, CineExportAudioSegment seg, RawSoundData raw)

@@ -299,7 +299,13 @@ namespace Virtual3D.Draw.Particles
             AllocateGlobalResources();
         }
 
-        public void RegisterEmitter(GpuParticleEmitter emitter) => _emitterRegistry.Add(emitter);
+        public void RegisterEmitter(GpuParticleEmitter emitter)
+        {
+            if (emitter == null)
+                return;
+            emitter.BindGpuPool(this);
+            _emitterRegistry.Add(emitter);
+        }
         public void UnregisterEmitter(GpuParticleEmitter emitter) => _emitterRegistry.Remove(emitter);
 
         /// <summary>

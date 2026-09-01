@@ -68,6 +68,9 @@ namespace Virtual3D.Core
         /// <summary>True while the cinematic editor is exporting to video (forces sync GPU render).</summary>
         public static bool CineExportInProgress { get; set; }
 
+        /// <summary>Seconds per exported video frame while <see cref="CineExportInProgress"/>.</summary>
+        public static float CineExportFrameDelta { get; set; }
+
         /// <summary>When true, export captures overlays on black — no Scene View 3D render.</summary>
         public static bool CineExportOverlayOnly { get; set; }
         /// <summary>Currently playing cinematic (editor preview or in-game EventRunner), if any.</summary>

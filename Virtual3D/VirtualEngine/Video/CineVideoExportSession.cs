@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenTK.Mathematics;
 using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.World;
@@ -43,6 +45,7 @@ namespace Virtual3D.Video
         private CineMp4Encoder? _encoder;
         private float[]? _audioMix;
         private bool _hasAudio;
+        private readonly List<CineExportSpatialFrame> _spatialFrames = new();
         private bool _encodeOnMainThread;
         private bool _encodeFinalized;
         private string _outputPath = "";
@@ -105,6 +108,7 @@ namespace Virtual3D.Video
             _encoder = null;
             _audioMix = null;
             _hasAudio = false;
+            _spatialFrames.Clear();
             _encodeOnMainThread = false;
             _encodeFinalized = false;
 
@@ -124,6 +128,7 @@ namespace Virtual3D.Video
             _wasOverlayOnly = GameManager.CineExportOverlayOnly;
 
             GameManager.CineExportInProgress = true;
+            GameManager.CineExportFrameDelta = _frameDt;
             GameManager.CineExportOverlayOnly = IsOverlayOnlyExport(cine);
             context.OfflineExport = true;
             context.Cinematic = cine;
@@ -132,6 +137,7 @@ namespace Virtual3D.Video
             GameManager.ActiveCinematicContext = context;
 
             cine.BeginOfflineExport(context);
+            SoundNode.PrepareForCineExport(context.Graph ?? CurrentScene.Graph);
 
             CineVideoTrack.StopAllActive();
             CineTextTrack.StopAllActive();
@@ -383,6 +389,7 @@ namespace Virtual3D.Video
             _cine!.ApplyTracksAtTime(t, _context);
             GameManager.ActiveCinematic = _cine;
             GameManager.ActiveCinematicContext = _context;
+            CaptureSpatialAudioSnapshot();
 
             if (_captureFrame == null ||
                 !_captureFrame(_width, _height, out byte[]? bgra, out int outW, out int outH) ||
@@ -394,6 +401,49 @@ namespace Virtual3D.Video
 
             packet = new CineExportFramePacket(bgra, outW, outH);
             return true;
+        }
+
+        private void CaptureSpatialAudioSnapshot()
+        {
+            var graph = _context!.Graph ?? CurrentScene.Graph;
+            CameraComponent? cam = _context.ActiveCamera3DOverride ?? CurrentScene.ActiveCamera;
+            GraphNode? owner = cam?.Owner;
+            Vector3 pos = owner?.WorldPosition ?? Vector3.Zero;
+            Vector3 fwd = owner?.Forward ?? -Vector3.UnitZ;
+            Vector3 right = owner?.Right ?? Vector3.UnitX;
+            if (fwd.LengthSquared > 1e-8f)
+                fwd.Normalize();
+            if (right.LengthSquared > 1e-8f)
+                right.Normalize();
+
+            var frame = new CineExportSpatialFrame
+            {
+                ListenerPos = pos,
+                ListenerForward = fwd,
+                ListenerRight = right,
+                Voices = new List<CineExportSpatialVoice>()
+            };
+
+            SoundNode.CollectForCineExport(graph, sound =>
+            {
+                string? path = sound.GetResolvedAudioFile();
+                if (path == null)
+                    return;
+
+                bool playing = sound.IsSoundPlaying || sound.MixInCineExport || sound.StartOnPlay;
+                frame.Voices.Add(new CineExportSpatialVoice
+                {
+                    FilePath = path,
+                    Position = sound.WorldPosition,
+                    Volume = sound.Volume,
+                    MaxDistance = sound.MaxDistance,
+                    Pitch = sound.Pitch,
+                    Playing = playing,
+                    Looping = sound.Looping
+                });
+            });
+
+            _spatialFrames.Add(frame);
         }
 
         private void StartCpuEncodeWorker()
@@ -451,6 +501,8 @@ namespace Virtual3D.Video
                     if (_hasAudio && _audioMix != null)
                     {
                         SetPhase(CineVideoExportPhase.Encoding, 0.97f, "Encoding audio…");
+                        if (_spatialFrames.Count > 0)
+                            CineExportAudioMixer.Mix3D(_audioMix, _spatialFrames, _frameDt);
                         _encoder.WriteAudioFloatInterleaved(_audioMix, CineExportAudioMixer.ExportSampleRate);
                     }
 
@@ -520,6 +572,7 @@ namespace Virtual3D.Video
             GameManager.CineExportOverlayOnly = _wasOverlayOnly;
             _context.OfflineExport = _wasExport;
             GameManager.CineExportInProgress = _wasGlobalExport;
+            GameManager.CineExportFrameDelta = 0f;
 
             _cine.EndOfflineExport(_context);
             _cine.Seek(_savedTime, _context, applyTracks: true);

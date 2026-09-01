@@ -229,6 +229,66 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// Register existing GPU emitters onto another particle system without reloading assets.
+        /// Used by cinematic video export, which rasterizes on an isolated RT/manager.
+        /// </summary>
+        public static void RegisterAllEmittersInGraph(GameGraph? graph, ParticleSystemManager? particles)
+        {
+            if (graph == null || particles == null)
+                return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is ParticleFXNode pfx)
+                {
+                    foreach (var fx in pfx._effects)
+                        fx.Register(particles);
+                }
+                else if (node is ParticleEffectInstance fx)
+                {
+                    fx.Register(particles);
+                }
+
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+        }
+
+        /// <summary>Advance CPU FX playback (loops / one-shots) without a full graph Update.</summary>
+        public static void TickAllPlaybackInGraph(GameGraph? graph, float dt, ParticleSystemManager? particles)
+        {
+            if (graph == null || dt <= 0f)
+                return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is ParticleFXNode pfx)
+                {
+                    foreach (var fx in pfx.Effects)
+                    {
+                        if (fx.IsPlaying)
+                            fx.TickPlayback(dt, particles ?? pfx._particles);
+                    }
+                }
+                else if (node is ParticleEffectInstance fx &&
+                         fx.IsPlaying &&
+                         node.Parent is not ParticleFXNode)
+                {
+                    fx.TickPlayback(dt, particles);
+                }
+
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    Walk(child);
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+        }
+
+        /// <summary>
         /// Stop and unregister every Particle FX node (and standalone FX instances) in the graph.
         /// Call before <see cref="GameGraph.Roots"/> is cleared so GPU emitters do not keep firing.
         /// </summary>

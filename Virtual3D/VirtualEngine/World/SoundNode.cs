@@ -124,6 +124,13 @@ namespace Virtual3D.World
         public bool StartOnPlay { get; set; } = true;
 
         /// <summary>
+        /// When true, cinematic video export mixes this source even if OpenAL is not playing
+        /// (offline export, or GameAudio not initialized).
+        /// </summary>
+        [Browsable(false)]
+        public bool MixInCineExport { get; set; }
+
+        /// <summary>
         /// When true, this node's pitch follows cinematic time tracks / global time scale.
         /// Default true so in-flight world sounds (e.g. fans) slow with time tracks.
         /// </summary>
@@ -231,6 +238,75 @@ namespace Virtual3D.World
 
             foreach (var root in graph.Roots)
                 WalkSync(root);
+        }
+
+        /// <summary>Resolved filesystem path for export mixing, or null if missing.</summary>
+        public string? GetResolvedAudioFile()
+        {
+            if (string.IsNullOrWhiteSpace(_audioPath))
+                return null;
+            string path = ResolveAudioPath(_audioPath);
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                return path;
+
+            try
+            {
+                string resolved = ResourceManager.GetPath(_audioPath);
+                if (!string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved))
+                    return resolved;
+            }
+            catch { }
+
+            return null;
+        }
+
+        /// <summary>Start looping StartOnPlay world sounds so offline export can mix them.</summary>
+        public static void PrepareForCineExport(GameGraph? graph)
+        {
+            if (graph == null)
+                return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is SoundNode sound &&
+                    sound.StartOnPlay &&
+                    sound.GetResolvedAudioFile() != null)
+                {
+                    sound.MixInCineExport = true;
+                    if (sound.Looping && !sound.IsSoundPlaying)
+                        sound.Play();
+                }
+
+                foreach (var child in node.Children)
+                {
+                    if (child is GraphNode gn)
+                        Walk(gn);
+                }
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
+        }
+
+        public static void CollectForCineExport(GameGraph? graph, Action<SoundNode> visit)
+        {
+            if (graph == null || visit == null)
+                return;
+
+            void Walk(GraphNode node)
+            {
+                if (node is SoundNode sound)
+                    visit(sound);
+
+                foreach (var child in node.Children)
+                {
+                    if (child is GraphNode gn)
+                        Walk(gn);
+                }
+            }
+
+            foreach (var root in graph.Roots)
+                Walk(root);
         }
 
         private static void WalkSync(GraphNode node)

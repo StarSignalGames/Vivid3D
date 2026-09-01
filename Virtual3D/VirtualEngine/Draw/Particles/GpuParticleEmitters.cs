@@ -185,6 +185,7 @@ namespace Virtual3D.Draw.Particles
 
         private Vector3 _prevUploadedPosition;
         private bool _hasPrevUploadedPosition;
+        private ParticleSystemManager? _boundGpuPool;
 
         /// <summary>
         /// Random spawn volume radius in meters. 0 = all particles spawn at the emitter origin.
@@ -248,6 +249,20 @@ namespace Virtual3D.Draw.Particles
             _prevUploadedPosition = position;
             _hasPrevUploadedPosition = true;
         }
+
+        /// <summary>
+        /// Singleton FX (afterburner shells, tip ribbons) spawn once into a GPU pool.
+        /// Cinematic export uses a separate empty pool — re-arm so they appear there too.
+        /// </summary>
+        internal void BindGpuPool(ParticleSystemManager pool)
+        {
+            if (pool == null || ReferenceEquals(_boundGpuPool, pool))
+                return;
+            _boundGpuPool = pool;
+            ArmRespawnForGpuPool();
+        }
+
+        protected virtual void ArmRespawnForGpuPool() { }
 
         /// <summary>
         /// Keeps a timed emitter's spawn window aligned with an external clock
@@ -569,6 +584,8 @@ namespace Virtual3D.Draw.Particles
 
         /// <summary>Call when the FX stops so the next PlayOnce can spawn a fresh tip trail.</summary>
         public void NotifyStopped() => _tipSpawned = false;
+
+        protected override void ArmRespawnForGpuPool() => _tipSpawned = false;
 
         public override ParticleSpawnRequest BuildSpawnRequest(float deltaTime)
         {
@@ -1328,6 +1345,12 @@ namespace Virtual3D.Draw.Particles
 
         /// <summary>Call when the FX stops so the next PlayOnce can spawn a fresh shell + ribbon.</summary>
         public void NotifyStopped()
+        {
+            _shellSpawned = false;
+            _ribbonSpawned = false;
+        }
+
+        protected override void ArmRespawnForGpuPool()
         {
             _shellSpawned = false;
             _ribbonSpawned = false;

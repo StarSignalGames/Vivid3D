@@ -207,6 +207,7 @@ namespace Virtual3D.World
             if (Keyframes.Count > 0 && IsEnabled && !IsMuted)
             {
                 Evaluate(0f).ApplyTo(node, DriveWorldPosition);
+                node.MixInCineExport = true;
                 if (!node.IsSoundPlaying)
                     node.Play();
                 _begunByTrack = true;
@@ -223,6 +224,8 @@ namespace Virtual3D.World
             if (StopAtEndOfCine || !GameCine.CommittingFinalState)
             {
                 node?.StopSound();
+                if (node != null)
+                    node.MixInCineExport = false;
                 _begunByTrack = false;
             }
 
@@ -247,6 +250,7 @@ namespace Virtual3D.World
 
             var pose = Evaluate(time);
             pose.ApplyTo(node, DriveWorldPosition);
+            node.MixInCineExport = true;
 
             // Start once per playback/scrub session. Non-looping clips that finish stay stopped.
             // Looping clips that drop out are restarted.
