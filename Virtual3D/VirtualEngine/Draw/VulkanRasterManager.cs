@@ -8647,12 +8647,12 @@ namespace Virtual3D.Draw
                 ref var renderable = ref registry.Renderables[e];
                 if (_rainHeightCaptureAllOpaque)
                 {
-                    if (renderable.Mesh == null || !IsRasterVisibleKind(renderable.RenderKind))
+                    if (renderable.Mesh == null)
                         continue;
-                    // Grid / ExcludeFromShadows sky proxies fill a downward ortho at fake high Y.
-                    // Terrain is included even when it does not cast shadows.
-                    bool terrain = renderable.Material is MaterialTerrain;
-                    if (!terrain && IsExcludedFromShadowCasting(renderable.Mesh))
+                    // Include floors that do not cast shadows. Only skip the editor grid
+                    // (and sky spheres) so the collision map still sees ground planes.
+                    var gridMesh = GetGridMesh?.Invoke();
+                    if (gridMesh != null && ReferenceEquals(renderable.Mesh, gridMesh))
                         continue;
                 }
                 else if (!IsRasterShadowCaster(renderable))

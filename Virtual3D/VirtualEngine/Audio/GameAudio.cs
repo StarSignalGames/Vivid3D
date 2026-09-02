@@ -263,6 +263,7 @@ namespace Virtual3D.Audio
 
             SoundNode.SyncAllInScene();
             SpatialAudio.RefreshAll();
+            RainWeatherAudio.Tick(dt);
         }
 
         /// <summary>
@@ -376,6 +377,8 @@ namespace Virtual3D.Audio
         public static unsafe void Shutdown()
         {
             if (!IsInitialized) return;
+
+            RainWeatherAudio.Stop();
 
             if (_context != null)
             {

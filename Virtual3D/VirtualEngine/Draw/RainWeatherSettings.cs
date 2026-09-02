@@ -9,7 +9,7 @@ namespace Virtual3D.Draw
     /// </summary>
     public static class RainWeatherSettings
     {
-        public const int HeightMapResolution = 1024;
+        public const int HeightMapResolution = 4096;
         public const int WaveMapResolution = 256;
 
         public static bool Enabled { get; set; }
@@ -56,6 +56,7 @@ namespace Virtual3D.Draw
         public static void ResetToDefaults()
         {
             Enabled = false;
+            Virtual3D.Audio.RainWeatherAudio.Stop();
             Intensity = 0.55f;
             Wind = new Vector3(1.8f, 0f, 0.4f);
             Wetness = 0f;

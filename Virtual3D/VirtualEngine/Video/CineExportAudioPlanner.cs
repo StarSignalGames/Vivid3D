@@ -14,6 +14,7 @@ namespace Virtual3D.Video
         public double SourceStart { get; init; }
         public double Duration { get; init; }
         public float Volume { get; init; } = 1f;
+        public bool Looping { get; init; }
     }
 
     /// <summary>

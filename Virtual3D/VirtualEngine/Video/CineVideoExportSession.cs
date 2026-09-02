@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenTK.Mathematics;
+using Virtual3D.Audio;
 using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.World;
@@ -46,6 +47,7 @@ namespace Virtual3D.Video
         private float[]? _audioMix;
         private bool _hasAudio;
         private readonly List<CineExportSpatialFrame> _spatialFrames = new();
+        private float _rainShelter;
         private bool _encodeOnMainThread;
         private bool _encodeFinalized;
         private string _outputPath = "";
@@ -109,6 +111,7 @@ namespace Virtual3D.Video
             _audioMix = null;
             _hasAudio = false;
             _spatialFrames.Clear();
+            _rainShelter = 0f;
             _encodeOnMainThread = false;
             _encodeFinalized = false;
 
@@ -416,12 +419,29 @@ namespace Virtual3D.Video
             if (right.LengthSquared > 1e-8f)
                 right.Normalize();
 
+            float rainVol = 0f;
+            string rainPath = "";
+            if (RainWeatherAudio.TryGetExportLoop(out rainPath, out float openVol))
+            {
+                float target = RainWeatherAudio.IsShelteredAt(pos, graph) ? 1f : 0f;
+                float dt = Math.Max(_frameDt, 1f / 120f);
+                _rainShelter += (target - _rainShelter) * (1f - MathF.Exp(-7f * dt));
+                _rainShelter = Math.Clamp(_rainShelter, 0f, 1f);
+                rainVol = openVol * (1f - 0.5f * _rainShelter);
+            }
+            else
+            {
+                _rainShelter = 0f;
+            }
+
             var frame = new CineExportSpatialFrame
             {
                 ListenerPos = pos,
                 ListenerForward = fwd,
                 ListenerRight = right,
-                Voices = new List<CineExportSpatialVoice>()
+                Voices = new List<CineExportSpatialVoice>(),
+                RainVolume = rainVol,
+                RainFilePath = rainPath
             };
 
             SoundNode.CollectForCineExport(graph, sound =>

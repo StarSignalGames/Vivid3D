@@ -445,6 +445,7 @@ namespace Virtual3D.Draw.Particles
             _billboardOverlayPipeline = CreateGraphicsPipeline(
                 bytecode.BillboardVert!, bytecode.BillboardFrag!, _graphicsPipelineLayout,
                 PrimitiveTopology.TriangleStrip,
+                depthTest: false,
                 overlayLinearDepthOut: true);
 
             _ribbonOverlayPipeline = CreateGraphicsPipeline(

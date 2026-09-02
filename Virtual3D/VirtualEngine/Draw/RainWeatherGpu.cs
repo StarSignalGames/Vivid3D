@@ -11,8 +11,8 @@ namespace Virtual3D.Draw
     /// <summary>
     /// GPU resources for camera-local rain: top-down ortho height map, basin mask, wave field,
     /// puddle composite, far-field rain layers, haze, and lens flecks.
-    /// Height is captured with a 1024² orthographic depth pass (Remember Me / Unity rain),
-    /// not OpenCL rays — a 1024² map would be a million casts plus a CPU round-trip.
+    /// Height is captured with a 4096² orthographic depth pass (Remember Me / Unity rain),
+    /// not OpenCL rays — a 4096² map would be tens of millions of casts plus a CPU round-trip.
     /// </summary>
     public sealed unsafe class RainWeatherGpu : IDisposable
     {
@@ -146,6 +146,7 @@ namespace Virtual3D.Draw
                 CreatePuddlePipe();
                 CreateLensPipe();
                 CreateVolumePipe();
+                RainSplashFlipbook.Get().EnsureGpuUpload();
                 _ready = true;
             }
             catch (Exception ex)
@@ -170,9 +171,13 @@ namespace Virtual3D.Draw
             BoxCenter = new Vector3(cameraPos.X, cameraPos.Y + 12f, cameraPos.Z);
             MapWorldSize = radius * 2.15f;
             var desiredOrigin = new Vector2(BoxCenter.X, BoxCenter.Z);
-            if (!_originInitialized || (desiredOrigin - _stableOriginXz).LengthSquared > 0.4f * 0.4f)
+            float texel = MapWorldSize / Math.Max(1, HeightRes);
+            float snap = Math.Max(texel * 8f, 0.12f);
+            if (!_originInitialized || (desiredOrigin - _stableOriginXz).LengthSquared > snap * snap)
             {
-                _stableOriginXz = desiredOrigin;
+                _stableOriginXz = new Vector2(
+                    MathF.Round(desiredOrigin.X / texel) * texel,
+                    MathF.Round(desiredOrigin.Y / texel) * texel);
                 _originInitialized = true;
             }
             MapOriginXz = _stableOriginXz;
@@ -243,8 +248,7 @@ namespace Virtual3D.Draw
         }
 
         public static bool PuddleReflectionsNeedSnapshot =>
-            RainWeatherSettings.PuddleAmount > 0.02f
-            && (RainWeatherSettings.LiveIntensity > 0.02f || RainWeatherSettings.Wetness > 0.02f);
+            RainWeatherSettings.LiveIntensity > 0.02f || RainWeatherSettings.Wetness > 0.02f;
 
         /// <summary>Copy scene HDR before particles are drawn into it. Puddle reflections sample this.</summary>
         public void CaptureReflectColor(CommandBuffer cmd, Image src, VulkanRTManager renderRt)
@@ -332,7 +336,8 @@ namespace Virtual3D.Draw
                 PuddleAmount = RainWeatherSettings.PuddleAmount,
                 Indoor = RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
                 Wetness = RainWeatherSettings.Wetness,
-                HasSsr = cinematicSsrOn ? 1f : 0f
+                HasSsr = cinematicSsrOn ? 1f : 0f,
+                Splashes = RainWeatherSettings.Splashes ? 1f : 0f
             };
             _vk.CmdPushConstants(cmd, _puddleLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PuddlePush), &pc);
             _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
@@ -398,12 +403,25 @@ namespace Virtual3D.Draw
             var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = depthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
             var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
             var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
-            var writes = stackalloc WriteDescriptorSet[4];
+
+            Tex2D atlas = RainSplashFlipbook.Get();
+            atlas.EnsureGpuUpload();
+            var vkAtlas = atlas.VulkanTexture;
+            bool haveAtlas = vkAtlas != null && vkAtlas.ImageView.Handle != 0;
+            var splash = new DescriptorImageInfo
+            {
+                Sampler = _sampler,
+                ImageView = haveAtlas ? vkAtlas!.ImageView : _heightView,
+                ImageLayout = haveAtlas ? ImageLayout.ShaderReadOnlyOptimal : ImageLayout.General
+            };
+
+            var writes = stackalloc WriteDescriptorSet[5];
             writes[0] = SampledWrite(_volumeSet, 0, &color);
             writes[1] = SampledWrite(_volumeSet, 1, &depth);
             writes[2] = SampledWrite(_volumeSet, 2, &height);
             writes[3] = StorageWrite(_volumeSet, 3, &output);
-            _vk.UpdateDescriptorSets(_device, 4, writes, 0, null);
+            writes[4] = SampledWrite(_volumeSet, 4, &splash);
+            _vk.UpdateDescriptorSets(_device, 5, writes, 0, null);
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _volumePipe);
             _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _volumeLayout, 0, 1, in _volumeSet, 0, null);
             if (rainDir.LengthSquared < 1e-8f)
@@ -424,7 +442,7 @@ namespace Virtual3D.Draw
                     rainDir.Y,
                     rainDir.Z,
                     (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0)),
-                LightHaze = new Vector4(lightDir, 0f)
+                LightHaze = new Vector4(lightDir, (RainWeatherSettings.Splashes && haveAtlas) ? 1f : 0f)
             };
             _vk.CmdPushConstants(cmd, _volumeLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(VolumePush), &pc);
             _ = dstImage;
@@ -692,7 +710,8 @@ namespace Virtual3D.Draw
                 Bind(0, DescriptorType.CombinedImageSampler),
                 Bind(1, DescriptorType.CombinedImageSampler),
                 Bind(2, DescriptorType.CombinedImageSampler),
-                Bind(3, DescriptorType.StorageImage));
+                Bind(3, DescriptorType.StorageImage),
+                Bind(4, DescriptorType.CombinedImageSampler));
             _volumeLayout = MakePipeLayout(_volumeSetLayout, (uint)sizeof(VolumePush));
             _volumeSet = AllocSet(_volumeSetLayout);
             _volumePipe = MakePipe("rain_volume.comp.spv", _volumeLayout);
@@ -888,7 +907,7 @@ namespace Virtual3D.Draw
             public float Indoor;
             public float Wetness;
             public float HasSsr;
-            public float Pad1;
+            public float Splashes;
         }
 
         [StructLayout(LayoutKind.Sequential)]

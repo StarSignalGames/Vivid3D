@@ -23,6 +23,9 @@ namespace Virtual3D.Video
         public Vector3 ListenerForward { get; init; }
         public Vector3 ListenerRight { get; init; }
         public List<CineExportSpatialVoice> Voices { get; init; } = new();
+        /// <summary>2D rain bed gain this video frame (0 = silent, already includes indoor duck).</summary>
+        public float RainVolume { get; init; }
+        public string RainFilePath { get; init; } = "";
     }
 
     /// <summary>Decodes export audio segments to PCM and mixes to stereo float at the export sample rate.</summary>
@@ -62,15 +65,26 @@ namespace Virtual3D.Video
                 return;
 
             int totalFrames = mix.Length / 2;
-            var decoded = new Dictionary<string, RawSoundData>(StringComparer.OrdinalIgnoreCase);
 
             int voiceCount = 0;
             for (int f = 0; f < frames.Count; f++)
                 voiceCount = Math.Max(voiceCount, frames[f].Voices.Count);
 
-            if (voiceCount == 0)
-                return;
+            if (voiceCount > 0)
+                MixSpatialVoices(mix, totalFrames, frames, videoDt, voiceCount);
 
+            MixRainBed(mix, totalFrames, frames, videoDt);
+            NormalizePeak(mix, 0.98f);
+        }
+
+        private static void MixSpatialVoices(
+            float[] mix,
+            int totalFrames,
+            IReadOnlyList<CineExportSpatialFrame> frames,
+            float videoDt,
+            int voiceCount)
+        {
+            var decoded = new Dictionary<string, RawSoundData>(StringComparer.OrdinalIgnoreCase);
             var firstPlay = new int[voiceCount];
             Array.Fill(firstPlay, -1);
             for (int f = 0; f < frames.Count; f++)
@@ -200,8 +214,68 @@ namespace Virtual3D.Video
                     mix[di + 1] += mono * rg;
                 }
             }
+        }
 
-            NormalizePeak(mix, 0.98f);
+        private static void MixRainBed(
+            float[] mix,
+            int totalFrames,
+            IReadOnlyList<CineExportSpatialFrame> frames,
+            float videoDt)
+        {
+            string path = "";
+            bool any = false;
+            for (int f = 0; f < frames.Count; f++)
+            {
+                if (frames[f].RainVolume > 1e-4f)
+                    any = true;
+                if (string.IsNullOrWhiteSpace(path) && !string.IsNullOrWhiteSpace(frames[f].RainFilePath))
+                    path = frames[f].RainFilePath;
+            }
+
+            if (!any || string.IsNullOrWhiteSpace(path) || !TryDecodePcm(path, out RawSoundData raw))
+                return;
+            if (raw.PCM == null || raw.PCM.Length == 0 || raw.SampleRate == 0 || raw.Channels == 0)
+                return;
+
+            int bytesPerSample = Math.Max(1, (int)(raw.BitsPerSample / 8));
+            int channels = (int)raw.Channels;
+            int frameSize = channels * bytesPerSample;
+            if (frameSize <= 0)
+                return;
+
+            int srcFrames = raw.PCM.Length / frameSize;
+            double fileDur = srcFrames / (double)raw.SampleRate;
+            if (fileDur <= 1e-4)
+                return;
+
+            for (int d = 0; d < totalFrames; d++)
+            {
+                double t = d / (double)ExportSampleRate;
+                float vf = (float)(t / videoDt);
+                int i0 = Math.Clamp((int)Math.Floor(vf), 0, frames.Count - 1);
+                int i1 = Math.Min(i0 + 1, frames.Count - 1);
+                float frac = Math.Clamp(vf - i0, 0f, 1f);
+                float vol = Math.Clamp(frames[i0].RainVolume + (frames[i1].RainVolume - frames[i0].RainVolume) * frac, 0f, 2f);
+                if (vol <= 1e-5f)
+                    continue;
+
+                double srcTime = t % fileDur;
+                if (srcTime < 0)
+                    srcTime += fileDur;
+                double srcFrameExact = srcTime * raw.SampleRate;
+                int srcFrame0 = (int)Math.Floor(srcFrameExact);
+                if (srcFrame0 < 0)
+                    continue;
+                srcFrame0 %= srcFrames;
+                int srcFrame1 = (srcFrame0 + 1) % srcFrames;
+                float sfrac = (float)(srcFrameExact - Math.Floor(srcFrameExact));
+
+                ReadStereoSample(raw, srcFrame0, bytesPerSample, channels, out float l0, out float r0);
+                ReadStereoSample(raw, srcFrame1, bytesPerSample, channels, out float l1, out float r1);
+                int di = d * 2;
+                mix[di] += (l0 + (l1 - l0) * sfrac) * vol;
+                mix[di + 1] += (r0 + (r1 - r0) * sfrac) * vol;
+            }
         }
 
         private static Vector3 LerpDir(Vector3 a, Vector3 b, float t, Vector3 fallback)
@@ -233,19 +307,38 @@ namespace Virtual3D.Video
                 if (dstFrame < 0 || dstFrame >= totalFrames)
                     continue;
 
-                // Map export timeline sample → source file time (linear interpolation resample).
                 double srcTime = seg.SourceStart + d / (double)ExportSampleRate;
                 double srcFrameExact = srcTime * srcRate;
+
+                if (seg.Looping && srcFrames > 0 && srcRate > 1e-4)
+                {
+                    double fileDur = srcFrames / srcRate;
+                    if (fileDur > 1e-4)
+                    {
+                        srcTime %= fileDur;
+                        if (srcTime < 0)
+                            srcTime += fileDur;
+                        srcFrameExact = srcTime * srcRate;
+                    }
+                }
 
                 if (srcFrameExact < 0)
                     continue;
 
                 int srcFrame0 = (int)Math.Floor(srcFrameExact);
-                if (srcFrame0 >= srcFrames)
+                if (srcFrame0 < 0)
                     continue;
+                if (srcFrame0 >= srcFrames)
+                {
+                    if (!seg.Looping)
+                        continue;
+                    srcFrame0 %= srcFrames;
+                }
 
-                int srcFrame1 = Math.Min(srcFrame0 + 1, srcFrames - 1);
-                float frac = (float)(srcFrameExact - srcFrame0);
+                int srcFrame1 = seg.Looping
+                    ? (srcFrame0 + 1) % srcFrames
+                    : Math.Min(srcFrame0 + 1, srcFrames - 1);
+                float frac = (float)(srcFrameExact - Math.Floor(srcFrameExact));
 
                 ReadStereoSample(raw, srcFrame0, bytesPerSample, channels, out float l0, out float r0);
                 ReadStereoSample(raw, srcFrame1, bytesPerSample, channels, out float l1, out float r1);

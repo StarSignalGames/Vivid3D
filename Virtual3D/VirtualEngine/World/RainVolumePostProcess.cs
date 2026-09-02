@@ -5,7 +5,7 @@ using Virtual3D.Draw;
 
 namespace Virtual3D.World
 {
-    /// <summary>Far-field scrolling rain layers + exponential rain haze (Remember Me / Graphics Gems).</summary>
+    /// <summary>Distance rain haze. Ground impacts are wetness + raindrop refraction in the puddle pass.</summary>
     public class RainVolumePostProcess : PostProcess
     {
         public override string Name => "Rain Volume";

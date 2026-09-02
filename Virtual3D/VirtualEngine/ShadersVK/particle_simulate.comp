@@ -444,6 +444,7 @@ void main()
         vel += uSim.uGravityDrag.xyz * (gravityScale * dt);
 
         bool isSplash = (p.TypeFlags & (1u << 12)) != 0u;
+        bool isMist = (p.TypeFlags & (1u << 14)) != 0u;
         if (!isRain)
             vel *= exp(-uSim.uGravityDrag.w * dt);
         vec3 boxC = uSim.uRainBoxCenter.xyz;
@@ -455,11 +456,16 @@ void main()
         if (isRain)
         {
             vec3 wind = uSim.uWindIntensity.xyz;
+            float j0 = fract(sin(float(idx) * 12.9898) * 43758.5453);
+            float j1 = fract(sin(float(idx) * 78.233) * 43758.5453);
+            // Unique slant per drop (wind + turbulence). Constant bias, not a vortex.
+            wind.xz += (vec2(j0, j1) - 0.5) * 1.25;
             vel.xz = mix(vel.xz, wind.xz, 1.0 - exp(-2.4 * dt));
         }
 
         p.Velocity.xyz = vel;
-        p.Position.xyz += vel * dt;
+        if (!isMist)
+            p.Position.xyz += vel * dt;
 
         if (isRain)
         {
@@ -526,30 +532,87 @@ void main()
                 p.Velocity.y = min(p.Velocity.y, -6.6);
             }
         }
-        else if (isSplash && hasHeight)
+        else if (isMist)
         {
-            vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
-            uv.x = 1.0 - uv.x;
-            vec4 hn = textureLod(uRainHeight, clamp(uv, vec2(0.001), vec2(0.999)), 0.0);
-            float ny = hn.b * 2.0 - 1.0;
-            float groundY = hn.r;
-            bool valid = groundY > -500.0 && groundY < 4000.0 && ny > 0.55;
-            if (!valid)
+            float fallbackY = uSim.uCameraPosition.y - 1.45;
+            float lifeT = clamp(p.Age / max(p.MaxAge, 0.01), 0.0, 1.0);
+            float puff = smoothstep(0.0, 0.16, lifeT) * (1.0 - smoothstep(0.55, 1.0, lifeT));
+            float hover = mix(0.08, 0.42, puff);
+            bool snapped = false;
+            if (hasHeight)
+            {
+                vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+                uv.x = 1.0 - uv.x;
+                vec4 hn = textureLod(uRainHeight, clamp(uv, vec2(0.001), vec2(0.999)), 0.0);
+                float ny = hn.b * 2.0 - 1.0;
+                float groundY = hn.r;
+                bool valid = groundY > -500.0 && groundY < 4000.0 && ny > 0.18;
+                if (valid)
+                {
+                    p.Position.y = groundY + hover;
+                    snapped = true;
+                }
+            }
+            if (!snapped)
+                p.Position.y = fallbackY + hover;
+            vec3 wind = uSim.uWindIntensity.xyz;
+            p.Position.xz += wind.xz * 0.16 * dt;
+            p.Velocity = vec4(wind.x * 0.16, 0.0, wind.z * 0.16, p.Velocity.w);
+        }
+        else if (isSplash)
+        {
+            // MGS2 tanker: snap once to an impact cell, then ballistic burst. Do not pin Y every frame.
+            float intensity = clamp(uSim.uWindIntensity.w, 0.0, 1.0);
+            float fallbackY = uSim.uCameraPosition.y - 1.35;
+            float groundY = fallbackY;
+            bool valid = false;
+            float ny = 1.0;
+            vec3 nrm = vec3(0.0, 1.0, 0.0);
+            if (hasHeight)
+            {
+                vec2 huv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+                huv.x = 1.0 - huv.x;
+                vec4 hn = textureLod(uRainHeight, clamp(huv, vec2(0.001), vec2(0.999)), 0.0);
+                ny = hn.b * 2.0 - 1.0;
+                groundY = hn.r;
+                valid = groundY > -500.0 && groundY < 4000.0 && ny > 0.18;
+                if (valid)
+                    nrm = normalize(vec3(hn.g * 2.0 - 1.0, ny, hn.a * 2.0 - 1.0));
+            }
+
+            if (dot(p.Velocity.xyz, p.Velocity.xyz) < 0.20)
+            {
+                const float kCell = 0.30;
+                vec2 cell = floor(p.Position.xz / kCell);
+                float occupy = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+                if (occupy > mix(0.38, 0.72, intensity))
+                {
+                    p.Age = p.MaxAge;
+                }
+                else
+                {
+                    vec2 j0 = vec2(
+                        fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453),
+                        fract(sin(dot(cell, vec2(419.2, 371.9))) * 43758.5453));
+                    vec2 j1 = vec2(
+                        fract(sin(float(idx) * 12.9898) * 43758.5453),
+                        fract(sin(float(idx) * 78.233) * 43758.5453));
+                    p.Position.xz = (cell + 0.5) * kCell + (j0 - 0.5) * 0.10 + (j1 - 0.5) * 0.07;
+                    if (valid)
+                        p.Position.y = groundY + 0.02;
+                    else
+                        p.Position.y = fallbackY + 0.02;
+                    float az = j1.x * 6.2831853;
+                    float z = mix(-0.42, 0.98, pow(j1.y, 0.55));
+                    float xy = sqrt(max(0.0, 1.0 - z * z));
+                    float spd = mix(1.8, 4.2, fract(sin(float(idx) * 91.7) * 43758.5453));
+                    vec3 burst = vec3(xy * cos(az), z, xy * sin(az)) * spd;
+                    p.Velocity.xyz = burst + nrm * 0.35;
+                }
+            }
+            else if (valid && p.Position.y < groundY - 0.03)
             {
                 p.Age = p.MaxAge;
-            }
-            else
-            {
-                p.Position.y = groundY + 0.03;
-                if (p.Age < dt * 1.5)
-                {
-                    vec3 n = vec3(hn.g * 2.0 - 1.0, ny, hn.a * 2.0 - 1.0);
-                    n = normalize(n);
-                    p.Velocity.xyz = n * 1.8 + vec3(
-                        (fract(sin(float(idx) * 12.9898) * 43758.5453) - 0.5) * 1.6,
-                        1.4,
-                        (fract(sin(float(idx) * 78.233) * 43758.5453) - 0.5) * 1.6);
-                }
             }
         }
     }

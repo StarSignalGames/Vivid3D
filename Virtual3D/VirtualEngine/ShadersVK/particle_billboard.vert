@@ -167,6 +167,8 @@ void main()
     float sizeStart = max(0.0001, p.Size);
     float sizeEnd = max(0.0001, p.Extra.w);
     bool isRain = (p.TypeFlags & (1u << 11)) != 0u;
+    bool isMist = (p.TypeFlags & (1u << 14)) != 0u;
+    bool isSplash = (p.TypeFlags & (1u << 12)) != 0u;
     float lifeT = (p.MaxAge > 1e-5) ? clamp(p.Age / p.MaxAge, 0.0, 1.0) : 1.0;
     if (isRain)
         lifeT = 0.0;
@@ -254,10 +256,10 @@ void main()
             {
                 stretchAlong *= 0.74;
                 stretchAcross *= 0.80;
-                vRainFar = mix(0.40, 1.0, smoothstep(18.0, 58.0, dist));
+                vRainFar = mix(0.35, 1.0, smoothstep(12.0, 48.0, dist));
             }
             else
-                vRainFar = smoothstep(16.0, 44.0, dist);
+                vRainFar = smoothstep(8.0, 36.0, dist);
 
             float uSize = fract(sin(float(aliveIndex) * 91.371) * 43758.5453);
             float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - uSize)) / 4.5, 0.0, 1.0));
@@ -290,6 +292,44 @@ void main()
         }
     }
 
+    if (isMist)
+    {
+        vec3 toCam = uSim.uCameraPosition.xyz - p.Position.xyz;
+        toCam.y = 0.0;
+        vec3 worldUp = vec3(0.0, 1.0, 0.0);
+        vec3 acrossH = cross(worldUp, toCam);
+        float ac2 = dot(acrossH, acrossH);
+        if (ac2 < 1e-8)
+            acrossH = vec3(uSim.uCameraRight.x, 0.0, uSim.uCameraRight.z);
+        ac2 = dot(acrossH, acrossH);
+        if (ac2 > 1e-8)
+            acrossH *= inversesqrt(ac2);
+        else
+            acrossH = vec3(1.0, 0.0, 0.0);
+        across = acrossH;
+        along = worldUp;
+        stretchAcross = 1.75;
+        stretchAlong = 0.34;
+        float mistDist = length(p.Position.xyz - uSim.uCameraPosition.xyz);
+        vRainFar = smoothstep(10.0, 28.0, mistDist);
+    }
+
+    if (isSplash)
+    {
+        basisStretchedBillboard(
+            p.Position.xyz,
+            p.Velocity.xyz,
+            uSim.uCameraPosition.xyz,
+            uSim.uCameraRight.xyz,
+            across,
+            along);
+        float speed = length(p.Velocity.xyz);
+        stretchAlong = mix(0.90, 1.25, clamp(speed / 5.5, 0.0, 1.0));
+        stretchAcross = 0.85;
+        float splashDist = length(p.Position.xyz - uSim.uCameraPosition.xyz);
+        vRainFar = smoothstep(8.0, 22.0, splashDist);
+    }
+
     vec3 worldPos = p.Position.xyz + (across * corner.x * stretchAcross + along * corner.y * stretchAlong) * size;
 
     gl_Position = uSim.uViewProj * vec4(worldPos, 1.0);
@@ -304,12 +344,25 @@ void main()
         float h2 = fract(sin(float(aliveIndex) * 37.719) * 24634.634);
         float nearW = 1.0 - vRainFar;
         // Additive billboards: far drops must add much less or the volume becomes a white curtain.
-        rgb *= mix(0.55, 0.88, nearW) * mix(0.85, 1.0, h2);
-        a *= mix(0.42, 0.78, nearW) * mix(0.80, 1.0, h2);
+        rgb *= mix(0.42, 0.92, nearW) * mix(0.85, 1.0, h2);
+        a *= mix(0.28, 0.82, nearW) * mix(0.80, 1.0, h2);
         float uSize = fract(sin(float(aliveIndex) * 91.371) * 43758.5453);
         float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - uSize)) / 4.5, 0.0, 1.0));
         a *= mix(0.50, 1.0, smoothstep(0.38, 1.15, sizeMul));
         rgb *= vRainLit;
+    }
+    else if (isMist)
+    {
+        float nearW = 1.0 - vRainFar;
+        a *= mix(0.35, 1.0, nearW);
+        rgb *= mix(0.70, 0.95, nearW);
+    }
+    else if (isSplash)
+    {
+        float nearW = 1.0 - vRainFar;
+        float fade = smoothstep(0.0, 0.12, lifeT) * (1.0 - smoothstep(0.40, 1.0, lifeT));
+        a *= mix(0.30, 1.0, nearW) * fade;
+        rgb *= mix(0.72, 0.95, nearW);
     }
     else
         vRainFar = 0.0;

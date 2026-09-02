@@ -969,6 +969,8 @@ namespace Virtual3D.Draw
         public void Update(float dt)
         {
             _ecsWorld.Update(dt);
+            if (!MinimalToolPreview)
+                Virtual3D.Audio.RainWeatherAudio.Tick(dt);
         }
 
         /// <summary>

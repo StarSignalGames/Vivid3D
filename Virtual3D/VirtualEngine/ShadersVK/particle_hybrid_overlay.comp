@@ -36,8 +36,9 @@ void main()
     float rayDepth = texelFetch(rayColor, coords, 0).a;
     float sceneDepth = resolveSceneLinearDepth(rDepth, rayDepth);
 
-    // Particle is visible only when closer than the composed RT+raster surface.
-    if (sceneDepth < kDepthClear && particleDepth >= sceneDepth + 0.05)
+    // Particle is visible when closer than the scene, with slack so ground spray
+    // sitting a few centimetres off a floor is not rejected as coplanar.
+    if (sceneDepth < kDepthClear && particleDepth >= sceneDepth + 0.40)
         return;
 
     scene.rgb += fx.rgb;

@@ -7,8 +7,9 @@ using Virtual3D.World;
 namespace Virtual3D.Draw
 {
     /// <summary>
-    /// Owns the camera-following rain + splash GPU emitters driven by <see cref="RainWeatherSettings"/>.
+    /// Owns the camera-following rain GPU emitters driven by <see cref="RainWeatherSettings"/>.
     /// Close / mid / far world boxes so the field has density at the lens and depth toward the horizon.
+    /// Ground impacts: 100%/30% wet film in the puddle pass, plus short ballistic drop bursts.
     /// </summary>
     public sealed class RainWeatherSystem
     {
@@ -87,45 +88,46 @@ namespace Virtual3D.Draw
                 _rainNear!.Accumulator += 3072f;
                 _rain!.Accumulator += 4096f;
                 _rainFar!.Accumulator += 3072f;
+                if (_splash != null) _splash.Accumulator += 512f;
                 _rainPrewarmed = true;
             }
 
-            Vector3 splashCenter = new Vector3(cameraPos.X, cameraPos.Y + 5f, cameraPos.Z);
-            Vector3 splashHalf = new Vector3(22f, 18f, 22f);
-            bool wantSplash = RainWeatherSettings.Splashes && i > 0.08f;
+            bool wantSplash = RainWeatherSettings.Splashes;
             if (_splash != null)
             {
+                Tex2D dropAtlas = RainSplashDropAtlas.Get();
+                dropAtlas.EnsureGpuUpload();
+                Vector3 splashCenter = new Vector3(cameraPos.X, cameraPos.Y - 1.2f, cameraPos.Z);
+                Vector3 splashHalf = new Vector3(12f, 0.55f, 12f);
                 _splash.IsActive = wantSplash;
                 _splash.SpawnMode = ParticleSpawnMode3D.Constant;
-                _splash.SpawnRate = wantSplash ? (40f + i * 220f) : 0f;
-                _splash.MaxParticles = 4096;
-                _splash.Lifetime = 0.38f;
-                _splash.Size = 0.045f;
-                _splash.EndSize = 0.09f;
-                _splash.StartColor = new Vector4(0.75f, 0.82f, 0.90f, 0.45f);
-                _splash.EndColor = new Vector4(0.55f, 0.65f, 0.78f, 0f);
+                _splash.SpawnRate = wantSplash ? (1600f + i * 2600f) : 0f;
+                _splash.MaxParticles = 6144;
+                _splash.Lifetime = 0.16f;
+                _splash.Size = 0.011f;
+                _splash.EndSize = 0.005f;
+                _splash.StartColor = new Vector4(0.62f, 0.70f, 0.78f, 0.55f);
+                _splash.EndColor = new Vector4(0.58f, 0.66f, 0.74f, 0.55f);
                 _splash.GravityEnabled = true;
-                _splash.GravityScale = 1.1f;
-                _splash.InitialVelocityMin = new Vector3(-1.2f, 0.8f, -1.2f);
-                _splash.InitialVelocityMax = new Vector3(1.2f, 2.6f, 1.2f);
+                _splash.GravityScale = 1.55f;
+                _splash.InitialVelocityMin = Vector3.Zero;
+                _splash.InitialVelocityMax = Vector3.Zero;
                 _splash.OrientationMode = ParticleBillboardOrientation.FaceCamera;
                 _splash.SpawnInBox = true;
                 _splash.ExtraTypeFlags = ParticleTypeFlags.WeatherSplash;
-                var splashBox = Matrix4.CreateTranslation(new Vector3(splashCenter.X, splashCenter.Y - splashHalf.Y * 0.65f, splashCenter.Z))
-                    * Matrix4.CreateScale(splashHalf.X * 0.92f, 0.35f, splashHalf.Z * 0.92f);
-                _splash.WorldTransform = splashBox;
-                _splash.Position = new Vector3(splashCenter.X, splashCenter.Y - splashHalf.Y * 0.65f, splashCenter.Z);
+                _splash.Texture = dropAtlas;
+                _splash.WorldTransform = Matrix4.CreateTranslation(splashCenter)
+                    * Matrix4.CreateScale(splashHalf.X, splashHalf.Y, splashHalf.Z);
+                _splash.Position = splashCenter;
                 _splash.FreezeRenderPose();
             }
 
-            if (!_registered || _bound.RegisteredEmitterCount == 0)
-            {
-                if (_rainNear != null) particles.RegisterEmitter(_rainNear);
-                if (_rain != null) particles.RegisterEmitter(_rain);
-                if (_rainFar != null) particles.RegisterEmitter(_rainFar);
-                if (_splash != null) particles.RegisterEmitter(_splash);
-                _registered = true;
-            }
+            if (_rainNear != null) particles.RegisterEmitter(_rainNear);
+            if (_rain != null) particles.RegisterEmitter(_rain);
+            if (_rainFar != null) particles.RegisterEmitter(_rainFar);
+            if (_splash != null && wantSplash) particles.RegisterEmitter(_splash);
+            else if (_splash != null) particles.UnregisterEmitter(_splash);
+            _registered = true;
         }
 
         private static void ConfigureRain(
@@ -151,8 +153,8 @@ namespace Virtual3D.Draw
             e.EndColor = new Vector4(0.74f, 0.82f, 0.92f, alpha);
             e.GravityEnabled = false;
             e.GravityScale = 0f;
-            e.InitialVelocityMin = new Vector3(wind.X - 0.35f, fall - 0.8f, wind.Z - 0.35f);
-            e.InitialVelocityMax = new Vector3(wind.X + 0.35f, fall + 0.4f, wind.Z + 0.35f);
+            e.InitialVelocityMin = new Vector3(wind.X - 1.05f, fall - 0.8f, wind.Z - 1.05f);
+            e.InitialVelocityMax = new Vector3(wind.X + 1.05f, fall + 0.4f, wind.Z + 1.05f);
             e.OrientationMode = ParticleBillboardOrientation.FaceCamera;
             e.SpawnInBox = true;
             e.RainVolumeLayer = layer;
@@ -186,7 +188,7 @@ namespace Virtual3D.Draw
             foreach (var pp in list)
             {
                 if (pp is RainPuddlePostProcess puddle)
-                    puddle.Enabled = rain && RainWeatherSettings.PuddleAmount > 0.02f;
+                    puddle.Enabled = rain;
                 else if (pp is RainLensPostProcess lens)
                     lens.Enabled = RainWeatherSettings.LensFlecks && RainWeatherSettings.LiveIntensity > 0.02f;
                 else if (pp is RainVolumePostProcess volume)

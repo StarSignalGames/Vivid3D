@@ -5,7 +5,7 @@ using Virtual3D.ECS;
 
 namespace Virtual3D.World
 {
-    /// <summary>Camera-local auto puddles: world-space noise patches on rain-hit ground, with procedural ripples.</summary>
+    /// <summary>Camera-local auto puddles and photoreal raindrop film (wetness + surface refraction).</summary>
     public class RainPuddlePostProcess : PostProcess
     {
         public override string Name => "Rain Puddles";

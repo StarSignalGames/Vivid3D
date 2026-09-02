@@ -25,6 +25,8 @@ namespace Virtual3D.Draw.Particles
         WeatherSplash = 1u << 12,
         /// <summary>Elongate the billboard along velocity (rain streaks).</summary>
         VelocityStretch = 1u << 13,
+        /// <summary>Low ground-hugging spray mist snapped to the rain height map.</summary>
+        WeatherMist = 1u << 14,
     }
 
     /// <summary>Fixed topology constants used by indirect draw commands (vertex-buffer-less paths).</summary>
