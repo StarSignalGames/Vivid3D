@@ -5674,8 +5674,8 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Resolves index/vertex buffers for shadow draws. Skeletal meshes use the same global
-        /// index atlas as the visibility pass plus the post-skinning vertex SSBO.
+        /// Resolves index/vertex buffers for shadow and rain-height draws. Skeletal meshes
+        /// use the same global index atlas as the visibility pass plus the post-skinning SSBO.
         /// </summary>
         private bool TryResolveShadowDrawBuffers(
             in ERenderable renderable,
@@ -5697,9 +5697,14 @@ namespace Virtual3D.Draw
                 if (!_rt.TryGetCachedSkeletalInstance(renderable.SkeletalComp, out var skInst) || skInst == null)
                     return false;
 
+                // Same SSBO the vis pass draws — last GPU skin, not the bind-pose source mesh.
                 vertexAddress = skInst.CurrentBuffer.GetDeviceAddress();
 
-                if (TryGetGlobalMeshEntry(drawMesh, out uint meshIdx, out var meshData, out indexCount))
+                // Indices must be the same 0-based atlas slice vis uses. The per-mesh index
+                // buffer is only for BLAS; pairing it with the skinned SSBO can fetch the
+                // wrong triangles (pelvis blob + colored speckles).
+                var skMesh = renderable.SkeletalComp.Mesh ?? drawMesh;
+                if (TryGetGlobalMeshEntry(skMesh, out _, out var meshData, out indexCount))
                 {
                     firstIndex = meshData.IndexOffset;
                     indexBuffer = _globalIndexBuffer!;
@@ -5707,7 +5712,7 @@ namespace Virtual3D.Draw
                     return true;
                 }
 
-                if (_rt.TryGetCachedMesh(drawMesh, out var skRes))
+                if (_rt.TryGetCachedMesh(skMesh, out var skRes) && skRes.IndexCount > 0)
                 {
                     indexCount = skRes.IndexCount;
                     firstIndex = 0;
@@ -7700,9 +7705,12 @@ namespace Virtual3D.Draw
                 UploadResolveTransformPatchesForRecording();
 
                 VulkanSync.MemoryBarrier(_vk, cmd,
-                    AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit,
+                    AccessFlags.ShaderWriteBit,
+                    AccessFlags.ShaderReadBit | AccessFlags.VertexAttributeReadBit,
                     srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
-                    dstStageOverride: PipelineStageFlags2.VertexShaderBit | PipelineStageFlags2.FragmentShaderBit);
+                    dstStageOverride: PipelineStageFlags2.VertexShaderBit
+                        | PipelineStageFlags2.FragmentShaderBit
+                        | PipelineStageFlags2.ComputeShaderBit);
             }
             //Console.WriteLine($"[VulkanRaster] Recording CMD: {cmd.Handle:X}");
 

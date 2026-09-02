@@ -3914,6 +3914,13 @@ namespace Virtual3D.Draw
                     if (!processed.Add(sk)) continue;
                     if (sk.BoneOffset < 0) continue;
                     if (!_skeletalInstanceCache.TryGetValue(sk, out var inst)) continue;
+
+                    // Raster CB already recorded this frame's skin into CurrentBuffer (vis + rain
+                    // height baked that address). A second ping-pong here clobbers the skinning
+                    // descriptor set so the raster dispatch writes the other slot, and rain reads
+                    // the bind-pose seed.
+                    if (inst.LastRasterSkinFrame == frameIdx)
+                        continue;
                     
                     // Toggle Buffer (Only once per component)
                     inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
@@ -3964,6 +3971,8 @@ namespace Virtual3D.Draw
                         var sk = r.skeletal!;
                         if (!processed.Add(sk)) continue;
                         if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
+                            continue;
+                        if (inst.LastRasterSkinFrame == frameIdx)
                             continue;
 
                         var mesh = sk.Mesh!;
@@ -4151,8 +4160,9 @@ namespace Virtual3D.Draw
                 if (!renderable.IsSkeletal) continue;
                 if (renderable.SkeletalComp == null)
                     continue;
-                if (renderable.RenderKind != RenderKind.Rasterizer)
-                    continue;
+                // Rain height and vis both read the skinned SSBO. Skin every skeletal
+                // here (not only Rasterizer) so the height pass sees this frame's pose
+                // without a second animation evaluate — BoneMatrices are already filled.
 
                 var sk = renderable.SkeletalComp;
                 if (!processed.Add(sk))
@@ -4201,6 +4211,7 @@ namespace Virtual3D.Draw
                 var push = new SkinningPushConstants { VertexCount = (uint)mesh.Vertices.Length, BoneOffset = (uint)sk.BoneOffset };
                 _ctx.Vk.CmdPushConstants(cmd, _skinningPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(SkinningPushConstants), &push);
                 _ctx.Vk.CmdDispatch(cmd, (push.VertexCount + 255) / 256, 1, 1);
+                inst.LastRasterSkinFrame = frameIdx;
                 anySkinned = true;
             }
 
@@ -4236,8 +4247,6 @@ namespace Virtual3D.Draw
 
                     var renderable = registry.Renderables[i];
                     if (!renderable.IsSkeletal || renderable.SkeletalComp == null)
-                        continue;
-                    if (renderable.RenderKind != RenderKind.Rasterizer)
                         continue;
 
                     var sk = renderable.SkeletalComp;
@@ -4404,6 +4413,11 @@ namespace Virtual3D.Draw
                     if (!processed.Add(sk)) continue;
                     if (sk.BoneOffset < 0) continue;
                     if (!_skeletalInstanceCache.TryGetValue(sk, out var inst)) continue;
+
+                    // Raster already skinned into CurrentBuffer this frame. Do not ping-pong
+                    // again or rewrite the shared skinning descriptor set.
+                    if (inst.LastRasterSkinFrame == frameIdx)
+                        continue;
                     
                     // Toggle Buffer (Only once per component)
                     inst.CurrentBufferIndex = (inst.CurrentBufferIndex + 1) % 2;
@@ -4455,6 +4469,8 @@ namespace Virtual3D.Draw
                         var sk = r.skeletal!;
                         if (!processed.Add(sk)) continue;
                         if (!_skeletalInstanceCache.TryGetValue(sk, out var inst) || inst.PickReadbackBuffer == null)
+                            continue;
+                        if (inst.LastRasterSkinFrame == frameIdx)
                             continue;
 
                         var mesh = sk.Mesh!;
@@ -4723,7 +4739,7 @@ namespace Virtual3D.Draw
                 waitInfos[waitCount++] = VulkanFrameSync.TimelineWait(
                     timeline,
                     rasterValue,
-                    PipelineStageFlags2.ColorAttachmentOutputBit | PipelineStageFlags2.ComputeShaderBit);
+                    PipelineStageFlags2.AllCommandsBit);
             }
 
             ulong rtSignal = sync.AllocateSignalValue();

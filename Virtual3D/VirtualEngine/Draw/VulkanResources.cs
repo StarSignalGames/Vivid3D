@@ -246,6 +246,13 @@ namespace Virtual3D.Draw
         public AccelerationStructureKHR BLAS;
         public VulkanBuffer ScratchBuffer;
         public int CurrentBufferIndex = 0;
+        /// <summary>
+        /// Frame index on which the raster graphics CB recorded GPU skinning into
+        /// <see cref="CurrentBuffer"/>. RT must not ping-pong again that frame — vis and
+        /// rain height already captured this address, and rewriting the skinning
+        /// descriptor set would make the recorded raster dispatch write the other slot.
+        /// </summary>
+        public int LastRasterSkinFrame = -1;
 
         public VulkanBuffer CurrentBuffer => SkinnedVertexBuffers[CurrentBufferIndex];
         public VulkanBuffer PrevBuffer => SkinnedVertexBuffers[(CurrentBufferIndex + 1) % 2];

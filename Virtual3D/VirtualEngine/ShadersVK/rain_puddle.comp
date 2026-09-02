@@ -4,7 +4,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D uColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
 layout(set = 0, binding = 2) uniform sampler2D uHeight;
-layout(set = 0, binding = 3) uniform sampler2D uPuddle;
+layout(set = 0, binding = 3) uniform sampler2D uPuddle; // R wetness 0-1, G persistent ground Y
 layout(set = 0, binding = 4) uniform sampler2D uWave;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOut;
 layout(set = 0, binding = 6) uniform sampler2D uReflect; // HDR before particles (rain must not appear in the mirror)
@@ -22,6 +22,7 @@ layout(push_constant) uniform PC
     float uWetness;
     float uHasSsr;
     float uSplashes;
+    vec4 uWetOriginSize; // xy wet origin XZ, z wet worldSize, w unused
 } pc;
 
 float Hash11(vec2 p)
@@ -69,12 +70,32 @@ vec3 ClipToScreen(vec4 clip)
 
 vec3 FetchColor(vec2 suv)
 {
-    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    // Point sample. A 5-tap max() pulled pale fog/sky into dark silhouettes
+    // and drew a cyan halo around every reflected building.
     vec3 s = textureLod(uReflect, suv, 0.0).rgb;
-    s = max(s, textureLod(uReflect, suv + vec2(texel.x, 0.0), 0.0).rgb);
-    s = max(s, textureLod(uReflect, suv + vec2(-texel.x, 0.0), 0.0).rgb);
-    s = max(s, textureLod(uReflect, suv + vec2(0.0, texel.y), 0.0).rgb);
-    s = max(s, textureLod(uReflect, suv + vec2(0.0, -texel.y), 0.0).rgb);
+    float d0 = textureLod(uDepth, suv, 0.0).r;
+    if (d0 >= pc.uDepthSky)
+        return clamp(s, vec3(0.0), vec3(16.0));
+
+    vec2 texel = 1.0 / max(pc.uScreenSize, vec2(1.0));
+    vec2 offs[4] = vec2[](vec2(texel.x, 0.0), vec2(-texel.x, 0.0), vec2(0.0, texel.y), vec2(0.0, -texel.y));
+    vec3 geoAcc = s;
+    int geoN = 1;
+    int skyN = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        vec2 u = suv + offs[i];
+        float d = textureLod(uDepth, u, 0.0).r;
+        if (d >= pc.uDepthSky)
+        {
+            skyN++;
+            continue;
+        }
+        geoAcc += textureLod(uReflect, u, 0.0).rgb;
+        geoN++;
+    }
+    if (skyN > 0)
+        return clamp(geoAcc / float(geoN), vec3(0.0), vec3(16.0));
     return clamp(s, vec3(0.0), vec3(16.0));
 }
 
@@ -593,13 +614,19 @@ void main()
         return;
     }
 
-    vec4 hn = textureLod(uHeight, hUv, 0.0);
-    float groundY = hn.r;
-    float ny = hn.b * 2.0 - 1.0;
-    bool validH = groundY > -500.0 && groundY < 4000.0;
-    bool underCover = validH && pc.uIndoor > 0.5 && world.y < groundY - 0.4;
-    float onGround = validH ? 1.0 - smoothstep(0.40, 0.95, abs(world.y - groundY)) : 0.0;
-    float slope = validH ? smoothstep(0.28, 0.70, ny) : 0.0;
+    ivec2 hSize = textureSize(uHeight, 0);
+    ivec2 hPx = ivec2(clamp(hUv * vec2(hSize), vec2(0.0), vec2(hSize) - 1.0));
+    vec4 hn = texelFetch(uHeight, hPx, 0);
+    float coverY = hn.r;
+    bool validH = coverY > -500.0 && coverY < 4000.0;
+    ivec2 wSize = textureSize(uPuddle, 0);
+    ivec2 wPx = (wSize == hSize)
+        ? hPx
+        : ivec2(clamp(hUv * vec2(wSize), vec2(0.0), vec2(wSize) - 1.0));
+    vec2 wetHist = texelFetch(uPuddle, wPx, 0).rg;
+    float colWet = clamp(wetHist.r, 0.0, 1.0);
+    float persistY = wetHist.g;
+    bool persistOk = persistY > -500.0 && persistY < 4000.0;
     float intensity = clamp(pc.uOriginSize.w, 0.0, 1.0);
     vec3 V = normalize(pc.uCamPos.xyz - world);
     float distXz = length(world.xz - pc.uCamPos.xz);
@@ -608,19 +635,27 @@ void main()
     float radiusFade = 1.0 - smoothstep(rad * 0.78, rad, distXz);
 
     vec3 geoN = GeoNormal(uv, V);
-    // Height-map floor plus this-pixel up-facing: truck hulls share a column with the roof
-    // and were getting puddle refraction (black flicker + jelly).
-    bool rainHitFloor = !underCover && radiusFade > 0.04
-        && geoN.y > 0.20
-        && ((validH && onGround > 0.22 && ny > 0.22) || (!validH && geoN.y > 0.55));
-    if (rainHitFloor && (cover > 0.02 || intensity > 0.02))
+    // Live height is the rain roof (player). Shape must match that silhouette
+    // (it was correct before wet ease). colWet only fades 0.8s on that mask —
+    // it must not dry floor pixels the live height map does not cover.
+    bool storedIsLiveRoof = persistOk && validH && abs(persistY - coverY) < 0.12;
+    bool onPersist = persistOk && abs(world.y - persistY) < 1.20;
+    bool underActor = validH && world.y < coverY - 0.08 && geoN.y > 0.28 && !storedIsLiveRoof;
+    bool rainHitFloor = radiusFade > 0.04 && geoN.y > 0.28
+        && (onPersist || underActor || (!persistOk && geoN.y > 0.50));
+    // Outside the live roof, stay wet even if the wet-sim mask is shifted.
+    float visWet = underActor ? colWet : 1.0;
+    if (rainHitFloor && (cover > 0.02 || intensity > 0.02) && visWet > 0.01)
     {
         float thresh = mix(0.60, 0.44, cover);
         float blob = 0.0;
-        if (cover > 0.02 && onGround * slope >= 0.10 && ny > 0.40)
+        if (cover > 0.02 && geoN.y > 0.40)
             blob = smoothstep(thresh - 0.06, thresh + 0.14, PuddleNoise(world.xz));
-        // Same water shading for both; 50% vs 100% is only the mix with the scene.
-        float wetMix = mix(0.50, 1.0, smoothstep(0.12, 0.48, blob));
+        // 100% = puddle basins. 50% = wet film (more ground shows through).
+        float deep = smoothstep(0.12, 0.48, blob);
+        float wetMix = mix(0.50, 1.0, deep);
+        // Film water is half as mirror-like; HDR hits otherwise clip to the same white.
+        float reflScale = mix(0.50, 1.0, deep);
 
         float facing = clamp(V.y, 0.0, 1.0);
         float graze = 1.0 - smoothstep(0.06, 0.32, facing);
@@ -675,13 +710,13 @@ void main()
         wetAlbedo *= 1.0 - ring * 0.50;
         wetAlbedo += vec3(0.05, 0.055, 0.06) * ring;
         // Reflections only from real hits — a constant sky color washed the whole field.
-        float reflAmt = mix(0.16, 0.84, fres) * traced.a;
+        float reflAmt = mix(0.16, 0.84, fres) * traced.a * reflScale;
         vec3 waterCol = mix(wetAlbedo, traced.rgb, reflAmt);
-        float sheen = fres * 0.55 * (1.0 - graze * 0.55);
+        float sheen = fres * 0.55 * (1.0 - graze * 0.55) * reflScale;
         waterCol += vec3(0.13, 0.15, 0.16) * sheen;
-        waterCol += vec3(0.10, 0.11, 0.12) * mix(0.55, 1.0, fres) * ring;
+        waterCol += vec3(0.10, 0.11, 0.12) * mix(0.55, 1.0, fres) * ring * reflScale;
 
-        float mixAmt = clamp(wetMix * radiusFade, 0.0, 1.0);
+        float mixAmt = clamp(wetMix * radiusFade * visWet, 0.0, 1.0);
         vec3 outC = CompositeWetKeepFx(uv, scene, waterCol, mixAmt);
         imageStore(uOut, sp, vec4(outC, 1.0));
         return;

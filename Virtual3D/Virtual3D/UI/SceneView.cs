@@ -2227,8 +2227,8 @@ namespace VirtualEditor.UI
 
         private static (Vector3 origin, Vector3 dir) BuildMouseRay(float mx, float my, Vector2 viewportSize, CameraComponent camera)
         {
-            float ndcX =  (2f * mx) / viewportSize.X - 1f;
-            float ndcY = -(2f * my) / viewportSize.Y + 1f;
+            float ndcX =  (2f * (mx + 0.5f)) / viewportSize.X - 1f;
+            float ndcY = -(2f * (my + 0.5f)) / viewportSize.Y + 1f;
 
             Matrix4 view = camera.GetViewMatrix();
             Matrix4 proj = camera.GetProjectionMatrix();

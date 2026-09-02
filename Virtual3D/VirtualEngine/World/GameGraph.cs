@@ -1693,11 +1693,18 @@ namespace Virtual3D.World
             if (camera.Owner == null || viewportSize.X < 1f || viewportSize.Y < 1f)
                 return false;
 
-            float x = (2.0f * screenPosition.X) / viewportSize.X - 1.0f;
-            float y = 1.0f - (2.0f * screenPosition.Y) / viewportSize.Y;
+            // NDC from the same viewport the SDR blit uses. Aspect must match that
+            // rectangle — camera.AspectRatio can be a frame behind after a resize.
+            float x = (2.0f * (screenPosition.X + 0.5f)) / viewportSize.X - 1.0f;
+            float y = 1.0f - (2.0f * (screenPosition.Y + 0.5f)) / viewportSize.Y;
 
             Matrix4 view = camera.GetViewMatrix();
-            Matrix4 proj = camera.GetProjectionMatrix();
+            float aspect = Math.Max(viewportSize.X / viewportSize.Y, 1e-4f);
+            Matrix4 proj = Matrix4.CreatePerspectiveFieldOfView(
+                MathHelper.DegreesToRadians(camera.FieldOfView),
+                aspect,
+                camera.NearPlane,
+                camera.FarPlane);
             Matrix4 invVP = Matrix4.Invert(view * proj);
 
             Vector4 nearWorld = new Vector4(x, y, -1.0f, 1.0f) * invVP;
@@ -2315,9 +2322,9 @@ namespace Virtual3D.World
                     }
                     else
                     {
-                        if (skRoot.HasMoved)
+                        ref var transform = ref ecs.Transforms[component.EntityID];
+                        if (transform.WorldMatrix != skWorld)
                         {
-                            ref var transform = ref ecs.Transforms[component.EntityID];
                             transform.PrevMatrix = transform.WorldMatrix;
                             transform.WorldMatrix = skWorld;
                             transform.IsDirty = true;

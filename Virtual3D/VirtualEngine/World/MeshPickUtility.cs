@@ -139,7 +139,14 @@ namespace Virtual3D.World
             AccumulateSkinMatrix(ref skinMat, bones, v.BoneIndices.Z, v.BoneWeights.Z);
             AccumulateSkinMatrix(ref skinMat, bones, v.BoneIndices.W, v.BoneWeights.W);
 
-            return (skinMat * new Vector4(v.Position, 1f)).Xyz;
+            float skinWeight = v.BoneWeights.X + v.BoneWeights.Y + v.BoneWeights.Z + v.BoneWeights.W;
+            if (skinWeight <= 0f)
+                return v.Position;
+
+            // OpenTK Matrix4 is row-vector (v * M). GPU uploads that memory as GLSL mat4
+            // columns, so skinning.comp `skinMat * vec4(pos)` is OpenTK `pos * skinMat`.
+            // `skinMat * Vector4` is the transpose and shifts the pick mesh in XZ.
+            return Vector3.TransformPosition(v.Position, skinMat);
         }
 
         private static void AccumulateSkinMatrix(ref Matrix4 sum, Matrix4[] bones, int index, float weight)
@@ -168,18 +175,11 @@ namespace Virtual3D.World
         {
             Matrix4 rootWorld = GetPickWorldMatrix(sk);
 
-            if (TryGetGpuSkinnedVerticesWorld(sk, mesh, rootWorld, out Vector3[]? gpuWorld))
-            {
-                if (MeshPickDebug.TraceActive)
-                    MeshPickDebug.Line("Pick mesh source: GPU skinning readback (matches viewport)");
-                LogPosedWorldAabbIfTracing(gpuWorld);
-                return gpuWorld;
-            }
-
+            // CPU BoneMatrices match skinning.comp. GPU pick readback is bind-pose or a
+            // frame behind (editor clicks do not wait on the in-flight copy).
             if (MeshPickDebug.TraceActive)
-                MeshPickDebug.Line("Pick mesh source: CPU BoneMatrices fallback (GPU readback missing or degenerate)");
+                MeshPickDebug.Line("Pick mesh source: CPU BoneMatrices (posed, model-root → world)");
 
-            // Fallback when Vulkan is unavailable or readback is not ready yet.
             Vector3[] posedRoot = BuildPosedVertices(sk, mesh);
             var posedWorld = new Vector3[posedRoot.Length];
             for (int i = 0; i < posedRoot.Length; i++)
@@ -187,49 +187,6 @@ namespace Virtual3D.World
 
             LogPosedWorldAabbIfTracing(posedWorld);
             return posedWorld;
-        }
-
-        private static bool TryGetGpuSkinnedVerticesWorld(
-            SkeletalMeshComponent sk,
-            Mesh mesh,
-            Matrix4 rootWorld,
-            out Vector3[] posedWorld)
-        {
-            posedWorld = Array.Empty<Vector3>();
-            var rt = VulkanRTManager.Current;
-            if (rt == null || !VulkanRTManager.EnableSkeletalPickGpuReadback
-                || !rt.TryGetSkeletalPickPositions(sk, out Vector3[]? modelRoot) || modelRoot == null)
-                return false;
-
-            if (modelRoot.Length != mesh.Vertices.Length)
-                return false;
-
-            posedWorld = new Vector3[modelRoot.Length];
-            for (int i = 0; i < modelRoot.Length; i++)
-                posedWorld[i] = Vector3.TransformPosition(modelRoot[i], rootWorld);
-
-            if (!IsUsablePickMesh(posedWorld))
-                return false;
-
-            return true;
-        }
-
-        private static bool IsUsablePickMesh(Vector3[] posedWorld)
-        {
-            if (posedWorld.Length == 0)
-                return false;
-
-            Vector3 min = posedWorld[0];
-            Vector3 max = posedWorld[0];
-            for (int i = 1; i < posedWorld.Length; i++)
-            {
-                min = Vector3.ComponentMin(min, posedWorld[i]);
-                max = Vector3.ComponentMax(max, posedWorld[i]);
-            }
-
-            Vector3 extent = max - min;
-            const float minExtent = 0.05f;
-            return extent.X >= minExtent || extent.Y >= minExtent || extent.Z >= minExtent;
         }
 
         private static void LogPosedWorldAabbIfTracing(Vector3[] posedWorld)
@@ -283,7 +240,7 @@ namespace Virtual3D.World
             {
                 MeshPickDebug.Line($"Owner='{skeletal.Owner?.Name}' pickRoot='{pickRoot.Name}' modelRoot='{skeletal.ModelRoot?.Name ?? "null"}'");
                 MeshPickDebug.Line($"BoneNodes={skeletal.BoneNodes?.Count ?? 0} skeletonBones={skeletal.Skeleton?.Bones.Count ?? 0} verts={mesh.Vertices.Length} tris={mesh.Indices.Length / 3}");
-                MeshPickDebug.Line("Skinning: GPU readback when available, else CPU BoneMatrices → ModelRoot world matrix");
+                MeshPickDebug.Line("Skinning: CPU BoneMatrices → ModelRoot world matrix");
 
                 // Live CPU skinning with bones updated in RayCast — matches skinning.comp math.
                 Vector3[] posedWorld = BuildPosedVerticesWorld(skeletal, mesh);

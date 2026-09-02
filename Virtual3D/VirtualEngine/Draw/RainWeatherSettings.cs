@@ -11,6 +11,12 @@ namespace Virtual3D.Draw
     {
         public const int HeightMapResolution = 4096;
         public const int WaveMapResolution = 256;
+        public const int WetMapResolution = HeightMapResolution;
+        /// <summary>World meters the puddle-wetness map covers. Stable across cinematic camera cuts.</summary>
+        public const float WetMapWorldSize = 384f;
+
+        /// <summary>Linear seconds to dry under a roof, and to re-wet after it leaves.</summary>
+        public static float PuddleFadeSeconds { get; set; } = 0.8f;
 
         public static bool Enabled { get; set; }
 
@@ -66,6 +72,7 @@ namespace Virtual3D.Draw
             Splashes = true;
             LensFlecks = true;
             RainBoxHeight = 32f;
+            PuddleFadeSeconds = 0.8f;
         }
     }
 }

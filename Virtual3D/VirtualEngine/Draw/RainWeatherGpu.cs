@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 using Silk.NET.Vulkan;
+using Virtual3D.Core;
 using Virtual3D.Draw.Particles;
 using Virtual3D.Vulkan;
 using Virtual3D.World;
@@ -18,6 +20,7 @@ namespace Virtual3D.Draw
     {
         public const int HeightRes = RainWeatherSettings.HeightMapResolution;
         public const int WaveRes = RainWeatherSettings.WaveMapResolution;
+        public const int WetRes = RainWeatherSettings.WetMapResolution;
 
         public static RainWeatherGpu? Current { get; private set; }
 
@@ -54,6 +57,15 @@ namespace Virtual3D.Draw
         private DeviceMemory _puddleMem;
         private ImageView _puddleView;
 
+        private Image[] _wet = new Image[2];
+        private DeviceMemory[] _wetMem = new DeviceMemory[2];
+        private ImageView[] _wetView = new ImageView[2];
+        private int _wetPing;
+        private Vector2 _wetPrevOriginXz;
+        private float _wetPrevMapSize = 48f;
+        private bool _wetOriginReady;
+        private long _wetSimTick;
+
         private Image[] _wave = new Image[2];
         private DeviceMemory[] _waveMem = new DeviceMemory[2];
         private ImageView[] _waveView = new ImageView[2];
@@ -68,10 +80,10 @@ namespace Virtual3D.Draw
         private bool _reflectValid;
         private bool _reflectNeedsInit;
 
-        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wavePipe, _puddlePipe, _lensPipe, _volumePipe;
-        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _waveLayout, _puddleLayout, _lensLayout, _volumeLayout;
-        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _waveSetLayout, _puddleSetLayout, _lensSetLayout, _volumeSetLayout;
-        private DescriptorSet _clearSet, _splatSet, _prepareSet, _waveSet, _puddleSet, _lensSet, _volumeSet;
+        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wetPipe, _wavePipe, _puddlePipe, _lensPipe, _volumePipe;
+        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _wetLayout, _waveLayout, _puddleLayout, _lensLayout, _volumeLayout;
+        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _wetSetLayout, _waveSetLayout, _puddleSetLayout, _lensSetLayout, _volumeSetLayout;
+        private DescriptorSet _clearSet, _splatSet, _prepareSet, _wetSet, _waveSet, _puddleSet, _lensSet, _volumeSet;
         private DescriptorPool _pool;
 
         public Image HeightImage => _height;
@@ -95,6 +107,8 @@ namespace Virtual3D.Draw
 
         public Vector2 MapOriginXz { get; private set; }
         public float MapWorldSize { get; private set; } = 48f;
+        public Vector2 WetOriginXz { get; private set; }
+        public float WetWorldSize { get; private set; } = RainWeatherSettings.WetMapWorldSize;
         public Vector3 BoxCenter { get; private set; }
         public Vector3 BoxHalfExtents { get; private set; } = new Vector3(16f, 9f, 16f);
         public float CaptureYTop { get; private set; }
@@ -133,6 +147,12 @@ namespace Virtual3D.Draw
                     out _puddle, out _puddleMem, out _puddleView);
                 for (int i = 0; i < 2; i++)
                 {
+                    CreateImage(WetRes, WetRes, Format.R16G16Sfloat,
+                        ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit,
+                        out _wet[i], out _wetMem[i], out _wetView[i]);
+                }
+                for (int i = 0; i < 2; i++)
+                {
                     CreateImage(WaveRes, WaveRes, Format.R16G16Sfloat,
                         ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit,
                         out _wave[i], out _waveMem[i], out _waveView[i]);
@@ -142,6 +162,7 @@ namespace Virtual3D.Draw
                 CreateClearPipe();
                 CreateSplatPipe();
                 CreatePreparePipe();
+                CreateWetPipe();
                 CreateWavePipe();
                 CreatePuddlePipe();
                 CreateLensPipe();
@@ -181,6 +202,23 @@ namespace Virtual3D.Draw
                 _originInitialized = true;
             }
             MapOriginXz = _stableOriginXz;
+            // Same world box as the height map so puddle UVs cannot drift and
+            // history reprojects on the same snaps (fixes strip flicker).
+            WetWorldSize = MapWorldSize;
+            WetOriginXz = MapOriginXz;
+        }
+
+        private float ConsumeWetDt(float fadeSec)
+        {
+            if (GameManager.CineExportInProgress && GameManager.CineExportFrameDelta > 1e-5f)
+                return Math.Clamp(GameManager.CineExportFrameDelta, 1e-5f, fadeSec);
+
+            long now = Stopwatch.GetTimestamp();
+            float elapsed = _wetSimTick == 0
+                ? 1f / 60f
+                : (float)((now - _wetSimTick) / (double)Stopwatch.Frequency);
+            _wetSimTick = now;
+            return Math.Clamp(elapsed, 1e-5f, fadeSec);
         }
 
         public void RecordHeightAndWaves(
@@ -196,6 +234,8 @@ namespace Virtual3D.Draw
             CaptureYTop = captureYTop;
 
             Transition(cmd, _puddle, Format.R16Sfloat, ImageLayout.General);
+            Transition(cmd, _wet[0], Format.R16G16Sfloat, ImageLayout.General);
+            Transition(cmd, _wet[1], Format.R16G16Sfloat, ImageLayout.General);
             Transition(cmd, _wave[0], Format.R16G16Sfloat, ImageLayout.General);
             Transition(cmd, _wave[1], Format.R16G16Sfloat, ImageLayout.General);
 
@@ -225,6 +265,51 @@ namespace Virtual3D.Draw
             _vk.CmdPushConstants(cmd, _prepareLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PreparePush), &prepPc);
             _vk.CmdDispatch(cmd, groupsH, groupsH, 1);
             MemoryBarrier(cmd);
+
+            // Temporal wetness: linear 0.8s dry under a roof, 0.8s re-wet after it leaves.
+            // Use wall time, not the caller's clamped frame dt — a slow 4096² height
+            // pass at ~2 fps with dt=0.05 made this look like an 8s fade.
+            float fadeSec = RainWeatherSettings.PuddleFadeSeconds > 0.15f
+                ? RainWeatherSettings.PuddleFadeSeconds
+                : 0.8f;
+            float wetDt = ConsumeWetDt(fadeSec);
+            int wetSrc = _wetPing;
+            int wetDst = 1 - _wetPing;
+            var hSamp = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
+            var wetPrev = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = _wetView[wetSrc], ImageLayout = ImageLayout.General };
+            var wetNext = new DescriptorImageInfo { ImageView = _wetView[wetDst], ImageLayout = ImageLayout.General };
+            var wetWrites = stackalloc WriteDescriptorSet[3];
+            wetWrites[0] = SampledWrite(_wetSet, 0, &hSamp);
+            wetWrites[1] = SampledWrite(_wetSet, 1, &wetPrev);
+            wetWrites[2] = StorageWrite(_wetSet, 2, &wetNext);
+            _vk.UpdateDescriptorSets(_device, 3, wetWrites, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _wetPipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _wetLayout, 0, 1, in _wetSet, 0, null);
+            var prevOrigin = _wetOriginReady ? _wetPrevOriginXz : WetOriginXz;
+            float prevSize = _wetOriginReady ? _wetPrevMapSize : 0f;
+            var wetPc = new WetPush
+            {
+                OriginSize = new Vector4(WetOriginXz.X, WetOriginXz.Y, WetWorldSize, WetRes),
+                PrevOriginDt = new Vector4(prevOrigin.X, prevOrigin.Y, prevSize, wetDt),
+                IntensityTau = new Vector4(
+                    RainWeatherSettings.LiveIntensity,
+                    RainWeatherSettings.Wetness,
+                    fadeSec,
+                    0.45f),
+                HeightOriginSize = new Vector4(
+                    MapOriginXz.X,
+                    MapOriginXz.Y,
+                    MapWorldSize,
+                    RainWeatherSettings.IndoorOcclusion ? 1f : 0f)
+            };
+            _vk.CmdPushConstants(cmd, _wetLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(WetPush), &wetPc);
+            uint groupsWet = (uint)(WetRes + 15) / 16;
+            _vk.CmdDispatch(cmd, groupsWet, groupsWet, 1);
+            BarrierWetSample(cmd, _wet[wetDst]);
+            _wetPing = wetDst;
+            _wetPrevOriginXz = WetOriginXz;
+            _wetPrevMapSize = WetWorldSize;
+            _wetOriginReady = true;
 
             // Wave Verlet
             int src = _wavePing;
@@ -308,7 +393,7 @@ namespace Virtual3D.Draw
             var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
             var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = depthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
             var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
-            var puddle = new DescriptorImageInfo { Sampler = _sampler, ImageView = _puddleView, ImageLayout = ImageLayout.General };
+            var puddle = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = _wetView[_wetPing], ImageLayout = ImageLayout.General };
             var wave = new DescriptorImageInfo { Sampler = _sampler, ImageView = _waveView[_wavePing], ImageLayout = ImageLayout.General };
             var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
             ImageView reflectView = (_reflectValid && _reflectColorView.Handle != 0) ? _reflectColorView : sourceView;
@@ -337,7 +422,8 @@ namespace Virtual3D.Draw
                 Indoor = RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
                 Wetness = RainWeatherSettings.Wetness,
                 HasSsr = cinematicSsrOn ? 1f : 0f,
-                Splashes = RainWeatherSettings.Splashes ? 1f : 0f
+                Splashes = RainWeatherSettings.Splashes ? 1f : 0f,
+                WetOriginSize = new Vector4(WetOriginXz.X, WetOriginXz.Y, WetWorldSize, 0f)
             };
             _vk.CmdPushConstants(cmd, _puddleLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PuddlePush), &pc);
             _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
@@ -531,6 +617,22 @@ namespace Virtual3D.Draw
                 0, 1, &b, 0, null, 0, null);
         }
 
+        private void BarrierWetSample(CommandBuffer cmd, Image wetImage)
+        {
+            var img = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                SrcAccessMask = AccessFlags.ShaderWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.General,
+                Image = wetImage,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
+            };
+            _vk.CmdPipelineBarrier(cmd, PipelineStageFlags.ComputeShaderBit, PipelineStageFlags.ComputeShaderBit,
+                0, 0, null, 0, null, 1, &img);
+        }
+
         private void CreateSampler(Filter filter, out Sampler sampler)
         {
             var info = new SamplerCreateInfo
@@ -632,7 +734,7 @@ namespace Virtual3D.Draw
                 SType = StructureType.DescriptorPoolCreateInfo,
                 PoolSizeCount = 2,
                 PPoolSizes = sizes,
-                MaxSets = 16,
+                MaxSets = 20,
                 Flags = DescriptorPoolCreateFlags.FreeDescriptorSetBit
             };
             _vk.CreateDescriptorPool(_device, &info, null, out _pool);
@@ -665,6 +767,17 @@ namespace Virtual3D.Draw
             _prepareLayout = MakePipeLayout(_prepareSetLayout, (uint)sizeof(PreparePush));
             _prepareSet = AllocSet(_prepareSetLayout);
             _preparePipe = MakePipe("rain_height_prepare.comp.spv", _prepareLayout);
+        }
+
+        private void CreateWetPipe()
+        {
+            _wetSetLayout = MakeLayout(
+                Bind(0, DescriptorType.CombinedImageSampler),
+                Bind(1, DescriptorType.CombinedImageSampler),
+                Bind(2, DescriptorType.StorageImage));
+            _wetLayout = MakePipeLayout(_wetSetLayout, (uint)sizeof(WetPush));
+            _wetSet = AllocSet(_wetSetLayout);
+            _wetPipe = MakePipe("rain_wet_sim.comp.spv", _wetLayout);
         }
 
         private void CreateWavePipe()
@@ -837,6 +950,7 @@ namespace Virtual3D.Draw
             DestroyPipe(ref _clearPipe, ref _clearLayout, ref _clearSetLayout);
             DestroyPipe(ref _splatPipe, ref _splatLayout, ref _splatSetLayout);
             DestroyPipe(ref _preparePipe, ref _prepareLayout, ref _prepareSetLayout);
+            DestroyPipe(ref _wetPipe, ref _wetLayout, ref _wetSetLayout);
             DestroyPipe(ref _wavePipe, ref _waveLayout, ref _waveSetLayout);
             DestroyPipe(ref _puddlePipe, ref _puddleLayout, ref _puddleSetLayout);
             DestroyPipe(ref _lensPipe, ref _lensLayout, ref _lensSetLayout);
@@ -850,6 +964,8 @@ namespace Virtual3D.Draw
             if (_topDownDepth.Handle != 0) { _vk.DestroyImage(_device, _topDownDepth, null); _topDownDepth = default; }
             if (_topDownDepthMem.Handle != 0) { _vk.FreeMemory(_device, _topDownDepthMem, null); _topDownDepthMem = default; }
             DestroyImage(ref _puddle, ref _puddleMem, ref _puddleView);
+            for (int i = 0; i < 2; i++)
+                DestroyImage(ref _wet[i], ref _wetMem[i], ref _wetView[i]);
             for (int i = 0; i < 2; i++)
                 DestroyImage(ref _wave[i], ref _waveMem[i], ref _waveView[i]);
             DestroyImage(ref _reflectColor, ref _reflectColorMem, ref _reflectColorView);
@@ -895,6 +1011,15 @@ namespace Virtual3D.Draw
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct WetPush
+        {
+            public Vector4 OriginSize;
+            public Vector4 PrevOriginDt;
+            public Vector4 IntensityTau;
+            public Vector4 HeightOriginSize;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct PuddlePush
         {
             public Matrix4 InvViewProj;
@@ -908,6 +1033,7 @@ namespace Virtual3D.Draw
             public float Wetness;
             public float HasSsr;
             public float Splashes;
+            public Vector4 WetOriginSize;
         }
 
         [StructLayout(LayoutKind.Sequential)]

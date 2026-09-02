@@ -557,6 +557,31 @@ namespace Virtual3D.Core
             Profiler.EndSample("Window: Game Perf Overlay");
         }
 
+        private void DrawEditorFpsOverlay(Draw.Draw2D renderer)
+        {
+            var font = GameUI.CurrentFont;
+            if (font == null)
+                return;
+
+            string fpsText = $"FPS: {_currentFps}";
+            const float textScale = 2.8f * 0.4f;
+            Vector2 textSize = font.MeasureString(fpsText, textScale);
+            const float padX = 8f;
+            const float padY = 5f;
+            float x = ClientSize.X - textSize.X - 20.0f;
+            float y = 35.0f;
+            // DrawString treats Y as the glyph baseline; Ascent is the rise above it.
+            float top = y - font.Ascent * textScale;
+            float lineH = MathF.Max(font.Height * textScale, textSize.Y);
+            renderer.DrawRect(
+                new Vector2(x - padX, top - padY),
+                new Vector2(textSize.X + padX * 2f, lineH + padY * 2f),
+                new Vector4(0.32f, 0.32f, 0.32f, 1f),
+                null,
+                Draw.BlendMode.Solid);
+            font.DrawString(renderer, fpsText, new Vector2(x, y), textScale, new Vector4(0, 1, 0, 1));
+        }
+
 
 
         protected override void OnTextInput(TextInputEventArgs e)
@@ -693,12 +718,7 @@ namespace Virtual3D.Core
                         if (ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor && Virtual3D.UI.GameUI.CurrentFont != null)
                         {
                             Profiler.BeginSample("Window: UI/FPS");
-                            string fpsText = $"FPS: {_currentFps}";
-                            float textScale = 2.8f * 0.4f; // 1.12f
-                            float textWidth = Virtual3D.UI.GameUI.CurrentFont.MeasureString(fpsText, textScale).X;
-                            float x = ClientSize.X - textWidth - 20.0f;
-                            float y = 35.0f;
-                            Virtual3D.UI.GameUI.CurrentFont.DrawString(_cursorRenderer, fpsText, new Vector2(x, y), textScale, new Vector4(0, 1, 0, 1));
+                            DrawEditorFpsOverlay(_cursorRenderer);
                             Profiler.EndSample("Window: UI/FPS");
                         }
 
@@ -816,13 +836,7 @@ namespace Virtual3D.Core
                         if (showGamePerfOverlay)
                             RenderGamePerfOverlay(_cursorRenderer);
                         if (ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor && Virtual3D.UI.GameUI.CurrentFont != null)
-                        {
-                            string fpsText = $"FPS: {_currentFps}";
-                            float textScale = 2.8f * 0.4f;
-                            float textWidth = Virtual3D.UI.GameUI.CurrentFont.MeasureString(fpsText, textScale).X;
-                            float x = ClientSize.X - textWidth - 20.0f;
-                            Virtual3D.UI.GameUI.CurrentFont.DrawString(_cursorRenderer, fpsText, new Vector2(x, 35.0f), textScale, new Vector4(0, 1, 0, 1));
-                        }
+                            DrawEditorFpsOverlay(_cursorRenderer);
                         _cursorRenderer.End();
                     }
                 }
