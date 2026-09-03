@@ -455,7 +455,7 @@ namespace Virtual3D.Draw
             {
                 IntensityTime = new Vector4(
                     RainWeatherSettings.LiveIntensity,
-                    (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0),
+                    (float)DateTime.UtcNow.TimeOfDay.TotalSeconds,
                     Math.Clamp(lookUp, 0f, 1f),
                     aspect),
                 ScreenSize = screenSize,

@@ -7,21 +7,40 @@ layout(set = 0, binding = 2) uniform sampler2D uHeight;
 
 layout(push_constant) uniform PC
 {
-    vec4 uIntensityTime; // x intensity, y time, z lookUp, w aspect
+    vec4 uIntensityTime; // x intensity, y time, z facing (0 down / 0.5 forward / 1 up), w aspect
     vec2 uScreenSize;
     float _pad0;
     float _pad1;
-    vec4 uOriginSize; // xy origin XZ, z worldSize, w indoor
+    vec4 uOriginSize;
     vec4 uCamPos;
 } pc;
 
-float Hash(vec2 p)
+uint HashU(uint x)
 {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
 }
 
-// True when this XZ column has a rain-blocking surface (flat-ish, like a roof)
-// above the camera — same height map rain drops collide with.
+float Rand(int a, int b, int c)
+{
+    uint n = HashU(uint(a) + HashU(uint(b) + HashU(uint(c) + 0x9e3779b9u)));
+    return float(n) * (1.0 / 4294967296.0);
+}
+
+float Hash21(vec2 p)
+{
+    return Rand(int(floor(p.x * 4096.0)), int(floor(p.y * 4096.0)), 19);
+}
+
+float Hash(vec2 p)
+{
+    return Hash21(p);
+}
+
 bool ColumnBlocksRain(vec2 worldXz)
 {
     float mapSize = max(1.0, pc.uOriginSize.z);
@@ -80,24 +99,28 @@ float sdTaperedSegment(vec2 p, vec2 a, vec2 b, float ra, float rb)
     return length(pa - ba * h) - mix(ra, rb, h);
 }
 
-// Lumpy, stretched blob — not a circle.
 float OrganicBlob(vec2 p, float radius, vec2 seed)
 {
-    float ang = Hash(seed + 13.7) * 6.2831853;
+    float ang = Hash21(seed + 13.7) * 6.2831853;
     float ca = cos(ang);
     float sa = sin(ang);
     p = mat2(ca, -sa, sa, ca) * p;
-    p *= vec2(mix(0.68, 1.28, Hash(seed + 2.1)), mix(0.72, 1.22, Hash(seed + 3.4)));
+    p *= vec2(mix(0.42, 1.70, Hash21(seed + 2.1)), mix(0.48, 1.55, Hash21(seed + 3.4)));
 
     float d = 1e5;
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < 4; k++)
     {
-        vec2 o = (vec2(Hash(seed + float(k) * 5.1), Hash(seed + float(k) * 8.3 + 1.7)) - 0.5) * radius * 0.62;
-        float rk = radius * mix(0.48, 1.05, Hash(seed + float(k) + 19.0));
-        d = smin(d, sdCircle(p - o, rk), radius * 0.38);
+        vec2 o = (vec2(Hash21(seed + float(k) * 5.1), Hash21(seed + float(k) * 8.3 + 1.7)) - 0.5) * radius * 0.95;
+        float rk = radius * mix(0.28, 0.92, Hash21(seed + float(k) + 19.0));
+        d = smin(d, sdCircle(p - o, rk), radius * 0.32);
     }
-    d += (ValueNoise(p * 0.038 + seed * 3.0) - 0.5) * radius * 0.28;
+    d += (ValueNoise(p * 0.045 + seed * 3.0) - 0.5) * radius * 0.42;
     return d;
+}
+
+float DropFallPx(vec2 seed)
+{
+    return mix(0.10, 0.20, Hash(seed + 11.0)) * pc.uScreenSize.y;
 }
 
 float DropSd(vec2 pixel, vec2 origin, float radius, float dripT, vec2 seed)
@@ -105,18 +128,19 @@ float DropSd(vec2 pixel, vec2 origin, float radius, float dripT, vec2 seed)
     if (dripT < 0.04)
         return OrganicBlob(pixel - origin, radius, seed);
 
-    float fall = dripT * dripT * mix(240.0, 520.0, Hash(seed + 11.0));
-    float wobble = sin(dripT * 7.2 + Hash(seed) * 6.2831853) * mix(6.0, 22.0, Hash(seed + 2.2)) * dripT;
-    wobble += dripT * mix(-28.0, 28.0, Hash(seed + 6.6));
+    float fall = dripT * dripT * DropFallPx(seed);
+    float wobble = sin(dripT * 7.2 + Hash(seed) * 6.2831853) * mix(4.0, 14.0, Hash(seed + 2.2)) * dripT;
+    wobble += dripT * mix(-16.0, 16.0, Hash(seed + 6.6));
     vec2 head = origin + vec2(wobble, fall);
 
-    float restR = radius * mix(1.0, 0.10, smoothstep(0.0, 0.80, dripT));
-    float headR = radius * mix(0.58, 0.16, dripT);
+    float restR = radius * mix(1.0, 0.08, smoothstep(0.0, 0.80, dripT));
+    float headScale = mix(0.22, 0.40, Hash21(seed + 9.2));
+    float headR = radius * mix(headScale, 0.08, dripT);
     float dRest = OrganicBlob(pixel - origin, max(restR, 2.0), seed);
     float dHead = OrganicBlob(pixel - head, max(headR, 2.0), seed + 4.2);
 
     vec2 q = pixel;
-    q.x -= sin((pixel.y - origin.y) * 0.028 + Hash(seed) * 6.2831853) * (8.0 * dripT);
+    q.x -= sin((pixel.y - origin.y) * 0.028 + Hash(seed) * 6.2831853) * (6.0 * dripT);
     float trailA = restR * mix(0.50, 0.05, dripT);
     float trailB = headR * mix(0.80, 0.28, dripT);
     float dTrail = sdTaperedSegment(q, origin, head, max(trailA, 1.2), max(trailB, 1.2));
@@ -126,39 +150,105 @@ float DropSd(vec2 pixel, vec2 origin, float radius, float dripT, vec2 seed)
     return smin(dRest, smin(dHead, dTrail, k), k);
 }
 
-void BestFleck(vec2 pixel, float t, float spawn, int layer, float cellPx, float rMin, float rMax,
+float RippleRadius()
+{
+    return 5.8;
+}
+
+float RippleTravelPx(vec2 seed)
+{
+    return mix(0.20, 0.36, Hash21(seed + vec2(11.0, 2.0))) * pc.uScreenSize.y;
+}
+
+float RippleTailPx(vec2 seed)
+{
+    return mix(0.08, 0.16, Hash21(seed + vec2(23.0, 4.0))) * pc.uScreenSize.y;
+}
+
+vec2 RipplePoint(vec2 origin, float v, float totalFall, vec2 seed)
+{
+    float amp = mix(4.0, 12.0, Hash21(seed + vec2(41.7, 8.2)));
+    float freq = mix(0.030, 0.058, Hash21(seed + vec2(62.3, 1.4)));
+    float phase = Hash21(seed + vec2(83.9, 3.6)) * 6.2831853;
+    float lean = mix(-0.05, 0.05, Hash21(seed + vec2(17.5, 9.1)));
+    float along = clamp(v / max(totalFall, 1.0), 0.0, 1.0);
+    return origin + vec2(lean * v + sin(v * freq + phase) * amp * along, v);
+}
+
+float RippleTipV(float dripT, vec2 seed)
+{
+    return clamp(dripT, 0.0, 1.0) * RippleTravelPx(seed);
+}
+
+float RippleSd(vec2 pixel, vec2 origin, float dripT, vec2 seed)
+{
+    float totalFall = RippleTravelPx(seed);
+    float tipV = RippleTipV(dripT, seed);
+    float tailV = max(tipV - RippleTailPx(seed), 0.0);
+    float rTip = RippleRadius();
+    float rTail = max(rTip * 0.42, 2.0);
+
+    float d = 1e5;
+    vec2 a = RipplePoint(origin, tailV, totalFall, seed);
+    const int segs = 10;
+    for (int s = 1; s <= segs; s++)
+    {
+        float t1 = float(s) / float(segs);
+        float t0 = float(s - 1) / float(segs);
+        vec2 b = RipplePoint(origin, mix(tailV, tipV, t1), totalFall, seed);
+        d = min(d, sdTaperedSegment(pixel, a, b, mix(rTail, rTip, t0), mix(rTail, rTip, t1)));
+        a = b;
+    }
+    d += (ValueNoise(pixel * 0.035 + seed * 0.03) - 0.5) * 0.25;
+    return d;
+}
+
+vec2 CellOriginPx(ivec2 cid, vec2 grid, int g, int k)
+{
+    vec2 jitter = vec2(
+        0.18 + 0.64 * Rand(cid.x, g, k + 61),
+        0.18 + 0.64 * Rand(cid.y, g, k + 71));
+    vec2 originUv = (vec2(cid) + jitter) / grid;
+    return originUv * pc.uScreenSize;
+}
+
+void BestFleck(vec2 pixel, vec2 uv, float t, float spawn, int layer, vec2 grid,
+               float rMin, float rMax,
                inout float bestMask, inout vec2 bestOrigin, inout float bestRadius,
                inout float bestDrip, inout vec2 bestSeed)
 {
-    vec2 cell = pixel / cellPx;
-    vec2 id = floor(cell);
-    vec2 f = fract(cell);
-    // Search extra cells above: drips run +Y (down the screen) out of their birth cell.
-    for (int j = -4; j <= 1; j++)
+    ivec2 id = ivec2(floor(uv * grid));
+    ivec2 dim = ivec2(grid);
+    for (int j = -1; j <= 2; j++)
     for (int i = -1; i <= 1; i++)
     {
-        vec2 cid = id + vec2(float(i), float(j));
-        float rnd = Hash(cid + float(layer) * 17.2);
-        if (rnd > spawn)
+        ivec2 cid = id + ivec2(i, j);
+        if (cid.x < 0 || cid.y < 0 || cid.x >= dim.x || cid.y >= dim.y)
             continue;
 
-        vec2 seed = cid + vec2(float(layer) * 9.1, 3.3);
-        float sit = mix(0.45, 1.25, Hash(seed + 1.0));
-        float dripDur = mix(0.75, 1.70, Hash(seed + 5.0));
-        float gap = mix(0.90, 2.40, Hash(seed + 8.0));
-        float cycle = sit + dripDur + gap;
-        float age = mod(t + Hash(seed) * cycle, cycle);
+        int k = layer * 97 + 13;
+        if (Rand(cid.x, cid.y, k + 11) > spawn)
+            continue;
+
+        float sit = mix(0.40, 1.10, Rand(cid.x, cid.y, k + 21));
+        float dripDur = mix(0.70, 1.50, Rand(cid.x, cid.y, k + 31));
+        float gap = mix(0.25, 0.70, Rand(cid.x, cid.y, k + 41));
+        float cycle = max(sit + dripDur + gap, 0.5);
+        float phase = Rand(cid.x, cid.y, k + 51) * cycle;
+        float age = mod(t + phase, cycle);
         if (age > sit + dripDur)
             continue;
 
+        int g = int(floor((t + phase) / cycle));
+        vec2 seed = vec2(Rand(cid.x, g, k + 91), Rand(cid.y, g, k + 101));
         float appear = smoothstep(0.0, 0.12, age);
         float dripT = age < sit ? 0.0 : clamp((age - sit) / dripDur, 0.0, 1.0);
         float fade = appear * (1.0 - smoothstep(0.70, 1.0, dripT));
         if (fade < 0.02)
             continue;
 
-        float radius = mix(rMin, rMax, Hash(seed + 1.3));
-        vec2 origin = (cid + vec2(0.18 + 0.64 * Hash(seed + 1.3), 0.16 + 0.62 * Hash(seed + 4.7))) * cellPx;
+        float radius = mix(rMin, rMax, Rand(g, cid.x + cid.y, k + 81));
+        vec2 origin = CellOriginPx(cid, grid, g, k);
 
         float sd = DropSd(pixel, origin, radius, dripT, seed);
         float m = fade * (1.0 - smoothstep(0.0, 2.6, sd));
@@ -171,6 +261,132 @@ void BestFleck(vec2 pixel, float t, float spawn, int layer, float cellPx, float 
         bestDrip = dripT;
         bestSeed = seed;
     }
+}
+
+void BestRipple(vec2 pixel, vec2 uv, float t, float spawn, int layer, vec2 grid,
+                inout float bestMask, inout vec2 bestOrigin,
+                inout float bestDrip, inout vec2 bestSeed)
+{
+    ivec2 id = ivec2(floor(uv * grid));
+    ivec2 dim = ivec2(grid);
+    for (int j = -3; j <= 1; j++)
+    for (int i = -1; i <= 1; i++)
+    {
+        ivec2 cid = id + ivec2(i, j);
+        if (cid.x < 0 || cid.y < 0 || cid.x >= dim.x || cid.y >= dim.y)
+            continue;
+
+        int k = layer * 131 + 407;
+        if (Rand(cid.x, cid.y, k + 11) > spawn)
+            continue;
+
+        float dripDur = mix(0.70, 1.20, Rand(cid.x, cid.y, k + 31));
+        float gap = mix(0.25, 0.65, Rand(cid.x, cid.y, k + 41));
+        float cycle = max(dripDur + gap, 0.5);
+        float phase = Rand(cid.x, cid.y, k + 51) * cycle;
+        float age = mod(t + phase, cycle);
+        if (age > dripDur)
+            continue;
+
+        int g = int(floor((t + phase) / cycle));
+        vec2 seed = vec2(Rand(cid.x, g, k + 91), Rand(cid.y, g, k + 101));
+        float dripT = clamp(age / dripDur, 0.0, 1.0);
+        float fade = 1.0 - smoothstep(0.82, 1.0, dripT);
+        if (fade < 0.02)
+            continue;
+
+        vec2 origin = CellOriginPx(cid, grid, g, k);
+        float sd = RippleSd(pixel, origin, dripT, seed);
+        float m = fade * (1.0 - smoothstep(0.0, 5.2, sd));
+        if (m <= bestMask)
+            continue;
+
+        bestMask = m;
+        bestOrigin = origin;
+        bestDrip = dripT;
+        bestSeed = seed;
+    }
+}
+
+vec2 PadUv(vec2 uv)
+{
+    vec2 pad = 8.0 / max(pc.uScreenSize, vec2(1.0));
+    return clamp(uv, pad, vec2(1.0) - pad);
+}
+
+vec3 ShadeBlob(vec3 scene, vec2 uv, vec2 pixel, float mask, vec2 origin,
+               float radius, float dripT, vec2 seed)
+{
+    float sd = DropSd(pixel, origin, radius, dripT, seed);
+    float e = 1.4;
+    float gx = DropSd(pixel + vec2(e, 0.0), origin, radius, dripT, seed)
+             - DropSd(pixel - vec2(e, 0.0), origin, radius, dripT, seed);
+    float gy = DropSd(pixel + vec2(0.0, e), origin, radius, dripT, seed)
+             - DropSd(pixel - vec2(0.0, e), origin, radius, dripT, seed);
+    vec2 gn = normalize(vec2(gx, gy) + 1e-5);
+    float thick = clamp(-sd / max(radius * 0.55, 6.0), 0.0, 1.0);
+
+    float fall = dripT * dripT * DropFallPx(seed);
+    float wobble = sin(dripT * 7.2 + Hash(seed) * 6.2831853) * mix(4.0, 14.0, Hash(seed + 2.2)) * dripT;
+    wobble += dripT * mix(-16.0, 16.0, Hash(seed + 6.6));
+    vec2 massPos = origin + vec2(wobble, fall) * smoothstep(0.04, 0.50, dripT);
+    vec2 offsetPx = (massPos - pixel) * mix(0.55, 1.15, thick * thick);
+    vec3 nrm = normalize(vec3(gn * mix(1.35, 0.22, thick), 0.12 + thick * 0.42));
+    vec3 T = refract(vec3(0.0, 0.0, -1.0), nrm, 0.60);
+    offsetPx += T.xy * mix(86.0, 34.0, thick);
+
+    vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
+    vec3 rC = textureLod(uColor, PadUv(uv + duv * 1.22), 0.0).rgb;
+    vec3 gC = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
+    vec3 bC = textureLod(uColor, PadUv(uv + duv * 0.78), 0.0).rgb;
+    vec3 refr = vec3(rC.r, gC.g, bC.b);
+    float rim = (1.0 - smoothstep(0.0, 3.2, abs(sd))) * mix(0.05, 0.10, thick) * (1.0 - dripT);
+    return mix(scene, refr, clamp(mask, 0.0, 1.0)) + vec3(0.40, 0.46, 0.54) * rim * mask;
+}
+
+vec3 ShadeRipple(vec3 scene, vec2 uv, vec2 pixel, float mask, vec2 origin,
+                 float dripT, vec2 seed)
+{
+    float sd = RippleSd(pixel, origin, dripT, seed);
+    float e = 1.3;
+    float gx = RippleSd(pixel + vec2(e, 0.0), origin, dripT, seed)
+             - RippleSd(pixel - vec2(e, 0.0), origin, dripT, seed);
+    float gy = RippleSd(pixel + vec2(0.0, e), origin, dripT, seed)
+             - RippleSd(pixel - vec2(0.0, e), origin, dripT, seed);
+    vec2 gn = normalize(vec2(gx, gy) + 1e-5);
+
+    float totalFall = RippleTravelPx(seed);
+    float tipV = RippleTipV(dripT, seed);
+    float tailV = max(tipV - RippleTailPx(seed), 0.0);
+    vec2 tailP = RipplePoint(origin, tailV, totalFall, seed);
+    vec2 tipP = RipplePoint(origin, tipV, totalFall, seed);
+    vec2 along = normalize(tipP - tailP + vec2(0.0, 1e-4));
+    vec2 n = normalize(gn - along * dot(gn, along) + vec2(1e-5, 0.0));
+
+    float span = max(length(tipP - tailP), 1.0);
+    float alongT = clamp(dot(pixel - tailP, along) / span, 0.0, 1.0);
+    float trailFade = mix(0.42, 1.0, pow(alongT, 0.85));
+
+    float rTrail = RippleRadius();
+    float thick = clamp(-sd / rTrail, 0.0, 1.0);
+
+    vec2 offsetPx = n * mix(55.0, 125.0, thick * thick);
+    vec3 nrm = normalize(vec3(n * mix(1.55, 0.18, thick), 0.10 + thick * 0.40));
+    vec3 T = refract(vec3(0.0, 0.0, -1.0), nrm, 0.57);
+    offsetPx += T.xy * mix(95.0, 38.0, thick);
+    offsetPx *= mix(0.55, 1.0, trailFade);
+
+    vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
+    vec3 rC = textureLod(uColor, PadUv(uv + duv * 1.26), 0.0).rgb;
+    vec3 gC = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
+    vec3 bC = textureLod(uColor, PadUv(uv + duv * 0.74), 0.0).rgb;
+    vec3 refr = vec3(rC.r, gC.g, bC.b);
+    refr = scene + (refr - scene) * mix(1.05, 1.45, trailFade);
+
+    float vis = max(clamp(mask, 0.0, 1.0),
+                    (1.0 - smoothstep(0.0, 5.2, sd)) * (1.0 - smoothstep(0.82, 1.0, dripT)));
+    vis *= trailFade;
+    return mix(scene, refr, clamp(vis, 0.0, 1.0));
 }
 
 void main()
@@ -189,64 +405,47 @@ void main()
     }
 
     float intensity = clamp(pc.uIntensityTime.x, 0.0, 1.0);
-    float lookUp = pc.uIntensityTime.z;
-    float amount = intensity * mix(0.70, 1.0, lookUp);
-    if (amount < 0.02)
+    float facing = clamp(pc.uIntensityTime.z, 0.0, 1.0);
+    if (intensity < 0.02 || facing < 0.02)
     {
         imageStore(uOut, sp, vec4(scene, 1.0));
         return;
     }
 
-    float edge = smoothstep(0.08, 0.62, length(uv - 0.5));
-    float spawn = mix(0.16, 0.38, amount) * mix(0.78, 1.0, edge);
-
+    float spawnBlob = mix(0.28, 0.42, intensity) * facing;
+    float spawnRipple = mix(0.26, 0.40, intensity) * facing;
     vec2 pixel = vec2(sp) + 0.5;
-    float bestMask = 0.0;
-    vec2 bestOrigin = vec2(0.0);
-    float bestRadius = 40.0;
-    float bestDrip = 0.0;
-    vec2 bestSeed = vec2(0.0);
-    BestFleck(pixel, pc.uIntensityTime.y, spawn, 0, 210.0, 25.6, 40.0,
-              bestMask, bestOrigin, bestRadius, bestDrip, bestSeed);
-    BestFleck(pixel, pc.uIntensityTime.y, spawn * 0.72, 1, 300.0, 38.4, 51.2,
-              bestMask, bestOrigin, bestRadius, bestDrip, bestSeed);
+    float t = pc.uIntensityTime.y;
 
-    if (bestMask < 0.02)
+    float blobMask = 0.0;
+    vec2 blobOrigin = vec2(0.0);
+    float blobRadius = 16.0;
+    float blobDrip = 0.0;
+    vec2 blobSeed = vec2(0.0);
+    BestFleck(pixel, uv, t, spawnBlob, 0, vec2(7.0, 5.0), 10.0, 18.0,
+              blobMask, blobOrigin, blobRadius, blobDrip, blobSeed);
+    BestFleck(pixel, uv, t, spawnBlob * 0.65, 1, vec2(5.0, 4.0), 12.0, 22.0,
+              blobMask, blobOrigin, blobRadius, blobDrip, blobSeed);
+
+    float rippleMask = 0.0;
+    vec2 rippleOrigin = vec2(0.0);
+    float rippleDrip = 0.0;
+    vec2 rippleSeed = vec2(0.0);
+    BestRipple(pixel, uv, t, spawnRipple, 0, vec2(6.0, 5.0),
+               rippleMask, rippleOrigin, rippleDrip, rippleSeed);
+    BestRipple(pixel, uv, t, spawnRipple * 0.65, 1, vec2(4.0, 3.0),
+               rippleMask, rippleOrigin, rippleDrip, rippleSeed);
+
+    if (blobMask < 0.02 && rippleMask < 0.02)
     {
         imageStore(uOut, sp, vec4(scene, 1.0));
         return;
     }
 
-    float sd = DropSd(pixel, bestOrigin, bestRadius, bestDrip, bestSeed);
-    float e = 1.4;
-    float gx = DropSd(pixel + vec2(e, 0.0), bestOrigin, bestRadius, bestDrip, bestSeed)
-             - DropSd(pixel - vec2(e, 0.0), bestOrigin, bestRadius, bestDrip, bestSeed);
-    float gy = DropSd(pixel + vec2(0.0, e), bestOrigin, bestRadius, bestDrip, bestSeed)
-             - DropSd(pixel - vec2(0.0, e), bestOrigin, bestRadius, bestDrip, bestSeed);
-    vec2 gn = normalize(vec2(gx, gy) + 1e-5);
-    float thick = clamp(-sd / max(bestRadius * 0.55, 6.0), 0.0, 1.0);
-
-    // Body = magnifying lens (pull samples toward the water mass). Surface
-    // refract alone goes to ~0 in the interior where the normal faces the camera.
-    float fall = bestDrip * bestDrip * mix(240.0, 520.0, Hash(bestSeed + 11.0));
-    float wobble = sin(bestDrip * 7.2 + Hash(bestSeed) * 6.2831853) * mix(6.0, 22.0, Hash(bestSeed + 2.2)) * bestDrip;
-    wobble += bestDrip * mix(-28.0, 28.0, Hash(bestSeed + 6.6));
-    vec2 massPos = bestOrigin + vec2(wobble, fall) * smoothstep(0.04, 0.50, bestDrip);
-    vec2 inward = massPos - pixel;
-    float mag = mix(0.22, 0.62, thick * thick);
-    vec2 offsetPx = inward * mag;
-    vec3 nrm = normalize(vec3(gn * mix(1.0, 0.35, thick), 0.22 + thick * 0.55));
-    vec3 T = refract(vec3(0.0, 0.0, -1.0), nrm, 0.72);
-    offsetPx += T.xy * mix(28.0, 12.0, thick);
-
-    vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
-    vec3 rC = textureLod(uColor, clamp(uv + duv * 1.12, 0.0, 1.0), 0.0).rgb;
-    vec3 gC = textureLod(uColor, clamp(uv + duv, 0.0, 1.0), 0.0).rgb;
-    vec3 bC = textureLod(uColor, clamp(uv + duv * 0.88, 0.0, 1.0), 0.0).rgb;
-    vec3 refr = vec3(rC.r, gC.g, bC.b);
-
-    float rim = (1.0 - smoothstep(0.0, 3.2, abs(sd))) * mix(0.12, 0.28, thick);
-    vec3 spec = vec3(0.40, 0.46, 0.54) * rim * bestMask;
-    vec3 outC = mix(scene, refr, clamp(bestMask, 0.0, 1.0)) + spec;
+    vec3 outC = scene;
+    if (blobMask >= 0.02)
+        outC = ShadeBlob(outC, uv, pixel, blobMask, blobOrigin, blobRadius, blobDrip, blobSeed);
+    if (rippleMask >= 0.02)
+        outC = ShadeRipple(outC, uv, pixel, rippleMask, rippleOrigin, rippleDrip, rippleSeed);
     imageStore(uOut, sp, vec4(outC, 1.0));
 }

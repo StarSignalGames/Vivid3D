@@ -28,15 +28,21 @@ namespace Virtual3D.World
             rt.TransitionPublicImageLayout(cmd, dstImage, Format.R16G16B16A16Sfloat, ImageLayout.General, ImageLayout.General);
 
             var cam = camera.Owner;
-            float lookUp = 0f;
+            float facing = 0.5f;
             if (cam != null)
             {
-                var fwd = cam.Forward;
-                lookUp = Math.Clamp(fwd.Y * 1.4f, 0f, 1f);
+                // 0 looking down, 0.5 horizon, 1 looking up — scales spawn chance.
+                facing = Math.Clamp(0.5f * (1f + cam.Forward.Y), 0f, 1f);
+            }
+
+            if (facing < 0.02f)
+            {
+                RainWeatherGpu.CopyColor(rt, cmd, sourceImage, dstImage);
+                return;
             }
 
             gpu.RecordLens(cmd, sourceView, dstImage, dstView,
-                new OpenTK.Mathematics.Vector2(rt.RenderWidth, rt.RenderHeight), lookUp,
+                new OpenTK.Mathematics.Vector2(rt.RenderWidth, rt.RenderHeight), facing,
                 cam?.WorldPosition ?? OpenTK.Mathematics.Vector3.Zero);
         }
     }
