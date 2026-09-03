@@ -313,6 +313,29 @@ namespace Virtual3D.World
             if (node == null) return;
 
             Evaluate(time).ApplyTo(node);
+
+            if (!ActivateCamera)
+                return;
+            if (GameManager.ActiveCinematic?.HasAudibleCameraShotTrack() == true)
+                return;
+
+            CameraComponent? cam = FindCameraOnNode(node);
+            if (cam == null)
+                return;
+
+            if (context is CinePlaybackContext playback)
+            {
+                if (!playback.Camera3DStashed)
+                {
+                    playback.SavedActiveCamera3D = playback.CaptureActiveCamera3D();
+                    playback.Camera3DStashed = true;
+                }
+                playback.ApplyCinematicCameraOverride(cam);
+            }
+            else
+            {
+                CurrentScene.SetActiveCamera(cam);
+            }
         }
 
         public override void OnPlaybackStart(object? context)
@@ -365,6 +388,15 @@ namespace Virtual3D.World
                 GraphNode? node = ResolveNode(context);
                 if (_hasInitialPose && node != null)
                     _initialPose.ApplyTo(node);
+            }
+
+            // Nested cinematic clips restore poses only; the parent cinematic track
+            // owns host-camera stash / restore so the next clip can start cleanly.
+            if (context is CinePlaybackContext nested && nested.CinematicNestLevel > 0)
+            {
+                _didActivateCamera = false;
+                _hasInitialPose = false;
+                return;
             }
 
             if (context is CinePlaybackContext playback && playback.Camera3DStashed)

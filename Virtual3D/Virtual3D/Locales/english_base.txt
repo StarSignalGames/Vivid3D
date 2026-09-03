@@ -932,6 +932,8 @@ Music Track
 Add a 2D music bed track (only one plays at a time)
 Video Track
 Add a fullscreen video clip track (drop mp4/mov from Content Browser)
+Cinematic Track
+Add a cinematic sequence track (drop .cine from Content Browser)
 Text Track
 Add a credits / title text track (double-click to add 3s text keys)
 3D Sound Track

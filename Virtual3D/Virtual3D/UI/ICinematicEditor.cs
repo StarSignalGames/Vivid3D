@@ -37,6 +37,10 @@ namespace VirtualEditor.UI
         private TextButton _rangeButton;
         private TextButton _audioScrubButton;
         private bool _audioScrubEnabled = true;
+        // When the user hits Stop while dragging the playhead, timeline mouse-move
+        // events can keep invoking audio scrubbing and restart music.
+        // Suppress scrubbing until the current seek/drag session ends (OnAudioScrubEnd).
+        private bool _suppressAudioScrubPreview;
         private ICineExportDialog? _exportDialog;
         private CineVideoExportSession? _exportSession;
         private bool _exportFinishedNotified;
@@ -130,6 +134,7 @@ namespace VirtualEditor.UI
             _menu.OnAddSpriteTrack = () => AddTrack(new CineSpriteTrack());
             _menu.OnAddAudioTrack = () => AddTrack(new CineAudioTrack());
             _menu.OnAddVideoTrack = () => AddTrack(new CineVideoTrack());
+            _menu.OnAddCinematicTrack = () => AddTrack(new CineCinematicTrack());
             _menu.OnAddTextTrack = () => AddTrack(new CineTextTrack());
             _menu.OnAddCameraTrack = () => AddTrack(new CineCameraTrack());
             _menu.OnAddPostProcessTrack = () => AddTrack(new CinePostProcessTrack());
@@ -427,6 +432,7 @@ namespace VirtualEditor.UI
             _timeline.OnAudioScrub = time =>
             {
                 if (CurrentCine == null || !_audioScrubEnabled) return;
+                if (_suppressAudioScrubPreview) return;
                 var ctx = BuildPlaybackContext();
                 GameCine.IsAudioScrubbing = true;
                 try
@@ -455,16 +461,21 @@ namespace VirtualEditor.UI
             {
                 GameCine.IsAudioScrubbing = false;
                 if (CurrentCine == null) return;
+                _suppressAudioScrubPreview = false;
 
-                // Mouse-up ends the scrub preview — stop music/narration unless the cine is Playing.
-                if (CurrentCine.State == CinePlaybackState.Playing)
-                    return;
-
+                // Mouse-up ends the scrub preview — stop music/narration.
+                // If the cinematic is still Playing, the next per-frame Apply will re-start
+                // whichever clips should be active at the playhead.
                 foreach (var track in CurrentCine.Tracks)
                 {
                     if (track is CineAudioTrack or CineNarrationTrack)
                         track.Stop();
                 }
+
+                // Extra safety: during scrubbing, music can start/seek through
+                // streaming threads; ensure nothing is left running in the
+                // static cine-music registry.
+                CineAudioTrack.StopAllActive();
             };
 
             _timeline.OnKeyframeSelected = (key) => 
@@ -615,6 +626,8 @@ namespace VirtualEditor.UI
         public void StopPlayback()
         {
             if (CurrentCine == null) return;
+            _suppressAudioScrubPreview = true;
+            GameCine.IsAudioScrubbing = false;
             CurrentCine.PlaybackContext = BuildPlaybackContext();
             CurrentCine.Stop();
             CurrentCine.Seek(0, CurrentCine.PlaybackContext, applyTracks: !_editMode);
@@ -775,7 +788,8 @@ namespace VirtualEditor.UI
             var ctx = BuildPlaybackContext();
             foreach (var track in CurrentCine.Tracks)
             {
-                if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack))
+                if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack
+                    or CineSkeletalAnimTrack or Cine3DNodeTrack or CineCameraShotTrack))
                     continue;
 
                 if (!CurrentCine.IsTrackAudible(track))
@@ -845,12 +859,34 @@ namespace VirtualEditor.UI
 
             var ctx = BuildPlaybackContext();
 
-            // Camera shot director track wins when present.
-            if (CurrentCine.HasAudibleCameraShotTrack())
+            // Nested cinematic clips own the camera while the playhead is inside them.
+            foreach (var track in CurrentCine.Tracks)
             {
-                foreach (var track in CurrentCine.Tracks)
+                if (track is not CineCinematicTrack cinematicTrack || !CurrentCine.IsTrackAudible(track))
+                    continue;
+
+                if (!cinematicTrack.TryGetNestedAt(time, out var nested, out float localTime) || nested == null)
+                    continue;
+
+                ctx.Cinematic = nested;
+                if (TrySnapPreviewToCine(nested, localTime, editorNode, ctx))
+                    return;
+            }
+
+            ctx.Cinematic = CurrentCine;
+            if (TrySnapPreviewToCine(CurrentCine, time, editorNode, ctx))
+                return;
+
+            SyncAudioListenerToVisiblePreviewCamera();
+        }
+
+        private bool TrySnapPreviewToCine(GameCine cine, float time, GraphNode editorNode, CinePlaybackContext ctx)
+        {
+            if (cine.HasAudibleCameraShotTrack())
+            {
+                foreach (var track in cine.Tracks)
                 {
-                    if (track is not CineCameraShotTrack shot || !CurrentCine.IsTrackAudible(shot))
+                    if (track is not CineCameraShotTrack shot || !cine.IsTrackAudible(shot))
                         continue;
                     if (!shot.TryResolveShot(time, ctx, out var fromTrack, out var toTrack, out var fromNode, out var toNode, out var fromCam, out var toCam, out float blendT))
                         continue;
@@ -884,7 +920,7 @@ namespace VirtualEditor.UI
                     if (EditorGlobals.EditorCamera != null)
                         EditorGlobals.EditorCamera.FieldOfView = toCam.FieldOfView;
                     SyncAudioListenerToVisiblePreviewCamera();
-                    return;
+                    return true;
                 }
             }
 
@@ -892,14 +928,14 @@ namespace VirtualEditor.UI
             GraphNode? chosenNode = null;
             CameraComponent? chosenCam = null;
 
-            foreach (var track in CurrentCine.Tracks)
+            foreach (var track in cine.Tracks)
             {
-                if (track is not Cine3DNodeTrack nodeTrack || !CurrentCine.IsTrackAudible(track))
+                if (track is not Cine3DNodeTrack nodeTrack || !cine.IsTrackAudible(track))
                     continue;
                 if (nodeTrack.KeyframeCount == 0)
                     continue;
 
-                var node = ResolveGraphNode(nodeTrack.NodeName);
+                var node = nodeTrack.ResolveNode(ctx);
                 var cam = Cine3DNodeTrack.FindCameraOnNode(node);
                 if (cam == null) continue;
 
@@ -914,13 +950,8 @@ namespace VirtualEditor.UI
             }
 
             if (chosen == null || chosenNode == null || chosenCam?.Owner == null)
-            {
-                SyncAudioListenerToVisiblePreviewCamera();
-                return;
-            }
+                return false;
 
-            // Edit Mode: evaluate the camera track only (don't leave the scene node permanently moved).
-            // Edit Mode off: Seek already applied tracks â€” follow the live camera node.
             if (_editMode)
             {
                 var saved = Cine3DNodePose.FromNode(chosenNode);
@@ -937,6 +968,7 @@ namespace VirtualEditor.UI
                 EditorGlobals.EditorCamera.FieldOfView = chosenCam.FieldOfView;
 
             SyncAudioListenerToVisiblePreviewCamera();
+            return true;
         }
 
         /// <summary>
@@ -973,12 +1005,13 @@ namespace VirtualEditor.UI
                 Cinematic = CurrentCine
             };
 
-            // Preserve in-flight camera stash across per-frame context rebuilds.
+            // Preserve in-flight camera stash and nested-clip depth across per-frame rebuilds.
             if (CurrentCine?.PlaybackContext is CinePlaybackContext prev)
             {
                 context.SavedActiveCamera3D = prev.SavedActiveCamera3D;
                 context.Camera3DStashed = prev.Camera3DStashed;
                 context.ActiveCamera3DOverride = prev.ActiveCamera3DOverride;
+                context.CinematicNestLevel = prev.CinematicNestLevel;
             }
 
             context.GetHostActiveCamera3D = () => EditorGlobals.ActiveGameCamera;
@@ -1728,6 +1761,10 @@ namespace VirtualEditor.UI
                     {
                         _isDropTarget = true;
                     }
+                    else if (CineCinematicTrack.IsCineExtension(ext))
+                    {
+                        _isDropTarget = true;
+                    }
                 }
             }
 
@@ -1792,6 +1829,13 @@ namespace VirtualEditor.UI
                         };
                         track.AddKeyframe(0f, path);
                         _editor.AddTrack(track);
+                    }
+                    else if (CineCinematicTrack.IsCineExtension(ext))
+                    {
+                        var track = new CineCinematicTrack();
+                        string path = ResourceManager.NormalizePath(content.FilePath);
+                        if (track.TryAddClip(0f, path) != null)
+                            _editor.AddTrack(track);
                     }
                 }
             }

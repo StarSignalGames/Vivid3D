@@ -881,6 +881,54 @@ namespace VirtualEditor.UI
                 }
             }
 
+            if (track is CineCinematicTrack cinematicTrack)
+            {
+                float viewLeft = rowStart.X + HorizontalPadding;
+                float viewRight = rowStart.X + Size.X;
+                float blockTop = rowStart.Y + 4;
+                float blockH = TrackHeight - 8;
+
+                foreach (var kf in cinematicTrack.Keyframes)
+                {
+                    if (kf == null) continue;
+
+                    float t = kf.Time;
+                    float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
+                    float dur = Math.Max(0.01f, kf.Duration);
+                    float endX = x + dur * ZoomScale;
+
+                    float startDraw = Math.Max(viewLeft, x);
+                    float endDraw = Math.Min(viewRight, endX);
+                    if (endDraw <= startDraw) continue;
+
+                    bool isSelected = _selectedKeyframes.Exists(sk => sk.Keyframe == kf);
+                    Vector4 bgColor = isSelected
+                        ? new Vector4(1.0f, 0.78f, 0.35f, 0.95f)
+                        : new Vector4(0.65f, 0.4f, 0.12f, 0.9f);
+
+                    renderer.DrawRect(new Vector2(startDraw, blockTop), new Vector2(endDraw - startDraw, blockH), bgColor, null);
+
+                    Vector4 rail = isSelected ? Vector4.One : new Vector4(1f, 0.85f, 0.4f, 0.9f);
+                    float railW = endDraw - startDraw;
+                    renderer.DrawRect(new Vector2(startDraw, blockTop), new Vector2(railW, 1f), rail, null);
+                    renderer.DrawRect(new Vector2(startDraw, blockTop + blockH - 1f), new Vector2(railW, 1f), rail, null);
+
+                    if (font != null && endDraw - startDraw > 28f)
+                    {
+                        string label = string.IsNullOrWhiteSpace(kf.CinematicPath)
+                            ? "Cinematic"
+                            : Path.GetFileNameWithoutExtension(kf.CinematicPath);
+                        float labelX = Math.Max(x + 4f, viewLeft + 4f);
+                        if (endDraw - labelX > 24f)
+                        {
+                            font.DrawString(renderer, label,
+                                new Vector2(labelX, rowStart.Y + 12), 0.6f,
+                                new Vector4(1f, 1f, 1f, 0.95f));
+                        }
+                    }
+                }
+            }
+
             // Draw diamonds for all keyframes
             VisitKeyframes(track, (parentTrack, kf, t) => {
                 // Deduplicate Play triggers and Narration segments
@@ -894,6 +942,7 @@ namespace VirtualEditor.UI
                 if (parentTrack is CineSkeletalAnimTrack) return;
                 if (parentTrack is CineVideoTrack) return;
                 if (parentTrack is CineTextTrack) return;
+                if (parentTrack is CineCinematicTrack) return;
 
                 float x = rowStart.X + HorizontalPadding + (t - TimeOffset) * ZoomScale;
                 if (x >= rowStart.X + HorizontalPadding && x <= rowStart.X + Size.X)
@@ -1197,6 +1246,15 @@ namespace VirtualEditor.UI
                             }
                         }
 
+                        if (track is CineCinematicTrack && kf is CineCinematicKeyframe cineKf)
+                        {
+                            float endX = x + cineKf.Duration * ZoomScale;
+                            if (localMousePos.X >= x && localMousePos.X <= endX)
+                            {
+                                bestHit = new SelectedKeyframe { Track = track, Keyframe = cineKf };
+                            }
+                        }
+
                         // Diamond hit test
                         if (Math.Abs(localMousePos.X - x) < 12) // Slightly larger tolerance
                         {
@@ -1288,6 +1346,12 @@ namespace VirtualEditor.UI
                     if (!hit && kf is CineTextKeyframe textKf)
                     {
                         float endX = x + textKf.Duration * ZoomScale;
+                        if (!(x > max.X || endX < min.X)) hit = true;
+                    }
+
+                    if (!hit && kf is CineCinematicKeyframe cineKf)
+                    {
+                        float endX = x + cineKf.Duration * ZoomScale;
                         if (!(x > max.X || endX < min.X)) hit = true;
                     }
 
@@ -1867,6 +1931,8 @@ namespace VirtualEditor.UI
                             newTime = videoTrack.ClampKeyframeTime(videoKf, newTime, sk.InitialTime);
                         if (sk.Keyframe is CineTextKeyframe textKf && sk.Track is CineTextTrack textTrack)
                             newTime = textTrack.ClampKeyframeTime(textKf, newTime, sk.InitialTime);
+                        if (sk.Keyframe is CineCinematicKeyframe cineKf && sk.Track is CineCinematicTrack cinematicTrack)
+                            newTime = cinematicTrack.ClampKeyframeTime(cineKf, newTime, sk.InitialTime);
                         var prop = sk.Keyframe.GetType().GetProperty("Time");
                         if (prop != null) prop.SetValue(sk.Keyframe, newTime);
                     }
@@ -2286,6 +2352,17 @@ namespace VirtualEditor.UI
                         RequestRebuild();
                     }
                 }
+                else if (track is CineCinematicTrack cinematicTrack)
+                {
+                    if (data is DragContent content && !content.IsFolder
+                        && CineCinematicTrack.IsCineExtension(content.Extension))
+                    {
+                        float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                        string path = ResourceManager.NormalizePath(content.FilePath);
+                        cinematicTrack.TryAddClip(Math.Max(0, time), path);
+                        RequestRebuild();
+                    }
+                }
             }
             else
             {
@@ -2355,6 +2432,17 @@ namespace VirtualEditor.UI
                         Cinematic?.AddTrack(videoTrack);
                         RequestRebuild();
                     }
+                    else if (CineCinematicTrack.IsCineExtension(ext))
+                    {
+                        var cinematicTrack = new CineCinematicTrack();
+                        float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                        string path = ResourceManager.NormalizePath(content.FilePath);
+                        if (cinematicTrack.TryAddClip(Math.Max(0, time), path) != null)
+                        {
+                            Cinematic?.AddTrack(cinematicTrack);
+                            RequestRebuild();
+                        }
+                    }
                 }
             }
             base.OnDrop(data);
@@ -2412,6 +2500,16 @@ namespace VirtualEditor.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+
+            // If the user releases LMB outside this control, we may not get a
+            // mouse-up event delivered here immediately. Ensure we end seek
+            // (and therefore stop audio scrub preview) as soon as the button
+            // is up, without requiring another mouse move.
+            if (_isSeeking
+                && !Virtual3D.Input.GameInput.IsButtonDown((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left))
+            {
+                EndSeek();
+            }
 
             if (Virtual3D.UI.GameUI.FocusedControl == this)
             {

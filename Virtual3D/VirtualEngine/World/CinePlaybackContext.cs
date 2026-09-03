@@ -27,6 +27,12 @@ namespace Virtual3D.World
         /// <summary>Owning cinematic when applying tracks (shot track resolution, etc.).</summary>
         public GameCine? Cinematic { get; set; }
 
+        /// <summary>
+        /// Depth of nested cinematic-track playback. Nested clips restore node poses
+        /// but must not clear the host camera stash owned by the parent cine.
+        /// </summary>
+        public int CinematicNestLevel { get; set; }
+
         /// <summary>Offline MP4 export — tracks update visuals/subtitles but skip OpenAL playback.</summary>
         public bool OfflineExport { get; set; }
 

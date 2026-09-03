@@ -164,7 +164,7 @@ namespace Virtual3D.World
 
                     case GameActionType.PlayCinematic:
                         if (!string.IsNullOrEmpty(action.CinematicPath))
-                            GetOrLoadCinematic(action.CinematicPath);
+                            PrecacheCinematicRecursive(action.CinematicPath, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                         break;
 
                     case GameActionType.StartConversation:
@@ -175,6 +175,29 @@ namespace Virtual3D.World
 
                 if (action.Children != null && action.Children.Count > 0)
                     PrecacheActions(action.Children, visitedEvents);
+            }
+        }
+
+        private static void PrecacheCinematicRecursive(string cinematicPath, HashSet<string> visitedCines)
+        {
+            string key = ResourceManager.NormalizePath(cinematicPath);
+            if (string.IsNullOrEmpty(key) || !visitedCines.Add(key))
+                return;
+
+            var cine = GetOrLoadCinematic(key);
+            if (cine == null)
+                return;
+
+            foreach (var track in cine.Tracks)
+            {
+                if (track is not CineCinematicTrack cinematicTrack)
+                    continue;
+                foreach (var kf in cinematicTrack.Keyframes)
+                {
+                    if (kf == null || string.IsNullOrWhiteSpace(kf.CinematicPath))
+                        continue;
+                    PrecacheCinematicRecursive(kf.CinematicPath, visitedCines);
+                }
             }
         }
 

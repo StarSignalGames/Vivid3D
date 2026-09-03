@@ -105,6 +105,9 @@ namespace Virtual3D.World
 
         public override void OnPlaybackStop(object? context)
         {
+            if (context is CinePlaybackContext nested && nested.CinematicNestLevel > 0)
+                return;
+
             if (context is CinePlaybackContext playback && playback.Camera3DStashed)
                 playback.RestoreHostCamera(playback.SavedActiveCamera3D);
         }

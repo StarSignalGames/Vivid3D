@@ -23,6 +23,13 @@ namespace Virtual3D.Video
     public static class CineExportAudioPlanner
     {
         public static List<CineExportAudioSegment> Collect(GameCine cine, double exportStart, double exportEnd)
+            => Collect(cine, exportStart, exportEnd, null);
+
+        private static List<CineExportAudioSegment> Collect(
+            GameCine cine,
+            double exportStart,
+            double exportEnd,
+            HashSet<string>? visitedCines)
         {
             var segments = new List<CineExportAudioSegment>();
             if (exportEnd <= exportStart)
@@ -44,10 +51,65 @@ namespace Virtual3D.Video
                     case CineVideoTrack video:
                         CollectVideoAudio(video, exportStart, exportEnd, segments);
                         break;
+                    case CineCinematicTrack nested:
+                        CollectNestedCinematic(nested, exportStart, exportEnd, segments, visitedCines);
+                        break;
                 }
             }
 
             return segments;
+        }
+
+        private static void CollectNestedCinematic(
+            CineCinematicTrack track,
+            double exportStart,
+            double exportEnd,
+            List<CineExportAudioSegment> segments,
+            HashSet<string>? visitedCines)
+        {
+            visitedCines ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var clip in track.Keyframes)
+            {
+                if (clip == null || string.IsNullOrWhiteSpace(clip.CinematicPath))
+                    continue;
+
+                string key = ResourceManager.NormalizePath(clip.CinematicPath);
+                if (string.IsNullOrEmpty(key) || !visitedCines.Add(key))
+                    continue;
+
+                try
+                {
+                    var nested = ResourceManager.LoadCinematic(key);
+                    if (nested == null)
+                        continue;
+
+                    double clipStart = clip.Time;
+                    double clipDur = Math.Max(0.01, clip.Duration);
+                    double nestedStart = Math.Max(0, exportStart - clipStart);
+                    double nestedEnd = Math.Min(clipDur, exportEnd - clipStart);
+                    if (nestedEnd <= nestedStart)
+                        continue;
+
+                    var inner = Collect(nested, nestedStart, nestedEnd, visitedCines);
+                    foreach (var seg in inner)
+                    {
+                        segments.Add(new CineExportAudioSegment
+                        {
+                            FilePath = seg.FilePath,
+                            TimelineStart = clipStart + seg.TimelineStart,
+                            SourceStart = seg.SourceStart,
+                            Duration = seg.Duration,
+                            Volume = seg.Volume,
+                            Looping = seg.Looping
+                        });
+                    }
+                }
+                finally
+                {
+                    visitedCines.Remove(key);
+                }
+            }
         }
 
         private static void CollectMusic(CineAudioTrack track, double exportStart, double exportEnd, List<CineExportAudioSegment> segments)

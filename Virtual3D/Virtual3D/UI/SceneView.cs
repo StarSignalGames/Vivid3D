@@ -1590,6 +1590,10 @@ namespace VirtualEditor.UI
             {
                 if (GameCine.IsAnyPlaying)
                 {
+                    if (GameManager.ActiveCinematicContext?.ActiveCamera3DOverride is CameraComponent ctxOverride &&
+                        IsLiveSceneCamera(ctxOverride))
+                        return ctxOverride;
+
                     if (GameManager.ActiveCinematic?.PlaybackContext is CinePlaybackContext ctx &&
                         IsLiveSceneCamera(ctx.ActiveCamera3DOverride))
                         return ctx.ActiveCamera3DOverride;
@@ -1612,12 +1616,25 @@ namespace VirtualEditor.UI
                 return EditorCamera;
             }
 
-            // Cine editor Preview Camera snaps the SceneView editor camera.
+            // Cine editor: while a cinematic is playing, look through the cine camera even if
+            // Preview Camera is on (that mode snaps the editor cam for scrubbing when stopped).
+            if (GameCine.IsAnyPlaying)
+            {
+                if (GameManager.ActiveCinematicContext?.ActiveCamera3DOverride is CameraComponent editorOverride &&
+                    IsLiveSceneCamera(editorOverride))
+                    return editorOverride;
+
+                if (GameManager.ActiveCinematic?.PlaybackContext is CinePlaybackContext editorCtx &&
+                    IsLiveSceneCamera(editorCtx.ActiveCamera3DOverride))
+                    return editorCtx.ActiveCamera3DOverride;
+
+                if (IsLiveSceneCamera(CurrentScene.ActiveCamera))
+                    return CurrentScene.ActiveCamera;
+            }
+
+            // Cine editor Preview Camera snaps the SceneView editor camera (stopped / scrub).
             if (EditorGlobals.CinematicPreviewCameraActive && EditorCamera != null)
                 return EditorCamera;
-
-            if (GameCine.IsAnyPlaying && CurrentScene.ActiveCamera != null)
-                return CurrentScene.ActiveCamera;
 
             return EditorCamera;
         }

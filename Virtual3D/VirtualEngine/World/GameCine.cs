@@ -721,15 +721,88 @@ namespace Virtual3D.World
 
             foreach (var track in Tracks)
             {
+                if (track is CineCinematicTrack)
+                    continue;
                 if (IsTrackAudible(track))
-                {
                     track.Apply(time, effectiveContext);
-                }
+            }
+
+            // Nested cinematic clips apply last so they own camera / scene state for this time.
+            foreach (var track in Tracks)
+            {
+                if (track is CineCinematicTrack cinematicTrack && IsTrackAudible(track))
+                    cinematicTrack.Apply(time, effectiveContext);
             }
 
             // Listener is synced once per frame after EventRunner (GameAudio.SyncListenerForFrame).
             // Still refresh here so scrubbing / Apply without a full graph tick hears the new pose.
             Virtual3D.Audio.GameAudio.SyncListenerForFrame();
+        }
+
+        /// <summary>Reset one-shot / event firing so a nested clip or seek can re-evaluate.</summary>
+        public void ResetOneShotTracks() => ResetEventTracks();
+
+        /// <summary>
+        /// Start this cinematic as a nested clip of a parent timeline.
+        /// Does not change <see cref="State"/> or <see cref="ActivePlaybackCount"/>.
+        /// </summary>
+        public void BeginNestedPlayback(object? context)
+        {
+            // Mark as playing so audio / video / time tracks treat this like a live cine,
+            // without touching ActivePlaybackCount (the parent already owns that).
+            State = CinePlaybackState.Playing;
+            CurrentTime = 0f;
+
+            if (context is CinePlaybackContext playback)
+            {
+                playback.Cinematic = this;
+                playback.CinematicNestLevel++;
+                GameManager.ActiveCinematicContext = playback;
+            }
+
+            GameManager.ActiveCinematic = this;
+            ResetEventTracks();
+            foreach (var track in Tracks)
+            {
+                if (IsTrackAudible(track))
+                    track.OnPlaybackStart(context);
+            }
+        }
+
+        /// <summary>
+        /// Evaluate nested tracks at a local time. This cine stays
+        /// <see cref="GameManager.ActiveCinematic"/> for the rest of the frame so
+        /// SceneView / shot tracks / audio resolve against the clip that is actually playing.
+        /// <see cref="CurrentTime"/> is set first so listener / camera re-eval
+        /// (<c>SyncListenerForFrame</c>) uses the nested playhead, not t=0.
+        /// </summary>
+        public void ApplyNested(float localTime, object? context)
+        {
+            CurrentTime = Math.Max(0f, localTime);
+            ApplyAllTracks(CurrentTime, context);
+        }
+
+        /// <summary>
+        /// Stop nested playback and restore nested track poses (scene reset for the next clip).
+        /// </summary>
+        public void EndNestedPlayback(object? context)
+        {
+            State = CinePlaybackState.Stopped;
+            CurrentTime = 0f;
+            foreach (var track in Tracks)
+                track.OnPlaybackStop(context);
+            foreach (var track in Tracks)
+                track.Stop();
+            ResetEventTracks();
+
+            if (ReferenceEquals(GameManager.ActiveCinematic, this))
+            {
+                GameManager.ActiveCinematic = null;
+                GameManager.ActiveCinematicContext = null;
+            }
+
+            if (context is CinePlaybackContext playback)
+                playback.CinematicNestLevel = Math.Max(0, playback.CinematicNestLevel - 1);
         }
 
         private void ResetEventTracks()
@@ -742,6 +815,8 @@ namespace Virtual3D.World
                     particleTrack.TriggerTrack.ResetPlayback();
                 else if (track is CineAudioTrack audioTrack)
                     audioTrack.TriggerTrack.ResetPlayback();
+                else if (track is CineCinematicTrack cinematicTrack)
+                    cinematicTrack.ResetNestedOneShots();
             }
         }
 
