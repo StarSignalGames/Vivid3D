@@ -194,7 +194,12 @@ namespace Virtual3D.Draw
             var desiredOrigin = new Vector2(BoxCenter.X, BoxCenter.Z);
             float texel = MapWorldSize / Math.Max(1, HeightRes);
             float snap = Math.Max(texel * 8f, 0.12f);
-            if (!_originInitialized || (desiredOrigin - _stableOriginXz).LengthSquared > snap * snap)
+            float jumpSq = (desiredOrigin - _stableOriginXz).LengthSquared;
+            // Soft follow: snap the rain map with the camera.
+            // Do NOT wipe wet history here — large editor orbits were resetting wetness every
+            // few seconds and leaving dark rectangular basins in the live Scene View.
+            // Export start still calls InvalidateWetHistory() explicitly.
+            if (!_originInitialized || jumpSq > snap * snap)
             {
                 _stableOriginXz = new Vector2(
                     MathF.Round(desiredOrigin.X / texel) * texel,
@@ -206,6 +211,14 @@ namespace Virtual3D.Draw
             // history reprojects on the same snaps (fixes strip flicker).
             WetWorldSize = MapWorldSize;
             WetOriginXz = MapOriginXz;
+        }
+
+        /// <summary>Forget wet-map temporal state after a large camera cut.</summary>
+        public void InvalidateWetHistory()
+        {
+            _wetOriginReady = false;
+            _wetPrevMapSize = 0f;
+            _wetSimTick = 0;
         }
 
         private float ConsumeWetDt(float fadeSec)
@@ -312,23 +325,33 @@ namespace Virtual3D.Draw
             _wetOriginReady = true;
 
             // Wave Verlet
-            int src = _wavePing;
-            int dst = 1 - _wavePing;
-            var wSrc = new DescriptorImageInfo { ImageView = _waveView[src], ImageLayout = ImageLayout.General };
-            var wDst = new DescriptorImageInfo { ImageView = _waveView[dst], ImageLayout = ImageLayout.General };
             var pRead = new DescriptorImageInfo { ImageView = _puddleView, ImageLayout = ImageLayout.General };
             var waveWrites = stackalloc WriteDescriptorSet[3];
-            waveWrites[0] = StorageWrite(_waveSet, 0, &wSrc);
-            waveWrites[1] = StorageWrite(_waveSet, 1, &wDst);
-            waveWrites[2] = StorageWrite(_waveSet, 2, &pRead);
-            _vk.UpdateDescriptorSets(_device, 3, waveWrites, 0, null);
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _wavePipe);
-            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _waveLayout, 0, 1, in _waveSet, 0, null);
-            var wavePc = new Vector4(dt, RainWeatherSettings.LiveIntensity, (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0), WaveRes);
-            _vk.CmdPushConstants(cmd, _waveLayout, ShaderStageFlags.ComputeBit, 0, 16, &wavePc);
-            _vk.CmdDispatch(cmd, groupsW, groupsW, 1);
-            MemoryBarrier(cmd);
-            _wavePing = dst;
+            float waveDt = Math.Clamp(dt, 0.001f, 0.016f);
+            // Fixed-size substeps keep Courant stable when the editor frame time spikes.
+            int steps = Math.Clamp((int)MathF.Ceiling(Math.Clamp(dt, 0.001f, 0.05f) / waveDt), 1, 3);
+            for (int step = 0; step < steps; step++)
+            {
+                int src = _wavePing;
+                int dst = 1 - _wavePing;
+                var wSrc = new DescriptorImageInfo { ImageView = _waveView[src], ImageLayout = ImageLayout.General };
+                var wDst = new DescriptorImageInfo { ImageView = _waveView[dst], ImageLayout = ImageLayout.General };
+                waveWrites[0] = StorageWrite(_waveSet, 0, &wSrc);
+                waveWrites[1] = StorageWrite(_waveSet, 1, &wDst);
+                waveWrites[2] = StorageWrite(_waveSet, 2, &pRead);
+                _vk.UpdateDescriptorSets(_device, 3, waveWrites, 0, null);
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _wavePipe);
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _waveLayout, 0, 1, in _waveSet, 0, null);
+                var wavePc = new Vector4(
+                    waveDt,
+                    RainWeatherSettings.LiveIntensity,
+                    (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0),
+                    WaveRes);
+                _vk.CmdPushConstants(cmd, _waveLayout, ShaderStageFlags.ComputeBit, 0, 16, &wavePc);
+                _vk.CmdDispatch(cmd, groupsW, groupsW, 1);
+                MemoryBarrier(cmd);
+                _wavePing = dst;
+            }
             _imagesInitialized = true;
         }
 

@@ -1711,7 +1711,9 @@ namespace Virtual3D.Draw
                 yTop,
                 orthoNear,
                 orthoFar,
-                Math.Clamp(GameManager.DeltaTime, 0.001f, 0.05f));
+                GameManager.CineExportInProgress && GameManager.CineExportFrameDelta > 1e-5f
+                    ? Math.Clamp(GameManager.CineExportFrameDelta, 0.001f, 0.05f)
+                    : Math.Clamp(GameManager.DeltaTime, 0.001f, 0.05f));
         }
 
         private void RenderGpuParticles(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView, ECSRegistry? registry)
@@ -1723,7 +1725,10 @@ namespace Virtual3D.Draw
             var camRight = invView.Row0.Xyz;
             var camUp = invView.Row1.Xyz;
             var camFwd = Vector3.Cross(camRight, camUp);
-            RainWeatherSettings.Tick(GameManager.DeltaTime > 0f ? GameManager.DeltaTime : 1f / 60f);
+            RainWeatherSettings.Tick(
+                GameManager.CineExportInProgress && GameManager.CineExportFrameDelta > 1e-5f
+                    ? GameManager.CineExportFrameDelta
+                    : (GameManager.DeltaTime > 0f ? GameManager.DeltaTime : 1f / 60f));
             bool weatherActive = RainWeatherSettings.LiveIntensity > 0.01f || RainWeatherSettings.Wetness > 0.02f;
             if (_rainGpu != null && _rainSystem != null && !_minimalToolPreview)
             {
@@ -1745,7 +1750,9 @@ namespace Virtual3D.Draw
             }
             RainWeatherSystem.SyncPostProcesses();
 
-            if (!RecordGpuParticleSimulation(cmd, view, vulkanProj, invView, registry))
+            bool simulated = RecordGpuParticleSimulation(cmd, view, vulkanProj, invView, registry);
+            bool scrubOverlay = _particleSystem != null && _particleSystem.HasPinnedScrubParticles;
+            if (!simulated && !scrubOverlay)
                 return;
 
             if (ShouldDeferParticleDrawForHybrid)
@@ -1768,8 +1775,6 @@ namespace Virtual3D.Draw
         {
             if (_particleSystem == null)
                 return false;
-            if (_particleSystem.RegisteredEmitterCount <= 0)
-                return false;
 
             EnsureParticlePipelines();
             if (!_particlePipelinesInitialized)
@@ -1785,6 +1790,28 @@ namespace Virtual3D.Draw
             // runs, which slides attached VFX along local Z relative to the baked mesh.
             int otherSlot = (_frameIndex + 1) & 1;
             WaitForFrameGpuComplete(otherSlot);
+            // Pin cinematic scrub overlays only after the fence — writing the shared pool
+            // during seek raced in-flight draws and caused appear/disappear flicker.
+            _particleSystem.PrepareScrubOverlayForDraw();
+
+            bool hasEmitters = _particleSystem.RegisteredEmitterCount > 0;
+            bool hasScrub = _particleSystem.HasPinnedScrubParticles;
+            if (!hasEmitters && !hasScrub)
+                return false;
+
+            int particleSlot = _frameIndex;
+            if (_minimalToolPreview)
+            {
+                _previewParticleSimSlot = 1 - _previewParticleSimSlot;
+                particleSlot = _previewParticleSimSlot;
+            }
+
+            // Scrub-only (no rain / active emitters): still draw the overlay; skip compute.
+            if (!hasEmitters)
+            {
+                _particleSystem.BindGraphicsSlot(particleSlot);
+                return true;
+            }
 
             var camPos = invView.ExtractTranslation();
             var camRight = invView.Row0.Xyz;
@@ -1855,13 +1882,6 @@ namespace Virtual3D.Draw
             // raster fence slot to 0, so passing _frameIndex here would make simulate read an
             // alive list nothing ever writes — spawned particles vanish the frame after a burst.
             // Previews wait both slot-0 fences before recording, so alternating is safe.
-            int particleSlot = _frameIndex;
-            if (_minimalToolPreview)
-            {
-                _previewParticleSimSlot = 1 - _previewParticleSimSlot;
-                particleSlot = _previewParticleSimSlot;
-            }
-
             _particleSystem.RecordComputeFrame(cmd, dt, simParams, particleSlot);
             return true;
         }
@@ -2800,6 +2820,20 @@ namespace Virtual3D.Draw
                 rm._rainSystem?.Unregister();
                 rm.ParticleSystem?.ResetForSceneChange();
             }
+        }
+
+        /// <summary>
+        /// Drop cinematic scrub particle overlays on every raster manager.
+        /// Scrub pins must not survive into Play / MP4 export or they draw as
+        /// stuck dark quads over wet ground until something else clears them.
+        /// </summary>
+        public static void ClearAllScrubParticleOverlays()
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.ParticleSystem?.ClearPinnedScrubParticles();
         }
 
         public void ResetGlobalMeshAtlas()

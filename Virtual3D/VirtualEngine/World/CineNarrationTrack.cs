@@ -2,6 +2,7 @@ using Virtual3D.Core;
 using Virtual3D.Audio;
 using System.Collections.Generic;
 using System;
+using System.Linq;
 using OpenTK.Mathematics;
 using System.Text.Json.Serialization;
 
@@ -23,6 +24,19 @@ namespace Virtual3D.World
         private string? _lastNodeAudioPath;
 
         private static readonly HashSet<CineNarrationTrack> _liveNarrationTracks = new();
+
+        /// <summary>Hard-stop every narration channel still registered as live (scrub end / leave play).</summary>
+        public static void StopAllLive()
+        {
+            foreach (var track in _liveNarrationTracks.ToArray())
+            {
+                try { track.StopAudio(); }
+                catch (Exception ex) { Console.WriteLine($"[CineNarrationTrack] StopAllLive failed: {ex.Message}"); }
+            }
+            _liveNarrationTracks.Clear();
+            GameManager.ActiveNarrationText = null;
+            GameManager.ActiveNarrationProgress = 0f;
+        }
 
         public CineNarrationTrack()
         {
@@ -89,11 +103,16 @@ namespace Virtual3D.World
                     GameManager.ActiveNarrationText = playbackContext.CurrentSubtitle;
                     GameManager.ActiveNarrationProgress = playbackContext.SubtitleProgress;
                     
-                    // Audio Playback Logic
-                    if (currentNode.AudioPath != _lastNodeAudioPath)
+                    // Only start OpenAL while the cine is Playing or an explicit audio scrub
+                    // is in progress. Overlay Apply during playhead drag used to start VO
+                    // that then kept playing after the mouse was released.
+                    if (GameCine.IsAnyPlaying || GameCine.IsAudioScrubbing)
                     {
-                        PlayNodeAudio(currentNode.AudioPath);
-                        _lastNodeAudioPath = currentNode.AudioPath;
+                        if (currentNode.AudioPath != _lastNodeAudioPath)
+                        {
+                            PlayNodeAudio(currentNode.AudioPath);
+                            _lastNodeAudioPath = currentNode.AudioPath;
+                        }
                     }
                     return;
                 }
@@ -162,7 +181,7 @@ namespace Virtual3D.World
         {
             if (_channel != null)
             {
-                _channel.Stop();
+                try { _channel.Stop(); } catch { }
             }
             _liveNarrationTracks.Remove(this);
             _lastNodeAudioPath = null;

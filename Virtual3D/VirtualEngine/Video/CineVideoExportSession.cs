@@ -389,6 +389,10 @@ namespace Virtual3D.Video
             var graph = _context!.Graph ?? CurrentScene.Graph;
             graph?.BeginSimulationFrame();
 
+            // Pose tracks before capture. Wait for any in-flight editor GPU work first so
+            // UpdateAnimationMatrices cannot early-out on _animationMatricesInProgress.
+            GameRenderer.Current?.Wait();
+
             _cine!.ApplyTracksAtTime(t, _context);
             GameManager.ActiveCinematic = _cine;
             GameManager.ActiveCinematicContext = _context;

@@ -153,6 +153,31 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// Seek every hosted layer to <paramref name="ageSeconds"/> after Begin.
+        /// Used by cinematic timeline scrubbing of one-shot FX keys.
+        /// </summary>
+        public void SeekPlayback(float ageSeconds) => SimulateTo(ageSeconds);
+
+        /// <summary>
+        /// Reconstruct every hosted layer from scratch and accelerate to
+        /// <paramref name="ageSeconds"/> (deterministic cinematic scrub).
+        /// </summary>
+        public void SimulateTo(float ageSeconds)
+        {
+            EnsureReady();
+            UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+            _begunThisPlay = true;
+            if (!IsEffectivelyRenderable())
+                return;
+            foreach (var fx in _effects)
+            {
+                if (_particles != null)
+                    fx.Register(_particles);
+                fx.SimulateTo(ageSeconds, _particles);
+            }
+        }
+
+        /// <summary>
         /// Stop playback and unregister GPU emitters (e.g. when a host node is destroyed mid-flight).
         /// </summary>
         public void Shutdown()

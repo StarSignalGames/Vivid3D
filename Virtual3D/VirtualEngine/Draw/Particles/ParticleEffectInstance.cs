@@ -208,16 +208,25 @@ namespace Virtual3D.Draw.Particles
             if (particles != null)
                 _playbackParticles = particles;
 
+            if (_playbackParticles != null)
+            {
+                _playbackParticles.HoldSimulation = false;
+                _playbackParticles.ClearPinnedScrubParticles();
+            }
+
             _elapsedSincePlay = 0f;
             _displayUntil = 0f;
             _isPlaying = true;
             bool needsForce = false;
             foreach (var e in _emitters)
             {
+                e.UnfreezeRenderPose();
                 e.IsActive = true;
-                e.ResetSpawnState();
+                e.ResetSpawnState(advanceSeed: true);
                 if (e is ForceFieldParticleEmitter field)
                     field.PlaybackAge = 0f;
+                if (e is StreakParticleEmitter streak)
+                    streak.NotifyStopped();
                 if (e.SpawnMode == ParticleSpawnMode3D.Burst || e.SpawnMode == ParticleSpawnMode3D.Timed)
                     needsForce = true;
             }
@@ -238,6 +247,186 @@ namespace Virtual3D.Draw.Particles
             }
             if (needsForce || hasAfterburner)
                 _playbackParticles?.ForceNextSimStep();
+        }
+
+        /// <summary>
+        /// Deterministic cinematic scrub: rebuild this FX from scratch at the frozen spawn pose
+        /// and accelerate every emitter to <paramref name="ageSeconds"/> with fixed substeps
+        /// (same spawn rules + ballistics as play). Caller must pose the FX node at the
+        /// one-shot key time before calling. Particles stay in world space afterward.
+        /// Forward scrub reuses the last result when the spawn pose is already frozen.
+        /// </summary>
+        public void SimulateTo(float ageSeconds, ParticleSystemManager? particles = null)
+        {
+            if (particles != null)
+                _playbackParticles = particles;
+
+            ageSeconds = Math.Max(0f, ageSeconds);
+            var mgr = _playbackParticles;
+            if (mgr == null)
+                return;
+
+            // If spawn pose is already frozen (cinematic scrub age-only update), keep it.
+            // Re-Sync+Freeze would capture the playhead pose and slide the one-shot origin.
+            bool keepFrozenSpawn = false;
+            foreach (var e in _emitters)
+            {
+                if (e.RenderPoseFrozen)
+                {
+                    keepFrozenSpawn = true;
+                    break;
+                }
+            }
+
+            if (!keepFrozenSpawn)
+            {
+                SyncEmittersFromWorldTransform(force: true);
+                foreach (var e in _emitters)
+                {
+                    e.FreezeRenderPose();
+                    if (e is StreakParticleEmitter streak)
+                        streak.NotifyStopped();
+                }
+            }
+            else
+            {
+                foreach (var e in _emitters)
+                {
+                    if (e is StreakParticleEmitter streak)
+                        streak.NotifyStopped();
+                }
+            }
+
+            float prevAge = _elapsedSincePlay;
+            bool advanceForward = keepFrozenSpawn
+                && prevAge > 1e-4f
+                && ageSeconds >= prevAge - 1e-4f
+                && (ageSeconds - prevAge) < 0.4f
+                && mgr.CanAdvanceScrubEmitters(_emitters);
+
+            var gravity = new Vector3(0f, -9.81f, 0f);
+            const float drag = 0.05f;
+
+            if (advanceForward)
+            {
+                foreach (var e in _emitters)
+                    e.IsActive = true;
+                mgr.SimulateEmittersAdvance(_emitters, prevAge, ageSeconds, gravity, drag);
+            }
+            else
+            {
+                _elapsedSincePlay = 0f;
+                _displayUntil = 0f;
+                _isPlaying = true;
+                foreach (var e in _emitters)
+                {
+                    e.IsActive = true;
+                    e.ResetSpawnState(advanceSeed: false);
+                    if (e is ForceFieldParticleEmitter field)
+                        field.PlaybackAge = 0f;
+                }
+
+                SeedDisplayUntilForPlayback();
+                mgr.SimulateEmittersTo(_emitters, ageSeconds, gravity, drag);
+            }
+
+            _elapsedSincePlay = ageSeconds;
+            _isPlaying = true;
+            foreach (var e in _emitters)
+            {
+                if (e is ForceFieldParticleEmitter field)
+                    field.PlaybackAge = ageSeconds;
+
+                if (e.SpawnMode == ParticleSpawnMode3D.Timed)
+                {
+                    float dur = e.SpawnDurationSeconds > 0.01f ? e.SpawnDurationSeconds : 1f;
+                    e.SyncTimedSpawnElapsed(dur, ageSeconds);
+                }
+
+                // No new GPU spawns until Play — scrub particles are pinned for draw only.
+                e.IsActive = false;
+            }
+
+            SeedDisplayUntilForPlayback();
+            ExtendDisplayUntilFromActiveEmitters();
+
+            if (PlaybackMode == ParticleFxPlaybackMode.Once
+                && _displayUntil > 1e-4f
+                && !float.IsInfinity(_displayUntil)
+                && ageSeconds >= _displayUntil - 1e-4f)
+            {
+                _isPlaying = false;
+            }
+        }
+
+        /// <summary>
+        /// Seek this FX to <paramref name="ageSeconds"/> after Begin / PlayOnce.
+        /// Prefer <see cref="SimulateTo"/> for cinematic scrubbing (accurate reconstruct).
+        /// </summary>
+        public void SeekPlayback(float ageSeconds, ParticleSystemManager? particles = null)
+            => SimulateTo(ageSeconds, particles);
+
+        /// <summary>Drop a frozen scrub spawn pose so the next <see cref="SimulateTo"/> re-captures.</summary>
+        public void ClearScrubSpawnFreeze()
+        {
+            foreach (var e in _emitters)
+                e.UnfreezeRenderPose();
+        }
+
+        /// <summary>True when emitters hold a frozen cinematic scrub spawn pose.</summary>
+        public bool HasFrozenScrubSpawn
+        {
+            get
+            {
+                foreach (var e in _emitters)
+                {
+                    if (e.RenderPoseFrozen)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// End scrub preview without scanning rain alive lists or clearing the frozen
+        /// spawn pose — re-entering the same one-shot key can skip skeletal re-pose.
+        /// </summary>
+        public void StopScrubPreview(ParticleSystemManager? particles = null)
+        {
+            particles ??= _playbackParticles;
+            particles?.UnpinScrubEmitters(_emitters);
+            Stop();
+        }
+
+        public void CaptureScrubSpawnPoses(List<(uint EmitterId, Matrix4 World, Vector3 Position, Quaternion Rotation)> dst)
+        {
+            foreach (var e in _emitters)
+            {
+                if (!e.RenderPoseFrozen)
+                    continue;
+                dst.Add((e.EmitterId, e.RenderWorldTransform, e.RenderPosition, e.RenderRotation));
+            }
+        }
+
+        public bool ApplyScrubSpawnPoses(IReadOnlyList<(uint EmitterId, Matrix4 World, Vector3 Position, Quaternion Rotation)> poses)
+        {
+            if (poses == null || poses.Count == 0 || _emitters.Count == 0)
+                return false;
+
+            int applied = 0;
+            foreach (var pose in poses)
+            {
+                foreach (var e in _emitters)
+                {
+                    if (e.EmitterId != pose.EmitterId)
+                        continue;
+                    e.FreezeRenderPoseAt(pose.World, pose.Position, pose.Rotation);
+                    applied++;
+                    break;
+                }
+            }
+
+            return applied > 0;
         }
 
         /// <summary>
@@ -495,6 +684,17 @@ namespace Virtual3D.Draw.Particles
                 if (e is StreakParticleEmitter streak)
                     streak.NotifyStopped();
             }
+        }
+
+        /// <summary>Stop playback and immediately retire live GPU particles (scrub / hide).</summary>
+        public void StopAndClear(ParticleSystemManager? particles = null)
+        {
+            particles ??= _playbackParticles;
+            particles?.UnpinScrubEmitters(_emitters);
+            particles?.RetireParticlesForEmitters(_emitters);
+            foreach (var e in _emitters)
+                e.UnfreezeRenderPose();
+            Stop();
         }
 
         public void StopRecursive()

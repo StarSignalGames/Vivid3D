@@ -41,6 +41,7 @@ namespace Virtual3D.World
     [JsonDerivedType(typeof(CineTimeKeyframe), "time")]
     [JsonDerivedType(typeof(CineParticleTriggerKeyframe), "particletrigger")]
     [JsonDerivedType(typeof(CineParticleParamKeyframe), "particleparam")]
+    [JsonDerivedType(typeof(CineParticleOneShotKeyframe), "particleoneshot")]
     [JsonDerivedType(typeof(CineFloatKeyframe), "float")]
     [JsonDerivedType(typeof(Cine3DSoundKeyframe), "sound3d")]
     [JsonDerivedType(typeof(CineSkeletalAnimKeyframe), "skeletal")]

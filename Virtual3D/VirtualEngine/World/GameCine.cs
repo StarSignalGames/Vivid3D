@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
+using Virtual3D.Draw;
 
 namespace Virtual3D.World
 {
@@ -170,6 +171,9 @@ namespace Virtual3D.World
                 // Previous cine may have left music running (StopAtEndOfCine = false) — end it now.
                 CineAudioTrack.StopPersistedMusic();
 
+                // Editor scrub leaves pinned particle overlays in the GPU pool; clear before play.
+                VulkanRasterManager.ClearAllScrubParticleOverlays();
+
                 ActivePlaybackCount++;
                 CurrentTime = UsePlayRange ? GetResolvedPlayRangeIn() : 0f;
                 ResetEventTracks();
@@ -322,6 +326,11 @@ namespace Virtual3D.World
         {
             PlaybackContext = context;
             context.Cinematic = this;
+            // Scrub overlays from timeline seeking must not appear in the MP4.
+            VulkanRasterManager.ClearAllScrubParticleOverlays();
+            // Editor camera may be far from the opening shot — drop wet-map history so
+            // persist-Y cannot stamp dark rectangular basins on the export ground.
+            RainWeatherGpu.Current?.InvalidateWetHistory();
             ResetEventTracks();
             foreach (var track in Tracks)
             {

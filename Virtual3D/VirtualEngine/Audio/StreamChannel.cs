@@ -64,8 +64,18 @@ namespace Virtual3D.Audio
 
         public float Volume
         {
-            get { float val; GameAudio.AL.GetSourceProperty(_sourceId, SourceFloat.Gain, out val); return val; }
-            set { GameAudio.AL.SetSourceProperty(_sourceId, SourceFloat.Gain, Math.Max(0f, value)); }
+            get
+            {
+                if (_sourceId == 0) return 0f;
+                float val;
+                GameAudio.AL.GetSourceProperty(_sourceId, SourceFloat.Gain, out val);
+                return val;
+            }
+            set
+            {
+                if (_sourceId == 0) return;
+                GameAudio.AL.SetSourceProperty(_sourceId, SourceFloat.Gain, Math.Max(0f, value));
+            }
         }
 
         /// <summary>Authored pitch. Time scale is applied underneath when <see cref="AffectedByTimeTracks"/> is set.</summary>
@@ -115,7 +125,8 @@ namespace Virtual3D.Audio
         public float PlaybackPosition
         {
             get 
-            { 
+            {
+                if (_sourceId == 0) return (float)_globalTimeOffset;
                 var al = GameAudio.AL;
                 float offset; 
                 al.GetSourceProperty(_sourceId, SourceFloat.SecOffset, out offset); 
@@ -125,6 +136,7 @@ namespace Virtual3D.Audio
 
         private void UnqueueProcessedBuffers()
         {
+            if (_sourceId == 0 || _buffers == null) return;
             var al = GameAudio.AL;
             al.GetSourceProperty(_sourceId, GetSourceInteger.BuffersProcessed, out int processed);
             for (int i = 0; i < processed; i++)
@@ -158,6 +170,7 @@ namespace Virtual3D.Audio
         {
             get
             {
+                if (_sourceId == 0) return false;
                 int state;
                 GameAudio.AL.GetSourceProperty(_sourceId, GetSourceInteger.SourceState, out state);
                 return (SourceState)state == SourceState.Playing;
@@ -166,19 +179,39 @@ namespace Virtual3D.Audio
 
         public int BuffersQueued
         {
-            get { GameAudio.AL.GetSourceProperty(_sourceId, GetSourceInteger.BuffersQueued, out int val); return val; }
+            get
+            {
+                if (_sourceId == 0) return 0;
+                GameAudio.AL.GetSourceProperty(_sourceId, GetSourceInteger.BuffersQueued, out int val);
+                return val;
+            }
         }
 
         public int BuffersProcessed
         {
-            get { GameAudio.AL.GetSourceProperty(_sourceId, GetSourceInteger.BuffersProcessed, out int val); return val; }
+            get
+            {
+                if (_sourceId == 0) return 0;
+                GameAudio.AL.GetSourceProperty(_sourceId, GetSourceInteger.BuffersProcessed, out int val);
+                return val;
+            }
         }
 
-        public void Play() => GameAudio.AL.SourcePlay(_sourceId);
-        public void Pause() => GameAudio.AL.SourcePause(_sourceId);
+        public void Play()
+        {
+            if (_sourceId == 0) return;
+            GameAudio.AL.SourcePlay(_sourceId);
+        }
+
+        public void Pause()
+        {
+            if (_sourceId == 0) return;
+            GameAudio.AL.SourcePause(_sourceId);
+        }
         
         public void Stop()
         {
+            if (_sourceId == 0) return;
             GameAudio.AL.SourceStop(_sourceId);
             Flush();
         }
@@ -191,6 +224,9 @@ namespace Virtual3D.Audio
         {
             lock (_lock)
             {
+                if (_buffers == null || _sourceId == 0)
+                    return 0;
+
                 UnqueueProcessedBuffers();
                 if (_freeBuffers.Count > 0)
                 {
@@ -202,6 +238,9 @@ namespace Virtual3D.Audio
 
         public unsafe void QueueData(uint bufferId, byte[] data, BufferFormat format, int sampleRate)
         {
+            if (_sourceId == 0 || _buffers == null)
+                return;
+
             var al = GameAudio.AL;
             fixed (byte* ptr = data)
             {
@@ -211,6 +250,9 @@ namespace Virtual3D.Audio
 
             lock (_lock)
             {
+                if (_sourceId == 0 || _buffers == null)
+                    return;
+
                 uint[] b = new uint[] { bufferId };
                 al.SourceQueueBuffers(_sourceId, b);
                 GameAudio.CheckError("QueueBuffers");
@@ -234,20 +276,27 @@ namespace Virtual3D.Audio
         {
             lock (_lock)
             {
+                // StopImmediate + StreamLoop Dispose can race: second Flush must no-op.
+                if (_buffers == null || _sourceId == 0)
+                    return;
+
                 var al = GameAudio.AL;
-                al.SourceStop(_sourceId);
-                int queued = BuffersQueued;
-                if (queued > 0)
+                try { al.SourceStop(_sourceId); } catch { }
+                try
                 {
-                    uint[] arr = new uint[queued];
-                    al.SourceUnqueueBuffers(_sourceId, arr);
+                    int queued = BuffersQueued;
+                    if (queued > 0)
+                    {
+                        uint[] arr = new uint[queued];
+                        al.SourceUnqueueBuffers(_sourceId, arr);
+                    }
                 }
+                catch { }
+
                 _bufferDurations.Clear();
                 _freeBuffers.Clear();
-                for (int i = 0; i < _bufferCount; i++)
-                {
+                for (int i = 0; i < _buffers.Length; i++)
                     _freeBuffers.Enqueue(_buffers[i]);
-                }
                 _globalTimeOffset = 0;
             }
         }
@@ -257,19 +306,42 @@ namespace Virtual3D.Audio
             TimedAudio.Unregister(this);
             lock (_lock)
             {
+                if (_sourceId == 0 && _buffers == null)
+                    return;
+
                 var al = GameAudio.AL;
                 if (_sourceId != 0)
                 {
-                    al.SourceStop(_sourceId);
-                    Flush();
-                    al.DeleteSource(_sourceId);
+                    try { al.SourceStop(_sourceId); } catch { }
+                    try
+                    {
+                        al.GetSourceProperty(_sourceId, GetSourceInteger.BuffersQueued, out int queued);
+                        if (queued > 0)
+                        {
+                            uint[] arr = new uint[queued];
+                            al.SourceUnqueueBuffers(_sourceId, arr);
+                        }
+                    }
+                    catch { }
+                    try { al.DeleteSource(_sourceId); } catch { }
                     _sourceId = 0;
                 }
+
                 if (_buffers != null)
                 {
-                    foreach (var b in _buffers) al.DeleteBuffer(b);
+                    try
+                    {
+                        foreach (var b in _buffers)
+                        {
+                            if (b != 0)
+                                al.DeleteBuffer(b);
+                        }
+                    }
+                    catch { }
                     _buffers = null!;
                 }
+
+                _bufferDurations.Clear();
                 _freeBuffers.Clear();
             }
         }

@@ -946,6 +946,8 @@ Skeletal Anim Track
 Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)
 Particle FX Track
 Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)
+Particle FX One-Shot Track
+Add one-shot Begin keys for ParticleFXNodes (drop FX from Scene Graph onto the timeline)
 Post Processing
 Add a track to animate render effects
 C# Script

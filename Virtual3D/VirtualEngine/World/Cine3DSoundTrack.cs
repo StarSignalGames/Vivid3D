@@ -252,7 +252,12 @@ namespace Virtual3D.World
             pose.ApplyTo(node, DriveWorldPosition);
             node.MixInCineExport = true;
 
-            // Start once per playback/scrub session. Non-looping clips that finish stay stopped.
+            // Only start OpenAL while the cinematic is actually Playing. Scrub Apply
+            // used to call Play() and leave SoundNodes running after mouse-up.
+            if (!GameCine.IsAnyPlaying)
+                return;
+
+            // Start once per playback session. Non-looping clips that finish stay stopped.
             // Looping clips that drop out are restarted.
             if (!_begunByTrack)
             {

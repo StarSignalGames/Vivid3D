@@ -38,6 +38,12 @@ namespace Virtual3D.Draw.Particles
         private bool _simStepRanThisFrame;
         private bool _forceNextStep;
 
+        /// <summary>
+        /// After the next spawn upload + GPU step, bump Age on matching live particles.
+        /// Used by cinematic scrubbing so one-shot FX can be seeked to an arbitrary age.
+        /// </summary>
+        private readonly List<(uint EmitterIdLo, float AgeSeconds, int DeferFrames)> _pendingAgeBoosts = new();
+
         // ── Global GPU pools ──────────────────────────────────────────────────
         private VulkanBuffer?[] _particlePools = new VulkanBuffer?[2];
         private VulkanBuffer? _indirectDrawBuffer;
@@ -66,6 +72,8 @@ namespace Virtual3D.Draw.Particles
         private DescriptorSetLayout _particleDescriptorSetLayout;
         private DescriptorSet[] _computeDescriptorSets = Array.Empty<DescriptorSet>();
         private DescriptorSet[] _graphicsDescriptorSets = Array.Empty<DescriptorSet>();
+        /// <summary>Graphics sets that permanently bind scrub overlay alive lists (no mid-CB updates).</summary>
+        private DescriptorSet[] _scrubGraphicsDescriptorSets = Array.Empty<DescriptorSet>();
         private bool _descriptorResourcesCreated;
 
         // ── Pipelines ───────────────────────────────────────────────────────
@@ -398,6 +406,31 @@ namespace Virtual3D.Draw.Particles
         public void ForceNextSimStep() => _forceNextStep = true;
 
         /// <summary>
+        /// Queue an age boost for particles belonging to <paramref name="emitters"/>.
+        /// Applied on a later sim step (after spawn has landed in the pool) so cinematic
+        /// scrubbing can seek one-shot FX to an arbitrary age.
+        /// </summary>
+        public void QueueAgeBoostForEmitters(IEnumerable<GpuParticleEmitter> emitters, float ageSeconds, int deferFrames = 1)
+        {
+            if (emitters == null || ageSeconds <= 1e-5f)
+                return;
+            int defer = Math.Max(0, deferFrames);
+            foreach (var e in emitters)
+            {
+                if (e == null) continue;
+                uint id = e.EmitterId & 0xFFFFu;
+                for (int i = _pendingAgeBoosts.Count - 1; i >= 0; i--)
+                {
+                    if (_pendingAgeBoosts[i].EmitterIdLo == id)
+                        _pendingAgeBoosts.RemoveAt(i);
+                }
+                _pendingAgeBoosts.Add((id, ageSeconds, defer));
+            }
+        }
+
+        public void ClearPendingAgeBoosts() => _pendingAgeBoosts.Clear();
+
+        /// <summary>
         /// Creates compute + graphics pipelines from precompiled SPIR-V bytecode.
         /// Call once shader assets exist; frame recording no-ops until this succeeds.
         /// </summary>
@@ -416,6 +449,9 @@ namespace Virtual3D.Draw.Particles
             _pipelinesReady = bytecode.HasCompute && bytecode.HasGraphics;
         }
 
+        /// <summary>Select graphics descriptor slot without running compute (scrub-only frames).</summary>
+        public void BindGraphicsSlot(int inFlightSlot) => _inFlightSlot = inFlightSlot & 1;
+
         /// <summary>
         /// Records spawn/sim/compact compute and compute→graphics barriers.
         /// Call <see cref="RecordGraphicsDraws"/> inside an active render pass subpass.
@@ -430,11 +466,14 @@ namespace Virtual3D.Draw.Particles
             _inFlightSlot = inFlightSlot & 1;
 
             // Time-track modulation: every particle path ages/spawns from this dt.
+            // Scrubbed one-shots are pinned and re-committed after sim — do not freeze
+            // the whole system (that stopped rain while scrubbing over an FX key).
             deltaTime = GameManager.ScaledDeltaTime(Math.Max(0f, deltaTime));
             if (UseFixedTimeStep && FixedDeltaTime > 0.00001f)
                 deltaTime = Math.Min(deltaTime, FixedDeltaTime * Math.Max(1, MaxSubSteps));
             _wallClockDelta = deltaTime;
             _forceNextStep = false;
+            HoldSimulation = false;
 
             _frameIndex++;
             _simTime += deltaTime;
@@ -448,6 +487,10 @@ namespace Virtual3D.Draw.Particles
 
         private void RecordSingleSimStep(CommandBuffer cmd, float stepDt, in ParticleSimParams simParams)
         {
+            // Age boosts queued by cinematic scrub SeekPlayback — apply before clocks/spawns
+            // so particles spawned on the previous frame jump to the scrubbed age.
+            ApplyPendingAgeBoosts();
+
             // Advance CPU-side FX clocks (ripple follow, bolt colours, spawn windows)
             // before collecting spawn requests so this substep sees current state.
             SimulationStep?.Invoke(stepDt);
@@ -469,6 +512,96 @@ namespace Virtual3D.Draw.Particles
             _simStepRanThisFrame = true;
             _writePingIndex = _inFlightSlot;
             _readPingIndex = 1 - _inFlightSlot;
+        }
+
+        private unsafe void ApplyPendingAgeBoosts()
+        {
+            if (_pendingAgeBoosts.Count == 0)
+                return;
+
+            for (int i = _pendingAgeBoosts.Count - 1; i >= 0; i--)
+            {
+                var (id, age, defer) = _pendingAgeBoosts[i];
+                if (defer > 0)
+                {
+                    _pendingAgeBoosts[i] = (id, age, defer - 1);
+                    continue;
+                }
+
+                AgeParticlesForEmitter(id, age);
+                _pendingAgeBoosts.RemoveAt(i);
+            }
+        }
+
+        private unsafe void AgeParticlesForEmitter(uint emitterIdLo, float ageSeconds)
+        {
+            if (ageSeconds <= 1e-5f)
+                return;
+
+            const uint aliveBit = 1u << 3;
+            for (int poolIdx = 0; poolIdx < _particlePools.Length; poolIdx++)
+            {
+                var pool = _particlePools[poolIdx];
+                if (pool?.MappedData == null) continue;
+                var particles = (GpuParticle*)pool.MappedData;
+
+                AgeMatchingInAliveList(particles, emitterIdLo, ageSeconds, aliveBit,
+                    _aliveIndicesQuad[poolIdx], ReadAliveCountHint());
+                AgeMatchingInAliveList(particles, emitterIdLo, ageSeconds, aliveBit,
+                    _aliveIndicesQuadRender, ReadAliveCountHint());
+                AgeMatchingInAliveList(particles, emitterIdLo, ageSeconds, aliveBit,
+                    _aliveIndicesRibbon, ReadAliveCountHint());
+                AgeMatchingInAliveList(particles, emitterIdLo, ageSeconds, aliveBit,
+                    _aliveIndicesLightning, ReadAliveCountHint());
+                AgeMatchingInAliveList(particles, emitterIdLo, ageSeconds, aliveBit,
+                    _aliveIndicesForceField, ReadAliveCountHint());
+                AgeMatchingInAliveList(particles, emitterIdLo, ageSeconds, aliveBit,
+                    _aliveIndicesAfterburner, ReadAliveCountHint());
+            }
+        }
+
+        private static unsafe void AgeMatchingInAliveList(
+            GpuParticle* particles, uint emitterIdLo, float ageSeconds, uint aliveBit,
+            VulkanBuffer? indicesBuf, uint countHint)
+        {
+            if (indicesBuf?.MappedData == null || countHint == 0) return;
+            uint* indices = (uint*)indicesBuf.MappedData;
+            uint cap = (uint)Math.Min(countHint, indicesBuf.Size / sizeof(uint));
+            for (uint i = 0; i < cap; i++)
+            {
+                uint pi = indices[i];
+                if ((particles[pi].EmitterId & 0xFFFFu) != emitterIdLo)
+                    continue;
+                if (((uint)particles[pi].TypeFlags & aliveBit) == 0)
+                    continue;
+
+                // Ballistic catch-up for billboard quads so scrub mid-life is not stuck at spawn.
+                // Ribbons / lightning / fields / afterburners keep their own follow/snap paths.
+                uint flags = (uint)particles[pi].TypeFlags;
+                bool isQuad = (flags & (uint)ParticleTypeFlags.Quad) != 0
+                    && (flags & (uint)ParticleTypeFlags.Ribbon) == 0
+                    && (flags & (uint)ParticleTypeFlags.Lightning) == 0
+                    && (flags & (uint)ParticleTypeFlags.ForceField) == 0
+                    && (flags & (uint)ParticleTypeFlags.Afterburner) == 0;
+                if (isQuad)
+                {
+                    float gScale = Math.Max(0f, particles[pi].Extra.X);
+                    var gravity = new Vector3(0f, -9.81f, 0f) * gScale;
+                    var vel = particles[pi].Velocity.Xyz;
+                    var pos = particles[pi].Position.Xyz;
+                    pos += vel * ageSeconds + gravity * (0.5f * ageSeconds * ageSeconds);
+                    vel += gravity * ageSeconds;
+                    particles[pi].Position = new Vector4(pos, particles[pi].Position.W);
+                    particles[pi].Velocity = new Vector4(vel, particles[pi].Velocity.W);
+                }
+
+                particles[pi].Age += ageSeconds;
+                if (particles[pi].MaxAge > 0f && particles[pi].Age >= particles[pi].MaxAge)
+                {
+                    particles[pi].Age = particles[pi].MaxAge;
+                    particles[pi].TypeFlags = (ParticleTypeFlags)((uint)particles[pi].TypeFlags & ~aliveBit);
+                }
+            }
         }
 
         /// <summary>
@@ -864,6 +997,9 @@ namespace Virtual3D.Draw.Particles
 
             // Afterburner — dual-shell tapered tubes (additive then alpha emitters)
             RecordAfterburnerDraws(cmd, hybridOverlayDepth);
+
+            // Cinematic one-shot scrub overlays (separate alive lists; not wiped by simulate).
+            RecordScrubOverlayDraws(cmd, hybridOverlayDepth);
         }
 
         private void RecordAfterburnerDraws(CommandBuffer cmd, bool hybridOverlayDepth)
@@ -1053,6 +1189,7 @@ namespace Virtual3D.Draw.Particles
             _aliveIndicesAfterburner?.Dispose();
             _deadIndices?.Dispose();
             _ribbonHistory?.Dispose();
+            DisposeScrubDrawBuffers();
             _simParamsBuffers[0]?.Dispose();
             _simParamsBuffers[1]?.Dispose();
 

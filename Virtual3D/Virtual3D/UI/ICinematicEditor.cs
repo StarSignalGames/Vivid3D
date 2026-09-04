@@ -142,6 +142,7 @@ namespace VirtualEditor.UI
             _menu.OnAddNarrationTrack = () => AddTrack(new CineNarrationTrack { Name = "New Narration Track" });
             _menu.OnAdd3DNodeTrack = () => AddTrack(new Cine3DNodeTrack());
             _menu.OnAddParticleTrack = () => AddTrack(new CineParticleTrack());
+            _menu.OnAddParticleOneShotTrack = () => AddTrack(new CineParticleOneShotTrack());
             _menu.OnAdd3DSoundTrack = () => AddTrack(new Cine3DSoundTrack());
             _menu.OnAddSkeletalAnimTrack = () => AddTrack(new CineSkeletalAnimTrack());
             _menu.OnAddGameEventTrack = () => AddTrack(new CineGameEventTrack { Name = "New Game Event Track" });
@@ -423,38 +424,41 @@ namespace VirtualEditor.UI
                 {
                     CurrentCine.Seek(time, BuildPlaybackContext(), applyTracks: !_editMode);
                     // Edit Mode skips full track Apply — still preview text / narration / video overlays.
-                    ApplyOverlayPreviewTracks(time);
+                    // Particle one-shots are driven by OnScrubFrame every tick (not rate-limited here).
+                    ApplyOverlayPreviewTracks(time, includeParticleOneShots: false);
                     if (_previewCamera)
                         PreviewCinematicCamera(time);
                 }
             };
+            _timeline.OnScrubFrame = (time) =>
+            {
+                if (CurrentCine == null) return;
+                ApplyParticleOneShotScrub(time);
+            };
 
+            _timeline.OnAudioScrubBegin = () =>
+            {
+                if (CurrentCine == null || !_audioScrubEnabled) return;
+                if (_suppressAudioScrubPreview) return;
+                // Stay true for the whole LMB drag — cleared only in OnAudioScrubEnd.
+                GameCine.IsAudioScrubbing = true;
+            };
             _timeline.OnAudioScrub = time =>
             {
                 if (CurrentCine == null || !_audioScrubEnabled) return;
                 if (_suppressAudioScrubPreview) return;
                 var ctx = BuildPlaybackContext();
                 GameCine.IsAudioScrubbing = true;
-                try
+                foreach (var track in CurrentCine.Tracks)
                 {
-                    foreach (var track in CurrentCine.Tracks)
-                    {
-                        if (track is not (CineAudioTrack or CineNarrationTrack))
-                            continue;
+                    if (track is not (CineAudioTrack or CineNarrationTrack))
+                        continue;
 
-                        // Muted / not-soloed / disabled tracks must stay silent (and stop if already playing).
-                        if (!CurrentCine.IsTrackAudible(track))
-                        {
-                            track.Stop();
-                            continue;
-                        }
+                    // Muted / not-soloed / disabled — skip. Do not Stop() every mouse move.
+                    if (!CurrentCine.IsTrackAudible(track))
+                        continue;
 
-                        track.ScrubAudio(time, ctx);
-                    }
-                }
-                finally
-                {
-                    GameCine.IsAudioScrubbing = false;
+                    track.ScrubAudio(time, ctx);
                 }
             };
             _timeline.OnAudioScrubEnd = () =>
@@ -463,19 +467,21 @@ namespace VirtualEditor.UI
                 if (CurrentCine == null) return;
                 _suppressAudioScrubPreview = false;
 
-                // Mouse-up ends the scrub preview — stop music/narration.
+                // Mouse-up ends the scrub preview — silence every audible track type.
                 // If the cinematic is still Playing, the next per-frame Apply will re-start
                 // whichever clips should be active at the playhead.
                 foreach (var track in CurrentCine.Tracks)
                 {
-                    if (track is CineAudioTrack or CineNarrationTrack)
+                    if (track is CineAudioTrack or CineNarrationTrack or Cine3DSoundTrack)
                         track.Stop();
                 }
 
-                // Extra safety: during scrubbing, music can start/seek through
-                // streaming threads; ensure nothing is left running in the
-                // static cine-music registry.
+                // Extra safety: streaming music can outlive track handles via the static registry
+                // or an async Play() that finished after Stop — kill the registry too.
                 CineAudioTrack.StopAllActive();
+                CineNarrationTrack.StopAllLive();
+                GameManager.ActiveNarrationText = null;
+                GameManager.ActiveNarrationProgress = 0f;
             };
 
             _timeline.OnKeyframeSelected = (key) => 
@@ -781,23 +787,68 @@ namespace VirtualEditor.UI
         /// <summary>
         /// Apply visual overlay tracks while scrubbing. Edit Mode uses applyTracks:false so
         /// scene nodes stay put, but credits / narration / video must still update in Scene View.
+        /// Particle one-shots are optional — prefer <see cref="ApplyParticleOneShotScrub"/> every
+        /// frame while seeking so FX stay live under seek rate-limiting.
         /// </summary>
-        private void ApplyOverlayPreviewTracks(float time)
+        private void ApplyOverlayPreviewTracks(float time, bool includeParticleOneShots = true)
         {
             if (CurrentCine == null) return;
             var ctx = BuildPlaybackContext();
             foreach (var track in CurrentCine.Tracks)
             {
+                if (track is CineParticleOneShotTrack oneShot)
+                {
+                    if (!includeParticleOneShots)
+                        continue;
+                    if (!CurrentCine.IsTrackAudible(track))
+                        continue;
+                    oneShot.ScrubPreview(time, ctx, ApplyPosePreviewTracks);
+                    continue;
+                }
+
                 if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack
                     or CineSkeletalAnimTrack or Cine3DNodeTrack or CineCameraShotTrack))
                     continue;
 
                 if (!CurrentCine.IsTrackAudible(track))
-                {
-                    track.Stop();
                     continue;
-                }
 
+                track.Apply(time, ctx);
+            }
+        }
+
+        /// <summary>Live particle one-shot scrub preview at the current playhead time.</summary>
+        private void ApplyParticleOneShotScrub(float time)
+        {
+            if (CurrentCine == null) return;
+            var ctx = BuildPlaybackContext();
+            foreach (var track in CurrentCine.Tracks)
+            {
+                if (track is not CineParticleOneShotTrack oneShot)
+                    continue;
+                if (!CurrentCine.IsTrackAudible(track))
+                    continue;
+                // Pose skeletal / 3D nodes at the one-shot key time before seek so spawn
+                // origin freezes there; ScrubPreview restores the playhead pose afterwards
+                // (only when the active key changes — age-only updates are cheap).
+                oneShot.ScrubPreview(time, ctx, ApplyPosePreviewTracks);
+            }
+        }
+
+        /// <summary>
+        /// Apply only pose-driving tracks at <paramref name="time"/> (skeletal + 3D node +
+        /// camera shot). Used by particle one-shot scrub so FX spawn at the key-time pose.
+        /// </summary>
+        private void ApplyPosePreviewTracks(float time)
+        {
+            if (CurrentCine == null) return;
+            var ctx = BuildPlaybackContext();
+            foreach (var track in CurrentCine.Tracks)
+            {
+                if (track is not (CineSkeletalAnimTrack or Cine3DNodeTrack or CineCameraShotTrack))
+                    continue;
+                if (!CurrentCine.IsTrackAudible(track))
+                    continue;
                 track.Apply(time, ctx);
             }
         }

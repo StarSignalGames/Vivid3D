@@ -31,6 +31,7 @@ namespace Virtual3D.Draw.Particles
 
             _computeDescriptorSets = Array.Empty<DescriptorSet>();
             _graphicsDescriptorSets = Array.Empty<DescriptorSet>();
+            _scrubGraphicsDescriptorSets = Array.Empty<DescriptorSet>();
             _descriptorResourcesCreated = false;
         }
 
@@ -137,25 +138,28 @@ namespace Virtual3D.Draw.Particles
         private void CreateDescriptorPoolAndSets()
         {
             const uint setsPerFrame = 2;
+            // compute + graphics + scrub-graphics descriptor sets per ping-pong slot
+            const uint setKinds = 3;
             // Bindings 0-14 are mostly SSBOs; binding 8 is UBO; binding 15 is combined image sampler.
             uint ssboPerSet = ParticleBindings.BindingCount - 3; // exclude UBO + 2 image samplers
-            uint ssboCount = ssboPerSet * setsPerFrame * 2;
+            uint ssboCount = ssboPerSet * setsPerFrame * setKinds;
             var poolSizes = stackalloc DescriptorPoolSize[3];
             poolSizes[0] = new DescriptorPoolSize { Type = DescriptorType.StorageBuffer, DescriptorCount = ssboCount };
-            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.UniformBuffer, DescriptorCount = setsPerFrame * 2 };
-            poolSizes[2] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = setsPerFrame * 4 };
+            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.UniformBuffer, DescriptorCount = setsPerFrame * setKinds };
+            poolSizes[2] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = setsPerFrame * setKinds * 2 };
 
             var poolInfo = new DescriptorPoolCreateInfo
             {
                 SType = StructureType.DescriptorPoolCreateInfo,
                 PoolSizeCount = 3,
                 PPoolSizes = poolSizes,
-                MaxSets = setsPerFrame * 2,
+                MaxSets = setsPerFrame * setKinds,
             };
             _vk.CreateDescriptorPool(_device, &poolInfo, null, out _descriptorPool);
 
             _computeDescriptorSets = new DescriptorSet[2];
             _graphicsDescriptorSets = new DescriptorSet[2];
+            _scrubGraphicsDescriptorSets = new DescriptorSet[2];
 
             for (int i = 0; i < 2; i++)
             {
@@ -170,6 +174,7 @@ namespace Virtual3D.Draw.Particles
 
                 _vk.AllocateDescriptorSets(_device, &allocInfo, out _computeDescriptorSets[i]);
                 _vk.AllocateDescriptorSets(_device, &allocInfo, out _graphicsDescriptorSets[i]);
+                _vk.AllocateDescriptorSets(_device, &allocInfo, out _scrubGraphicsDescriptorSets[i]);
             }
         }
 
@@ -187,6 +192,31 @@ namespace Virtual3D.Draw.Particles
 
             UpdateGraphicsDescriptorSet(_graphicsDescriptorSets[0], particlePing: 0, aliveCurrPing: 0, alivePrevPing: 1, resourceSlot: 0);
             UpdateGraphicsDescriptorSet(_graphicsDescriptorSets[1], particlePing: 0, aliveCurrPing: 1, alivePrevPing: 0, resourceSlot: 1);
+
+            RefreshScrubGraphicsDescriptorSets();
+        }
+
+        /// <summary>
+        /// Scrub overlay sets mirror graphics sets but permanently point alive-index bindings
+        /// at dedicated scrub buffers (never updated mid-command-buffer).
+        /// </summary>
+        private void RefreshScrubGraphicsDescriptorSets()
+        {
+            if (_scrubGraphicsDescriptorSets.Length < 2 || _scrubAliveQuads == null)
+                return;
+
+            UpdateGraphicsDescriptorSet(_scrubGraphicsDescriptorSets[0], particlePing: 0, aliveCurrPing: 0, alivePrevPing: 1, resourceSlot: 0);
+            UpdateGraphicsDescriptorSet(_scrubGraphicsDescriptorSets[1], particlePing: 0, aliveCurrPing: 1, alivePrevPing: 0, resourceSlot: 1);
+
+            for (int i = 0; i < 2; i++)
+            {
+                var set = _scrubGraphicsDescriptorSets[i];
+                SetGraphicsBufferBinding(set, ParticleBindings.AliveIndicesQuadRender, _scrubAliveQuads!);
+                SetGraphicsBufferBinding(set, ParticleBindings.AliveIndicesRibbon, _scrubAliveRibbon!);
+                SetGraphicsBufferBinding(set, ParticleBindings.AliveIndicesLightning, _scrubAliveLightning!);
+                SetGraphicsBufferBinding(set, ParticleBindings.AliveIndicesForceField, _scrubAliveForceField!);
+                SetGraphicsBufferBinding(set, ParticleBindings.AliveIndicesAfterburner, _scrubAliveAfterburner!);
+            }
         }
 
         private void UpdateComputeDescriptorSet(DescriptorSet set, int readPing, int writePing, int aliveCurrPing, int alivePrevPing, int resourceSlot)
@@ -333,6 +363,8 @@ namespace Virtual3D.Draw.Particles
 
             for (int i = 0; i < _graphicsDescriptorSets.Length; i++)
                 WriteSet(_graphicsDescriptorSets[i]);
+            for (int i = 0; i < _scrubGraphicsDescriptorSets.Length; i++)
+                WriteSet(_scrubGraphicsDescriptorSets[i]);
             for (int i = 0; i < _computeDescriptorSets.Length; i++)
                 WriteSet(_computeDescriptorSets[i]);
         }
@@ -373,6 +405,8 @@ namespace Virtual3D.Draw.Particles
 
             for (int i = 0; i < _graphicsDescriptorSets.Length; i++)
                 WriteSet(_graphicsDescriptorSets[i]);
+            for (int i = 0; i < _scrubGraphicsDescriptorSets.Length; i++)
+                WriteSet(_scrubGraphicsDescriptorSets[i]);
             for (int i = 0; i < _computeDescriptorSets.Length; i++)
                 WriteSet(_computeDescriptorSets[i]);
         }

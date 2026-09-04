@@ -33,6 +33,7 @@ namespace VirtualEditor.UI
         public Action? OnAddGameEventTrack { get; set; }
         public Action? OnAddTimeTrack { get; set; }
         public Action? OnAddParticleTrack { get; set; }
+        public Action? OnAddParticleOneShotTrack { get; set; }
         public Action? OnAdd3DSoundTrack { get; set; }
         public Action? OnAddSkeletalAnimTrack { get; set; }
         public Action? OnAddVideoTrack { get; set; }
@@ -69,6 +70,7 @@ namespace VirtualEditor.UI
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Camera Shot Track"), Tooltip = Loc.T("Director track for multi-camera cuts and blends"), OnClick = () => OnAddCameraShotTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Skeletal Anim Track"), Tooltip = Loc.T("Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)"), OnClick = () => OnAddSkeletalAnimTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Particle FX Track"), Tooltip = Loc.T("Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)"), OnClick = () => OnAddParticleTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Particle FX One-Shot Track"), Tooltip = Loc.T("Add one-shot Begin keys for ParticleFXNodes (drop FX from Scene Graph onto the timeline)"), OnClick = () => OnAddParticleOneShotTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processing"), Tooltip = Loc.T("Add a track to animate render effects"), OnClick = () => OnAddPostProcessTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { IsSeparator = true });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("C# Script"), Tooltip = Loc.T("Add a custom C# scripting execution track"), OnClick = () => OnAddScriptTrack?.Invoke() });

@@ -260,6 +260,32 @@ namespace Virtual3D.World
             return best;
         }
 
+        /// <summary>Earliest keyframe that starts at or after <paramref name="time"/>.</summary>
+        public CineSkeletalAnimKeyframe? FindNextKeyframe(float time)
+        {
+            CineSkeletalAnimKeyframe? best = null;
+            foreach (var kf in Keyframes)
+            {
+                if (kf == null || kf.Time < time) continue;
+                if (best == null || kf.Time < best.Time)
+                    best = kf;
+            }
+            return best;
+        }
+
+        /// <summary>Latest keyframe whose block ended at or before <paramref name="time"/>.</summary>
+        public CineSkeletalAnimKeyframe? FindPreviousKeyframe(float time)
+        {
+            CineSkeletalAnimKeyframe? best = null;
+            foreach (var kf in Keyframes)
+            {
+                if (kf == null || kf.EndTime > time) continue;
+                if (best == null || kf.EndTime > best.EndTime)
+                    best = kf;
+            }
+            return best;
+        }
+
         public CineSkeletalAnimKeyframe AddClipKeyframe(
             float time,
             string animationPath,
@@ -316,14 +342,41 @@ namespace Virtual3D.World
             BeginCineDrive(context);
 
             var kf = FindActiveKeyframe(time);
-            if (kf == null)
+            float seekLocal = 0f;
+            if (kf != null)
             {
-                if (_activeKeyframe != null)
+                seekLocal = kf.LocalTimeSeconds(time);
+            }
+            else
+            {
+                // BeginCineDrive disables blend-space for the whole cine. Gaps before the first
+                // clip (or between clips) must not fall through to bind pose / T-pose — hold the
+                // upcoming first frame or the previous clip's last frame (pre-roll / post-roll).
+                var next = FindNextKeyframe(time);
+                if (next != null)
                 {
-                    animator.Stop();
-                    _activeKeyframe = null;
+                    kf = next;
+                    seekLocal = 0f;
                 }
-                return;
+                else
+                {
+                    var prev = FindPreviousKeyframe(time);
+                    if (prev == null)
+                    {
+                        if (_activeKeyframe != null)
+                        {
+                            animator.Stop();
+                            _activeKeyframe = null;
+                        }
+                        return;
+                    }
+
+                    kf = prev;
+                    float clipLen = Math.Max(0.01f, prev.Duration);
+                    seekLocal = prev.PlaybackMode == AnimationPlaybackMode.Loop
+                        ? clipLen
+                        : Math.Max(0f, (prev.EndTime - prev.Time) * prev.PlaybackSpeed - 1e-3f);
+                }
             }
 
             if (!EnsureClipReady(animator, kf))
@@ -333,7 +386,7 @@ namespace Virtual3D.World
             animator.IsPlaying = false;
             animator.PlaybackMode = kf.PlaybackMode;
             animator.CurrentAnimation = ResolveClipName(kf);
-            animator.Seek(kf.LocalTimeSeconds(time));
+            animator.Seek(seekLocal);
             _activeKeyframe = kf;
 
             RefreshSkinning(node, context);

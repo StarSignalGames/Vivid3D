@@ -26,6 +26,7 @@ namespace Virtual3D.World
     [JsonDerivedType(typeof(CineGameEventTrack), typeDiscriminator: "gameevent")]
     [JsonDerivedType(typeof(CineTimeTrack), typeDiscriminator: "time")]
     [JsonDerivedType(typeof(CineParticleTrack), typeDiscriminator: "particle")]
+    [JsonDerivedType(typeof(CineParticleOneShotTrack), typeDiscriminator: "particleoneshot")]
     [JsonDerivedType(typeof(Cine3DSoundTrack), typeDiscriminator: "sound3d")]
     [JsonDerivedType(typeof(CineSkeletalAnimTrack), typeDiscriminator: "skeletal")]
     [JsonDerivedType(typeof(CineCameraShotTrack), typeDiscriminator: "camerashot")]
@@ -452,11 +453,15 @@ namespace Virtual3D.World
             foreach (var kf in Keyframes)
             {
                 if (kf.Time > _lastAppliedTime && kf.Time <= time)
-                {
-                    OnApply?.Invoke(kf.Value);
-                }
+                    FireKeyframe(kf, context);
             }
             _lastAppliedTime = time;
+        }
+
+        /// <summary>Called once for each key crossed while advancing the playhead.</summary>
+        protected virtual void FireKeyframe(CineKeyframe<string> kf, object? context)
+        {
+            OnApply?.Invoke(kf.Value);
         }
 
         /// <summary>Reset the event firing tracker (call on stop/seek).</summary>

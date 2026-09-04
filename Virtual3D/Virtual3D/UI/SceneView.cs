@@ -3897,12 +3897,11 @@ namespace VirtualEditor.UI
             var graph = EditorGlobals.CurrentGraph;
             if (graph != null)
             {
-                // ApplyTracksAtTime may have latched _animationMatricesFresh; ensure Render's
-                // BakeToECS uploads the pose for this exact export timestep.
-                graph.BeginSimulationFrame();
+                // ApplyTracksAtTime already Sought skeletal locals; force a bone-matrix pass so
+                // BakeToECS / export skinning cannot draw bind pose for the first frames.
+                graph.InvalidateTransformCache();
                 graph.IsDirty = true;
-                foreach (var root in graph.Roots)
-                    root.UpdateWorldTransform(Matrix4.Identity);
+                graph.UpdateAnimationMatrices();
             }
 
             float savedAspect = cam.AspectRatio;

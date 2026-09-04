@@ -113,9 +113,22 @@ namespace Virtual3D.Draw.Particles
             OnFreezeRenderPose();
         }
 
-        protected virtual void OnFreezeRenderPose() { }
+        /// <summary>Lock spawn to an explicit world pose (cinematic scrub pose cache).</summary>
+        public void FreezeRenderPoseAt(Matrix4 world, Vector3 position, Quaternion rotation)
+        {
+            RenderWorldTransform = world;
+            RenderPosition = position;
+            RenderRotation = rotation;
+            WorldTransform = world;
+            Position = position;
+            Rotation = rotation;
+            _renderPoseFrozen = true;
+            OnFreezeRenderPose();
+        }
 
-        protected bool RenderPoseFrozen => _renderPoseFrozen;
+        public bool RenderPoseFrozen => _renderPoseFrozen;
+
+        protected virtual void OnFreezeRenderPose() { }
 
         protected Matrix4 SpawnWorldTransform => _renderPoseFrozen ? RenderWorldTransform : WorldTransform;
         protected Vector3 SpawnPosition => _renderPoseFrozen ? RenderPosition : Position;
@@ -225,7 +238,7 @@ namespace Virtual3D.Draw.Particles
             ResetSpawnState();
         }
 
-        public virtual void ResetSpawnState()
+        public virtual void ResetSpawnState(bool advanceSeed = true)
         {
             _spawnTimeRemaining = SpawnDurationSeconds;
             _burstFired = false;
@@ -233,9 +246,140 @@ namespace Virtual3D.Draw.Particles
             IsActive = true;
             _hasPrevUploadedPosition = false;
 
-            // Advance seed so "Test Once" replays look different,
-            // while remaining stable over the emitter's lifetime.
-            RandomSeed = WangHash(RandomSeed + 1u);
+            // Advance seed so "Test Once" / normal Begin replays look different,
+            // while remaining stable over the emitter's lifetime. Scrub seeks pass
+            // advanceSeed:false so the same playhead always yields the same particles.
+            if (advanceSeed)
+                RandomSeed = WangHash(RandomSeed + 1u);
+        }
+
+        /// <summary>
+        /// Queue enough Constant/Timed spawns for a cinematic scrub seek of
+        /// <paramref name="ageSeconds"/> so the next upload is not just one frame of particles.
+        /// No-op for Burst (already fired by <see cref="ResetSpawnState"/>).
+        /// </summary>
+        public void ArmScrubSpawnCatchUp(float ageSeconds)
+        {
+            if (ageSeconds <= 1e-4f)
+                return;
+            if (SpawnMode != ParticleSpawnMode3D.Constant && SpawnMode != ParticleSpawnMode3D.Timed)
+                return;
+
+            float window = ageSeconds;
+            if (SpawnMode == ParticleSpawnMode3D.Timed)
+            {
+                float dur = SpawnDurationSeconds > 0.01f ? SpawnDurationSeconds : 1f;
+                window = Math.Min(ageSeconds, dur);
+            }
+
+            Accumulator += Math.Max(0f, SpawnRate * window);
+            if (MaxParticles > 0 && Accumulator > MaxParticles)
+                Accumulator = MaxParticles;
+
+            // Timed sync may have cleared IsActive when the spawn window is exhausted —
+            // keep the emitter uploadable so catch-up particles still land for age boost.
+            if (Accumulator > 1e-4f)
+                IsActive = true;
+        }
+
+        public void UnfreezeRenderPose() => _renderPoseFrozen = false;
+
+        /// <summary>
+        /// One fixed scrub substep: emit any particles due in <paramref name="dt"/> into
+        /// <paramref name="working"/> using the frozen spawn pose. Integration/aging is done
+        /// by <see cref="ParticleSystemManager.SimulateEmittersTo"/>.
+        /// </summary>
+        public virtual void SimulateToStep(
+            ParticleSystemManager mgr,
+            List<GpuParticle> working,
+            List<uint> ownerEmitterLo,
+            float dt,
+            float timeAtStepStart,
+            Vector3 gravity,
+            float drag,
+            uint frameSeed)
+        {
+            // Default: use BuildSpawnRequest then synthesize billboard-like particles when Quad.
+            // Type-specific emitters override for lightning / fields / afterburners / ribbons.
+            var req = BuildSpawnRequest(dt);
+            int spawnCount = Math.Max(0, req.IdTypeMaxSpawn.W);
+            if (spawnCount <= 0)
+                return;
+
+            uint seedBase = (uint)req.SeedPad.X ^ (frameSeed * 9781u) ^ EmitterId;
+            for (int i = 0; i < spawnCount; i++)
+            {
+                uint seed = seedBase ^ ((uint)i * 747796405u);
+                if (!TrySpawnScrubParticle(req, ref seed, out var p))
+                    continue;
+                working.Add(p);
+                ownerEmitterLo.Add(EmitterId & 0xFFFFu);
+            }
+        }
+
+        /// <summary>Build one GPU particle from a spawn request (CPU scrub path).</summary>
+        protected virtual bool TrySpawnScrubParticle(in ParticleSpawnRequest req, ref uint seed, out GpuParticle p)
+        {
+            p = default;
+            return false;
+        }
+
+        /// <summary>Advance a scrub particle by <paramref name="dt"/> (matches GPU quad ballistics).</summary>
+        public static void IntegrateScrubParticle(ref GpuParticle p, float dt, Vector3 gravity, float drag)
+        {
+            if (dt <= 0f) return;
+
+            uint flags = (uint)p.TypeFlags;
+            bool isAfterburner = (flags & (uint)ParticleTypeFlags.Afterburner) != 0;
+            bool isLightning = (flags & (uint)ParticleTypeFlags.Lightning) != 0;
+            bool isField = (flags & (uint)ParticleTypeFlags.ForceField) != 0;
+            bool isRibbon = (flags & (uint)ParticleTypeFlags.Ribbon) != 0;
+            bool tipRibbon = isRibbon && p.Extra.X > 1.5f;
+
+            if (isAfterburner || isLightning || isField || tipRibbon)
+                return;
+
+            if (isRibbon)
+            {
+                var vel = p.Velocity.Xyz;
+                float trailDrag = Math.Max(0f, p.Velocity.W);
+                float gravityScale = p.Extra.X > 0.5f ? Math.Max(0f, p.Extra.W) : 1f;
+                vel += gravity * (0.25f * gravityScale * dt);
+                vel *= MathF.Exp(-trailDrag * dt);
+                p.Velocity = new Vector4(vel, p.Velocity.W);
+                p.Position = new Vector4(p.Position.Xyz + vel * dt, p.Position.W);
+                return;
+            }
+
+            // Billboard quads
+            {
+                var vel = p.Velocity.Xyz;
+                float gravityScale = Math.Max(0f, p.Extra.X);
+                vel += gravity * (gravityScale * dt);
+                bool isRain = (flags & (uint)ParticleTypeFlags.WeatherRain) != 0;
+                if (!isRain)
+                    vel *= MathF.Exp(-Math.Max(0f, drag) * dt);
+                p.Velocity = new Vector4(vel, p.Velocity.W);
+                bool isMist = (flags & (uint)ParticleTypeFlags.WeatherMist) != 0;
+                if (!isMist)
+                    p.Position = new Vector4(p.Position.Xyz + vel * dt, p.Position.W);
+            }
+        }
+
+        protected static uint WangHashU(uint seed)
+        {
+            seed = (seed ^ 61u) ^ (seed >> 16);
+            seed *= 9u;
+            seed = seed ^ (seed >> 4);
+            seed *= 0x27d4eb2du;
+            seed = seed ^ (seed >> 15);
+            return seed;
+        }
+
+        protected static float Rand01(ref uint seed)
+        {
+            seed = WangHashU(seed);
+            return seed / 4294967295f;
         }
 
         internal bool TryGetPreviousUploadedPosition(out Vector3 prev)
@@ -513,6 +657,92 @@ namespace Virtual3D.Draw.Particles
             SpawnRadius *= factor;
         }
 
+        protected override bool TrySpawnScrubParticle(in ParticleSpawnRequest req, ref uint seed, out GpuParticle p)
+        {
+            // Mirror particle_spawn.comp quad path so scrub matches play.
+            Vector3 velMin = Vector3.ComponentMin(req.Rotation.Xyz, req.Params1.Xyz);
+            Vector3 velMax = Vector3.ComponentMax(req.Rotation.Xyz, req.Params1.Xyz);
+            var vel = new Vector3(
+                Mix(velMin.X, velMax.X, Rand01(ref seed)),
+                Mix(velMin.Y, velMax.Y, Rand01(ref seed)),
+                Mix(velMin.Z, velMax.Z, Rand01(ref seed)));
+
+            uint endRgbBits = BitConverter.SingleToUInt32Bits(req.Rotation.W);
+            Vector3 endRgb = new Vector3(
+                ((endRgbBits >> 16) & 255u) / 255f,
+                ((endRgbBits >> 8) & 255u) / 255f,
+                (endRgbBits & 255u) / 255f);
+            endRgb = Vector3.Clamp(endRgb, Vector3.Zero, Vector3.One);
+            uint endPacked =
+                ((uint)(endRgb.X * 255f) << 16) |
+                ((uint)(endRgb.Y * 255f) << 8) |
+                (uint)(endRgb.Z * 255f);
+
+            Vector3 spawnPos = req.PositionSpawnRate.Xyz;
+            float spawnRadius = Math.Max(0f, req.Params2.X);
+            uint typeFlagsReq = (uint)req.IdTypeMaxSpawn.Y;
+            bool spawnBox = (typeFlagsReq & (uint)ParticleTypeFlags.SpawnBox) != 0;
+            if (spawnBox)
+            {
+                var local = new Vector3(Rand01(ref seed), Rand01(ref seed), Rand01(ref seed)) * 2f - Vector3.One;
+                spawnPos = Vector3.TransformPosition(local, req.WorldTransform);
+            }
+            else if (spawnRadius > 1e-5f)
+            {
+                float z = Rand01(ref seed) * 2f - 1f;
+                float t = Rand01(ref seed) * MathF.Tau;
+                float xy = MathF.Sqrt(Math.Max(0f, 1f - z * z));
+                var dir = new Vector3(xy * MathF.Cos(t), xy * MathF.Sin(t), z);
+                float rad = spawnRadius * MathF.Pow(Rand01(ref seed), 1f / 3f);
+                spawnPos += dir * rad;
+            }
+
+            float gravityScale = Math.Max(0f, req.Params2.Y);
+            float collideMode = req.Params2.Z;
+            float collideParam = Math.Clamp(req.Params2.W, 0f, 1f);
+
+            int modeAndInertia = req.SeedPad.Y;
+            uint orientMode = (uint)(modeAndInertia & 3);
+            float sizeInertia = Math.Max(0.01f, (modeAndInertia >> 2) * 0.001f);
+            float pitchDeg = req.SizeLifeAccDt.Z;
+            float endSize = Math.Max(0.001f, req.SizeLifeAccDt.W);
+            float startSize = Math.Max(0.001f, req.SizeLifeAccDt.X);
+            int yawRollPacked = req.SeedPad.Z;
+            short yawCenti = (short)(yawRollPacked & 0xFFFF);
+            short rollCenti = (short)((yawRollPacked >> 16) & 0xFFFF);
+            float yawDeg = yawCenti * 0.01f;
+
+            float posW = orientMode == 1u ? pitchDeg : 1f;
+            float velW = orientMode == 1u ? yawDeg : 0f;
+            uint endA = (uint)(Math.Clamp(req.Params1.W, 0f, 1f) * 255f);
+            uint seg = endA;
+            if (orientMode == 1u)
+                seg |= ((uint)(ushort)rollCenti) << 16;
+
+            uint texIdx = (uint)Math.Max(0, req.SeedPad.W) & 0xFFFFu;
+            // packHalf2x16(sizeInertia, 0) — approximate with quantized milli in high bits for scrub draw.
+            uint inertiaBits = (uint)Math.Clamp(sizeInertia * 1000f, 1f, 65535f);
+
+            p = new GpuParticle
+            {
+                Position = new Vector4(spawnPos, posW),
+                Velocity = new Vector4(vel, velW),
+                Color = req.Params0,
+                Age = 0f,
+                MaxAge = Math.Max(0.01f, req.SizeLifeAccDt.Y),
+                Size = startSize,
+                TypeFlags = (ParticleTypeFlags)(typeFlagsReq | (uint)ParticleTypeFlags.Alive | ((orientMode & 3u) << 8)),
+                ParentIndex = endPacked,
+                SegmentIndex = seg,
+                EmitterId = (uint)req.IdTypeMaxSpawn.X,
+                TextureIndex = texIdx | (inertiaBits << 16),
+                Extra = new Vector4(gravityScale, collideMode, collideParam, endSize),
+            };
+            return true;
+        }
+
+        private static float Mix(float a, float b, float t) => a + (b - a) * t;
+
         private static float PackRgb888ToFloat(Vector3 rgb)
         {
             uint r = (uint)Math.Clamp((int)MathF.Round(Math.Clamp(rgb.X, 0f, 1f) * 255f), 0, 255);
@@ -580,9 +810,9 @@ namespace Virtual3D.Draw.Particles
             GpuTextureIndex = ParticleTextureGpu.ResolveOrDefault(Texture, fallbackIndex);
         }
 
-        public override void ResetSpawnState()
+        public override void ResetSpawnState(bool advanceSeed = true)
         {
-            base.ResetSpawnState();
+            base.ResetSpawnState(advanceSeed);
             // Do NOT clear _tipSpawned — property-edit PlayOnce would stack trails.
             // Respawn is armed only via NotifyStopped().
         }
@@ -669,6 +899,61 @@ namespace Virtual3D.Draw.Particles
 
         protected override Vector4 GetParams1() =>
             new Vector4(StartColor.X, StartColor.Y, StartColor.Z, StartColor.W);
+
+        protected override bool TrySpawnScrubParticle(in ParticleSpawnRequest req, ref uint seed, out GpuParticle p)
+        {
+            bool tipDriven = req.Params2.Z >= 1.5f || req.Rotation.W >= 1.5f;
+            Vector3 pos = req.PositionSpawnRate.Xyz;
+            float width = Math.Max(0.0025f, req.SizeLifeAccDt.X);
+            float life = Math.Max(0.08f, req.SizeLifeAccDt.Y);
+            float spacing = Math.Max(0.01f, req.Params1.W);
+            float stiffness = Math.Max(0f, req.SeedPad.Y);
+            float trailDrag = Math.Max(0.02f, req.SeedPad.Z * 0.01f);
+            float gravityScale = Math.Max(0f, req.Params2.Y);
+
+            Vector3 vel;
+            float velW;
+            if (tipDriven)
+            {
+                vel = Vector3.Zero;
+                velW = Math.Max(0.05f, req.SizeLifeAccDt.Z); // max trail length
+            }
+            else
+            {
+                Vector3 baseVel = req.Rotation.Xyz;
+                float variance = Math.Max(0f, req.Rotation.W);
+                vel = baseVel + new Vector3(
+                    (Rand01(ref seed) * 2f - 1f) * variance,
+                    (Rand01(ref seed) * 2f - 1f) * variance,
+                    (Rand01(ref seed) * 2f - 1f) * variance);
+                velW = trailDrag;
+            }
+
+            Vector3 endRgb = Vector3.Clamp(req.Params1.Xyz, Vector3.Zero, Vector3.One);
+            uint endPacked =
+                ((uint)(endRgb.X * 255f) << 16) |
+                ((uint)(endRgb.Y * 255f) << 8) |
+                (uint)(endRgb.Z * 255f);
+
+            p = new GpuParticle
+            {
+                Position = new Vector4(pos, spacing),
+                Velocity = new Vector4(vel, velW),
+                Color = req.Params0,
+                Age = 0f,
+                MaxAge = life,
+                Size = width,
+                TypeFlags = ParticleTypeFlags.Ribbon | ParticleTypeFlags.Alive,
+                ParentIndex = endPacked,
+                SegmentIndex = ((uint)Math.Clamp(stiffness, 0, 65535)) | (1u << 24),
+                EmitterId = (uint)req.IdTypeMaxSpawn.X,
+                TextureIndex = (uint)Math.Max(0, req.SeedPad.W),
+                Extra = tipDriven
+                    ? new Vector4(2f, endRgb.X, endRgb.Y, endRgb.Z)
+                    : new Vector4(1f, 0f, 0f, gravityScale),
+            };
+            return true;
+        }
     }
 
     /// <summary>
@@ -766,6 +1051,61 @@ namespace Virtual3D.Draw.Particles
         protected override Vector4 GetParams0() => CoreColor;
 
         protected override Vector4 GetParams1() => GlowColor;
+
+        protected override bool TrySpawnScrubParticle(in ParticleSpawnRequest req, ref uint seed, out GpuParticle p)
+        {
+            Vector3 targetOffset = req.Rotation.Xyz;
+            float spreadDeg = Math.Max(0f, req.Params2.X);
+            if (spreadDeg > 1e-3f && targetOffset.LengthSquared > 1e-8f)
+            {
+                float axisLen = targetOffset.Length;
+                Vector3 axis = targetOffset / axisLen;
+                Vector3 t1 = MathF.Abs(axis.Y) < 0.99f
+                    ? Vector3.Normalize(Vector3.Cross(axis, Vector3.UnitY))
+                    : Vector3.Normalize(Vector3.Cross(axis, Vector3.UnitX));
+                Vector3 t2 = Vector3.Cross(axis, t1);
+                float thetaMax = spreadDeg * MathF.PI / 180f;
+                float u1 = Rand01(ref seed);
+                float u2 = Rand01(ref seed);
+                float cosTheta = Mix(1f, MathF.Cos(thetaMax), u1);
+                float sinTheta = MathF.Sqrt(Math.Max(0f, 1f - cosTheta * cosTheta));
+                float phi = u2 * MathF.Tau;
+                Vector3 dirRand = axis * cosTheta + (t1 * MathF.Cos(phi) + t2 * MathF.Sin(phi)) * sinTheta;
+                targetOffset = dirRand * axisLen;
+            }
+
+            Vector3 glowRgb = Vector3.Clamp(req.Params1.Xyz, Vector3.Zero, Vector3.One);
+            uint glowA = (uint)(Math.Clamp(req.Params1.W, 0f, 1f) * 255f);
+            uint glowPacked = (glowA << 24) | ((uint)(glowRgb.X * 255f) << 16) | ((uint)(glowRgb.Y * 255f) << 8) | (uint)(glowRgb.Z * 255f);
+            uint branchCount = (uint)Math.Clamp(req.SeedPad.Y, 1, 16);
+            uint seedWithBranches = (seed & 0x0FFFFFFFu) | (((branchCount - 1u) & 0xFu) << 28);
+            float segLen = Math.Max(0.01f, req.SeedPad.W * 0.001f);
+            float chaos = Math.Max(0f, req.SeedPad.Z * 0.001f);
+            uint chaosMilli = (uint)Math.Clamp(chaos * 1000f, 0f, 65535f);
+
+            p = new GpuParticle
+            {
+                Position = new Vector4(req.PositionSpawnRate.Xyz, req.Rotation.W),
+                Velocity = new Vector4(targetOffset, segLen),
+                Color = req.Params0,
+                Age = Math.Max(0f, req.SizeLifeAccDt.W),
+                MaxAge = Math.Max(0.01f, req.SizeLifeAccDt.Y),
+                Size = Math.Max(0.01f, req.SizeLifeAccDt.X),
+                TypeFlags = ParticleTypeFlags.Lightning | ParticleTypeFlags.Alive,
+                ParentIndex = seedWithBranches,
+                SegmentIndex = glowPacked,
+                EmitterId = ((uint)req.IdTypeMaxSpawn.X & 0xFFFFu) | (chaosMilli << 16),
+                TextureIndex = 0,
+                Extra = new Vector4(
+                    Math.Max(0.01f, req.Params2.Y),
+                    Math.Max(0f, req.Params2.Z),
+                    Math.Max(0.05f, req.Params2.W),
+                    0f),
+            };
+            return true;
+        }
+
+        private static float Mix(float a, float b, float t) => a + (b - a) * t;
 
         protected override void OnRadiusRescale(float factor)
         {
@@ -1128,6 +1468,56 @@ namespace Virtual3D.Draw.Particles
         protected override Vector4 GetParams1() =>
             new Vector4(RippleColor.X, RippleColor.Y, RippleColor.Z, IdleShell ? 1f : 0f);
 
+        protected override bool TrySpawnScrubParticle(in ParticleSpawnRequest req, ref uint seed, out GpuParticle p)
+        {
+            Vector4 q = req.Rotation;
+            float qLen = q.Length;
+            if (qLen < 1e-6f)
+                q = new Vector4(0f, 0f, 0f, 1f);
+            else
+                q /= qLen;
+
+            // local +Z rotated by quat (x,y,z,w)
+            Vector3 u = q.Xyz;
+            float s = q.W;
+            Vector3 v = Vector3.UnitZ;
+            Vector3 impactN = (2f * Vector3.Dot(u, v) * u + (s * s - Vector3.Dot(u, u)) * v + 2f * s * Vector3.Cross(u, v));
+            if (impactN.LengthSquared > 1e-12f)
+                impactN.Normalize();
+            else
+                impactN = Vector3.UnitZ;
+
+            float hexSize = Math.Max(0.05f, req.SeedPad.Y * 0.001f);
+            float rippleSpeed = Math.Max(0f, req.SeedPad.Z * 0.001f);
+            uint packedStyle = (uint)Math.Max(0, req.SeedPad.W);
+            Vector3 ripRgb = Vector3.Clamp(req.Params1.Xyz, Vector3.Zero, Vector3.One);
+            uint ripPacked =
+                ((uint)(ripRgb.X * 255f) << 16) |
+                ((uint)(ripRgb.Y * 255f) << 8) |
+                (uint)(ripRgb.Z * 255f);
+            uint idleBit = req.Params1.W > 0.5f ? 1u : 0u;
+            uint speedMilli = (uint)Math.Clamp(rippleSpeed * 1000f, 0f, 65535f);
+
+            p = new GpuParticle
+            {
+                Position = new Vector4(req.PositionSpawnRate.Xyz, Math.Max(0.05f, req.SizeLifeAccDt.X)),
+                Velocity = new Vector4(impactN, hexSize),
+                Color = req.Params0,
+                Age = Math.Max(0f, req.SizeLifeAccDt.W),
+                MaxAge = Math.Max(0.05f, req.SizeLifeAccDt.Y),
+                Size = Math.Max(0.05f, req.SizeLifeAccDt.X),
+                TypeFlags = ParticleTypeFlags.ForceField | ParticleTypeFlags.Alive,
+                ParentIndex = ripPacked | (idleBit << 24),
+                SegmentIndex = packedStyle,
+                EmitterId = ((uint)req.IdTypeMaxSpawn.X & 0xFFFFu) | (speedMilli << 16),
+                TextureIndex = 0,
+                Extra = new Vector4(
+                    Vector3.Clamp(req.Params2.Xyz, Vector3.Zero, Vector3.One),
+                    Math.Clamp(req.Params2.W, 0f, 1f)),
+            };
+            return true;
+        }
+
         private static Mesh? BuildCenteredShieldMesh(ImportedModel model, out float zMin, out float zMax)
         {
             zMin = 0f;
@@ -1341,9 +1731,9 @@ namespace Virtual3D.Draw.Particles
         public Vector3 TipWorldPosition =>
             Vector3.TransformPosition(new Vector3(0f, 0f, -Math.Max(0f, SpawnLength)), SpawnWorldTransform);
 
-        public override void ResetSpawnState()
+        public override void ResetSpawnState(bool advanceSeed = true)
         {
-            base.ResetSpawnState();
+            base.ResetSpawnState(advanceSeed);
             // Do NOT clear _shellSpawned / _ribbonSpawned here — property-edit PlayOnce would
             // stack additive plumes. Respawn is armed only via NotifyStopped().
         }
@@ -1485,6 +1875,44 @@ namespace Virtual3D.Draw.Particles
 
         protected override Vector4 GetParams0() => CoreColor;
         protected override Vector4 GetParams1() => GlowColor;
+
+        protected override bool TrySpawnScrubParticle(in ParticleSpawnRequest req, ref uint seed, out GpuParticle p)
+        {
+            Vector3 exhaust = req.Rotation.Xyz;
+            if (exhaust.LengthSquared < 1e-12f)
+                exhaust = -Vector3.UnitZ;
+            else
+                exhaust.Normalize();
+
+            float startR = Math.Max(0.01f, req.SizeLifeAccDt.X);
+            float lengthM = Math.Max(0f, req.PositionSpawnRate.W);
+            float endR = Math.Max(0.01f, req.Params2.X);
+            float flicker = Math.Max(0f, req.SeedPad.Y * 0.001f);
+            float softDepth = Math.Max(0f, req.SeedPad.Z * 0.001f);
+            uint stylePacked = (uint)Math.Max(0, req.SeedPad.W) & 0x00FFFFFFu;
+            uint softMilli = (uint)Math.Clamp(softDepth * 1000f, 0f, 65535f);
+            uint flickMilli = (uint)Math.Clamp(flicker * 1000f, 0f, 65535f);
+            uint dCount = (uint)Math.Clamp(req.Params2.Y, 0f, 255f);
+            uint dSpace = (uint)Math.Clamp(req.Params2.Z * 1000f, 0f, 65535f);
+            float glowA = Math.Clamp(req.Params1.W, 0f, 1f);
+
+            p = new GpuParticle
+            {
+                Position = new Vector4(req.PositionSpawnRate.Xyz, startR),
+                Velocity = new Vector4(exhaust, 0f),
+                Color = req.Params0,
+                Age = 0f,
+                MaxAge = Math.Max(0.05f, req.SizeLifeAccDt.Y),
+                Size = endR,
+                TypeFlags = ParticleTypeFlags.Afterburner | ParticleTypeFlags.Alive,
+                ParentIndex = softMilli | (flickMilli << 16),
+                SegmentIndex = stylePacked | ((dCount & 0xFFu) << 24),
+                EmitterId = ((uint)req.IdTypeMaxSpawn.X & 0xFFFFu) | (dSpace << 16),
+                TextureIndex = (uint)(Math.Clamp(glowA, 0f, 1f) * 65535f), // scrub approx of packHalf2x16
+                Extra = new Vector4(req.Params1.Xyz, lengthM),
+            };
+            return true;
+        }
     }
 
     /// <summary>Lightweight CPU registry used by <see cref="ParticleSystemManager"/> to gather active emitters.</summary>

@@ -23,6 +23,8 @@ namespace Virtual3D.Audio
         private float _clipDuration;
         private float _basePitch = 1f;
         private bool _affectedByTimeTracks = true;
+        /// <summary>Bumped on every hard stop so late async Play callbacks cannot restart audio.</summary>
+        private int _playbackGeneration;
 
         public bool IsLooping { get; set; } = false;
 
@@ -131,8 +133,16 @@ namespace Virtual3D.Audio
             string key = Core.ResourceManager.NormalizePath(filePath);
             if (_currentPath == key && _activeChannel != null && _activeChannel.IsPlaying) return;
 
-            Stop(); // This orphans the current playing thread so it can ring out
+            // Soft Stop orphans the streaming thread with a DSP tail. That is fine for
+            // intentional crossfades during play, but scrubbing / editor seeks must not
+            // leave orphan streams — use an immediate halt whenever scrubbing.
+            if (Virtual3D.World.GameCine.IsAudioScrubbing)
+                StopImmediate();
+            else
+                Stop();
+
             _currentPath = key;
+            int generation = _playbackGeneration;
 
             var filters = new List<SoftwareAudioFilter>();
             foreach (var f in _dspChain)
@@ -162,7 +172,8 @@ namespace Virtual3D.Audio
                     var data = GameSound.DecodeFile(key);
                     _pcmCache[key] = data;
 
-                    if (_currentPath != key)
+                    // Stop / scrub-end happened while we were decoding — do not restart.
+                    if (generation != _playbackGeneration || _currentPath != key)
                     {
                         _isAsyncLoading = false;
                         return;
@@ -243,7 +254,10 @@ namespace Virtual3D.Audio
                 if (f is EchoDSP echo) filters.Add(new EchoDSP { Delay = echo.Delay, Feedback = echo.Feedback });
             }
 
-            Stop();
+            // Scrubbing must hard-stop the previous stream. Soft Stop() orphans the
+            // streaming thread with a DSP tail — every scrub Seek then stacked another
+            // audible stream that Outlived OnAudioScrubEnd / track.Stop().
+            StopImmediate();
             _currentPath = key;
             StartPlayback(data, filters, vol, seconds);
         }
@@ -367,6 +381,9 @@ namespace Virtual3D.Audio
 
         public void Stop()
         {
+            // Invalidate pending async Play callbacks (same as StopImmediate).
+            _playbackGeneration++;
+
             // Orphan the current thread setup.
             // By triggering the stop flag, the thread realizes the dry track is done,
             // but continues generating FX tails until they decay, then self-destructs.
@@ -389,6 +406,7 @@ namespace Virtual3D.Audio
         /// </summary>
         public void StopImmediate()
         {
+            _playbackGeneration++;
             _signalStopToActiveThread?.Invoke();
             _signalStopToActiveThread = null;
 
@@ -404,8 +422,8 @@ namespace Virtual3D.Audio
             if (channel != null)
             {
                 try { channel.Volume = 0f; } catch { }
-                try { channel.Stop(); } catch { }
-                // StreamLoop's finally also Disposes; guard against double-free races.
+                // Dispose alone is enough (idempotent). Calling Stop() first raced with
+                // StreamLoop's finally Dispose and could Flush after _buffers was nulled.
                 try { channel.Dispose(); } catch { }
             }
 

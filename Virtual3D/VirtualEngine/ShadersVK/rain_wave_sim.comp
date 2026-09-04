@@ -25,6 +25,14 @@ void main()
     vec2 prev = imageLoad(uPrev, p).rg;
     float h = prev.r;
     float hp = prev.g;
+
+    // Recover from a previous blow-up (NaN / huge values) without a separate clear pass.
+    if (h != h || hp != hp || abs(h) > 1.0 || abs(hp) > 1.0)
+    {
+        imageStore(uNext, p, vec4(0.0));
+        return;
+    }
+
     ivec2 puddleSize = imageSize(uPuddle);
     ivec2 puddleP = ivec2((vec2(p) + 0.5) / float(dim) * vec2(puddleSize));
     puddleP = clamp(puddleP, ivec2(0), puddleSize - 1);
@@ -37,20 +45,27 @@ void main()
     float lap = imageLoad(uPrev, n0).r + imageLoad(uPrev, n1).r
               + imageLoad(uPrev, n2).r + imageLoad(uPrev, n3).r - 4.0 * h;
 
-    // Grid CFL: c*dt must stay < ~0.65 or Verlet explodes after 10–20s (white jigsaw blobs).
-    float dt = clamp(pc.uDtIntensity.x, 0.0, 0.033);
-    float speed = min(18.0, 0.50 / max(dt, 0.008));
-    float damp = 0.96;
+    // 2D CFL needs c*dt <= ~0.707. The old 0.50/dt path sat on the edge and after
+    // ~10–20s of Scene View rain produced dark tile / white-disc ripples.
+    // Cap dt and Courant so long editor sessions stay stable.
+    float dt = clamp(pc.uDtIntensity.x, 0.0, 0.016);
+    float cfl = 0.40;
+    float speed = min(12.0, cfl / max(dt, 0.008));
+    float damp = 0.985;
     float hn = (2.0 * h - hp + speed * speed * dt * dt * lap) * damp;
 
-    float intensity = pc.uDtIntensity.y;
+    float intensity = clamp(pc.uDtIntensity.y, 0.0, 1.0);
     float t = pc.uDtIntensity.z;
     float drops = intensity * 18.0;
     float rnd = Hash(vec2(p) * 0.37 + vec2(floor(t * drops)));
     if (mask > 0.12 && rnd > 1.0 - (0.010 + intensity * 0.022))
-        hn -= 0.10 + Hash(vec2(p) + t) * 0.10;
+        hn -= 0.08 + Hash(vec2(p) + t) * 0.08;
 
-    hn *= mix(0.0, 1.0, mask); // keep waves inside puddles
-    hn = clamp(hn, -0.18, 0.18);
-    imageStore(uNext, p, vec4(hn, h, 0.0, 0.0));
+    hn *= mix(0.0, 1.0, mask);
+    hn = clamp(hn, -0.12, 0.12);
+    // If a cell is railing, kill it — hard clamp alone left flat dark/white tiles.
+    if (abs(hn) >= 0.119)
+        hn = 0.0;
+
+    imageStore(uNext, p, vec4(hn, clamp(h, -0.12, 0.12), 0.0, 0.0));
 }

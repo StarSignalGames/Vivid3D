@@ -36,9 +36,18 @@ namespace VirtualEditor.UI
         public Action<CineScriptTrack, float>? OnScriptRecordRequest { get; set; }
         public Action<float, float>? OnSetDurationRequest { get; set; }
         public Action<float>? OnSeek { get; set; }
+        /// <summary>
+        /// Fired every frame while the playhead is being dragged. Used for cheap particle
+        /// one-shot scrub so FX stay live even when <see cref="OnSeek"/> is rate-limited.
+        /// </summary>
+        public Action<float>? OnScrubFrame { get; set; }
+        public Action? OnAudioScrubBegin { get; set; }
         public Action<float>? OnAudioScrub { get; set; }
         public Action? OnAudioScrubEnd { get; set; }
         public Action<object>? OnKeyframeSelected { get; set; }
+
+        /// <summary>True while the user is dragging the playhead (LMB scrub).</summary>
+        public bool IsSeeking => _isSeeking;
 
         public Vector4 GuideColor { get; set; } = new Vector4(0.25f, 0.25f, 0.3f, 1.0f); // Lighter for contrast
         public Vector4 TickColor { get; set; } = new Vector4(1.0f, 1.0f, 1.0f, 1.0f); // Pure white
@@ -78,6 +87,8 @@ namespace VirtualEditor.UI
         private bool _isDraggingPlayRangeIn;
         private bool _isDraggingPlayRangeOut;
         private float _lastAudioScrubTime = -1f;
+        private float _lastSeekPlayhead = float.NaN;
+        private long _lastSeekWallTimestamp;
 
         public ICinematicTimeline()
         {
@@ -2363,6 +2374,40 @@ namespace VirtualEditor.UI
                         RequestRebuild();
                     }
                 }
+                else if (track is CineParticleOneShotTrack oneShotTrack)
+                {
+                    if (data is GraphNode graphNode
+                        && CineParticleOneShotTrack.IsParticleCinematicTarget(graphNode))
+                    {
+                        float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                        if (oneShotTrack.TryAddOneShot(Math.Max(0, time), graphNode) != null)
+                            RequestRebuild();
+                    }
+                }
+                else if (track is CineParticleTrack particleTrack)
+                {
+                    // Drop FX onto an existing param track: bind if unbound, then add a Begin one-shot key.
+                    if (data is GraphNode graphNode
+                        && CineParticleTrack.TryCreateForGraphNode(graphNode) is CineParticleTrack bound)
+                    {
+                        float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                        bool unbound = string.IsNullOrWhiteSpace(particleTrack.HostStableId)
+                            && string.IsNullOrWhiteSpace(particleTrack.NodeStableId)
+                            && string.IsNullOrWhiteSpace(particleTrack.NodeName);
+                        if (unbound)
+                        {
+                            particleTrack.HostStableId = bound.HostStableId;
+                            particleTrack.LayerIndex = bound.LayerIndex;
+                            particleTrack.NodeStableId = bound.NodeStableId;
+                            particleTrack.NodeName = bound.NodeName;
+                            if (string.IsNullOrWhiteSpace(particleTrack.Name)
+                                || particleTrack.Name == "Particle FX Track")
+                                particleTrack.Name = bound.Name;
+                        }
+                        particleTrack.AddBeginTrigger(Math.Max(0, time));
+                        RequestRebuild();
+                    }
+                }
             }
             else
             {
@@ -2511,6 +2556,11 @@ namespace VirtualEditor.UI
                 EndSeek();
             }
 
+            // Particle one-shot scrub must track CurrentTime every frame. SeekAtMouse rate-limits
+            // OnSeek (skeletal/text/etc.); without this, FX only appear when the mouse slows.
+            if (_isSeeking && Cinematic != null)
+                OnScrubFrame?.Invoke(Cinematic.CurrentTime);
+
             if (Virtual3D.UI.GameUI.FocusedControl == this)
             {
                 bool ctrl =
@@ -2554,6 +2604,8 @@ namespace VirtualEditor.UI
             Focus();
             GameUI.MouseLockedControl = this;
             _isSeeking = true;
+            // Arm scrub-audio for the whole LMB drag — cleared only in EndSeek.
+            OnAudioScrubBegin?.Invoke();
             SeekAtMouse(localMousePos.X);
         }
 
@@ -2566,12 +2618,33 @@ namespace VirtualEditor.UI
                 targetTime = Math.Clamp(targetTime, Cinematic.GetResolvedPlayRangeIn(), Cinematic.GetResolvedPlayRangeOut());
             else
                 targetTime = Math.Clamp(targetTime, 0f, Math.Max(0f, Cinematic.GetEffectiveDuration()));
+
+            // Cap heavy seek/overlay work to ~45 Hz. Unthrottled mouse moves were invoking
+            // ApplyOverlay (and particle Stop/Retire) hundreds of times per second → ~6 FPS.
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            double elapsedSec = _lastSeekWallTimestamp == 0
+                ? 1.0
+                : (now - _lastSeekWallTimestamp) / (double)System.Diagnostics.Stopwatch.Frequency;
+            bool playheadMoved = float.IsNaN(_lastSeekPlayhead)
+                || Math.Abs(targetTime - _lastSeekPlayhead) >= 1e-4f;
+            if (!playheadMoved)
+                return;
+            if (elapsedSec < 1.0 / 45.0)
+            {
+                // Keep the playhead visually current without re-applying tracks.
+                Cinematic.Seek(targetTime, applyTracks: false);
+                return;
+            }
+
+            _lastSeekWallTimestamp = now;
+            _lastSeekPlayhead = targetTime;
+
             if (OnSeek != null) OnSeek.Invoke(targetTime);
             else Cinematic.Seek(targetTime);
 
             // Only re-scrub when the playhead time actually moves. Re-seeking the same
             // time on a timer forces a micro-loop while the mouse is held still.
-            if (_lastAudioScrubTime < 0f || Math.Abs(targetTime - _lastAudioScrubTime) >= 0.02f)
+            if (_lastAudioScrubTime < 0f || Math.Abs(targetTime - _lastAudioScrubTime) >= 0.05f)
             {
                 _lastAudioScrubTime = targetTime;
                 OnAudioScrub?.Invoke(targetTime);
@@ -2580,8 +2653,13 @@ namespace VirtualEditor.UI
 
         private void EndSeek()
         {
+            if (!_isSeeking)
+                return;
+
             _isSeeking = false;
             _lastAudioScrubTime = -1f;
+            _lastSeekPlayhead = float.NaN;
+            _lastSeekWallTimestamp = 0;
             if (GameUI.MouseLockedControl == this)
                 GameUI.MouseLockedControl = null;
             OnAudioScrubEnd?.Invoke();

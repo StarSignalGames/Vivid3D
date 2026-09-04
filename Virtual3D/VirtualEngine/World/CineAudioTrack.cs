@@ -550,10 +550,10 @@ namespace Virtual3D.World
                     // Editor Seek passes CinePlaybackContext, not GameCine — resolve either.
                     GameCine? cine = context as GameCine
                         ?? (context as CinePlaybackContext)?.Cinematic;
-                    bool canPlay = true;
-                    if (cine != null && cine.State != CinePlaybackState.Playing
-                        && !GameCine.IsAudioScrubbing)
-                        canPlay = false;
+                    // ScrubAudio owns start/seek while dragging the playhead — Apply must not
+                    // start a second stream (or keep one alive after scrub ends).
+                    bool canPlay = !GameCine.IsAudioScrubbing
+                        && (cine == null || cine.State == CinePlaybackState.Playing);
 
                     if (canPlay) Play(ResolveTriggerVolume(time));
                 }
@@ -599,24 +599,15 @@ namespace Virtual3D.World
                 return;
             }
 
-            bool wasScrubbing = GameCine.IsAudioScrubbing;
-            GameCine.IsAudioScrubbing = true;
-            try
+            Play(ResolveTriggerVolume(time));
+            if (_audioInstance != null)
             {
-                Play(ResolveTriggerVolume(time));
-                if (_audioInstance != null)
-                {
-                    // Avoid restarting the stream every frame when already near the target.
-                    float pos = _audioInstance.PlaybackPosition;
-                    if (Math.Abs(pos - offset) > 0.08f || !_audioInstance.IsPlaying)
-                        _audioInstance.Seek(offset);
-                    _audioInstance.SetVolume(ResolveOutputVolume(time));
-                    _audioInstance.Update(0);
-                }
-            }
-            finally
-            {
-                GameCine.IsAudioScrubbing = wasScrubbing;
+                // Avoid restarting the stream every frame when already near the target.
+                float pos = _audioInstance.PlaybackPosition;
+                if (Math.Abs(pos - offset) > 0.08f || !_audioInstance.IsPlaying)
+                    _audioInstance.Seek(offset);
+                _audioInstance.SetVolume(ResolveOutputVolume(time));
+                _audioInstance.Update(0);
             }
         }
 
