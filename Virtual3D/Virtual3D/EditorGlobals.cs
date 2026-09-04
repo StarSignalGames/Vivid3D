@@ -46,7 +46,8 @@ namespace VirtualEditor
     public enum EditorMode
     {
         Scene,
-        Terrain
+        Terrain,
+        SceneDraw
     }
 
     /// <summary>How the editor presents the viewport while playing.</summary>

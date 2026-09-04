@@ -591,6 +591,7 @@ namespace Virtual3D.Draw
         private PipelineLayout      _gridLayout;
         private Virtual3D.Graphics.PipelineState _halGridPipeline = null!;
         public static Func<Mesh?>? GetGridMesh;
+        public static Func<Mesh?>? GetSceneNotesMesh;
 
         private static bool IsExcludedFromShadowCasting(Mesh? mesh)
         {
@@ -600,7 +601,10 @@ namespace Virtual3D.Draw
                 return true;
 
             var gridMesh = GetGridMesh?.Invoke();
-            return gridMesh != null && ReferenceEquals(mesh, gridMesh);
+            if (gridMesh != null && ReferenceEquals(mesh, gridMesh))
+                return true;
+            var notesMesh = GetSceneNotesMesh?.Invoke();
+            return notesMesh != null && ReferenceEquals(mesh, notesMesh);
         }
 
         private static bool IsRasterShadowCaster(in ERenderable renderable)
@@ -707,6 +711,7 @@ namespace Virtual3D.Draw
 
         private Pipeline            _gizmoPipeline;
         private Virtual3D.Graphics.PipelineState _halGizmoPipeline = null!;
+        private Virtual3D.Graphics.PipelineState? _halNotesPipeline;
         private Format _gizmoPresentFormat = Format.Undefined;
         public static Func<System.Collections.Generic.List<GraphNode>>? GetGizmoRoots;
         /// <summary>Present-thread: fill entity IDs that should receive the editor selection outline.</summary>
@@ -1056,6 +1061,12 @@ namespace Virtual3D.Draw
                 hasDepthAttachment: true, additiveBlend: false);
             _gizmoPipeline = ((PipelineStateVK)_halGizmoPipeline).VkPipeline;
             _gizmoPresentFormat = gizmoFmt;
+            _halNotesPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, true, true,
+                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
+                vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormat: gizmoFmt, colorFormats: gizmoFormats, colorBlends: new[] { Virtual3D.Graphics.BlendState.Opaque },
+                depthCompare: Virtual3D.Graphics.CompareOp.Less,
+                hasDepthAttachment: true, additiveBlend: false);
 
             _vk.DestroyShaderModule(_device, vertModule, null);
             _vk.DestroyShaderModule(_device, fragModule, null);
@@ -1070,8 +1081,8 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            var mesh = GetGridMesh?.Invoke();
-            if (mesh == null) return;
+            var gridMesh = GetGridMesh?.Invoke();
+            if (gridMesh == null) return;
 
             var colorAttachments = stackalloc RenderingAttachmentInfo[2];
             colorAttachments[0] = new RenderingAttachmentInfo
@@ -1121,13 +1132,21 @@ namespace Virtual3D.Draw
             var mvp = view * proj;
             Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
 
-            if (!_rt.TryGetCachedMesh(mesh, out var res)) return;
+            DrawCachedUnlitMesh(cmd, gridMesh);
+
+            Hal(cmd).EndRendering();
+        }
+
+        private void DrawCachedUnlitMesh(CommandBuffer cmd, Mesh? mesh)
+        {
+            if (mesh == null || mesh.IndexCount <= 0)
+                return;
+            if (!_rt.TryGetCachedMesh(mesh, out var res) || res.IndexCount == 0)
+                return;
 
             Hal(cmd).BindVertexBuffer(0, HalBuffer(res.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
             Hal(cmd).BindIndexBuffer(HalBuffer(res.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
             Hal(cmd).DrawIndexed(res.IndexCount, 1, 0, 0, 0);
-
-            Hal(cmd).EndRendering();
         }
 
         private Matrix4 _gizmoView;
@@ -1168,9 +1187,11 @@ namespace Virtual3D.Draw
             try
             {
                 _halGizmoPipeline?.Dispose();
+                _halNotesPipeline?.Dispose();
             }
             catch { }
             _halGizmoPipeline = null!;
+            _halNotesPipeline = null;
             _gizmoPipeline = default;
 
             try
@@ -1196,6 +1217,12 @@ namespace Virtual3D.Draw
                     hasDepthAttachment: true, additiveBlend: false);
                 _gizmoPipeline = ((PipelineStateVK)_halGizmoPipeline).VkPipeline;
                 _gizmoPresentFormat = want;
+                _halNotesPipeline = CreateGraphicsPipeline(gizmoVertCode, gizmoFragCode, Array.Empty<DescriptorSetLayout>(), 1, true, true,
+                    new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
+                    vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                    colorFormat: want, colorFormats: gizmoFormats, colorBlends: new[] { Virtual3D.Graphics.BlendState.Opaque },
+                    depthCompare: Virtual3D.Graphics.CompareOp.Less,
+                    hasDepthAttachment: true, additiveBlend: false);
             }
             catch (Exception ex)
             {
@@ -1279,6 +1306,68 @@ namespace Virtual3D.Draw
                 Hal(cmd).DrawIndexed(res.IndexCount, 1, 0, 0, 0);
             }
 
+            Hal(cmd).EndRendering();
+        }
+
+        /// <summary>
+        /// Scene-draw notes on SDR after tonemap so they never enter SSR / puddle reflections.
+        /// Depth-tested opaque overlay; depth write keeps overlapping stroke triangles stable.
+        /// </summary>
+        private void RenderSceneNotes(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
+        {
+            EnsureGizmoPipelineForPresentFormat();
+            if (_halNotesPipeline == null || _rt.MainSdrColorView.Handle == 0)
+                return;
+
+            var mesh = GetSceneNotesMesh?.Invoke();
+            if (mesh == null || mesh.IndexCount <= 0)
+                return;
+            if (!_rt.TryGetCachedMesh(mesh, out var res) || res.IndexCount == 0)
+                return;
+
+            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
+
+            var colorAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = _rt.MainSdrColorView,
+                ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.DepthView),
+                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                LoadOp = AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store
+            };
+
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
+                LayerCount = 1,
+                ColorAttachmentCount = 1,
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment
+            };
+
+            BeginHalRendering(cmd, &renderingInfo);
+            Hal(cmd).BindPipeline(_halNotesPipeline);
+
+            var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
+            SetViewport(cmd, in viewport);
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+            SetScissor(cmd, in scissor);
+
+            var mvp = view * proj;
+            Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
+            Hal(cmd).BindVertexBuffer(0, HalBuffer(res.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+            Hal(cmd).BindIndexBuffer(HalBuffer(res.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+            Hal(cmd).DrawIndexed(res.IndexCount, 1, 0, 0, 0);
             Hal(cmd).EndRendering();
         }
 
@@ -7961,6 +8050,7 @@ namespace Virtual3D.Draw
                 else
                 {
                     RenderGizmo(cmd, vulkanProj, view);
+                    RenderSceneNotes(cmd, vulkanProj, view);
                 }
             }
 
@@ -11264,6 +11354,8 @@ namespace Virtual3D.Draw
 
                 if (_gridPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gridPipeline, null);
                 if (_gizmoPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gizmoPipeline, null);
+                try { _halNotesPipeline?.Dispose(); } catch { }
+                _halNotesPipeline = null;
                 if (_gridLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _gridLayout, null);
 
                 _vk.DestroySampler(_device, _shadowSampler, null);

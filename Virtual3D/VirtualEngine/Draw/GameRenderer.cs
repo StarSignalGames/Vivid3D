@@ -939,6 +939,10 @@ namespace Virtual3D.Draw
             if (gridMesh != null)
                 rt.GetOrImportMesh(gridMesh);
 
+            var notesMesh = VulkanRasterManager.GetSceneNotesMesh?.Invoke();
+            if (notesMesh != null)
+                rt.GetOrImportMesh(notesMesh);
+
             var gizmoRoots = VulkanRasterManager.GetGizmoRoots?.Invoke();
             if (gizmoRoots == null) return;
 

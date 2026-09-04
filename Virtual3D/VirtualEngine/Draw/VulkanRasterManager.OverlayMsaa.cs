@@ -486,7 +486,9 @@ namespace Virtual3D.Draw
             var mesh = GetGridMesh?.Invoke();
             if (mesh == null) return;
             if (!OverlayMsaaReady) return;
-            if (!_rt.TryGetCachedMesh(mesh, out var res)) return;
+
+            if (!_rt.TryGetCachedMesh(mesh, out var res) || res.IndexCount == 0)
+                return;
 
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                 ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);

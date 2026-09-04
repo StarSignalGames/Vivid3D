@@ -106,10 +106,11 @@ Don't Save
 Drop a .cs State file here, or click Set
 Drag & Drop to replace
 Duplicate
+Draw notes
 Duplicate Node
 Edit
 Edit C# gameplay scripts with syntax highlighting.
-Editor Mode (Scene / Terrain)
+Editor Mode (Scene / Terrain / Scene Draw)
 Editors
 Event Editor
 Exit
@@ -640,6 +641,7 @@ CsgOperation
 
 # Enum members — key format EnumName.MemberName
 EditorMode.Scene
+EditorMode.SceneDraw
 EditorMode.Terrain
 GizmoSpace.Local
 GizmoSpace.World
@@ -915,6 +917,7 @@ Hear music and VO while dragging the playhead.
 Set In Here
 Set Out Here
 Clear Play Range
+Clear notes
 Enable Play Range
 Loop Range: On
 Loop Range: Off

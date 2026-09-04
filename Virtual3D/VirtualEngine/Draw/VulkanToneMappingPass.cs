@@ -248,7 +248,10 @@ namespace Virtual3D.Draw
 
             RenderToneMapPass(cmd, _frameIndex + 2, exposure, contrast, saturation);
             if (_gizmoMatricesValid && !Renderer.EmissiveBloomDebugViewActive)
+            {
                 RenderGizmo(cmd, _gizmoProj, _gizmoView);
+                RenderSceneNotes(cmd, _gizmoProj, _gizmoView);
+            }
         }
 
         private void DestroyToneMapResources()

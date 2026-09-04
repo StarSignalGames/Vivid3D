@@ -127,6 +127,7 @@ namespace VirtualEditor.States
             HdrDisplay.Apply(recreateSwapchain: HdrDisplay.Enable);
 
             Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetSceneNotesMesh = SceneNotes.GetViewportMesh;
 
             MemoryPressure.Exhausted -= OnMemoryExhausted;
             MemoryPressure.Exhausted += OnMemoryExhausted;
@@ -768,6 +769,8 @@ namespace VirtualEditor.States
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Duplicate"), OnClick = () => EditorNodeCommands.DuplicateSelectedNode(), ShortcutText = "Ctrl+D" });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Delete"), OnClick = () => EditorNodeCommands.DeleteSelectedNode(), ShortcutText = "Del" });
+            editMenu.AddItem(new IMenuItem { IsSeparator = true });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Clear notes"), OnClick = () => SceneNotes.ClearWithUndo() });
             var editTab = new IMenuItem(Loc.T("Edit"), null) { SubMenu = editMenu };
 
             // --- Windows Menu ---
@@ -968,9 +971,9 @@ namespace VirtualEditor.States
             _modeGroup = modeGroup;
             _editorModeSelector = new EnumSelector(typeof(EditorMode))
             {
-                Size = new Vector2(130, 20),
+                Size = new Vector2(160, 20),
                 SelectedValue = EditorGlobals.CurrentEditorMode,
-                Tooltip = Loc.T("Editor Mode (Scene / Terrain)"),
+                Tooltip = Loc.T("Editor Mode (Scene / Terrain / Scene Draw)"),
                 OnValueChanged = (val) =>
                 {
                     if (val is EditorMode mode)
@@ -1177,6 +1180,7 @@ namespace VirtualEditor.States
 
             EditorGlobals.ClearSelection();
             EditorGlobals.CurrentScenePath = null;
+            SceneNotes.Reset();
             HistoryManager.Clear();
             HistoryManager.MarkSaved();
 
@@ -1246,6 +1250,7 @@ namespace VirtualEditor.States
                 EditorGlobals.EditorCameraPitch,
                 NavigationEditor.Settings);
             EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
+            SceneNotes.SaveSidecar(path);
             HistoryManager.MarkSaved();
         }
 
@@ -1292,6 +1297,7 @@ namespace VirtualEditor.States
             _sceneLoadBusy = true;
             EditorGlobals.IsSceneLoading = true;
             EditorGlobals.ActiveTerrain = null;
+            SceneNotes.Reset();
 
             // Stop any in-flight IBL bake before ReleaseSceneGpuResources / mesh import.
             _sceneViewWindow?.RequestEnvironmentHdrReload();
@@ -1385,6 +1391,7 @@ namespace VirtualEditor.States
             }
 
             Console.WriteLine($"[S3DEditor] Opened scene: {path}");
+            SceneNotes.LoadSidecar(path);
             _sceneViewWindow?.NotifySceneEnvironmentChanged();
             HistoryManager.Clear();
             HistoryManager.MarkSaved();

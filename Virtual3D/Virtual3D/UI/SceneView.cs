@@ -43,6 +43,7 @@ namespace VirtualEditor.UI
         private Virtual3D.Graphics.DX12.RenderContextDX12? _dxCtx;
         private TerrainBrushGizmo? _terrainBrushGizmo;
         private bool _isBrushPainting;  // true while LMB held in terrain mode
+        private bool _isSceneDrawing;   // true while LMB held in Scene Draw mode
         private bool _gizmoDragPausedOutside;
         private bool _middlePanActive;
         private const float CameraAltSlowFactor = 2.5f;
@@ -982,6 +983,15 @@ namespace VirtualEditor.UI
             _totalTime += dt;
             EditorGlobals.CurrentGizmo?.Update(dt);
 
+            if (_isSceneDrawing
+                && (EditorGlobals.CurrentEditorMode != EditorMode.SceneDraw
+                    || ProjectInfo.CurrentRunMode == RunMode.Playing
+                    || !GameInput.IsButtonDown((int)MouseButton.Left)))
+            {
+                SceneNotes.EndStroke();
+                _isSceneDrawing = false;
+            }
+
             // GameRenderer is created lazily on first OnRender — skip until then.
             if (GameRenderer == null)
                 return;
@@ -1315,9 +1325,20 @@ namespace VirtualEditor.UI
                 else
                     EditorGlobals.CurrentGraph!.GizmoRoots.Clear();
 
-                // Sync active gizmo
+                // Sync active gizmo (Scene Draw hides transform gizmos so LMB is free to paint).
                 if (ProjectInfo.CurrentRunMode != RunMode.Playing)
-                    UpdateActiveGizmo();
+                {
+                    if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
+                    {
+                        if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
+                            EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                        EditorGlobals.CurrentGizmo = null;
+                    }
+                    else
+                    {
+                        UpdateActiveGizmo();
+                    }
+                }
 
                 // Update gizmo transforms + register RootNode in GizmoRoots.
                 // Mesh draw is in VulkanRasterManager / RasterManagerDX12 after tonemap.
@@ -1837,6 +1858,17 @@ namespace VirtualEditor.UI
                 return;
             }
 
+            if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
+            {
+                if (EditorCamera != null && TryGetViewportMouse(out _, out _))
+                {
+                    _isSceneDrawing = true;
+                    SceneNotes.BeginStroke();
+                    SampleSceneDrawAtMouse();
+                }
+                return;
+            }
+
             // ── Terrain editing mode ───────────────────────────────────────────
             if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
             {
@@ -1950,6 +1982,8 @@ namespace VirtualEditor.UI
                 return;
             if (EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
                 return;
+            if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
+                return;
             if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
                 return;
 
@@ -1986,6 +2020,14 @@ namespace VirtualEditor.UI
         public override void OnMouseMove(Vector2 position)
         {
             base.OnMouseMove(position);
+
+            // ── Scene Draw: connected red stroke while LMB is held ─────────────
+            if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
+            {
+                if (_isSceneDrawing && GameInput.IsButtonDown((int)MouseButton.Left))
+                    SampleSceneDrawAtMouse();
+                return;
+            }
 
             // ── Terrain mode: keep brush gizmo centred on mouse ────────────────
             if (EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
@@ -2194,11 +2236,84 @@ namespace VirtualEditor.UI
                 _middlePanActive = false;
 
             _isBrushPainting = false;
+            if (button == MouseButton.Left && _isSceneDrawing)
+            {
+                SampleSceneDrawAtMouse();
+                SceneNotes.EndStroke();
+                _isSceneDrawing = false;
+            }
             _gizmoDragPausedOutside = false;
             if (EditorGlobals.CurrentGizmo != null)
             {
                 EditorGlobals.CurrentGizmo.OnMouseUp(button);
             }
+        }
+
+        // ── Scene Draw helpers ───────────────────────────────────────────────
+
+        private void SampleSceneDrawAtMouse()
+        {
+            if (EditorCamera == null || EditorGlobals.CurrentGraph == null)
+                return;
+            if (!TryGetViewportMouse(out Vector2 localMouse, out Vector2 viewportSize))
+                return;
+
+            EditorCamera.ApplyToRenderer();
+            if (!GameGraph.TryScreenToWorldRay(EditorCamera, localMouse, viewportSize, out Vector3 rayOrigin, out Vector3 rayEnd))
+                return;
+
+            Vector3 rayDir = rayEnd - rayOrigin;
+            if (rayDir.LengthSquared < 1e-12f)
+                return;
+            rayDir.Normalize();
+
+            Vector3 camPos = EditorCamera.Owner?.WorldPosition ?? rayOrigin;
+            Vector3 camForward = EditorCamera.Owner?.Forward ?? -Vector3.UnitZ;
+            if (camForward.LengthSquared < 1e-12f)
+                camForward = -Vector3.UnitZ;
+            camForward.Normalize();
+
+            Vector3 position;
+            Vector3 normal;
+            bool onSurface = false;
+
+            var hit = EditorGlobals.CurrentGraph.MousePick(
+                localMouse.X, localMouse.Y, EditorCamera, viewportSize, onlyGizmos: false);
+            if (hit.Hit && hit.HitNode != null
+                && !IsGizmoPickNode(hit.HitNode)
+                && !IsLightOrCameraNode(hit.HitNode)
+                && !hit.HitNode.Name.StartsWith("Frustum_", StringComparison.Ordinal)
+                && (hit.Position - camPos).Length < SceneNotes.SurfaceMaxDistance)
+            {
+                position = hit.Position;
+                normal = hit.Normal.LengthSquared > 1e-8f ? hit.Normal : -camForward;
+                onSurface = true;
+            }
+            else
+            {
+                Vector3 planePoint = camPos + camForward * SceneNotes.CameraPlaneDistance;
+                Vector3 planeNormal = -camForward;
+                float denom = Vector3.Dot(rayDir, planeNormal);
+                if (MathF.Abs(denom) < 1e-6f)
+                    return;
+                float t = Vector3.Dot(planePoint - rayOrigin, planeNormal) / denom;
+                if (t < 0f)
+                    return;
+                position = rayOrigin + rayDir * t;
+                normal = planeNormal;
+            }
+
+            if (normal.LengthSquared < 1e-10f)
+                normal = -camForward;
+            else
+                normal.Normalize();
+
+            if (!onSurface && Vector3.Dot(normal, -camForward) < 0f)
+                normal = -normal;
+
+            float distance = (position - camPos).Length;
+            float halfWidth = SceneNotes.WorldHalfWidth(EditorCamera, distance, viewportSize.Y);
+            SceneNotes.AddSample(position, normal, halfWidth);
         }
 
         // ── Terrain brush helpers ─────────────────────────────────────────────

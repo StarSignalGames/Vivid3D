@@ -187,6 +187,7 @@ namespace Virtual3D.Graphics.DX12
         private PipelineState? _ssrPipeline;
         private PipelineState? _skyboxPipeline;
         private PipelineState? _gizmoPipeline;
+        private PipelineState? _notesPipeline;
         private string? _pipelineShaderStamp;
 
         private DescriptorSetLayout? _clusterGenLayout;
@@ -816,6 +817,27 @@ namespace Virtual3D.Graphics.DX12
                         new PushConstantRangeDesc { Stages = ShaderStage.Vertex, Offset = 0, Size = 64 }
                     }
                 });
+                step = "notes pipeline";
+                _notesPipeline = _api.CreateGraphicsPipeline(new GraphicsPipelineDesc
+                {
+                    VS = _api.CreateShaderModule(gizmoVs),
+                    FS = _api.CreateShaderModule(gizmoPs),
+                    SetLayouts = Array.Empty<DescriptorSetLayout>(),
+                    VertexLayout = gizmoLayout,
+                    ColorFormats = new[] { GPUFormat.R8G8B8A8Unorm },
+                    DepthFormat = GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    DepthTest = true,
+                    DepthWrite = true,
+                    DepthCompare = CompareOp.Less,
+                    Topology = PrimitiveTopology.TriangleList,
+                    Cull = CullMode.None,
+                    Blend = BlendState.Opaque,
+                    PushConstants = new[]
+                    {
+                        new PushConstantRangeDesc { Stages = ShaderStage.Vertex, Offset = 0, Size = 64 }
+                    }
+                });
 
                 step = "light buffer";
                 _lightBuffer ??= _api.CreateBuffer((ulong)(MaxLights * sizeof(RTLight)), GPUBufferUsage.Vertex, GPUMemoryUsage.HostVisible);
@@ -894,6 +916,7 @@ namespace Virtual3D.Graphics.DX12
             _tonemapPipeline?.Dispose(); _tonemapPipeline = null;
             _skyboxPipeline?.Dispose(); _skyboxPipeline = null;
             _gizmoPipeline?.Dispose(); _gizmoPipeline = null;
+            _notesPipeline?.Dispose(); _notesPipeline = null;
             _gtaoPipeline?.Dispose(); _gtaoPipeline = null;
             _lightingPipeline?.Dispose(); _lightingPipeline = null;
             _clusterCullPipeline?.Dispose(); _clusterCullPipeline = null;
@@ -1859,6 +1882,60 @@ namespace Virtual3D.Graphics.DX12
         }
 
         /// <summary>
+        /// Scene notes on SDR after tonemap (not in HDR, so puddles/SSR cannot pick them up).
+        /// Caller must leave SDR in ColorAttachment; this pass Load-blends then leaves it there.
+        /// </summary>
+        private void RecordSceneNotes(CommandBuffer cmd, in Matrix4 view, in Matrix4 vulkanProj)
+        {
+            if (_notesPipeline == null)
+                return;
+            var mesh = VulkanRasterManager.GetSceneNotesMesh?.Invoke();
+            if (mesh == null || mesh.IndexCount <= 0)
+                return;
+
+            var gb = _ctx.Deferred;
+            cmd.TransitionTexture(gb.Depth, ResourceState.ShaderRead, ResourceState.DepthAttachment);
+            cmd.BeginRendering(new RenderPassDesc
+            {
+                Colors = new[]
+                {
+                    new RenderAttachment
+                    {
+                        View = gb.SdrColorView,
+                        State = ResourceState.ColorAttachment,
+                        Load = LoadOp.Load,
+                        Store = StoreOp.Store
+                    }
+                },
+                Depth = new RenderAttachment
+                {
+                    View = gb.DepthView,
+                    State = ResourceState.DepthAttachment,
+                    Load = LoadOp.Load,
+                    Store = StoreOp.Store
+                },
+                Width = gb.Width,
+                Height = gb.Height,
+                LayerCount = 1
+            });
+            cmd.SetViewport(Viewport.FromSize(gb.Width, gb.Height));
+            cmd.SetScissor(ScissorRect.FromSize((int)gb.Width, (int)gb.Height));
+            cmd.BindPipeline(_notesPipeline);
+
+            UpsertMeshGpu(mesh);
+            if (_meshCache.TryGetValue(mesh.MeshId, out var gpu))
+            {
+                var mvp = view * vulkanProj;
+                cmd.PushConstants(_notesPipeline, ShaderStage.Vertex, 0, 64, &mvp);
+                cmd.BindVertexBuffer(gpu.Vbo);
+                cmd.BindIndexBuffer(gpu.Ibo, 0, IndexType.UInt32);
+                cmd.DrawIndexed((uint)gpu.IndexCount);
+            }
+            cmd.EndRendering();
+            cmd.TransitionTexture(gb.Depth, ResourceState.DepthAttachment, ResourceState.ShaderRead);
+        }
+
+        /// <summary>
         /// Build TextureCube SRVs for mips 0..7. Sample() + roughness lerp matches
         /// Vulkan textureLod(roughness*7) without DX12 SampleLevel-on-cube issues.
         /// </summary>
@@ -2374,12 +2451,18 @@ namespace Virtual3D.Graphics.DX12
 
         private void RecordGizmos(CommandBuffer cmd, in Matrix4 view, in Matrix4 vulkanProj)
         {
+            var gbEarly = _ctx.Deferred;
             if (_gizmoPipeline == null)
+            {
+                RecordSceneNotes(cmd, in view, in vulkanProj);
+                cmd.TransitionTexture(gbEarly.SdrColor, ResourceState.ColorAttachment, ResourceState.ShaderRead);
                 return;
+            }
+
             var roots = VulkanRasterManager.GetGizmoRoots?.Invoke();
             if (roots == null || roots.Count == 0)
             {
-                var gbEarly = _ctx.Deferred;
+                RecordSceneNotes(cmd, in view, in vulkanProj);
                 cmd.TransitionTexture(gbEarly.SdrColor, ResourceState.ColorAttachment, ResourceState.ShaderRead);
                 return;
             }
@@ -2389,8 +2472,8 @@ namespace Virtual3D.Graphics.DX12
                 CollectGizmoRenderablesRecursive(root, comps);
             if (comps.Count == 0)
             {
-                var gbEmpty = _ctx.Deferred;
-                cmd.TransitionTexture(gbEmpty.SdrColor, ResourceState.ColorAttachment, ResourceState.ShaderRead);
+                RecordSceneNotes(cmd, in view, in vulkanProj);
+                cmd.TransitionTexture(gbEarly.SdrColor, ResourceState.ColorAttachment, ResourceState.ShaderRead);
                 return;
             }
 
@@ -2436,6 +2519,7 @@ namespace Virtual3D.Graphics.DX12
             }
 
             cmd.EndRendering();
+            RecordSceneNotes(cmd, in view, in vulkanProj);
             cmd.TransitionTexture(gb.SdrColor, ResourceState.ColorAttachment, ResourceState.ShaderRead);
         }
 
@@ -2537,6 +2621,7 @@ namespace Virtual3D.Graphics.DX12
             _tonemapPipeline?.Dispose();
             _skyboxPipeline?.Dispose();
             _gizmoPipeline?.Dispose();
+            _notesPipeline?.Dispose();
             _gtaoPipeline?.Dispose();
             _lightingPipeline?.Dispose();
             _clusterCullPipeline?.Dispose();
