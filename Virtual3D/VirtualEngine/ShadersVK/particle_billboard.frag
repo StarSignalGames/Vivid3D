@@ -69,7 +69,7 @@ void main()
         // Garg/Nayar atlas cell. R=luminance, G=highlight, B=speckle, A=mask.
         // Inset UVs so wrap/filter does not bleed into the neighbouring lighting cell.
         vec2 atlasUv = vRainAtlas + mix(vec2(0.012), vec2(0.238), vUV);
-        vec4 streak = texture(uTextures[nonuniformEXT(vTexIndex)], atlasUv);
+        vec4 streak = textureLod(uTextures[nonuniformEXT(vTexIndex)], atlasUv, 0.0);
         float lum = max(streak.r, streak.g * 0.65);
         lum += streak.b * 0.35;
         float mask = streak.a;
@@ -78,8 +78,16 @@ void main()
         float head = smoothstep(0.02, 0.22, vUV.y);
         float tail = mix(0.22, 1.0, pow(clamp(vUV.y, 0.0, 1.0), 0.55));
         float profile = head * tail;
-        float soft = sceneSoftFade(0.55, 0.0);
+        // Soft depth only for near streaks — far rain rarely intersects opaque geo
+        // and scene-depth sampling dominated fragment cost at 42k quads.
+        float soft = vRainFar > 0.55 ? 1.0 : sceneSoftFade(0.55, 0.0);
         float a = clamp(vColor.a * mask * farThin * profile * soft, 0.0, 1.0);
+        if (a < 0.004)
+        {
+            oColor = vec4(0.0);
+            outOverlayLinearDepth = kOverlayDepthClear;
+            return;
+        }
         vec3 rgb = vColor.rgb * mix(vec3(0.58), vec3(1.02), clamp(lum, 0.0, 1.0));
         // Additive pipeline is SrcAlpha/One — leave RGB unpremultiplied.
         oColor = vec4(rgb, a);

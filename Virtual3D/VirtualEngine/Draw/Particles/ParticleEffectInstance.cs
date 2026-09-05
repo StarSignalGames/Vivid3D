@@ -121,6 +121,13 @@ namespace Virtual3D.Draw.Particles
         public void Register(ParticleSystemManager particles)
         {
             if (particles == null) return;
+            // Cinematic export temporarily registers onto an isolated pool; drop the prior
+            // registry entry so emitters are not dual-listed across managers.
+            if (_playbackParticles != null && !ReferenceEquals(_playbackParticles, particles))
+            {
+                foreach (var e in _emitters)
+                    _playbackParticles.UnregisterEmitter(e);
+            }
             _playbackParticles = particles;
             foreach (var e in _emitters)
                 particles.RegisterEmitter(e);

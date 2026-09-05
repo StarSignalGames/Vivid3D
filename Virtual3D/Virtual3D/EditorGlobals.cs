@@ -47,7 +47,8 @@ namespace VirtualEditor
     {
         Scene,
         Terrain,
-        SceneDraw
+        SceneDraw,
+        DecalPainter
     }
 
     /// <summary>How the editor presents the viewport while playing.</summary>
@@ -360,6 +361,14 @@ namespace VirtualEditor
         public static int TerrainActivePaintLayer { get; set; } = 0;
         /// <summary>The terrain currently being edited. Set when entering Terrain mode.</summary>
         public static Virtual3D.World.TerrainData? ActiveTerrain { get; set; }
+
+        // -----------------------------------------------------------------------
+        // Decal painter state
+        public static float DecalBrushSize { get; set; } = 1f;
+        public static string DecalAlbedoPath { get; set; } = "";
+        public static string DecalNormalPath { get; set; } = "";
+        public static Virtual3D.Draw.Tex2D? DecalAlbedoPreview { get; set; }
+        public static Virtual3D.Draw.Tex2D? DecalNormalPreview { get; set; }
 
         /// <summary>
         /// Legacy: previously selected GameRendererRust. Always false — Scene View / tests use C# GameRenderer.

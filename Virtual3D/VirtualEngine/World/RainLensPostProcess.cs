@@ -18,7 +18,7 @@ namespace Virtual3D.World
         {
             var gpu = RainWeatherGpu.Current
                 ?? GameRenderer.Current?.RasterManager?.RainGpu;
-            if (gpu == null || !gpu.Ready || !RainWeatherSettings.LensFlecks || RainWeatherSettings.LiveIntensity < 0.02f)
+            if (gpu == null || !gpu.Ready || !RainWeatherSettings.WantsLensFlecks)
             {
                 RainWeatherGpu.CopyColor(rt, cmd, sourceImage, dstImage);
                 return;

@@ -55,6 +55,7 @@ namespace VirtualEditor.States
         private IInternetRadioWindow? _radioWindow;
         private INesPlayerWindow?     _nesPlayerWindow;
         private VirtualEditor.UI.ITerrainTools? _terrainToolsWindow;
+        private VirtualEditor.UI.IDecalEditor? _decalEditorWindow;
 
         // Chrome UI
         private IMainMenu? _mainMenu;
@@ -810,6 +811,7 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Navigation"), Icon = ProceduralIcons.Physics, OnClick = () => OpenNavigation() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Terrain Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenTerrainTools() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Decal Editor"), Icon = ProceduralIcons.Node, OnClick = () => OpenDecalEditor() });
             var toolsTab = new IMenuItem(Loc.T("Tools"), null) { SubMenu = toolsMenu };
 
             // --- Editors Menu ---
@@ -973,7 +975,7 @@ namespace VirtualEditor.States
             {
                 Size = new Vector2(160, 20),
                 SelectedValue = EditorGlobals.CurrentEditorMode,
-                Tooltip = Loc.T("Editor Mode (Scene / Terrain / Scene Draw)"),
+                Tooltip = Loc.T("Editor Mode (Scene / Terrain / Scene Draw / Decal Painter)"),
                 OnValueChanged = (val) =>
                 {
                     if (val is EditorMode mode)
@@ -2583,6 +2585,14 @@ namespace VirtualEditor.States
             SetEditorMode(_terrainToolsWindow.IsVisible ? EditorMode.Terrain : EditorMode.Scene);
         }
 
+        private void OpenDecalEditor()
+        {
+            EnsureDecalEditorWindow();
+            _decalEditorWindow!.IsVisible = !_decalEditorWindow.IsVisible;
+            _decalEditorWindow.IsEnabled = _decalEditorWindow.IsVisible;
+            SetEditorMode(_decalEditorWindow.IsVisible ? EditorMode.DecalPainter : EditorMode.Scene);
+        }
+
         private void EnsureTerrainToolsWindow()
         {
             _terrainToolsWindow = VirtualEditor.UI.ITerrainTools.GetOrCreate();
@@ -2597,6 +2607,18 @@ namespace VirtualEditor.States
             {
                 _terrainToolsWindow.Position = new Vector2(Window.ClientSize.X - 330, 80);
                 UI.AddControl(_terrainToolsWindow);
+            }
+        }
+
+        private void EnsureDecalEditorWindow()
+        {
+            _decalEditorWindow = VirtualEditor.UI.IDecalEditor.GetOrCreate();
+            if (_decalEditorWindow.Parent == null
+                && !UI.Roots.Contains(_decalEditorWindow)
+                && !UI.EditorRoots.Contains(_decalEditorWindow))
+            {
+                _decalEditorWindow.Position = new Vector2(Window.ClientSize.X - 330, 80);
+                UI.AddControl(_decalEditorWindow);
             }
         }
 
@@ -2623,14 +2645,43 @@ namespace VirtualEditor.States
                 _terrainToolsWindow!.IsVisible = true;
                 _terrainToolsWindow.IsEnabled  = true;
                 _terrainToolsWindow.RefreshLayers();
+
+                if (_decalEditorWindow != null)
+                {
+                    _decalEditorWindow.IsVisible = false;
+                    _decalEditorWindow.IsEnabled = false;
+                }
+            }
+            else if (mode == EditorMode.DecalPainter)
+            {
+                EnsureDecalEditorWindow();
+                _decalEditorWindow!.IsVisible = true;
+                _decalEditorWindow.IsEnabled = true;
+                _decalEditorWindow.RefreshFromGlobals();
+
+                if (_terrainToolsWindow != null)
+                {
+                    _terrainToolsWindow.IsVisible = false;
+                    _terrainToolsWindow.IsEnabled = false;
+                }
+                EditorGlobals.ActiveTerrain = null;
+
+                if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                EditorGlobals.CurrentGizmo = null;
             }
             else
             {
-                // Scene mode — hide tools window, clear active terrain
+                // Scene / SceneDraw — hide tools windows, clear active terrain
                 if (_terrainToolsWindow != null)
                 {
                     _terrainToolsWindow.IsVisible = false;
                     _terrainToolsWindow.IsEnabled  = false;
+                }
+                if (_decalEditorWindow != null)
+                {
+                    _decalEditorWindow.IsVisible = false;
+                    _decalEditorWindow.IsEnabled = false;
                 }
                 EditorGlobals.ActiveTerrain = null;
 
@@ -2638,9 +2689,12 @@ namespace VirtualEditor.States
                 // If we null first, UpdateActiveGizmo() can't find the old RootNode to
                 // remove it, so it ends up with two gizmo nodes in GizmoRoots (the
                 // orphaned old one + the newly created one), causing the visible duplicate.
-                if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
+                if (mode != EditorMode.SceneDraw
+                    && EditorGlobals.CurrentGizmo?.RootNode != null
+                    && EditorGlobals.CurrentGraph != null)
                     EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
-                EditorGlobals.CurrentGizmo = null;
+                if (mode != EditorMode.SceneDraw)
+                    EditorGlobals.CurrentGizmo = null;
             }
         }
 

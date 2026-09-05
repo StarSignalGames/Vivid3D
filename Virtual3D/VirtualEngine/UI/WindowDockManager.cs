@@ -1488,6 +1488,10 @@ namespace Virtual3D.UI
                 if (Activator.CreateInstance(type) is not IWindow created)
                     return null;
 
+                // Ephemeral dialogs (export, etc.) must only open from their own UI entry points.
+                if (!created.PersistInLayout)
+                    return null;
+
                 availableWindows.Add(created);
                 OwnerUI?.AddControl(created);
                 return created;
@@ -1568,16 +1572,15 @@ namespace Virtual3D.UI
                             Y = win.Position.Y,
                             Width = win.Size.X,
                             Height = win.Size.Y,
-                            TabEntries = win.DockedEntries.Select(e =>
-                            {
-                                var dockedWin = allWindows.FirstOrDefault(w => w.Title == e.Title);
-                                return new TabEntryDto
+                            TabEntries = win.DockedEntries
+                                .Select(e => allWindows.FirstOrDefault(w => w.Title == e.Title))
+                                .Where(dockedWin => dockedWin != null && dockedWin.PersistInLayout)
+                                .Select(dockedWin => new TabEntryDto
                                 {
-                                    Title = e.Title,
-                                    Content = dockedWin?.GetType().FullName,
-                                    FilePath = dockedWin?.LayoutRestorePath
-                                };
-                            }).ToList(),
+                                    Title = dockedWin!.Title,
+                                    Content = dockedWin.GetType().FullName,
+                                    FilePath = dockedWin.LayoutRestorePath
+                                }).ToList(),
                             ActiveTab = win.ActiveDockIndex
                         };
                         dto.Floating.Add(floatDto);
@@ -1605,23 +1608,33 @@ namespace Virtual3D.UI
             }
             else if (node is EditorTabGroup group)
             {
-                if (group.Windows.Count == 0)
+                var persistWindows = group.Windows.Where(w => w.PersistInLayout).ToList();
+                if (persistWindows.Count == 0)
                     return null;
 
                 int activeTab = group.ActiveTabIndex;
                 if (activeTab < 0 || activeTab >= group.Windows.Count)
                     activeTab = 0;
 
+                // Remap active index onto the filtered persist list.
+                int persistActive = 0;
+                if (activeTab >= 0 && activeTab < group.Windows.Count)
+                {
+                    var activeWin = group.Windows[activeTab];
+                    int mapped = persistWindows.IndexOf(activeWin);
+                    persistActive = mapped >= 0 ? mapped : 0;
+                }
+
                 return new LayoutNodeDto
                 {
                     Type = "TabGroup",
-                    TabEntries = group.Windows.Select(w => new TabEntryDto
+                    TabEntries = persistWindows.Select(w => new TabEntryDto
                     {
                         Title = w.Title,
                         Content = w.GetType().FullName,
                         FilePath = w.LayoutRestorePath
                     }).ToList(),
-                    ActiveTab = activeTab
+                    ActiveTab = persistActive
                 };
             }
 

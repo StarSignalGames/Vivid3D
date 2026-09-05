@@ -366,10 +366,18 @@ namespace Virtual3D.Graphics.Vulkan
             if (data == null || sizeBytes == 0)
                 return;
 
-            // Vertex stage projection at offset 0 (64 bytes) is the Draw2D default.
-            ShaderStageFlags stages = offsetBytes < 64
-                ? ShaderStageFlags.VertexBit
-                : ShaderStageFlags.FragmentBit;
+            // Draw2D layouts: Default uses one Vertex|Fragment range [0,80];
+            // Blur/RoundedRect split Vertex [0,64] and Fragment [64,...].
+            // VUID-vkCmdPushConstants-offset-01796: stageFlags must include every
+            // stage from each overlapping layout range.
+            uint end = offsetBytes + sizeBytes;
+            ShaderStageFlags stages;
+            if (offsetBytes < 64 && end > 64)
+                stages = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit;
+            else if (offsetBytes < 64)
+                stages = ShaderStageFlags.VertexBit;
+            else
+                stages = ShaderStageFlags.FragmentBit;
 
             _api.Context.Vk.CmdPushConstants(
                 _cmd.Handle,

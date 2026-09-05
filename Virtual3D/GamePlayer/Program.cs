@@ -118,6 +118,7 @@ namespace GamePlayer
 
             // 1. Set mode to Game
             ProjectInfo.Mode = EngineMode.Game;
+            Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = true;
             Virtual3D.Draw.GameRenderer.ApplyGameBuildDefaults();
 
             Console.WriteLine($"[GamePlayer] Setting CurrentProjectPath to: {parentDir}");

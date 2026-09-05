@@ -1965,7 +1965,15 @@ namespace Virtual3D.Draw.Particles
                 else if (emitter is StreakParticleEmitter ribbon)
                     ribbon.EnsureGpuTexture(fallbackTex);
 
-                destination[count++] = emitter.BuildSpawnRequest(deltaTime);
+                destination[count] = emitter.BuildSpawnRequest(deltaTime);
+                // Rain is immortal once filled — skip zero-count uploads so spawn/sim
+                // don't pay for three idle emitters every frame at the soft-cap.
+                if (destination[count].IdTypeMaxSpawn.W == 0
+                    && (destination[count].IdTypeMaxSpawn.Y & (int)ParticleTypeFlags.WeatherRain) != 0)
+                {
+                    continue;
+                }
+                count++;
 
                 // World-space quads (missile smoke, etc.) used to dump a whole 16 ms of
                 // spawnCount at the *current* origin, which reads as a skip when the parent

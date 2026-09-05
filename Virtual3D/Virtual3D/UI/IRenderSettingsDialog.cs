@@ -103,14 +103,27 @@ namespace VirtualEditor.UI
         private NumberInput _txtCloudExtentZ = null!;
         private NumberInput _txtCloudSeed = null!;
         private ICheckbox _chkRainEnabled = null!;
+        private EnumSelector _selectRainPreset = null!;
+        private bool _applyingRainPreset;
         private NumberInput _txtRainIntensity = null!;
         private NumberInput _txtRainWindX = null!;
         private NumberInput _txtRainWindZ = null!;
         private NumberInput _txtRainPuddleAmount = null!;
         private NumberInput _txtRainPuddleRadius = null!;
+        private NumberInput _txtRainPuddleFade = null!;
+        private NumberInput _txtRainBoxHeight = null!;
+        private NumberInput _txtRainFallBase = null!;
+        private NumberInput _txtRainFallBoost = null!;
+        private NumberInput _txtRainStreakDensity = null!;
+        private NumberInput _txtRainSplashRate = null!;
+        private NumberInput _txtRainVolumeStrength = null!;
+        private NumberInput _txtRainLensStrength = null!;
+        private NumberInput _txtRainWetGain = null!;
+        private NumberInput _txtRainWetLoss = null!;
         private ICheckbox _chkRainIndoor = null!;
         private ICheckbox _chkRainSplashes = null!;
         private ICheckbox _chkRainLens = null!;
+        private ICheckbox _chkRainVolume = null!;
         private IVBox _rainSection = null!;
         private ICheckbox _chkRtReflections = null!;
         private ICheckbox _chkRtBillboardReflections = null!;
@@ -650,17 +663,37 @@ namespace VirtualEditor.UI
 
             _rainSection = new IVBox
             {
-                Size = new Vector2(_formWidth + FormPadding * 2f, 280),
+                Size = new Vector2(_formWidth + FormPadding * 2f, 640),
                 Padding = Vector4.Zero,
                 Interval = 8,
                 AutoSizeChildren = false
             };
             _rainSection.AddChild(SectionLabel("Rain"));
             _rainSection.AddChild(HintLabel("Rain, splashes, and puddles follow the active camera."));
+
+            AddEnumSelectorRow(_rainSection, "Rain Preset", typeof(RainWeatherPreset),
+                RainWeatherSettings.DetectPreset(), out _selectRainPreset, out _);
+            _selectRainPreset.OnValueChanged = v =>
+            {
+                if (_applyingRainPreset || _syncingEnvironmentUi)
+                    return;
+                var preset = (RainWeatherPreset)v;
+                if (preset == RainWeatherPreset.Custom)
+                    return;
+                _applyingRainPreset = true;
+                RainWeatherSettings.ApplyPreset(preset);
+                SyncRainFieldsFromSettings();
+                _applyingRainPreset = false;
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+
             _chkRainEnabled = AddCheckbox(_rainSection, "Enable Rain", RainWeatherSettings.Enabled);
             _chkRainEnabled.OnValueChanged = v =>
             {
                 RainWeatherSettings.Enabled = v;
+                RainWeatherSystem.SyncPostProcesses();
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
                 InvalidateRenderer();
             };
@@ -668,6 +701,7 @@ namespace VirtualEditor.UI
             _txtRainIntensity.OnTextChanged = _ =>
             {
                 RainWeatherSettings.Intensity = Math.Clamp((float)_txtRainIntensity.Value, 0f, 1f);
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             };
             _txtRainWindX = AddFloatField(_rainSection, "Rain Wind X", RainWeatherSettings.Wind.X, -40f, 40f);
@@ -678,38 +712,131 @@ namespace VirtualEditor.UI
                     (float)_txtRainWindX.Value,
                     0f,
                     (float)_txtRainWindZ.Value);
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             }
             _txtRainWindX.OnTextChanged = _ => ApplyRainWind();
             _txtRainWindZ.OnTextChanged = _ => ApplyRainWind();
+
+            _rainSection.AddChild(SectionLabel("Streaks"));
+            _txtRainStreakDensity = AddFloatField(_rainSection, "Streak Density", RainWeatherSettings.StreakDensity, 0.05f, 2.5f);
+            _txtRainStreakDensity.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.StreakDensity = Math.Clamp((float)_txtRainStreakDensity.Value, 0.05f, 2.5f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainFallBase = AddFloatField(_rainSection, "Fall Speed Base", RainWeatherSettings.FallSpeedBase, 1f, 20f);
+            _txtRainFallBase.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.FallSpeedBase = Math.Clamp((float)_txtRainFallBase.Value, 1f, 20f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainFallBoost = AddFloatField(_rainSection, "Fall Speed Boost", RainWeatherSettings.FallSpeedBoost, 0f, 12f);
+            _txtRainFallBoost.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.FallSpeedBoost = Math.Clamp((float)_txtRainFallBoost.Value, 0f, 12f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainBoxHeight = AddFloatField(_rainSection, "Rain Box Height", RainWeatherSettings.RainBoxHeight, 8f, 80f);
+            _txtRainBoxHeight.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.RainBoxHeight = Math.Clamp((float)_txtRainBoxHeight.Value, 8f, 80f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+
+            _rainSection.AddChild(SectionLabel("Puddles & Wetness"));
             _txtRainPuddleAmount = AddFloatField(_rainSection, "Puddle Amount", RainWeatherSettings.PuddleAmount, 0f, 1f);
             _txtRainPuddleAmount.OnTextChanged = _ =>
             {
                 RainWeatherSettings.PuddleAmount = Math.Clamp((float)_txtRainPuddleAmount.Value, 0f, 1f);
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             };
             _txtRainPuddleRadius = AddFloatField(_rainSection, "Puddle Radius", RainWeatherSettings.PuddleRadius, 6f, 120f);
             _txtRainPuddleRadius.OnTextChanged = _ =>
             {
                 RainWeatherSettings.PuddleRadius = Math.Clamp((float)_txtRainPuddleRadius.Value, 6f, 120f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainPuddleFade = AddFloatField(_rainSection, "Puddle Fade Seconds", RainWeatherSettings.PuddleFadeSeconds, 0.15f, 8f);
+            _txtRainPuddleFade.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.PuddleFadeSeconds = Math.Clamp((float)_txtRainPuddleFade.Value, 0.15f, 8f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainWetGain = AddFloatField(_rainSection, "Wetness Gain", RainWeatherSettings.WetnessGain, 0.01f, 2f);
+            _txtRainWetGain.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.WetnessGain = Math.Clamp((float)_txtRainWetGain.Value, 0.01f, 2f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainWetLoss = AddFloatField(_rainSection, "Wetness Loss", RainWeatherSettings.WetnessLoss, 0.01f, 2f);
+            _txtRainWetLoss.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.WetnessLoss = Math.Clamp((float)_txtRainWetLoss.Value, 0.01f, 2f);
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             };
             _chkRainIndoor = AddCheckbox(_rainSection, "Indoor Occlusion", RainWeatherSettings.IndoorOcclusion);
             _chkRainIndoor.OnValueChanged = v =>
             {
                 RainWeatherSettings.IndoorOcclusion = v;
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             };
+
+            _rainSection.AddChild(SectionLabel("Effects"));
             _chkRainSplashes = AddCheckbox(_rainSection, "Rain Splashes", RainWeatherSettings.Splashes);
             _chkRainSplashes.OnValueChanged = v =>
             {
                 RainWeatherSettings.Splashes = v;
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _txtRainSplashRate = AddFloatField(_rainSection, "Splash Rate", RainWeatherSettings.SplashRate, 0f, 2.5f);
+            _txtRainSplashRate.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.SplashRate = Math.Clamp((float)_txtRainSplashRate.Value, 0f, 2.5f);
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+            };
+            _chkRainVolume = AddCheckbox(_rainSection, "Volume Haze", RainWeatherSettings.VolumeHaze);
+            _chkRainVolume.OnValueChanged = v =>
+            {
+                RainWeatherSettings.VolumeHaze = v;
+                RainWeatherSystem.SyncPostProcesses();
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtRainVolumeStrength = AddFloatField(_rainSection, "Volume Strength", RainWeatherSettings.VolumeStrength, 0f, 2f);
+            _txtRainVolumeStrength.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.VolumeStrength = Math.Clamp((float)_txtRainVolumeStrength.Value, 0f, 2f);
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             };
             _chkRainLens = AddCheckbox(_rainSection, "Screen Flecks", RainWeatherSettings.LensFlecks);
             _chkRainLens.OnValueChanged = v =>
             {
                 RainWeatherSettings.LensFlecks = v;
+                RainWeatherSystem.SyncPostProcesses();
+                MarkRainCustomIfNeeded();
+                MarkSceneRenderSettingsDirty();
+                InvalidateRenderer();
+            };
+            _txtRainLensStrength = AddFloatField(_rainSection, "Fleck Strength", RainWeatherSettings.LensStrength, 0f, 2f);
+            _txtRainLensStrength.OnTextChanged = _ =>
+            {
+                RainWeatherSettings.LensStrength = Math.Clamp((float)_txtRainLensStrength.Value, 0f, 2f);
+                MarkRainCustomIfNeeded();
                 MarkSceneRenderSettingsDirty();
             };
             environment.AddChild(_rainSection);
@@ -1066,6 +1193,8 @@ namespace VirtualEditor.UI
             if (!_txtCloudExtentZ.IsEditing) _txtCloudExtentZ.SetValue(CloudSettings.HalfExtents.Z, notify: false);
             if (!_txtCloudSeed.IsEditing) _txtCloudSeed.SetValue(CloudSettings.Seed, notify: false);
             if (_chkRainEnabled != null) _chkRainEnabled.IsChecked = RainWeatherSettings.Enabled;
+            if (_selectRainPreset != null)
+                _selectRainPreset.SelectedValue = RainWeatherSettings.DetectPreset();
             if (_txtRainIntensity != null && !_txtRainIntensity.IsEditing)
                 _txtRainIntensity.SetValue(RainWeatherSettings.Intensity, notify: false);
             if (_txtRainWindX != null && !_txtRainWindX.IsEditing)
@@ -1076,9 +1205,30 @@ namespace VirtualEditor.UI
                 _txtRainPuddleAmount.SetValue(RainWeatherSettings.PuddleAmount, notify: false);
             if (_txtRainPuddleRadius != null && !_txtRainPuddleRadius.IsEditing)
                 _txtRainPuddleRadius.SetValue(RainWeatherSettings.PuddleRadius, notify: false);
+            if (_txtRainPuddleFade != null && !_txtRainPuddleFade.IsEditing)
+                _txtRainPuddleFade.SetValue(RainWeatherSettings.PuddleFadeSeconds, notify: false);
+            if (_txtRainBoxHeight != null && !_txtRainBoxHeight.IsEditing)
+                _txtRainBoxHeight.SetValue(RainWeatherSettings.RainBoxHeight, notify: false);
+            if (_txtRainFallBase != null && !_txtRainFallBase.IsEditing)
+                _txtRainFallBase.SetValue(RainWeatherSettings.FallSpeedBase, notify: false);
+            if (_txtRainFallBoost != null && !_txtRainFallBoost.IsEditing)
+                _txtRainFallBoost.SetValue(RainWeatherSettings.FallSpeedBoost, notify: false);
+            if (_txtRainStreakDensity != null && !_txtRainStreakDensity.IsEditing)
+                _txtRainStreakDensity.SetValue(RainWeatherSettings.StreakDensity, notify: false);
+            if (_txtRainSplashRate != null && !_txtRainSplashRate.IsEditing)
+                _txtRainSplashRate.SetValue(RainWeatherSettings.SplashRate, notify: false);
+            if (_txtRainVolumeStrength != null && !_txtRainVolumeStrength.IsEditing)
+                _txtRainVolumeStrength.SetValue(RainWeatherSettings.VolumeStrength, notify: false);
+            if (_txtRainLensStrength != null && !_txtRainLensStrength.IsEditing)
+                _txtRainLensStrength.SetValue(RainWeatherSettings.LensStrength, notify: false);
+            if (_txtRainWetGain != null && !_txtRainWetGain.IsEditing)
+                _txtRainWetGain.SetValue(RainWeatherSettings.WetnessGain, notify: false);
+            if (_txtRainWetLoss != null && !_txtRainWetLoss.IsEditing)
+                _txtRainWetLoss.SetValue(RainWeatherSettings.WetnessLoss, notify: false);
             if (_chkRainIndoor != null) _chkRainIndoor.IsChecked = RainWeatherSettings.IndoorOcclusion;
             if (_chkRainSplashes != null) _chkRainSplashes.IsChecked = RainWeatherSettings.Splashes;
             if (_chkRainLens != null) _chkRainLens.IsChecked = RainWeatherSettings.LensFlecks;
+            if (_chkRainVolume != null) _chkRainVolume.IsChecked = RainWeatherSettings.VolumeHaze;
 
             if (_selectRtSetup != null)
                 _selectRtSetup.SelectedValue = RtSettings.Setup;
@@ -1714,6 +1864,39 @@ namespace VirtualEditor.UI
         //     VSMQuality.Ultra => 2048,
         //     _ => 512
         // };
+
+        private void SyncRainFieldsFromSettings()
+        {
+            if (_chkRainEnabled != null) _chkRainEnabled.IsChecked = RainWeatherSettings.Enabled;
+            if (_selectRainPreset != null)
+                _selectRainPreset.SelectedValue = RainWeatherSettings.DetectPreset();
+            _txtRainIntensity?.SetValue(RainWeatherSettings.Intensity, notify: false);
+            _txtRainWindX?.SetValue(RainWeatherSettings.Wind.X, notify: false);
+            _txtRainWindZ?.SetValue(RainWeatherSettings.Wind.Z, notify: false);
+            _txtRainPuddleAmount?.SetValue(RainWeatherSettings.PuddleAmount, notify: false);
+            _txtRainPuddleRadius?.SetValue(RainWeatherSettings.PuddleRadius, notify: false);
+            _txtRainPuddleFade?.SetValue(RainWeatherSettings.PuddleFadeSeconds, notify: false);
+            _txtRainBoxHeight?.SetValue(RainWeatherSettings.RainBoxHeight, notify: false);
+            _txtRainFallBase?.SetValue(RainWeatherSettings.FallSpeedBase, notify: false);
+            _txtRainFallBoost?.SetValue(RainWeatherSettings.FallSpeedBoost, notify: false);
+            _txtRainStreakDensity?.SetValue(RainWeatherSettings.StreakDensity, notify: false);
+            _txtRainSplashRate?.SetValue(RainWeatherSettings.SplashRate, notify: false);
+            _txtRainVolumeStrength?.SetValue(RainWeatherSettings.VolumeStrength, notify: false);
+            _txtRainLensStrength?.SetValue(RainWeatherSettings.LensStrength, notify: false);
+            _txtRainWetGain?.SetValue(RainWeatherSettings.WetnessGain, notify: false);
+            _txtRainWetLoss?.SetValue(RainWeatherSettings.WetnessLoss, notify: false);
+            if (_chkRainIndoor != null) _chkRainIndoor.IsChecked = RainWeatherSettings.IndoorOcclusion;
+            if (_chkRainSplashes != null) _chkRainSplashes.IsChecked = RainWeatherSettings.Splashes;
+            if (_chkRainLens != null) _chkRainLens.IsChecked = RainWeatherSettings.LensFlecks;
+            if (_chkRainVolume != null) _chkRainVolume.IsChecked = RainWeatherSettings.VolumeHaze;
+        }
+
+        private void MarkRainCustomIfNeeded()
+        {
+            if (_applyingRainPreset || _selectRainPreset == null)
+                return;
+            _selectRainPreset.SelectedValue = RainWeatherSettings.DetectPreset();
+        }
 
         private IHBox AddEnumSelectorRow(IVBox root, string label, Type enumType, object initialValue, out EnumSelector selector, out TextLabel valueLabel)
         {

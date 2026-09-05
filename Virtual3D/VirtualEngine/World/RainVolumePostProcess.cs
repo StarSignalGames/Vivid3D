@@ -18,7 +18,7 @@ namespace Virtual3D.World
         {
             var gpu = RainWeatherGpu.Current
                 ?? GameRenderer.Current?.RasterManager?.RainGpu;
-            if (gpu == null || !gpu.Ready || RainWeatherSettings.LiveIntensity < 0.02f)
+            if (gpu == null || !gpu.Ready || !RainWeatherSettings.WantsVolumeHaze)
             {
                 RainWeatherGpu.CopyColor(rt, cmd, sourceImage, dstImage);
                 return;
@@ -37,7 +37,7 @@ namespace Virtual3D.World
             var invViewProj = Matrix4.Invert(view * (proj * zRemap));
             var camPos = camera.Owner?.WorldPosition ?? Vector3.Zero;
             Vector3 wind = RainWeatherSettings.Wind;
-            Vector3 rainDir = new Vector3(wind.X, -6.5f - RainWeatherSettings.LiveIntensity * 3.5f, wind.Z);
+            Vector3 rainDir = new Vector3(wind.X, -RainWeatherSettings.LiveFallSpeed, wind.Z);
             gpu.RecordVolume(
                 cmd,
                 sourceView,

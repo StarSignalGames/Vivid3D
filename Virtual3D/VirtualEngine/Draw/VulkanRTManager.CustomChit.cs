@@ -153,7 +153,7 @@ namespace Virtual3D.Draw
 
             var pushRange = new PushConstantRange
             {
-                StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr,
+                StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.MissBitKhr,
                 Offset = 0,
                 Size = 256
             };

@@ -13,6 +13,9 @@ namespace Virtual3D.Draw
     /// </summary>
     public sealed class RainWeatherSystem
     {
+        /// <summary>Matches particle_simulate.comp rain soft-cap — do not spawn past this budget.</summary>
+        public const int RainVisualBudget = 42000;
+
         private QuadParticleEmitter? _rainNear;
         private QuadParticleEmitter? _rain;
         private QuadParticleEmitter? _rainFar;
@@ -20,6 +23,9 @@ namespace Virtual3D.Draw
         private ParticleSystemManager? _bound;
         private bool _registered;
         private bool _rainPrewarmed;
+        private static bool _postProcessOrderDirty = true;
+
+        public static void InvalidatePostProcessOrder() => _postProcessOrderDirty = true;
 
         public void SyncEmitters(ParticleSystemManager particles, RainWeatherGpu gpu, Vector3 cameraPos, Vector3 cameraForward)
         {
@@ -36,16 +42,31 @@ namespace Virtual3D.Draw
             if (!want)
             {
                 Unregister();
+                // Rain quads use Lifetime=10s — unregister alone leaves streaks/splashes flying.
+                particles.RetireParticlesWithTypeFlags(
+                    ParticleTypeFlags.WeatherRain | ParticleTypeFlags.WeatherSplash);
                 return;
             }
 
             EnsureCreated();
-            gpu.UpdateBox(cameraPos, cameraForward);
+            // Caller already ran UpdateBox this frame — avoid a second origin snap.
 
             float i = RainWeatherSettings.LiveIntensity;
             Vector3 wind = RainWeatherSettings.Wind;
-            float fall = -(6.6f + i * 3.2f);
+            float fall = -RainWeatherSettings.LiveFallSpeed;
             Tex2D atlas = RainStreakAtlas.Get();
+            atlas.EnsureGpuUpload();
+
+            // GPU soft-caps at RainVisualBudget. Old rates (50k+95k+75k/s) only burned spawn
+            // slots that were rejected — same on-screen density, far less CPU/GPU spawn work.
+            float fill = 1f;
+            if (particles.TryGetCounters(out var counters))
+            {
+                float alive = counters.PrevAliveQuadCount;
+                fill = Math.Clamp(1.15f - alive / RainVisualBudget, 0.08f, 1f);
+            }
+            float density = Math.Clamp(RainWeatherSettings.StreakDensity, 0.05f, 2.5f);
+            float rateScale = i * fill * density;
 
             ConfigureRain(
                 _rainNear!,
@@ -54,7 +75,7 @@ namespace Virtual3D.Draw
                 size: 0.034f,
                 alpha: 0.50f + i * 0.10f,
                 layer: 1,
-                spawnRate: 50_000f,
+                spawnRate: 6_000f * rateScale,
                 atlas,
                 wind,
                 fall);
@@ -66,7 +87,7 @@ namespace Virtual3D.Draw
                 size: 0.018f,
                 alpha: 0.36f + i * 0.08f,
                 layer: 0,
-                spawnRate: 95_000f,
+                spawnRate: 10_000f * rateScale,
                 atlas,
                 wind,
                 fall);
@@ -78,7 +99,7 @@ namespace Virtual3D.Draw
                 size: 0.012f,
                 alpha: 0.24f + i * 0.06f,
                 layer: 2,
-                spawnRate: 75_000f,
+                spawnRate: 8_000f * rateScale,
                 atlas,
                 wind,
                 fall);
@@ -101,7 +122,9 @@ namespace Virtual3D.Draw
                 Vector3 splashHalf = new Vector3(12f, 0.55f, 12f);
                 _splash.IsActive = wantSplash;
                 _splash.SpawnMode = ParticleSpawnMode3D.Constant;
-                _splash.SpawnRate = wantSplash ? (1600f + i * 2600f) : 0f;
+                _splash.SpawnRate = wantSplash
+                    ? (900f + i * 1400f) * fill * Math.Clamp(RainWeatherSettings.SplashRate, 0f, 2.5f)
+                    : 0f;
                 _splash.MaxParticles = 6144;
                 _splash.Lifetime = 0.16f;
                 _splash.Size = 0.011f;
@@ -122,12 +145,15 @@ namespace Virtual3D.Draw
                 _splash.FreezeRenderPose();
             }
 
-            if (_rainNear != null) particles.RegisterEmitter(_rainNear);
-            if (_rain != null) particles.RegisterEmitter(_rain);
-            if (_rainFar != null) particles.RegisterEmitter(_rainFar);
+            if (!_registered)
+            {
+                if (_rainNear != null) particles.RegisterEmitter(_rainNear);
+                if (_rain != null) particles.RegisterEmitter(_rain);
+                if (_rainFar != null) particles.RegisterEmitter(_rainFar);
+                _registered = true;
+            }
             if (_splash != null && wantSplash) particles.RegisterEmitter(_splash);
             else if (_splash != null) particles.UnregisterEmitter(_splash);
-            _registered = true;
         }
 
         private static void ConfigureRain(
@@ -145,7 +171,7 @@ namespace Virtual3D.Draw
             e.IsActive = true;
             e.SpawnMode = ParticleSpawnMode3D.Constant;
             e.SpawnRate = spawnRate;
-            e.MaxParticles = 180000;
+            e.MaxParticles = RainVisualBudget;
             e.Lifetime = 10f;
             e.Size = size;
             e.EndSize = size * 0.9f;
@@ -177,6 +203,7 @@ namespace Virtual3D.Draw
             _registered = false;
             _rainPrewarmed = false;
             _bound = null;
+            _postProcessOrderDirty = true;
         }
 
         public static void SyncPostProcesses()
@@ -184,16 +211,24 @@ namespace Virtual3D.Draw
             var list = GameRenderer.PostProcesses;
             if (list == null)
                 return;
-            bool rain = RainWeatherSettings.LiveIntensity > 0.02f || RainWeatherSettings.Wetness > 0.02f;
+
+            // Disabled = completely skip rain FX (not a faded wetness residual).
+            bool wantPuddles = RainWeatherSettings.WantsPuddles;
+            bool wantVolume = RainWeatherSettings.WantsVolumeHaze;
+            bool wantLens = RainWeatherSettings.WantsLensFlecks;
+
             foreach (var pp in list)
             {
                 if (pp is RainPuddlePostProcess puddle)
-                    puddle.Enabled = rain;
+                    puddle.Enabled = wantPuddles;
                 else if (pp is RainLensPostProcess lens)
-                    lens.Enabled = RainWeatherSettings.LensFlecks && RainWeatherSettings.LiveIntensity > 0.02f;
+                    lens.Enabled = wantLens;
                 else if (pp is RainVolumePostProcess volume)
-                    volume.Enabled = RainWeatherSettings.LiveIntensity > 0.02f;
+                    volume.Enabled = wantVolume;
             }
+
+            if (!RainWeatherSettings.Enabled || !_postProcessOrderDirty)
+                return;
 
             int ssrIdx = list.FindIndex(p => p is CinematicSSR);
             int puddleIdx = list.FindIndex(p => p is RainPuddlePostProcess);
@@ -222,6 +257,8 @@ namespace Virtual3D.Draw
                     insert = puddleIdx + 1;
                 list.Insert(Math.Min(insert, list.Count), vol);
             }
+
+            _postProcessOrderDirty = false;
         }
 
         private void EnsureCreated()

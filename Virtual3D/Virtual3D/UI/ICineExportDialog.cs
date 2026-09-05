@@ -9,6 +9,9 @@ namespace VirtualEditor.UI
     /// <summary>Settings and progress UI for exporting a cinematic to MP4.</summary>
     public class ICineExportDialog : IWindow
     {
+        /// <summary>Opened on demand from the cinematic editor; never restore from dock layout.</summary>
+        public override bool PersistInLayout => false;
+
         public Action<CineExportSettings>? OnBeginExport { get; set; }
 
         public Action? OnCancelExport { get; set; }

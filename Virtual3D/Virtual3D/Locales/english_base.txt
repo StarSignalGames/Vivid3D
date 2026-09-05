@@ -110,7 +110,7 @@ Draw notes
 Duplicate Node
 Edit
 Edit C# gameplay scripts with syntax highlighting.
-Editor Mode (Scene / Terrain / Scene Draw)
+Editor Mode (Scene / Terrain / Scene Draw / Decal Painter)
 Editors
 Event Editor
 Exit
@@ -320,6 +320,12 @@ Stop Scene
 Successfully packed project assets into:\n{0}
 Templates
 Terrain Tools
+Decal Editor
+Drop albedo
+Drop normal (optional)
+Size
+Textures
+Normal Map
 The selected file does not inherit from State.\n\nFile: {0}
 This scene has unsaved changes. Save before continuing?
 Tip Trail
@@ -643,6 +649,7 @@ CsgOperation
 EditorMode.Scene
 EditorMode.SceneDraw
 EditorMode.Terrain
+EditorMode.DecalPainter
 GizmoSpace.Local
 GizmoSpace.World
 GizmoSpace.Camera
@@ -967,14 +974,38 @@ Enable Rain
 Indoor Occlusion
 Puddle Amount
 Puddle Radius
+Puddle Fade Seconds
 Rain
 Rain Intensity
+Rain Preset
 Rain Splashes
 Rain Volume
 Rain Wind X
 Rain Wind Z
+Rain Box Height
 Rain, splashes, and puddles follow the active camera.
 Screen Flecks
+Streak Density
+Fall Speed Base
+Fall Speed Boost
+Splash Rate
+Volume Haze
+Volume Strength
+Fleck Strength
+Wetness Gain
+Wetness Loss
+Effects
+Streaks
+Puddles & Wetness
+RainWeatherPreset
+RainWeatherPreset.Off
+RainWeatherPreset.Drizzle
+RainWeatherPreset.LightRain
+RainWeatherPreset.SteadyRain
+RainWeatherPreset.HeavyRain
+RainWeatherPreset.Downpour
+RainWeatherPreset.Thunderstorm
+RainWeatherPreset.Custom
 Anamorphic
 Anamorphic Intensity
 Anamorphic Stretch

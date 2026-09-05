@@ -224,25 +224,26 @@ void main()
         if (isRain)
         {
             float speed = length(p.Velocity.xyz);
+            // One hash drives size + tint variation (was 4× sin/fract).
             float h0 = fract(sin(float(aliveIndex) * 12.9898) * 43758.5453);
-            float h1 = fract(sin(float(aliveIndex) * 78.233) * 43758.5453);
-            // Niagara/Unity: velocity-aligned sprite. Keep streaks thin — additive overlap
-            // of wide quads reads as a white curtain.
+            float h1 = fract(h0 * 43758.5453);
             stretchAlong = mix(6.2, 10.5, clamp(speed / 10.0, 0.0, 1.0)) * mix(0.85, 1.12, h0);
             stretchAcross = mix(0.30, 0.44, h1);
 
             float dist = length(p.Position.xyz - uSim.uCameraPosition.xyz);
+            float layer = p.Extra.y;
+            bool nearLayer = layer > 0.5 && layer < 1.5;
+            bool farLayer = layer > 1.5;
             vec3 camFwd = cross(uSim.uCameraRight.xyz, uSim.uCameraUp.xyz);
             float cf2 = dot(camFwd, camFwd);
             if (cf2 > 1e-8)
                 camFwd *= inversesqrt(cf2);
-            float sinView = length(cross(along, camFwd));
-            float sideOn = pow(clamp(sinView, 0.0, 1.0), 1.15);
+            // Cheap side-on factor (skip cross length for far drops).
+            float sideOn = farLayer
+                ? 1.0
+                : pow(clamp(length(cross(along, camFwd)), 0.0, 1.0), 1.15);
             stretchAlong *= mix(0.14, 1.0, sideOn);
             stretchAcross *= mix(0.55, 1.0, sideOn);
-            float layer = p.Extra.y;
-            bool nearLayer = layer > 0.5 && layer < 1.5;
-            bool farLayer = layer > 1.5;
             float depthW = smoothstep(2.5, 38.0, dist);
             stretchAlong *= mix(1.06, 0.64, depthW);
             stretchAcross *= mix(1.12, 0.72, depthW);
@@ -261,14 +262,15 @@ void main()
             else
                 vRainFar = smoothstep(8.0, 36.0, dist);
 
-            float uSize = fract(sin(float(aliveIndex) * 91.371) * 43758.5453);
-            float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - uSize)) / 4.5, 0.0, 1.0));
+            float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - h0)) / 4.5, 0.0, 1.0));
             stretchAlong *= sizeMul;
             stretchAcross *= mix(0.80, 1.08, sizeMul * 0.45);
 
-            // Garg atlas: columns = view vs fall, rows = lighting (back / side / top / ambient).
             float viewAlong = clamp(abs(dot(camFwd, along)), 0.0, 1.0);
-            vec3 toCam = normalize(uSim.uCameraPosition.xyz - p.Position.xyz);
+            vec3 toCam = uSim.uCameraPosition.xyz - p.Position.xyz;
+            float tc2 = dot(toCam, toCam);
+            if (tc2 > 1e-8)
+                toCam *= inversesqrt(tc2);
             vec3 L = uSim.uRainLight.xyz;
             float Llen = length(L);
             if (Llen > 1e-5)
@@ -277,7 +279,7 @@ void main()
                 L = vec3(0.2, 0.9, 0.3);
             float backlit = clamp(dot(L, toCam), 0.0, 1.0);
             float sideLit = 1.0 - abs(dot(L, along));
-            float col = clamp(viewAlong * 3.99, 0.0, 3.0);
+            float col = clamp(floor(viewAlong * 3.99 + (h0 - 0.5) * 0.35), 0.0, 3.0);
             float row = 3.0;
             if (backlit > 0.45)
                 row = 0.0;
@@ -285,8 +287,6 @@ void main()
                 row = 1.0;
             else if (L.y > 0.62)
                 row = 2.0;
-            float j = fract(sin(float(aliveIndex) * 12.9898) * 43758.5453);
-            col = clamp(floor(col + (j - 0.5) * 0.35), 0.0, 3.0);
             vRainAtlas = vec2(col, row) / 4.0;
             vRainLit = clamp(uSim.uRainLight.w, 0.28, 1.05) * mix(0.62, 1.05, backlit);
         }
@@ -346,8 +346,7 @@ void main()
         // Additive billboards: far drops must add much less or the volume becomes a white curtain.
         rgb *= mix(0.42, 0.92, nearW) * mix(0.85, 1.0, h2);
         a *= mix(0.28, 0.82, nearW) * mix(0.80, 1.0, h2);
-        float uSize = fract(sin(float(aliveIndex) * 91.371) * 43758.5453);
-        float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - uSize)) / 4.5, 0.0, 1.0));
+        float sizeMul = mix(0.65, 1.55, clamp(-log(max(1e-4, 1.0 - fract(sin(float(aliveIndex) * 12.9898) * 43758.5453))) / 4.5, 0.0, 1.0));
         a *= mix(0.50, 1.0, smoothstep(0.38, 1.15, sizeMul));
         rgb *= vRainLit;
     }

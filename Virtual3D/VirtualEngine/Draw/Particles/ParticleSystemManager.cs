@@ -162,11 +162,14 @@ namespace Virtual3D.Draw.Particles
         /// <summary>Bind the camera-local rain height/normal map for weather particle collide / snap.</summary>
         public void ConfigureRainHeightMap(ImageView heightView, Sampler sampler)
         {
+            bool viewChanged = _rainHeightImageView.Handle != heightView.Handle;
+            bool samplerChanged = sampler.Handle != 0 && _rainHeightSampler.Handle != sampler.Handle;
             _rainHeightImageView = heightView;
             if (sampler.Handle != 0)
                 _rainHeightSampler = sampler;
+            bool wasBound = _rainHeightBound;
             _rainHeightBound = heightView.Handle != 0;
-            if (_descriptorResourcesCreated && _rainHeightBound)
+            if (_descriptorResourcesCreated && _rainHeightBound && (viewChanged || samplerChanged || !wasBound))
                 UpdateRainHeightDescriptors();
         }
 
@@ -367,6 +370,38 @@ namespace Virtual3D.Draw.Particles
         {
             foreach (var e in emitters)
                 RetireParticlesForEmitter(e.EmitterId);
+        }
+
+        /// <summary>
+        /// Kill live particles whose type flags intersect <paramref name="flags"/> (e.g. weather
+        /// rain after cinematic export rebinds bindless texture resolve).
+        /// </summary>
+        public unsafe void RetireParticlesWithTypeFlags(ParticleTypeFlags flags)
+        {
+            uint mask = (uint)flags;
+            if (mask == 0)
+                return;
+
+            const uint aliveBit = 1u << 3;
+            for (int poolIdx = 0; poolIdx < _particlePools.Length; poolIdx++)
+            {
+                var pool = _particlePools[poolIdx];
+                if (pool?.MappedData == null)
+                    continue;
+                var particles = (GpuParticle*)pool.MappedData;
+                for (uint i = 0; i < _maxParticles; i++)
+                {
+                    uint tf = (uint)particles[i].TypeFlags;
+                    if ((tf & aliveBit) == 0)
+                        continue;
+                    if ((tf & mask) == 0)
+                        continue;
+                    particles[i].Age = Math.Max(particles[i].MaxAge, particles[i].Age);
+                    particles[i].TypeFlags = (ParticleTypeFlags)(tf & ~aliveBit);
+                }
+            }
+
+            ForceNextSimStep();
         }
 
         private unsafe uint ReadAliveCountHint()
@@ -797,7 +832,13 @@ namespace Virtual3D.Draw.Particles
             _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _computePipelineLayout, 0, 1, &ds, 0, null);
             // Host-mapped PrevAlive lags the GPU (in-flight frames). Under-dispatch drops
             // live particles from the alive list. Extra threads early-out in the shader.
-            uint simGroups = Math.Max(1u, (_maxParticles + WorkgroupSize - 1) / WorkgroupSize);
+            // Prefer alive+margin over the full 262k pool — rain was paying for every idle slot.
+            uint prevAlive = GetPrevAliveQuadCountCpu();
+            uint margin = prevAlive > 20_000u ? 8_192u : 16_384u;
+            uint simCount = Math.Min(_maxParticles, Math.Max(prevAlive + margin, 8_192u));
+            if (activeRequestCount > 0)
+                simCount = Math.Min(_maxParticles, Math.Max(simCount, prevAlive + activeRequestCount + 4_096u));
+            uint simGroups = Math.Max(1u, (simCount + WorkgroupSize - 1) / WorkgroupSize);
             _vk.CmdDispatch(cmd, simGroups, 1, 1);
 
             VulkanSync.MemoryBarrier(

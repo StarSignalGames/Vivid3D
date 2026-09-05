@@ -54,9 +54,12 @@ namespace Virtual3D.Draw
         public ParticleSystemManager? ParticleSystem => _particleSystem;
         private bool _particlePipelinesInitialized;
         private int _previewParticleSimSlot;
+        private Tex2D? _particleFallbackTex;
         private RainWeatherGpu? _rainGpu;
         private bool _ownsRainGpu = true;
         private RainWeatherSystem? _rainSystem;
+        /// <summary>Latches weather teardown so rain-off does not scan the 262k particle pool every frame.</summary>
+        private bool _weatherSimWasActive;
 
         public RainWeatherGpu? RainGpu => _rainGpu;
 
@@ -106,6 +109,10 @@ namespace Virtual3D.Draw
         private bool _rainHeightCaptureAllOpaque;
         private float _rainHeightYTop;
         private float _rainHeightYBottom;
+        private int _rainHeightRebuildCounter;
+        private bool _rainHeightMapValid;
+        private Vector2 _rainHeightLastOrigin;
+        private float _rainHeightLastCamY;
         private Virtual3D.Graphics.PipelineState _halShadowCubeTranslucentPipeline = null!;
         private readonly int _mainThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
         private Sampler _shadowSampler;
@@ -1632,17 +1639,16 @@ namespace Virtual3D.Draw
 
         private void EnsureParticlePipelines()
         {
-            if (_particlePipelinesInitialized || _particleSystem == null)
+            if (_particleSystem == null)
                 return;
 
-            // Bind the global texture array (set = 1) and select particle.png as the fallback default.
-            _particleSystem.ConfigureTextureSet(_rt.TextureDescriptorSetLayout, _rt.TextureDescriptorSet);
-            // Scene depth for afterburner soft fade — must be set before descriptor writes.
-            _particleSystem.ConfigureSceneDepth(_rt.MainDepthView);
-            int particleTexIdx = _rt.GetOrImportTexture(new Tex2D("game/particle.png"));
-            _particleSystem.ParticleTextureIndex = (uint)Math.Max(0, particleTexIdx);
-            ParticleTextureGpu.DefaultGpuIndex = _particleSystem.ParticleTextureIndex;
-            ParticleTextureGpu.ResolveIndex = tex => _rt.GetOrImportTexture(tex);
+            // Always rebind bindless resolve to *this* RT. Export / tool previews stomp the
+            // static ParticleTextureGpu.ResolveIndex; leaving it on a disposed export RT bakes
+            // wrong texture slots into rain spawns (solid thick billboards) after MP4 export.
+            BindParticleTextureResolve();
+
+            if (_particlePipelinesInitialized)
+                return;
 
             var bytecode = new ParticleShaderBytecode
             {
@@ -1664,6 +1670,47 @@ namespace Virtual3D.Draw
 
             _particleSystem.InitializePipelines(bytecode);
             _particlePipelinesInitialized = _particleSystem.PipelinesReady;
+        }
+
+        /// <summary>
+        /// Point particle bindless sampling at this manager's RT texture array.
+        /// Safe to call every frame — cinematic export and tool previews share the static
+        /// <see cref="ParticleTextureGpu.ResolveIndex"/> hook.
+        /// </summary>
+        public void BindParticleTextureResolve()
+        {
+            if (_particleSystem == null)
+                return;
+
+            _particleSystem.ConfigureTextureSet(_rt.TextureDescriptorSetLayout, _rt.TextureDescriptorSet);
+            _particleSystem.ConfigureSceneDepth(_rt.MainDepthView);
+            _particleFallbackTex ??= new Tex2D(ParticleTextureGpu.DefaultPath);
+            int particleTexIdx = _rt.GetOrImportTexture(_particleFallbackTex);
+            _particleSystem.ParticleTextureIndex = (uint)Math.Max(0, particleTexIdx);
+            ParticleTextureGpu.DefaultGpuIndex = _particleSystem.ParticleTextureIndex;
+            var rt = _rt;
+            ParticleTextureGpu.ResolveIndex = tex => rt.GetOrImportTexture(tex);
+        }
+
+        /// <summary>
+        /// After cinematic export: drop live rain/splash quads and force the weather system to
+        /// re-prewarm with textures resolved against the Scene View RT (not the export RT).
+        /// </summary>
+        public void ResetWeatherParticlesAfterExport()
+        {
+            if (_particleSystem == null)
+                return;
+
+            BindParticleTextureResolve();
+            _rainSystem?.Unregister();
+            // Kill anything still carrying WeatherRain / WeatherSplash from the pre-export pool.
+            _particleSystem.RetireParticlesWithTypeFlags(
+                ParticleTypeFlags.WeatherRain | ParticleTypeFlags.WeatherSplash);
+            _particleSystem.ForceNextSimStep();
+            _weatherSimWasActive = false;
+            _lastParticleFallbackTick = 0;
+            RainStreakAtlas.Get().EnsureGpuUpload();
+            RainSplashDropAtlas.Get().EnsureGpuUpload();
         }
 
         /// <summary>
@@ -1716,83 +1763,112 @@ namespace Virtual3D.Draw
             var rainView = Matrix4.LookAt(eye, eye - Vector3.UnitY, Vector3.UnitZ);
             var rainProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, orthoNear, orthoFar) * zRemap;
 
-            TransitionImageLayout(
-                cmd, _rainGpu.HeightImage, Format.R16G16B16A16Sfloat,
-                _rainGpu.HeightLayout, ImageLayout.ColorAttachmentOptimal);
-            _rainGpu.HeightLayout = ImageLayout.ColorAttachmentOptimal;
-            TransitionImageLayout(
-                cmd, _rainGpu.TopDownDepthImage, Format.D32Sfloat,
-                _rainGpu.TopDownDepthLayout, ImageLayout.DepthStencilAttachmentOptimal,
-                ImageAspectFlags.DepthBit);
-            _rainGpu.TopDownDepthLayout = ImageLayout.DepthStencilAttachmentOptimal;
+            // Full-scene 2K height raster is the rain system's dominant cost. Rebuild when the
+            // map origin snaps or camera altitude jumps; otherwise refresh every N frames and
+            // reuse the last capture for wet/wave (moving props may lag a few frames).
+            const int rebuildPeriod = 8;
+            float camYDelta = MathF.Abs(camPos.Y - _rainHeightLastCamY);
+            bool originChanged = (_rainGpu.MapOriginXz - _rainHeightLastOrigin).LengthSquared > 1e-6f
+                || _rainGpu.OriginSnappedThisUpdate;
+            bool forceRebuild = !_rainHeightMapValid
+                || originChanged
+                || camYDelta > 6f
+                || GameManager.CineExportInProgress;
+            bool rebuild = forceRebuild || (_rainHeightRebuildCounter++ % rebuildPeriod == 0);
 
-            uint res = (uint)RainWeatherSettings.HeightMapResolution;
-            var colorAttachment = new RenderingAttachmentInfo
+            if (rebuild)
             {
-                SType = StructureType.RenderingAttachmentInfo,
-                ImageView = _rainGpu.HeightView,
-                ImageLayout = ImageLayout.ColorAttachmentOptimal,
-                LoadOp = AttachmentLoadOp.Clear,
-                StoreOp = AttachmentStoreOp.Store,
-                ClearValue = new ClearValue { Color = new ClearColorValue(-1999f, 0.5f, 1f, 0.5f) }
-            };
-            var depthAttachment = new RenderingAttachmentInfo
-            {
-                SType = StructureType.RenderingAttachmentInfo,
-                ImageView = _rainGpu.TopDownDepthView,
-                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
-                LoadOp = AttachmentLoadOp.Clear,
-                StoreOp = AttachmentStoreOp.Store,
-                ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
-            };
-            var renderingInfo = new RenderingInfo
-            {
-                SType = StructureType.RenderingInfo,
-                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(res, res)),
-                LayerCount = 1,
-                ColorAttachmentCount = 1,
-                PColorAttachments = &colorAttachment,
-                PDepthAttachment = &depthAttachment
-            };
+                TransitionImageLayout(
+                    cmd, _rainGpu.HeightImage, Format.R16G16B16A16Sfloat,
+                    _rainGpu.HeightLayout, ImageLayout.ColorAttachmentOptimal);
+                _rainGpu.HeightLayout = ImageLayout.ColorAttachmentOptimal;
+                TransitionImageLayout(
+                    cmd, _rainGpu.TopDownDepthImage, Format.D32Sfloat,
+                    _rainGpu.TopDownDepthLayout, ImageLayout.DepthStencilAttachmentOptimal,
+                    ImageAspectFlags.DepthBit);
+                _rainGpu.TopDownDepthLayout = ImageLayout.DepthStencilAttachmentOptimal;
 
-            BeginHalRendering(cmd, &renderingInfo);
-            if (registry != null)
-            {
-                Hal(cmd).BindPipeline(_halRainHeightPipeline);
-                var texDS = _rt.TextureDescriptorSet;
-                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halRainHeightPipeline, 0, 1, &texDS);
-                var viewport = new Viewport(0, 0, res, res, 0, 1);
-                SetViewport(cmd, in viewport);
-                var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(res, res));
-                SetScissor(cmd, in scissor);
-
-                var savedFilter = _pointShadowCasterFilter;
-                _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
-                _rainHeightCaptureAllOpaque = true;
-                var push = new ShadowPushConstants
+                uint res = (uint)RainWeatherSettings.HeightMapResolution;
+                var colorAttachment = new RenderingAttachmentInfo
                 {
-                    Model = Matrix4.Identity,
-                    View = rainView,
-                    Proj = rainProj,
-                    LightPos = new Vector3(_rainGpu.MapOriginXz.X, camPos.Y, _rainGpu.MapOriginXz.Y),
-                    FarPlane = orthoFar,
-                    LightType = 1
+                    SType = StructureType.RenderingAttachmentInfo,
+                    ImageView = _rainGpu.HeightView,
+                    ImageLayout = ImageLayout.ColorAttachmentOptimal,
+                    LoadOp = AttachmentLoadOp.Clear,
+                    StoreOp = AttachmentStoreOp.Store,
+                    ClearValue = new ClearValue { Color = new ClearColorValue(-1999f, 0.5f, 1f, 0.5f) }
                 };
-                DrawShadowCastersECS(cmd, push, registry, push.LightPos, half * 2.4f);
-                _rainHeightCaptureAllOpaque = false;
-                _pointShadowCasterFilter = savedFilter;
-            }
-            Hal(cmd).EndRendering();
+                var depthAttachment = new RenderingAttachmentInfo
+                {
+                    SType = StructureType.RenderingAttachmentInfo,
+                    ImageView = _rainGpu.TopDownDepthView,
+                    ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                    LoadOp = AttachmentLoadOp.Clear,
+                    StoreOp = AttachmentStoreOp.Store,
+                    ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
+                };
+                var renderingInfo = new RenderingInfo
+                {
+                    SType = StructureType.RenderingInfo,
+                    RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(res, res)),
+                    LayerCount = 1,
+                    ColorAttachmentCount = 1,
+                    PColorAttachments = &colorAttachment,
+                    PDepthAttachment = &depthAttachment
+                };
 
-            TransitionImageLayout(
-                cmd, _rainGpu.HeightImage, Format.R16G16B16A16Sfloat,
-                ImageLayout.ColorAttachmentOptimal, ImageLayout.General);
-            _rainGpu.HeightLayout = ImageLayout.General;
-            TransitionImageLayout(
-                cmd, _rainGpu.TopDownDepthImage, Format.D32Sfloat,
-                ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal,
-                ImageAspectFlags.DepthBit);
-            _rainGpu.TopDownDepthLayout = ImageLayout.ShaderReadOnlyOptimal;
+                BeginHalRendering(cmd, &renderingInfo);
+                if (registry != null)
+                {
+                    Hal(cmd).BindPipeline(_halRainHeightPipeline);
+                    var texDS = _rt.TextureDescriptorSet;
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halRainHeightPipeline, 0, 1, &texDS);
+                    var viewport = new Viewport(0, 0, res, res, 0, 1);
+                    SetViewport(cmd, in viewport);
+                    var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(res, res));
+                    SetScissor(cmd, in scissor);
+
+                    var savedFilter = _pointShadowCasterFilter;
+                    _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
+                    _rainHeightCaptureAllOpaque = true;
+                    // LightType must NOT be 1 (directional): that path skips frustum cull and
+                    // draws every opaque mesh into the height map. Use 0 so ortho frustum culls.
+                    var push = new ShadowPushConstants
+                    {
+                        Model = Matrix4.Identity,
+                        View = rainView,
+                        Proj = rainProj,
+                        LightPos = new Vector3(_rainGpu.MapOriginXz.X, camPos.Y, _rainGpu.MapOriginXz.Y),
+                        FarPlane = orthoFar,
+                        LightType = 0
+                    };
+                    DrawShadowCastersECS(cmd, push, registry, push.LightPos, half * 2.4f);
+                    _rainHeightCaptureAllOpaque = false;
+                    _pointShadowCasterFilter = savedFilter;
+                }
+                Hal(cmd).EndRendering();
+
+                TransitionImageLayout(
+                    cmd, _rainGpu.HeightImage, Format.R16G16B16A16Sfloat,
+                    ImageLayout.ColorAttachmentOptimal, ImageLayout.General);
+                _rainGpu.HeightLayout = ImageLayout.General;
+                TransitionImageLayout(
+                    cmd, _rainGpu.TopDownDepthImage, Format.D32Sfloat,
+                    ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal,
+                    ImageAspectFlags.DepthBit);
+                _rainGpu.TopDownDepthLayout = ImageLayout.ShaderReadOnlyOptimal;
+
+                _rainHeightMapValid = true;
+                _rainHeightLastOrigin = _rainGpu.MapOriginXz;
+                _rainHeightLastCamY = camPos.Y;
+            }
+            else if (_rainGpu.HeightLayout != ImageLayout.General)
+            {
+                TransitionImageLayout(
+                    cmd, _rainGpu.HeightImage, Format.R16G16B16A16Sfloat,
+                    _rainGpu.HeightLayout, ImageLayout.General);
+                _rainGpu.HeightLayout = ImageLayout.General;
+            }
 
             _rainGpu.RecordHeightAndWaves(
                 cmd,
@@ -1802,7 +1878,8 @@ namespace Virtual3D.Draw
                 orthoFar,
                 GameManager.CineExportInProgress && GameManager.CineExportFrameDelta > 1e-5f
                     ? Math.Clamp(GameManager.CineExportFrameDelta, 0.001f, 0.05f)
-                    : Math.Clamp(GameManager.DeltaTime, 0.001f, 0.05f));
+                    : Math.Clamp(GameManager.DeltaTime, 0.001f, 0.05f),
+                refineHeight: rebuild);
         }
 
         private void RenderGpuParticles(CommandBuffer cmd, Matrix4 view, Matrix4 vulkanProj, Matrix4 invView, ECSRegistry? registry)
@@ -1818,7 +1895,7 @@ namespace Virtual3D.Draw
                 GameManager.CineExportInProgress && GameManager.CineExportFrameDelta > 1e-5f
                     ? GameManager.CineExportFrameDelta
                     : (GameManager.DeltaTime > 0f ? GameManager.DeltaTime : 1f / 60f));
-            bool weatherActive = RainWeatherSettings.LiveIntensity > 0.01f || RainWeatherSettings.Wetness > 0.02f;
+            bool weatherActive = RainWeatherSettings.IsWeatherSimActive;
             if (_rainGpu != null && _rainSystem != null && !_minimalToolPreview)
             {
                 if (weatherActive)
@@ -1831,10 +1908,19 @@ namespace Virtual3D.Draw
                         _particleSystem.ConfigureRainHeightMap(_rainGpu.HeightView, _rainGpu.HeightSampler);
                         _rainSystem.SyncEmitters(_particleSystem, _rainGpu, camPos, camFwd);
                     }
+                    _weatherSimWasActive = true;
                 }
-                else
+                else if (_weatherSimWasActive)
                 {
+                    // One-shot teardown. Calling RetireParticlesWithTypeFlags every rain-off
+                    // frame scanned the full 262k pool and ForceNextSimStep'd — that starved
+                    // deferred Scene View 3D while UI blit stayed fluid.
                     _rainSystem.Unregister();
+                    _particleSystem.RetireParticlesWithTypeFlags(
+                        ParticleTypeFlags.WeatherRain | ParticleTypeFlags.WeatherSplash);
+                    _rainGpu?.InvalidateWetHistory();
+                    _rainHeightMapValid = false;
+                    _weatherSimWasActive = false;
                 }
             }
             RainWeatherSystem.SyncPostProcesses();
@@ -1946,7 +2032,7 @@ namespace Virtual3D.Draw
                 ViewProj = view * vulkanProj,
                 WindIntensity = new Vector4(
                     RainWeatherSettings.Wind.X,
-                    RainWeatherSettings.Wind.Y,
+                    RainWeatherSettings.LiveFallSpeed,
                     RainWeatherSettings.Wind.Z,
                     RainWeatherSettings.LiveIntensity),
                 RainBoxCenter = _rainGpu != null
@@ -2893,6 +2979,47 @@ namespace Virtual3D.Draw
                 snapshot = _instances.ToArray();
             foreach (var rm in snapshot)
                 rm.ResetGlobalMeshAtlas();
+        }
+
+        /// <summary>
+        /// After IBL / EnvironmentMap cubes are about to be destroyed: wait GPU work that may
+        /// sample them, then rebind skybox + clustered lighting to the dummy cube so descriptor
+        /// sets never retain a freed VkImageView across scene reload.
+        /// </summary>
+        public static void RebindEnvironmentDescriptorsToDummy()
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            foreach (var rm in snapshot)
+                rm.RebindEnvironmentDescriptorsToDummyInstance();
+        }
+
+        private void RebindEnvironmentDescriptorsToDummyInstance()
+        {
+            try
+            {
+                WaitForFrameGpuComplete(0);
+                WaitForFrameGpuComplete(1);
+            }
+            catch { /* fences may not exist yet */ }
+
+            _skyboxBoundEnvView[0] = ulong.MaxValue;
+            _skyboxBoundEnvView[1] = ulong.MaxValue;
+            _rasterDescriptorDirty[0] |= RasterDescriptorDirty.Skybox | RasterDescriptorDirty.ClusteredG;
+            _rasterDescriptorDirty[1] |= RasterDescriptorDirty.Skybox | RasterDescriptorDirty.ClusteredG;
+
+            if (_skyboxDescriptorSets[0].Handle != 0)
+                UpdateSkyboxDescriptors(0);
+            if (_skyboxDescriptorSets[1].Handle != 0)
+                UpdateSkyboxDescriptors(1);
+            if (_clusteredGDescriptorSets[0].Handle != 0)
+                UpdateClusteredGDescriptors(0);
+            if (_clusteredGDescriptorSets[1].Handle != 0)
+                UpdateClusteredGDescriptors(1);
+
+            _rasterDescriptorDirty[0] &= ~(RasterDescriptorDirty.Skybox | RasterDescriptorDirty.ClusteredG);
+            _rasterDescriptorDirty[1] &= ~(RasterDescriptorDirty.Skybox | RasterDescriptorDirty.ClusteredG);
         }
 
         /// <summary>
@@ -5319,6 +5446,19 @@ namespace Virtual3D.Draw
             return sourceMesh;
         }
 
+        /// <summary>
+        /// Top-down rain height is ~5 cm/texel — coarsest mesh LOD keeps roof silhouettes
+        /// without paying full triangle counts into the 2K ortho pass.
+        /// </summary>
+        private static Mesh ResolveRainHeightMesh(Mesh sourceMesh)
+        {
+            var group = sourceMesh.LodGroup;
+            if (group == null || group.LevelCount <= 1)
+                return sourceMesh;
+            Mesh? coarse = group.Levels[group.MaxLevelIndex];
+            return coarse ?? sourceMesh;
+        }
+
         private static uint ComputeActiveLightHash(ECSRegistry registry, IReadOnlyList<int> lightIndices)
         {
             unchecked
@@ -7480,8 +7620,8 @@ namespace Virtual3D.Draw
         
 
 
-        private static long _lastParticleFallbackTick = 0;
-        private static double _particleTimeSeconds = 0.0;
+        private long _lastParticleFallbackTick;
+        private double _particleTimeSeconds;
 
         /// <returns>False when skipped (tool preview GPU still busy) — caller must not SubmitECS.</returns>
         public bool RenderECS(ECSRegistry registry, System.Collections.Generic.IReadOnlyList<int> visibleEntities, Matrix4 view, Matrix4 proj, float near, float far, bool submit = true, bool record = true, int frameIdx = -1)
@@ -7831,7 +7971,8 @@ namespace Virtual3D.Draw
                     AccessFlags.ShaderWriteBit,
                     AccessFlags.ShaderReadBit | AccessFlags.VertexAttributeReadBit,
                     srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
-                    dstStageOverride: PipelineStageFlags2.VertexShaderBit
+                    dstStageOverride: PipelineStageFlags2.VertexAttributeInputBit
+                        | PipelineStageFlags2.VertexShaderBit
                         | PipelineStageFlags2.FragmentShaderBit
                         | PipelineStageFlags2.ComputeShaderBit);
             }
@@ -7962,6 +8103,14 @@ namespace Virtual3D.Draw
             // Minimal tool preview: leave clear color (no PBR sky / IBL skybox).
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
+                // Scene reload can dispose IBL after the last static-descriptor flush; catch that
+                // before vkCmdDraw samples uSkybox.
+                EnsureSkyboxDescriptorsMatchEnvironment(_frameIndex);
+                if (_rasterDescriptorDirty[_frameIndex].HasFlag(RasterDescriptorDirty.Skybox))
+                {
+                    UpdateSkyboxDescriptors(_frameIndex);
+                    _rasterDescriptorDirty[_frameIndex] &= ~RasterDescriptorDirty.Skybox;
+                }
                 RenderSkybox(cmd, vulkanProj, view);
                 RenderGrid(cmd, vulkanProj, view);
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
@@ -8823,6 +8972,15 @@ namespace Virtual3D.Draw
                     && renderable.Material is not MaterialTerrain
                     && IsRainHeightSkyProxy(worldAABB, _rainHeightYTop, _rainHeightYBottom, _rainGpu?.MapWorldSize ?? 48f))
                     continue;
+                // Debris / tiny props do not form rain roofs; skip them in the height map.
+                if (_rainHeightCaptureAllOpaque && renderable.Material is not MaterialTerrain)
+                {
+                    float dx = worldAABB.Max.X - worldAABB.Min.X;
+                    float dy = worldAABB.Max.Y - worldAABB.Min.Y;
+                    float dz = worldAABB.Max.Z - worldAABB.Min.Z;
+                    if (dx < 0.5f && dy < 0.5f && dz < 0.5f)
+                        continue;
+                }
                 if (!ShadowCasterIntersectsLightRange(lightPos, worldAABB, shadowRange, basePush.LightType))
                     continue;
 
@@ -8832,7 +8990,9 @@ namespace Virtual3D.Draw
                 if (basePush.LightType != 1 && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
                     continue;
 
-                Mesh drawMesh = ResolveShadowLodMesh(renderable.Mesh!, entityTransform.WorldMatrix, basePush.View, out _);
+                Mesh drawMesh = _rainHeightCaptureAllOpaque
+                    ? ResolveRainHeightMesh(renderable.Mesh!)
+                    : ResolveShadowLodMesh(renderable.Mesh!, entityTransform.WorldMatrix, basePush.View, out _);
                 _rt.GetOrImportMesh(drawMesh);
 
                 var currentPush = basePush;
@@ -11271,8 +11431,15 @@ namespace Virtual3D.Draw
                 {
                     // Prefer context helper so FrameSync slot bookkeeping is cleared after idle.
                     // Raw DeviceWaitIdle left stale timeline waits → permanent ~4–8 FPS.
-                    try { _rt.Context.SafeDeviceWaitIdle(); }
-                    catch { _vk.DeviceWaitIdle(_device); }
+                    try
+                    {
+                        _rt.Context.SafeDeviceWaitIdle();
+                    }
+                    catch
+                    {
+                        try { _vk.DeviceWaitIdle(_device); } catch { }
+                        try { _rt.Context.FrameSync.ResetSlotBookkeeping(); } catch { }
+                    }
                 }
 
                 for (int i = 0; i < 2; i++)

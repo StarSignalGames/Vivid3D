@@ -13,6 +13,7 @@ using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
+using System.Collections.Generic;
 using VirtualEditor.States;
 using VirtualEditor.Docs;
 using Font = Virtual3D.Draw.Font;
@@ -42,6 +43,7 @@ namespace VirtualEditor.UI
         private int _exportRtHeight;
         private Virtual3D.Graphics.DX12.RenderContextDX12? _dxCtx;
         private TerrainBrushGizmo? _terrainBrushGizmo;
+        private DecalBrushPreview? _decalBrushPreview;
         private bool _isBrushPainting;  // true while LMB held in terrain mode
         private bool _isSceneDrawing;   // true while LMB held in Scene Draw mode
         private bool _gizmoDragPausedOutside;
@@ -418,17 +420,27 @@ namespace VirtualEditor.UI
         /// <summary>Discard the current IBL bake so the next update picks up <see cref="Virtual3D.Draw.GameRenderer.EnvironmentHdrPath"/>.</summary>
         public void RequestEnvironmentHdrReload()
         {
+            // Drop CPU refs first so nothing samples the cubes while we drain GPU / rebind.
+            Virtual3D.Draw.GameRenderer.EnvironmentMap = null;
+            Virtual3D.Draw.GameRenderer.IrradianceMap = null;
+            Virtual3D.Draw.GameRenderer.PrefilterMap = null;
+            if (_rt != null)
+                _rt.EnvMapView = default;
+            else if (Virtual3D.Draw.VulkanRTManager.Current != null)
+                Virtual3D.Draw.VulkanRTManager.Current.EnvMapView = default;
+
+            // Skybox / clustered descriptors still hold the old cube views until rebound.
+            // Wait in-flight record+GPU, swap to DummyCubeView, then destroy IBL images.
+            if (_rt != null)
+                Virtual3D.Draw.GameRenderer.WaitForRenderTasksUsingRt(_rt);
+            Virtual3D.Draw.VulkanRasterManager.RebindEnvironmentDescriptorsToDummy();
+
             try { _iblTask?.Dispose(); }
             catch { /* best effort */ }
             _iblTask = null;
             _iblResolvedPath = null;
             _loggedMissingHdr = false;
             _hdrLoadFailed = false;
-            // Drop probes immediately so a prior PBR bake cannot imprint for a frame
-            // after File → New Scene / environment type switches.
-            Virtual3D.Draw.GameRenderer.EnvironmentMap = null;
-            Virtual3D.Draw.GameRenderer.IrradianceMap = null;
-            Virtual3D.Draw.GameRenderer.PrefilterMap = null;
         }
 
         /// <summary>
@@ -1325,10 +1337,11 @@ namespace VirtualEditor.UI
                 else
                     EditorGlobals.CurrentGraph!.GizmoRoots.Clear();
 
-                // Sync active gizmo (Scene Draw hides transform gizmos so LMB is free to paint).
+                // Sync active gizmo (Scene Draw / Decal Painter hide transform gizmos so LMB is free to paint).
                 if (ProjectInfo.CurrentRunMode != RunMode.Playing)
                 {
-                    if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
+                    if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw
+                        || EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
                     {
                         if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
                             EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
@@ -1358,8 +1371,14 @@ namespace VirtualEditor.UI
                         {
                             _terrainBrushGizmo.Remove();
                         }
+
+                        if (EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
+                            UpdateDecalBrushPreview();
+                        else
+                            _decalBrushPreview?.Hide(EditorGlobals.CurrentGraph);
                     }
                 }
+
 
                 // Always render through GameRenderer — play and stopped modes
                 FlushDeferredBake();
@@ -1385,7 +1404,9 @@ namespace VirtualEditor.UI
                     TryApplySelectionOutline(useDx12, rt, activeCam);
                 }
 
-                Tex2D? sdrTex = useDx12 ? _dxCtx?.SdrOutputTex : rt?.SdrOutputTex;
+                Tex2D? sdrTex = useDx12
+                    ? _dxCtx?.SdrOutputTex
+                    : (_rt?.UiStableSdrTex ?? _rt?.SdrOutputTex);
                 if (sdrTex != null)
                 {
                     renderer.DrawRect(
@@ -1869,6 +1890,13 @@ namespace VirtualEditor.UI
                 return;
             }
 
+            // ── Decal painter mode ─────────────────────────────────────────────
+            if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
+            {
+                PaintDecalAtMouse();
+                return;
+            }
+
             // ── Terrain editing mode ───────────────────────────────────────────
             if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
             {
@@ -1984,6 +2012,8 @@ namespace VirtualEditor.UI
                 return;
             if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
                 return;
+            if (EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
+                return;
             if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
                 return;
 
@@ -2026,6 +2056,12 @@ namespace VirtualEditor.UI
             {
                 if (_isSceneDrawing && GameInput.IsButtonDown((int)MouseButton.Left))
                     SampleSceneDrawAtMouse();
+                return;
+            }
+
+            if (EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
+            {
+                UpdateDecalBrushPreview();
                 return;
             }
 
@@ -2317,6 +2353,105 @@ namespace VirtualEditor.UI
         }
 
         // ── Terrain brush helpers ─────────────────────────────────────────────
+
+        private void PaintDecalAtMouse()
+        {
+            if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
+                return;
+            if (string.IsNullOrWhiteSpace(EditorGlobals.DecalAlbedoPath))
+                return;
+
+            float titleHeight = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+            float mx = LocalMouseHit.X;
+            float my = LocalMouseHit.Y - titleHeight;
+            Vector2 viewportSize = new Vector2(Size.X, Size.Y - titleHeight);
+            if (mx < 0 || my < 0 || mx > viewportSize.X || my > viewportSize.Y)
+                return;
+
+            EditorCamera.ApplyToRenderer();
+
+            var ignore = BuildDecalIgnoreList(EditorGlobals.CurrentGraph);
+            var centerScreen = new Vector2(mx, my);
+
+            var node = Virtual3D.World.DecalComponent.CreatePaintedDecal(
+                EditorGlobals.CurrentGraph,
+                EditorCamera,
+                viewportSize,
+                centerScreen,
+                EditorGlobals.DecalAlbedoPath,
+                string.IsNullOrWhiteSpace(EditorGlobals.DecalNormalPath) ? null : EditorGlobals.DecalNormalPath,
+                EditorGlobals.DecalBrushSize,
+                ignore);
+            if (node == null)
+                return;
+
+            EditorNodeCommands.AddCreatedNode(node);
+        }
+
+        private void UpdateDecalBrushPreview()
+        {
+            if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
+            {
+                _decalBrushPreview?.Hide(EditorGlobals.CurrentGraph);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(EditorGlobals.DecalAlbedoPath))
+            {
+                _decalBrushPreview?.Hide(EditorGlobals.CurrentGraph);
+                return;
+            }
+
+            float titleHeight = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+            float mx = LocalMouseHit.X;
+            float my = LocalMouseHit.Y - titleHeight;
+            Vector2 viewportSize = new Vector2(Size.X, Size.Y - titleHeight);
+            if (mx < 0 || my < 0 || mx > viewportSize.X || my > viewportSize.Y)
+            {
+                _decalBrushPreview?.Hide(EditorGlobals.CurrentGraph);
+                return;
+            }
+
+            var ignore = BuildDecalIgnoreList(EditorGlobals.CurrentGraph);
+            _decalBrushPreview ??= new DecalBrushPreview();
+            _decalBrushPreview.Update(
+                EditorGlobals.CurrentGraph,
+                EditorCamera,
+                viewportSize,
+                new Vector2(mx, my),
+                EditorGlobals.DecalAlbedoPath,
+                string.IsNullOrWhiteSpace(EditorGlobals.DecalNormalPath) ? null : EditorGlobals.DecalNormalPath,
+                EditorGlobals.DecalBrushSize,
+                ignore);
+        }
+
+        private static List<GraphNode> BuildDecalIgnoreList(GameGraph graph)
+        {
+            var ignore = new List<GraphNode>();
+            CollectDecalNodes(graph.Roots, ignore);
+            foreach (var root in graph.Roots)
+            {
+                if (root.IsEditorTransient && root.Name == "Decal Preview")
+                    ignore.Add(root);
+            }
+            return ignore;
+        }
+
+        private static void CollectDecalNodes(IEnumerable<GraphNode> roots, List<GraphNode> into)
+        {
+            foreach (var root in roots)
+                CollectDecalNodesRecursive(root, into);
+        }
+
+        private static void CollectDecalNodesRecursive(GraphNode node, List<GraphNode> into)
+        {
+            if (node.GetComponent<Virtual3D.World.DecalComponent>() != null)
+                into.Add(node);
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    CollectDecalNodesRecursive(gn, into);
+            }
+        }
 
         private Vector3 GetTerrainMouseHit(TerrainData terrain)
         {
@@ -3935,23 +4070,29 @@ namespace VirtualEditor.UI
         {
             if (!_defer3dAfterPresent || GameManager.CineExportInProgress)
                 return;
-            _defer3dAfterPresent = false;
             if (GameRenderer == null || EditorGlobals.CurrentGraph == null)
+            {
+                _defer3dAfterPresent = false;
                 return;
+            }
             var cam = _deferred3dCamera ?? GetActiveCamera();
             if (cam == null)
+            {
+                _defer3dAfterPresent = false;
                 return;
-            if (GameRenderer is GameRenderer csharp && csharp.IsRenderTaskInFlight)
+            }
+            // Keep the pending flag if the previous record is still running so the next
+            // present retries the kick (clearing early dropped frames when the GPU is light).
+            if (GameRenderer is GameRenderer csharpBusy && csharpBusy.IsRenderTaskInFlight)
                 return;
+
+            _defer3dAfterPresent = false;
 
             if (GameRenderer is GameRendererRust rustBackend)
                 GameRendererRust.BindCurrent(rustBackend);
 
             try
             {
-                // Outline samples the last submitted color buffer. Only run when that GPU
-                // work is already done — never vkWaitForFences here (gizmo drags used to
-                // DeviceLost with no message). Then kick overlapped Render().
                 TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
                 if (_useDx12Deferred && _dxCtx != null)
                     GameRenderer.Render(_dxCtx, cam, EditorGlobals.CurrentGraph);
@@ -3969,9 +4110,16 @@ namespace VirtualEditor.UI
             // Outline is recorded in the main Vulkan frame after ACES (see VulkanRasterManager).
         }
 
-        /// <summary>Release the dedicated cinematic export render target.</summary>
+        /// <summary>
+        /// Release the dedicated cinematic export render target and isolated raster manager.
+        /// Safe to call mid-export when recreating the RT (does not tear down Scene View).
+        /// </summary>
         public void ReleaseCinematicExportTarget()
         {
+            // Dispose the export RasterManager *before* the RT it was bound to.
+            if (GameRenderer is GameRenderer csharpRenderer)
+                csharpRenderer.ReleaseIsolatedRasterManager(EditorGlobals.CurrentGraph);
+
             if (_exportRt == null)
                 return;
 
@@ -3985,6 +4133,23 @@ namespace VirtualEditor.UI
             _exportRt = null;
             _exportRtWidth = 0;
             _exportRtHeight = 0;
+        }
+
+        /// <summary>
+        /// End-of-export cleanup: drop the export RT, then recreate Scene View GPU the same
+        /// way a tab hide/show does. Export leaves FrameSync/fences in a state where deferred
+        /// 3D only completes a few times/sec; ReleaseGpuResources is the proven heal.
+        /// </summary>
+        public void FinishCinematicExportSession()
+        {
+            ReleaseCinematicExportTarget();
+
+            if (GameRenderer != null || _rt != null || _dxCtx != null)
+            {
+                Console.WriteLine("[SceneView] Recreating Scene View GPU after cinematic export (FrameSync heal).");
+                ReleaseGpuResources();
+                _wasHiddenFromRender = false;
+            }
         }
 
         /// <summary>
@@ -4072,8 +4237,14 @@ namespace VirtualEditor.UI
             if (_exportRt != null && _exportRtWidth == width && _exportRtHeight == height)
                 return _exportRt;
 
+            // Only the export RT — never ReleaseGpuResources here (that nulls _rt).
             ReleaseCinematicExportTarget();
-            _exportRt = new VulkanRTManager(_rt.Context, width, height);
+            if (_rt?.Context == null)
+                return null;
+
+            // toolPreview: private texture imports — must not steal Tex2D.VulkanTexture from
+            // Scene View (that DestroyImage-on-dispose path permanently breaks rain/materials).
+            _exportRt = new VulkanRTManager(_rt.Context, width, height, ownsContext: false, toolPreview: true);
             _exportRtWidth = width;
             _exportRtHeight = height;
             return _exportRt;

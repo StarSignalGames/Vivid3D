@@ -79,7 +79,13 @@ namespace Virtual3D.Draw
 
             VulkanRasterManager.ResetAllGlobalMeshAtlases();
             VulkanRasterManager.ResetAllParticleSystems();
-            VulkanRTManager.Current?.ClearMeshCache();
+            var rt = VulkanRTManager.Current;
+            if (rt != null)
+            {
+                rt.ClearMeshCache();
+                // Scene reload disposes IBL cubes; never leave a freed view in the RT descriptor cache.
+                rt.EnvMapView = default;
+            }
         }
 
         /// <summary>
@@ -1290,7 +1296,7 @@ namespace Virtual3D.Draw
             // For C# frame lifecycle, next FrameIndex = (_frameCount+1) % 2.
             // With UseRustFrameLifecycle, FrameIndex is already set by Rust before HostRender runs.
             if (Rm != null)
-                Rm.SignalRasterFinishedSemaphore = !SkipRaytracePass;
+                Rm.SignalRasterFinishedSemaphore = !SkipRaytracePass && !GameManager.CineExportInProgress;
             bool waitPostProcessFence = !SkipRaytracePass;
             // Tool previews: do not kick a background pre-wait. That wait used to block on compute
             // fences stuck behind SceneView FrameSync, and RenderIsolated.Wait() joined it.
@@ -1527,9 +1533,16 @@ namespace Virtual3D.Draw
                         if (!tsrActive)
                             _currentJitter = Vector2.Zero;
 
+                        // Command buffers are begun with OneTimeSubmit — replay after the first
+                        // submit is invalid and typically a GPU no-op. A parked camera then looks
+                        // fine (static meshes match the last SDR), but rain/GPU particles only
+                        // advance when something forces a re-record → strobing at a few Hz.
+                        bool particlesLive = Rm?.ParticleSystem != null
+                            && Rm.ParticleSystem.RegisteredEmitterCount > 0;
                         canReuseCachedCommands = !tsrActive
                             && _frameCount >= _cacheReuseAllowedAfterFrame
                             && !hasSkeletal
+                            && !particlesLive
                             && (Rm?.HasPendingUserMaterialPipelines != true)
                             && (Rm?.BypassHiZFrames == 0)
                             && (_dirtyBakeFrames == 0)
@@ -1616,8 +1629,16 @@ namespace Virtual3D.Draw
                 ? 0
                 : FrameIndex;
             _lastSubmitFrameIndex = submitFrameIdx;
-            // Previews must not clear shared FrameSync slots — that races SceneView (god-ray flicker).
-            if (!SkipRaytracePass)
+
+            // Cinematic export must not touch the shared SceneView FrameSync timeline.
+            // Export used to BeginFrameSlot / signal RasterComplete for thousands of frames, then
+            // leave stale waits that pin deferred 3D to ~3–5 Hz while UI blit stays at 280 FPS.
+            bool cineExport = GameManager.CineExportInProgress;
+            if (Rm != null)
+                Rm.SignalRasterFinishedSemaphore = !SkipRaytracePass && !cineExport;
+
+            // Previews / export must not clear shared FrameSync slots — that races SceneView.
+            if (!SkipRaytracePass && !cineExport)
                 rt?.Context.FrameSync.BeginFrameSlot(submitFrameIdx);
 
             if (UseOverlappedGameRendering)
@@ -1695,6 +1716,20 @@ namespace Virtual3D.Draw
                 try
                 {
                     ExecuteRenderPipeline(rt, cached!, camera, record, pinnedFrame);
+                    // Snapshot tonemap for Scene View UI blit — live SDR can be DontCare'd
+                    // while overlapped record races the next present (rain-off judder).
+                    if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass && !GameManager.CineExportInProgress)
+                    {
+                        try
+                        {
+                            WaitForPresentationComplete();
+                            rt.CopySdrToUiStable();
+                        }
+                        catch (Exception copyEx)
+                        {
+                            Console.WriteLine($"[GameRenderer] UiStable SDR copy: {copyEx.Message}");
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1901,6 +1936,38 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>
+        /// Drain overlapped record/submit tasks that may still be writing into
+        /// <paramref name="rt"/> before that RT destroys images (resize / recreate).
+        /// </summary>
+        public static void WaitForRenderTasksUsingRt(VulkanRTManager rt)
+        {
+            if (rt == null) return;
+
+            List<GameRenderer>? toWait = null;
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                {
+                    bool usesRt =
+                        ReferenceEquals(r._rasterManager?.BoundRt, rt)
+                        || ReferenceEquals(r._isolatedRasterManager?.BoundRt, rt)
+                        || ReferenceEquals(r._renderRasterManager?.BoundRt, rt);
+                    if (!usesRt)
+                        continue;
+
+                    toWait ??= new List<GameRenderer>(2);
+                    toWait.Add(r);
+                }
+            }
+
+            if (toWait == null)
+                return;
+
+            for (int i = 0; i < toWait.Count; i++)
+                toWait[i].WaitForActiveRenderTask();
+        }
+
         private static void EnsureUserMaterialTexturesImported(ECSRegistry registry)
         {
             var rt = VulkanRTManager.Current;
@@ -1983,7 +2050,11 @@ namespace Virtual3D.Draw
             // (I3DPreview Bake used to attach to SceneView's RT via ambient Current).
             _ = EnsureRasterManagerForRenderTarget(rt);
 
-            if (_currentUpscaler != null)
+            // Do not resize the SceneView upscaler for an isolated export/preview RT — that
+            // SafeDeviceWaitIdle mid-export clears FrameSync while export is still submitting.
+            bool isolatedRt = _rasterManager != null
+                && !ReferenceEquals(_rasterManager.BoundRt, rt);
+            if (_currentUpscaler != null && !isolatedRt && !GameManager.CineExportInProgress)
             {
                 _currentUpscaler.Resize(w, h, renderW, renderH);
             }
@@ -2020,6 +2091,80 @@ namespace Virtual3D.Draw
             }
 
             return _isolatedRasterManager;
+        }
+
+        /// <summary>
+        /// Tear down the offscreen RasterManager created for cinematic MP4 export (or other
+        /// isolated RTs). Also restores particle bindless texture resolve and rebuilds rain —
+        /// export stomps <see cref="ParticleTextureGpu.ResolveIndex"/> onto the export RT, which
+        /// leaves Scene View rain as untextured thick billboards updating at a few Hz.
+        /// </summary>
+        public void ReleaseIsolatedRasterManager(GameGraph? graph = null)
+        {
+            if (_isolatedRasterManager == null)
+            {
+                // Export may have been overlay-only (no isolated manager) but still stomped
+                // ResolveIndex if a prior export left state around — heal Scene View rain.
+                RestoreSceneParticleStateAfterExport();
+                return;
+            }
+
+            WaitForActiveRenderTask();
+            try { Wait(); }
+            catch { }
+
+            // Export registers scene FX onto the isolated pool; point them back at Scene View
+            // before destroying that pool so BindGpuPool is not left on a disposed manager.
+            if (graph != null && _rasterManager?.ParticleSystem != null)
+            {
+                try { ParticleFXNode.RegisterAllEmittersInGraph(graph, _rasterManager.ParticleSystem); }
+                catch (Exception ex) { Console.WriteLine($"[GameRenderer] Rebind FX after export: {ex.Message}"); }
+            }
+
+            // Drop rain emitters on the export manager so Dispose does not race a late Sync.
+            try { _isolatedRasterManager.ParticleSystem?.ResetForSceneChange(); }
+            catch { }
+
+            try { _isolatedRasterManager.Dispose(); }
+            catch (Exception ex) { Console.WriteLine($"[GameRenderer] Isolated RasterManager dispose: {ex.Message}"); }
+            _isolatedRasterManager = null;
+            _renderRasterManager = null;
+
+            RestoreSceneParticleStateAfterExport();
+        }
+
+        private void RestoreSceneParticleStateAfterExport()
+        {
+            if (_rasterManager != null)
+                VulkanRasterManager.PromoteInstance(_rasterManager);
+
+            // Drain any overlapped SceneView record still sitting on poisoned timeline waits.
+            WaitForActiveRenderTask();
+            try { Wait(); } catch { }
+            _activeRenderTask = null;
+            _framePreWaitTask = null;
+            _frameSlotTasks[0] = null;
+            _frameSlotTasks[1] = null;
+
+            // Export touched the shared timeline heavily — clear slot waits so Scene View
+            // does not stall on pre-idle signals (permanent low 3D cadence, high UI FPS).
+            var ctx = _rasterManager?.BoundRt?.Context;
+            try { ctx?.SafeDeviceWaitIdle(); }
+            catch
+            {
+                try { ctx?.FrameSync.ResetSlotBookkeeping(); } catch { }
+            }
+
+            // Ensure bookkeeping is clear even if SafeDeviceWaitIdle's reset was skipped.
+            try { ctx?.FrameSync.ResetSlotBookkeeping(); } catch { }
+
+            RainWeatherGpu.Activate(_rasterManager?.RainGpu);
+            _rasterManager?.RainGpu?.InvalidateWetHistory();
+            _rasterManager?.ResetWeatherParticlesAfterExport();
+            // Drop OneTimeSubmit CBs recorded before/during export so rain is not stuck
+            // on invalid command-buffer replay until something else dirties the cache.
+            InvalidateCache();
+            GameManager.ResetTimeScale();
         }
 
         public void Dispose()

@@ -236,9 +236,20 @@ namespace Virtual3D.Core
             public Vector3Data? RainWind { get; set; }
             public float RainPuddleAmount { get; set; } = 0.85f;
             public float RainPuddleRadius { get; set; } = 44f;
+            public float RainPuddleFadeSeconds { get; set; } = 0.8f;
             public bool RainIndoorOcclusion { get; set; } = true;
             public bool RainSplashes { get; set; } = true;
             public bool RainLensFlecks { get; set; } = true;
+            public bool RainVolumeHaze { get; set; } = true;
+            public float RainVolumeStrength { get; set; } = 1f;
+            public float RainLensStrength { get; set; } = 1f;
+            public float RainBoxHeight { get; set; } = 32f;
+            public float RainFallSpeedBase { get; set; } = 6.6f;
+            public float RainFallSpeedBoost { get; set; } = 3.2f;
+            public float RainStreakDensity { get; set; } = 1f;
+            public float RainSplashRate { get; set; } = 1f;
+            public float RainWetnessGain { get; set; } = 0.35f;
+            public float RainWetnessLoss { get; set; } = 0.12f;
 
             public int RtSetup { get; set; }
             public int RtReflectionQuality { get; set; }
@@ -1103,9 +1114,20 @@ namespace Virtual3D.Core
                 RainWind = new Vector3Data(RainWeatherSettings.Wind),
                 RainPuddleAmount = RainWeatherSettings.PuddleAmount,
                 RainPuddleRadius = RainWeatherSettings.PuddleRadius,
+                RainPuddleFadeSeconds = RainWeatherSettings.PuddleFadeSeconds,
                 RainIndoorOcclusion = RainWeatherSettings.IndoorOcclusion,
                 RainSplashes = RainWeatherSettings.Splashes,
                 RainLensFlecks = RainWeatherSettings.LensFlecks,
+                RainVolumeHaze = RainWeatherSettings.VolumeHaze,
+                RainVolumeStrength = RainWeatherSettings.VolumeStrength,
+                RainLensStrength = RainWeatherSettings.LensStrength,
+                RainBoxHeight = RainWeatherSettings.RainBoxHeight,
+                RainFallSpeedBase = RainWeatherSettings.FallSpeedBase,
+                RainFallSpeedBoost = RainWeatherSettings.FallSpeedBoost,
+                RainStreakDensity = RainWeatherSettings.StreakDensity,
+                RainSplashRate = RainWeatherSettings.SplashRate,
+                RainWetnessGain = RainWeatherSettings.WetnessGain,
+                RainWetnessLoss = RainWeatherSettings.WetnessLoss,
                 RtSetup = (int)RtSettings.Setup,
                 RtReflectionQuality = (int)RtSettings.ReflectionQuality,
                 RtBounceCount = RtSettings.BounceCount,
@@ -1534,9 +1556,22 @@ namespace Virtual3D.Core
                         RainWeatherSettings.Wind = scene.RenderSettings.RainWind.ToVector3();
                     RainWeatherSettings.PuddleAmount = Math.Clamp(scene.RenderSettings.RainPuddleAmount, 0f, 1f);
                     RainWeatherSettings.PuddleRadius = Math.Clamp(scene.RenderSettings.RainPuddleRadius, 4f, 160f);
+                    RainWeatherSettings.PuddleFadeSeconds = Math.Clamp(scene.RenderSettings.RainPuddleFadeSeconds, 0.15f, 8f);
                     RainWeatherSettings.IndoorOcclusion = scene.RenderSettings.RainIndoorOcclusion;
                     RainWeatherSettings.Splashes = scene.RenderSettings.RainSplashes;
                     RainWeatherSettings.LensFlecks = scene.RenderSettings.RainLensFlecks;
+                    RainWeatherSettings.VolumeHaze = scene.RenderSettings.RainVolumeHaze;
+                    RainWeatherSettings.VolumeStrength = Math.Clamp(scene.RenderSettings.RainVolumeStrength, 0f, 2f);
+                    RainWeatherSettings.LensStrength = Math.Clamp(scene.RenderSettings.RainLensStrength, 0f, 2f);
+                    RainWeatherSettings.RainBoxHeight = Math.Clamp(scene.RenderSettings.RainBoxHeight, 8f, 80f);
+                    RainWeatherSettings.FallSpeedBase = Math.Clamp(scene.RenderSettings.RainFallSpeedBase, 1f, 20f);
+                    RainWeatherSettings.FallSpeedBoost = Math.Clamp(scene.RenderSettings.RainFallSpeedBoost, 0f, 12f);
+                    RainWeatherSettings.StreakDensity = Math.Clamp(scene.RenderSettings.RainStreakDensity, 0.05f, 2.5f);
+                    RainWeatherSettings.SplashRate = Math.Clamp(scene.RenderSettings.RainSplashRate, 0f, 2.5f);
+                    RainWeatherSettings.WetnessGain = Math.Clamp(scene.RenderSettings.RainWetnessGain, 0.01f, 2f);
+                    RainWeatherSettings.WetnessLoss = Math.Clamp(scene.RenderSettings.RainWetnessLoss, 0.01f, 2f);
+                    RainWeatherSystem.InvalidatePostProcessOrder();
+                    RainWeatherSystem.SyncPostProcesses();
 
                     if (Enum.TryParse<GameRenderer.UpscaleMethod>(scene.RenderSettings.UpscaleMethod, out var upscaleMethod))
                     {
@@ -1820,10 +1855,14 @@ namespace Virtual3D.Core
 
             // Terrain owns a runtime StaticMeshComponent + MaterialTerrain; persist via
             // WriteTerrainSceneProperties instead of a second empty mesh on reload.
+            // DecalComponent owns its projected mesh + material — skip the sibling StaticMeshComponent.
             if (node is not TerrainData)
             {
+                bool hasDecal = node.GetComponent<DecalComponent>() != null;
                 foreach (var comp in node.Components)
                 {
+                    if (hasDecal && comp is StaticMeshComponent)
+                        continue;
                     data.Components.Add(SerializeComponent(comp));
                 }
             }
@@ -1974,6 +2013,20 @@ namespace Virtual3D.Core
             else if (comp is AnimatorComponent animator)
             {
                 data.Properties["CurrentAnimation"] = animator.CurrentAnimation ?? "";
+            }
+            else if (comp is DecalComponent decal)
+            {
+                data.Properties["AlbedoPath"] = decal.AlbedoPath ?? "";
+                data.Properties["NormalPath"] = decal.NormalPath ?? "";
+                data.Properties["Size"] = decal.Size;
+                data.Properties["Center"] = new Vector3Data(decal.Center);
+                data.Properties["ProjectionNormal"] = new Vector3Data(decal.ProjectionNormal);
+                data.Properties["ProjectionTangent"] = new Vector3Data(decal.ProjectionTangent);
+                if (decal.MeshPositions != null) data.Properties["MeshPositions"] = decal.MeshPositions;
+                if (decal.MeshNormals != null) data.Properties["MeshNormals"] = decal.MeshNormals;
+                if (decal.MeshUVs != null) data.Properties["MeshUVs"] = decal.MeshUVs;
+                if (decal.MeshTangents != null) data.Properties["MeshTangents"] = decal.MeshTangents;
+                if (decal.MeshIndices != null) data.Properties["MeshIndices"] = decal.MeshIndices;
             }
             else
             {
@@ -2943,6 +2996,24 @@ namespace Virtual3D.Core
                             return comp;
                         }
 
+                    case "DecalComponent":
+                        {
+                            var comp = new DecalComponent();
+                            comp.IsEnabled = data.IsEnabled;
+                            comp.AlbedoPath = GetPropString(data.Properties, "AlbedoPath");
+                            comp.NormalPath = GetPropString(data.Properties, "NormalPath");
+                            comp.Size = GetPropFloat(data.Properties, "Size", DecalComponent.DefaultSize);
+                            comp.Center = ReadPropVector3(data.Properties, "Center", Vector3.Zero);
+                            comp.ProjectionNormal = ReadPropVector3(data.Properties, "ProjectionNormal", Vector3.UnitY);
+                            comp.ProjectionTangent = ReadPropVector3(data.Properties, "ProjectionTangent", Vector3.UnitX);
+                            comp.MeshPositions = GetPropFloatArray(data.Properties, "MeshPositions");
+                            comp.MeshNormals = GetPropFloatArray(data.Properties, "MeshNormals");
+                            comp.MeshUVs = GetPropFloatArray(data.Properties, "MeshUVs");
+                            comp.MeshTangents = GetPropFloatArray(data.Properties, "MeshTangents");
+                            comp.MeshIndices = GetPropIntArray(data.Properties, "MeshIndices");
+                            return comp;
+                        }
+
                     default:
                         {
                             // Try to resolve the type dynamically via ScriptManager or reflection
@@ -3458,6 +3529,40 @@ namespace Virtual3D.Core
                 if (bool.TryParse(val.ToString(), out var res)) return res;
             }
             return def;
+        }
+
+        private static float[]? GetPropFloatArray(Dictionary<string, object> props, string name)
+        {
+            if (!props.TryGetValue(name, out var val) || val == null)
+                return null;
+            try
+            {
+                if (val is float[] fa) return fa;
+                if (val is JsonElement je)
+                    return JsonSerializer.Deserialize<float[]>(je.GetRawText());
+                return JsonSerializer.Deserialize<float[]>(JsonSerializer.Serialize(val));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static int[]? GetPropIntArray(Dictionary<string, object> props, string name)
+        {
+            if (!props.TryGetValue(name, out var val) || val == null)
+                return null;
+            try
+            {
+                if (val is int[] ia) return ia;
+                if (val is JsonElement je)
+                    return JsonSerializer.Deserialize<int[]>(je.GetRawText());
+                return JsonSerializer.Deserialize<int[]>(JsonSerializer.Serialize(val));
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static Vector4Data SerializeRotationQuat(Matrix4 rotation)

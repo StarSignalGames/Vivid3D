@@ -1401,13 +1401,24 @@ namespace VirtualEditor.UI
             GameRenderer.Current = _exportPrevRenderer;
             _exportPrevRenderer = null;
 
-            if (_exportSession.Phase == CineVideoExportPhase.Succeeded)
+            var phase = _exportSession.Phase;
+            string? errorMessage = _exportSession.ErrorMessage;
+            string? outputPath = _exportOutputPath;
+
+            // Drop export RT + recreate Scene View GPU (FrameSync heal) BEFORE clearing
+            // CineExportInProgress and BEFORE the modal dialog.
+            GlobalWindows.SceneView?.FinishCinematicExportSession();
+            _exportSession.Dispose();
+            _exportSession = null;
+            _exportOutputPath = null;
+
+            if (phase == CineVideoExportPhase.Succeeded)
             {
                 _exportDialog?.ReportProgress(1f, Loc.T("Export complete."));
-                if (OwnerUI != null && !string.IsNullOrWhiteSpace(_exportOutputPath))
+                if (OwnerUI != null && !string.IsNullOrWhiteSpace(outputPath))
                 {
                     IMessageBox.Show(OwnerUI, Loc.T("Export"),
-                        Loc.Tf("Saved cinematic video to:\n{0}", _exportOutputPath));
+                        Loc.Tf("Saved cinematic video to:\n{0}", outputPath));
                 }
             }
             else
@@ -1415,16 +1426,12 @@ namespace VirtualEditor.UI
                 _exportDialog?.ReportProgress(0f, Loc.T("Export failed — see the console for details."));
                 if (OwnerUI != null)
                 {
-                    string detail = _exportSession.ErrorMessage ?? Loc.T("Cinematic export failed. See the console for details.");
+                    string detail = errorMessage ?? Loc.T("Cinematic export failed. See the console for details.");
                     IMessageBox.Show(OwnerUI, Loc.T("Export"), detail);
                 }
             }
 
             _exportDialog?.SetBusy(false);
-            GlobalWindows.SceneView?.ReleaseCinematicExportTarget();
-            _exportSession.Dispose();
-            _exportSession = null;
-            _exportOutputPath = null;
         }
 
         private static string BuildFolderLayoutSignature(GameCine? cine)

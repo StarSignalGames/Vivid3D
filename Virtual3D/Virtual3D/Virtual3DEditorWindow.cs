@@ -18,6 +18,10 @@ namespace VirtualEditor
         {
             BaseTitle = ProductInfo.Title;
             Editor.ActiveWindow = this;
+            // Uncapped present (Mailbox/Immediate). Do not clamp to monitor Hz.
+            ProjectInfo.Mode = EngineMode.Editor;
+            Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = true;
+            Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack = 0;
         }
 
         protected override void OnLoad()

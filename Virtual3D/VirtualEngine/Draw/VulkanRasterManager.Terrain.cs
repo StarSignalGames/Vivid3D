@@ -78,7 +78,7 @@ namespace Virtual3D.Draw
                 Binding = 3,
                 DescriptorType = DescriptorType.UniformBuffer,
                 DescriptorCount = 1,
-                StageFlags = ShaderStageFlags.VertexBit
+                StageFlags = ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit
             };
             bindings[4] = new DescriptorSetLayoutBinding
             {
@@ -284,7 +284,7 @@ namespace Virtual3D.Draw
             pipelineInfo.PNext = &pipelineRenderingInfo;
 
             _halTerrainPipeline = CreateGraphicsPipeline(vertCode, fragCode, new[] { _terrainDescriptorLayout }, 5, true, true,
-                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(TerrainDrawPushConstants) } },
+                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = (uint)sizeof(TerrainDrawPushConstants) } },
                 vertexLayout: new Virtual3D.Graphics.VertexLayout
                 {
                     Bindings = new[] { new Virtual3D.Graphics.VertexBindingDesc { Binding = 0, Stride = (uint)sizeof(RTVertex), PerInstance = false } },

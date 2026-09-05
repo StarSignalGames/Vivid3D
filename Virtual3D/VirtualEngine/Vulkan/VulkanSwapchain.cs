@@ -10,6 +10,11 @@ namespace Virtual3D.Vulkan
 {
     public unsafe class VulkanSwapchain : IDisposable
     {
+        /// <summary>
+        /// When true, prefers Mailbox/Immediate over Fifo. GamePlayer sets this before
+        /// creating the window; the editor leaves it false so present stays vsync-paced.
+        /// </summary>
+        public static bool PreferUncappedPresent { get; set; }
         private Draw.VulkanRTContext _ctx;
         private SwapchainKHR _swapchain;
         private SurfaceKHR _surface;
@@ -170,26 +175,27 @@ namespace Virtual3D.Vulkan
             var presentModes = stackalloc PresentModeKHR[(int)presentModeCount];
             _khrSurface.GetPhysicalDeviceSurfacePresentModes(_ctx.PhysicalDevice, _surface, &presentModeCount, presentModes);
 
+            // Default Fifo (vsync). PreferUncappedPresent selects Mailbox/Immediate when available
+            // (editor + GamePlayer set this before swapchain create).
             PresentModeKHR presentMode = PresentModeKHR.FifoKhr;
-            bool immediateSupported = false;
-            bool mailboxSupported = false;
-
-            for (int i = 0; i < presentModeCount; i++)
+            if (PreferUncappedPresent)
             {
-                if (presentModes[i] == PresentModeKHR.ImmediateKhr)
-                    immediateSupported = true;
-                else if (presentModes[i] == PresentModeKHR.MailboxKhr)
-                    mailboxSupported = true;
+                bool immediateSupported = false;
+                bool mailboxSupported = false;
+                for (int i = 0; i < presentModeCount; i++)
+                {
+                    if (presentModes[i] == PresentModeKHR.ImmediateKhr)
+                        immediateSupported = true;
+                    else if (presentModes[i] == PresentModeKHR.MailboxKhr)
+                        mailboxSupported = true;
+                }
+                if (mailboxSupported)
+                    presentMode = PresentModeKHR.MailboxKhr;
+                else if (immediateSupported)
+                    presentMode = PresentModeKHR.ImmediateKhr;
             }
 
-            // Immediate: no vblank wait (needs WS_EX_NOREDIRECTIONBITMAP at HWND create).
-            // Mailbox: tear-free, still allows the CPU to outrun refresh.
-            if (immediateSupported)
-                presentMode = PresentModeKHR.ImmediateKhr;
-            else if (mailboxSupported)
-                presentMode = PresentModeKHR.MailboxKhr;
-
-            Console.WriteLine($"[Vulkan] Swapchain present mode: {presentMode} (mailbox={mailboxSupported}, immediate={immediateSupported})");
+            Console.WriteLine($"[Vulkan] Swapchain present mode: {presentMode} (uncappedPrefer={PreferUncappedPresent})");
 
             Extent2D actualExtent;
             if (capabilities.CurrentExtent.Width != uint.MaxValue)

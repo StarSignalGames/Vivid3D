@@ -1049,6 +1049,11 @@ namespace Virtual3D.Draw
             // to skip this and could free SDR/HDR targets while a SubmitECS was still in flight,
             // which freezes the blit ("over-rendering lock") while the UI FPS stays high.
             // Never DeviceWaitIdle for tool previews / editor SceneView (shared swapchain stall).
+            //
+            // Also drain CPU record/submit tasks first: SceneView.ResizeDisplay can run on the
+            // UI thread while Task.Run is mid-RenderECS. Destroying images then invalidates the
+            // recording command buffer (VUID-vkCmdPipelineBarrier2-commandBuffer-recording).
+            GameRenderer.WaitForRenderTasksUsingRt(this);
             try
             {
                 var rm = VulkanRasterManager.FindForRt(this);
@@ -1390,7 +1395,7 @@ namespace Virtual3D.Draw
                 _ctx.Vk.CreateDescriptorSetLayout(_ctx.Device, &texLayoutInfo, null, out _textureDescriptorLayout);
             }
 
-            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr, Offset = 0, Size = 256 };
+            var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.MissBitKhr, Offset = 0, Size = 256 };
             var layouts = stackalloc DescriptorSetLayout[2] { _rtDescriptorLayout, _textureDescriptorLayout };
 
             var pipelineLayoutInfo = new PipelineLayoutCreateInfo
@@ -1996,7 +2001,14 @@ namespace Virtual3D.Draw
             writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 10, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &historyVarInfo });
             writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 11, DescriptorCount = 1, DescriptorType = DescriptorType.StorageImage, PImageInfo = &albedoInfo });
             
-            var envInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = EnvMapView.Handle != 0 ? EnvMapView : _dummyCubeView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            // Prefer the live EnvironmentMap view. Cached EnvMapView can outlive IBL dispose
+            // on scene reload (non-zero handle that is no longer a valid VkImageView).
+            ImageView envView = GameRenderer.EnvironmentMap?.VulkanTexture?.ImageView ?? default;
+            if (envView.Handle == 0)
+                envView = _dummyCubeView;
+            if (_envMapView.Handle != envView.Handle)
+                EnvMapView = envView;
+            var envInfo = new DescriptorImageInfo { Sampler = _sampler, ImageView = envView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
             writes.Add(new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = ds, DstBinding = 12, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &envInfo });
 
             if (tlas.Handle != 0)
@@ -2436,7 +2448,8 @@ namespace Virtual3D.Draw
             uint width = (uint)Math.Max(1, _renderWidth / 2);
             uint height = (uint)Math.Max(1, _renderHeight / 2);
             (_gtaoImage, _gtaoMemory, _) = CreateInternalImage(
-                width, height, Format.R16Sfloat, ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit);
+                width, height, Format.R16Sfloat,
+                ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
             _gtaoView = CreateView(_gtaoImage, Format.R16Sfloat);
             ExecuteOneTimeCommands(cmd =>
             {
@@ -4067,7 +4080,7 @@ namespace Virtual3D.Draw
                     BoneBufferAddress = _boneBuffer?.GetDeviceAddress() ?? 0 
                 };
                 constants.ApplyRtSettings();
-                _ctx.Vk.CmdPushConstants(_renderCommandBuffer, _pipelineLayout, ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr, 0, (uint)sizeof(RTConstants), &constants);
+                _ctx.Vk.CmdPushConstants(_renderCommandBuffer, _pipelineLayout, ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.MissBitKhr, 0, (uint)sizeof(RTConstants), &constants);
                 fixed (StridedDeviceAddressRegionKHR* pRaygen = &_raygenRegion) fixed (StridedDeviceAddressRegionKHR* pMiss = &_missRegion) fixed (StridedDeviceAddressRegionKHR* pHit = &_hitRegion) fixed (StridedDeviceAddressRegionKHR* pCallable = &_callableRegion) { _ctx.RTPipeline.CmdTraceRays(_renderCommandBuffer, pRaygen, pMiss, pHit, pCallable, (uint)_renderWidth, (uint)_renderHeight, 1); }
 
                 ApplyRtPostFilters(_renderCommandBuffer, view, vProj, camPos, camForward);
@@ -4826,6 +4839,19 @@ namespace Virtual3D.Draw
 
             var _renderCommandBuffer = _postProcessCommandBuffers[frameIdx];
             var _renderFence = _postProcessFences[frameIdx];
+
+            // Cinematic export / zero producer: CPU fence only. Waiting on a stale or never-signaled
+            // timeline value after export permanently stalls SceneView deferred 3D (~3–5 Hz).
+            if (GameManager.CineExportInProgress)
+            {
+                _ctx.SafeSubmit(
+                    _renderCommandBuffer,
+                    _renderFence,
+                    ReadOnlySpan<SemaphoreSubmitInfo>.Empty,
+                    ReadOnlySpan<SemaphoreSubmitInfo>.Empty);
+                return;
+            }
+
             // Prefer HAL FrameTimeline when attached (wraps the same Context.FrameSync).
             var halSync = Graphics?.FrameSync;
             var sync = _ctx.FrameSync;
@@ -4834,13 +4860,17 @@ namespace Virtual3D.Draw
             ulong producerValue = hasRTNodes
                 ? (halSync?.RtComplete(frameIdx) ?? sync.RtComplete(frameIdx))
                 : (halSync?.RasterComplete(frameIdx) ?? sync.RasterComplete(frameIdx));
-            ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = stackalloc SemaphoreSubmitInfo[]
+
+            Span<SemaphoreSubmitInfo> waitStorage = stackalloc SemaphoreSubmitInfo[1];
+            ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = ReadOnlySpan<SemaphoreSubmitInfo>.Empty;
+            if (producerValue != 0)
             {
-                VulkanFrameSync.TimelineWait(
+                waitStorage[0] = VulkanFrameSync.TimelineWait(
                     timeline,
                     producerValue,
-                    PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit),
-            };
+                    PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit);
+                waitInfos = waitStorage;
+            }
 
             ulong ppSignal = halSync?.AllocateSignalValue() ?? sync.AllocateSignalValue();
             if (halSync != null)
@@ -5336,7 +5366,9 @@ namespace Virtual3D.Draw
             }
 
             // Drop any prior owned GPU copy on the Tex2D so we do not keep two full-res images.
-            if (tex.VulkanTexture != null && !tex.VulkanTexture.IsWrapper)
+            // Secondary RTs (toolPreview / cinematic export) must never touch the shared pointer —
+            // disposing it frees Scene View's image and leaves rain/materials sampling garbage.
+            if (!_toolPreview && tex.VulkanTexture != null && !tex.VulkanTexture.IsWrapper)
             {
                 tex.VulkanTexture.Dispose();
                 tex.VulkanTexture = null;

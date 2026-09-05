@@ -316,8 +316,8 @@ namespace Virtual3D.Video
             {
                 if (_captureComplete)
                     TryFinalizeEncode();
-                if (_encodeFinalized)
-                    RestoreCinematicState();
+                // Do not RestoreCinematicState here — SceneView must ReleaseCinematicExportTarget
+                // first (FinishExportSessionUi), or deferred 3D resumes on a poisoned FrameSync.
                 return;
             }
 
@@ -336,7 +336,7 @@ namespace Virtual3D.Video
                 // Worker records failure details.
             }
 
-            RestoreCinematicState();
+            // Same as main-thread path: restore only from Dispose after export RT release.
         }
 
         public void Cancel()
@@ -348,7 +348,9 @@ namespace Virtual3D.Video
             try { _frameQueue?.CompleteAdding(); } catch { }
             Fail("Export cancelled.");
             TryFinalizeEncode();
-            RestoreCinematicState();
+            // Leave CineExportInProgress set until FinishExportSessionUi releases the export RT
+            // and Disposes this session — restoring early lets SceneView resume on a poisoned
+            // FrameSync for one or more frames.
         }
 
         public void Dispose()

@@ -171,21 +171,33 @@ namespace Virtual3D.Draw
                 var timeline = sync.TimelineSemaphore;
                 int fIdx = GameRenderer.FrameIndex;
                 ulong ppValue = sync.PpComplete(fIdx);
-                ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = stackalloc SemaphoreSubmitInfo[]
-                {
-                    VulkanFrameSync.TimelineWait(
-                        timeline,
-                        ppValue,
-                        PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit),
-                };
 
-                ulong presentationSignal = sync.AllocateSignalValue();
-                sync.SetPresentationReady(fIdx, presentationSignal);
-                ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
+                if (ppValue == 0 || GameManager.CineExportInProgress)
                 {
-                    VulkanFrameSync.TimelineSignal(timeline, presentationSignal),
-                };
-                mgr.Context.SafeSubmit(cmd, _fences[fIdx], waitInfos, signalInfos);
+                    mgr.Context.SafeSubmit(
+                        cmd,
+                        _fences[fIdx],
+                        ReadOnlySpan<SemaphoreSubmitInfo>.Empty,
+                        ReadOnlySpan<SemaphoreSubmitInfo>.Empty);
+                }
+                else
+                {
+                    ReadOnlySpan<SemaphoreSubmitInfo> waitInfos = stackalloc SemaphoreSubmitInfo[]
+                    {
+                        VulkanFrameSync.TimelineWait(
+                            timeline,
+                            ppValue,
+                            PipelineStageFlags2.ComputeShaderBit | PipelineStageFlags2.ColorAttachmentOutputBit),
+                    };
+
+                    ulong presentationSignal = sync.AllocateSignalValue();
+                    sync.SetPresentationReady(fIdx, presentationSignal);
+                    ReadOnlySpan<SemaphoreSubmitInfo> signalInfos = stackalloc SemaphoreSubmitInfo[]
+                    {
+                        VulkanFrameSync.TimelineSignal(timeline, presentationSignal),
+                    };
+                    mgr.Context.SafeSubmit(cmd, _fences[fIdx], waitInfos, signalInfos);
+                }
 
                 if (ret != 0)
                 {

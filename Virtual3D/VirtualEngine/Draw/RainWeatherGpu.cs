@@ -13,8 +13,8 @@ namespace Virtual3D.Draw
     /// <summary>
     /// GPU resources for camera-local rain: top-down ortho height map, basin mask, wave field,
     /// puddle composite, far-field rain layers, haze, and lens flecks.
-    /// Height is captured with a 4096² orthographic depth pass (Remember Me / Unity rain),
-    /// not OpenCL rays — a 4096² map would be tens of millions of casts plus a CPU round-trip.
+    /// Height is captured with a 1024² orthographic depth pass (Remember Me / Unity rain),
+    /// not OpenCL rays. Puddle wet shading runs at half-res then resolves (Godot SSR style).
     /// </summary>
     public sealed unsafe class RainWeatherGpu : IDisposable
     {
@@ -80,10 +80,18 @@ namespace Virtual3D.Draw
         private bool _reflectValid;
         private bool _reflectNeedsInit;
 
-        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wetPipe, _wavePipe, _puddlePipe, _lensPipe, _volumePipe;
-        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _wetLayout, _waveLayout, _puddleLayout, _lensLayout, _volumeLayout;
-        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _wetSetLayout, _waveSetLayout, _puddleSetLayout, _lensSetLayout, _volumeSetLayout;
-        private DescriptorSet _clearSet, _splatSet, _prepareSet, _wetSet, _waveSet, _puddleSet, _lensSet, _volumeSet;
+        // Half-res wet RGB+A for puddle (Godot/Diligent-style); full-res resolve composites.
+        private Image _puddleHalf;
+        private DeviceMemory _puddleHalfMem;
+        private ImageView _puddleHalfView;
+        private int _puddleHalfW, _puddleHalfH;
+        private bool _puddleHalfReady;
+        private bool _puddleHalfNeedsInit;
+
+        private Pipeline _clearPipe, _splatPipe, _preparePipe, _wetPipe, _wavePipe, _puddlePipe, _puddleResolvePipe, _lensPipe, _volumePipe;
+        private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _wetLayout, _waveLayout, _puddleLayout, _puddleResolveLayout, _lensLayout, _volumeLayout;
+        private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _wetSetLayout, _waveSetLayout, _puddleSetLayout, _puddleResolveSetLayout, _lensSetLayout, _volumeSetLayout;
+        private DescriptorSet _clearSet, _splatSet, _prepareSet, _wetSet, _waveSet, _puddleSet, _puddleResolveSet, _lensSet, _volumeSet;
         private DescriptorPool _pool;
 
         public Image HeightImage => _height;
@@ -115,6 +123,8 @@ namespace Virtual3D.Draw
 
         private Vector2 _stableOriginXz;
         private bool _originInitialized;
+        /// <summary>True when <see cref="UpdateBox"/> snapped the rain map origin this call.</summary>
+        public bool OriginSnappedThisUpdate { get; private set; }
 
         public RainWeatherGpu(VulkanRTManager rt)
         {
@@ -165,6 +175,7 @@ namespace Virtual3D.Draw
                 CreateWetPipe();
                 CreateWavePipe();
                 CreatePuddlePipe();
+                CreatePuddleResolvePipe();
                 CreateLensPipe();
                 CreateVolumePipe();
                 RainSplashFlipbook.Get().EnsureGpuUpload();
@@ -182,6 +193,7 @@ namespace Virtual3D.Draw
         public void UpdateBox(Vector3 cameraPos, Vector3 cameraForward)
         {
             _ = cameraForward;
+            OriginSnappedThisUpdate = false;
             // Keep a tall column at every pitch so looking up isn't a slab above the near plane.
             // The top-down height capture uses its own vertical range (ground to roofs), not this box.
             float radius = Math.Max(44f, RainWeatherSettings.PuddleRadius);
@@ -205,6 +217,7 @@ namespace Virtual3D.Draw
                     MathF.Round(desiredOrigin.X / texel) * texel,
                     MathF.Round(desiredOrigin.Y / texel) * texel);
                 _originInitialized = true;
+                OriginSnappedThisUpdate = true;
             }
             MapOriginXz = _stableOriginXz;
             // Same world box as the height map so puddle UVs cannot drift and
@@ -240,7 +253,8 @@ namespace Virtual3D.Draw
             float captureYTop,
             float orthoNear,
             float orthoFar,
-            float dt)
+            float dt,
+            bool refineHeight = true)
         {
             if (!_ready)
                 return;
@@ -257,30 +271,33 @@ namespace Virtual3D.Draw
 
             // Height was just rasterized as world-Y (GPU Rainfall collision texture).
             // Refine normals + puddle mask; do not decode depth.
-            var hInfo = new DescriptorImageInfo { ImageView = _heightView, ImageLayout = ImageLayout.General };
-            var pInfo = new DescriptorImageInfo { ImageView = _puddleView, ImageLayout = ImageLayout.General };
-            var prepWrites = stackalloc WriteDescriptorSet[2];
-            prepWrites[0] = StorageWrite(_prepareSet, 0, &hInfo);
-            prepWrites[1] = StorageWrite(_prepareSet, 1, &pInfo);
-            _vk.UpdateDescriptorSets(_device, 2, prepWrites, 0, null);
-            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _preparePipe);
-            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _prepareLayout, 0, 1, in _prepareSet, 0, null);
-            var prepPc = new PreparePush
+            if (refineHeight)
             {
-                OriginSize = new Vector4(MapOriginXz.X, MapOriginXz.Y, MapWorldSize, HeightRes),
-                CamRadius = new Vector4(BoxCenter.X, BoxCenter.Y, BoxCenter.Z, BoxHalfExtents.X),
-                AmountIndoor = new Vector4(
-                    RainWeatherSettings.PuddleAmount,
-                    RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
-                    RainWeatherSettings.Wetness,
-                    RainWeatherSettings.LiveIntensity)
-            };
-            _vk.CmdPushConstants(cmd, _prepareLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PreparePush), &prepPc);
-            _vk.CmdDispatch(cmd, groupsH, groupsH, 1);
-            MemoryBarrier(cmd);
+                var hInfo = new DescriptorImageInfo { ImageView = _heightView, ImageLayout = ImageLayout.General };
+                var pInfo = new DescriptorImageInfo { ImageView = _puddleView, ImageLayout = ImageLayout.General };
+                var prepWrites = stackalloc WriteDescriptorSet[2];
+                prepWrites[0] = StorageWrite(_prepareSet, 0, &hInfo);
+                prepWrites[1] = StorageWrite(_prepareSet, 1, &pInfo);
+                _vk.UpdateDescriptorSets(_device, 2, prepWrites, 0, null);
+                _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _preparePipe);
+                _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _prepareLayout, 0, 1, in _prepareSet, 0, null);
+                var prepPc = new PreparePush
+                {
+                    OriginSize = new Vector4(MapOriginXz.X, MapOriginXz.Y, MapWorldSize, HeightRes),
+                    CamRadius = new Vector4(BoxCenter.X, BoxCenter.Y, BoxCenter.Z, BoxHalfExtents.X),
+                    AmountIndoor = new Vector4(
+                        RainWeatherSettings.PuddleAmount,
+                        RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
+                        RainWeatherSettings.Wetness,
+                        RainWeatherSettings.LiveIntensity)
+                };
+                _vk.CmdPushConstants(cmd, _prepareLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PreparePush), &prepPc);
+                _vk.CmdDispatch(cmd, groupsH, groupsH, 1);
+                MemoryBarrier(cmd);
+            }
 
             // Temporal wetness: linear 0.8s dry under a roof, 0.8s re-wet after it leaves.
-            // Use wall time, not the caller's clamped frame dt — a slow 4096² height
+            // Use wall time, not the caller's clamped frame dt — a slow height
             // pass at ~2 fps with dt=0.05 made this look like an 8s fade.
             float fadeSec = RainWeatherSettings.PuddleFadeSeconds > 0.15f
                 ? RainWeatherSettings.PuddleFadeSeconds
@@ -328,8 +345,9 @@ namespace Virtual3D.Draw
             var pRead = new DescriptorImageInfo { ImageView = _puddleView, ImageLayout = ImageLayout.General };
             var waveWrites = stackalloc WriteDescriptorSet[3];
             float waveDt = Math.Clamp(dt, 0.001f, 0.016f);
-            // Fixed-size substeps keep Courant stable when the editor frame time spikes.
-            int steps = Math.Clamp((int)MathF.Ceiling(Math.Clamp(dt, 0.001f, 0.05f) / waveDt), 1, 3);
+            // One Verlet step per frame is stable at WaveRes 256; multi-step was
+            // paying 2–3× barriers for ripples you can't resolve past a few meters.
+            int steps = 1;
             for (int step = 0; step < steps; step++)
             {
                 int src = _wavePing;
@@ -356,7 +374,7 @@ namespace Virtual3D.Draw
         }
 
         public static bool PuddleReflectionsNeedSnapshot =>
-            RainWeatherSettings.LiveIntensity > 0.02f || RainWeatherSettings.Wetness > 0.02f;
+            RainWeatherSettings.WantsPuddles;
 
         /// <summary>Copy scene HDR before particles are drawn into it. Puddle reflections sample this.</summary>
         public void CaptureReflectColor(CommandBuffer cmd, Image src, VulkanRTManager renderRt)
@@ -367,6 +385,7 @@ namespace Virtual3D.Draw
             int h = renderRt.RenderHeight;
             if (w <= 0 || h <= 0)
                 return;
+            // Full-res grab: half-res linear/nearest still bled fog into dark silhouettes.
             EnsureReflectColor(w, h);
             if (!_reflectReady || _reflectColor.Handle == 0)
                 return;
@@ -412,13 +431,30 @@ namespace Virtual3D.Draw
         {
             if (!_ready)
                 return;
+
+            int fullW = Math.Max(1, (int)screenSize.X);
+            int fullH = Math.Max(1, (int)screenSize.Y);
+            int halfW = Math.Max(1, fullW / 2);
+            int halfH = Math.Max(1, fullH / 2);
+            EnsurePuddleHalf(halfW, halfH);
+            if (!_puddleHalfReady || _puddleHalfView.Handle == 0)
+                return;
+
+            if (_puddleHalfNeedsInit)
+            {
+                _rt.TransitionPublicImageLayout(cmd, _puddleHalf, Format.R16G16B16A16Sfloat,
+                    ImageLayout.Undefined, ImageLayout.General);
+                _puddleHalfNeedsInit = false;
+            }
+
             TransitionSrcDst(cmd, sourceImage, dstImage);
+
             var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
             var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = depthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
             var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
             var puddle = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = _wetView[_wetPing], ImageLayout = ImageLayout.General };
             var wave = new DescriptorImageInfo { Sampler = _sampler, ImageView = _waveView[_wavePing], ImageLayout = ImageLayout.General };
-            var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
+            var halfOut = new DescriptorImageInfo { ImageView = _puddleHalfView, ImageLayout = ImageLayout.General };
             ImageView reflectView = (_reflectValid && _reflectColorView.Handle != 0) ? _reflectColorView : sourceView;
             var reflect = new DescriptorImageInfo { Sampler = _sampler, ImageView = reflectView, ImageLayout = ImageLayout.General };
             var writes = stackalloc WriteDescriptorSet[7];
@@ -427,19 +463,20 @@ namespace Virtual3D.Draw
             writes[2] = SampledWrite(_puddleSet, 2, &height);
             writes[3] = SampledWrite(_puddleSet, 3, &puddle);
             writes[4] = SampledWrite(_puddleSet, 4, &wave);
-            writes[5] = StorageWrite(_puddleSet, 5, &output);
+            writes[5] = StorageWrite(_puddleSet, 5, &halfOut);
             writes[6] = SampledWrite(_puddleSet, 6, &reflect);
             _vk.UpdateDescriptorSets(_device, 7, writes, 0, null);
 
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _puddlePipe);
             _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _puddleLayout, 0, 1, in _puddleSet, 0, null);
+            var halfSize = new Vector2(halfW, halfH);
             var pc = new PuddlePush
             {
                 InvViewProj = invViewProj,
                 ViewProj = viewProj,
                 OriginSize = new Vector4(MapOriginXz.X, MapOriginXz.Y, MapWorldSize, RainWeatherSettings.LiveIntensity),
                 CamPos = new Vector4(camPos, (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0)),
-                ScreenSize = screenSize,
+                ScreenSize = halfSize,
                 DepthSky = 0.9999f,
                 PuddleAmount = RainWeatherSettings.PuddleAmount,
                 Indoor = RainWeatherSettings.IndoorOcclusion ? 1f : 0f,
@@ -449,7 +486,38 @@ namespace Virtual3D.Draw
                 WetOriginSize = new Vector4(WetOriginXz.X, WetOriginXz.Y, WetWorldSize, 0f)
             };
             _vk.CmdPushConstants(cmd, _puddleLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(PuddlePush), &pc);
-            _vk.CmdDispatch(cmd, ((uint)screenSize.X + 15) / 16, ((uint)screenSize.Y + 15) / 16, 1);
+            _vk.CmdDispatch(cmd, ((uint)halfW + 15) / 16, ((uint)halfH + 15) / 16, 1);
+            MemoryBarrier(cmd);
+
+            var halfSamp = new DescriptorImageInfo { Sampler = _sampler, ImageView = _puddleHalfView, ImageLayout = ImageLayout.General };
+            var fullOut = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
+            var resolveWrites = stackalloc WriteDescriptorSet[4];
+            resolveWrites[0] = SampledWrite(_puddleResolveSet, 0, &color);
+            resolveWrites[1] = SampledWrite(_puddleResolveSet, 1, &halfSamp);
+            resolveWrites[2] = SampledWrite(_puddleResolveSet, 2, &reflect);
+            resolveWrites[3] = StorageWrite(_puddleResolveSet, 3, &fullOut);
+            _vk.UpdateDescriptorSets(_device, 4, resolveWrites, 0, null);
+            _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _puddleResolvePipe);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _puddleResolveLayout, 0, 1, in _puddleResolveSet, 0, null);
+            var resolvePc = new Vector4(screenSize.X, screenSize.Y, 0f, 0f);
+            _vk.CmdPushConstants(cmd, _puddleResolveLayout, ShaderStageFlags.ComputeBit, 0, 16, &resolvePc);
+            _vk.CmdDispatch(cmd, ((uint)fullW + 15) / 16, ((uint)fullH + 15) / 16, 1);
+        }
+
+        private void EnsurePuddleHalf(int w, int h)
+        {
+            if (w <= 0 || h <= 0)
+                return;
+            if (_puddleHalfReady && _puddleHalfW == w && _puddleHalfH == h && _puddleHalf.Handle != 0)
+                return;
+            DestroyImage(ref _puddleHalf, ref _puddleHalfMem, ref _puddleHalfView);
+            CreateImage(w, h, Format.R16G16B16A16Sfloat,
+                ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit,
+                out _puddleHalf, out _puddleHalfMem, out _puddleHalfView);
+            _puddleHalfW = w;
+            _puddleHalfH = h;
+            _puddleHalfReady = true;
+            _puddleHalfNeedsInit = true;
         }
 
         public void RecordLens(
@@ -477,7 +545,7 @@ namespace Virtual3D.Draw
             var pc = new LensPush
             {
                 IntensityTime = new Vector4(
-                    RainWeatherSettings.LiveIntensity,
+                    RainWeatherSettings.LiveIntensity * Math.Clamp(RainWeatherSettings.LensStrength, 0f, 2f),
                     (float)DateTime.UtcNow.TimeOfDay.TotalSeconds,
                     Math.Clamp(lookUp, 0f, 1f),
                     aspect),
@@ -545,7 +613,7 @@ namespace Virtual3D.Draw
                     MapOriginXz.Y,
                     MapWorldSize,
                     RainWeatherSettings.IndoorOcclusion ? 1f : 0f),
-                CamPos = new Vector4(camPos, RainWeatherSettings.LiveIntensity),
+                CamPos = new Vector4(camPos, RainWeatherSettings.LiveIntensity * Math.Clamp(RainWeatherSettings.VolumeStrength, 0f, 2f)),
                 RainDirTime = new Vector4(
                     rainDir.X,
                     rainDir.Y,
@@ -603,6 +671,57 @@ namespace Virtual3D.Draw
                 Extent = new Extent3D((uint)width, (uint)height, 1)
             };
             rt.Context.Vk.CmdCopyImage(cmd, sourceImage, ImageLayout.General, dstImage, ImageLayout.General, 1, &region);
+
+            var restore = ColorBarrier(dstImage, AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
+        }
+
+        /// <summary>Linear or nearest downscale blit for the puddle reflection snapshot.</summary>
+        public static unsafe void BlitColor(
+            VulkanRTManager rt,
+            CommandBuffer cmd,
+            Image sourceImage,
+            Image dstImage,
+            int srcW,
+            int srcH,
+            int dstW,
+            int dstH,
+            Filter filter = Filter.Linear)
+        {
+            if (sourceImage.Handle == 0 || dstImage.Handle == 0 || sourceImage.Handle == dstImage.Handle)
+                return;
+            if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0)
+                return;
+
+            if (srcW == dstW && srcH == dstH)
+            {
+                CopyColor(rt, cmd, sourceImage, dstImage, srcW, srcH);
+                return;
+            }
+
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = ColorBarrier(sourceImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.TransferReadBit);
+            barriers[1] = ColorBarrier(dstImage, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, AccessFlags.TransferWriteBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+            var blit = new ImageBlit
+            {
+                SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                SrcOffsets = new ImageBlit.SrcOffsetsBuffer
+                {
+                    Element0 = new Offset3D(0, 0, 0),
+                    Element1 = new Offset3D(srcW, srcH, 1)
+                },
+                DstOffsets = new ImageBlit.DstOffsetsBuffer
+                {
+                    Element0 = new Offset3D(0, 0, 0),
+                    Element1 = new Offset3D(dstW, dstH, 1)
+                }
+            };
+            rt.Context.Vk.CmdBlitImage(
+                cmd, sourceImage, ImageLayout.General, dstImage, ImageLayout.General,
+                1, &blit, filter);
 
             var restore = ColorBarrier(dstImage, AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
             VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
@@ -750,14 +869,14 @@ namespace Virtual3D.Draw
         private void CreatePool()
         {
             var sizes = stackalloc DescriptorPoolSize[2];
-            sizes[0] = new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 32 };
-            sizes[1] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = 32 };
+            sizes[0] = new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 40 };
+            sizes[1] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = 48 };
             var info = new DescriptorPoolCreateInfo
             {
                 SType = StructureType.DescriptorPoolCreateInfo,
                 PoolSizeCount = 2,
                 PPoolSizes = sizes,
-                MaxSets = 20,
+                MaxSets = 24,
                 Flags = DescriptorPoolCreateFlags.FreeDescriptorSetBit
             };
             _vk.CreateDescriptorPool(_device, &info, null, out _pool);
@@ -827,6 +946,18 @@ namespace Virtual3D.Draw
             _puddleLayout = MakePipeLayout(_puddleSetLayout, (uint)sizeof(PuddlePush));
             _puddleSet = AllocSet(_puddleSetLayout);
             _puddlePipe = MakePipe("rain_puddle.comp.spv", _puddleLayout);
+        }
+
+        private void CreatePuddleResolvePipe()
+        {
+            _puddleResolveSetLayout = MakeLayout(
+                Bind(0, DescriptorType.CombinedImageSampler),
+                Bind(1, DescriptorType.CombinedImageSampler),
+                Bind(2, DescriptorType.CombinedImageSampler),
+                Bind(3, DescriptorType.StorageImage));
+            _puddleResolveLayout = MakePipeLayout(_puddleResolveSetLayout, 16);
+            _puddleResolveSet = AllocSet(_puddleResolveSetLayout);
+            _puddleResolvePipe = MakePipe("rain_puddle_resolve.comp.spv", _puddleResolveLayout);
         }
 
         private void CreateLensPipe()
@@ -976,6 +1107,7 @@ namespace Virtual3D.Draw
             DestroyPipe(ref _wetPipe, ref _wetLayout, ref _wetSetLayout);
             DestroyPipe(ref _wavePipe, ref _waveLayout, ref _waveSetLayout);
             DestroyPipe(ref _puddlePipe, ref _puddleLayout, ref _puddleSetLayout);
+            DestroyPipe(ref _puddleResolvePipe, ref _puddleResolveLayout, ref _puddleResolveSetLayout);
             DestroyPipe(ref _lensPipe, ref _lensLayout, ref _lensSetLayout);
             DestroyPipe(ref _volumePipe, ref _volumeLayout, ref _volumeSetLayout);
             if (_pool.Handle != 0) _vk.DestroyDescriptorPool(_device, _pool, null);
@@ -987,6 +1119,8 @@ namespace Virtual3D.Draw
             if (_topDownDepth.Handle != 0) { _vk.DestroyImage(_device, _topDownDepth, null); _topDownDepth = default; }
             if (_topDownDepthMem.Handle != 0) { _vk.FreeMemory(_device, _topDownDepthMem, null); _topDownDepthMem = default; }
             DestroyImage(ref _puddle, ref _puddleMem, ref _puddleView);
+            DestroyImage(ref _puddleHalf, ref _puddleHalfMem, ref _puddleHalfView);
+            _puddleHalfReady = false;
             for (int i = 0; i < 2; i++)
                 DestroyImage(ref _wet[i], ref _wetMem[i], ref _wetView[i]);
             for (int i = 0; i < 2; i++)

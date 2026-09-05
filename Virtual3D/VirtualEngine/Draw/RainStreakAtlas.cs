@@ -22,7 +22,8 @@ namespace Virtual3D.Draw
             if (_cached != null)
                 return _cached;
             _cached = new Tex2D(Cols * CellW, Rows * CellH, BuildRgba());
-            _cached.GenerateMipmaps = true;
+            // Fragments always sample lod 0 — skip mip generation cost/VRAM.
+            _cached.GenerateMipmaps = false;
             return _cached;
         }
 
