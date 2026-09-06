@@ -72,16 +72,7 @@ namespace Virtual3D.Draw
             Vertices = vertices;
             Indices = indices;
             _indexCount = indices.Length;
-
-            // Calculate Bounding Box
-            Vector3 min = vertices.Length > 0 ? vertices[0].Position : Vector3.Zero;
-            Vector3 max = vertices.Length > 0 ? vertices[0].Position : Vector3.Zero;
-            foreach (var v in vertices)
-            {
-                min = Vector3.ComponentMin(min, v.Position);
-                max = Vector3.ComponentMax(max, v.Position);
-            }
-            LocalAABB = new Virtual3D.Core.BoundingBox(min, max);
+            LocalAABB = ComputeAABB(vertices);
 
             if (!Renderer.IsVulkan)
             {
@@ -160,6 +151,36 @@ namespace Virtual3D.Draw
             // We don't have the original recursive tree, but the engine only uses the FlatBVH for GPU/Picking
             // and the TriIndices for lookup. We can mark BVH as 'loaded' by creating a shell if needed,
             // but for now, the flat data is sufficient for rendering and picking.
+        }
+
+        /// <summary>
+        /// Replace CPU vertex/index data while keeping the same <see cref="MeshId"/> (editor overlays).
+        /// Caller must re-upload GPU buffers (Vulkan Upsert / DX12 UpsertMeshGpu).
+        /// </summary>
+        public void ReplaceGeometry(Vertex[] vertices, uint[] indices)
+        {
+            Vertices = vertices ?? Array.Empty<Vertex>();
+            Indices = indices ?? Array.Empty<uint>();
+            _indexCount = Indices.Length;
+            LocalAABB = ComputeAABB(Vertices);
+            BVH = null;
+            FlatBVH = null;
+            TriIndices = null;
+        }
+
+        private static Virtual3D.Core.BoundingBox ComputeAABB(Vertex[] vertices)
+        {
+            if (vertices == null || vertices.Length == 0)
+                return new Virtual3D.Core.BoundingBox(Vector3.Zero, Vector3.Zero);
+
+            Vector3 min = vertices[0].Position;
+            Vector3 max = vertices[0].Position;
+            for (int i = 1; i < vertices.Length; i++)
+            {
+                min = Vector3.ComponentMin(min, vertices[i].Position);
+                max = Vector3.ComponentMax(max, vertices[i].Position);
+            }
+            return new Virtual3D.Core.BoundingBox(min, max);
         }
 
         public void EnsureBVH()

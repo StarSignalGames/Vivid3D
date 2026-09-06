@@ -787,6 +787,7 @@ namespace Virtual3D.UI
                         {
                             Console.WriteLine($"[UIControl] DROP ATTEMPT (Consumed Path) on {GetType().Name} ({Name})");
                             OnDrop(GameUI.DragData);
+                            GameUI.DragDropHandled = true;
                             GameUI.EndDrag();
                         }
                     }
@@ -820,7 +821,12 @@ namespace Virtual3D.UI
                             _isHovered = true;
                             GameUI.HoveredControl = this;
                             OnMouseEnter();
-                            if (GameUI.DragData != null) OnDragEnter(GameUI.DragData);
+                            if (GameUI.DragData != null)
+                            {
+                                OnDragEnter(GameUI.DragData);
+                                // Sticky last enter target — release just outside still drops here.
+                                GameUI.DragDropTarget = this;
+                            }
                         }
                     }
                     else if (!isInside && !isLockedByThis)
@@ -846,7 +852,11 @@ namespace Virtual3D.UI
                         _isHovered = true;
                         GameUI.HoveredControl = this;
                         OnMouseEnter();
-                        if (GameUI.DragData != null) OnDragEnter(GameUI.DragData);
+                        if (GameUI.DragData != null)
+                        {
+                            OnDragEnter(GameUI.DragData);
+                            GameUI.DragDropTarget = this;
+                        }
                     }
 
                     OnMouseMove(mousePos);
@@ -882,6 +892,7 @@ namespace Virtual3D.UI
                             {
                                 Console.WriteLine($"[UIControl] DROP ATTEMPT (Primary Path) on {GetType().Name} ({Name})");
                                 OnDrop(GameUI.DragData);
+                                GameUI.DragDropHandled = true;
                                 GameUI.EndDrag();
                                 return true;
                             }

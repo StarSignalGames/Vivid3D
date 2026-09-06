@@ -708,22 +708,28 @@ namespace Virtual3D.UI
                 string headerName = BuildUniqueInteractionHeader(interaction, ix, usedIxHeaders);
 
                 var visibleProps = GetInteractionEditorProperties(interaction).ToList();
-                if (!categories.ContainsKey(headerName))
-                    categories[headerName] = new List<PropertyData>();
-
                 foreach (var prop in visibleProps)
                 {
                     string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
                     if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter))
                         continue;
 
-                    categories[headerName].Add(new PropertyData
+                    // Base Interaction-category fields (e.g. Collider For Player) sit with GraphNode's Interaction section.
+                    var catAttr = prop.GetCustomAttribute<System.ComponentModel.CategoryAttribute>();
+                    string destCategory = catAttr != null && catAttr.Category == "Interaction"
+                        ? "Interaction"
+                        : headerName;
+
+                    if (!categories.ContainsKey(destCategory))
+                        categories[destCategory] = new List<PropertyData>();
+
+                    categories[destCategory].Add(new PropertyData
                     {
                         Name = prop.Name,
                         Info = prop,
                         PropertyType = prop.PropertyType,
                         TargetObject = interaction,
-                        Category = headerName,
+                        Category = destCategory,
                     });
                 }
             }
@@ -750,8 +756,10 @@ namespace Virtual3D.UI
                     && prop.Name != "IsActive")
                     continue;
 
-                // Owner back-reference is not edited in the inspector.
-                if (prop.DeclaringType == typeof(NodeInteraction))
+                // Owner back-ref is Browsable(false). Allow ShowInEditor base fields (ColliderForPlayer).
+                if (prop.DeclaringType == typeof(NodeInteraction)
+                    && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute))
+                    && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute)))
                     continue;
 
                 if (interaction is IDynamicProperties dyn && !dyn.IsPropertyVisible(prop.Name))

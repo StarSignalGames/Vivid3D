@@ -263,7 +263,7 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>Queue a GPU bake for the next scene-view render (after any in-flight frame has finished).</summary>
-        private void RequestDeferredBake(GameGraph graph)
+        public void RequestDeferredBake(GameGraph graph)
         {
             _deferredBakeGraph = graph;
         }
@@ -1419,6 +1419,11 @@ namespace VirtualEditor.UI
                     );
                 }
 
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                    && EditorGlobals.SelectedNode is CollisionBoxNode selectedBox)
+                {
+                    CollisionBoxResizeHandles.DrawSelectionHandles(selectedBox);
+                }
                 DebugDraw.RenderOverlay(renderer, activeCam, viewportSize);
 
                 NodeInteractionSystem.DrawPrompt(renderer, font, activeCam, viewportSize, titleHeight);
@@ -1938,7 +1943,18 @@ namespace VirtualEditor.UI
                         var activeCam = GetActiveCamera();
                         Vector2 viewportMouse = new Vector2(localMouseX, localMouseY);
 
-                        // 1. Gizmo handles first — do not walk the scene or mesh-pick on axis clicks.
+                        // 1. Collision-box face resize handles (do not steal from TRS unless hit).
+                        if (CollisionBoxResizeHandles.OnMouseDown(button, viewportMouse, EditorCamera, viewportSize))
+                        {
+                            return;
+                        }
+
+                        if (CollisionBoxResizeHandles.BlocksScenePick(viewportMouse, EditorCamera, viewportSize))
+                        {
+                            return;
+                        }
+
+                        // 2. TRS gizmo handles beat collision wires so axis/plane grips stay draggable.
                         if (EditorGlobals.CurrentGizmo != null
                             && EditorGlobals.CurrentGizmo.OnMouseDown(button, viewportMouse, EditorCamera, viewportSize))
                         {
@@ -1951,11 +1967,20 @@ namespace VirtualEditor.UI
                             return;
                         }
 
+                        // 3. Collision-box outline edges — after gizmos, before meshes.
+                        if (TryPickCollisionBoxEdge(viewportMouse, EditorCamera, viewportSize, out CollisionBoxNode? edgeBox)
+                            && edgeBox != null)
+                        {
+                            EditorGlobals.SetSelection(edgeBox, edgeBox, pinPropertyTarget: false);
+                            Console.WriteLine($"[SceneView] Picked Collision Box edge: {edgeBox.Name}");
+                            return;
+                        }
+
                         GraphNode? iconTarget = activeCam != null
                             ? FindIconHoverTarget(localMouseX, localMouseY, activeCam, viewportSize)
                             : null;
 
-                        // 2. Light / camera billboard icons beat meshes underneath (unless a gizmo handle was hit above).
+                        // 4. Light / camera billboard icons beat meshes underneath (unless a gizmo handle was hit above).
                         if (iconTarget != null)
                         {
                             CommitIconSelection(iconTarget);
@@ -1963,7 +1988,7 @@ namespace VirtualEditor.UI
                             return;
                         }
 
-                        // 3. 3D mesh pick for scene nodes (no icon overlap).
+                        // 5. 3D mesh pick for scene nodes (no icon overlap).
                         var sceneHit = EditorGlobals.CurrentGraph.MousePick(localMouseX, localMouseY, EditorCamera, viewportSize, onlyGizmos: false);
                         if (sceneHit.Hit && sceneHit.HitNode != null)
                         {
@@ -1983,6 +2008,15 @@ namespace VirtualEditor.UI
                                 Console.WriteLine($"[SceneView] Picked Object: {sceneHit.HitNode.Name}");
                                 return;
                             }
+                        }
+
+                        // 6. Fallback: full OBB volume pick when clicking inside the box silhouette.
+                        if (TryPickCollisionBox(localMouseX, localMouseY, EditorCamera, viewportSize, out CollisionBoxNode? boxHit)
+                            && boxHit != null)
+                        {
+                            EditorGlobals.SetSelection(boxHit, boxHit, pinPropertyTarget: false);
+                            Console.WriteLine($"[SceneView] Picked Collision Box: {boxHit.Name}");
+                            return;
                         }
 
                         if (activeCam != null && TryCommitLightCameraGizmoClick(localMouseX, localMouseY, activeCam, viewportSize))
@@ -2081,7 +2115,13 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            if (EditorGlobals.CurrentGizmo != null && EditorCamera != null)
+            if (CollisionBoxResizeHandles.IsDragging && EditorCamera != null
+                && GameInput.IsButtonDown((int)MouseButton.Left)
+                && TryGetViewportMouse(out Vector2 boxMouse, out Vector2 boxVp))
+            {
+                CollisionBoxResizeHandles.OnMouseMove(boxMouse, EditorCamera, boxVp);
+            }
+            else if (EditorGlobals.CurrentGizmo != null && EditorCamera != null)
             {
                 var gizmo = EditorGlobals.CurrentGizmo;
                 // Drag / orbit capture is driven from OnUpdate so it keeps working off-viewport.
@@ -2101,6 +2141,9 @@ namespace VirtualEditor.UI
         /// </summary>
         private void UpdateCapturedPointerInteractions(float dt)
         {
+            bool boxResizeDragging = CollisionBoxResizeHandles.IsDragging
+                && GameInput.IsButtonDown((int)MouseButton.Left);
+
             bool gizmoDragging = EditorGlobals.CurrentGizmo != null
                 && EditorGlobals.CurrentGizmo.IsDragging
                 && GameInput.IsButtonDown((int)MouseButton.Left);
@@ -2112,9 +2155,14 @@ namespace VirtualEditor.UI
                 && GameInput.IsButtonDown((int)MouseButton.Right)
                 && EditorGlobals.SelectedNode != null;
 
-            if (!gizmoDragging && !wantOrbit)
+            if (!gizmoDragging && !boxResizeDragging && !wantOrbit)
             {
                 // LMB released outside the view — still commit an in-flight gizmo drag.
+                if (CollisionBoxResizeHandles.IsDragging
+                    && !GameInput.IsButtonDown((int)MouseButton.Left))
+                {
+                    CollisionBoxResizeHandles.OnMouseUp(MouseButton.Left);
+                }
                 if (EditorGlobals.CurrentGizmo != null
                     && EditorGlobals.CurrentGizmo.IsDragging
                     && !GameInput.IsButtonDown((int)MouseButton.Left))
@@ -2132,7 +2180,7 @@ namespace VirtualEditor.UI
             if (wantOrbit && EditorGlobals.SelectedNode != null)
                 UpdateSelectionOrbitCamera(EditorGlobals.SelectedNode, dt, screenDelta);
 
-            if (gizmoDragging && EditorCamera != null && EditorGlobals.CurrentGizmo != null)
+            if ((gizmoDragging || boxResizeDragging) && EditorCamera != null)
             {
                 GetViewportMetrics(out Vector2 viewportSize, out _);
                 if (!_captureVirtualMouseValid)
@@ -2155,12 +2203,18 @@ namespace VirtualEditor.UI
                     if (IsVirtualMouseFarOutside(viewportSize, _captureVirtualMouse))
                     {
                         Vector2 recentered = ClampToViewport(viewportSize, _captureVirtualMouse);
-                        EditorGlobals.CurrentGizmo.ReanchorDrag(recentered, EditorCamera, viewportSize);
+                        if (boxResizeDragging)
+                            CollisionBoxResizeHandles.ReanchorDrag(recentered, EditorCamera, viewportSize);
+                        else
+                            EditorGlobals.CurrentGizmo?.ReanchorDrag(recentered, EditorCamera, viewportSize);
                         _captureVirtualMouse = recentered;
                     }
 
-                    EditorGlobals.CurrentGizmo.OnMouseMove(
-                        _captureVirtualMouse, screenDelta, EditorCamera, viewportSize);
+                    if (boxResizeDragging)
+                        CollisionBoxResizeHandles.OnMouseMove(_captureVirtualMouse, EditorCamera, viewportSize);
+                    else
+                        EditorGlobals.CurrentGizmo?.OnMouseMove(
+                            _captureVirtualMouse, screenDelta, EditorCamera, viewportSize);
                 }
                 finally
                 {
@@ -2279,6 +2333,8 @@ namespace VirtualEditor.UI
                 _isSceneDrawing = false;
             }
             _gizmoDragPausedOutside = false;
+            if (CollisionBoxResizeHandles.IsDragging)
+                CollisionBoxResizeHandles.OnMouseUp(button);
             if (EditorGlobals.CurrentGizmo != null)
             {
                 EditorGlobals.CurrentGizmo.OnMouseUp(button);
@@ -3015,6 +3071,98 @@ namespace VirtualEditor.UI
 
             content = default;
             return false;
+        }
+
+        private bool TryPickCollisionBoxEdge(
+            Vector2 mousePos,
+            CameraComponent camera,
+            Vector2 viewportSize,
+            out CollisionBoxNode? hitBox)
+        {
+            hitBox = null;
+            if (EditorGlobals.CurrentGraph == null)
+                return false;
+
+            // Match thicker wire (~3× old 1.5px DebugDraw) with a comfortable click halo.
+            const float maxPixels = 12f;
+            float bestPixels = maxPixels;
+            float bestWorld = float.MaxValue;
+            CollisionBoxNode? best = null;
+
+            void Walk(GraphNode node)
+            {
+                if (node is CollisionBoxNode box
+                    && box.IsActive
+                    && box.IsVisible
+                    && box.TryPickEdge(mousePos, camera, viewportSize, maxPixels, out float px, out float world))
+                {
+                    // Prefer nearer edges when several wires fall under the cursor.
+                    if (px < bestPixels - 0.25f
+                        || (MathF.Abs(px - bestPixels) <= 0.25f && world < bestWorld))
+                    {
+                        bestPixels = px;
+                        bestWorld = world;
+                        best = box;
+                    }
+                }
+
+                foreach (var child in node.Children)
+                {
+                    if (child is GraphNode gn)
+                        Walk(gn);
+                }
+            }
+
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+                Walk(root);
+
+            hitBox = best;
+            return hitBox != null;
+        }
+
+        private bool TryPickCollisionBox(
+            float mouseX,
+            float mouseY,
+            CameraComponent camera,
+            Vector2 viewportSize,
+            out CollisionBoxNode? hitBox)
+        {
+            hitBox = null;
+            if (EditorGlobals.CurrentGraph == null)
+                return false;
+            if (!GameGraph.TryScreenToWorldRay(camera, new Vector2(mouseX, mouseY), viewportSize, out Vector3 rayStart, out Vector3 rayEnd))
+                return false;
+
+            Vector3 dir = rayEnd - rayStart;
+            float maxDist = dir.Length;
+            if (maxDist < 1e-8f)
+                return false;
+            dir /= maxDist;
+
+            float best = maxDist;
+            CollisionBoxNode? bestBox = null;
+
+            void Walk(GraphNode node)
+            {
+                if (node is CollisionBoxNode box
+                    && box.TryRaycast(rayStart, dir, best, out float dist, out _)
+                    && dist < best)
+                {
+                    best = dist;
+                    bestBox = box;
+                }
+                foreach (var child in node.Children)
+                {
+                    if (child is GraphNode gn)
+                        Walk(gn);
+                }
+            }
+
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+                Walk(root);
+
+            hitBox = bestBox;
+            return hitBox != null;
         }
 
         private bool TryCommitLightCameraGizmoClick(float localMouseX, float localMouseY, CameraComponent activeCam, Vector2 viewportSize)

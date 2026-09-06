@@ -80,6 +80,7 @@ namespace Virtual3D.World
             IsStatic = false;
             PhysicsEnabled = true;
             CollisionLayer = Layers.Player;
+            IsPlayer = true;
             ApplyPhysicsMaterialDefaults();
             FreezePhysicsRotation = true;
         }

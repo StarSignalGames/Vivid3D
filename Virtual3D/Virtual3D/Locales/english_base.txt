@@ -52,6 +52,7 @@ Build generation failed: {0}
 Build menus, HUD layouts, and interactive UI screens.
 Build Project
 Build Standalone Complete
+Box
 C# Compilation Failed
 C# Files
 C# Material Class
@@ -73,6 +74,7 @@ Compilation Failed
 Compile
 Compile states and run the initial state in a preview window
 Complex (PBR)
+Collisions
 Composite FX
 Console Output
 Content Browser
@@ -258,6 +260,7 @@ S3D Particle FX
 Save
 Save 3D Scene
 Save 3D Scene As...
+Save Failed
 Save File
 Save FX
 Save FX As...

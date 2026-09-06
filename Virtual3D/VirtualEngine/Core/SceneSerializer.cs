@@ -116,6 +116,8 @@ namespace Virtual3D.Core
             public bool Interaction { get; set; }
             public float InteractionRange { get; set; } = 3.0f;
             public string InteractionCollision { get; set; } = "Tris";
+            public bool UseOnce { get; set; }
+            public bool DisplayInteraction { get; set; } = true;
             public int CollisionLayer { get; set; } = 1;
             /// <summary>Editor Scene Graph folder/layer (empty = ungrouped).</summary>
             public string FolderName { get; set; } = "";
@@ -1214,8 +1216,9 @@ namespace Virtual3D.Core
         {
             try
             {
-                string navRelativePath = ResourceManager.GetNavigationRelativePath(filePath);
-                string navPhysicalPath = ResourceManager.GetNavigationPhysicalPath(filePath);
+                string absolutePath = ResourceManager.ResolveWritablePath(filePath);
+                string navRelativePath = ResourceManager.GetNavigationRelativePath(absolutePath);
+                string navPhysicalPath = ResourceManager.GetNavigationPhysicalPath(absolutePath);
                 string? navigationPathToStore = null;
 
                 if (graph.NavMesh != null && graph.NavMesh.Vertices.Count > 0)
@@ -1238,8 +1241,11 @@ namespace Virtual3D.Core
                     editorCameraYaw,
                     editorCameraPitch,
                     navigationPathToStore);
-                File.WriteAllText(filePath, json);
-                Console.WriteLine($"[SceneSerializer] Saved scene successfully to: {filePath}");
+                string? dir = Path.GetDirectoryName(absolutePath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(absolutePath, json);
+                Console.WriteLine($"[SceneSerializer] Saved scene successfully to: {absolutePath}");
             }
             catch (Exception ex)
             {
@@ -1822,6 +1828,8 @@ namespace Virtual3D.Core
                 Interaction = node.Interaction,
                 InteractionRange = node.InteractionRange,
                 InteractionCollision = node.InteractionCollision.ToString(),
+                UseOnce = node.UseOnce,
+                DisplayInteraction = node.DisplayInteraction,
                 CollisionLayer = node.CollisionLayer,
                 FolderName = node.FolderName ?? "",
                 IsVisible = node.IsVisible
@@ -1872,6 +1880,8 @@ namespace Virtual3D.Core
 
             if (node is GameNode gameNode)
             {
+                if (gameNode.IsPlayer)
+                    data.Properties["IsPlayer"] = true;
                 if (!string.IsNullOrEmpty(gameNode.SkeletalMeshPath))
                     data.Properties["SkeletalMeshPath"] = gameNode.SkeletalMeshPath;
                 if (!string.IsNullOrEmpty(gameNode.StaticMeshPath))
@@ -2076,7 +2086,7 @@ namespace Virtual3D.Core
                 if (!prop.CanRead || !prop.CanWrite) continue;
                 if (prop.Name == "Name" || prop.Name == "IsActive") continue;
                 if (prop.DeclaringType == typeof(GameObject)) continue;
-                if (prop.DeclaringType == typeof(NodeInteraction)) continue; // Node back-ref
+                if (prop.Name == nameof(NodeInteraction.Node)) continue; // Node back-ref
                 if (Attribute.IsDefined(prop, typeof(BrowsableAttribute)))
                 {
                     var browsable = prop.GetCustomAttribute<BrowsableAttribute>();
@@ -2713,6 +2723,8 @@ namespace Virtual3D.Core
                 node.InteractionCollision = ixCol;
             else
                 node.InteractionCollision = InteractionCollisionType.Tris;
+            node.UseOnce = data.UseOnce;
+            node.DisplayInteraction = data.DisplayInteraction;
             node.CollisionLayer = (ushort)data.CollisionLayer;
             node.FolderName = data.FolderName ?? "";
             node.IsVisible = data.IsVisible ?? true;
@@ -2849,6 +2861,10 @@ namespace Virtual3D.Core
                     var interaction = DeserializeInteraction(ixData);
                     if (interaction != null)
                         node.AddInteraction(interaction);
+
+                    // Legacy: UseOnce used to live on NodeInteraction Properties — promote to the node.
+                    if (ixData != null && GetPropBool(ixData.Properties, "UseOnce", false))
+                        node.UseOnce = true;
                 }
             }
 
@@ -2860,6 +2876,7 @@ namespace Virtual3D.Core
 
             if (node is GameNode gameNode)
             {
+                gameNode.IsPlayer = GetPropBool(data.Properties, "IsPlayer", gameNode.IsPlayer);
                 data.Properties.TryGetValue("SkeletalMeshPath", out var skelPathObj);
                 data.Properties.TryGetValue("StaticMeshPath", out var staticPathObj);
                 data.Properties.TryGetValue("BlendSpacePath", out var blendPathObj);
@@ -3187,7 +3204,8 @@ namespace Virtual3D.Core
                 {
                     if (!prop.CanWrite) continue;
                     if (prop.Name == "Name" || prop.Name == "IsActive") continue;
-                    if (prop.DeclaringType == typeof(GameObject) || prop.DeclaringType == typeof(NodeInteraction)) continue;
+                    if (prop.DeclaringType == typeof(GameObject)) continue;
+                    if (prop.Name == nameof(NodeInteraction.Node)) continue;
                     if (!data.Properties.TryGetValue(prop.Name, out var val) || val == null) continue;
 
                     try

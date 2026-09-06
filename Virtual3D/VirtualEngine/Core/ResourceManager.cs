@@ -574,6 +574,54 @@ namespace Virtual3D.Core
         }
 
         /// <summary>
+        /// Absolute disk path for writing a project-relative or absolute path.
+        /// Unlike <see cref="GetPath"/>, does not require the target to already exist under the project.
+        /// </summary>
+        public static string ResolveWritablePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return path;
+
+            if (Path.IsPathRooted(path))
+            {
+                try { return Path.GetFullPath(path); }
+                catch { return path; }
+            }
+
+            string normalized = NormalizePath(path).Replace('/', Path.DirectorySeparatorChar);
+            string root = !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath)
+                ? ProjectInfo.CurrentProjectPath
+                : AppDomain.CurrentDomain.BaseDirectory;
+
+            try { return Path.GetFullPath(Path.Combine(root, normalized)); }
+            catch { return Path.Combine(root, normalized); }
+        }
+
+        /// <summary>True when <paramref name="path"/> is under <see cref="ProjectInfo.CurrentProjectPath"/> (or no project is open).</summary>
+        public static bool IsUnderCurrentProject(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                return true;
+
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string root = Path.GetFullPath(ProjectInfo.CurrentProjectPath);
+                if (!root.EndsWith(Path.DirectorySeparatorChar) && !root.EndsWith(Path.AltDirectorySeparatorChar))
+                    root += Path.DirectorySeparatorChar;
+                return full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(
+                        Path.GetFullPath(full).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        Path.GetFullPath(ProjectInfo.CurrentProjectPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Normalizes a path to be relative to the project root if it is absolute.
         /// Also replaces backslashes with forward slashes and trims leading ./ or /.
         /// </summary>
@@ -902,6 +950,8 @@ namespace Virtual3D.Core
                 Interaction = source.Interaction,
                 InteractionRange = source.InteractionRange,
                 InteractionCollision = source.InteractionCollision,
+                UseOnce = source.UseOnce,
+                DisplayInteraction = source.DisplayInteraction,
                 PhysicsType = source.PhysicsType,
                 IsStatic = source.IsStatic,
                 Friction = source.Friction,

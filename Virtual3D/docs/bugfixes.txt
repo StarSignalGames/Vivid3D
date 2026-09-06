@@ -1,0 +1,6 @@
+06/09/2026 - Save Scene/As: resolve project-relative paths for write; file browsers clamp memory outside project; DnD sticky drop target + deferred bake when render in flight
+06/09/2026 - Collision box pick: TRS gizmos take priority over wire edge picks so axes stay draggable
+06/09/2026 - Collision wires: 25% thinner; depth via grid pass; stay visible while translating (stable MeshId + capture/upsert)
+06/09/2026 - Collision box wires invisible: prewarm overlay mesh for Vulkan TryGetCachedMesh; stop shadow path rebuilding overlay
+06/09/2026 - Collision boxes: depth-tested thick wire overlay; edge click selects before mesh pick; 3× thicker lines
+06/09/2026 - Disabled default 1Hz PHASE 0 BASELINE profiler spam in S3DEditor Console Output (EnableConsoleProfiling off)

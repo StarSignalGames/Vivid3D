@@ -3161,6 +3161,62 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
+        /// Re-upload CPU vertex/index data for an already-imported mesh (same MeshId).
+        /// Used by interactive editor overlays that call <see cref="Mesh.ReplaceGeometry"/>.
+        /// </summary>
+        public VulkanMeshResource UpsertImportedMesh(Mesh mesh)
+        {
+            if (mesh == null)
+                return _emptyMeshResource!;
+
+            if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
+                return GetOrImportMesh(mesh);
+
+            lock (_meshLock)
+            {
+                ulong vSize = (ulong)(mesh.Vertices.Length * sizeof(RTVertex));
+                ulong iSize = (ulong)(mesh.Indices.Length * sizeof(uint));
+                if (_meshCache.TryGetValue((mesh, false), out var res)
+                    && res.VertexBuffer.Size >= vSize
+                    && res.IndexBuffer.Size >= iSize
+                    && vSize > 0
+                    && iSize > 0)
+                {
+                    var rtVerts = new RTVertex[mesh.Vertices.Length];
+                    for (int i = 0; i < mesh.Vertices.Length; i++)
+                    {
+                        var v = mesh.Vertices[i];
+                        rtVerts[i] = new RTVertex
+                        {
+                            Pos = v.Position,
+                            Normal = v.PackedNormal,
+                            UV = v.UV,
+                            Tangent = v.PackedTangent,
+                            Color = v.PackedColor,
+                            BoneIndices = v.BoneIndices,
+                            BoneWeights = v.BoneWeights
+                        };
+                    }
+                    fixed (RTVertex* pV = rtVerts)
+                        res.VertexBuffer.CopyFrom(pV, vSize);
+                    fixed (uint* pI = mesh.Indices)
+                        res.IndexBuffer.CopyFrom(pI, iSize);
+                    res.IndexCount = (uint)mesh.Indices.Length;
+                    _meshCache[(mesh, false)] = res;
+                    return res;
+                }
+
+                if (_meshCache.TryGetValue((mesh, false), out var stale))
+                {
+                    stale.Dispose();
+                    _meshCache.Remove((mesh, false));
+                }
+            }
+
+            return GetOrImportMesh(mesh);
+        }
+
+        /// <summary>
         /// Creates GPU skinning buffers/BLAS on the main thread during Bake.
         /// Returns null on the render thread when the instance was not prewarmed (avoids
         /// CreateBLAS/SafeWaitIdle racing in-flight frame submits).

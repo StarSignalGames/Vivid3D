@@ -51,6 +51,10 @@ namespace Virtual3D.World
         {
             distance = float.MaxValue;
             hitPosition = Vector3.Zero;
+
+            if (node is CollisionBoxNode box)
+                return box.TryRaycast(origin, dir, maxDist, out distance, out hitPosition);
+
             if (!TryGetWorldBounds(node, out BoundingBox bounds))
                 return false;
 

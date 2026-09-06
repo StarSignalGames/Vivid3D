@@ -331,7 +331,8 @@ namespace VirtualEditor.States
                 Description = Loc.T("Choose the root folder of your game project"),
                 InitialPath = ProjectInfo.CurrentProjectPath,
                 SelectButtonText = Loc.T("Load Project"),
-                HighlightProjectRoots = true
+                HighlightProjectRoots = true,
+                ClampToProjectRoot = false
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))
@@ -500,7 +501,8 @@ namespace VirtualEditor.States
                 Description = Loc.T("Choose the folder where the standalone build will be written"),
                 InitialPath = ProjectInfo.CurrentProjectPath,
                 SelectButtonText = Loc.T("Create Build"),
-                HighlightProjectRoots = false
+                HighlightProjectRoots = false,
+                ClampToProjectRoot = false
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))

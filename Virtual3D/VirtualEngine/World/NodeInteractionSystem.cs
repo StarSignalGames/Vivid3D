@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
@@ -10,9 +11,11 @@ namespace Virtual3D.World
     /// Center-screen interaction targeting: picks the view center each frame and
     /// tracks interactable nodes within <see cref="GraphNode.InteractionRange"/>
     /// using each node's <see cref="GraphNode.InteractionCollision"/> shape.
-    /// </summary>
-    public static class NodeInteractionSystem
-    {
+        /// Also tracks Entered / Left for <see cref="CollisionBoxNode"/> volume overlap
+        /// (not crosshair aim — aim only drives <see cref="CurrentTarget"/> and Clicked/Used).
+        /// </summary>
+        public static class NodeInteractionSystem
+        {
         public static GraphNode? CurrentTarget { get; private set; }
         public static Vector3 HitPoint { get; private set; }
         public static float CurrentDistance { get; private set; }
@@ -25,13 +28,34 @@ namespace Virtual3D.World
         public static int InteractionGeneration { get; private set; }
 
         private static readonly List<GraphNode> InteractableScratch = new List<GraphNode>(32);
+        private static readonly HashSet<NodeInteraction> ActiveEnteredInteractions = new HashSet<NodeInteraction>();
+        private static readonly HashSet<NodeInteraction> DesiredEnteredInteractions = new HashSet<NodeInteraction>();
+        private static readonly List<NodeInteraction> EnteredIxScratch = new List<NodeInteraction>(16);
+        private static readonly List<GraphNode> NodeScratch = new List<GraphNode>(32);
+        private static readonly List<EnterProbe> ProbeScratch = new List<EnterProbe>(16);
+
+        private readonly struct EnterProbe
+        {
+            public readonly GameNode Node;
+            public readonly Vector3 Position;
+            public readonly float Radius;
+            public readonly bool IsPlayer;
+
+            public EnterProbe(GameNode node, Vector3 position, float radius, bool isPlayer)
+            {
+                Node = node;
+                Position = position;
+                Radius = radius;
+                IsPlayer = isPlayer;
+            }
+        }
 
         /// <summary>
         /// Ray-picks the exact center of the current play/game viewport and updates
         /// <see cref="CurrentTarget"/> when an Interaction-enabled node is hit by its
         /// collision type within <see cref="GraphNode.InteractionRange"/>.
         /// Also handles RMB → <see cref="NodeInteraction.Clicked"/> when
-        /// <paramref name="allowClickInput"/> is true.
+        /// <paramref name="allowClickInput"/> is true, and volume Entered / Left transitions.
         /// </summary>
         public static void UpdateCenterPick(bool allowClickInput = true)
         {
@@ -40,25 +64,40 @@ namespace Virtual3D.World
             CurrentDistance = float.MaxValue;
 
             if (GameCine.IsAnyPlaying)
+            {
+                SyncEnteredLeft(null);
                 return;
+            }
 
             CameraComponent? camera = CurrentScene.ActiveCamera;
             GameGraph? graph = CurrentScene.Graph;
             if (graph == null || camera == null)
+            {
+                SyncEnteredLeft(null);
                 return;
+            }
 
             Vector2 viewport = ResolveViewportSize();
             if (viewport.X < 1f || viewport.Y < 1f)
+            {
+                SyncEnteredLeft(null);
                 return;
+            }
 
             Vector2 center = viewport * 0.5f;
             if (!CurrentScene.TryScreenToWorldRay(center, out Vector3 rayOrigin, out Vector3 rayEnd))
+            {
+                SyncEnteredLeft(null);
                 return;
+            }
 
             Vector3 rayDir = rayEnd - rayOrigin;
             float rayLen = rayDir.Length;
             if (rayLen < 1e-6f)
+            {
+                SyncEnteredLeft(null);
                 return;
+            }
             rayDir /= rayLen;
 
             InteractableScratch.Clear();
@@ -83,15 +122,147 @@ namespace Virtual3D.World
                 bestHit = hitPos;
             }
 
-            if (bestNode == null)
-                return;
+            if (bestNode != null)
+            {
+                CurrentTarget = bestNode;
+                HitPoint = bestHit;
+                CurrentDistance = bestDist;
 
-            CurrentTarget = bestNode;
-            HitPoint = bestHit;
-            CurrentDistance = bestDist;
+                if (allowClickInput && GameInput.IsButtonPressed((int)MouseButton.Right))
+                    InvokeClicked(bestNode);
+            }
 
-            if (allowClickInput && GameInput.IsButtonPressed((int)MouseButton.Right))
-                InvokeClicked(bestNode);
+            SyncEnteredLeft(graph);
+        }
+
+        private static void SyncEnteredLeft(GameGraph? graph)
+        {
+            DesiredEnteredInteractions.Clear();
+
+            if (graph != null)
+            {
+                CollectEnterProbes(graph, ProbeScratch);
+
+                NodeScratch.Clear();
+                foreach (var root in graph.Roots)
+                    CollectCollisionBoxes(root, NodeScratch);
+
+                for (int b = 0; b < NodeScratch.Count; b++)
+                {
+                    if (NodeScratch[b] is not CollisionBoxNode box
+                        || !box.IsActive
+                        || !box.Interaction)
+                        continue;
+
+                    GraphNode? owner = FindInteractionOwner(box);
+                    if (owner == null || owner.Interactions.Count == 0)
+                        continue;
+
+                    for (int p = 0; p < ProbeScratch.Count; p++)
+                    {
+                        EnterProbe probe = ProbeScratch[p];
+                        if (!box.OverlapsSphere(probe.Position, probe.Radius))
+                            continue;
+
+                        for (int i = 0; i < owner.Interactions.Count; i++)
+                        {
+                            NodeInteraction ix = owner.Interactions[i];
+                            if (!ix.IsActive)
+                                continue;
+                            if (ix.ColliderForPlayer && !probe.IsPlayer)
+                                continue;
+                            DesiredEnteredInteractions.Add(ix);
+                        }
+                    }
+                }
+
+                // Crosshair / CurrentTarget only selects and Clicked — not Entered/Left.
+            }
+
+            // Left first (interactions no longer desired).
+            EnteredIxScratch.Clear();
+            foreach (var ix in ActiveEnteredInteractions)
+            {
+                if (!DesiredEnteredInteractions.Contains(ix))
+                    EnteredIxScratch.Add(ix);
+            }
+            for (int i = 0; i < EnteredIxScratch.Count; i++)
+            {
+                NodeInteraction ix = EnteredIxScratch[i];
+                ActiveEnteredInteractions.Remove(ix);
+                ix.DispatchLeft();
+            }
+
+            foreach (var ix in DesiredEnteredInteractions)
+            {
+                if (ActiveEnteredInteractions.Add(ix))
+                    ix.DispatchEntered();
+            }
+        }
+
+        /// <summary>True if <paramref name="node"/> or an ancestor GameNode has <see cref="GameNode.IsPlayer"/>.</summary>
+        public static bool IsPlayerNode(GraphNode? node)
+        {
+            for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
+            {
+                if (n is GameNode gn && gn.IsPlayer)
+                    return true;
+            }
+            return false;
+        }
+
+        private static void CollectEnterProbes(GameGraph graph, List<EnterProbe> list)
+        {
+            list.Clear();
+            foreach (var root in graph.Roots)
+                CollectEnterProbesRecursive(root, list);
+        }
+
+        private static void CollectEnterProbesRecursive(GraphNode node, List<EnterProbe> list)
+        {
+            if (node is GameNode gn
+                && gn.IsActive
+                && gn is not CollisionBoxNode
+                && ShouldProbeGameNode(gn))
+            {
+                list.Add(new EnterProbe(gn, gn.WorldPosition, GetProbeRadius(gn), gn.IsPlayer));
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode childNode)
+                    CollectEnterProbesRecursive(childNode, list);
+            }
+        }
+
+        private static bool ShouldProbeGameNode(GameNode node)
+        {
+            if (node.IsPlayer)
+                return true;
+            if (node is FPSController)
+                return true;
+            return node.PhysicsEnabled && node.PhysicsType != PhysicsType.None;
+        }
+
+        private static float GetProbeRadius(GameNode node)
+        {
+            if (node is FPSController fps)
+                return MathHelper.Max(0.15f, fps.CapsuleRadius * MathHelper.Max(fps.LocalScale.X, fps.LocalScale.Z));
+
+            Vector3 scale = node.WorldMatrix.ExtractScale();
+            float s = MathHelper.Max(MathF.Abs(scale.X), MathHelper.Max(MathF.Abs(scale.Y), MathF.Abs(scale.Z)));
+            return MathHelper.Max(0.15f, 0.35f * s);
+        }
+
+        private static void CollectCollisionBoxes(GraphNode node, List<GraphNode> list)
+        {
+            if (node is CollisionBoxNode)
+                list.Add(node);
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    CollectCollisionBoxes(gn, list);
+            }
         }
 
         private static void CollectInteractables(GraphNode node, List<GraphNode> list)
@@ -116,6 +287,30 @@ namespace Virtual3D.World
             return null;
         }
 
+        public static void InvokeEntered(GraphNode target, bool colliderIsPlayer = true)
+        {
+            GraphNode? owner = FindInteractionOwner(target);
+            if (owner == null) return;
+            foreach (var interaction in owner.Interactions)
+            {
+                if (interaction.ColliderForPlayer && !colliderIsPlayer)
+                    continue;
+                interaction.DispatchEntered();
+            }
+        }
+
+        public static void InvokeLeft(GraphNode target, bool colliderIsPlayer = true)
+        {
+            GraphNode? owner = FindInteractionOwner(target);
+            if (owner == null) return;
+            foreach (var interaction in owner.Interactions)
+            {
+                if (interaction.ColliderForPlayer && !colliderIsPlayer)
+                    continue;
+                interaction.DispatchLeft();
+            }
+        }
+
         /// <summary>Runs <see cref="NodeInteraction.Clicked"/> on interactions attached to this node (or the nearest ancestor that has any).</summary>
         public static void InvokeClicked(GraphNode target)
         {
@@ -125,16 +320,7 @@ namespace Virtual3D.World
 
             NoteInteraction(owner);
             foreach (var interaction in owner.Interactions)
-            {
-                try
-                {
-                    interaction.Clicked();
-                }
-                catch (System.Exception ex)
-                {
-                    System.Console.WriteLine($"[NodeInteraction] Clicked() threw on {interaction.GetType().Name}: {ex.Message}");
-                }
-            }
+                interaction.DispatchClicked();
         }
 
         /// <summary>
@@ -148,17 +334,8 @@ namespace Virtual3D.World
                 return false;
 
             NoteInteraction(owner);
-            var interaction = owner.Interactions[0];
-            try
-            {
-                interaction.Clicked();
-                return true;
-            }
-            catch (System.Exception ex)
-            {
-                System.Console.WriteLine($"[NodeInteraction] Clicked() threw on {interaction.GetType().Name}: {ex.Message}");
-                return false;
-            }
+            owner.Interactions[0].DispatchClicked();
+            return true;
         }
 
         /// <summary>
@@ -172,17 +349,8 @@ namespace Virtual3D.World
                 return false;
 
             NoteInteraction(owner);
-            var interaction = owner.Interactions[0];
-            try
-            {
-                interaction.Used();
-                return true;
-            }
-            catch (System.Exception ex)
-            {
-                System.Console.WriteLine($"[NodeInteraction] Used() threw on {interaction.GetType().Name}: {ex.Message}");
-                return false;
-            }
+            owner.Interactions[0].DispatchUsed();
+            return true;
         }
 
         /// <summary>
@@ -196,17 +364,8 @@ namespace Virtual3D.World
                 return false;
 
             NoteInteraction(owner);
-            var interaction = owner.Interactions[0];
-            try
-            {
-                interaction.DoubleClicked();
-                return true;
-            }
-            catch (System.Exception ex)
-            {
-                System.Console.WriteLine($"[NodeInteraction] DoubleClicked() threw on {interaction.GetType().Name}: {ex.Message}");
-                return false;
-            }
+            owner.Interactions[0].DispatchDoubleClicked();
+            return true;
         }
 
         /// <summary>
@@ -250,6 +409,8 @@ namespace Virtual3D.World
             float screenOriginY = 0f)
         {
             if (!HasTarget || CurrentTarget == null || font == null || renderer == null || camera == null)
+                return;
+            if (!CurrentTarget.DisplayInteraction)
                 return;
             if (viewportSize.X < 1f || viewportSize.Y < 1f)
                 return;
@@ -304,6 +465,14 @@ namespace Virtual3D.World
             if (CurrentScene.ViewportSize.X >= 1f && CurrentScene.ViewportSize.Y >= 1f)
                 return CurrentScene.ViewportSize;
             return Vector2.Zero;
+        }
+
+        /// <summary>Clears Entered tracking (e.g. on stop / scene unload).</summary>
+        public static void ResetEnteredState()
+        {
+            ActiveEnteredInteractions.Clear();
+            DesiredEnteredInteractions.Clear();
+            CurrentTarget = null;
         }
     }
 }

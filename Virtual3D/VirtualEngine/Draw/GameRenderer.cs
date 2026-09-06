@@ -949,6 +949,12 @@ namespace Virtual3D.Draw
             if (notesMesh != null)
                 rt.GetOrImportMesh(notesMesh);
 
+            // Collision-box wires: main-thread capture + upsert (record thread must not rebuild).
+            VulkanRasterManager.CaptureCollisionBoxOverlay?.Invoke();
+            var collisionMesh = VulkanRasterManager.GetCollisionBoxOverlayMesh?.Invoke();
+            if (collisionMesh != null)
+                rt.UpsertImportedMesh(collisionMesh);
+
             var gizmoRoots = VulkanRasterManager.GetGizmoRoots?.Invoke();
             if (gizmoRoots == null) return;
 

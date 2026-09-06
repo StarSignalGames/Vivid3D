@@ -255,6 +255,23 @@ namespace Virtual3D.World
         [Description("Collision used for Use/interact aim: Cube (bounds), Tris (mesh), or Convex (hull).")]
         public InteractionCollisionType InteractionCollision { get; set; } = InteractionCollisionType.Tris;
 
+        /// <summary>
+        /// When true, Entered / Clicked / DoubleClicked / Used on attached interactions share one fire,
+        /// and Left fires at most once after Entered.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("Limit Entered/Clicked/DoubleClicked/Used to a single combined fire, and Left to a single fire after Entered.")]
+        public bool UseOnce { get; set; }
+
+        /// <summary>
+        /// When true, shows the "Use:{name}" prompt while this node is under the crosshair / aim pick.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("Show the Use prompt when this interactable is under the crosshair.")]
+        public bool DisplayInteraction { get; set; } = true;
+
         /// <summary>Cached local-space convex hull faces for <see cref="InteractionCollisionType.Convex"/> picking.</summary>
         internal Vector3[]? InteractionHullLocalFaces;
         internal int InteractionHullMeshVertexCount = -1;

@@ -13,6 +13,13 @@ namespace VirtualEditor.UI
         public string? MemoryKey { get; set; }
 
         public string? InitialPath { get; set; }
+
+        /// <summary>
+        /// When true (default), remembered paths outside the current project root are ignored
+        /// and the browser opens at the project root / <see cref="InitialPath"/> instead.
+        /// </summary>
+        public bool ClampToProjectRoot { get; set; } = true;
+
         public string SelectButtonText { get; set; } = "Select Folder";
         public string CancelButtonText { get; set; } = "Cancel";
 

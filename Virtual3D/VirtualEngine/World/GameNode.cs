@@ -1,8 +1,10 @@
 using Virtual3D.Core;
 using Virtual3D.Draw;
+using Virtual3D.UI;
 using OpenTK.Mathematics;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 
 namespace Virtual3D.World
@@ -14,6 +16,15 @@ namespace Virtual3D.World
         public string? SkeletalMeshPath { get; private set; }
         public string? StaticMeshPath { get; private set; }
         public string? BlendSpacePath { get; private set; }
+
+        /// <summary>
+        /// When true, this node is treated as a player (local or multiplayer).
+        /// Used by <see cref="NodeInteraction.ColliderForPlayer"/> for Entered/Left filtering.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Gameplay")]
+        [Description("Marks this GameNode as a player (local or multiplayer).")]
+        public bool IsPlayer { get; set; }
 
         public GameNode()
         {

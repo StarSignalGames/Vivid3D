@@ -1,0 +1,2 @@
+09/2026 - GameNode.IsPlayer + NodeInteraction.ColliderForPlayer (Entered/Left only for IsPlayer colliders)
+09/2026 - Interaction boxes: NodeInteraction Entered/Left + UseOnce; HWScene EnterLeftTestInteraction; Create→Collisions→Box with outline and face resize handles

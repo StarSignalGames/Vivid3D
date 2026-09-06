@@ -1,0 +1,9 @@
+06/09/2026 - Entered/Left volume-only (not crosshair); GraphNode.DisplayInteraction gates Use prompt (default true)
+06/09/2026 - Single GraphNode.UseOnce in Interaction section; removed NodeInteraction.UseOnce (legacy script UseOnce migrates to node on load)
+06/09/2026 - Activate Once (UseOnce) on GraphNode Interaction section; EffectiveUseOnce ORs node+script; inspector no longer skips NodeInteraction ShowInEditor fields
+06/09/2026 - CollisionBox overlay: depth-tested via grid/overlay-MSAA pass; main-thread capture + GPU upsert while dragging
+06/09/2026 - CollisionBox overlay: depth-aware GPU wires (notes pipeline) replace DebugDraw; thicker edge pick halo
+06/09/2026 - NodeInteractionSystem: Entered/Left probes use GameNode.IsPlayer + ColliderForPlayer filter; per-interaction enter tracking
+06/09/2026 - FPSController defaults IsPlayer=true; GameNode.IsPlayer / NodeInteraction.ColliderForPlayer serialize with scenes
+06/09/2026 - NodeInteraction: UseOnce gates Entered/Clicked/DoubleClicked/Used (shared) and Left (separate, after Entered); serialize UseOnce on interactions
+06/09/2026 - NodeInteractionSystem: Entered/Left for CollisionBox volume overlap and aim CurrentTarget; reset on play stop

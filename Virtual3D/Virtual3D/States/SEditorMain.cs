@@ -330,7 +330,8 @@ namespace VirtualEditor.States
                 Description = Loc.T("Choose an empty folder (or a new folder name) for the project."),
                 InitialPath = ProjectInfo.CurrentProjectPath,
                 SelectButtonText = Loc.T("Create Project"),
-                HighlightProjectRoots = true
+                HighlightProjectRoots = true,
+                ClampToProjectRoot = false
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))

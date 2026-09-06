@@ -67,21 +67,31 @@ namespace VirtualEditor.UI
         /// <summary>
         /// Prefer a remembered, existing directory for <paramref name="memoryKey"/>;
         /// otherwise return <paramref name="fallback"/>.
+        /// When <paramref name="clampToProjectRoot"/> is true and a project is open,
+        /// remembered paths outside that project are discarded.
         /// </summary>
-        public static string? ResolveDirectory(string? memoryKey, string? fallback)
+        public static string? ResolveDirectory(string? memoryKey, string? fallback, bool clampToProjectRoot = true)
         {
             string? remembered = Get(memoryKey);
             if (!string.IsNullOrWhiteSpace(remembered))
             {
                 try
                 {
+                    string? candidate = null;
                     if (Directory.Exists(remembered))
-                        return Path.GetFullPath(remembered);
-                    if (File.Exists(remembered))
+                        candidate = Path.GetFullPath(remembered);
+                    else if (File.Exists(remembered))
                     {
                         string? dir = Path.GetDirectoryName(remembered);
                         if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
-                            return Path.GetFullPath(dir);
+                            candidate = Path.GetFullPath(dir);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(candidate))
+                    {
+                        if (!clampToProjectRoot
+                            || Virtual3D.Core.ResourceManager.IsUnderCurrentProject(candidate))
+                            return candidate;
                     }
                 }
                 catch
@@ -89,6 +99,36 @@ namespace VirtualEditor.UI
                     // fall through to fallback
                 }
             }
+
+            if (!string.IsNullOrWhiteSpace(fallback))
+            {
+                try
+                {
+                    string fullFallback = Path.GetFullPath(fallback);
+                    if (Directory.Exists(fullFallback))
+                    {
+                        if (!clampToProjectRoot
+                            || Virtual3D.Core.ResourceManager.IsUnderCurrentProject(fullFallback))
+                            return fullFallback;
+                    }
+                    else if (File.Exists(fullFallback))
+                    {
+                        string? dir = Path.GetDirectoryName(fullFallback);
+                        if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir)
+                            && (!clampToProjectRoot || Virtual3D.Core.ResourceManager.IsUnderCurrentProject(dir)))
+                            return Path.GetFullPath(dir);
+                    }
+                }
+                catch
+                {
+                    // fall through to project root
+                }
+            }
+
+            if (clampToProjectRoot
+                && !string.IsNullOrEmpty(Virtual3D.Core.ProjectInfo.CurrentProjectPath)
+                && Directory.Exists(Virtual3D.Core.ProjectInfo.CurrentProjectPath))
+                return Path.GetFullPath(Virtual3D.Core.ProjectInfo.CurrentProjectPath);
 
             return fallback;
         }

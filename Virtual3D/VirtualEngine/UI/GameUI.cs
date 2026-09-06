@@ -512,6 +512,8 @@ namespace Virtual3D.UI
             Console.WriteLine($"[GameUI] StartDrag: {data?.GetType().Name} from {source?.GetType().Name}");
             DragData = data;
             DragSource = source;
+            DragDropTarget = null;
+            DragDropHandled = false;
             DragVisualRenderer = visualRenderer;
             DragPreviewAnchor = cursorAnchor ?? DragPreviewManager.DefaultCursorAnchor;
             MouseLockedControl = null;
@@ -538,6 +540,8 @@ namespace Virtual3D.UI
             DragPreviewManager.Stop();
             DragData = null;
             DragSource = null;
+            DragDropTarget = null;
+            DragDropHandled = false;
             DragVisualRenderer = null;
             DragPreviewAnchor = Vector2.Zero;
         }
@@ -1092,6 +1096,23 @@ namespace Virtual3D.UI
                 {
                     // skip — FloatingWindowManager.Update handles drop + EndDrag
                 }
+                else if (!DragDropHandled && DragDropTarget != null && DragDropTarget.IsVisible && DragDropTarget.IsEnabled)
+                {
+                    // Release slightly outside the drop target still completes the drop (edge / title / dock misses).
+                    object data = DragData;
+                    UIControl target = DragDropTarget;
+                    try
+                    {
+                        Console.WriteLine($"[GameUI] DROP FALLBACK on {target.GetType().Name} ({target.Name})");
+                        target.OnDrop(data);
+                        DragDropHandled = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[GameUI] Drop fallback failed: {ex.Message}");
+                    }
+                    EndDrag();
+                }
                 else
                 {
                     EndDrag();
@@ -1106,6 +1127,10 @@ namespace Virtual3D.UI
 
         public static object? DragData { get; internal set; }
         public static UIControl? DragSource { get; internal set; }
+        /// <summary>Last control that accepted the current drag via <see cref="UIControl.OnDragEnter"/>.</summary>
+        public static UIControl? DragDropTarget { get; set; }
+        /// <summary>Set when a control successfully completes <see cref="UIControl.OnDrop"/> for this drag.</summary>
+        public static bool DragDropHandled { get; set; }
         public static Action<Draw2D, OpenTK.Mathematics.Vector2>? DragVisualRenderer { get; private set; }
         public static Vector2 DragPreviewAnchor { get; private set; }
         /// <summary>

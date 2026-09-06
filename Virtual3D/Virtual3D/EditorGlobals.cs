@@ -138,7 +138,10 @@ namespace VirtualEditor
         public static void SetSelection(GraphNode? node, object? propertyTarget, bool pinPropertyTarget)
         {
             if (!ReferenceEquals(_selectedNode, node))
+            {
                 CurrentGizmo?.CancelDrag();
+                CollisionBoxResizeHandles.CancelDrag();
+            }
 
             _selectedNode = node;
             _selectedNodes.Clear();
@@ -158,6 +161,7 @@ namespace VirtualEditor
         public static void SetNodeSelection(IEnumerable<GraphNode?> nodes, GraphNode? primary, bool pinPropertyTarget = false)
         {
             CurrentGizmo?.CancelDrag();
+            CollisionBoxResizeHandles.CancelDrag();
             _selectedNodes.Clear();
             foreach (var n in nodes)
             {
@@ -180,6 +184,7 @@ namespace VirtualEditor
         {
             if (node == null) return;
             CurrentGizmo?.CancelDrag();
+            CollisionBoxResizeHandles.CancelDrag();
 
             int idx = _selectedNodes.FindIndex(x => ReferenceEquals(x, node));
             if (idx >= 0)
@@ -235,7 +240,10 @@ namespace VirtualEditor
         public static void ClearSelection()
         {
             if (_selectedNode != null || _selectedNodes.Count > 0)
+            {
                 CurrentGizmo?.CancelDrag();
+                CollisionBoxResizeHandles.CancelDrag();
+            }
 
             _selectedNode = null;
             _selectedNodes.Clear();
@@ -391,6 +399,7 @@ namespace VirtualEditor
 
                 _selectedNode = value;
                 CurrentGizmo?.CancelDrag();
+                CollisionBoxResizeHandles.CancelDrag();
                 _selectedNodes.Clear();
                 if (value != null)
                     _selectedNodes.Add(value);

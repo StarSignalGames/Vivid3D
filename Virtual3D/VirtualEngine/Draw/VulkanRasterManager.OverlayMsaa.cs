@@ -484,11 +484,16 @@ namespace Virtual3D.Draw
         private void RenderGridMsaa(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
             var mesh = GetGridMesh?.Invoke();
-            if (mesh == null) return;
-            if (!OverlayMsaaReady) return;
+            var collisionMesh = GetCollisionBoxOverlayMesh?.Invoke();
 
-            if (!_rt.TryGetCachedMesh(mesh, out var res) || res.IndexCount == 0)
-                return;
+            VulkanMeshResource res = default!;
+            VulkanMeshResource collisionRes = default!;
+            bool hasGrid = mesh != null && _rt.TryGetCachedMesh(mesh, out res!) && res.IndexCount > 0;
+            bool hasCollision = collisionMesh != null
+                && _rt.TryGetCachedMesh(collisionMesh, out collisionRes!)
+                && collisionRes.IndexCount > 0;
+            if (!hasGrid && !hasCollision) return;
+            if (!OverlayMsaaReady) return;
 
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                 ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
@@ -523,9 +528,18 @@ namespace Virtual3D.Draw
 
             var mvp = view * proj;
             Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
-            Hal(cmd).BindVertexBuffer(0, HalBuffer(res.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
-            Hal(cmd).BindIndexBuffer(HalBuffer(res.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
-            Hal(cmd).DrawIndexed(res.IndexCount, 1, 0, 0, 0);
+            if (hasGrid)
+            {
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(res.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(res.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(res.IndexCount, 1, 0, 0, 0);
+            }
+            if (hasCollision)
+            {
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(collisionRes.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(collisionRes.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(collisionRes.IndexCount, 1, 0, 0, 0);
+            }
             Hal(cmd).EndRendering();
             _overlayMsaaColorLayout = ImageLayout.ColorAttachmentOptimal;
 

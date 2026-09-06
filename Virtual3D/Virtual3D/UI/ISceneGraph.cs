@@ -813,6 +813,8 @@ namespace VirtualEditor.UI
             newNode.Interaction = oldNode.Interaction;
             newNode.InteractionRange = oldNode.InteractionRange;
             newNode.InteractionCollision = oldNode.InteractionCollision;
+            newNode.UseOnce = oldNode.UseOnce;
+            newNode.DisplayInteraction = oldNode.DisplayInteraction;
             newNode.PhysicsType = oldNode.PhysicsType;
             newNode.IsStatic = oldNode.IsStatic;
             newNode.Friction = oldNode.Friction;

@@ -22,6 +22,12 @@ namespace VirtualEditor.UI
         /// <summary>Starting folder, or a file path whose directory is used (fallback when no memory).</summary>
         public string? InitialDirectory { get; set; }
 
+        /// <summary>
+        /// When true (default), remembered paths outside the current project root are ignored
+        /// and the browser opens at the project root / <see cref="InitialDirectory"/> instead.
+        /// </summary>
+        public bool ClampToProjectRoot { get; set; } = true;
+
         /// <summary>Initial value for the file name field.</summary>
         public string? InitialFileName { get; set; }
 

@@ -1,5 +1,5 @@
 {
-  "Version": 3,
+  "Version": 4,
   "ActiveGameCameraNodeName": "FPS Camera",
   "SceneHud": "GameHud",
   "ConversationUI": "ui/GameConv.ui",
@@ -8,17 +8,17 @@
   "GuiFontPath": "assets/Neuropol X Rg.otf",
   "NavigationPath": null,
   "EditorCameraPosition": {
-    "X": -5.45676,
-    "Y": 4.2736464,
-    "Z": 8.587683
+    "X": -1.2485839,
+    "Y": 4.3698134,
+    "Z": 4.0148067
   },
-  "EditorCameraYaw": 14.400024,
-  "EditorCameraPitch": -0.1887957,
+  "EditorCameraYaw": 12.780031,
+  "EditorCameraPitch": -0.25879562,
   "EditorCameraSettings": {
     "FieldOfView": 60,
     "NearPlane": 0.1,
     "FarPlane": 1000,
-    "AspectRatio": 1.7048635,
+    "AspectRatio": 1.3941369,
     "EnableDepthOfField": false,
     "FocusDistance": 5,
     "FocusRange": 2.5,
@@ -41,6 +41,8 @@
     "HalfResShading": false,
     "HalfResResolve": false,
     "ResolveTileSkip": false,
+    "SceneMsaaQuality": 0,
+    "OverlayMsaaQuality": 0,
     "EnableCinematicSSR": false,
     "EnableGtao": true,
     "GtaoRadius": 1.25,
@@ -54,6 +56,12 @@
     "OdoRefineHysteresisPixels": 0.125,
     "DisableCommandCache": false,
     "EnableVolumetricFog": false,
+    "VolumetricShadowContrast": 1.85,
+    "VolumetricShadowSoftness": 0.72,
+    "VolumetricShadowFloor": 0.04,
+    "VolumetricScatteringScale": 1,
+    "EnableVolumetricTemporal": true,
+    "VolumetricTemporalBlend": 0.07,
     "EnableEmissiveBloom": true,
     "EmissiveBloomIntensity": 1.35,
     "EmissiveBloomBlurRadius": 2,
@@ -107,8 +115,131 @@
     "EnableEpipolarShafts": true,
     "EpipolarShaftIntensity": 0.95,
     "ShaftCookieContrast": 2.2,
-    "ShaftContrast": 2
+    "ShaftContrast": 2,
+    "RainEnabled": false,
+    "RainIntensity": 0.55,
+    "RainWind": {
+      "X": 1.8,
+      "Y": 0,
+      "Z": 0.4
+    },
+    "RainPuddleAmount": 0.85,
+    "RainPuddleRadius": 44,
+    "RainPuddleFadeSeconds": 0.8,
+    "RainIndoorOcclusion": true,
+    "RainSplashes": true,
+    "RainLensFlecks": true,
+    "RainVolumeHaze": true,
+    "RainVolumeStrength": 1,
+    "RainLensStrength": 1,
+    "RainBoxHeight": 32,
+    "RainFallSpeedBase": 6.6,
+    "RainFallSpeedBoost": 3.2,
+    "RainStreakDensity": 1,
+    "RainSplashRate": 1,
+    "RainWetnessGain": 0.35,
+    "RainWetnessLoss": 0.12,
+    "RtSetup": 0,
+    "RtReflectionQuality": 0,
+    "RtBounceCount": 2,
+    "RtMaxRayDistance": 10000,
+    "RtShadowRayBias": 0.01,
+    "RtEnableReflections": true,
+    "RtEnableBillboardReflections": true,
+    "RtEnableShadows": true,
+    "RtRoughnessScale": 1,
+    "RtRoughnessBias": 0,
+    "RtMetallicScale": 1,
+    "RtMetallicBias": 0,
+    "RtReflectionSoftness": 0,
+    "RtReflectionMetallicMin": 0.01,
+    "RtEnableDielectricReflections": false,
+    "RtIndirectScale": 1,
+    "RtEnvIntensity": 0,
+    "RtEnableDenoise": true,
+    "RtDenoisePasses": 4,
+    "RtEnableFireflyClamp": true,
+    "RtFireflyThreshold": 1.5,
+    "RtFireflyMix": 0.9,
+    "RtSpatialStrength": 1,
+    "RtDepthSensitivity": 1,
+    "RtNormalSensitivity": 1,
+    "RtLumaSensitivity": 1,
+    "RtEnableTemporal": true,
+    "RtTemporalHistory": 0.92
   },
+  "PostProcesses": [
+    {
+      "TypeName": "Virtual3D.World.CinematicSSR",
+      "Enabled": false,
+      "Properties": {
+        "Intensity": 1,
+        "MaxSteps": 300,
+        "Thickness": 0.5,
+        "DebugMode": 0
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.RainPuddlePostProcess",
+      "Enabled": false,
+      "Properties": {}
+    },
+    {
+      "TypeName": "Virtual3D.World.RainVolumePostProcess",
+      "Enabled": false,
+      "Properties": {}
+    },
+    {
+      "TypeName": "Virtual3D.World.RainLensPostProcess",
+      "Enabled": false,
+      "Properties": {}
+    },
+    {
+      "TypeName": "Virtual3D.World.CinematicMotionBlur",
+      "Enabled": false,
+      "Properties": {
+        "ShutterAngle": 0.5,
+        "SampleCount": 64,
+        "Strength": 1,
+        "DebugMode": 0
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.BloomPostProcess",
+      "Enabled": false,
+      "Properties": {
+        "Threshold": 0.9,
+        "SoftKnee": 0.4,
+        "Intensity": 0.85,
+        "Scatter": 1.15,
+        "ClampMax": 30,
+        "Tint": {
+          "X": 1,
+          "Y": 1,
+          "Z": 1
+        },
+        "AnamorphicIntensity": 0.3,
+        "AnamorphicStretch": 0.75,
+        "AnamorphicTint": {
+          "X": 0.55,
+          "Y": 0.55,
+          "Z": 1
+        }
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.AcesTonemapPostProcess",
+      "Enabled": false,
+      "Properties": {
+        "Preset": 0,
+        "Exposure": 1,
+        "Contrast": 1,
+        "Saturation": 1
+      }
+    }
+  ],
+  "CollapsedFolders": null,
+  "SceneFolders": null,
   "Roots": [
     {
       "Name": "Room7",
@@ -147,7 +278,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -189,7 +324,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -245,7 +384,11 @@
           "Interaction": true,
           "InteractionRange": 3,
           "InteractionCollision": "Cube",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -266,7 +409,8 @@
               "CameraSettings": null,
               "Properties": {
                 "Name": "FanSwitchInteraction",
-                "IsActive": true
+                "IsActive": true,
+                "ColliderForPlayer": false
               }
             }
           ],
@@ -311,7 +455,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -346,7 +494,8 @@
                 "FanSpeed": 0,
                 "ActualSpeed": 0,
                 "FanSound": "ref_node:id:c1755f3075a84097919c8b67221ea94d",
-                "Smoke": "ref_node:id:e65748677f124d54b5590b90f33f6e38"
+                "Smoke": "ref_node:id:e65748677f124d54b5590b90f33f6e38",
+                "ColliderForPlayer": false
               }
             }
           ],
@@ -391,7 +540,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -447,7 +600,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -503,7 +660,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -559,7 +720,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -625,7 +790,11 @@
           "Interaction": true,
           "InteractionRange": 3,
           "InteractionCollision": "Cube",
+          "UseOnce": true,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -647,7 +816,8 @@
               "Properties": {
                 "Name": "TestNodeInteraction",
                 "IsActive": true,
-                "TargetLight": "ref_comp:id:d533a71746fd42e78ae406ed96ebaeb2#GameLight3D"
+                "TargetLight": "ref_comp:id:d533a71746fd42e78ae406ed96ebaeb2#GameLight3D",
+                "ColliderForPlayer": false
               }
             }
           ],
@@ -692,7 +862,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -748,7 +922,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [],
           "Interactions": [],
@@ -790,7 +968,11 @@
               "Interaction": false,
               "InteractionRange": 3,
               "InteractionCollision": "Tris",
+              "UseOnce": false,
+              "DisplayInteraction": true,
               "CollisionLayer": 1,
+              "FolderName": "",
+              "IsVisible": true,
               "Properties": {},
               "Components": [],
               "Interactions": [],
@@ -832,7 +1014,11 @@
                   "Interaction": false,
                   "InteractionRange": 3,
                   "InteractionCollision": "Tris",
+                  "UseOnce": false,
+                  "DisplayInteraction": true,
                   "CollisionLayer": 1,
+                  "FolderName": "",
+                  "IsVisible": true,
                   "Properties": {},
                   "Components": [],
                   "Interactions": [],
@@ -874,7 +1060,11 @@
                       "Interaction": false,
                       "InteractionRange": 3,
                       "InteractionCollision": "Tris",
+                      "UseOnce": false,
+                      "DisplayInteraction": true,
                       "CollisionLayer": 1,
+                      "FolderName": "",
+                      "IsVisible": true,
                       "Properties": {},
                       "Components": [],
                       "Interactions": [],
@@ -916,7 +1106,11 @@
                           "Interaction": true,
                           "InteractionRange": 3,
                           "InteractionCollision": "Tris",
+                          "UseOnce": false,
+                          "DisplayInteraction": true,
                           "CollisionLayer": 1,
+                          "FolderName": "",
+                          "IsVisible": true,
                           "Properties": {},
                           "Components": [
                             {
@@ -941,7 +1135,8 @@
                                 "RingSound": "ref_node:id:e9038df630274ab6a82702eba5460d93",
                                 "RingLight": "ref_comp:id:a5abee59489940abb1cb9203ca31a9f8#GameLight3D",
                                 "FlashIntensity": 50.37037,
-                                "EventPath": "assets/Events/AnswerPhone.event"
+                                "EventPath": "assets/Events/AnswerPhone.event",
+                                "ColliderForPlayer": false
                               }
                             }
                           ],
@@ -1002,7 +1197,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [],
           "Interactions": [],
@@ -1047,7 +1246,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1103,7 +1306,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1159,7 +1366,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1215,7 +1426,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1271,7 +1486,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1327,7 +1546,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1383,7 +1606,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1439,7 +1666,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1495,7 +1726,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1555,7 +1790,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [
         {
@@ -1624,7 +1863,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 2,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {
         "MoveSpeed": 6,
         "JumpSpeed": 5.5,
@@ -1633,6 +1876,7 @@
         "MaxPitchDegrees": 89,
         "CapsuleRadius": 0.35,
         "CapsuleCylinderHeight": 1.1,
+        "IsPlayer": true,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -1688,7 +1932,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -1730,13 +1978,13 @@
       },
       "EulerRotation": {
         "X": -2.6966782,
-        "Y": -1.7188458,
-        "Z": 3.0048753E-08
+        "Y": -1.7188468,
+        "Z": 7.345251E-08
       },
       "RotationQuat": {
         "X": -0.02352814,
-        "Y": -0.014995045,
-        "Z": -0.00035294265,
+        "Y": -0.014995053,
+        "Z": -0.00035294247,
         "W": 0.99961066
       },
       "LocalScale": {
@@ -1755,7 +2003,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [
         {
@@ -1818,12 +2070,17 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {
         "LayerDisplayNames": "Smoke (Small)",
         "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022quad.smoke_small\u0022,\r\n    \u0022Name\u0022: \u0022Smoke (Small)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022loop\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Smoke (Small)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022quad\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 18,\r\n        \u0022Lifetime\u0022: 3.2,\r\n        \u0022Size\u0022: 0.18,\r\n        \u0022MaxParticles\u0022: 2048,\r\n        \u0022TexturePath\u0022: \u0022game/fx/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0.5,\r\n          0.5,\r\n          0.52,\r\n          0.28\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          0.3,\r\n          0.3,\r\n          0.32,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          0.489,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0,\r\n        \u0022InitialVelocityMin\u0022: [\r\n          -0.12,\r\n          0.408,\r\n          -0.12\r\n        ],\r\n        \u0022InitialVelocityMax\u0022: [\r\n          0.12,\r\n          0.57,\r\n          0.12\r\n        ],\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 0,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: true,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.12,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.7,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
         "FxAssetPath": "game/fx3d/smoke.FX.particlefx.json",
         "AutoDestroyWhenFinished": false,
+        "IsPlayer": false,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -1882,12 +2139,17 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {
         "LayerDisplayNames": "Smoke (Small)",
         "SceneFxOverrides": "[\r\n  {\r\n    \u0022TemplateId\u0022: \u0022quad.smoke_small\u0022,\r\n    \u0022Name\u0022: \u0022Smoke (Small)\u0022,\r\n    \u0022PlaybackMode\u0022: \u0022loop\u0022,\r\n    \u0022SceneBeginMode\u0022: \u0022begin\u0022,\r\n    \u0022LocalPosition\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022EulerRotation\u0022: [\r\n      0,\r\n      0,\r\n      0\r\n    ],\r\n    \u0022LocalScale\u0022: [\r\n      1,\r\n      1,\r\n      1\r\n    ],\r\n    \u0022Layers\u0022: [\r\n      {\r\n        \u0022Id\u0022: \u0022\u0022,\r\n        \u0022Name\u0022: \u0022Smoke (Small)\u0022,\r\n        \u0022Category\u0022: \u0022Misc\u0022,\r\n        \u0022VisualType\u0022: \u0022quad\u0022,\r\n        \u0022IsHiddenFromBrowser\u0022: false,\r\n        \u0022Layers\u0022: [],\r\n        \u0022SpawnMode\u0022: \u0022constant\u0022,\r\n        \u0022SpawnDurationSeconds\u0022: 0,\r\n        \u0022BurstSpawnCount\u0022: 0,\r\n        \u0022SpawnRate\u0022: 18,\r\n        \u0022Lifetime\u0022: 3.2,\r\n        \u0022Size\u0022: 0.18,\r\n        \u0022MaxParticles\u0022: 2048,\r\n        \u0022TexturePath\u0022: \u0022game/fx/particle.png\u0022,\r\n        \u0022StartColor\u0022: [\r\n          0.5,\r\n          0.5,\r\n          0.52,\r\n          0.28\r\n        ],\r\n        \u0022EndColor\u0022: [\r\n          0.3,\r\n          0.3,\r\n          0.32,\r\n          0\r\n        ],\r\n        \u0022InitialVelocity\u0022: [\r\n          0,\r\n          0.489,\r\n          0\r\n        ],\r\n        \u0022VelocityVariance\u0022: 0,\r\n        \u0022InitialVelocityMin\u0022: [\r\n          -0.12,\r\n          0.408,\r\n          -0.12\r\n        ],\r\n        \u0022InitialVelocityMax\u0022: [\r\n          0.12,\r\n          0.57,\r\n          0.12\r\n        ],\r\n        \u0022SpawnRadius\u0022: 0,\r\n        \u0022GravityScale\u0022: 0,\r\n        \u0022GravityEnabled\u0022: true,\r\n        \u0022OrientationMode\u0022: \u0022faceCamera\u0022,\r\n        \u0022StaticEulerDegrees\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022EndSize\u0022: 0,\r\n        \u0022SizeInertia\u0022: 1,\r\n        \u0022SpeedMultiplier\u0022: 1,\r\n        \u0022CollideWithScene\u0022: true,\r\n        \u0022CollisionResponse\u0022: \u0022stickSlide\u0022,\r\n        \u0022CollisionFriction\u0022: 0.35,\r\n        \u0022CollisionRestitution\u0022: 0.3,\r\n        \u0022CollisionRadius\u0022: 0.05,\r\n        \u0022RibbonWidth\u0022: 0.12,\r\n        \u0022NodeSpacing\u0022: 0.08,\r\n        \u0022Stiffness\u0022: 0.85,\r\n        \u0022TrailDrag\u0022: 2.5,\r\n        \u0022MaxTrailLength\u0022: 0.7,\r\n        \u0022TipDriven\u0022: false,\r\n        \u0022BranchCount\u0022: 3,\r\n        \u0022BranchGrowDuration\u0022: 0.06,\r\n        \u0022HoldDuration\u0022: 0.35,\r\n        \u0022FadeOutDuration\u0022: 0.5,\r\n        \u0022DisplacementScale\u0022: 0.35,\r\n        \u0022Chaos\u0022: 4.5,\r\n        \u0022SegmentLength\u0022: 0.25,\r\n        \u0022TargetOffset\u0022: [\r\n          0,\r\n          4,\r\n          0\r\n        ],\r\n        \u0022CoreColor\u0022: [\r\n          0.7,\r\n          0.9,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022GlowColor\u0022: [\r\n          0.2,\r\n          0.5,\r\n          1,\r\n          0.35\r\n        ],\r\n        \u0022DirectionSpreadDegrees\u0022: 0,\r\n        \u0022FollowShieldRippleFront\u0022: false,\r\n        \u0022RippleFollowReach\u0022: 1,\r\n        \u0022HexSize\u0022: 0.35,\r\n        \u0022LineWidth\u0022: 0.12,\r\n        \u0022RippleSpeed\u0022: 2.5,\r\n        \u0022RippleWidth\u0022: 0.18,\r\n        \u0022ImpactIntensity\u0022: 1,\r\n        \u0022IdleShell\u0022: false,\r\n        \u0022ShellColor\u0022: [\r\n          0.25,\r\n          0.75,\r\n          1,\r\n          0.22\r\n        ],\r\n        \u0022RippleColor\u0022: [\r\n          0.55,\r\n          0.95,\r\n          1,\r\n          1\r\n        ],\r\n        \u0022InternalHexStrength\u0022: 0,\r\n        \u0022InternalHexColor\u0022: [\r\n          0.25,\r\n          0.78,\r\n          1\r\n        ],\r\n        \u0022MeshPath\u0022: \u0022\u0022,\r\n        \u0022StartRadius\u0022: 0.32,\r\n        \u0022NozzleSize\u0022: 0.32,\r\n        \u0022EndRadius\u0022: 0.08,\r\n        \u0022Length\u0022: 1.8,\r\n        \u0022DiamondCount\u0022: 7,\r\n        \u0022DiamondSpacing\u0022: 0.08,\r\n        \u0022DiamondBrightness\u0022: 1.55,\r\n        \u0022FlickerSpeed\u0022: 12,\r\n        \u0022Opacity\u0022: 1,\r\n        \u0022EmissiveStrength\u0022: 1.35,\r\n        \u0022SoftDepthFade\u0022: 0.35,\r\n        \u0022BlendMode\u0022: \u0022additive\u0022,\r\n        \u0022EnableRibbon\u0022: true,\r\n        \u0022RibbonNodeSpacing\u0022: 0.035,\r\n        \u0022RibbonLifetime\u0022: 0.55,\r\n        \u0022RibbonMaxTrailLength\u0022: 0.7,\r\n        \u0022RibbonStartColor\u0022: [\r\n          1,\r\n          0.55,\r\n          0.2,\r\n          0.75\r\n        ],\r\n        \u0022RibbonEndColor\u0022: [\r\n          1,\r\n          0.25,\r\n          0.05,\r\n          0\r\n        ],\r\n        \u0022LocalOffset\u0022: [\r\n          0,\r\n          0,\r\n          0\r\n        ],\r\n        \u0022RadiusScaleReference\u0022: 0\r\n      }\r\n    ],\r\n    \u0022Children\u0022: []\r\n  }\r\n]",
         "FxAssetPath": "game/fx3d/smoke.FX.particlefx.json",
         "AutoDestroyWhenFinished": false,
+        "IsPlayer": false,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -1946,7 +2208,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {
         "AudioPath": "assets/sounds/fan.mp3",
         "Volume": 1,
@@ -1954,7 +2220,9 @@
         "Looping": true,
         "MaxDistance": 50,
         "StartOnPlay": true,
+        "MixInCineExport": false,
         "AffectedByTimeTracks": true,
+        "IsPlayer": false,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -2013,7 +2281,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [
         {
@@ -2082,7 +2354,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {
         "AudioPath": "assets/sounds/ring.mp3",
         "Volume": 2.6666667,
@@ -2090,7 +2366,9 @@
         "Looping": true,
         "MaxDistance": 50,
         "StartOnPlay": false,
+        "MixInCineExport": false,
         "AffectedByTimeTracks": true,
+        "IsPlayer": false,
         "BlendSpaceCoord": {
           "X": 0,
           "Y": 0
@@ -2149,7 +2427,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2191,7 +2473,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2251,7 +2537,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2293,7 +2583,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2353,7 +2647,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2395,7 +2693,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2455,7 +2757,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2497,7 +2803,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2557,7 +2867,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2599,7 +2913,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2659,7 +2977,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2675,15 +2997,15 @@
             "Z": 6.925791
           },
           "EulerRotation": {
-            "X": -3.4150944E-06,
-            "Y": 136.69191,
-            "Z": -26.440704
+            "X": 3.4150944E-06,
+            "Y": 136.69193,
+            "Z": -26.440702
           },
           "RotationQuat": {
-            "X": -0.21255732,
-            "Y": 0.90479696,
-            "Z": -0.08438938,
-            "W": 0.35922197
+            "X": -0.2125573,
+            "Y": 0.904797,
+            "Z": -0.08438937,
+            "W": 0.35922176
           },
           "LocalScale": {
             "X": 100,
@@ -2701,7 +3023,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [],
           "Interactions": [],
@@ -2722,7 +3048,7 @@
           "EulerRotation": {
             "X": 37.19464,
             "Y": 104.53222,
-            "Z": -3.9727507
+            "Z": -3.9727485
           },
           "RotationQuat": {
             "X": 0.16907574,
@@ -2746,7 +3072,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [],
           "Interactions": [],
@@ -2766,14 +3096,14 @@
           },
           "EulerRotation": {
             "X": -90,
-            "Y": -9.538068,
+            "Y": -9.538074,
             "Z": 0
           },
           "RotationQuat": {
-            "X": -0.7046588,
-            "Y": -0.05878835,
-            "Z": -0.058788344,
-            "W": 0.70465875
+            "X": -0.70465887,
+            "Y": -0.058788374,
+            "Z": -0.058788374,
+            "W": 0.7046586
           },
           "LocalScale": {
             "X": 1,
@@ -2791,7 +3121,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2836,12 +3170,12 @@
       },
       "EulerRotation": {
         "X": -0,
-        "Y": 89.999985,
+        "Y": 89.99998,
         "Z": 0
       },
       "RotationQuat": {
         "X": 0,
-        "Y": 0.7071067,
+        "Y": 0.70710665,
         "Z": 0,
         "W": 0.7071069
       },
@@ -2861,7 +3195,11 @@
       "Interaction": false,
       "InteractionRange": 3,
       "InteractionCollision": "Tris",
+      "UseOnce": false,
+      "DisplayInteraction": true,
       "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
       "Properties": {},
       "Components": [],
       "Interactions": [],
@@ -2903,7 +3241,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2959,7 +3301,11 @@
           "Interaction": false,
           "InteractionRange": 3,
           "InteractionCollision": "Tris",
+          "UseOnce": false,
+          "DisplayInteraction": true,
           "CollisionLayer": 1,
+          "FolderName": "",
+          "IsVisible": true,
           "Properties": {},
           "Components": [
             {
@@ -2989,6 +3335,87 @@
           "MeshRenderKinds": null
         }
       ],
+      "MeshAttachments": null,
+      "MeshRenderKinds": null
+    },
+    {
+      "Name": "Collision Box",
+      "StableId": "b150193e5aaf45b9a77e5a75691f7e5a",
+      "Type": "CollisionBoxNode",
+      "IsActive": true,
+      "LocalPosition": {
+        "X": -1.4941556,
+        "Y": 2.648181,
+        "Z": 0.18945849
+      },
+      "EulerRotation": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "RotationQuat": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0,
+        "W": 1
+      },
+      "LocalScale": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "RenderKind": "Rasterizer",
+      "PhysicsType": "None",
+      "IsStatic": true,
+      "Friction": 0.2,
+      "Restitution": 0.6,
+      "UseODO": false,
+      "EnvironmentMapping": true,
+      "CastShadows": true,
+      "Interaction": true,
+      "InteractionRange": 8,
+      "InteractionCollision": "Cube",
+      "UseOnce": true,
+      "DisplayInteraction": false,
+      "CollisionLayer": 1,
+      "FolderName": "",
+      "IsVisible": true,
+      "Properties": {
+        "HalfExtents": {
+          "X": 1.279316,
+          "Y": 0.5,
+          "Z": 1.3982388
+        },
+        "IsPlayer": false,
+        "BlendSpaceCoord": {
+          "X": 0,
+          "Y": 0
+        },
+        "LinearVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "AngularVelocity": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        }
+      },
+      "Components": [],
+      "Interactions": [
+        {
+          "Type": "EnterLeftTestInteraction",
+          "IsEnabled": true,
+          "CameraSettings": null,
+          "Properties": {
+            "Name": "EnterLeftTestInteraction",
+            "IsActive": true,
+            "ColliderForPlayer": false
+          }
+        }
+      ],
+      "Children": [],
       "MeshAttachments": null,
       "MeshRenderKinds": null
     }

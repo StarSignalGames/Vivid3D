@@ -41,7 +41,19 @@ namespace VirtualEditor
             graph.InvalidateBVH();
             graph.InvalidateTransformCache();
             GlobalWindows.SceneView?.GameRenderer?.InvalidateCache();
-            GlobalWindows.SceneView?.GameRenderer?.Bake(graph);
+
+            var sceneView = GlobalWindows.SceneView;
+            var renderer = sceneView?.GameRenderer;
+            if (renderer is Virtual3D.Draw.GameRenderer csharp && csharp.IsRenderTaskInFlight)
+            {
+                // Bake no-ops while a frame is in flight — queue for the next idle frame.
+                sceneView!.RequestDeferredBake(graph);
+            }
+            else
+            {
+                renderer?.Bake(graph);
+            }
+
             GlobalWindows.Properties?.ForceRefresh();
         }
 

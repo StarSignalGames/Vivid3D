@@ -12,7 +12,7 @@ namespace Virtual3D.World
     /// </summary>
     public static class DebugDraw
     {
-        public enum PrimKind { Line, Ray, Sphere, Box, Axes, Capsule }
+        public enum PrimKind { Line, Ray, Sphere, Box, OrientedBox, Axes, Capsule }
 
         public struct Prim
         {
@@ -24,7 +24,7 @@ namespace Virtual3D.World
             public float Remaining;
             /// <summary>For <see cref="PrimKind.Capsule"/>: cylinder half-height (excluding caps).</summary>
             public float HalfHeight;
-            /// <summary>For <see cref="PrimKind.Capsule"/>: orientation (identity = Y-up).</summary>
+            /// <summary>For <see cref="PrimKind.Capsule"/> / <see cref="PrimKind.OrientedBox"/>: orientation.</summary>
             public Quaternion Rotation;
         }
 
@@ -57,6 +57,18 @@ namespace Virtual3D.World
                 A = center,
                 B = halfExtents,
                 Color = color ?? new Vector4(1f, 0.85f, 0.2f, 1f),
+                Remaining = duration
+            });
+
+        /// <summary>Wireframe box oriented by <paramref name="rotation"/> (half-extents in local space).</summary>
+        public static void OrientedBox(Vector3 center, Quaternion rotation, Vector3 halfExtents, Vector4? color = null, float duration = 0f) =>
+            Add(new Prim
+            {
+                Kind = PrimKind.OrientedBox,
+                A = center,
+                B = halfExtents,
+                Rotation = rotation,
+                Color = color ?? new Vector4(0.25f, 0.95f, 0.45f, 1f),
                 Remaining = duration
             });
 
@@ -144,6 +156,9 @@ namespace Virtual3D.World
                     case PrimKind.Box:
                         DrawBox(renderer, vp, viewportSize, p.A, p.B, p.Color);
                         break;
+                    case PrimKind.OrientedBox:
+                        DrawOrientedBox(renderer, vp, viewportSize, p.A, p.Rotation, p.B, p.Color);
+                        break;
                     case PrimKind.Axes:
                         DrawWorldLine(renderer, vp, viewportSize, p.A, p.A + Vector3.UnitX * p.Radius, new Vector4(1, 0.2f, 0.2f, 1));
                         DrawWorldLine(renderer, vp, viewportSize, p.A, p.A + Vector3.UnitY * p.Radius, new Vector4(0.2f, 1, 0.2f, 1));
@@ -195,6 +210,25 @@ namespace Virtual3D.World
             for (int y = -1; y <= 1; y += 2)
             for (int z = -1; z <= 1; z += 2)
                 corners[i++] = center + new Vector3(x * he.X, y * he.Y, z * he.Z);
+
+            void Edge(int a, int b) => DrawWorldLine(r, vp, vpSize, corners[a], corners[b], color);
+            Edge(0, 1); Edge(1, 3); Edge(3, 2); Edge(2, 0);
+            Edge(4, 5); Edge(5, 7); Edge(7, 6); Edge(6, 4);
+            Edge(0, 4); Edge(1, 5); Edge(2, 6); Edge(3, 7);
+        }
+
+        private static void DrawOrientedBox(
+            Draw2D r, Matrix4 vp, Vector2 vpSize, Vector3 center, Quaternion rotation, Vector3 he, Vector4 color)
+        {
+            Vector3[] corners = new Vector3[8];
+            int i = 0;
+            for (int x = -1; x <= 1; x += 2)
+            for (int y = -1; y <= 1; y += 2)
+            for (int z = -1; z <= 1; z += 2)
+            {
+                Vector3 local = new Vector3(x * he.X, y * he.Y, z * he.Z);
+                corners[i++] = center + Vector3.Transform(local, rotation);
+            }
 
             void Edge(int a, int b) => DrawWorldLine(r, vp, vpSize, corners[a], corners[b], color);
             Edge(0, 1); Edge(1, 3); Edge(3, 2); Edge(2, 0);

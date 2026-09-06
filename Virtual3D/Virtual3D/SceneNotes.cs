@@ -179,8 +179,11 @@ namespace VirtualEditor
             }
         }
 
-        public static string GetNotesPath(string scenePath) =>
-            Path.ChangeExtension(scenePath, ".notes");
+        public static string GetNotesPath(string scenePath)
+        {
+            string absolute = Virtual3D.Core.ResourceManager.ResolveWritablePath(scenePath);
+            return Path.ChangeExtension(absolute, ".notes");
+        }
 
         public static float WorldHalfWidth(CameraComponent camera, float distance, float viewportHeight)
         {

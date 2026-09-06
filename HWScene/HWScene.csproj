@@ -270,6 +270,7 @@
     <Compile Include="GameHud.cs" Link="Nodes\GameHud.cs" />
     <Compile Include="assets\Materials\matrt1.cs" Link="Materials\matrt1.cs" />
     <Compile Include="Interactions\DrobeInteraction.cs" Link="Interactions\DrobeInteraction.cs" />
+    <Compile Include="Interactions\EnterLeftTestInteraction.cs" Link="Interactions\EnterLeftTestInteraction.cs" />
     <Compile Include="Interactions\FanInteraction.cs" Link="Interactions\FanInteraction.cs" />
     <Compile Include="Interactions\FanSwitchInteraction.cs" Link="Interactions\FanSwitchInteraction.cs" />
     <Compile Include="Interactions\PhoneInteraction.cs" Link="Interactions\PhoneInteraction.cs" />

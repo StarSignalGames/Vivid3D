@@ -47,11 +47,7 @@ namespace Virtual3D.Core
         {
             EnableFileLogs = false;
             EnableVerboseConsole = false;
-            // TEMP DIAGNOSTIC: default console profiling on so the 1Hz frame-time breakdown
-            // shows up in the Console Output panel without extra setup. GameManager.Initialize()
-            // calls ApplyDefaults() during editor startup, which was clobbering Program.cs's
-            // explicit SetConsoleProfiling(true) — revert to false once the ~60 FPS cap is found.
-            EnableConsoleProfiling = true;
+            EnableConsoleProfiling = false;
             ApplyProfilerFlags();
         }
 

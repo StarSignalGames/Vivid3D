@@ -357,5 +357,14 @@ namespace Virtual3D.World
             controller.EnsureSetup();
             return controller;
         }
+
+        public static CollisionBoxNode CreateCollisionBox(float size = 1.0f)
+        {
+            float half = MathF.Max(0.05f, size * 0.5f);
+            return new CollisionBoxNode
+            {
+                HalfExtents = new Vector3(half)
+            };
+        }
     }
 }

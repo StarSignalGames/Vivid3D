@@ -88,6 +88,10 @@ namespace Virtual3D.Draw
         private bool _puddleHalfReady;
         private bool _puddleHalfNeedsInit;
 
+        // Lens drip clock: advances only when not looking mostly up, so flecks freeze in place.
+        private float _lensAnimTime;
+        private float _lensLastWallSec = -1f;
+
         private Pipeline _clearPipe, _splatPipe, _preparePipe, _wetPipe, _wavePipe, _puddlePipe, _puddleResolvePipe, _lensPipe, _volumePipe;
         private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _wetLayout, _waveLayout, _puddleLayout, _puddleResolveLayout, _lensLayout, _volumeLayout;
         private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _wetSetLayout, _waveSetLayout, _puddleSetLayout, _puddleResolveSetLayout, _lensSetLayout, _volumeSetLayout;
@@ -542,12 +546,31 @@ namespace Virtual3D.Draw
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _lensPipe);
             _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _lensLayout, 0, 1, in _lensSet, 0, null);
             float aspect = screenSize.Y > 1f ? screenSize.X / screenSize.Y : 1f;
+            float facing = Math.Clamp(lookUp, 0f, 1f);
+            float wall = (float)DateTime.UtcNow.TimeOfDay.TotalSeconds;
+            if (_lensLastWallSec < 0f)
+            {
+                _lensLastWallSec = wall;
+                _lensAnimTime = wall;
+            }
+            else
+            {
+                float dt = wall - _lensLastWallSec;
+                if (dt < 0f)
+                    dt += 86400f;
+                if (dt > 0.25f)
+                    dt = 0.25f;
+                _lensLastWallSec = wall;
+                // Facing >= 0.9 (mostly looking up): freeze drip/ripple motion in place.
+                if (facing < 0.9f)
+                    _lensAnimTime += dt;
+            }
             var pc = new LensPush
             {
                 IntensityTime = new Vector4(
                     RainWeatherSettings.LiveIntensity * Math.Clamp(RainWeatherSettings.LensStrength, 0f, 2f),
-                    (float)DateTime.UtcNow.TimeOfDay.TotalSeconds,
-                    Math.Clamp(lookUp, 0f, 1f),
+                    _lensAnimTime,
+                    facing,
                     aspect),
                 ScreenSize = screenSize,
                 OriginSize = new Vector4(

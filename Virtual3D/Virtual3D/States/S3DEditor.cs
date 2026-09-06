@@ -129,6 +129,8 @@ namespace VirtualEditor.States
 
             Virtual3D.Draw.VulkanRasterManager.GetGridMesh = EditorGlobals.GetViewportGridMesh;
             Virtual3D.Draw.VulkanRasterManager.GetSceneNotesMesh = SceneNotes.GetViewportMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetCollisionBoxOverlayMesh = CollisionBoxOverlay.GetCapturedMesh;
+            Virtual3D.Draw.VulkanRasterManager.CaptureCollisionBoxOverlay = CollisionBoxOverlay.CaptureForFrame;
 
             MemoryPressure.Exhausted -= OnMemoryExhausted;
             MemoryPressure.Exhausted += OnMemoryExhausted;
@@ -844,6 +846,11 @@ namespace VirtualEditor.States
             primitiveMenu.AddItem(new IMenuItem { Text = Loc.T("Pyramid"), OnClick = () => CreatePrimitiveNode("Pyramid") });
             createMenu.AddItem(new IMenuItem(Loc.T("Add Primitive"), null) { SubMenu = primitiveMenu });
 
+            // Collisions Submenu (Box)
+            var collisionsMenu = new IVerticalMenu();
+            collisionsMenu.AddItem(new IMenuItem { Text = Loc.T("Box"), OnClick = () => CreateCollisionBoxNode() });
+            createMenu.AddItem(new IMenuItem(Loc.T("Collisions"), null) { SubMenu = collisionsMenu });
+
             // Add Terrain Submenu (Flat, Height Map, Noise)
             var terrainMenu = new IVerticalMenu();
             terrainMenu.AddItem(new IMenuItem { Text = Loc.T("Flat Terrain"),  OnClick = () => OpenFlatTerrainDialog() });
@@ -1197,8 +1204,8 @@ namespace VirtualEditor.States
         {
             if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
             {
-                WriteSceneToPath(EditorGlobals.CurrentScenePath);
-                afterSave?.Invoke();
+                if (WriteSceneToPath(EditorGlobals.CurrentScenePath))
+                    afterSave?.Invoke();
                 return;
             }
 
@@ -1213,8 +1220,9 @@ namespace VirtualEditor.States
             string? initialName = "Untitled.scene";
             if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
             {
-                initialDir = Path.GetDirectoryName(EditorGlobals.CurrentScenePath);
-                initialName = Path.GetFileName(EditorGlobals.CurrentScenePath);
+                string physical = Virtual3D.Core.ResourceManager.ResolveWritablePath(EditorGlobals.CurrentScenePath);
+                initialDir = Path.GetDirectoryName(physical) ?? GameManager.ProjectPath;
+                initialName = Path.GetFileName(physical);
             }
 
             FileBrowser.Show(UI, new FileBrowserOptions
@@ -1233,27 +1241,39 @@ namespace VirtualEditor.States
                 if (string.IsNullOrWhiteSpace(path) || EditorGlobals.CurrentGraph == null)
                     return;
 
-                WriteSceneToPath(path);
-                afterSave?.Invoke();
+                if (WriteSceneToPath(path))
+                    afterSave?.Invoke();
             });
         }
 
-        private void WriteSceneToPath(string path)
+        private bool WriteSceneToPath(string path)
         {
             if (EditorGlobals.CurrentGraph == null || string.IsNullOrWhiteSpace(path))
-                return;
+                return false;
 
-            Virtual3D.Core.SceneSerializer.SaveScene(
-                EditorGlobals.CurrentGraph,
-                path,
-                EditorGlobals.ActiveGameCamera,
-                _sceneViewWindow?.EditorCameraNode,
-                EditorGlobals.EditorCameraYaw,
-                EditorGlobals.EditorCameraPitch,
-                NavigationEditor.Settings);
-            EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
-            SceneNotes.SaveSidecar(path);
-            HistoryManager.MarkSaved();
+            string absolutePath = Virtual3D.Core.ResourceManager.ResolveWritablePath(path);
+            try
+            {
+                Virtual3D.Core.SceneSerializer.SaveScene(
+                    EditorGlobals.CurrentGraph,
+                    absolutePath,
+                    EditorGlobals.ActiveGameCamera,
+                    _sceneViewWindow?.EditorCameraNode,
+                    EditorGlobals.EditorCameraYaw,
+                    EditorGlobals.EditorCameraPitch,
+                    NavigationEditor.Settings);
+                EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(absolutePath);
+                SceneNotes.SaveSidecar(absolutePath);
+                HistoryManager.MarkSaved();
+                Console.WriteLine($"[S3DEditor] Scene saved: {absolutePath}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Save failed: {ex.Message}");
+                Notifications.Send(Loc.T("Save Failed"), ex.Message);
+                return false;
+            }
         }
 
         private void LoadScene()
@@ -1264,8 +1284,9 @@ namespace VirtualEditor.States
             string? initialName = null;
             if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
             {
-                initialDir = Path.GetDirectoryName(EditorGlobals.CurrentScenePath);
-                initialName = Path.GetFileName(EditorGlobals.CurrentScenePath);
+                string physical = Virtual3D.Core.ResourceManager.ResolveWritablePath(EditorGlobals.CurrentScenePath);
+                initialDir = Path.GetDirectoryName(physical) ?? GameManager.ProjectPath;
+                initialName = Path.GetFileName(physical);
             }
 
             FileBrowser.Show(UI, new FileBrowserOptions
@@ -1968,6 +1989,25 @@ namespace VirtualEditor.States
                 EditorGlobals.ActiveGameCamera = cam;
                 UpdateCameraSelector();
             }
+        }
+
+        private void CreateCollisionBoxNode()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            int index = 1;
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+            {
+                if (root is CollisionBoxNode)
+                    index++;
+            }
+
+            var box = PrefabGen.CreateCollisionBox(1.0f);
+            box.Name = index == 1 ? "Collision Box" : $"Collision Box {index}";
+            Vector3 spawn = GetSpawnPosition(true);
+            spawn.Y = box.HalfExtents.Y;
+            box.LocalPosition = spawn;
+            EditorNodeCommands.AddCreatedNode(box);
         }
 
         private Vector3 GetSpawnPosition(bool projectToGround)

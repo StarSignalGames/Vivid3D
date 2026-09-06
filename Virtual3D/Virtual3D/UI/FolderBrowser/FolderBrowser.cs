@@ -17,7 +17,8 @@ namespace VirtualEditor.UI
             if (onComplete == null) throw new ArgumentNullException(nameof(onComplete));
 
             var opts = options ?? new FolderBrowserOptions();
-            opts.InitialPath = BrowserPathMemory.ResolveDirectory(opts.MemoryKey, opts.InitialPath);
+            opts.InitialPath = BrowserPathMemory.ResolveDirectory(
+                opts.MemoryKey, opts.InitialPath, opts.ClampToProjectRoot);
 
             var dialog = new FolderBrowserWindow(opts, path =>
             {

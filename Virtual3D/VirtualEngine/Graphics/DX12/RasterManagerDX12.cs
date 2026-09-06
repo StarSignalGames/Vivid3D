@@ -1887,9 +1887,19 @@ namespace Virtual3D.Graphics.DX12
         /// </summary>
         private void RecordSceneNotes(CommandBuffer cmd, in Matrix4 view, in Matrix4 vulkanProj)
         {
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, VulkanRasterManager.GetSceneNotesMesh?.Invoke());
+            // Collision wires: capture + upsert on main, then depth-test like notes.
+            VulkanRasterManager.CaptureCollisionBoxOverlay?.Invoke();
+            var collision = VulkanRasterManager.GetCollisionBoxOverlayMesh?.Invoke();
+            if (collision != null)
+                UpsertMeshGpu(collision);
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, collision);
+        }
+
+        private void RecordUnlitDepthOverlayMesh(CommandBuffer cmd, in Matrix4 view, in Matrix4 vulkanProj, Mesh? mesh)
+        {
             if (_notesPipeline == null)
                 return;
-            var mesh = VulkanRasterManager.GetSceneNotesMesh?.Invoke();
             if (mesh == null || mesh.IndexCount <= 0)
                 return;
 

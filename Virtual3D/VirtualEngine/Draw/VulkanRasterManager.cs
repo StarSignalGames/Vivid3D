@@ -599,6 +599,10 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.PipelineState _halGridPipeline = null!;
         public static Func<Mesh?>? GetGridMesh;
         public static Func<Mesh?>? GetSceneNotesMesh;
+        /// <summary>Depth-tested collision-box wire overlay (editor only). Main thread captures; record thread reads.</summary>
+        public static Func<Mesh?>? GetCollisionBoxOverlayMesh;
+        /// <summary>Rebuild collision overlay on the present thread (before GPU upsert).</summary>
+        public static Action? CaptureCollisionBoxOverlay;
 
         private static bool IsExcludedFromShadowCasting(Mesh? mesh)
         {
@@ -607,6 +611,8 @@ namespace Virtual3D.Draw
             if (mesh.ExcludeFromShadows)
                 return true;
 
+            // Do not invoke GetCollisionBoxOverlayMesh here — that rebuilds/disposes the
+            // overlay mesh. Collision overlays already set ExcludeFromShadows.
             var gridMesh = GetGridMesh?.Invoke();
             if (gridMesh != null && ReferenceEquals(mesh, gridMesh))
                 return true;
@@ -1089,7 +1095,9 @@ namespace Virtual3D.Draw
             }
 
             var gridMesh = GetGridMesh?.Invoke();
-            if (gridMesh == null) return;
+            var collisionMesh = GetCollisionBoxOverlayMesh?.Invoke();
+            if (gridMesh == null && (collisionMesh == null || collisionMesh.IndexCount <= 0))
+                return;
 
             var colorAttachments = stackalloc RenderingAttachmentInfo[2];
             colorAttachments[0] = new RenderingAttachmentInfo
@@ -1140,6 +1148,8 @@ namespace Virtual3D.Draw
             Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
 
             DrawCachedUnlitMesh(cmd, gridMesh);
+            // Same depth-tested grid pass — floors/meshes occlude collision wires (HDR, pre-tonemap).
+            DrawCachedUnlitMesh(cmd, collisionMesh);
 
             Hal(cmd).EndRendering();
         }
@@ -1322,11 +1332,14 @@ namespace Virtual3D.Draw
         /// </summary>
         private void RenderSceneNotes(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
         {
+            RenderUnlitDepthOverlayMesh(cmd, proj, view, GetSceneNotesMesh?.Invoke());
+        }
+
+        private void RenderUnlitDepthOverlayMesh(CommandBuffer cmd, Matrix4 proj, Matrix4 view, Mesh? mesh)
+        {
             EnsureGizmoPipelineForPresentFormat();
             if (_halNotesPipeline == null || _rt.MainSdrColorView.Handle == 0)
                 return;
-
-            var mesh = GetSceneNotesMesh?.Invoke();
             if (mesh == null || mesh.IndexCount <= 0)
                 return;
             if (!_rt.TryGetCachedMesh(mesh, out var res) || res.IndexCount == 0)
@@ -1409,6 +1422,12 @@ namespace Virtual3D.Draw
                 CaptureEditorOverlayProbes?.Invoke();
             }
             _outlineEntitySnapshots[frameIdx] = outlineIds;
+
+            // Freeze collision wires after Bake/gizmo transforms; upsert GPU verts on this thread.
+            CaptureCollisionBoxOverlay?.Invoke();
+            var collisionMesh = GetCollisionBoxOverlayMesh?.Invoke();
+            if (collisionMesh != null)
+                _rt.UpsertImportedMesh(collisionMesh);
         }
 
         private static void CaptureGizmoDrawsRecursive(GraphNode node, List<GizmoDrawSnapshot> dst)

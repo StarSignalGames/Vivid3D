@@ -63,10 +63,7 @@ namespace VirtualEditor
                 directoryOverride: null,
                 latestFileName: "editor_baseline_latest.log",
                 historyFileName: "editor_baseline.log");
-            // TEMP DIAGNOSTIC: mirrors the 1Hz profiler baseline into the Console Output panel
-            // so we can see exactly where frame time goes when Scene Graph / Content Browser /
-            // a loaded scene locks FPS to ~60. Revert to false once the cap is found.
-            EngineDiagnostics.SetConsoleProfiling(true);
+            EngineDiagnostics.SetConsoleProfiling(false);
             EngineDiagnostics.SetFileLogs(false);
 
             // Relative assets like game/particle.png resolve against process CWD.

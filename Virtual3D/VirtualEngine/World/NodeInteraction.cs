@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Virtual3D.UI;
 
 namespace Virtual3D.World
 {
@@ -11,6 +12,19 @@ namespace Virtual3D.World
     {
         [Browsable(false)]
         public GraphNode? Node { get; internal set; }
+
+        /// <summary>
+        /// When true, <see cref="Entered"/> / <see cref="Left"/> only fire for colliders whose
+        /// <see cref="GameNode.IsPlayer"/> is true (e.g. FPS Controller).
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("Only fire Entered/Left when the overlapping collider is a GameNode with IsPlayer.")]
+        public bool ColliderForPlayer { get; set; }
+
+        private bool _useSideConsumed;
+        private bool _leftConsumed;
+        private bool _hasEntered;
 
         public NodeInteraction()
         {
@@ -36,5 +50,70 @@ namespace Virtual3D.World
 
         /// <summary>Use / interact action (e.g. Use key) on this node.</summary>
         public virtual void Used() { }
+
+        /// <summary>Player entered this interaction volume (collider overlap).</summary>
+        public virtual void Entered() { }
+
+        /// <summary>Player left this interaction volume (collider overlap).</summary>
+        public virtual void Left() { }
+
+        internal void DispatchEntered()
+        {
+            if (!IsActive) return;
+            if (NodeUseOnce && _useSideConsumed) return;
+            if (NodeUseOnce) _useSideConsumed = true;
+            _hasEntered = true;
+            SafeCall(Entered, nameof(Entered));
+        }
+
+        internal void DispatchLeft()
+        {
+            if (!IsActive) return;
+            if (!_hasEntered) return;
+            if (NodeUseOnce && _leftConsumed) return;
+            if (NodeUseOnce) _leftConsumed = true;
+            _hasEntered = false;
+            SafeCall(Left, nameof(Left));
+        }
+
+        internal void DispatchClicked()
+        {
+            if (!TryConsumeUseSide()) return;
+            SafeCall(Clicked, nameof(Clicked));
+        }
+
+        internal void DispatchDoubleClicked()
+        {
+            if (!TryConsumeUseSide()) return;
+            SafeCall(DoubleClicked, nameof(DoubleClicked));
+        }
+
+        internal void DispatchUsed()
+        {
+            if (!TryConsumeUseSide()) return;
+            SafeCall(Used, nameof(Used));
+        }
+
+        private bool NodeUseOnce => Node != null && Node.UseOnce;
+
+        private bool TryConsumeUseSide()
+        {
+            if (!IsActive) return false;
+            if (NodeUseOnce && _useSideConsumed) return false;
+            if (NodeUseOnce) _useSideConsumed = true;
+            return true;
+        }
+
+        private void SafeCall(System.Action action, string label)
+        {
+            try
+            {
+                action();
+            }
+            catch (System.Exception ex)
+            {
+                System.Console.WriteLine($"[NodeInteraction] {label}() threw on {GetType().Name}: {ex.Message}");
+            }
+        }
     }
 }

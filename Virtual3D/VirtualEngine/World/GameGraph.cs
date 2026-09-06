@@ -843,6 +843,15 @@ namespace Virtual3D.World
 
         private Shape? GetShapeForNode(GraphNode node)
         {
+            if (node is CollisionBoxNode collisionBox)
+            {
+                Vector3 he = collisionBox.GetWorldHalfExtents();
+                var boxSettings = new BoxShapeSettings(new System.Numerics.Vector3(he.X, he.Y, he.Z));
+                var res = boxSettings.Create();
+                if (HasShapeError(res)) return null;
+                return res;
+            }
+
             // Cube/Sphere: prefer a mesh attached to this node so a huge child visual plane
             // (e.g. InfiniteGround) cannot become the collider AABB.
             Mesh? m = (node.PhysicsType == PhysicsType.Cube || node.PhysicsType == PhysicsType.Sphere)
@@ -1171,6 +1180,8 @@ namespace Virtual3D.World
             }
             GameManager.ActiveCinematicContext = null;
             GameManager.ActiveCinematic = null;
+
+            NodeInteractionSystem.ResetEnteredState();
 
             GlobalEventHost.Clear();
 
