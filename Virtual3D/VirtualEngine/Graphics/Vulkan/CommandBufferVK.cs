@@ -45,6 +45,20 @@ namespace Virtual3D.Graphics.Vulkan
         public override void Begin()
         {
             ThrowIfDisposed();
+            if (_recording)
+            {
+                try { _cmd.End(); }
+                catch { /* force-reset below */ }
+                _recording = false;
+            }
+
+            // Explicit reset so a prior OneTimeSubmit / aborted record cannot leave the CB
+            // in a state where vkBeginCommandBuffer fails every subsequent frame.
+            var handle = _cmd.Handle;
+            var resetResult = _api.Context.Vk.ResetCommandBuffer(handle, CommandBufferResetFlags.None);
+            if (resetResult != Result.Success)
+                throw new Exception($"Failed to reset command buffer ({resetResult}).");
+
             _cmd.Begin(CommandBufferUsageFlags.OneTimeSubmitBit);
             _boundPipeline = null;
             _boundVbo = null;

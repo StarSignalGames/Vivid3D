@@ -505,6 +505,43 @@ namespace Virtual3D.World
         }
 
         /// <summary>
+        /// Latest content end across tracks that have keyframes (clip tails included where
+        /// <see cref="CineTrackBase.Duration"/> reports them). Empty cine → 0.
+        /// Audio tracks longer than 10s are ignored (treated as background music).
+        /// </summary>
+        public float GetLastKeyframeEndTime()
+        {
+            const float musicAudioIgnoreSeconds = 10f;
+            float max = 0f;
+            bool any = false;
+            foreach (var track in Tracks)
+            {
+                if (track == null || track.KeyframeCount <= 0)
+                    continue;
+
+                float end = track.Duration;
+                if (track is CineAudioTrack && end > musicAudioIgnoreSeconds)
+                    continue;
+
+                any = true;
+                if (end > max)
+                    max = end;
+            }
+            return any ? max : 0f;
+        }
+
+        /// <summary>
+        /// Sets <see cref="Duration"/> to <paramref name="paddingSeconds"/> after the last keyframe end
+        /// and switches to manual length (<see cref="AutoDuration"/> = false).
+        /// </summary>
+        public void FitDurationToLastKeyframe(float paddingSeconds = 0.1f)
+        {
+            float pad = Math.Max(0f, paddingSeconds);
+            Duration = Math.Max(0.1f, GetLastKeyframeEndTime() + pad);
+            AutoDuration = false;
+        }
+
+        /// <summary>
         /// Playback end time. Matches the timeline Length / auto duration so Play
         /// continues through music, video, and text clip extents — not just the last
         /// discrete keyframe (which for audio is often only the Play trigger, and for

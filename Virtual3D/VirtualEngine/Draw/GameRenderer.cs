@@ -181,7 +181,16 @@ namespace Virtual3D.Draw
                 return;
 
             ParticleTextureGpu.ResolveIndex = tex => rt.GetOrImportTexture(tex);
-            _toolPreviewDefaultParticleTex ??= new Tex2D(ParticleTextureGpu.DefaultPath);
+            try
+            {
+                _toolPreviewDefaultParticleTex ??= ResourceManager.LoadTexture(ParticleTextureGpu.DefaultPath);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[GameRenderer] Default particle sprite unavailable ({ex.Message}); using white fallback.");
+                _toolPreviewDefaultParticleTex = Tex2D.WhiteTexture;
+            }
             int defaultIdx = rt.GetOrImportTexture(_toolPreviewDefaultParticleTex);
             if (defaultIdx >= 0)
                 ParticleTextureGpu.DefaultGpuIndex = (uint)defaultIdx;
@@ -1469,98 +1478,11 @@ namespace Virtual3D.Draw
                 ? NextHaltonJitter(_renderWidth, _renderHeight, _width, _height)
                 : Vector2.Zero;
 
-            // Determine if we can use the cached command buffer for this FrameIndex
+            // Always re-record. Command buffers use OneTimeSubmitBit; setting record=false to
+            // replay a parked-camera CB is illegal Vulkan usage and on some drivers leaves the
+            // buffer permanently un-beginable (black 3D + Begin spam while UI still draws).
             var cached = System.Threading.Volatile.Read(ref _cachedSnapshots[FrameIndex]);
             bool record = true;
-            bool basicMatch = false;
-            bool canReuseCachedCommands = false;
-
-            // Skeletal meshes animate bones every frame; replay skips GPU skinning and corrupts instance state.
-            if (DisableCommandCache || ProjectInfo.Mode == EngineMode.Editor || hasSkeletal)
-            {
-                record = true;
-            }
-            else if (cached != null)
-            {
-                // Check if all camera parameters and visible lists match cached state
-                basicMatch = 
-                    editorKeys.selectedNode == cached.SelectedNode &&
-                    editorKeys.position == cached.SelectedNodePosition &&
-                    editorKeys.editMode == cached.EditMode &&
-                    editorKeys.spaceMode == cached.SpaceMode &&
-                    viewMatrix == cached.ViewMatrix &&
-                    camera.GetProjectionMatrix() == cached.ProjMatrix &&
-                    camera.NearPlane == cached.Near &&
-                    camera.FarPlane == cached.Far &&
-                    camera.FieldOfView == cached.FOV &&
-                    camera.Owner.WorldPosition == cached.CamPos &&
-                    camForward == cached.CamForward &&
-                    HasAnyRTNodes == cached.HasAnyRTNodes &&
-                    hasSkeletal == cached.HasSkeletalNodes &&
-                    _ecsWorld.VisibleEntities.Count == cached.VisibleEntitiesSnapshot.Count &&
-                    InstancePostProcesses.Count == cached.PostProcesses.Count;
-
-                if (basicMatch)
-                {
-                    // Check visible entities list
-                    for (int i = 0; i < _ecsWorld.VisibleEntities.Count; i++)
-                    {
-                        if (_ecsWorld.VisibleEntities[i] != cached.VisibleEntitiesSnapshot[i])
-                        {
-                            basicMatch = false;
-                            break;
-                        }
-                    }
-                }
-
-                if (basicMatch)
-                {
-                    // Check post-processes list
-                    for (int i = 0; i < InstancePostProcesses.Count; i++)
-                    {
-                        if (InstancePostProcesses[i] != cached.PostProcesses[i])
-                        {
-                            basicMatch = false;
-                            break;
-                        }
-                    }
-                }
-
-                if (basicMatch)
-                {
-                    // Check registry match directly on the main thread (completely allocation-free!)
-                    if (_ecsWorld.Registry.Matches(cached.RegistrySnapshot))
-                    {
-                        bool tsrActive = Upscaling == UpScalingType.TSR3 && _currentUpscaler != null && !SkipRaytracePass;
-
-                        // TSR needs a fresh Halton offset every frame — including parked cameras.
-                        // Zeroing jitter here was producing blur-only output: the accumulator still
-                        // neighborhood-clamped, but there were no new sub-pixel samples to resolve.
-                        if (!tsrActive)
-                            _currentJitter = Vector2.Zero;
-
-                        // Command buffers are begun with OneTimeSubmit — replay after the first
-                        // submit is invalid and typically a GPU no-op. A parked camera then looks
-                        // fine (static meshes match the last SDR), but rain/GPU particles only
-                        // advance when something forces a re-record → strobing at a few Hz.
-                        bool particlesLive = Rm?.ParticleSystem != null
-                            && Rm.ParticleSystem.RegisteredEmitterCount > 0;
-                        canReuseCachedCommands = !tsrActive
-                            && _frameCount >= _cacheReuseAllowedAfterFrame
-                            && !hasSkeletal
-                            && !particlesLive
-                            && (Rm?.HasPendingUserMaterialPipelines != true)
-                            && (Rm?.BypassHiZFrames == 0)
-                            && (_dirtyBakeFrames == 0)
-                            && !(RtSettings.EnableReflections && RtSettings.EnableTemporal && RtSettings.ReflectionSoftness >= 0.002f);
-
-                        if (cached.Jitter == Vector2.Zero && (rt == null || !rt.DescriptorDirty) && canReuseCachedCommands)
-                        {
-                            record = false;
-                        }
-                    }
-                }
-            }
 
             Profiler.BeginSample("CPU: Snapshot Build");
             if (record)

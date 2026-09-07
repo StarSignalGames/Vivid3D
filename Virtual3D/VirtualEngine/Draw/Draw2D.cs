@@ -96,6 +96,26 @@ namespace Virtual3D.Draw
             ((CommandBufferVK)CurrentHalCommandBuffer).Inner;
 
         public static Draw2D? Current { get; private set; }
+
+        /// <summary>
+        /// When set (standalone Game present path), <see cref="End"/> uses this as the submit
+        /// signal if the caller did not pass one — so Present can wait on menu/logo/video UI.
+        /// </summary>
+        private static Silk.NET.Vulkan.Semaphore _defaultEndSignal;
+        private static bool _defaultEndSignalUsed;
+
+        public static void SetDefaultEndSignal(Silk.NET.Vulkan.Semaphore signal)
+        {
+            _defaultEndSignal = signal;
+            _defaultEndSignalUsed = false;
+        }
+
+        public static bool TakeDefaultEndSignalUsed()
+        {
+            bool used = _defaultEndSignalUsed;
+            _defaultEndSignalUsed = false;
+            return used;
+        }
         public VulkanCommandBuffer ActiveCommandBuffer => ((CommandBufferVK)CurrentHalCommandBuffer).Inner;
         public Matrix4 Projection => _projection;
         /// <summary>Active UI transform stack (screen-space). Immediate; matches Flush after pending PushTransform cmds run.</summary>
@@ -607,6 +627,14 @@ namespace Virtual3D.Draw
                 $"End flushes={_debugFlushCount} pendingVerts={_state.VertexCount} vertsFlushed={_debugFrameVertexFlushed} vboOff={_state.VboOffset}");
 #endif
 
+            // Standalone game present waits on UiDrawFinishedSemaphore. Logo/menu/video states
+            // call End() with no signal — inject the default so Present does not race ahead of UI.
+            if (signalSemaphore.Handle == 0 && _defaultEndSignal.Handle != 0 && _offscreenHalTarget == null)
+            {
+                signalSemaphore = _defaultEndSignal;
+                _defaultEndSignalUsed = true;
+            }
+
             if (_isRecording && _externalCommandBuffer == null)
             {
                 var halCmd = CurrentHalCommandBuffer;
@@ -677,6 +705,11 @@ namespace Virtual3D.Draw
             {
                 _isRecording = false;
             }
+
+            // Preview hosts nest into an already-open Draw2D by testing Current != renderer.
+            // Clear here so the next standalone frame owns Begin/End again (GamePlayer menus).
+            if (ReferenceEquals(Current, this))
+                Current = null;
 
             _externalCommandBuffer = null;
             _externalHalCommandBuffer?.Dispose();

@@ -331,15 +331,12 @@ namespace Virtual3D.World
                 _activePath = path;
                 _lastSeekLocal = -1f;
 
-                if (!File.Exists(path))
-                {
-                    Console.WriteLine($"[CineVideoTrack] Video not found: {path}");
-                    return;
-                }
-
-                _player = new GameVideo(path) { IsLooping = false };
+                // Absolute when on disk; otherwise project-relative key so Open() can use VFS memory.
+                string openPath = File.Exists(path) ? path : clip.VideoPath;
+                _player = new GameVideo(openPath) { IsLooping = false };
                 if (!_player.Open())
                 {
+                    Console.WriteLine($"[CineVideoTrack] Failed to open video: {openPath}");
                     DisposePlayer();
                     return;
                 }

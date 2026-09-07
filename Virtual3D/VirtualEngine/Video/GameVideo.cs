@@ -168,22 +168,179 @@ namespace Virtual3D.Video
         private VulkanDescriptorPool? _videoDescriptorPool;
         private VulkanBuffer? _vbo;
 
+        // In-memory / VFS open (custom AVIO)
+        private byte[]? _memorySource;
+        private long _memoryPosition;
+        private bool _ownsCustomAvio;
+        private AVIOContext* _avioContext;
+        private avio_alloc_context_read_packet? _avioReadPacket;
+        private avio_alloc_context_seek? _avioSeek;
+
         public GameVideo(string path)
         {
             Path = path;
             SetupFFmpeg();
         }
 
+        /// <summary>
+        /// Opens from a loose file if present; otherwise loads the path through
+        /// <see cref="ResourceManager.LoadVFileData"/> (disk or packed VFS) and feeds FFmpeg via AVIO.
+        /// </summary>
         public bool Open()
         {
-            var pFormatContext = _pFormatContext;
-            if (ffmpeg.avformat_open_input(&pFormatContext, Path, null, null) < 0)
+            if (!string.IsNullOrWhiteSpace(Path) && File.Exists(Path))
+                return OpenFromFile(Path);
+
+            // Absolute GetPath misses that don't exist — try as project/VFS-relative key.
+            string vfsKey = Path;
+            if (System.IO.Path.IsPathRooted(Path))
+                vfsKey = ResourceManager.NormalizePath(Path);
+
+            byte[]? data = ResourceManager.LoadVFileData(vfsKey);
+            if (data == null && !string.Equals(vfsKey, Path, StringComparison.OrdinalIgnoreCase))
+                data = ResourceManager.LoadVFileData(Path);
+
+            if (data == null || data.Length == 0)
             {
-                Console.WriteLine($"[GameVideo] Failed to open: {Path}");
+                Console.WriteLine($"[GameVideo] Failed to open (file/VFS missing): {Path}");
+                return false;
+            }
+
+            Console.WriteLine($"[GameVideo] Opening from memory ({data.Length} bytes): {Path}");
+            return OpenFromMemory(data, displayName: Path);
+        }
+
+        public bool OpenFromMemory(byte[] data, string? displayName = null)
+        {
+            if (data == null || data.Length == 0)
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(displayName))
+                Path = displayName;
+
+            _memorySource = data;
+            _memoryPosition = 0;
+
+            const int ioBufferSize = 64 * 1024;
+            byte* ioBuffer = (byte*)ffmpeg.av_malloc((ulong)ioBufferSize);
+            if (ioBuffer == null)
+            {
+                Console.WriteLine("[GameVideo] av_malloc failed for AVIO buffer.");
+                return false;
+            }
+
+            _avioReadPacket = AvioReadPacket;
+            _avioSeek = AvioSeek;
+
+            AVIOContext* avio = ffmpeg.avio_alloc_context(
+                ioBuffer,
+                ioBufferSize,
+                0,
+                null,
+                _avioReadPacket,
+                null,
+                _avioSeek);
+
+            if (avio == null)
+            {
+                ffmpeg.av_free(ioBuffer);
+                Console.WriteLine("[GameVideo] avio_alloc_context failed.");
+                return false;
+            }
+
+            _avioContext = avio;
+            _ownsCustomAvio = true;
+
+            AVFormatContext* pFormatContext = ffmpeg.avformat_alloc_context();
+            if (pFormatContext == null)
+            {
+                FreeCustomAvio();
+                return false;
+            }
+
+            pFormatContext->pb = avio;
+            pFormatContext->flags |= ffmpeg.AVFMT_FLAG_CUSTOM_IO;
+
+            if (ffmpeg.avformat_open_input(&pFormatContext, displayName ?? "memory", null, null) < 0)
+            {
+                Console.WriteLine($"[GameVideo] Failed to open memory input: {Path}");
+                // open_input failed — free format context without touching our AVIO twice
+                pFormatContext->pb = null;
+                ffmpeg.avformat_free_context(pFormatContext);
+                FreeCustomAvio();
+                return false;
+            }
+
+            _pFormatContext = pFormatContext;
+            return FinishOpenAfterFormatContext();
+        }
+
+        private bool OpenFromFile(string filePath)
+        {
+            var pFormatContext = _pFormatContext;
+            if (ffmpeg.avformat_open_input(&pFormatContext, filePath, null, null) < 0)
+            {
+                Console.WriteLine($"[GameVideo] Failed to open: {filePath}");
                 return false;
             }
             _pFormatContext = pFormatContext;
+            return FinishOpenAfterFormatContext();
+        }
 
+        private int AvioReadPacket(void* opaque, byte* buf, int bufSize)
+        {
+            if (_memorySource == null || bufSize <= 0)
+                return ffmpeg.AVERROR_EOF;
+
+            long remaining = _memorySource.Length - _memoryPosition;
+            if (remaining <= 0)
+                return ffmpeg.AVERROR_EOF;
+
+            int toCopy = (int)Math.Min(bufSize, remaining);
+            Marshal.Copy(_memorySource, (int)_memoryPosition, (IntPtr)buf, toCopy);
+            _memoryPosition += toCopy;
+            return toCopy;
+        }
+
+        private long AvioSeek(void* opaque, long offset, int whence)
+        {
+            if (_memorySource == null)
+                return -1;
+
+            if (whence == ffmpeg.AVSEEK_SIZE)
+                return _memorySource.Length;
+
+            long newPos = whence switch
+            {
+                0 => offset, // SEEK_SET
+                1 => _memoryPosition + offset, // SEEK_CUR
+                2 => _memorySource.Length + offset, // SEEK_END
+                _ => -1
+            };
+
+            if (newPos < 0 || newPos > _memorySource.Length)
+                return -1;
+
+            _memoryPosition = newPos;
+            return _memoryPosition;
+        }
+
+        private void FreeCustomAvio()
+        {
+            if (!_ownsCustomAvio || _avioContext == null)
+                return;
+
+            // avio_context_free frees the internal buffer allocated with av_malloc.
+            var avio = _avioContext;
+            ffmpeg.avio_context_free(&avio);
+            _avioContext = null;
+            _ownsCustomAvio = false;
+            _avioReadPacket = null;
+            _avioSeek = null;
+        }
+
+        private bool FinishOpenAfterFormatContext()
+        {
             if (ffmpeg.avformat_find_stream_info(_pFormatContext, null) < 0)
             {
                 Console.WriteLine("[GameVideo] Could not find stream info.");
@@ -268,6 +425,12 @@ namespace Virtual3D.Video
             try
             {
                 var ctx = VulkanEngine.Context;
+                if (ctx == null || VulkanEngine.Swapchain == null)
+                {
+                    Console.WriteLine("[GameVideo] ERROR: VulkanEngine not initialized — video requires the Vulkan backend.");
+                    return false;
+                }
+
                 _videoDescriptorSetLayout = new VulkanDescriptorSetLayout(ctx, 3);
                 _videoDescriptorPool = new VulkanDescriptorPool(ctx, 10);
                 
@@ -358,16 +521,77 @@ namespace Virtual3D.Video
             _audioChannel?.Pause();
         }
 
-        /// <summary>Probe container duration without creating a full player.</summary>
+        /// <summary>Probe container duration without creating a full player (file or VFS bytes).</summary>
         public static double ProbeDurationSeconds(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return 1.0;
             SetupFFmpeg();
+
+            string openPath = path;
+            byte[]? memory = null;
+            if (!File.Exists(path))
+            {
+                string vfsKey = System.IO.Path.IsPathRooted(path)
+                    ? ResourceManager.NormalizePath(path)
+                    : path;
+                memory = ResourceManager.LoadVFileData(vfsKey);
+                if (memory == null || memory.Length == 0)
+                    return 1.0;
+            }
+
             AVFormatContext* fmt = null;
+            AVIOContext* avio = null;
+            byte* ioBuffer = null;
+            // Keep delegates alive for the probe duration.
+            avio_alloc_context_read_packet? read = null;
+            avio_alloc_context_seek? seek = null;
+            long memPos = 0;
+
             try
             {
-                if (ffmpeg.avformat_open_input(&fmt, path, null, null) < 0)
+                if (memory != null)
+                {
+                    const int ioBufferSize = 64 * 1024;
+                    ioBuffer = (byte*)ffmpeg.av_malloc((ulong)ioBufferSize);
+                    read = (void* opaque, byte* buf, int bufSize) =>
+                    {
+                        long remaining = memory.Length - memPos;
+                        if (remaining <= 0) return ffmpeg.AVERROR_EOF;
+                        int toCopy = (int)Math.Min(bufSize, remaining);
+                        Marshal.Copy(memory, (int)memPos, (IntPtr)buf, toCopy);
+                        memPos += toCopy;
+                        return toCopy;
+                    };
+                    seek = (void* opaque, long offset, int whence) =>
+                    {
+                        if (whence == ffmpeg.AVSEEK_SIZE) return memory.Length;
+                        long newPos = whence switch
+                        {
+                            0 => offset,
+                            1 => memPos + offset,
+                            2 => memory.Length + offset,
+                            _ => -1
+                        };
+                        if (newPos < 0 || newPos > memory.Length) return -1;
+                        memPos = newPos;
+                        return memPos;
+                    };
+
+                    avio = ffmpeg.avio_alloc_context(ioBuffer, ioBufferSize, 0, null, read, null, seek);
+                    if (avio == null) return 1.0;
+
+                    fmt = ffmpeg.avformat_alloc_context();
+                    fmt->pb = avio;
+                    fmt->flags |= ffmpeg.AVFMT_FLAG_CUSTOM_IO;
+                    openPath = "memory";
+                    if (ffmpeg.avformat_open_input(&fmt, openPath, null, null) < 0)
+                        return 1.0;
+                }
+                else if (ffmpeg.avformat_open_input(&fmt, openPath, null, null) < 0)
+                {
                     return 1.0;
+                }
+
                 if (ffmpeg.avformat_find_stream_info(fmt, null) < 0)
                     return 1.0;
 
@@ -398,7 +622,16 @@ namespace Virtual3D.Video
             finally
             {
                 if (fmt != null)
+                {
+                    if (avio != null)
+                        fmt->pb = null;
                     ffmpeg.avformat_close_input(&fmt);
+                }
+                if (avio != null)
+                    ffmpeg.avio_context_free(&avio);
+                // Prevent GC of callbacks while native code might still hold them during free.
+                GC.KeepAlive(read);
+                GC.KeepAlive(seek);
             }
         }
 
@@ -901,9 +1134,14 @@ namespace Virtual3D.Video
         public void Dispose()
         {
             Stop();
-            
-            _pSwrContext = null;
-            
+
+            if (_pSwrContext != null)
+            {
+                var pSwr = _pSwrContext;
+                ffmpeg.swr_free(&pSwr);
+                _pSwrContext = null;
+            }
+
             var pVideoCodecContext = _pVideoCodecContext;
             ffmpeg.avcodec_free_context(&pVideoCodecContext);
             _pVideoCodecContext = null;
@@ -912,9 +1150,23 @@ namespace Virtual3D.Video
             ffmpeg.avcodec_free_context(&pAudioCodecContext);
             _pAudioCodecContext = null;
 
+            if (_pFormatContext != null && _ownsCustomAvio)
+            {
+                // Prevent avformat_close_input from freeing our AVIO; we own it.
+                _pFormatContext->pb = null;
+            }
+
             var pFormatContext = _pFormatContext;
             ffmpeg.avformat_close_input(&pFormatContext);
             _pFormatContext = null;
+
+            FreeCustomAvio();
+            _memorySource = null;
+
+            while (_poolY.TryTake(out _)) { }
+            while (_poolU.TryTake(out _)) { }
+            while (_poolV.TryTake(out _)) { }
+            while (_poolPcm.TryTake(out _)) { }
             
             _videoPipeline?.Dispose();
             _videoDescriptorSetLayout?.Dispose();

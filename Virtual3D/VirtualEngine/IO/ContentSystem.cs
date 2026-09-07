@@ -39,20 +39,7 @@ namespace Virtual3D.IO
             string indexPath = Path.Combine(outputDir, "data.index");
             string logPath = Path.Combine(outputDir, "buildlog.txt");
 
-            string[] filesToPack = Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories);
-            var validFiles = new List<string>();
-            foreach (string file in filesToPack)
-            {
-                string ext = Path.GetExtension(file).ToLowerInvariant();
-                if (file.Equals(contentPath, StringComparison.OrdinalIgnoreCase) ||
-                    file.Equals(indexPath, StringComparison.OrdinalIgnoreCase) ||
-                    IsPackArtifact(file) ||
-                    ext == ".bin" || ext == ".lfm")
-                {
-                    continue;
-                }
-                validFiles.Add(file);
-            }
+            var validFiles = BuildProjectPackFileList(sourceDir, contentPath, indexPath);
 
             var buildLog = PackFileList(
                 validFiles,
@@ -66,6 +53,50 @@ namespace Virtual3D.IO
                 onProgress: onProgress);
 
             WriteBuildLog(logPath, buildLog, outputDir, validFiles.Count);
+        }
+
+        /// <summary>
+        /// Builds the pack file list. Cookable images with a valid sibling <c>.tex</c> contribute
+        /// only the <c>.tex</c> (original png/jpg/… are left out of the pack).
+        /// </summary>
+        private static List<string> BuildProjectPackFileList(string sourceDir, string contentPath, string indexPath)
+        {
+            var validFiles = new List<string>();
+            var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string file in EnumerateProjectPackCandidateFiles(sourceDir))
+            {
+                if (!IsProjectPackableFile(file, contentPath, indexPath))
+                    continue;
+
+                string ext = Path.GetExtension(file);
+                if (TexDiskCache.IsCookableImageExtension(ext))
+                {
+                    string relativeImage = GetRelativePath(file, sourceDir).Replace('\\', '/');
+                    EnsureTextureSidecar(file, relativeImage);
+
+                    string texPath = TexDiskCache.GetCachePath(file);
+                    if (TexDiskCache.TryLoad(file, out _, out _, out _) && File.Exists(texPath))
+                    {
+                        if (included.Add(texPath))
+                        {
+                            validFiles.Add(texPath);
+                            string relativeTex = GetRelativePath(texPath, sourceDir).Replace('\\', '/');
+                            Console.WriteLine($"[ContentSystem] Packing {relativeTex} (skipping original {relativeImage})");
+                        }
+                        continue;
+                    }
+
+                    if (included.Add(file))
+                        validFiles.Add(file);
+                    continue;
+                }
+
+                if (included.Add(file))
+                    validFiles.Add(file);
+            }
+
+            return validFiles;
         }
 
         /// <summary>
@@ -407,11 +438,45 @@ namespace Virtual3D.IO
                 };
             }
 
+            if (ext == ".tex")
+            {
+                return new PayloadReadResult
+                {
+                    Payload = File.ReadAllBytes(file),
+                    BuildStatus = "packed-tex"
+                };
+            }
+
             return new PayloadReadResult
             {
                 Payload = File.ReadAllBytes(file),
                 BuildStatus = null
             };
+        }
+
+        /// <summary>
+        /// Ensures a current VTEX sidecar exists beside <paramref name="file"/> (cooks if missing/stale).
+        /// </summary>
+        private static void EnsureTextureSidecar(string file, string relativePath)
+        {
+            if (TexDiskCache.TryLoad(file, out _, out _, out _))
+                return;
+
+            string cachePath = TexDiskCache.GetCachePath(file);
+            string reason = !File.Exists(cachePath) ? "missing-tex" : "stale-or-invalid-tex";
+            Console.WriteLine($"[ContentSystem] Auto-Cooking texture {relativePath} ({reason})...");
+            try
+            {
+                using var fs = File.OpenRead(file);
+                var image = StbImageSharp.ImageResult.FromStream(fs, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+                if (image == null || image.Data == null)
+                    throw new InvalidOperationException("StbImageSharp returned no pixels.");
+                TexDiskCache.Save(file, image.Width, image.Height, image.Data);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ContentSystem] Warning: Texture cook failed for {relativePath}: {ex.Message}");
+            }
         }
 
         private static string FormatBuildLogLine(string relativePath, int originalLength, int storedLength, double buildTimeMs, bool encrypted, string? buildStatus)
@@ -471,6 +536,113 @@ namespace Virtual3D.IO
                 || name.Equals("engine.content", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("engine.index", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("buildlog.txt", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Project asset extensions included in content builds. Everything else
+        /// (solutions, IDE indexes, nuget caches, etc.) is ignored.
+        /// </summary>
+        private static readonly HashSet<string> ProjectPackExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            // Scripts / materials
+            ".cs", ".json", ".info",
+            // Scenes / cinematics / UI / logic
+            ".scene", ".cine", ".ui", ".node", ".lgraph", ".event", ".conv", ".navigation",
+            // Models / meshes
+            ".fbx", ".obj", ".v3d", ".v3dmesh", ".pk3",
+            // Textures / images / HDR (.tex sidecars are packed instead of png/jpg when present)
+            ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".dds", ".hdr", ".exr",
+            // Audio / video
+            ".wav", ".mp3", ".ogg", ".flac",
+            ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".wmv",
+            // FX / fonts
+            ".pfx", ".ttf", ".otf",
+            // Project material / shader sources
+            ".frag", ".vert", ".comp", ".glsl", ".hlsl",
+            ".rchit", ".rmiss", ".rgen", ".rahit", ".rint", ".task", ".mesh", ".spv",
+        };
+
+        private static readonly HashSet<string> PackSkipDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".vs", ".git", ".svn", ".hg",
+            "bin", "obj",
+            "temp",
+            "data", // pack output (data.content / data.index / buildlog)
+            "node_modules",
+        };
+
+        private static IEnumerable<string> EnumerateProjectPackCandidateFiles(string sourceDir)
+        {
+            var pending = new Stack<string>();
+            pending.Push(sourceDir);
+
+            while (pending.Count > 0)
+            {
+                string dir = pending.Pop();
+                IEnumerable<string> files;
+                IEnumerable<string> subdirs;
+                try
+                {
+                    files = Directory.EnumerateFiles(dir);
+                    subdirs = Directory.EnumerateDirectories(dir);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    continue;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    continue;
+                }
+                catch (IOException)
+                {
+                    continue;
+                }
+
+                foreach (string file in files)
+                    yield return file;
+
+                foreach (string subdir in subdirs)
+                {
+                    string name = Path.GetFileName(subdir);
+                    if (string.IsNullOrEmpty(name) || PackSkipDirectoryNames.Contains(name))
+                        continue;
+                    pending.Push(subdir);
+                }
+            }
+        }
+
+        private static bool IsProjectPackableFile(string filePath, string contentPath, string indexPath)
+        {
+            if (filePath.Equals(contentPath, StringComparison.OrdinalIgnoreCase) ||
+                filePath.Equals(indexPath, StringComparison.OrdinalIgnoreCase) ||
+                IsPackArtifact(filePath))
+            {
+                return false;
+            }
+
+            string ext = Path.GetExtension(filePath);
+            // Cooked model caches are packed as the payload for .fbx/.obj.
+            // .tex sidecars are added explicitly when replacing png/jpg in BuildProjectPackFileList.
+            if (ext.Equals(".bin", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".lfm", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".tex", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // Ignore Visual Studio / IDE project files even if they somehow share an extension.
+            string name = Path.GetFileName(filePath);
+            if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".user", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".vsidx", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".suo", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return ProjectPackExtensions.Contains(ext);
         }
 
         private static string GetRelativePath(string fullPath, string basePath)

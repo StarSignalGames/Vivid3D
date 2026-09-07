@@ -670,6 +670,14 @@ namespace Virtual3D.Draw.Particles
                 MinBufferSize,
                 (ulong)_maxParticles * ParticleTopologyConstants.RibbonMaxNodes * 16ul);
 
+            Virtual3D.Core.MemDiag.Note(
+                $"ParticleSystem.AllocateGlobalResources maxP={_maxParticles} particlePoolx2={Virtual3D.Core.MemDiag.FormatMb((long)particleBytes * 2)} " +
+                $"ribbon={Virtual3D.Core.MemDiag.FormatMb((long)ribbonHistoryBytes)} dead={Virtual3D.Core.MemDiag.FormatMb((long)deadBytes)} alive={Virtual3D.Core.MemDiag.FormatMb((long)aliveBytes)}");
+            Virtual3D.Core.MemDiag.Alloc("particles.Poolsx2", (long)particleBytes * 2, $"HostVisible maxP={_maxParticles}");
+            Virtual3D.Core.MemDiag.Alloc("particles.RibbonHistory", (long)ribbonHistoryBytes, $"maxP={_maxParticles} nodes={ParticleTopologyConstants.RibbonMaxNodes}");
+            Virtual3D.Core.MemDiag.Alloc("particles.DeadList", (long)deadBytes);
+            Virtual3D.Core.MemDiag.Alloc("particles.AliveLists", (long)aliveBytes * 2);
+
             var ssbo = BufferUsageFlags.StorageBufferBit;
             var host = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
             var deviceLocal = MemoryPropertyFlags.DeviceLocalBit;

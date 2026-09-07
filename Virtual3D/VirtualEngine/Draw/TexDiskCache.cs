@@ -49,9 +49,32 @@ namespace Virtual3D.Draw
                         return false;
                 }
 
-                byte[] chunk = File.ReadAllBytes(cachePath);
-                if (chunk.Length < 16)
-                    return false;
+                return TryLoadFromBytes(File.ReadAllBytes(cachePath), out width, out height, out rgba);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[TexDiskCache] Failed to load {cachePath}: {ex.Message}");
+                width = 0;
+                height = 0;
+                rgba = Array.Empty<byte>();
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Parses a VTEX v2 chunk (content-pack / VFS payload under the source image key).
+        /// </summary>
+        public static bool TryLoadFromBytes(byte[]? chunk, out int width, out int height, out byte[] rgba)
+        {
+            width = 0;
+            height = 0;
+            rgba = Array.Empty<byte>();
+
+            if (chunk == null || chunk.Length < 16)
+                return false;
+
+            try
+            {
                 if (chunk[0] != Magic[0] || chunk[1] != Magic[1] || chunk[2] != Magic[2] || chunk[3] != Magic[3])
                     return false;
 
@@ -77,12 +100,25 @@ namespace Virtual3D.Draw
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[TexDiskCache] Failed to load {cachePath}: {ex.Message}");
+                Console.WriteLine($"[TexDiskCache] Failed to parse VTEX payload: {ex.Message}");
                 width = 0;
                 height = 0;
                 rgba = Array.Empty<byte>();
                 return false;
             }
+        }
+
+        /// <summary>True when <paramref name="ext"/> is an LDR image that can be cooked to <c>.tex</c>.</summary>
+        public static bool IsCookableImageExtension(string? ext)
+        {
+            if (string.IsNullOrEmpty(ext))
+                return false;
+            return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".tga", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

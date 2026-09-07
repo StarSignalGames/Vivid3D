@@ -87,9 +87,10 @@ namespace Virtual3D.Vulkan
                 Flags = flags
             };
 
-            if (_ctx.Vk.BeginCommandBuffer(_commandBuffer, &beginInfo) != Result.Success)
+            var result = _ctx.Vk.BeginCommandBuffer(_commandBuffer, &beginInfo);
+            if (result != Result.Success)
             {
-                throw new Exception("Failed to begin recording command buffer.");
+                throw new Exception($"Failed to begin recording command buffer ({result}).");
             }
         }
 

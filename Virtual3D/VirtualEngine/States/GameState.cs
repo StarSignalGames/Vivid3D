@@ -111,6 +111,8 @@ namespace Virtual3D.States
         {
             if (SceneGraph == null) SceneGraph = new GameGraph();
 
+            MemDiag.Checkpoint($"GameState.SetScene BEGIN path={path}");
+
             // OpenScene often runs while already Playing (e.g. intro → mission).
             // Play() no-ops when State == Playing, which skipped StartEvent (FadeIn)
             // and never called OnInit on the new roots (player mesh, etc.).
@@ -120,6 +122,7 @@ namespace Virtual3D.States
                 SceneGraph.StopForSceneChange();
 
             var result = ResourceManager.LoadScene(SceneGraph, path, Renderer);
+            MemDiag.Checkpoint($"GameState.SetScene after LoadScene path={path}");
             if (result != null)
             {
                 ActiveCamera = null;
@@ -137,10 +140,13 @@ namespace Virtual3D.States
             {
                 // Bake against this GameState's RT so the particle system belongs to the
                 // preview renderer (not the editor SceneView RT).
+                MemDiag.Checkpoint("GameState.SetScene before Bake");
                 if (RTManager != null)
                     Renderer.WithRenderContext(RTManager, () => Renderer.Bake(SceneGraph));
                 else
                     Renderer.Bake(SceneGraph);
+                MemDiag.Checkpoint("GameState.SetScene after Bake");
+                MemDiag.DumpNamedTotals("after Bake");
 
                 var particles = Renderer.RasterManager?.ParticleSystem;
                 if (particles == null)

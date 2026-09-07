@@ -45,6 +45,22 @@ namespace Virtual3D.Core
         private static long _maxCacheBytes = 256 * 1024 * 1024; // 256MB default cache limit
         private static long _memoryThresholdBytes = 1024 * 1024 * 1024; // 1GB threshold to trigger aggressive clearing
 
+        /// <summary>Snapshot for <see cref="MemDiag"/> — VFS cache bytes, texture/model counts, retained CPU tex pixels.</summary>
+        public static (long vfsBytes, int vfsCount, int texCount, int modelCount, long texCpuBytes) GetMemoryDiagStats()
+        {
+            long vfsBytes = 0;
+            foreach (var item in _vfsCache.Values)
+                vfsBytes += item.Length;
+
+            long texCpu = 0;
+            foreach (var tex in _texCache.Values)
+            {
+                try { texCpu += tex.EstimatedCpuPixelBytes; }
+                catch { /* disposed/racy */ }
+            }
+
+            return (vfsBytes, _vfsCache.Count, _texCache.Count, _modelCache.Count, texCpu);
+        }
         public static bool IsVFSLoaded => !string.IsNullOrEmpty(_vfsContentPath);
         public static bool IsEngineVFSLoaded =>
             _engineContentBlob != null || !string.IsNullOrEmpty(_engineContentPath);
@@ -241,6 +257,9 @@ namespace Virtual3D.Core
                                     }
 
                                     string relative = NormalizePath(file);
+                                    if (!Virtual3D.Scripting.ScriptManager.ShouldCompileGameScript(relative))
+                                        continue;
+
                                     if (!_vfsIndex.ContainsKey(relative))
                                     {
                                         // Dummy entry: Size -1 signals it's a "Virtual" disk-only file for now
@@ -389,6 +408,16 @@ namespace Virtual3D.Core
             if (File.Exists(directPath))
                 return directPath;
 
+            if (!VirtualInstall.IsInstallerRuntime && !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                foreach (string candidate in EnumerateProjectRelativePathCandidates(normalizedPath))
+                {
+                    string full = Path.Combine(ProjectInfo.CurrentProjectPath, candidate);
+                    if (File.Exists(full))
+                        return full;
+                }
+            }
+
             if (!normalizedPath.Contains('/'))
             {
                 foreach (string root in GetAssetSearchRoots())
@@ -441,12 +470,13 @@ namespace Virtual3D.Core
                     return cachedData;
                 }
 
-                if (_vfsIndex.TryGetValue(normalizedPath, out var entry))
+                if (TryGetVfsEntry(normalizedPath, out var entry, out string vfsKey))
                 {
                     try
                     {
                         byte[] buffer = ReadRawVfsBytes(_vfsContentPath, entry)!;
-                        byte[]? data = ProcessVfsPayload(buffer, entry, normalizedPath, useEngineKey: false);
+                        // Decrypt with the packed relative path (HKDF info), not the caller alias.
+                        byte[]? data = ProcessVfsPayload(buffer, entry, vfsKey, useEngineKey: false);
                         if (data != null)
                         {
                             _vfsCache[normalizedPath] = data;
@@ -530,10 +560,10 @@ namespace Virtual3D.Core
             // (Note: we don't have a direct "free ram" API here without extra refs, so we use a usage threshold)
             if (cacheSize > _maxCacheBytes || currentUsage > _memoryThresholdBytes)
             {
-                Console.WriteLine($"[ResourceManager] Memory pressure detected. Clearing caches. (Usage: {currentUsage / (1024*1024)}MB)");
+                Console.WriteLine($"[ResourceManager] Memory pressure detected. Clearing VFS file cache. (Usage: {currentUsage / (1024*1024)}MB)");
                 _vfsCache.Clear();
-                _texCache.Clear();
-                _modelCache.Clear();
+                // Do not clear _texCache / _modelCache: materials still hold those instances.
+                // Dropping the dictionary only forces duplicate decode under pressure (OOM spiral).
                 GC.Collect();
             }
         }
@@ -553,6 +583,8 @@ namespace Virtual3D.Core
         /// <summary>
         /// Gets the absolute path for an asset, resolving it against the current project path
         /// if one is set; otherwise, falls back to the application base directory.
+        /// Standalone GamePlayer sets CurrentProjectPath to .../game while many assets are
+        /// requested as game/... — also try stripping that redundant prefix.
         /// </summary>
         public static string GetPath(string relativePath)
         {
@@ -563,14 +595,41 @@ namespace Virtual3D.Core
 
             if (!VirtualInstall.IsInstallerRuntime && !string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
             {
-                string projectRelative = Path.Combine(ProjectInfo.CurrentProjectPath, relativePath);
-                if (File.Exists(projectRelative) || Directory.Exists(projectRelative))
+                foreach (string candidate in EnumerateProjectRelativePathCandidates(relativePath))
                 {
-                    return projectRelative;
+                    string projectRelative = Path.Combine(ProjectInfo.CurrentProjectPath, candidate);
+                    if (File.Exists(projectRelative) || Directory.Exists(projectRelative))
+                        return projectRelative;
                 }
             }
             
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, relativePath);
+        }
+
+        /// <summary>
+        /// Project-relative path variants for standalone layouts where CurrentProjectPath is the
+        /// game/ folder but content keys still use a game/ prefix (project-root packing).
+        /// </summary>
+        private static IEnumerable<string> EnumerateProjectRelativePathCandidates(string relativePath)
+        {
+            string normalized = NormalizePath(relativePath).Replace('/', Path.DirectorySeparatorChar);
+            yield return normalized;
+
+            if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                yield break;
+
+            string folderName = Path.GetFileName(
+                ProjectInfo.CurrentProjectPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!folderName.Equals("game", StringComparison.OrdinalIgnoreCase))
+                yield break;
+
+            string forward = NormalizePath(relativePath);
+            if (forward.StartsWith("game/", StringComparison.OrdinalIgnoreCase))
+            {
+                string stripped = forward.Substring("game/".Length).Replace('/', Path.DirectorySeparatorChar);
+                if (!string.IsNullOrEmpty(stripped))
+                    yield return stripped;
+            }
         }
 
         /// <summary>
@@ -662,7 +721,42 @@ namespace Virtual3D.Core
         public static bool FileExistsInVFS(string path)
         {
             if (string.IsNullOrEmpty(_vfsContentPath)) return false;
-            return _vfsIndex.ContainsKey(NormalizePath(path));
+            foreach (string key in EnumerateVfsLookupKeys(path))
+            {
+                if (_vfsIndex.ContainsKey(key))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// VFS keys are packed from the project root (game/images/...), while standalone
+        /// CurrentProjectPath is often the game/ folder. Try both forms.
+        /// </summary>
+        private static IEnumerable<string> EnumerateVfsLookupKeys(string path)
+        {
+            string normalized = NormalizePath(path);
+            yield return normalized;
+
+            if (normalized.StartsWith("game/", StringComparison.OrdinalIgnoreCase))
+                yield return normalized.Substring("game/".Length);
+            else if (!string.IsNullOrEmpty(normalized))
+                yield return "game/" + normalized;
+        }
+
+        private static bool TryGetVfsEntry(string path, out VfsEntry entry, out string vfsKey)
+        {
+            foreach (string key in EnumerateVfsLookupKeys(path))
+            {
+                if (_vfsIndex.TryGetValue(key, out entry!))
+                {
+                    vfsKey = key;
+                    return true;
+                }
+            }
+            entry = default!;
+            vfsKey = "";
+            return false;
         }
 
         public static bool VFileExists(string path)
@@ -699,29 +793,54 @@ namespace Virtual3D.Core
             loadingTex.Path = normalizedPath;
             loadingTex.IsGuiPreview = forGuiPreview;
 
-            // If it exists in VFS, we use the VFS-specific packed logic
-            if (FileExistsInVFS(normalizedPath))
+            // VFS: packed .tex sidecar (content builds leave png/jpg out when .tex exists),
+            // or legacy packs that still store image bytes under the original key.
+            string texKey = GetVfsTexSidecarKey(normalizedPath);
+            bool vfsHasImage = FileExistsInVFS(normalizedPath);
+            bool vfsHasTex = !string.IsNullOrEmpty(texKey)
+                && !texKey.Equals(normalizedPath, StringComparison.OrdinalIgnoreCase)
+                && FileExistsInVFS(texKey);
+
+            if (vfsHasImage || vfsHasTex)
             {
                 System.Threading.Tasks.Task.Run(() => {
                     try
                     {
-                        byte[]? vfsData = LoadVFileData(normalizedPath);
+                        byte[]? vfsData = null;
+                        if (vfsHasTex)
+                            vfsData = LoadVFileData(texKey);
+                        if (vfsData == null && vfsHasImage)
+                            vfsData = LoadVFileData(normalizedPath);
+
                         if (vfsData == null)
-                            ImageLoadException.ThrowIfMissing(relativePath, false);
+                        {
+                            MarkTextureLoadFailed(loadingTex, relativePath, "VFS payload was empty.");
+                            return;
+                        }
+
+                        if (TexDiskCache.TryLoadFromBytes(vfsData, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                        {
+                            loadingTex.SetLoadingData(cacheW, cacheH, cacheRgba);
+                            Console.WriteLine($"[ResourceManager] Loaded VFS .tex cache: {normalizedPath} ({cacheW}x{cacheH})");
+                            return;
+                        }
 
                         using (MemoryStream ms = new MemoryStream(vfsData))
                         {
                             var image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
                             if (image == null)
-                                throw new InvalidOperationException("StbImageSharp failed to decode VFS image data.");
+                            {
+                                MarkTextureLoadFailed(loadingTex, relativePath, "StbImageSharp failed to decode VFS image data.");
+                                return;
+                            }
 
                             loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
                             Console.WriteLine($"[ResourceManager] Successfully background loaded VFS texture: {normalizedPath} ({image.Width}x{image.Height} decoded from raw binary)");
                         }
                     }
-                    catch (Exception ex) when (ex is not ImageLoadException)
+                    catch (Exception ex)
                     {
-                        ImageLoadException.ThrowOnFailure(relativePath, ex);
+                        MarkTextureLoadFailed(loadingTex, relativePath, ex.Message);
                     }
                 });
 
@@ -733,6 +852,20 @@ namespace Virtual3D.Core
             // preferring a sidecar .tex RGB cache when present.
             bool isHDR = normalizedPath.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase);
             string diskPath = GetPath(normalizedPath);
+            // Standalone game/ root: also probe stripped game/ paths for .tex sidecars.
+            if (!File.Exists(diskPath))
+            {
+                foreach (string candidate in EnumerateProjectRelativePathCandidates(normalizedPath))
+                {
+                    string alt = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", candidate);
+                    if (File.Exists(alt))
+                    {
+                        diskPath = alt;
+                        break;
+                    }
+                }
+            }
+
             System.Threading.Tasks.Task.Run(() => {
                 try
                 {
@@ -745,7 +878,10 @@ namespace Virtual3D.Core
 
                     byte[]? diskData = LoadVFileData(normalizedPath);
                     if (diskData == null)
-                        ImageLoadException.ThrowIfMissing(relativePath, false);
+                    {
+                        MarkTextureLoadFailed(loadingTex, relativePath, "File data was empty.");
+                        return;
+                    }
 
                     using (var ms = new MemoryStream(diskData))
                     {
@@ -764,19 +900,45 @@ namespace Virtual3D.Core
                         Console.WriteLine($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({loadingTex.Width}x{loadingTex.Height})");
                     }
                 }
-                catch (Exception ex) when (ex is not ImageLoadException)
+                catch (Exception ex)
                 {
-                    ImageLoadException.ThrowOnFailure(relativePath, ex);
+                    MarkTextureLoadFailed(loadingTex, relativePath, ex.Message);
                 }
             });
             _texCache[cacheKey] = loadingTex;
             return loadingTex;
         }
 
+        private static void MarkTextureLoadFailed(Tex2D loadingTex, string relativePath, string reason)
+        {
+            Console.WriteLine($"[ResourceManager] Texture load failed: {relativePath} — {reason}");
+            // 1x1 transparent pixel so consumers stop waiting on IsLoading and draw nothing.
+            loadingTex.SetLoadingData(1, 1, new byte[] { 0, 0, 0, 0 });
+        }
+
+        /// <summary>
+        /// VFS key for a cooked texture sidecar next to an image path (forward-slash normalized).
+        /// </summary>
+        private static string GetVfsTexSidecarKey(string normalizedImagePath)
+        {
+            if (string.IsNullOrEmpty(normalizedImagePath))
+                return "";
+            string? changed = Path.ChangeExtension(normalizedImagePath, ".tex");
+            return string.IsNullOrEmpty(changed) ? "" : changed.Replace('\\', '/');
+        }
+
         private static bool TextureSourceExists(string normalizedPath)
         {
             if (FileExistsInVFS(normalizedPath))
                 return true;
+
+            string texKey = GetVfsTexSidecarKey(normalizedPath);
+            if (!string.IsNullOrEmpty(texKey)
+                && !texKey.Equals(normalizedPath, StringComparison.OrdinalIgnoreCase)
+                && FileExistsInVFS(texKey))
+            {
+                return true;
+            }
 
             if (EngineFileExists(normalizedPath))
                 return true;

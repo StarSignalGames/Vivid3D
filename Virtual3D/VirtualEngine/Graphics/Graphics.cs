@@ -68,8 +68,9 @@ namespace Virtual3D.Graphics
         };
 
         /// <summary>
-        /// Heuristic backend selection. DX12 is the default on Windows when no preference file exists;
-        /// override with VIRTUAL3D_GRAPHICS_BACKEND=vulkan|dx12 or graphics_backend.json from the hub.
+        /// Heuristic backend selection for the editor. DX12 is the default on Windows when no
+        /// preference file exists; override with VIRTUAL3D_GRAPHICS_BACKEND=vulkan|dx12.
+        /// Standalone <see cref="EngineMode.Game"/> builds always force Vulkan in LightWindow.
         /// </summary>
         public static GraphicsBackend DetectPreferredBackend()
         {

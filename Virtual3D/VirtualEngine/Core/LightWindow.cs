@@ -216,7 +216,14 @@ namespace Virtual3D.Core
                 }
             }
 
+            // Standalone game builds always use Vulkan. DX12 remains editor-only for now.
             var backend = Virtual3D.Graphics.Graphics.DetectPreferredBackend();
+            if (ProjectInfo.Mode == EngineMode.Game && backend != Virtual3D.Graphics.GraphicsBackend.Vulkan)
+            {
+                Console.WriteLine($"[LightWindow] Game mode: overriding {backend} → Vulkan (DX12 disabled for real builds).");
+                backend = Virtual3D.Graphics.GraphicsBackend.Vulkan;
+            }
+
             var hwnd = new Virtual3D.Graphics.NativeWindowHandle(GetWin32Window(WindowPtr));
             if (backend == Virtual3D.Graphics.GraphicsBackend.DX12)
             {
@@ -699,7 +706,15 @@ namespace Virtual3D.Core
             {
                 try
                 {
+                    // Menu/logo/video states End() Draw2D without a present signal. Inject the
+                    // game UI semaphore so Present waits for their GPU work (otherwise black).
+                    if (asyncGamePresent)
+                        Draw.Draw2D.SetDefaultEndSignal(swapchain.UiDrawFinishedSemaphore);
+
                     GetCurrentState()?.RenderState(args);
+                    if (asyncGamePresent && Draw.Draw2D.TakeDefaultEndSignalUsed())
+                        swapchainUiSignaled = true;
+
                     if (ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
 
@@ -724,12 +739,15 @@ namespace Virtual3D.Core
 
                         var uiDoneSem = asyncGamePresent ? swapchain.UiDrawFinishedSemaphore : default;
                         bool waitGameUi = asyncGamePresent
-                            && GetCurrentState() is Virtual3D.States.GameState gameState
-                            && gameState.SubmittedSwapchainUi;
+                            && (swapchainUiSignaled
+                                || (GetCurrentState() is Virtual3D.States.GameState gameState
+                                    && gameState.SubmittedSwapchainUi));
+                        // Only signal if nothing has signaled uiSem yet this frame (avoid double-signal).
+                        bool signalGameUi = asyncGamePresent && !swapchainUiSignaled && !waitGameUi;
                         _cursorRenderer.End(
                             waitSemaphore: waitGameUi ? uiDoneSem : default,
-                            signalSemaphore: asyncGamePresent ? uiDoneSem : default);
-                        if (asyncGamePresent)
+                            signalSemaphore: signalGameUi ? uiDoneSem : default);
+                        if (asyncGamePresent && (waitGameUi || signalGameUi))
                             swapchainUiSignaled = true;
                     }
                 }
@@ -740,11 +758,17 @@ namespace Virtual3D.Core
                     // AcquireNextImage call will either succeed (driver recovered) or return
                     // an error that we handle above.
                     Console.WriteLine($"[Render] Frame skipped due to device loss: {ex.Message}");
+                    Draw.Draw2D.SetDefaultEndSignal(default);
                     Profiler.EndSample("Window: Total Render");
                     Profiler.EndSample("Frame Time");
                     Profiler.Update();
                     Profiler.BeginSample("Frame Time");
                     return;
+                }
+                finally
+                {
+                    if (asyncGamePresent)
+                        Draw.Draw2D.SetDefaultEndSignal(default);
                 }
             }
 

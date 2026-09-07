@@ -146,30 +146,30 @@ namespace Virtual3D.World
 
             try
             {
-                string fullPath = ResourceManager.GetPath(audioPath);
-                if (System.IO.File.Exists(fullPath))
+                string key = ResourceManager.NormalizePath(audioPath);
+                if (!ResourceManager.VFileExists(key))
                 {
-                    if (!_soundCache.TryGetValue(audioPath, out var sound) || sound == null)
-                    {
-                        sound = GameSound.FromFile(fullPath);
-                        _soundCache[audioPath] = sound;
-                    }
-
-                    _channel.Stop();
-                    _channel.BindBuffer(sound.BufferId);
-                    _channel.ConfigureAs2D(); // Narration is always flat 2D (not SoundNode spatial)
-                    _channel.Volume = 4.5f;
-                    _channel.AffectedByTimeTracks = false;
-                    _channel.Pitch = 1f;
-                    _channel.Play();
-                    _liveNarrationTracks.Add(this);
-                    Console.WriteLine($"[CineNarrationTrack] Playing audio: {audioPath}");
-                }
-                else
-                {
-                    Console.WriteLine($"[CineNarrationTrack] Audio file not found: {fullPath}");
+                    Console.WriteLine($"[CineNarrationTrack] Audio file not found: {key}");
                     StopAudio();
+                    return;
                 }
+
+                if (!_soundCache.TryGetValue(key, out var sound) || sound == null)
+                {
+                    // GameSound.FromFile reads via LoadVFileData (disk or packed VFS).
+                    sound = GameSound.FromFile(key);
+                    _soundCache[key] = sound;
+                }
+
+                _channel.Stop();
+                _channel.BindBuffer(sound.BufferId);
+                _channel.ConfigureAs2D(); // Narration is always flat 2D (not SoundNode spatial)
+                _channel.Volume = 4.5f;
+                _channel.AffectedByTimeTracks = false;
+                _channel.Pitch = 1f;
+                _channel.Play();
+                _liveNarrationTracks.Add(this);
+                Console.WriteLine($"[CineNarrationTrack] Playing audio: {key}");
             }
             catch (Exception ex)
             {
@@ -286,21 +286,12 @@ namespace Virtual3D.World
                     {
                         try
                         {
-                            string fullPath = ResourceManager.GetPath(node.AudioPath);
-                            if (System.IO.File.Exists(fullPath))
+                            string key = ResourceManager.NormalizePath(node.AudioPath);
+                            if (ResourceManager.VFileExists(key))
                             {
-                                try
-                                {
-                                    using (var reader = new NAudio.Wave.AudioFileReader(fullPath))
-                                    {
-                                        node.AudioDuration = (float)reader.TotalTime.TotalSeconds;
-                                        node.Duration = node.AudioDuration + 1.5f;
-                                    }
-                                }
-                                catch (Exception ex)
-                                {
-                                    Console.WriteLine($"[CineNarrationTrack] Error calculating duration for {node.AudioPath}: {ex.Message}");
-                                }
+                                var data = GameSound.DecodeFile(key);
+                                node.AudioDuration = data.Duration;
+                                node.Duration = node.AudioDuration + 1.5f;
                             }
                         }
                         catch (Exception ex)

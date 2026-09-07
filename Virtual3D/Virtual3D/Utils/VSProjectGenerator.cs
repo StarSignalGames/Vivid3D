@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace VirtualEditor.Utils
@@ -14,7 +15,8 @@ namespace VirtualEditor.Utils
             Component,
             Node,
             Material,
-            Interaction
+            Interaction,
+            EditorWindow
         }
 
         /// <summary>
@@ -63,11 +65,15 @@ namespace VirtualEditor.Utils
             try
             {
                 string projectName = GetProjectName(projectPath);
-                var states = new List<string>();
-                var components = new List<string>();
-                var nodes = new List<string>();
-                var materials = new List<string>();
-                var interactions = new List<string>();
+                var gameScripts = new Dictionary<ScriptBucket, List<string>>
+                {
+                    [ScriptBucket.State] = new List<string>(),
+                    [ScriptBucket.Component] = new List<string>(),
+                    [ScriptBucket.Node] = new List<string>(),
+                    [ScriptBucket.Material] = new List<string>(),
+                    [ScriptBucket.Interaction] = new List<string>(),
+                };
+                var editorWindows = new List<string>();
 
                 foreach (string file in Directory.GetFiles(projectPath, "*.cs", SearchOption.AllDirectories))
                 {
@@ -80,61 +86,42 @@ namespace VirtualEditor.Utils
                     if (bucket == null)
                         continue;
 
-                    switch (bucket.Value)
+                    if (bucket.Value == ScriptBucket.EditorWindow)
+                        editorWindows.Add(relativePath);
+                    else
+                        gameScripts[bucket.Value].Add(relativePath);
+                }
+
+                string gameCsprojName = $"{projectName}.Game.csproj";
+                string editorCsprojName = $"{projectName}.Editor.csproj";
+                string gameCsprojPath = Path.Combine(projectPath, gameCsprojName);
+                string editorCsprojPath = Path.Combine(projectPath, editorCsprojName);
+
+                File.WriteAllText(gameCsprojPath, BuildGameCsproj(gameScripts), Encoding.UTF8);
+                File.WriteAllText(editorCsprojPath, BuildEditorCsproj(editorWindows, gameCsprojName), Encoding.UTF8);
+
+                // Remove legacy single-project csproj so VS / dotnet don't pick the ambiguous dual-ref project.
+                string legacyCsproj = Path.Combine(projectPath, $"{projectName}.csproj");
+                if (File.Exists(legacyCsproj))
+                {
+                    try { File.Delete(legacyCsproj); }
+                    catch (Exception ex)
                     {
-                        case ScriptBucket.State: states.Add(relativePath); break;
-                        case ScriptBucket.Component: components.Add(relativePath); break;
-                        case ScriptBucket.Node: nodes.Add(relativePath); break;
-                        case ScriptBucket.Material: materials.Add(relativePath); break;
-                        case ScriptBucket.Interaction: interactions.Add(relativePath); break;
+                        Console.WriteLine($"[VSProjectGenerator] Could not delete legacy {projectName}.csproj: {ex.Message}");
                     }
                 }
 
-                var csprojSb = new StringBuilder();
-                csprojSb.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
-                csprojSb.AppendLine("  <PropertyGroup>");
-                csprojSb.AppendLine("    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>");
-                csprojSb.AppendLine("    <ImplicitUsings>enable</ImplicitUsings>");
-                csprojSb.AppendLine("    <Nullable>enable</Nullable>");
-                csprojSb.AppendLine("    <OutputType>Library</OutputType>");
-                csprojSb.AppendLine("    <EnableDefaultItems>false</EnableDefaultItems>");
-                csprojSb.AppendLine("  </PropertyGroup>");
-                csprojSb.AppendLine();
-                csprojSb.AppendLine("  <ItemGroup>");
+                string gameGuid = StableGuid($"{projectName}.Game");
+                string editorGuid = StableGuid($"{projectName}.Editor");
 
-                foreach (string dllPath in CollectReferenceDlls())
-                {
-                    string name = Path.GetFileNameWithoutExtension(dllPath);
-                    string hintPath = XmlEscape(dllPath);
-                    csprojSb.AppendLine($"    <Reference Include=\"{name}\">");
-                    csprojSb.AppendLine($"      <HintPath>{hintPath}</HintPath>");
-                    csprojSb.AppendLine("      <Private>False</Private>");
-                    csprojSb.AppendLine("    </Reference>");
-                }
-
-                csprojSb.AppendLine("  </ItemGroup>");
-                csprojSb.AppendLine();
-                csprojSb.AppendLine("  <ItemGroup>");
-
-                AppendCompileLinks(csprojSb, states, "States");
-                AppendCompileLinks(csprojSb, components, "Components");
-                AppendCompileLinks(csprojSb, nodes, "Nodes");
-                AppendCompileLinks(csprojSb, materials, "Materials");
-                AppendCompileLinks(csprojSb, interactions, "Interactions");
-
-                csprojSb.AppendLine("  </ItemGroup>");
-                csprojSb.AppendLine("</Project>");
-
-                string csprojPath = Path.Combine(projectPath, $"{projectName}.csproj");
-                File.WriteAllText(csprojPath, csprojSb.ToString(), Encoding.UTF8);
-
-                string projectGuid = Guid.NewGuid().ToString("B").ToUpper();
                 var slnSb = new StringBuilder();
                 slnSb.AppendLine("Microsoft Visual Studio Solution File, Format Version 12.00");
                 slnSb.AppendLine("# Visual Studio Version 17");
                 slnSb.AppendLine("VisualStudioVersion = 17.0.31903.59");
                 slnSb.AppendLine("MinimumVisualStudioVersion = 10.0.40219.1");
-                slnSb.AppendLine($"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"{projectName}\", \"{projectName}.csproj\", \"{projectGuid}\"");
+                slnSb.AppendLine($"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"{projectName}.Game\", \"{gameCsprojName}\", \"{gameGuid}\"");
+                slnSb.AppendLine("EndProject");
+                slnSb.AppendLine($"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"{projectName}.Editor\", \"{editorCsprojName}\", \"{editorGuid}\"");
                 slnSb.AppendLine("EndProject");
                 slnSb.AppendLine("Global");
                 slnSb.AppendLine("\tGlobalSection(SolutionConfigurationPlatforms) = preSolution");
@@ -142,17 +129,23 @@ namespace VirtualEditor.Utils
                 slnSb.AppendLine("\t\tRelease|Any CPU = Release|Any CPU");
                 slnSb.AppendLine("\tEndGlobalSection");
                 slnSb.AppendLine("\tGlobalSection(ProjectConfigurationPlatforms) = postSolution");
-                slnSb.AppendLine($"\t\t{projectGuid}.Debug|Any CPU.ActiveCfg = Debug|Any CPU");
-                slnSb.AppendLine($"\t\t{projectGuid}.Debug|Any CPU.Build.0 = Debug|Any CPU");
-                slnSb.AppendLine($"\t\t{projectGuid}.Release|Any CPU.ActiveCfg = Release|Any CPU");
-                slnSb.AppendLine($"\t\t{projectGuid}.Release|Any CPU.Build.0 = Release|Any CPU");
+                AppendSlnProjectConfigs(slnSb, gameGuid);
+                AppendSlnProjectConfigs(slnSb, editorGuid);
                 slnSb.AppendLine("\tEndGlobalSection");
                 slnSb.AppendLine("EndGlobal");
 
                 string slnPath = Path.Combine(projectPath, $"{projectName}.sln");
                 File.WriteAllText(slnPath, slnSb.ToString(), Encoding.UTF8);
 
-                Console.WriteLine($"[VSProjectGenerator] Generated {projectName}.sln / {projectName}.csproj ({states.Count} states, {components.Count} components, {nodes.Count} nodes, {materials.Count} materials)");
+                int gameCount =
+                    gameScripts[ScriptBucket.State].Count +
+                    gameScripts[ScriptBucket.Component].Count +
+                    gameScripts[ScriptBucket.Node].Count +
+                    gameScripts[ScriptBucket.Material].Count +
+                    gameScripts[ScriptBucket.Interaction].Count;
+
+                Console.WriteLine(
+                    $"[VSProjectGenerator] Generated {projectName}.sln with {projectName}.Game ({gameCount} scripts) and {projectName}.Editor ({editorWindows.Count} editor windows)");
             }
             catch (Exception ex)
             {
@@ -166,10 +159,14 @@ namespace VirtualEditor.Utils
                 return false;
 
             string projectName = GetProjectName(projectPath);
-            string csprojPath = Path.Combine(projectPath, $"{projectName}.csproj");
-            if (!File.Exists(csprojPath))
+            string slnPath = Path.Combine(projectPath, $"{projectName}.sln");
+            string buildTarget = File.Exists(slnPath)
+                ? slnPath
+                : Path.Combine(projectPath, $"{projectName}.Game.csproj");
+
+            if (!File.Exists(buildTarget))
             {
-                Console.WriteLine($"[VSProjectGenerator] Build skipped, missing csproj: {csprojPath}");
+                Console.WriteLine($"[VSProjectGenerator] Build skipped, missing solution/project: {buildTarget}");
                 return false;
             }
 
@@ -178,7 +175,7 @@ namespace VirtualEditor.Utils
                 var psi = new ProcessStartInfo
                 {
                     FileName = "dotnet",
-                    Arguments = $"build \"{csprojPath}\" -c Debug --nologo",
+                    Arguments = $"build \"{buildTarget}\" -c Debug --nologo",
                     WorkingDirectory = projectPath,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -225,6 +222,78 @@ namespace VirtualEditor.Utils
             Build(projectPath);
         }
 
+        private static string BuildGameCsproj(Dictionary<ScriptBucket, List<string>> scripts)
+        {
+            var sb = new StringBuilder();
+            AppendCsprojHeader(sb);
+            sb.AppendLine("  <ItemGroup>");
+            AppendDllReferences(sb, CollectGameReferenceDlls());
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine();
+            sb.AppendLine("  <ItemGroup>");
+            AppendCompileLinks(sb, scripts[ScriptBucket.State], "States");
+            AppendCompileLinks(sb, scripts[ScriptBucket.Component], "Components");
+            AppendCompileLinks(sb, scripts[ScriptBucket.Node], "Nodes");
+            AppendCompileLinks(sb, scripts[ScriptBucket.Material], "Materials");
+            AppendCompileLinks(sb, scripts[ScriptBucket.Interaction], "Interactions");
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine("</Project>");
+            return sb.ToString();
+        }
+
+        private static string BuildEditorCsproj(List<string> editorWindows, string gameCsprojName)
+        {
+            var sb = new StringBuilder();
+            AppendCsprojHeader(sb);
+            sb.AppendLine("  <ItemGroup>");
+            AppendDllReferences(sb, CollectEditorReferenceDlls());
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine();
+            sb.AppendLine("  <ItemGroup>");
+            sb.AppendLine($"    <ProjectReference Include=\"{XmlEscape(gameCsprojName)}\" />");
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine();
+            sb.AppendLine("  <ItemGroup>");
+            AppendCompileLinks(sb, editorWindows, "EditorWindows");
+            sb.AppendLine("  </ItemGroup>");
+            sb.AppendLine("</Project>");
+            return sb.ToString();
+        }
+
+        private static void AppendCsprojHeader(StringBuilder sb)
+        {
+            sb.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
+            sb.AppendLine("  <PropertyGroup>");
+            sb.AppendLine("    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>");
+            sb.AppendLine("    <ImplicitUsings>enable</ImplicitUsings>");
+            sb.AppendLine("    <Nullable>enable</Nullable>");
+            sb.AppendLine("    <OutputType>Library</OutputType>");
+            sb.AppendLine("    <EnableDefaultItems>false</EnableDefaultItems>");
+            sb.AppendLine("  </PropertyGroup>");
+            sb.AppendLine();
+        }
+
+        private static void AppendDllReferences(StringBuilder sb, List<string> dlls)
+        {
+            foreach (string dllPath in dlls)
+            {
+                string name = Path.GetFileNameWithoutExtension(dllPath);
+                string hintPath = XmlEscape(dllPath);
+                sb.AppendLine($"    <Reference Include=\"{name}\">");
+                sb.AppendLine($"      <HintPath>{hintPath}</HintPath>");
+                sb.AppendLine("      <Private>False</Private>");
+                sb.AppendLine("    </Reference>");
+            }
+        }
+
+        private static void AppendSlnProjectConfigs(StringBuilder slnSb, string projectGuid)
+        {
+            slnSb.AppendLine($"\t\t{projectGuid}.Debug|Any CPU.ActiveCfg = Debug|Any CPU");
+            slnSb.AppendLine($"\t\t{projectGuid}.Debug|Any CPU.Build.0 = Debug|Any CPU");
+            slnSb.AppendLine($"\t\t{projectGuid}.Release|Any CPU.ActiveCfg = Release|Any CPU");
+            slnSb.AppendLine($"\t\t{projectGuid}.Release|Any CPU.Build.0 = Release|Any CPU");
+        }
+
         private static string GetProjectName(string projectPath) =>
             Path.GetFileName(projectPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
             is { Length: > 0 } name
@@ -243,6 +312,17 @@ namespace VirtualEditor.Utils
         private static ScriptBucket? ClassifyScript(string relativePath, string content)
         {
             string norm = relativePath.Replace('\\', '/');
+
+            // Editor plugins must win over folder-based Node classification (e.g. classes/).
+            if (content.Contains(": IEditorWindow", StringComparison.Ordinal) ||
+                content.Contains(":IEditorWindow", StringComparison.Ordinal) ||
+                norm.StartsWith("Editor/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/Editor/", StringComparison.OrdinalIgnoreCase) ||
+                norm.StartsWith("EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/EditorWindows/", StringComparison.OrdinalIgnoreCase))
+            {
+                return ScriptBucket.EditorWindow;
+            }
 
             if (content.Contains(": UserMaterial", StringComparison.Ordinal) ||
                 content.Contains(":UserMaterial", StringComparison.Ordinal) ||
@@ -311,34 +391,59 @@ namespace VirtualEditor.Utils
             }
         }
 
-        private static List<string> CollectReferenceDlls()
+        /// <summary>
+        /// Game project: engine assembly (Virtual3D.dll) + dependencies.
+        /// Never reference VirtualEngine.dll alongside Virtual3D.dll (same types → CS0433).
+        /// Never reference VirtualEditor / YEditor (editor-only).
+        /// </summary>
+        private static List<string> CollectGameReferenceDlls()
+        {
+            return CollectReferenceDlls(includeEditorAssemblies: false);
+        }
+
+        /// <summary>
+        /// Editor project: engine + VirtualEditor (IEditorWindow lives in engine; editor assembly for tooling types).
+        /// </summary>
+        private static List<string> CollectEditorReferenceDlls()
+        {
+            return CollectReferenceDlls(includeEditorAssemblies: true);
+        }
+
+        private static List<string> CollectReferenceDlls(bool includeEditorAssemblies)
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             var refs = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             void TryAdd(string path)
             {
-                if (!File.Exists(path) || !seen.Add(path))
+                if (!File.Exists(path) || !seenPaths.Add(path))
                     return;
+
+                string name = Path.GetFileNameWithoutExtension(path);
+                if (!seenNames.Add(name))
+                    return;
+
                 refs.Add(path);
             }
 
+            // Prefer the engine assembly name Virtual3D.dll (VirtualEngine.csproj AssemblyName).
+            // Skip VirtualEngine.dll — duplicate of the same types when both are present.
             TryAdd(Path.Combine(baseDir, "Virtual3D.dll"));
-            TryAdd(Path.Combine(baseDir, "VirtualEngine.dll"));
+
+            if (includeEditorAssemblies)
+            {
+                TryAdd(Path.Combine(baseDir, "VirtualEditor.dll"));
+                TryAdd(Path.Combine(baseDir, "YEditor.dll"));
+            }
 
             if (Directory.Exists(baseDir))
             {
                 foreach (string file in Directory.GetFiles(baseDir, "*.dll"))
                 {
                     string filename = Path.GetFileName(file);
-                    if (filename.Equals("VirtualEditor.dll", StringComparison.OrdinalIgnoreCase) ||
-                        filename.Equals("YEditor.dll", StringComparison.OrdinalIgnoreCase) ||
-                        filename.Equals("VirtualRust.dll", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (filename.Contains("Native", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (filename.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase))
+                    if (IsExcludedDependency(filename, includeEditorAssemblies))
                         continue;
 
                     TryAdd(file);
@@ -353,10 +458,40 @@ namespace VirtualEditor.Utils
                     return -1;
                 if (nameB.Equals("Virtual3D.dll", StringComparison.OrdinalIgnoreCase))
                     return 1;
+                if (nameA.Equals("VirtualEditor.dll", StringComparison.OrdinalIgnoreCase))
+                    return -1;
+                if (nameB.Equals("VirtualEditor.dll", StringComparison.OrdinalIgnoreCase))
+                    return 1;
                 return string.Compare(nameA, nameB, StringComparison.OrdinalIgnoreCase);
             });
 
             return refs;
+        }
+
+        private static bool IsExcludedDependency(string filename, bool includeEditorAssemblies)
+        {
+            if (filename.Equals("VirtualEngine.dll", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (filename.Equals("VirtualEditor.dll", StringComparison.OrdinalIgnoreCase) ||
+                filename.Equals("YEditor.dll", StringComparison.OrdinalIgnoreCase))
+                return !includeEditorAssemblies;
+
+            if (filename.Equals("VirtualRust.dll", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (filename.Contains("Native", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (filename.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return false;
+        }
+
+        private static string StableGuid(string seed)
+        {
+            byte[] hash = MD5.HashData(Encoding.UTF8.GetBytes("Virtual3D.VSProject." + seed));
+            var guid = new Guid(hash);
+            return guid.ToString("B").ToUpperInvariant();
         }
 
         private static string XmlEscape(string value) =>

@@ -5530,6 +5530,11 @@ namespace Virtual3D.Draw
             // then DestroyImage on dispose leaves SceneView sampling freed memory (~4 FPS).
             if (!_toolPreview)
                 tex.VulkanTexture = new Virtual3D.Vulkan.VulkanTexture(_ctx, w, h, image, view, _sampler, format);
+            // Full-res CPU mirrors are no longer needed once the GPU copy exists (game builds).
+            if (ProjectInfo.Mode == EngineMode.Game)
+                tex.ReleaseRetainedCpuPixels();
+            if (w * h * 4 >= 1024 * 1024)
+                MemDiag.Alloc("texture.GPU", (long)w * h * 4L, $"{tex.Path ?? "unknown"} {w}x{h} mips={mipLevels}");
             _descriptorsDirty[0] = true;
             _descriptorsDirty[1] = true;
         }

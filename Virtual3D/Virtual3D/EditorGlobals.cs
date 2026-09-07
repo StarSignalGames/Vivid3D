@@ -483,7 +483,7 @@ namespace VirtualEditor
         }
 
         /// <summary>
-        /// Fixes legacy script references and regenerates the game .csproj/.sln for Visual Studio IntelliSense.
+        /// Fixes legacy script references and regenerates Game + Editor .csproj files and the .sln for Visual Studio IntelliSense.
         /// </summary>
         public static void RefreshGameProject(string? projectPath = null)
         {

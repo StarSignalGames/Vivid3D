@@ -1,3 +1,17 @@
+07/09/2026 - Lens Flare: fix mid-screen vertical seam (replace atan2 polar UV with continuous radial warp)
+07/09/2026 - Lens Flare: dial chromatic back (softer spectral LUT + milder SampleCA; CA ~0.07 / spectral ~0.5)
+07/09/2026 - Lens Flare: stronger red/blue chromatic (prism SampleCA + saturated spectral LUT; higher CA defaults)
+07/09/2026 - Lens Flare: restore visibility (Chapman ghosts, FeatureGain 1.35, soft vignette floor, milder composite clamp)
+07/09/2026 - Lens Flare: fix invisible PP (Chapman ghosts + FeatureGain 1.0; drop heavy Reinhard/HDRP 0.1)
+07/09/2026 - Lens Flare: 28 presets (Chapman/HDRP/anamorphic/game/mood looks from online refs)
+07/09/2026 - Lens Flare: HDRP scaleUV ghosts + Chapman halo; kill iris ray flood; soft clamp / sane defaults
+07/09/2026 - Lens Flare PP: modern screen-space upgrade (HDRP regular/reversed/warped, soft-knee, CA, spectral tint, dirt, streaks)
+07/09/2026 - Lens Flare PP: Vulkan ApplyVulkan path + S3D Post Processes registration (quarter-res ghosts/streak/iris)
+06/09/2026 - Create Build: rebuild+copy fresh engine.content (fixes stale volumetric_temporal SPIR-V AV in CreateComputePipelines)
+06/09/2026 - Content/game builds: when a .tex sidecar exists, pack only the .tex and omit the original png/jpg/tga/bmp/webp
+06/09/2026 - Content/game builds: auto-cook and pack .tex (2K RGBA) as image payloads instead of raw PNG/JPG
+06/09/2026 - Cinematic To End: ignore audio tracks longer than 10s (likely music) when fitting length
+06/09/2026 - Game solutions: Game + Editor projects in one .sln; Game refs Virtual3D.dll only (no VirtualEngine.dll dual-ref CS0433); IEditorWindow scripts go to Editor
 06/09/2026 - Entered/Left volume-only (not crosshair); GraphNode.DisplayInteraction gates Use prompt (default true)
 06/09/2026 - Single GraphNode.UseOnce in Interaction section; removed NodeInteraction.UseOnce (legacy script UseOnce migrates to node on load)
 06/09/2026 - Activate Once (UseOnce) on GraphNode Interaction section; EffectiveUseOnce ORs node+script; inspector no longer skips NodeInteraction ShowInEditor fields

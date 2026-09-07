@@ -59,6 +59,22 @@ namespace Virtual3D.Draw
         public bool IsLoading => _isLoading;
         public bool GenerateMipmaps { get; set; } = true;
 
+        /// <summary>CPU bytes still held in pending/retained pixel buffers (for MemDiag).</summary>
+        public long EstimatedCpuPixelBytes
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    long n = 0;
+                    if (_pendingData != null) n += _pendingData.Length;
+                    else if (_retainedPixelData != null) n += _retainedPixelData.Length;
+                    if (_pendingFloatData != null) n += _pendingFloatData.Length * 4L;
+                    return n;
+                }
+            }
+        }
+
         public Tex2D() { }
 
         public static Tex2D CreateLoading()
@@ -320,6 +336,20 @@ namespace Virtual3D.Draw
             return 0; // Legacy GL interop, ignored in pure Vulkan for now unless descriptor indexing is used
         }
 
+        /// <summary>
+        /// Drops the CPU pixel copy after GPU upload. Game builds keep full-res sources on the
+        /// GPU only (2K-capped when loaded from .tex) so scene load does not retain multi-GB mirrors.
+        /// </summary>
+        public void ReleaseRetainedCpuPixels()
+        {
+            lock (_lock)
+            {
+                if (_pendingData != null || _pendingFloatData != null)
+                    return;
+                _retainedPixelData = null;
+            }
+        }
+
         public void PrepareVulkanTexture()
         {
             if (_isLoading) return;
@@ -334,6 +364,8 @@ namespace Virtual3D.Draw
                         VulkanTexture?.Dispose();
                         VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
                         _pendingData = null;
+                        if (ProjectInfo.Mode == EngineMode.Game)
+                            _retainedPixelData = null;
                     }
                     catch (Exception ex)
                     {
@@ -438,6 +470,8 @@ namespace Virtual3D.Draw
                         HalTexture = api.CreateTexture2D((uint)Width, (uint)Height);
                     HalTexture.UploadRGBA8(_pendingData);
                     _pendingData = null;
+                    if (ProjectInfo.Mode == EngineMode.Game)
+                        _retainedPixelData = null;
                 }
                 catch (Exception ex)
                 {

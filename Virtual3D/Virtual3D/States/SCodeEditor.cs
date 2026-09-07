@@ -458,10 +458,12 @@ namespace VirtualEditor.States
             EditorGlobals.RefreshGameProject(projectPath);
 
             string projectName = new DirectoryInfo(projectPath).Name;
-            string csprojPath = Path.Combine(projectPath, projectName + ".csproj");
-            if (!File.Exists(csprojPath))
+            string slnPath = Path.Combine(projectPath, projectName + ".sln");
+            string gameCsprojPath = Path.Combine(projectPath, projectName + ".Game.csproj");
+            string buildTarget = File.Exists(slnPath) ? slnPath : gameCsprojPath;
+            if (!File.Exists(buildTarget))
             {
-                Notifications.Send("Build Project:", "Generated project file is missing.");
+                Notifications.Send("Build Project:", "Generated solution/project file is missing.");
                 return;
             }
 
@@ -471,7 +473,7 @@ namespace VirtualEditor.States
                 var start = new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "dotnet",
-                    Arguments = $"build \"{csprojPath}\" --nologo",
+                    Arguments = $"build \"{buildTarget}\" --nologo",
                     WorkingDirectory = projectPath,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,

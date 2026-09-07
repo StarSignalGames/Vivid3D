@@ -295,6 +295,19 @@ namespace Virtual3D.Draw
             byte[]? packed = ResourceManager.LoadEngineFileData(vfsPath);
             if (IsValidSpirv(packed))
             {
+                // Prefer a disk SPIR-V beside the exe when it differs from the packed blob — Create Build
+                // used to ship stale engine.content that passed magic checks but AV'd in Create*Pipelines.
+                if (TryLoadShaderFromOutputBin(normalized, out byte[]? diskSpv)
+                    && diskSpv != null
+                    && IsValidSpirv(diskSpv)
+                    && diskSpv.Length != packed!.Length)
+                {
+                    Console.WriteLine(
+                        $"[ShaderLoader] {normalized}: packed engine.content ({packed.Length} bytes) differs from output/ShadersVK ({diskSpv.Length} bytes) — using disk SPIR-V.");
+                    data = diskSpv;
+                    return true;
+                }
+
                 EngineDiagnostics.LogVerbose($"[ShaderLoader] Loaded from engine.content: {vfsPath} ({packed!.Length} bytes)");
                 data = packed;
                 return true;

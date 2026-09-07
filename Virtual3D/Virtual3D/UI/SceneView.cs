@@ -812,6 +812,7 @@ namespace VirtualEditor.UI
                     DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
                 });
                 GameRenderer.InstancePostProcesses.Add(new BloomPostProcess { Enabled = false });
+                GameRenderer.InstancePostProcesses.Add(new LensFlarePostProcess { Enabled = false });
             }
             GameRenderer.InstancePostProcesses.Add(new AcesTonemapPostProcess { Enabled = false });
             // Ensure Bloom (and other standard effects) exist even on backends that skip

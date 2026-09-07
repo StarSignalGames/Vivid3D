@@ -267,7 +267,7 @@ namespace VirtualEditor.UI
             
             _toolbar.AddSeparator(20);
             
-            _toolbar.AddTool(new TextLabel { Text = "Length:", Size = new Vector2(50, 24), TextScale = 0.8f });
+            _toolbar.AddTool(new TextLabel { Text = Loc.T("Length:"), Size = new Vector2(50, 24), TextScale = 0.8f });
             _lengthInput = new NumberInput { Size = new Vector2(60, 24), Text = "30.0", Min = 0.1f, Max = 3600f };
             _lengthInput.OnTextChanged = (val) => 
             {
@@ -278,6 +278,16 @@ namespace VirtualEditor.UI
                 }
             };
             _toolbar.AddTool(_lengthInput);
+
+            var toEndButton = new TextButton
+            {
+                Text = Loc.T("To End"),
+                Size = new Vector2(64, 24),
+                ShowBody = true,
+                Tooltip = Loc.T("Set length to 0.1s after the last keyframe. Ignores audio tracks longer than 10s (music).")
+            };
+            toEndButton.OnClick = FitLengthToLastKeyframe;
+            _toolbar.AddTool(toEndButton);
             
             var tdRotateBtn = new TextButton { Text = "3D", Size = new Vector2(40, 24), ShowBody = true };
             tdRotateBtn.OnClick = () => {
@@ -604,11 +614,26 @@ namespace VirtualEditor.UI
             if (CurrentCine != null)
             {
                 CurrentCine.OnCompleted = () => { if (_playButton != null) _playButton.Text = "Play"; };
-                if (_lengthInput != null) _lengthInput.Text = CurrentCine.Duration.ToString("0.###");
+                SyncLengthInput();
                 SyncSkippableButton();
             }
             
             RefreshTracks();
+        }
+
+        private void FitLengthToLastKeyframe()
+        {
+            if (CurrentCine == null) return;
+            CurrentCine.FitDurationToLastKeyframe(0.1f);
+            SyncLengthInput();
+            // Clamp playhead if it was past the new length.
+            CurrentCine.Seek(CurrentCine.CurrentTime, applyTracks: false);
+        }
+
+        private void SyncLengthInput()
+        {
+            if (_lengthInput == null || CurrentCine == null) return;
+            _lengthInput.Text = CurrentCine.Duration.ToString("0.###");
         }
 
         private void TogglePlayback()

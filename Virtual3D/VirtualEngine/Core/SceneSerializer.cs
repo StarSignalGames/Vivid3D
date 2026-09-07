@@ -652,6 +652,7 @@ namespace Virtual3D.Core
                 DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
             });
             EnsureLivePostProcess(live, typeof(BloomPostProcess), () => new BloomPostProcess { Enabled = false });
+            EnsureLivePostProcess(live, typeof(LensFlarePostProcess), () => new LensFlarePostProcess { Enabled = false });
             EnsureLivePostProcess(live, typeof(AcesTonemapPostProcess), () => new AcesTonemapPostProcess { Enabled = false });
         }
 

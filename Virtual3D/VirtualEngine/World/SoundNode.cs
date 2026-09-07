@@ -359,26 +359,28 @@ namespace Virtual3D.World
             }
 
             string path = ResolveAudioPath(_audioPath);
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            string normalized = ResourceManager.NormalizePath(path);
+            if (string.IsNullOrEmpty(normalized)
+                || (!ResourceManager.VFileExists(normalized) && !File.Exists(path)))
             {
                 Console.WriteLine($"[SoundNode] Audio file not found: {_audioPath}");
                 return false;
             }
 
-            path = ResourceManager.NormalizePath(path);
-            if (_sound != null && string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase))
+            if (_sound != null && string.Equals(_loadedPath, normalized, StringComparison.OrdinalIgnoreCase))
                 return true;
 
             try
             {
                 _sound?.Dispose();
-                _sound = GameSound.FromFile(path);
-                _loadedPath = path;
+                // GameSound.FromFile / DecodeFile read via ResourceManager.LoadVFileData (disk or VFS).
+                _sound = GameSound.FromFile(normalized);
+                _loadedPath = normalized;
                 return true;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[SoundNode] Failed to load '{path}': {ex.Message}");
+                Console.WriteLine($"[SoundNode] Failed to load '{normalized}': {ex.Message}");
                 _sound = null;
                 _loadedPath = "";
                 return false;
@@ -390,6 +392,10 @@ namespace Virtual3D.World
             if (Path.IsPathRooted(audioPath) && File.Exists(audioPath))
                 return audioPath;
 
+            string normalized = ResourceManager.NormalizePath(audioPath);
+            if (ResourceManager.VFileExists(normalized))
+                return normalized;
+
             if (!string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
             {
                 string candidate = Path.Combine(ProjectInfo.CurrentProjectPath, audioPath);
@@ -397,7 +403,7 @@ namespace Virtual3D.World
                     return candidate;
             }
 
-            return audioPath;
+            return normalized;
         }
 
         private void ReleaseChannel()

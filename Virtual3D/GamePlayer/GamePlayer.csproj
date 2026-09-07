@@ -35,18 +35,26 @@
     <Delete Files="$(OutputPath)LightFolds.dll" Condition="Exists('$(OutputPath)Virtual3D.dll') And Exists('$(OutputPath)LightFolds.dll')" />
   </Target>
 
-  <Target Name="CopyNativeAcceleratorDlls" AfterTargets="Build">
+  <Target Name="CopyNativeRuntimeDlls" AfterTargets="Build">
     <PropertyGroup>
       <_EditorBinDir>$([System.IO.Path]::GetFullPath('$(OutputPath)..\..'))</_EditorBinDir>
     </PropertyGroup>
-    <Copy SourceFiles="$(_EditorBinDir)\LFCAccelerator.dll"
+    <ItemGroup>
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\LFCAccelerator.dll" Condition="Exists('$(_EditorBinDir)\LFCAccelerator.dll')" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\amd_fidelityfx_vk.dll" Condition="Exists('$(_EditorBinDir)\amd_fidelityfx_vk.dll')" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avcodec-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avformat-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avutil-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avdevice-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\avfilter-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\swscale-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\swresample-*.dll" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\postproc-*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NativeRuntimeDll)"
           DestinationFolder="$(OutputPath)"
           SkipUnchangedFiles="false"
-          Condition="Exists('$(_EditorBinDir)\LFCAccelerator.dll')" />
-    <Copy SourceFiles="$(_EditorBinDir)\amd_fidelityfx_vk.dll"
-          DestinationFolder="$(OutputPath)"
-          SkipUnchangedFiles="false"
-          Condition="Exists('$(_EditorBinDir)\amd_fidelityfx_vk.dll')" />
+          Condition="'@(_NativeRuntimeDll)' != ''" />
   </Target>
 
   <!-- engine.content for templates/GamePlayer/data is rebuilt by EngineContentBuild.targets

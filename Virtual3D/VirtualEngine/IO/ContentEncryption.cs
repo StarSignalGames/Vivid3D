@@ -103,7 +103,15 @@ namespace Virtual3D.IO
         public static byte[] CompressIfBeneficial(byte[] payload, string ext, out bool compressed)
         {
             compressed = false;
-            bool skipZlib = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".mp3" || ext == ".mp4";
+            // Already-compressed media — skip zlib. Raw VTEX under a .png/.jpg key must still compress.
+            bool looksLikeVtex = payload != null
+                && payload.Length >= 4
+                && payload[0] == (byte)'V'
+                && payload[1] == (byte)'T'
+                && payload[2] == (byte)'E'
+                && payload[3] == (byte)'X';
+            bool skipZlib = !looksLikeVtex
+                && (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".mp3" || ext == ".mp4");
             if (skipZlib)
                 return payload;
 

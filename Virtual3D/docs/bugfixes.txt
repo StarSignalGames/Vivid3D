@@ -1,3 +1,16 @@
+07/09/2026 - Lens Flare: hard vertical mid-screen cutoff from atan2 polar UV branch cut — continuous radial warp
+07/09/2026 - Lens Flare Vulkan: no visible effect after HDRP retune — restored Chapman ghosts, FeatureGain ~1.35, soft vignette floor, milder composite
+06/09/2026 - GamePlayer black scene: particle default used new Tex2D (disk-only) for game/particle.png — abort every frame; load via VFS + isolate particle errors; CineNarrationTrack VO now VFS-aware
+06/09/2026 - GamePlayer black scene + Begin CB spam: never replay OneTimeSubmit CBs (record=false); reset CB before Begin; reset fences only at Submit; SoundNode loads audio via VFS
+06/09/2026 - Content/game builds pack VTEX (.tex) under png/jpg keys (cook on pack); VFS LoadTexture prefers .tex; stop tex-cache clear under pressure; GameVideo frees swr/pools; game mode drops CPU pixel mirrors after GPU import
+06/09/2026 - Game build crash after intro: stale engine.content volumetric_temporal.spv (13960 vs 14360) AVd in CreateComputePipelines; Create Build now refreshes engine.content
+06/09/2026 - GamePlayer MemDiag: write memorylog.txt beside exe (WS/Priv + named GPU allocs) to diagnose SBeginGame OOM
+06/09/2026 - GamePlayer black logos/menu/video: Draw2D.End clears Current so ownFrame Begin/End runs every frame; present transition signals InFlightFence (Acquire no longer hangs after 3 frames)
+06/09/2026 - GamePlayer black screen: sync logo/menu/video Draw2D End to present wait semaphore (audio-only was a GPU race)
+06/09/2026 - Test Project: skip obj/bin AssemblyInfo scripts from VFS compile list (CS0579 duplicate attributes)
+06/09/2026 - Game builds: force Vulkan (ban DX12); GameVideo opens VFS/mp4 from memory; SLogos uses plain DrawRect like menu
+06/09/2026 - Create Build: copy FFmpeg natives into GamePlayer; fix game/ asset path + stuck VFS texture loads (SLogos black screen)
+06/09/2026 - Content build: whitelist project asset extensions; skip .vs/bin/obj/sln/csproj (fixes locked .vsidx packing)
 06/09/2026 - Save Scene/As: resolve project-relative paths for write; file browsers clamp memory outside project; DnD sticky drop target + deferred bake when render in flight
 06/09/2026 - Collision box pick: TRS gizmos take priority over wire edge picks so axes stay draggable
 06/09/2026 - Collision wires: 25% thinner; depth via grid pass; stay visible while translating (stable MeshId + capture/upsert)

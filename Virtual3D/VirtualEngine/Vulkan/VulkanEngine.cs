@@ -39,11 +39,12 @@ namespace Virtual3D.Vulkan
                 : waitSemaphore;
             var signal = default(Silk.NET.Vulkan.Semaphore);
 
-            // Present transition must CPU-join its own transfer fence (~0.2ms). Submitting
-            // swapchain InFlightFence through the async pool desyncs slot recycling, and
-            // handing that same semaphore to vkQueuePresentKHR is what Windows WSI vblanks.
-            var submitFence = default(Silk.NET.Vulkan.Fence);
+            // Present transition must CPU-join (~0.2ms). Use the swapchain InFlightFence on the
+            // sync path so Game Acquire(nonBlocking:false) can wait/reset it next frame — without
+            // this, fences stay unsignaled after Reset and Acquire hangs after maxFramesInFlight.
+            // Never pass InFlightFence through the async pool (slot recycling desync).
             bool presentTransition = newLayout == Silk.NET.Vulkan.ImageLayout.PresentSrcKhr;
+            var submitFence = presentTransition ? swapchain.InFlightFence : default(Silk.NET.Vulkan.Fence);
             
             var waitStage = (oldLayout == ImageLayout.Undefined)
                 ? PipelineStageFlags.AllCommandsBit

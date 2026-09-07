@@ -384,6 +384,8 @@ namespace VirtualEditor.States
                 if (!vfsFile.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                     continue;
                 string nf = vfsFile.Replace('\\', '/');
+                if (!ScriptManager.ShouldCompileGameScript(nf))
+                    continue;
                 bool isState = nf.StartsWith("States/", StringComparison.OrdinalIgnoreCase)
                     || nf.Contains("/States/", StringComparison.OrdinalIgnoreCase);
                 if (isState && !listedSet.Contains(nf))
@@ -583,7 +585,14 @@ namespace VirtualEditor.States
                     Console.WriteLine($"[CreateBuild] Copied GamePlayer from {gamePlayerBin}");
 
                     CopyPlayerNativeDependencies(editorBaseDir, targetBinDir);
+                    // Real builds are Vulkan-only; ignore any editor DX12 preference copied with the template.
+                    WriteGamePlayerVulkanBackendPreference(targetBinDir);
                     RemoveLoosePlayerOutputArtifacts(targetBinDir, targetGameDir);
+
+                    // Templates may ship a stale engine.content (SPIR-V that crashes vkCreate*Pipelines).
+                    // Recompile + repack from the editor tree, then overwrite the game bin pack.
+                    UI.Post(() => progressWindow?.UpdateProgress(78, 100, "Refreshing engine shaders (engine.content)..."));
+                    RefreshGamePlayerEngineContent(editorBaseDir, targetBinDir);
 
                     // Step 4: Copy StartPlayer launcher to targetFolder/
                     UI.Post(() => progressWindow?.UpdateProgress(85, 100, "Copying Launch Wrapper..."));
@@ -772,17 +781,80 @@ namespace VirtualEditor.States
                 File.Copy(optionalDeps, Path.Combine(targetFolder, "Settings.deps.json"), true);
         }
 
+        private static void WriteGamePlayerVulkanBackendPreference(string targetBinDir)
+        {
+            try
+            {
+                string path = Path.Combine(targetBinDir, "graphics_backend.json");
+                File.WriteAllText(path, "{\n  \"Backend\": \"Vulkan\"\n}\n");
+                Console.WriteLine($"[CreateBuild] Wrote Vulkan graphics_backend.json to {path}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CreateBuild] Warning: could not write graphics_backend.json: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Rebuilds <c>data/engine.content</c> from current ShadersVK sources and copies it into the
+        /// GamePlayer bin. Prevents shipping stale SPIR-V that can AV inside vkCreateComputePipelines.
+        /// </summary>
+        private static void RefreshGamePlayerEngineContent(string editorBaseDir, string targetBinDir)
+        {
+            try
+            {
+                Console.WriteLine("[CreateBuild] Rebuilding engine.content for game pack...");
+                ContentSystem.RebuildEngineContent(editorBaseDir);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CreateBuild] WARNING: engine.content rebuild failed: {ex.Message}");
+            }
+
+            string srcDir = Path.Combine(editorBaseDir, "data");
+            string destDir = Path.Combine(targetBinDir, "data");
+            Directory.CreateDirectory(destDir);
+
+            foreach (string name in new[] { "engine.content", "engine.index" })
+            {
+                string src = Path.Combine(srcDir, name);
+                if (!File.Exists(src))
+                {
+                    Console.WriteLine($"[CreateBuild] WARNING: missing {src} after rebuild — game may use stale template pack.");
+                    continue;
+                }
+
+                string dest = Path.Combine(destDir, name);
+                File.Copy(src, dest, true);
+                Console.WriteLine($"[CreateBuild] Wrote fresh {name} ({new FileInfo(src).Length} bytes) -> {dest}");
+            }
+        }
+
         private static void CopyPlayerNativeDependencies(string editorBaseDir, string targetBinDir)
         {
             // LFCAccelerator.dll imports amd_fidelityfx_vk.dll for FSR3 (see LFCAccelerator.vcxproj post-build).
-            string[] nativeFiles =
+            // FFmpeg natives are required by GameVideo / cinematic video playback.
+            var nativeFiles = new List<string>
             {
                 "LFCAccelerator.dll",
                 "amd_fidelityfx_vk.dll",
             };
 
+            if (Directory.Exists(editorBaseDir))
+            {
+                foreach (string pattern in new[] { "avcodec-*.dll", "avformat-*.dll", "avutil-*.dll", "avdevice-*.dll", "avfilter-*.dll", "swscale-*.dll", "swresample-*.dll", "postproc-*.dll" })
+                {
+                    foreach (string path in Directory.GetFiles(editorBaseDir, pattern))
+                        nativeFiles.Add(Path.GetFileName(path));
+                }
+            }
+
+            var copied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string fileName in nativeFiles)
             {
+                if (!copied.Add(fileName))
+                    continue;
+
                 string src = Path.Combine(editorBaseDir, fileName);
                 if (!File.Exists(src))
                 {

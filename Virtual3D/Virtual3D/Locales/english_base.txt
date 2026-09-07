@@ -217,6 +217,32 @@ Point Light
 Post Process Designer
 Post Process Preview
 Post Processes
+Lens Flare
+Chapman Classic
+HDRP Default
+HDRP Cinematic
+Anamorphic Blue
+JJ Abrams
+Subtle Anamorphic
+Ring of Fire
+Cyberpunk 2077
+Battlefield Dirt
+No Man's Sky
+Batman Knight
+Subtle Photographic
+Golden Hour
+Cold Sci-Fi
+Neon Night
+Dreamy Soft
+High Contrast Sun
+Vintage Film
+Ghosts Only
+Streaks Only
+Warped Halo
+Spectral Rainbow
+Cinema Iris
+Nuclear Bloom
+Off Axis Tilt
 Post-Process Pass
 Post-Process Pass: {0}
 Preview
@@ -647,6 +673,7 @@ GraphicsBackend
 GraphVarType
 TerrainEditMode
 CsgOperation
+IrisType
 
 # Enum members — key format EnumName.MemberName
 EditorMode.Scene
@@ -656,6 +683,8 @@ EditorMode.DecalPainter
 GizmoSpace.Local
 GizmoSpace.World
 GizmoSpace.Camera
+IrisType.Radial
+IrisType.Cinema
 SelectMode.Node
 SelectMode.Mesh
 SelectMode.Material
@@ -918,6 +947,9 @@ Record
 Record selected track pose at the playhead (K)
 
 # Cinematic short-list QoL
+Length:
+To End
+Set length to 0.1s after the last keyframe. Ignores audio tracks longer than 10s (music).
 Range: On
 Range: Off
 Loop playback inside In/Out. Right-click the ruler to set In/Out.

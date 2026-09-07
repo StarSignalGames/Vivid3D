@@ -527,7 +527,7 @@ namespace Virtual3D.Draw
             Hal(commandBuffer).SetScissor(in halScissor);
         }
 
-        private Virtual3D.Graphics.GPUBuffer CreateBuffer(ulong size, BufferUsageFlags usage, MemoryPropertyFlags memoryProperties)
+        private Virtual3D.Graphics.GPUBuffer CreateBuffer(ulong size, BufferUsageFlags usage, MemoryPropertyFlags memoryProperties, string? diagName = null)
         {
             if (Graphics == null)
                 throw new InvalidOperationException("Graphics HAL is not attached.");
@@ -545,6 +545,13 @@ namespace Virtual3D.Draw
             var memory = (memoryProperties & MemoryPropertyFlags.HostVisibleBit) != 0
                 ? Virtual3D.Graphics.GPUMemoryUsage.HostVisible
                 : Virtual3D.Graphics.GPUMemoryUsage.DeviceLocal;
+
+            if (!string.IsNullOrEmpty(diagName) && size >= 1024 * 1024)
+            {
+                string hostOrDevice = memory == Virtual3D.Graphics.GPUMemoryUsage.HostVisible ? "HostVisible" : "DeviceLocal";
+                MemDiag.Alloc(diagName, (long)size, $"{hostOrDevice} usage={halUsage}");
+            }
+
             return Graphics.CreateBuffer(new Virtual3D.Graphics.BufferDesc
             {
                 SizeBytes = size,
@@ -1703,12 +1710,32 @@ namespace Virtual3D.Draw
 
             _particleSystem.ConfigureTextureSet(_rt.TextureDescriptorSetLayout, _rt.TextureDescriptorSet);
             _particleSystem.ConfigureSceneDepth(_rt.MainDepthView);
-            _particleFallbackTex ??= new Tex2D(ParticleTextureGpu.DefaultPath);
+            _particleFallbackTex ??= LoadDefaultParticleSprite();
             int particleTexIdx = _rt.GetOrImportTexture(_particleFallbackTex);
             _particleSystem.ParticleTextureIndex = (uint)Math.Max(0, particleTexIdx);
             ParticleTextureGpu.DefaultGpuIndex = _particleSystem.ParticleTextureIndex;
             var rt = _rt;
             ParticleTextureGpu.ResolveIndex = tex => rt.GetOrImportTexture(tex);
+        }
+
+        /// <summary>
+        /// Default particle sprite via <see cref="ResourceManager.LoadTexture"/> (disk or packed VFS).
+        /// Never use <c>new Tex2D(path)</c> here — that only checks File.Exists and aborts
+        /// GamePlayer frames when content lives in the VFS.
+        /// </summary>
+        private static Tex2D LoadDefaultParticleSprite()
+        {
+            string path = ParticleTextureGpu.DefaultPath;
+            try
+            {
+                return ResourceManager.LoadTexture(path);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"[VulkanRaster] Default particle sprite '{path}' unavailable ({ex.Message}); using white fallback.");
+                return Tex2D.WhiteTexture;
+            }
         }
 
         /// <summary>
@@ -2442,9 +2469,9 @@ namespace Virtual3D.Draw
                 totalClusters = _gridSize.X * _gridSize.Y * _gridSize.Z;
                 for (int i = 0; i < 2; i++)
                 {
-                    _clusterAABBBuffers[i] = CreateBuffer((ulong)(totalClusters * 32), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit);
-                    _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * 256 * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit);
-                    _clusterLightListBuffers[i] = CreateBuffer((ulong)(totalClusters * 8), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit);
+                    _clusterAABBBuffers[i] = CreateBuffer((ulong)(totalClusters * 32), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.AABB");
+                    _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * 256 * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightIndexList");
+                    _clusterLightListBuffers[i] = CreateBuffer((ulong)(totalClusters * 8), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightList");
                     _globalCounterBuffers[i] = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit);
                 }
 
@@ -2684,6 +2711,7 @@ namespace Virtual3D.Draw
             _vk.CreatePipelineLayout(_device, &tempPipeLayoutInfo, null, out _volumetricTemporalPipelineLayout);
 
             var tempCode = VulkanShaderCompiler.LoadShaderBytes("volumetric_temporal.comp.spv");
+            MemDiag.Note($"CreateComputePipeline volumetric_temporal bytes={tempCode?.Length ?? 0}");
             _halVolumetricTemporalPipeline = CreateComputePipeline(tempCode, new[] { _volumetricTemporalDescriptorSetLayout },
                 Array.Empty<Virtual3D.Graphics.PushConstantRangeDesc>());
             _volumetricTemporalPipeline = ((PipelineStateVK)_halVolumetricTemporalPipeline).VkPipeline;
@@ -2697,11 +2725,12 @@ namespace Virtual3D.Draw
 
             // 6. Create Buffers (Double-Buffered)
             totalClusters = _gridSize.X * _gridSize.Y * _gridSize.Z;
+            MemDiag.Note($"InitClusteredPipelines: grid={_gridSize.X}x{_gridSize.Y}x{_gridSize.Z} clusters={totalClusters} render={_rt.RenderWidth}x{_rt.RenderHeight} lightIndexListBytes={((long)totalClusters * 256L * 4L * 2L)} (x2 frames)");
             for (int i = 0; i < 2; i++)
             {
-                _clusterAABBBuffers[i] = CreateBuffer((ulong)(totalClusters * 32), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit);
-                _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * 256 * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit);
-                _clusterLightListBuffers[i] = CreateBuffer((ulong)(totalClusters * 8), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit);
+                _clusterAABBBuffers[i] = CreateBuffer((ulong)(totalClusters * 32), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.AABB");
+                _lightIndexListBuffers[i] = CreateBuffer((ulong)(totalClusters * 256 * 4), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightIndexList");
+                _clusterLightListBuffers[i] = CreateBuffer((ulong)(totalClusters * 8), BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit, "cluster.LightList");
                 _globalCounterBuffers[i] = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit);
             }
             
@@ -3250,6 +3279,12 @@ namespace Virtual3D.Draw
             _enableParticles = enableParticles;
             _maxGlobalVertices = _minimalToolPreview ? MINIMAL_GLOBAL_VERTICES : MAX_GLOBAL_VERTICES;
             _maxGlobalIndices = _minimalToolPreview ? MINIMAL_GLOBAL_INDICES : MAX_GLOBAL_INDICES;
+            {
+                ulong atlasBytes = (ulong)_maxGlobalVertices * (ulong)sizeof(RTVertex)
+                    + (ulong)_maxGlobalIndices * 4ul;
+                MemDiag.Checkpoint($"RasterManager.ctor begin minimal={_minimalToolPreview} particles={_enableParticles} rt={_rt.RenderWidth}x{_rt.RenderHeight}");
+                MemDiag.Note($"RasterManager atlas plan: {_maxGlobalVertices:N0} verts / {_maxGlobalIndices:N0} indices (~{MemDiag.FormatMb((long)atlasBytes)})");
+            }
             if (_minimalToolPreview)
             {
                 ulong atlasMb = ((ulong)_maxGlobalVertices * (ulong)sizeof(RTVertex)
@@ -3281,12 +3316,16 @@ namespace Virtual3D.Draw
             _globalVertexBuffer = CreateBuffer(
                 (ulong)_maxGlobalVertices * (ulong)sizeof(RTVertex), 
                 BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, 
-                MemoryPropertyFlags.DeviceLocalBit);
+                MemoryPropertyFlags.DeviceLocalBit,
+                "atlas.GlobalVertices");
             
             _globalIndexBuffer = CreateBuffer(
                 (ulong)_maxGlobalIndices * 4ul, 
                 BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, 
-                MemoryPropertyFlags.DeviceLocalBit);
+                MemoryPropertyFlags.DeviceLocalBit,
+                "atlas.GlobalIndices");
+
+            MemDiag.Checkpoint("RasterManager after mesh atlas buffers");
 
             _meshDataBuffer = CreateBuffer(16, BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
             for (int i = 0; i < 2; i++)
@@ -3309,6 +3348,7 @@ namespace Virtual3D.Draw
                 InitTerrainPipeline();
             InitVisPipeline();
             InitCullPipeline();
+            MemDiag.Checkpoint("RasterManager after InitCullPipeline");
             // ODO pipelines/descriptors are expensive and currently unused (OdoRuntimeEnabled=false).
             // Creating them still let UploadOdoFrameBuffers write ODO descriptor sets every frame and crash.
             if (!_minimalToolPreview && GameRenderer.OdoRuntimeEnabled)
@@ -3317,6 +3357,7 @@ namespace Virtual3D.Draw
                 InitOdoGpuProfiling();
             }
             InitClusteredPipelines();
+            MemDiag.Checkpoint("RasterManager after InitClusteredPipelines");
             if (!_minimalToolPreview)
             {
                 InitGtaoPipeline();
@@ -3326,7 +3367,9 @@ namespace Virtual3D.Draw
 
             if (!_minimalToolPreview || _enableParticles)
             {
+                MemDiag.Note("RasterManager creating ParticleSystemManager maxParticles=262144");
                 _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: 262_144, maxSpawnRequests: 2048, maxAliveIndices: 262_144);
+                MemDiag.Checkpoint("RasterManager after ParticleSystemManager");
                 _rainGpu = new RainWeatherGpu(rt);
                 _rainSystem = new RainWeatherSystem();
             }
@@ -3334,6 +3377,8 @@ namespace Virtual3D.Draw
             InitGridPipeline();
             UpdateResolveDescriptorSet(0);
             TryInitRustRasterVulkan();
+            MemDiag.Checkpoint("RasterManager.ctor END");
+            MemDiag.DumpNamedTotals("RasterManager.ctor END");
         }
 
         /// <summary>Compatibility ctor for call sites that still construct with VulkanRTManager.</summary>
@@ -7663,7 +7708,9 @@ namespace Virtual3D.Draw
                 }
             }
 
-            // Ensure we wait for the previous frame to finish before re-recording
+            // Ensure previous GPU work on this slot finished. Do NOT ResetFence here — if Begin
+            // fails after Reset, the fence stays unsignaled and the next Wait hangs (or races).
+            // Reset immediately before SubmitECS / SubmitCompute instead.
             Profiler.BeginSample("VK: Wait For GPU");
             lock (_renderFenceHostSync[_frameIndex])
             {
@@ -7672,7 +7719,6 @@ namespace Virtual3D.Draw
                 CaptureCompletedOdoGpuStats(_frameIndex);
                 CaptureCompletedOdoGpuProfile(_frameIndex);
                 Profiler.EndSample("ODO: Readback + Profile");
-                Graphics.ResetFence(fence);
             }
 
             // Wait for the OTHER frame's post-processing fence to be absolutely sure that the previous frame's post-processing is fully complete.
@@ -7850,8 +7896,7 @@ namespace Virtual3D.Draw
 
             // Late-bound render-size changes (e.g. toggling TSR) are handled in
             // OnRenderTargetsRecreated after VulkanRTManager.Resize() has already drained the GPU.
-            // Never wait on _renderFences[_frameIndex] here: that fence was reset at the top of
-            // RenderECS and is not signaled until SubmitECS later in this same call.
+            // Fence is waited (not reset) at the top of RenderECS; reset happens in SubmitECS.
             if (_rt.RenderWidth != _lastWidth || _rt.RenderHeight != _lastHeight)
             {
                 _lastWidth = _rt.RenderWidth;
@@ -7871,7 +7916,6 @@ namespace Virtual3D.Draw
             lock (_computeFenceHostSync[_frameIndex])
             {
                 Graphics!.WaitFence(_halComputeFences[_frameIndex]);
-                Graphics.ResetFence(_halComputeFences[_frameIndex]);
             }
             Profiler.EndSample("VK: Wait For Compute GPU");
 
@@ -7970,10 +8014,10 @@ namespace Virtual3D.Draw
                 EnsureRefractionGrabResources();
             }
 
-            Hal(cmd).Begin();
             _graphicsCbRecording = true;
             try
             {
+            Hal(cmd).Begin();
             // Raster skinning runs on the graphics queue (same CB as visibility + VSM shadows)
             // so skinned SSBO writes are visible without cross-queue sync. Async-compute skinning
             // was introduced during the render-graph work and broke skeletal draws on some paths.
@@ -8156,7 +8200,17 @@ namespace Virtual3D.Draw
             // hybrid pass when RT nodes are active (compose would otherwise erase them).
             Profiler.BeginSample("VK: GPU Particles");
             if ((!minimalPreview || _enableParticles) && _particleSystem != null)
-                RenderGpuParticles(cmd, view, vulkanProj, invView, registry);
+            {
+                try
+                {
+                    RenderGpuParticles(cmd, view, vulkanProj, invView, registry);
+                }
+                catch (Exception ex)
+                {
+                    // Missing/default particle sprites must not black out the whole frame.
+                    Console.WriteLine($"[VulkanRaster] GPU particles skipped: {ex.Message}");
+                }
+            }
             Profiler.EndSample("VK: GPU Particles");
 
             // Refraction writes the distorted pre-transparency HDR (no alpha overlay).
@@ -8238,6 +8292,26 @@ namespace Virtual3D.Draw
 
             Hal(cmd).End();
             }
+            catch
+            {
+                // Aborted mid-record: leave CB reset so the next frame can Begin cleanly.
+                try
+                {
+                    var graphicsCb = (CommandBufferVK)_halCommandBuffers[_frameIndex];
+                    if (graphicsCb.IsRecording)
+                        graphicsCb.End();
+                }
+                catch
+                {
+                    try
+                    {
+                        var handle = ((CommandBufferVK)_halCommandBuffers[_frameIndex]).VkHandle;
+                        _vk.ResetCommandBuffer(handle, CommandBufferResetFlags.None);
+                    }
+                    catch { /* best-effort */ }
+                }
+                throw;
+            }
             finally
             {
                 _graphicsCbRecording = false;
@@ -8284,6 +8358,12 @@ namespace Virtual3D.Draw
             // Waiting on RasterComplete here while SubmitECS (SignalRasterFinishedSemaphore=false)
             // never signals that timeline leaves the compute CPU fence unsignaled for seconds —
             // IsIsolatedPreviewBusy then blocks orbit to ~1 frame every few seconds.
+            if (Graphics != null && _halComputeFences[frameIdx] != null)
+            {
+                lock (_computeFenceHostSync[frameIdx])
+                    Graphics.ResetFence(_halComputeFences[frameIdx]);
+            }
+
             if (!SignalRasterFinishedSemaphore || _minimalToolPreview)
             {
                 if (Graphics != null && _halComputeFences[frameIdx] != null)
@@ -8376,6 +8456,12 @@ namespace Virtual3D.Draw
             var sync = _rt.Context.FrameSync;
             var timeline = sync.TimelineSemaphore;
             var halSync = Graphics?.FrameSync;
+
+            if (Graphics != null && _halRenderFences[_frameIndex] != null)
+            {
+                lock (_renderFenceHostSync[_frameIndex])
+                    Graphics.ResetFence(_halRenderFences[_frameIndex]);
+            }
 
             // Embedded previews (SignalRasterFinishedSemaphore=false): CPU fence only.
             // Never wait/signal/zero the shared FrameSync slots — that races SceneView and
