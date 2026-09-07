@@ -134,7 +134,18 @@ namespace Virtual3D.UI
                     ItemHeight = itemHeight,
                     SuppressOutsideClickOnce = true
                 };
-                _activeDropdown.ResetScroll();
+
+                int selectedIdx = -1;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (Equals(entries[i].Value, SelectedValue))
+                    {
+                        selectedIdx = i;
+                        break;
+                    }
+                }
+                _activeDropdown.SelectedIndex = selectedIdx;
+                _activeDropdown.ScrollToIndex(selectedIdx);
 
                 _activeDropdown.OnItemSelected = (index) =>
                 {

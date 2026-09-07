@@ -56,8 +56,10 @@ namespace Virtual3D.UI
                 Size = new Vector2(Size.X, initialHeight),
                 Items = dropdownItems,
                 TextScale = TextScale > 0.01f ? TextScale : 0.7f,
-                SuppressOutsideClickOnce = true
+                SuppressOutsideClickOnce = true,
+                SelectedIndex = SelectedIndex
             };
+            _activeDropdown.ScrollToIndex(SelectedIndex);
 
             _activeDropdown.OnItemSelected = (index) =>
             {

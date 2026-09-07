@@ -799,8 +799,11 @@ namespace VirtualEditor.UI
                 Size = new Vector2(Size.X, dropH),
                 Items = new System.Collections.Generic.List<string>(_layerLabels),
                 TextScale = 0.68f,
-                SuppressOutsideClickOnce = true
+                ItemHeight = itemH,
+                SuppressOutsideClickOnce = true,
+                SelectedIndex = SelectedIndex
             };
+            _activeDropdown.ScrollToIndex(SelectedIndex);
             _activeDropdown.OnItemSelected = idx =>
             {
                 SelectedIndex = idx;

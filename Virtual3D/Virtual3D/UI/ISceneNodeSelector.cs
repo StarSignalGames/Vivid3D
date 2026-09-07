@@ -73,14 +73,26 @@ namespace VirtualEditor.UI
                 labels.Add("(no mesh nodes in scene)");
 
             float initialHeight = Math.Min(280, labels.Count * 30 + 2);
+            int selectedIdx = -1;
+            for (int i = 0; i < _nodes.Count; i++)
+            {
+                if (ReferenceEquals(_nodes[i], SelectedNode))
+                {
+                    selectedIdx = i;
+                    break;
+                }
+            }
+
             _activeDropdown = new Dropdown
             {
                 Position = new Vector2(0, Size.Y),
                 Size = new Vector2(Math.Max(Size.X, 220), initialHeight),
                 Items = labels,
                 TextScale = TextScale,
-                SuppressOutsideClickOnce = true
+                SuppressOutsideClickOnce = true,
+                SelectedIndex = selectedIdx
             };
+            _activeDropdown.ScrollToIndex(selectedIdx);
 
             _activeDropdown.OnItemSelected = index =>
             {

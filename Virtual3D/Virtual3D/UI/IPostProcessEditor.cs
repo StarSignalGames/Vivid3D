@@ -28,6 +28,7 @@ namespace Virtual3D.UI
         private UIControl _rightPanel;
         private TextLabel _presetLabel;
         private IButton _presetButton;
+        private int _activePresetIndex = -1;
         private const float PRESET_BAR_HEIGHT = 36f;
         private const float LEFT_PANE_WIDTH = 160f;
 
@@ -91,20 +92,34 @@ namespace Virtual3D.UI
             float invW = 1.0f / (screenPos4.W != 0 ? screenPos4.W : 1.0f);
             Vector2 finalPos = new Vector2(screenPos4.X * invW, screenPos4.Y * invW);
 
+            float itemH = 30f;
+            float dropH = Math.Min(240f, _selectedEffect.Presets.Count * itemH + 2f);
             var dropdown = new Dropdown
             {
                 Position = finalPos,
-                Size = new Vector2(_presetButton.Size.X, 0)
+                Size = new Vector2(_presetButton.Size.X, dropH),
+                ItemHeight = itemH,
+                SuppressOutsideClickOnce = true
             };
 
-            foreach (var preset in _selectedEffect.Presets)
-                dropdown.Items.Add(Loc.T(preset.Name));
+            int currentIdx = _activePresetIndex;
+            for (int i = 0; i < _selectedEffect.Presets.Count; i++)
+            {
+                string label = Loc.T(_selectedEffect.Presets[i].Name);
+                dropdown.Items.Add(label);
+                if (currentIdx < 0 && string.Equals(_presetButton.Text, label, StringComparison.Ordinal))
+                    currentIdx = i;
+            }
+
+            dropdown.SelectedIndex = currentIdx;
+            dropdown.ScrollToIndex(currentIdx);
 
             dropdown.OnItemSelected = (idx) =>
             {
                 var preset = _selectedEffect?.Presets.ElementAtOrDefault(idx);
                 if (preset == null) return;
                 preset.Apply(_selectedEffect!);
+                _activePresetIndex = idx;
                 _presetButton.Text = Loc.T(preset.Name);
                 _propEditor.TargetObject = null;
                 _propEditor.TargetObject = _selectedEffect;
@@ -193,6 +208,7 @@ namespace Virtual3D.UI
         {
             _selectedEffect = effect;
             _propEditor.TargetObject = effect;
+            _activePresetIndex = -1;
             _presetButton.Text = Loc.T("— Select Preset —");
         }
 

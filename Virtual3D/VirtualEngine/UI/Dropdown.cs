@@ -15,6 +15,10 @@ namespace Virtual3D.UI
         [Browsable(false)]
         public Action<int> OnItemSelected { get; set; }
 
+        /// <summary>Index of the currently chosen item (−1 = none). Drawn with an outline.</summary>
+        [Browsable(false)]
+        public int SelectedIndex { get; set; } = -1;
+
         [ShowInEditor]
         [Category("Appearance")]
         public Vector4 HoverColor { get; set; } = new Vector4(0.35f, 0.55f, 0.95f, 0.4f);
@@ -40,6 +44,29 @@ namespace Virtual3D.UI
         {
             _scrollOffset = 0f;
             _scroller.Value = 0f;
+        }
+
+        /// <summary>
+        /// Scroll so <paramref name="index"/> sits near the top/middle of the visible list.
+        /// Call after Items and Size (or MaxHeight) are set when opening.
+        /// </summary>
+        public void ScrollToIndex(int index, float align = 0.35f)
+        {
+            if (index < 0 || index >= Items.Count)
+            {
+                ResetScroll();
+                return;
+            }
+
+            float visibleHeight = Size.Y > 1f
+                ? Size.Y
+                : Math.Min(MaxHeight, Items.Count * _itemHeight + 2f);
+            float totalHeight = Items.Count * _itemHeight;
+            float maxScroll = Math.Max(0f, totalHeight - visibleHeight);
+            float itemTop = index * _itemHeight;
+            // align 0 = top of viewport, 0.5 = middle; default keeps selection near top-middle.
+            _scrollOffset = Math.Clamp(itemTop - visibleHeight * Math.Clamp(align, 0f, 1f), 0f, maxScroll);
+            _scroller.Value = maxScroll > 1e-4f ? _scrollOffset / maxScroll : 0f;
         }
 
         /// <summary>Ignore the opening click so the dropdown is not closed immediately.</summary>
@@ -263,12 +290,33 @@ namespace Virtual3D.UI
                     if (itemY + _itemHeight <= 0f || itemY >= Size.Y - 1f)
                         continue;
 
-                    // Draw Hover Background and Selection Bar
-                    if (i == _hoveredIndex)
+                    bool isSelected = i == SelectedIndex;
+                    bool isHovered = i == _hoveredIndex;
+
+                    if (isSelected)
+                    {
+                        Vector4 bar = GameUI.CurrentTheme.DropdownSelectionBarColor;
+                        Vector4 fill = bar * new Vector4(1f, 1f, 1f, 0.16f);
+                        renderer.DrawRect(itemPos, itemSize, fill, null, BlendMode.Alpha);
+                        renderer.DrawRect(itemPos, new Vector2(3, itemSize.Y), bar, null);
+                        // Outline inset so it stays inside the scissor / next to the left bar
+                        renderer.DrawRectOutline(
+                            itemPos + new Vector2(3, 1),
+                            new Vector2(Math.Max(1f, itemSize.X - 4), Math.Max(1f, itemSize.Y - 2)),
+                            bar,
+                            1.5f);
+                    }
+
+                    if (isHovered && !isSelected)
                     {
                         renderer.DrawRect(itemPos, itemSize, GameUI.CurrentTheme.DropdownHoverColor, null, BlendMode.Alpha);
-                        // Subtle left selection bar
                         renderer.DrawRect(itemPos, new Vector2(3, itemSize.Y), GameUI.CurrentTheme.DropdownSelectionBarColor, null);
+                    }
+                    else if (isHovered && isSelected)
+                    {
+                        // Slightly brighter fill when hovering the current selection
+                        Vector4 bar = GameUI.CurrentTheme.DropdownSelectionBarColor;
+                        renderer.DrawRect(itemPos, itemSize, bar * new Vector4(1f, 1f, 1f, 0.1f), null, BlendMode.Alpha);
                     }
 
                     // Draw Text with better padding
