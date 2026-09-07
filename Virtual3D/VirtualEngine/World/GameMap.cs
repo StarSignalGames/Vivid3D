@@ -658,7 +658,6 @@ namespace Virtual3D.World
 
             // Register default post-processing effects
             PostProcesses.Register(new BloomPostProcess());
-            PostProcesses.Register(new LensFlarePostProcess());
             PostProcesses.Register(new OutlinePostProcess { Enabled = true });
             PostProcesses.Register(new AtmosphericPostProcess());
             PostProcesses.Register(new ColorGradingPostProcess());

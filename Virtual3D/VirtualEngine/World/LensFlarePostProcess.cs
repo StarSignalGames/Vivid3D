@@ -21,7 +21,7 @@ namespace Virtual3D.World
     {
         public override string Name => "Lens Flare";
 
-        // Modern screen-space flares (Chapman + Unity HDRP-style regular/reversed/warped/streaks).
+        // Modern screen-space flares (Chapman + HDRP-style). Vulkan compute only.
 
         [Category("Lens Flare")]
         [Description("Brightness threshold for flare generation.")]
@@ -575,19 +575,7 @@ namespace Virtual3D.World
         };
         public override System.Collections.Generic.IReadOnlyList<PostProcessPreset> Presets => _presets;
 
-        // ── GL path ──────────────────────────────────────────────────────────
-        private Shader? _thresholdShader;
-        private Shader? _genShader;
-        private Shader? _blurShader;
-        private Shader? _streakShader;
-        private Shader? _irisShader;
-        private Shader? _compositeShader;
-
-        private RenderTarget2D? _thresholdTarget;
-        private RenderTarget2D? _flareTarget;
-        private RenderTarget2D? _blurTarget;
-
-        // ── Vulkan push constants (must match ShadersVK layouts) ─────────────
+        // ── Vulkan only (GL Apply is a no-op). Push constants (must match ShadersVK layouts) ─────────────
         [StructLayout(LayoutKind.Sequential)]
         private struct ThresholdPush
         {
@@ -698,40 +686,6 @@ namespace Virtual3D.World
         private long _loadedThresholdTicks, _loadedGenTicks, _loadedStreakTicks;
         private long _loadedIrisTicks, _loadedBlurTicks, _loadedCompositeTicks;
 
-        public LensFlarePostProcess()
-        {
-            InitializeShaders();
-        }
-
-        private void InitializeShaders()
-        {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string vertPath = Path.Combine(baseDir, "Shaders/pp_vert.vert");
-
-            try
-            {
-                if (File.Exists(vertPath))
-                {
-                    string thresh = Path.Combine(baseDir, "Shaders/pp_bloom_threshold.frag");
-                    string gen = Path.Combine(baseDir, "Shaders/pp_lensflare_gen.frag");
-                    string blur = Path.Combine(baseDir, "Shaders/pp_bloom_blur.frag");
-                    string streak = Path.Combine(baseDir, "Shaders/pp_lensflare_streak.frag");
-                    string iris = Path.Combine(baseDir, "Shaders/pp_lensflare_starburst.frag");
-                    string comp = Path.Combine(baseDir, "Shaders/pp_lensflare_composite.frag");
-                    if (File.Exists(thresh)) _thresholdShader = new Shader(vertPath, thresh);
-                    if (File.Exists(gen)) _genShader = new Shader(vertPath, gen);
-                    if (File.Exists(blur)) _blurShader = new Shader(vertPath, blur);
-                    if (File.Exists(streak)) _streakShader = new Shader(vertPath, streak);
-                    if (File.Exists(iris)) _irisShader = new Shader(vertPath, iris);
-                    if (File.Exists(comp)) _compositeShader = new Shader(vertPath, comp);
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[LensFlare] GL shader init failed: {ex.Message}");
-            }
-        }
-
         public bool IsPropertyVisible(string propertyName)
         {
             if (propertyName == nameof(IrisFanSpread)) return EnableIris && IrisType == IrisType.Cinema;
@@ -744,97 +698,9 @@ namespace Virtual3D.World
             return true;
         }
 
-        public override void Resize(int width, int height)
-        {
-            base.Resize(width, height);
-
-            _thresholdTarget?.Dispose();
-            _flareTarget?.Dispose();
-            _blurTarget?.Dispose();
-
-            int fw = Math.Max(1, width / 4);
-            int fh = Math.Max(1, height / 4);
-
-            _thresholdTarget = new RenderTarget2D(fw, fh);
-            _flareTarget = new RenderTarget2D(fw, fh);
-            _blurTarget = new RenderTarget2D(fw, fh);
-        }
-
         public override void Apply(Draw2D renderer, RenderTarget2D source, RenderTarget2D? destination, Action<Draw2D, string>? maskRequest = null)
         {
-            if (_thresholdTarget == null || _flareTarget == null || _blurTarget == null ||
-                _thresholdShader == null || _genShader == null || _blurShader == null ||
-                _streakShader == null || _compositeShader == null)
-            {
-                return;
-            }
-
-            _thresholdShader.SetFloat("uThreshold", Threshold);
-            renderer.DrawFBOToFBO(source, _thresholdTarget, _thresholdShader);
-
-            bool wroteFlare = false;
-            if (RegularMultiplier > 0.001f || ReversedMultiplier > 0.001f || WarpedMultiplier > 0.001f)
-            {
-                _genShader.SetInt("uGhostCount", GhostCount);
-                _genShader.SetFloat("uGhostSpacing", SampleDimmer);
-                _genShader.SetVector3("uFlareColor", FlareColor);
-                renderer.DrawFBOToFBO(_thresholdTarget, _flareTarget, _genShader);
-                wroteFlare = true;
-            }
-
-            if (StreakIntensity > 0.001f)
-            {
-                _streakShader.SetInt("uSamples", 32);
-                _streakShader.SetFloat("uSpacing", StreakLength / 32.0f);
-                _streakShader.SetVector3("uStreakColor", StreakColor);
-                if (wroteFlare)
-                    renderer.DrawFBOToFBO(_thresholdTarget, _flareTarget, _streakShader, BlendMode.Additive);
-                else
-                    renderer.DrawFBOToFBO(_thresholdTarget, _flareTarget, _streakShader);
-                wroteFlare = true;
-            }
-
-            if (EnableIris && _irisShader != null)
-            {
-                _irisShader.SetInt("uSamples", 32);
-                _irisShader.SetInt("uIrisType", (int)IrisType);
-                _irisShader.SetFloat("uSpacing", IrisStreakLength / 32.0f);
-                _irisShader.SetVector3("uIrisColor", IrisColor * IrisIntensity);
-                _irisShader.SetVector2("uCenter", new Vector2(0.5f, 0.5f));
-                _irisShader.SetFloat("uAspect", (float)_flareTarget.Width / Math.Max(_flareTarget.Height, 1));
-                _irisShader.SetFloat("uFanSpread", IrisFanSpread);
-                renderer.DrawFBOToFBO(_thresholdTarget, _flareTarget, _irisShader, BlendMode.Additive);
-                wroteFlare = true;
-            }
-
-            if (!wroteFlare)
-            {
-                if (destination != null) renderer.DrawFBOToFBO(source, destination);
-                return;
-            }
-
-            _blurShader.SetFloat("uBlurRadius", 1.0f);
-            _blurShader.SetBool("horizontal", true);
-            renderer.DrawFBOToFBO(_flareTarget, _blurTarget, _blurShader);
-            _blurShader.SetBool("horizontal", false);
-            renderer.DrawFBOToFBO(_blurTarget, _flareTarget, _blurShader);
-
-            if (destination != null) renderer.PushRenderTarget(destination);
-
-            renderer.Begin();
-            renderer.SetShader(_compositeShader);
-            _compositeShader.SetFloat("uIntensity", Intensity);
-
-            OpenTK.Graphics.OpenGL4.GL.ActiveTexture(OpenTK.Graphics.OpenGL4.TextureUnit.Texture1);
-            OpenTK.Graphics.OpenGL4.GL.BindTexture(OpenTK.Graphics.OpenGL4.TextureTarget.Texture2D, _flareTarget.Handle);
-            _compositeShader.SetInt("texture0", 0);
-            _compositeShader.SetInt("texture1", 1);
-
-            renderer.DrawFBOToScreen(source);
-            renderer.End();
-
-            if (destination != null) renderer.PopRenderTarget();
-            OpenTK.Graphics.OpenGL4.GL.ActiveTexture(OpenTK.Graphics.OpenGL4.TextureUnit.Texture0);
+            // Vulkan-only effect.
         }
 
         public override unsafe void ApplyVulkan(VulkanRTManager rt, CommandBuffer cmd, Image sourceImage, ImageView sourceView, Image dstImage, ImageView dstView, CameraComponent camera)
@@ -1452,16 +1318,6 @@ namespace Virtual3D.World
         public override unsafe void Dispose()
         {
             base.Dispose();
-            _thresholdShader?.Dispose();
-            _genShader?.Dispose();
-            _blurShader?.Dispose();
-            _streakShader?.Dispose();
-            _irisShader?.Dispose();
-            _compositeShader?.Dispose();
-            _thresholdTarget?.Dispose();
-            _flareTarget?.Dispose();
-            _blurTarget?.Dispose();
-
             if (VulkanRTManager.Current != null)
             {
                 var rt = VulkanRTManager.Current;

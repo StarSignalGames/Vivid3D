@@ -1,3 +1,4 @@
+07/09/2026 - Lens Flare: Vulkan-only (removed GL Apply path, GameMap register, and Shaders/pp_lensflare_*.frag)
 07/09/2026 - Lens Flare: fix mid-screen vertical seam (replace atan2 polar UV with continuous radial warp)
 07/09/2026 - Lens Flare: dial chromatic back (softer spectral LUT + milder SampleCA; CA ~0.07 / spectral ~0.5)
 07/09/2026 - Lens Flare: stronger red/blue chromatic (prism SampleCA + saturated spectral LUT; higher CA defaults)
