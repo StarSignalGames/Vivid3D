@@ -1106,6 +1106,11 @@ namespace Virtual3D.Draw
             if (gridMesh == null && (collisionMesh == null || collisionMesh.IndexCount <= 0))
                 return;
 
+            // Skybox leaves MainDepth in ShaderReadOnlyOptimal (sampled coverage). Grid depth-tests
+            // as a read-only attachment — must be DepthStencilReadOnlyOptimal (same as RenderGizmo).
+            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
+
             var colorAttachments = stackalloc RenderingAttachmentInfo[2];
             colorAttachments[0] = new RenderingAttachmentInfo
             {

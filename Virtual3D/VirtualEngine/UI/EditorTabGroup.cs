@@ -136,7 +136,8 @@ namespace Virtual3D.UI
         public float GetTabsTotalWidth()
         {
             float currentX = 0f;
-            Font? font = GameUI.NarrationFont ?? GameUI.CurrentFont;
+            // Must match DrawTabStrip / ProcessInput tab width (CurrentFont), not NarrationFont.
+            Font? font = GameUI.CurrentFont ?? GameUI.NarrationFont;
             for (int i = 0; i < Windows.Count; i++)
             {
                 var win = Windows[i];

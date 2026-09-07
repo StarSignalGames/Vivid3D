@@ -344,7 +344,27 @@ namespace Virtual3D.Draw
         private static void GenerateEquiToCube(IBLTask task)
         {
             var hdr = new Tex2D(task.SourcePath);
-            while (hdr.IsLoading) System.Threading.Thread.Sleep(1);
+            const int maxWaitMs = 120_000;
+            int waited = 0;
+            while (hdr.IsLoading)
+            {
+                if (waited >= maxWaitMs)
+                {
+                    Console.WriteLine($"[IBLProcessorDX12] HDR load timed out: {task.SourcePath}");
+                    task.LoadFailed = true;
+                    try { hdr.Dispose(); } catch { }
+                    return;
+                }
+                System.Threading.Thread.Sleep(1);
+                waited++;
+            }
+            if (hdr.Width <= 0 || hdr.Height <= 0)
+            {
+                Console.WriteLine($"[IBLProcessorDX12] HDR decode empty: {task.SourcePath}");
+                task.LoadFailed = true;
+                try { hdr.Dispose(); } catch { }
+                return;
+            }
             hdr.PrepareHalTexture(_api!);
             if (hdr.HalTexture == null)
             {

@@ -33,10 +33,9 @@ namespace Y.States
             if (GameManager.Renderer == null)
                 _fallbackRenderer = new Draw2D(w, h);
 
-            string absolute = ResourceManager.GetPath(VideoPath);
-            Console.WriteLine($"[SIntroVideo] Loading: {absolute}");
+            Console.WriteLine($"[SIntroVideo] Loading: {VideoPath}");
 
-            _video = new GameVideo(absolute)
+            _video = new GameVideo(VideoPath)
             {
                 IsLooping = false
             };
@@ -129,11 +128,15 @@ namespace Y.States
 
         public override void DestroyState()
         {
+            Virtual3D.Core.MemDiag.Checkpoint("SIntroVideo.DestroyState before video Dispose");
             base.DestroyState();
             _video?.Dispose();
             _video = null;
             _fallbackRenderer?.Dispose();
             _fallbackRenderer = null;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Virtual3D.Core.MemDiag.Checkpoint("SIntroVideo.DestroyState after video Dispose+GC");
         }
     }
 }

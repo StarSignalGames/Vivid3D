@@ -1113,6 +1113,12 @@ namespace Virtual3D.UI
                     }
                     EndDrag();
                 }
+                else if (!DragDropHandled && DragData is DragContent)
+                {
+                    // No sticky target claimed — end without applying (don't leave a stuck ghost).
+                    Console.WriteLine("[GameUI] DragContent release with no DragDropTarget — cancelling drag.");
+                    EndDrag();
+                }
                 else
                 {
                     EndDrag();

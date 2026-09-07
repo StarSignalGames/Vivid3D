@@ -293,6 +293,12 @@ namespace Virtual3D.Core
 
         public class SceneData
         {
+            /// <summary>Display name for loading UI / tools. Serialized first in scene JSON.</summary>
+            public string? SceneName { get; set; }
+            /// <summary>Project-relative path to the loading-screen image texture.</summary>
+            public string? SceneImage { get; set; }
+            /// <summary>Multi-line scenario blurb for loading UI (ISmartText SceneScenario).</summary>
+            public string? SceneScenario { get; set; }
             public int Version { get; set; } = 4;
             public string? ActiveGameCameraNodeName { get; set; }
             public string? SceneHud { get; set; }
@@ -316,6 +322,9 @@ namespace Virtual3D.Core
 
         public class LoadSceneResult
         {
+            public string? SceneName { get; set; }
+            public string? SceneImagePath { get; set; }
+            public string? SceneScenario { get; set; }
             public string? ActiveGameCameraNodeName { get; set; }
             public Vector3? EditorCameraPosition { get; set; }
             public float EditorCameraYaw { get; set; }
@@ -1023,6 +1032,9 @@ namespace Virtual3D.Core
         public static string SaveSceneToString(GameGraph graph, CameraComponent? activeGameCamera = null, GraphNode? editorCameraNode = null, float editorCameraYaw = 0f, float editorCameraPitch = 0f, string? navigationPath = null)
         {
             var scene = new SceneData();
+            scene.SceneName = graph.SceneName;
+            scene.SceneImage = TexturePathForScene(graph.SceneImage);
+            scene.SceneScenario = graph.SceneScenario;
             scene.NavigationPath = navigationPath;
             scene.SceneHud = graph.SceneHud;
             scene.ConversationUI = graph.ConversationUI;
@@ -1430,6 +1442,21 @@ namespace Virtual3D.Core
                 GraphNode? editorCamera = null;
                 OnMain(options, () =>
                 {
+                graph.SceneName = scene.SceneName;
+                if (!string.IsNullOrWhiteSpace(scene.SceneImage))
+                {
+                    try { graph.SceneImage = ResourceManager.LoadTexture(scene.SceneImage); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] SceneImage '{scene.SceneImage}' failed: {ex.Message}");
+                        graph.SceneImage = null;
+                    }
+                }
+                else
+                {
+                    graph.SceneImage = null;
+                }
+                graph.SceneScenario = scene.SceneScenario;
                 graph.SceneHud = scene.SceneHud;
                 graph.ConversationUI = scene.ConversationUI;
                 graph.StartEvent = scene.StartEvent;
@@ -1715,6 +1742,9 @@ namespace Virtual3D.Core
 
                 result = new LoadSceneResult
                 {
+                    SceneName = scene.SceneName,
+                    SceneImagePath = scene.SceneImage,
+                    SceneScenario = scene.SceneScenario,
                     ActiveGameCameraNodeName = scene.ActiveGameCameraNodeName,
                     EditorCameraYaw = scene.EditorCameraYaw,
                     EditorCameraPitch = scene.EditorCameraPitch

@@ -99,10 +99,11 @@ namespace Virtual3D.Draw
                         BoneBufferAddress = _boneBuffer?.GetDeviceAddress() ?? 0
                     };
                     constants.ApplyRtSettings();
+                    // Must match pipeline layout push range (rgen|chit|miss) — VUID-vkCmdPushConstants-offset-01796.
                     _ctx.Vk.CmdPushConstants(
                         cmd,
                         rtLayout,
-                        ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr,
+                        ShaderStageFlags.RaygenBitKhr | ShaderStageFlags.ClosestHitBitKhr | ShaderStageFlags.MissBitKhr,
                         0,
                         (uint)sizeof(RTConstants),
                         &constants);

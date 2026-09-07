@@ -314,7 +314,8 @@ namespace Virtual3D.UI
                                    var pad = (Vector4)ConvertJsonElement(jPad, typeof(Vector4));
                                    prop.SetValue(control, new Vector4(pad.X * uniformScale.X, pad.Y * uniformScale.Y, pad.Z * uniformScale.X, pad.W * uniformScale.Y));
                                 }
-                                else if ((prop.Name == "Interval" || prop.Name == "TextScale") && (rawVal is JsonElement jNum && jNum.ValueKind == JsonValueKind.Number))
+                                else if ((prop.Name == "Interval" || prop.Name == "TextScale" || prop.Name == "FontSize")
+                                         && (rawVal is JsonElement jNum && jNum.ValueKind == JsonValueKind.Number))
                                 {
                                    float val = jNum.GetSingle();
                                    prop.SetValue(control, val * avgScale);

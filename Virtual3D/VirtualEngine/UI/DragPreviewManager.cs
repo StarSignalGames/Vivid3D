@@ -115,6 +115,9 @@ namespace Virtual3D.UI
 
         /// <summary>
         /// Final drag-end check after UI had a chance to handle drops (runs before GameInput.Update).
+        /// Used for cross-OS-window releases. Must never bare-EndDrag without delivering the sticky
+        /// drop — a post-UI AsyncKeyState sync can invent a release edge GameUI never saw, which
+        /// used to cancel Content Browser → Properties drops ~90% of the time.
         /// </summary>
         public static void LateFrame(FrameEventArgs args)
         {
@@ -124,13 +127,36 @@ namespace Virtual3D.UI
                 return;
             }
 
+            // In-canvas editor (no OS floating panels / preview host): GameUI.HandleGlobalDragEnd
+            // already owns release. Re-syncing LMB here creates a late release edge and EndDrag
+            // without OnDrop — that is the intermittent SceneImage / Tex2D drop failure.
+            if (!FloatingWindowManager.EnableOsFloatingWindows && _host == null)
+                return;
+
             SyncGlobalMouseButtonsDuringDrag();
 
             if (GameUI.DragData is IWindow { IsExternalFloating: true })
                 return;
 
-            if (GameInput.IsButtonReleased((int)MouseButton.Left))
-                GameUI.EndDrag();
+            if (!GameInput.IsButtonReleased((int)MouseButton.Left))
+                return;
+
+            if (!GameUI.DragDropHandled
+                && GameUI.DragDropTarget is { IsVisible: true, IsEnabled: true } target)
+            {
+                try
+                {
+                    Console.WriteLine($"[DragPreview] LateFrame DROP on {target.GetType().Name} ({target.Name})");
+                    target.OnDrop(GameUI.DragData);
+                    GameUI.DragDropHandled = true;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[DragPreview] LateFrame drop failed: {ex.Message}");
+                }
+            }
+
+            GameUI.EndDrag();
         }
 
         public static void Render()

@@ -151,6 +151,28 @@ namespace Virtual3D.Draw
             return handle;
         }
 
+        /// <summary>
+        /// Destroy a BLAS created by <see cref="CreateBLAS"/> and remove it from ownership tracking.
+        /// Callers must not DestroyAccelerationStructure directly or Dispose will double-free.
+        /// </summary>
+        public void DestroyBLAS(AccelerationStructureKHR blas)
+        {
+            if (blas.Handle == 0)
+                return;
+
+            if (_blasBufferMap.TryGetValue(blas.Handle, out var buffer))
+            {
+                _blasBufferMap.Remove(blas.Handle);
+                _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, blas, null);
+                buffer.Dispose();
+            }
+            else
+            {
+                // Unknown handle — still destroy to avoid leaks if something bypassed tracking.
+                _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, blas, null);
+            }
+        }
+
         public void CmdBuildSkeletalBLAS(CommandBuffer cmd, AccelerationStructureKHR blas, ulong vertexAddress, uint vertexCount, uint indexCount, ulong indexAddress, VulkanBuffer scratch)
         {
             var geometry = new AccelerationStructureGeometryKHR
@@ -314,13 +336,31 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
-            if (_tlas.Handle != 0) _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, _tlas, null);
+            if (_tlas.Handle != 0)
+            {
+                _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, _tlas, null);
+                _tlas = default;
+            }
             _tlasBuffer?.Dispose();
+            _tlasBuffer = null;
             _instanceBuffer?.Dispose();
+            _instanceBuffer = null;
             _tlasScratchBuffer?.Dispose();
-            if (_tlasCommandPool.Handle != 0) _ctx.Vk.DestroyCommandPool(_ctx.Device, _tlasCommandPool, null);
-            foreach (var handle in _blasBufferMap.Keys) { var blas = new AccelerationStructureKHR { Handle = handle }; _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, blas, null); }
-            foreach (var buffer in _blasBufferMap.Values) buffer.Dispose();
+            _tlasScratchBuffer = null;
+            if (_tlasCommandPool.Handle != 0)
+            {
+                _ctx.Vk.DestroyCommandPool(_ctx.Device, _tlasCommandPool, null);
+                _tlasCommandPool = default;
+            }
+
+            foreach (var kv in _blasBufferMap)
+            {
+                var blas = new AccelerationStructureKHR { Handle = kv.Key };
+                if (blas.Handle != 0)
+                    _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, blas, null);
+                kv.Value.Dispose();
+            }
+            _blasBufferMap.Clear();
         }
     }
 }

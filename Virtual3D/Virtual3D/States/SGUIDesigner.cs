@@ -235,14 +235,14 @@ namespace VirtualEditor.States
 
             _guiViewport.OnControlSelected = (control) =>
             {
-                _uiProperties.SetTarget(control);
-                _uiTree?.TreeView.SetSelected(control);
+                _uiProperties?.SetTarget(control);
+                _uiTree?.TreeView?.SetSelected(control);
             };
 
             _uiTree.TreeView.OnItemSelected = (control) =>
             {
-                _uiProperties.SetTarget(control);
-                _guiViewport.SetSelectedControl(control);
+                _uiProperties?.SetTarget(control);
+                _guiViewport?.SetSelectedControl(control);
             };
 
             HistoryManager.OnHistoryChanged += OnDesignerHistoryChanged;
@@ -483,6 +483,9 @@ namespace VirtualEditor.States
         public override void DestroyState()
         {
             HistoryManager.OnHistoryChanged -= OnDesignerHistoryChanged;
+
+            if (_guiViewport != null)
+                _guiViewport.OnControlSelected = null;
 
             if (GameManager.Renderer == _renderer)
                 GameManager.Renderer = null;

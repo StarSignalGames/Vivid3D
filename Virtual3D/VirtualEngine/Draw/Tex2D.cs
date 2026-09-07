@@ -142,9 +142,11 @@ namespace Virtual3D.Draw
                         }
                     }
                 }
-                catch (Exception ex) when (ex is not ImageLoadException)
+                catch (Exception ex)
                 {
-                    ImageLoadException.ThrowOnFailure(path, ex);
+                    // Always clear IsLoading — otherwise IBL's while(IsLoading) spin hangs forever.
+                    Console.WriteLine($"[Tex2D] Load failed '{path}': {ex.Message}");
+                    lock (_lock) { _isLoading = false; }
                 }
             });
         }

@@ -44,9 +44,16 @@ namespace Virtual3D.Draw
         /// <summary>Baked pixel height used when this font atlas was generated.</summary>
         public float PixelHeight => _pixelHeight;
 
+        /// <summary>
+        /// Path used to create this font (project-relative or absolute). Enables
+        /// rebaking the same face at another <see cref="PixelHeight"/>.
+        /// </summary>
+        public string? SourcePath { get; set; }
+
         public Font(string path, float pixelHeight = 32.0f, bool enableUnicode = false)
             : this(File.ReadAllBytes(path), pixelHeight, enableUnicode)
         {
+            SourcePath = path;
         }
 
         public Font(byte[] ttfData, float pixelHeight = 32.0f, bool enableUnicode = false)

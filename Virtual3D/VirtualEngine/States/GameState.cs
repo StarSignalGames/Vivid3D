@@ -7,6 +7,8 @@ using Virtual3D.UI;
 using OpenTK.Windowing.Common;
 using OpenTK.Mathematics;
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using OpenTK.Graphics.OpenGL4;
 using System.Linq;
 using Draw2D = Virtual3D.Draw.Draw2D;
@@ -22,6 +24,31 @@ namespace Virtual3D.States
         protected GameGraph SceneGraph;
         protected CameraComponent? ActiveCamera;
         private HudBase? _activeHud;
+
+        private bool _sceneLoadBusy;
+        private volatile bool _sceneLoadCancelled;
+        private Task? _sceneLoadTask;
+        private GameSceneLoadOverlay? _sceneLoadOverlay;
+        private string? _loadingUiPath;
+        private UICollection? _customLoadingUi;
+        private IProgressBar? _customLoadProgress;
+        private UIControl? _customLoadText;
+        private volatile float _sceneLoadProgress;
+        private string _loadingSceneDisplayName = "Scene";
+
+        /// <summary>True while <see cref="SetScene"/> is loading on a background thread.</summary>
+        public bool IsSceneLoading => _sceneLoadBusy;
+
+        /// <summary>
+        /// Optional designer <c>.ui</c> for scene loads. When set before <see cref="SetScene"/>,
+        /// that UI is shown instead of the built-in overlay. Expected controls:
+        /// <c>LoadProgress</c> (<see cref="IProgressBar"/>) and <c>LoadText</c> (<see cref="TextLabel"/>).
+        /// Pass null/empty to clear and use the built-in loader again.
+        /// </summary>
+        public void SetLoadingUI(string? path)
+        {
+            _loadingUiPath = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+        }
 
         /// <summary>Active play HUD (crosshair / conversation host), if started.</summary>
         public HudBase? ActiveHud => _activeHud;
@@ -110,6 +137,8 @@ namespace Virtual3D.States
         public void SetScene(string path)
         {
             if (SceneGraph == null) SceneGraph = new GameGraph();
+            if (_sceneLoadBusy || string.IsNullOrWhiteSpace(path))
+                return;
 
             MemDiag.Checkpoint($"GameState.SetScene BEGIN path={path}");
 
@@ -121,14 +150,191 @@ namespace Virtual3D.States
             if (SceneGraph.State != GraphState.Stopped)
                 SceneGraph.StopForSceneChange();
 
-            var result = ResourceManager.LoadScene(SceneGraph, path, Renderer);
-            MemDiag.Checkpoint($"GameState.SetScene after LoadScene path={path}");
-            if (result != null)
+            SceneHudRuntime.Stop(ref _activeHud);
+            ActiveCamera = null;
+
+            _sceneLoadBusy = true;
+            _sceneLoadCancelled = false;
+
+            var ui = UI;
+            ui.Host = Window;
+            ui.UseGameChrome = true;
+            ui.AllowInputDuringPlay = true;
+            ui.HandleInputInUpdate = true;
+            var viewport = new Vector2(
+                Math.Max(1, Window.ClientSize.X), Math.Max(1, Window.ClientSize.Y));
+            ui.FadeOverlaySize = viewport;
+            GameManager.PlayUI = ui;
+
+            HideSceneLoadOverlay();
+            ShowSceneLoadUi(ui, viewport, path);
+
+            var graph = SceneGraph;
+            var renderer = Renderer;
+            int mainThreadId = Environment.CurrentManagedThreadId;
+
+            void RunOnMain(Action action)
             {
-                ActiveCamera = null;
-                if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
-                    ActiveCamera = FindCameraByName(SceneGraph, result.ActiveGameCameraNodeName);
+                if (Environment.CurrentManagedThreadId == mainThreadId)
+                {
+                    action();
+                    return;
+                }
+
+                using var done = new ManualResetEventSlim(false);
+                Exception? error = null;
+                ui.Post(() =>
+                {
+                    try { action(); }
+                    catch (Exception ex) { error = ex; }
+                    finally { done.Set(); }
+                });
+                done.Wait();
+                if (error != null)
+                    throw new InvalidOperationException(error.Message, error);
             }
+
+            _sceneLoadTask = Task.Run(() =>
+            {
+                SceneSerializer.LoadSceneResult? result = null;
+                try
+                {
+                    result = ResourceManager.LoadScene(
+                        graph,
+                        path,
+                        renderer,
+                        new SceneSerializer.SceneLoadOptions
+                        {
+                            OnProgress = (fraction, _) => ReportSceneLoadProgress(fraction),
+                            RunOnMainThread = RunOnMain
+                        });
+                    MemDiag.Checkpoint($"GameState.SetScene after LoadScene path={path}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameState] Scene load failed: {ex.Message}");
+                }
+
+                ui.Post(() =>
+                {
+                    try
+                    {
+                        if (!_sceneLoadCancelled && result != null)
+                            ApplyLoadedScene(result, path);
+                        else if (!_sceneLoadCancelled)
+                            Console.WriteLine($"[GameState] SetScene failed to load '{path}'.");
+                    }
+                    finally
+                    {
+                        HideSceneLoadOverlay();
+                        _sceneLoadBusy = false;
+                        _sceneLoadTask = null;
+                    }
+                });
+            });
+        }
+
+        private void ShowSceneLoadUi(GameUI ui, Vector2 viewport, string scenePath)
+        {
+            _sceneLoadProgress = 0.01f;
+            _loadingSceneDisplayName = ResourceManager.ResolveSceneDisplayName(scenePath);
+            string? sceneImagePath = ResourceManager.PeekSceneImagePath(scenePath);
+            string? sceneScenario = ResourceManager.PeekSceneScenario(scenePath);
+
+            if (!string.IsNullOrEmpty(_loadingUiPath))
+            {
+                try
+                {
+                    var collection = ResourceManager.LoadUI(_loadingUiPath, viewport);
+                    if (collection.Count > 0)
+                    {
+                        ui.AddCollection(collection);
+                        _customLoadingUi = collection;
+                        _customLoadProgress = collection.FindControl<IProgressBar>("LoadProgress");
+                        // Designer labels are ILabel; TextLabel is used elsewhere — match either by name.
+                        _customLoadText = collection.FindControl<UIControl>("LoadText");
+                        if (_customLoadProgress != null)
+                            _customLoadProgress.SmoothAnimation = false;
+
+                        if (_customLoadProgress == null)
+                            Console.WriteLine($"[GameState] Loading UI '{_loadingUiPath}': no control named LoadProgress.");
+                        if (_customLoadText == null)
+                            Console.WriteLine($"[GameState] Loading UI '{_loadingUiPath}': no control named LoadText.");
+                        else
+                            _customLoadText.Text = $"Loading {_loadingSceneDisplayName}";
+
+                        // Optional IImage named SceneImage — filled from Tools → Scene Settings → Scene Image.
+                        var sceneImage = collection.FindControl<IImage>("SceneImage");
+                        if (sceneImage != null && !string.IsNullOrWhiteSpace(sceneImagePath))
+                            sceneImage.TexturePath = sceneImagePath;
+
+                        // Optional ISmartText named SceneScenario — from Tools → Scene Settings → Scene Scenario.
+                        var scenarioText = collection.FindControl<ISmartText>("SceneScenario");
+                        if (scenarioText != null && !string.IsNullOrWhiteSpace(sceneScenario))
+                            scenarioText.Text = sceneScenario;
+
+                        SyncCustomLoadProgressUi();
+                        return;
+                    }
+
+                    Console.WriteLine($"[GameState] Loading UI '{_loadingUiPath}' was empty — using built-in loader.");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameState] Failed to load SetLoadingUI '{_loadingUiPath}': {ex.Message} — using built-in loader.");
+                }
+            }
+
+            _sceneLoadOverlay = GameSceneLoadOverlay.Show(ui, _loadingSceneDisplayName, sceneImagePath);
+            _sceneLoadOverlay.Report(_sceneLoadProgress);
+        }
+
+        private void ReportSceneLoadProgress(float fraction)
+        {
+            _sceneLoadProgress = Math.Clamp(fraction, 0f, 1f);
+            _sceneLoadOverlay?.Report(_sceneLoadProgress);
+            // Custom LoadProgress is synced on the UI thread in UpdateState.
+        }
+
+        private void SyncCustomLoadProgressUi()
+        {
+            float p = _sceneLoadProgress;
+            if (_customLoadProgress != null)
+                _customLoadProgress.Progress = p;
+            // LoadText stays "Loading <SceneName>" — percentage is on LoadProgress.
+        }
+
+        private void HideSceneLoadOverlay()
+        {
+            if (_sceneLoadOverlay != null)
+            {
+                UI.RemoveControl(_sceneLoadOverlay); // RemoveControl disposes
+                _sceneLoadOverlay = null;
+            }
+
+            if (_customLoadingUi != null)
+            {
+                foreach (var root in _customLoadingUi.ToList())
+                {
+                    if (root == null) continue;
+                    if (UI.Roots.Contains(root))
+                        UI.RemoveControl(root);
+                    else
+                    {
+                        try { root.Dispose(); } catch { }
+                    }
+                }
+                _customLoadingUi = null;
+                _customLoadProgress = null;
+                _customLoadText = null;
+            }
+        }
+
+        private void ApplyLoadedScene(SceneSerializer.LoadSceneResult result, string path)
+        {
+            ActiveCamera = null;
+            if (!string.IsNullOrEmpty(result.ActiveGameCameraNodeName))
+                ActiveCamera = FindCameraByName(SceneGraph, result.ActiveGameCameraNodeName);
 
             if (ActiveCamera == null)
                 ActiveCamera = FindFirstCamera(SceneGraph);
@@ -160,7 +366,7 @@ namespace Virtual3D.States
             // (same issue as editor: cine restore can leave a previous-scene camera selected).
             if (ActiveCamera != null && CinePlaybackContext.HostSetActiveCamera3D != null)
                 CinePlaybackContext.HostSetActiveCamera3D(ActiveCamera);
-            CurrentScene.ViewportSize = new OpenTK.Mathematics.Vector2(
+            CurrentScene.ViewportSize = new Vector2(
                 Window.FramebufferSize.X, Window.FramebufferSize.Y);
 
             // GameState.SetScene always means "play this scene". Do not gate on CurrentRunMode:
@@ -169,7 +375,7 @@ namespace Virtual3D.States
             ProjectInfo.CurrentRunMode = RunMode.Playing;
             Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.Game, Window);
 
-            var viewport = new OpenTK.Mathematics.Vector2(
+            var viewport = new Vector2(
                 Math.Max(1, Window.ClientSize.X), Math.Max(1, Window.ClientSize.Y));
             SceneHudRuntime.Stop(ref _activeHud);
             UI.Host = Window;
@@ -186,6 +392,7 @@ namespace Virtual3D.States
             SceneGraph.Play();
             // Skip/stabilize physics for a couple frames after a heavy SetScene hitch.
             _physicsWarmupFrames = 2;
+            Console.WriteLine($"[GameState] Scene ready: {path}");
         }
 
         public void PrepareSceneRender()
@@ -228,7 +435,8 @@ namespace Virtual3D.States
             if (viewCam != null && fbW > 0 && fbH > 0)
                 viewCam.AspectRatio = (float)Math.Max(1, fbW) / Math.Max(1, fbH);
 
-            if (viewCam != null && Renderer != null)
+            // While async SetScene is running the graph may be mid-replace — skip 3D.
+            if (!_sceneLoadBusy && viewCam != null && Renderer != null)
             {
                 if (IsDx12 && DxRenderContext != null)
                     Renderer.Render(DxRenderContext, viewCam, SceneGraph);
@@ -260,74 +468,73 @@ namespace Virtual3D.States
             if (ProjectInfo.Mode == EngineMode.Game || ProjectInfo.CurrentRunMode == RunMode.Playing)
                 Renderer?.Wait();
 
-            Tex2D? sceneTex = IsDx12
-                ? DxRenderContext?.SdrOutputTex
-                : RTManager?.SdrOutputTex;
+            Tex2D? sceneTex = _sceneLoadBusy
+                ? null
+                : (IsDx12
+                    ? DxRenderContext?.SdrOutputTex
+                    : RTManager?.SdrOutputTex);
 
             var viewCam = GetViewCamera();
+            var fbSize = new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y);
 
             if (IsDx12)
             {
                 UIRenderer.Begin(BlendMode.Solid);
                 if (sceneTex != null)
-                    UIRenderer.DrawRect(Vector2.Zero, new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y), Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
-                if (viewCam != null)
+                    UIRenderer.DrawRect(Vector2.Zero, fbSize, Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
+                else
+                    UIRenderer.DrawRect(Vector2.Zero, fbSize, new Vector4(0.04f, 0.04f, 0.06f, 1f), null, BlendMode.Solid);
+                if (!_sceneLoadBusy && viewCam != null)
                 {
                     NodeInteractionSystem.DrawPrompt(
                         UIRenderer,
                         GameUI.CurrentFont,
                         viewCam,
-                        new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
+                        fbSize);
                 }
                 UI.Render(UIRenderer, includePlayOverlays: false);
-                _activeHud?.DrawFrame(UIRenderer);
-                UI.RenderPlayOverlays(UIRenderer);
-                CineVideoTrack.RenderActiveOverlay(
-                    UIRenderer,
-                    Vector2.Zero,
-                    new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
-                CineTextTrack.RenderActiveOverlay(
-                    UIRenderer,
-                    new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
-                GameMap.RenderNarration(
-                    UIRenderer,
-                    new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
+                if (!_sceneLoadBusy)
+                {
+                    _activeHud?.DrawFrame(UIRenderer);
+                    UI.RenderPlayOverlays(UIRenderer);
+                    CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
+                    CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
+                    GameMap.RenderNarration(UIRenderer, fbSize);
+                }
                 UIRenderer.End();
                 return;
             }
 
             var swapchain = Virtual3D.Vulkan.VulkanEngine.Swapchain;
-            var renderDoneHal = Renderer?.GetRenderFinishedSemaphore();
+            var renderDoneHal = _sceneLoadBusy ? null : Renderer?.GetRenderFinishedSemaphore();
             var renderDoneSem = renderDoneHal != null
                 ? new Silk.NET.Vulkan.Semaphore((ulong)(long)renderDoneHal.NativeHandle)
                 : default;
-            var renderDoneValue = Renderer?.GetRenderFinishedTimelineValue() ?? 0;
+            var renderDoneValue = _sceneLoadBusy ? 0UL : (Renderer?.GetRenderFinishedTimelineValue() ?? 0);
             var uiDoneSem = swapchain?.UiDrawFinishedSemaphore ?? default;
 
             UIRenderer.Begin(BlendMode.Solid);
             if (sceneTex != null)
-                UIRenderer.DrawRect(Vector2.Zero, new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y), Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
-            if (viewCam != null)
+                UIRenderer.DrawRect(Vector2.Zero, fbSize, Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
+            else
+                UIRenderer.DrawRect(Vector2.Zero, fbSize, new Vector4(0.04f, 0.04f, 0.06f, 1f), null, BlendMode.Solid);
+            if (!_sceneLoadBusy && viewCam != null)
             {
                 NodeInteractionSystem.DrawPrompt(
                     UIRenderer,
                     GameUI.CurrentFont,
                     viewCam,
-                    new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
+                    fbSize);
             }
             UI.Render(UIRenderer, includePlayOverlays: false);
-            _activeHud?.DrawFrame(UIRenderer);
-            UI.RenderPlayOverlays(UIRenderer);
-            CineVideoTrack.RenderActiveOverlay(
-                UIRenderer,
-                Vector2.Zero,
-                new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
-            CineTextTrack.RenderActiveOverlay(
-                UIRenderer,
-                new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
-            GameMap.RenderNarration(
-                UIRenderer,
-                new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y));
+            if (!_sceneLoadBusy)
+            {
+                _activeHud?.DrawFrame(UIRenderer);
+                UI.RenderPlayOverlays(UIRenderer);
+                CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
+                CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
+                GameMap.RenderNarration(UIRenderer, fbSize);
+            }
             UIRenderer.End(waitSemaphore: renderDoneSem, waitTimelineValue: renderDoneValue, signalSemaphore: uiDoneSem);
             SubmittedSwapchainUi = uiDoneSem.Handle != 0;
         }
@@ -369,6 +576,12 @@ namespace Virtual3D.States
             _activeHud?.UpdateFrame(dt);
             ConversationRuntime.Update(dt);
 
+            if (_sceneLoadBusy)
+            {
+                SyncCustomLoadProgressUi();
+                return;
+            }
+
             // Keep CurrentScene on the play camera except while a cinematic owns the view
             // (ApplyCinematicCameraOverride writes CurrentScene.ActiveCamera).
             if (ActiveCamera != null && !GameCine.IsAnyPlaying)
@@ -400,6 +613,29 @@ namespace Virtual3D.States
 
         public override void DestroyState()
         {
+            // Finish or abandon an in-flight SetScene before tearing down GPU.
+            // Pump UI.Post while waiting — LoadScene RunOnMainThread / completion use Post.
+            _sceneLoadCancelled = true;
+            if (_sceneLoadBusy || _sceneLoadTask != null)
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+                while (DateTime.UtcNow < deadline)
+                {
+                    try { UI.Update(new FrameEventArgs(0)); }
+                    catch (Exception ex) { Console.WriteLine($"[GameState] UI pump during load wait: {ex.Message}"); }
+
+                    var task = _sceneLoadTask;
+                    if (task == null || task.IsCompleted)
+                        break;
+                    try { task.Wait(16); }
+                    catch (Exception ex) { Console.WriteLine($"[GameState] Wait for scene load: {ex.Message}"); break; }
+                }
+                try { UI.Update(new FrameEventArgs(0)); } catch { }
+            }
+            HideSceneLoadOverlay();
+            _sceneLoadBusy = false;
+            _sceneLoadTask = null;
+
             if (ReferenceEquals(GameManager.PlayUI, UI))
                 GameManager.PlayUI = null;
             UI.ResetFade();

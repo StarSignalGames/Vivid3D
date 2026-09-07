@@ -59,19 +59,19 @@ namespace Virtual3D.World
 
         private static readonly IReadOnlyList<PostProcessPreset> _presets = new[]
         {
-            new PostProcessPreset("Mass Effect", new()
+            new PostProcessPreset("Soft Sci-Fi", new()
             {
                 ["Threshold"] = 0.9f, ["SoftKnee"] = 0.35f, ["Intensity"] = 0.7f, ["Scatter"] = 1.15f, ["ClampMax"] = 35f,
                 ["AnamorphicIntensity"] = 0.55f, ["AnamorphicStretch"] = 0.75f,
                 ["AnamorphicTint"] = new Vector3(0.55f, 0.55f, 1f), ["Tint"] = new Vector3(1f, 1f, 1.05f)
             }),
-            new PostProcessPreset("MGS5", new()
+            new PostProcessPreset("Tactical Soft", new()
             {
                 ["Threshold"] = 1.0f, ["SoftKnee"] = 0.3f, ["Intensity"] = 0.55f, ["Scatter"] = 1.05f, ["ClampMax"] = 28f,
                 ["AnamorphicIntensity"] = 0.45f, ["AnamorphicStretch"] = 0.8f,
                 ["AnamorphicTint"] = new Vector3(0.5f, 0.55f, 1f), ["Tint"] = new Vector3(1f, 1f, 1.08f)
             }),
-            new PostProcessPreset("FPS Neon", new()
+            new PostProcessPreset("Arcade Neon", new()
             {
                 ["Threshold"] = 0.8f, ["SoftKnee"] = 0.4f, ["Intensity"] = 0.9f, ["Scatter"] = 1.25f, ["ClampMax"] = 40f,
                 ["AnamorphicIntensity"] = 0.7f, ["AnamorphicStretch"] = 0.7f,
@@ -101,7 +101,7 @@ namespace Virtual3D.World
                 ["AnamorphicIntensity"] = 0.25f, ["AnamorphicStretch"] = 0.55f,
                 ["AnamorphicTint"] = new Vector3(0.8f, 0.75f, 1f), ["Tint"] = new Vector3(1.05f, 1f, 1.05f)
             }),
-            new PostProcessPreset("Nuclear", new()
+            new PostProcessPreset("Overbright", new()
             {
                 ["Threshold"] = 0.45f, ["SoftKnee"] = 0.75f, ["Intensity"] = 1.1f, ["Scatter"] = 1.6f, ["ClampMax"] = 45f,
                 ["AnamorphicIntensity"] = 0.85f, ["AnamorphicStretch"] = 0.85f,

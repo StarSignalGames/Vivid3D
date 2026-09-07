@@ -1,3 +1,12 @@
+07/09/2026 - SceneScenario multi-line (5) in Scene Settings + scene JSON; SetScene loading UI fills ISmartText named SceneScenario
+07/09/2026 - SceneImage (Tex2D) in Scene Settings + scene JSON; loading UIs apply to IImage SceneImage / built-in overlay
+07/09/2026 - ILabel: Text Color white no longer remapped to theme blue; Font Size hides Text Scale when set; CanBeEdited for designer
+07/09/2026 - ILabel.FontSize: baked pixel size (0 = TextScale); loads size-specific atlas when different from shared game font
+07/09/2026 - SceneName in Scene Settings + scene JSON (first field); load UIs show "Loading <SceneName>" (built-in + custom LoadText)
+07/09/2026 - GameState.SetLoadingUI(path): optional .ui with LoadProgress + LoadText for SetScene; falls back to built-in loader
+07/09/2026 - GameState.SetScene: async background load (like editor) with Loading… + 0–100% progress overlay for Test Project / game builds
+07/09/2026 - Lens Flare Large Sources Only: fix blank/white (neighborhood min gate; don't feed blurred wash into gen)
+07/09/2026 - Lens Flare + Bloom presets: rename branded titles to descriptive names (no game/IP labels)
 07/09/2026 - Dropdown presets/selectors: outline current item + scroll so selection opens near top/middle (PP presets, EnumSelector, ISelector, terrain layers, scene node pick)
 07/09/2026 - Lens Flare: Vulkan-only (removed GL Apply path, GameMap register, and Shaders/pp_lensflare_*.frag)
 07/09/2026 - Lens Flare: fix mid-screen vertical seam (replace atan2 polar UV with continuous radial warp)

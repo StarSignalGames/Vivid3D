@@ -309,23 +309,17 @@ namespace Virtual3D.UI
                         bool canTopInner = (zone.Size.Y - 6f) * 0.3f >= MinDockSize;
                         bool canBottomInner = (zone.Size.Y - 6f) * 0.3f >= MinDockSize;
 
+                        // Entire tab strip merges as a Center tab (not only the empty residual after tabs).
                         if (zone.TabGroup != null && targetMouse.Y >= 0 && targetMouse.Y <= 28f
-                            && targetMouse.X >= zone.TabGroup.GetTabsTotalWidth() && targetMouse.X <= zone.Size.X)
+                            && targetMouse.X >= 0 && targetMouse.X <= zone.Size.X)
                         {
                             _hoveredCompassTarget = CompassTarget.Center;
                         }
-                        else if (rx >= -20 && rx <= 20 && ry >= -20 && ry <= 20)
+                        else
                         {
-                            _hoveredCompassTarget = CompassTarget.Center;
+                            _hoveredCompassTarget = HitTestCompass(
+                                rx, ry, canLeftInner, canRightInner, canTopInner, canBottomInner);
                         }
-                        else if (rx >= -60 && rx <= -25 && ry >= -20 && ry <= 20 && canLeftInner)
-                            _hoveredCompassTarget = CompassTarget.Left;
-                        else if (rx >= 25 && rx <= 60 && ry >= -20 && ry <= 20 && canRightInner)
-                            _hoveredCompassTarget = CompassTarget.Right;
-                        else if (rx >= -20 && rx <= 20 && ry >= -60 && ry <= -25 && canTopInner)
-                            _hoveredCompassTarget = CompassTarget.Top;
-                        else if (rx >= -20 && rx <= 20 && ry >= 25 && ry <= 60 && canBottomInner)
-                            _hoveredCompassTarget = CompassTarget.Bottom;
                     }
                 }
             }
@@ -343,32 +337,44 @@ namespace Virtual3D.UI
                 bool canTopEmpty = (h * 0.3f) >= MinDockSize;
                 bool canBottomEmpty = (h * 0.3f) >= MinDockSize;
 
-                if (rx >= -20 && rx <= 20 && ry >= -20 && ry <= 20)
+                _hoveredCompassTarget = HitTestCompass(
+                    rx, ry, canLeftEmpty, canRightEmpty, canTopEmpty, canBottomEmpty);
+                if (_hoveredCompassTarget != CompassTarget.None)
                 {
-                    _hoveredCompassTarget = CompassTarget.Center;
-                    _hoveredDockArea = DockArea.Center;
-                }
-                else if (rx >= -60 && rx <= -25 && ry >= -20 && ry <= 20 && canLeftEmpty)
-                {
-                    _hoveredCompassTarget = CompassTarget.Left;
-                    _hoveredDockArea = DockArea.Left;
-                }
-                else if (rx >= 25 && rx <= 60 && ry >= -20 && ry <= 20 && canRightEmpty)
-                {
-                    _hoveredCompassTarget = CompassTarget.Right;
-                    _hoveredDockArea = DockArea.Right;
-                }
-                else if (rx >= -20 && rx <= 20 && ry >= -60 && ry <= -25 && canTopEmpty)
-                {
-                    _hoveredCompassTarget = CompassTarget.Top;
-                    _hoveredDockArea = DockArea.Top;
-                }
-                else if (rx >= -20 && rx <= 20 && ry >= 25 && ry <= 60 && canBottomEmpty)
-                {
-                    _hoveredCompassTarget = CompassTarget.Bottom;
-                    _hoveredDockArea = DockArea.Bottom;
+                    _hoveredDockArea = _hoveredCompassTarget switch
+                    {
+                        CompassTarget.Left => DockArea.Left,
+                        CompassTarget.Right => DockArea.Right,
+                        CompassTarget.Top => DockArea.Top,
+                        CompassTarget.Bottom => DockArea.Bottom,
+                        _ => DockArea.Center
+                    };
                 }
             }
+        }
+
+        /// <summary>
+        /// VS-style dock compass: L/R/T/B buttons first; otherwise Center for the enlarged C
+        /// and the rest of the 130×130 plate (avoids dead gaps that left CompassTarget.None).
+        /// </summary>
+        private static CompassTarget HitTestCompass(
+            float rx, float ry, bool canLeft, bool canRight, bool canTop, bool canBottom)
+        {
+            if (rx >= -60 && rx <= -25 && ry >= -20 && ry <= 20 && canLeft)
+                return CompassTarget.Left;
+            if (rx >= 25 && rx <= 60 && ry >= -20 && ry <= 20 && canRight)
+                return CompassTarget.Right;
+            if (rx >= -20 && rx <= 20 && ry >= -60 && ry <= -25 && canTop)
+                return CompassTarget.Top;
+            if (rx >= -20 && rx <= 20 && ry >= 25 && ry <= 60 && canBottom)
+                return CompassTarget.Bottom;
+            // Enlarged center button
+            if (rx >= -28 && rx <= 28 && ry >= -28 && ry <= 28)
+                return CompassTarget.Center;
+            // Remainder of compass plate defaults to Center (tab into this pane)
+            if (rx >= -65 && rx <= 65 && ry >= -65 && ry <= 65)
+                return CompassTarget.Center;
+            return CompassTarget.None;
         }
 
         private bool ExecutePendingDrop(IWindow window)
@@ -384,6 +390,8 @@ namespace Virtual3D.UI
 
             if (_hoveredZone != null)
             {
+                bool didDock = false;
+
                 if (_hoveredZone.TabGroup != null && _hoveredCompassTarget != CompassTarget.None)
                 {
                     switch (_hoveredCompassTarget)
@@ -391,18 +399,23 @@ namespace Virtual3D.UI
                         case CompassTarget.Center:
                             _hoveredZone.TabGroup.AddWindow(window);
                             FinalizeGroup(_hoveredZone.TabGroup);
+                            didDock = true;
                             break;
                         case CompassTarget.Left:
                             SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Horizontal, true);
+                            didDock = true;
                             break;
                         case CompassTarget.Right:
                             SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Horizontal, false);
+                            didDock = true;
                             break;
                         case CompassTarget.Top:
                             SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Vertical, true);
+                            didDock = true;
                             break;
                         case CompassTarget.Bottom:
                             SplitWindow(_hoveredZone.TabGroup, window, SplitterOrientation.Vertical, false);
+                            didDock = true;
                             break;
                     }
                 }
@@ -421,42 +434,65 @@ namespace Virtual3D.UI
                             _hoveredZone.Splitter.Control1 = group;
                         else
                             _hoveredZone.Splitter.Control2 = group;
+                        didDock = true;
                     }
                     else
                     {
-                        CompassTarget target = _hoveredCompassTarget == CompassTarget.None ? CompassTarget.Center : _hoveredCompassTarget;
+                        CompassTarget target = _hoveredCompassTarget == CompassTarget.None
+                            ? CompassTarget.Center
+                            : _hoveredCompassTarget;
+                        UIControl? existing = _hoveredZone.SlotIndex == 1
+                            ? _hoveredZone.Splitter.Control1
+                            : _hoveredZone.Splitter.Control2;
+
                         switch (target)
                         {
                             case CompassTarget.Center:
                                 GameUI.EnsureFullyUndocked(window);
-                                var group = new EditorTabGroup();
-                                group.AddWindow(window);
-                                FinalizeGroup(group);
-                                if (_hoveredZone.SlotIndex == 1)
-                                    _hoveredZone.Splitter.Control1 = group;
+                                if (existing is EditorTabGroup existingGroup)
+                                {
+                                    existingGroup.AddWindow(window);
+                                    FinalizeGroup(existingGroup);
+                                }
                                 else
-                                    _hoveredZone.Splitter.Control2 = group;
+                                {
+                                    var group = new EditorTabGroup();
+                                    group.AddWindow(window);
+                                    FinalizeGroup(group);
+                                    if (_hoveredZone.SlotIndex == 1)
+                                        _hoveredZone.Splitter.Control1 = group;
+                                    else
+                                        _hoveredZone.Splitter.Control2 = group;
+                                }
+                                didDock = true;
                                 break;
                             case CompassTarget.Left:
                                 SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Horizontal, true);
+                                didDock = true;
                                 break;
                             case CompassTarget.Right:
                                 SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Horizontal, false);
+                                didDock = true;
                                 break;
                             case CompassTarget.Top:
                                 SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Vertical, true);
+                                didDock = true;
                                 break;
                             case CompassTarget.Bottom:
                                 SplitEmptySlot(_hoveredZone.Splitter, _hoveredZone.SlotIndex, window, SplitterOrientation.Vertical, false);
+                                didDock = true;
                                 break;
                         }
                     }
                 }
 
-                ClearDockHover();
-                FlagLayoutDirty();
-                NormalizeDockTree();
-                return true;
+                if (didDock)
+                {
+                    ClearDockHover();
+                    FlagLayoutDirty();
+                    NormalizeDockTree();
+                    return true;
+                }
             }
 
             return false;

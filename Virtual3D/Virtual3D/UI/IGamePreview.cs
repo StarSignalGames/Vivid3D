@@ -264,11 +264,19 @@ namespace VirtualEditor.UI
                     if (state is GameState gameState)
                     {
                         // Wait until GPU finished writing SDR, then blit tonemapped output.
-                        gameState.WaitForRender();
-                        var tex = gameState.DisplayOutputTex;
-                        if (tex != null)
+                        // During async SetScene, skip 3D blit — loading overlay is on gameState.UI.
+                        if (!gameState.IsSceneLoading)
                         {
-                            renderer.DrawRect(localContentPos, contentSize, Vector4.One, tex, new Vector2(0, 0), new Vector2(1, 1), BlendMode.Solid);
+                            gameState.WaitForRender();
+                            var tex = gameState.DisplayOutputTex;
+                            if (tex != null)
+                            {
+                                renderer.DrawRect(localContentPos, contentSize, Vector4.One, tex, new Vector2(0, 0), new Vector2(1, 1), BlendMode.Solid);
+                            }
+                        }
+                        else
+                        {
+                            renderer.DrawRect(localContentPos, contentSize, new Vector4(0.04f, 0.04f, 0.06f, 1f), null, BlendMode.Solid);
                         }
 
                         var oldFont = GameUI.CurrentFont;
@@ -288,22 +296,25 @@ namespace VirtualEditor.UI
                         renderer.PushTransform(translation);
 
                         gameState.UI.Render(renderer, includePlayOverlays: false);
-                        // Crosshair / custom HUD overlays (ConversationRuntime hides these while talking).
-                        (gameState.ActiveHud ?? Virtual3D.World.SceneHudRuntime.Current)?.DrawFrame(renderer);
-                        // Use: prompt before fade so Fade Out covers it too.
-                        var promptCam = Virtual3D.World.CurrentScene.ActiveCamera;
-                        if (promptCam != null)
+                        if (!gameState.IsSceneLoading)
                         {
-                            Virtual3D.World.NodeInteractionSystem.DrawPrompt(
-                                renderer,
-                                _previewFont ?? font ?? GameUI.CurrentFont,
-                                promptCam,
-                                contentSize);
+                            // Crosshair / custom HUD overlays (ConversationRuntime hides these while talking).
+                            (gameState.ActiveHud ?? Virtual3D.World.SceneHudRuntime.Current)?.DrawFrame(renderer);
+                            // Use: prompt before fade so Fade Out covers it too.
+                            var promptCam = Virtual3D.World.CurrentScene.ActiveCamera;
+                            if (promptCam != null)
+                            {
+                                Virtual3D.World.NodeInteractionSystem.DrawPrompt(
+                                    renderer,
+                                    _previewFont ?? font ?? GameUI.CurrentFont,
+                                    promptCam,
+                                    contentSize);
+                            }
+                            gameState.UI.RenderPlayOverlays(renderer);
+                            Virtual3D.World.CineVideoTrack.RenderActiveOverlay(renderer, Vector2.Zero, contentSize);
+                            Virtual3D.World.CineTextTrack.RenderActiveOverlay(renderer, contentSize);
+                            Virtual3D.World.GameMap.RenderNarration(renderer, contentSize);
                         }
-                        gameState.UI.RenderPlayOverlays(renderer);
-                        Virtual3D.World.CineVideoTrack.RenderActiveOverlay(renderer, Vector2.Zero, contentSize);
-                        Virtual3D.World.CineTextTrack.RenderActiveOverlay(renderer, contentSize);
-                        Virtual3D.World.GameMap.RenderNarration(renderer, contentSize);
 
                         renderer.PopTransform();
                         renderer.PopScissor();

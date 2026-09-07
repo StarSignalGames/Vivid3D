@@ -1,4 +1,7 @@
 {
+  "SceneName": "Icarus\u0027 Apartment",
+  "SceneImage": "game/images/scene/icarusApartment.png",
+  "SceneScenario": "You are Icarus. Eco-Fighter.\nYou awake in your apartment.\nThe jouney begins now...\n",
   "Version": 4,
   "ActiveGameCameraNodeName": "FPS Camera",
   "SceneHud": "GameHud",
@@ -8,12 +11,12 @@
   "GuiFontPath": "assets/Neuropol X Rg.otf",
   "NavigationPath": null,
   "EditorCameraPosition": {
-    "X": -1.2485839,
-    "Y": 4.3698134,
-    "Z": 4.0148067
+    "X": 1.658603,
+    "Y": 5.9966383,
+    "Z": 7.873634
   },
-  "EditorCameraYaw": 12.780031,
-  "EditorCameraPitch": -0.25879562,
+  "EditorCameraYaw": 13.208041,
+  "EditorCameraPitch": -0.31479573,
   "EditorCameraSettings": {
     "FieldOfView": 60,
     "NearPlane": 0.1,
@@ -225,6 +228,61 @@
           "Y": 0.55,
           "Z": 1
         }
+      }
+    },
+    {
+      "TypeName": "Virtual3D.World.LensFlarePostProcess",
+      "Enabled": false,
+      "Properties": {
+        "Threshold": 0.85,
+        "SoftKnee": 0.4,
+        "Intensity": 0.75,
+        "FlareColor": {
+          "X": 1,
+          "Y": 0.95,
+          "Z": 0.9
+        },
+        "LargeSourcesOnly": true,
+        "MinSourceSize": 0.05,
+        "GhostCount": 3,
+        "SampleDimmer": 0.5,
+        "GhostSpacing": 0.5,
+        "StartingPosition": 1.25,
+        "GhostScale": 1.5,
+        "RegularMultiplier": 1,
+        "ReversedMultiplier": 1,
+        "WarpedMultiplier": 1,
+        "HaloRadius": 0.45,
+        "HaloThickness": 0.1,
+        "WarpedScale": {
+          "X": 1,
+          "Y": 1
+        },
+        "Vignette": 0.35,
+        "ChromaticAberration": 0.07,
+        "SpectralStrength": 0.5,
+        "DirtIntensity": 0.25,
+        "StarburstIntensity": 0.15,
+        "StreakIntensity": 0.35,
+        "StreakLength": 0.5,
+        "StreakOrientation": 0,
+        "StreakThreshold": 0.25,
+        "StreakColor": {
+          "X": 0.55,
+          "Y": 0.7,
+          "Z": 1
+        },
+        "EnableIris": false,
+        "IrisType": 0,
+        "IrisIntensity": 0.25,
+        "IrisStreakLength": 0.2,
+        "IrisFanSpread": 0.08,
+        "IrisColor": {
+          "X": 0.7,
+          "Y": 0.85,
+          "Z": 1
+        },
+        "CinematicMode": false
       }
     },
     {
@@ -1978,13 +2036,13 @@
       },
       "EulerRotation": {
         "X": -2.6966782,
-        "Y": -1.7188468,
-        "Z": 7.345251E-08
+        "Y": -1.718847,
+        "Z": 8.346876E-08
       },
       "RotationQuat": {
         "X": -0.02352814,
-        "Y": -0.014995053,
-        "Z": -0.00035294247,
+        "Y": -0.014995054,
+        "Z": -0.00035294244,
         "W": 0.99961066
       },
       "LocalScale": {
@@ -2997,15 +3055,15 @@
             "Z": 6.925791
           },
           "EulerRotation": {
-            "X": 3.4150944E-06,
-            "Y": 136.69193,
-            "Z": -26.440702
+            "X": 1.0245281E-05,
+            "Y": 136.69194,
+            "Z": -26.440699
           },
           "RotationQuat": {
-            "X": -0.2125573,
+            "X": -0.21255726,
             "Y": 0.904797,
-            "Z": -0.08438937,
-            "W": 0.35922176
+            "Z": -0.08438945,
+            "W": 0.3592218
           },
           "LocalScale": {
             "X": 100,
@@ -3345,7 +3403,7 @@
       "IsActive": true,
       "LocalPosition": {
         "X": -1.4941556,
-        "Y": 2.648181,
+        "Y": -0.24077892,
         "Z": 0.18945849
       },
       "EulerRotation": {

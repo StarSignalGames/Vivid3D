@@ -1,6 +1,6 @@
 {
   "Name": "New Cinematic",
-  "Duration": 30,
+  "Duration": 77,
   "AutoDuration": false,
   "IsLooping": false,
   "CanBeSkipped": true,
@@ -19,14 +19,23 @@
         "KeyframeCount": 0,
         "Duration": 0,
         "Name": "Volume",
+        "FolderName": "",
         "IsEnabled": true,
         "IsMuted": false,
-        "IsLocked": false
+        "IsSoloed": false,
+        "IsLocked": false,
+        "TrackColor": [
+          0.4,
+          0.6,
+          0.9,
+          1
+        ]
       },
       "TriggerTrack": {
         "Name": "Triggers",
         "IsEnabled": true,
         "IsMuted": false,
+        "IsSoloed": false,
         "IsLocked": false,
         "KeyframeCount": 1,
         "Duration": 0.4,
@@ -45,9 +54,17 @@
       "KeyframeCount": 1,
       "Duration": 192.28719,
       "Name": "Music Track",
+      "FolderName": "",
       "IsEnabled": true,
       "IsMuted": false,
-      "IsLocked": false
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.8,
+        0.4,
+        0.8,
+        1
+      ]
     },
     {
       "$type": "node3d",
@@ -91,7 +108,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "7e8b58fad526420c8a2a38b490117fee",
+          "StableId": "afa1ee4324be405b8d2fa43f1c6473fc",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -140,7 +157,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "f8105e4484a24a828e2efd88b8d1f153",
+          "StableId": "0d3e0c6311644d2f91c9bc442612ed45",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -189,7 +206,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "eb26d9828bc84de2bb0e083f5553c9a9",
+          "StableId": "91ca7def6d4741c287504a5f5c088ecb",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -238,7 +255,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "4fef99e4473741b29b5473d12f84f093",
+          "StableId": "3cda8e7b79a245f0b8da150da23b6ab7",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -255,9 +272,17 @@
       "KeyframeCount": 4,
       "Duration": 8,
       "Name": "3D Node: Camera 2",
+      "FolderName": "",
       "IsEnabled": true,
       "IsMuted": false,
-      "IsLocked": false
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.95,
+        0.55,
+        0.2,
+        1
+      ]
     },
     {
       "$type": "gameevent",
@@ -265,9 +290,17 @@
       "KeyframeCount": 0,
       "Duration": 0,
       "Name": "Event: BeginGame",
+      "FolderName": "",
       "IsEnabled": true,
       "IsMuted": false,
-      "IsLocked": false
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.2,
+        0.8,
+        0.8,
+        1
+      ]
     },
     {
       "$type": "narration",
@@ -287,7 +320,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "3dec0fa39580437ab3f5f8086cd02fbd",
+          "StableId": "6ebf69eca5e44abebfc8827732847792",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -303,9 +336,17 @@
       ],
       "KeyframeCount": 1,
       "Name": "New Narration Track",
+      "FolderName": "",
       "IsEnabled": true,
       "IsMuted": false,
-      "IsLocked": false
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.9,
+        0.8,
+        0.2,
+        1
+      ]
     },
     {
       "$type": "time",
@@ -343,9 +384,17 @@
       "KeyframeCount": 1,
       "Duration": 3.79,
       "Name": "New Time Track",
+      "FolderName": "",
       "IsEnabled": true,
       "IsMuted": false,
-      "IsLocked": false
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.35,
+        0.75,
+        0.95,
+        1
+      ]
     },
     {
       "$type": "gameevent",
@@ -364,7 +413,7 @@
           "Direction": 0,
           "Name": "Keyframe",
           "Category": "Cinematic",
-          "StableId": "0ca84ec2c6764905a9ff84230e972db9",
+          "StableId": "aac4b27f9539467296955f8fa29c830a",
           "IsActive": true,
           "Children": [],
           "IsExpanded": true,
@@ -381,9 +430,23 @@
       "KeyframeCount": 1,
       "Duration": 76.51999,
       "Name": "Event: phoneCall1",
+      "FolderName": "",
       "IsEnabled": true,
       "IsMuted": false,
-      "IsLocked": false
+      "IsSoloed": false,
+      "IsLocked": false,
+      "TrackColor": [
+        0.2,
+        0.8,
+        0.8,
+        1
+      ]
     }
-  ]
+  ],
+  "Markers": [],
+  "UsePlayRange": false,
+  "PlayRangeIn": 0,
+  "PlayRangeOut": 0,
+  "LoopPlayRange": true,
+  "CollapsedFolders": []
 }

@@ -450,6 +450,28 @@ namespace Virtual3D.World
         /// </summary>
         public List<string> SceneFolders { get; set; } = new List<string>();
 
+        /// <summary>Display name shown on loading screens (Tools → Scene Settings).</summary>
+        [ShowInEditor]
+        [System.ComponentModel.Category("Scene")]
+        [System.ComponentModel.DisplayName("Scene Name")]
+        [System.ComponentModel.Description("Name shown while the scene loads in-game.")]
+        public string? SceneName { get; set; }
+
+        /// <summary>Optional loading-screen image (Tools → Scene Settings). Drag a texture from the Content Browser.</summary>
+        [ShowInEditor]
+        [System.ComponentModel.Category("Scene")]
+        [System.ComponentModel.DisplayName("Scene Image")]
+        [System.ComponentModel.Description("Texture shown on loading screens (custom .ui control named SceneImage).")]
+        public Virtual3D.Draw.Tex2D? SceneImage { get; set; }
+
+        /// <summary>Scenario / blurb shown on loading screens (Tools → Scene Settings).</summary>
+        [ShowInEditor]
+        [MultilineText(5)]
+        [System.ComponentModel.Category("Scene")]
+        [System.ComponentModel.DisplayName("Scene Scenario")]
+        [System.ComponentModel.Description("Multi-line text applied to ISmartText named SceneScenario on the loading UI.")]
+        public string? SceneScenario { get; set; }
+
         /// <summary>Optional HudBase script class name for this scene (see Tools → Scene Settings).</summary>
         [ShowInEditor]
         [ClassReference(typeof(HudBase))]

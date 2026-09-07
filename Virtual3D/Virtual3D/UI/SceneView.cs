@@ -473,6 +473,9 @@ namespace VirtualEditor.UI
                     return false;
                 if (_hdrLoadFailed)
                     return false;
+                // Authored path that cannot be resolved is not "still loading" — stop the overlay.
+                if (ResolveHdrPath() == null)
+                    return false;
                 if (_iblTask == null)
                     return true;
                 if (_iblTask.HasFailed)
@@ -492,6 +495,11 @@ namespace VirtualEditor.UI
             {
                 if (_iblTask != null)
                     RequestEnvironmentHdrReload();
+
+                // Prevent infinite "Loading HDR environment…" when EnvironmentHdrPath is set
+                // but the file is missing (common after project switch / leftover statics).
+                if (!string.IsNullOrWhiteSpace(Virtual3D.Draw.GameRenderer.EnvironmentHdrPath))
+                    _hdrLoadFailed = true;
 
                 if (!_loggedMissingHdr)
                 {
@@ -951,6 +959,9 @@ namespace VirtualEditor.UI
             }
             catch { }
 
+            // Tear down IBL before disposing the RT (same order as RequestEnvironmentHdrReload).
+            try { DisposeIblResources(); } catch { }
+
             try { GameRenderer?.Dispose(); }
             catch (Exception ex) { Console.WriteLine($"[SceneView] GameRenderer dispose: {ex.Message}"); }
             GameRenderer = null;
@@ -974,6 +985,33 @@ namespace VirtualEditor.UI
             catch { }
 
             Console.WriteLine("[SceneView] Released GPU resources (tab hidden / mutual exclusion).");
+        }
+
+        /// <summary>Drop IBL bake + static env cubes safely (rain/GPU teardown callers).</summary>
+        private void DisposeIblResources()
+        {
+            Virtual3D.Draw.GameRenderer.EnvironmentMap = null;
+            Virtual3D.Draw.GameRenderer.IrradianceMap = null;
+            Virtual3D.Draw.GameRenderer.PrefilterMap = null;
+            if (_rt != null)
+                _rt.EnvMapView = default;
+            else if (Virtual3D.Draw.VulkanRTManager.Current != null)
+                Virtual3D.Draw.VulkanRTManager.Current.EnvMapView = default;
+
+            if (_rt != null)
+            {
+                try { Virtual3D.Draw.GameRenderer.WaitForRenderTasksUsingRt(_rt); }
+                catch { }
+            }
+            try { Virtual3D.Draw.VulkanRasterManager.RebindEnvironmentDescriptorsToDummy(); }
+            catch { }
+
+            try { _iblTask?.Dispose(); }
+            catch { }
+            _iblTask = null;
+            _iblResolvedPath = null;
+            _loggedMissingHdr = false;
+            _hdrLoadFailed = false;
         }
 
         public override void OnUpdate(FrameEventArgs args)
@@ -4416,6 +4454,9 @@ namespace VirtualEditor.UI
                     try { LegacyGameRenderer.WaitForGpuFrameComplete(); } catch { }
                 }
             }
+            catch { }
+
+            try { DisposeIblResources(); }
             catch { }
 
             _selectionOutline?.Dispose();

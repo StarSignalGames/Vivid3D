@@ -142,6 +142,13 @@ namespace Virtual3D.UI
         [Browsable(false)]
         public bool IsInternal { get; set; } = false;
 
+        /// <summary>
+        /// When true, this control is skipped for mouse hit-testing / ProcessInput
+        /// (layout/visual only). Useful for empty layout boxes that would otherwise steal drops.
+        /// </summary>
+        [Browsable(false)]
+        public bool IgnoresHitTest { get; set; } = false;
+
         [Browsable(false)]
         public bool CanBeEdited { get; set; } = false;
 
@@ -431,6 +438,12 @@ namespace Virtual3D.UI
         /// </summary>
         public bool HitTestAt(Vector2 mousePos, out Vector2 localHit)
         {
+            if (IgnoresHitTest)
+            {
+                localHit = new Vector2(-1000, -1000);
+                return false;
+            }
+
             Matrix4 m = GetWorldMatrix();
 
             float Sx = mousePos.X;
@@ -681,6 +694,47 @@ namespace Virtual3D.UI
         public virtual void OnDragLeave(object data) { Parent?.OnDragLeave(data); }
         public virtual void OnDrop(object data) { Parent?.OnDrop(data); }
 
+        /// <summary>
+        /// File/asset drags must only complete on <see cref="GameUI.DragDropTarget"/> (or via
+        /// GameUI fallback). Completing OnDrop+EndDrag on whatever control happens to be under
+        /// the cursor marks the drag handled even when the bubble is a no-op — that cancels the
+        /// sticky property-row / SceneView target and makes drops feel random.
+        /// </summary>
+        private static bool TryCompleteStickyDragDrop(UIControl self, bool allowIfNoStickyTarget)
+        {
+            if (GameUI.DragData == null || GameUI.DragDropHandled)
+                return false;
+            if (GameUI.DragData is Type dragType && dragType.IsSubclassOf(typeof(UIControl)))
+                return false;
+
+            if (GameUI.DragData is DragContent)
+            {
+                UIControl? sticky = GameUI.DragDropTarget;
+                if (sticky == null)
+                {
+                    if (!allowIfNoStickyTarget)
+                        return false;
+                    sticky = self;
+                }
+                else if (!ReferenceEquals(sticky, self))
+                {
+                    // Leave DragData for GameUI fallback / the sticky control itself.
+                    return false;
+                }
+
+                sticky.OnDrop(GameUI.DragData);
+                GameUI.DragDropHandled = true;
+                GameUI.EndDrag();
+                return true;
+            }
+
+            // GraphNode / other non-file drags: existing per-control drop.
+            self.OnDrop(GameUI.DragData);
+            GameUI.DragDropHandled = true;
+            GameUI.EndDrag();
+            return true;
+        }
+
         private DateTime[]? _lastClickTime;
         private Vector2[]? _lastClickPos;
 
@@ -716,7 +770,7 @@ namespace Virtual3D.UI
             _processInputRecursionGuard++;
             try
             {
-                if (!IsVisible || !IsEnabled) return false;
+                if (!IsVisible || !IsEnabled || IgnoresHitTest) return false;
 
                 Vector2 mousePos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
                 bool isInside = UpdateLocalMouseHit();
@@ -786,9 +840,8 @@ namespace Virtual3D.UI
                         if (isInside)
                         {
                             Console.WriteLine($"[UIControl] DROP ATTEMPT (Consumed Path) on {GetType().Name} ({Name})");
-                            OnDrop(GameUI.DragData);
-                            GameUI.DragDropHandled = true;
-                            GameUI.EndDrag();
+                            // DragContent: only sticky target completes (see TryCompleteStickyDragDrop).
+                            TryCompleteStickyDragDrop(this, allowIfNoStickyTarget: false);
                         }
                     }
 
@@ -891,10 +944,10 @@ namespace Virtual3D.UI
                             if (isInside)
                             {
                                 Console.WriteLine($"[UIControl] DROP ATTEMPT (Primary Path) on {GetType().Name} ({Name})");
-                                OnDrop(GameUI.DragData);
-                                GameUI.DragDropHandled = true;
-                                GameUI.EndDrag();
-                                return true;
+                                // DragContent: only sticky DragDropTarget may complete here; otherwise
+                                // GameUI fallback delivers so random chrome can't cancel property drops.
+                                if (TryCompleteStickyDragDrop(this, allowIfNoStickyTarget: false))
+                                    return true;
                             }
                         }
 

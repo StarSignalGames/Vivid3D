@@ -7,6 +7,7 @@ using OpenTK.Mathematics;
 using System;
 using System.IO;
 using System.Text;
+using System.Text.Json;
 using System.Collections.Generic;
 using System.IO.Compression;
 using System.Diagnostics;
@@ -1278,8 +1279,46 @@ namespace Virtual3D.Core
             }
 
             if (font != null)
+            {
+                font.SourcePath = normalizedPath;
                 _fontCache[cacheKey] = font;
+            }
             return font;
+        }
+
+        /// <summary>
+        /// Returns <paramref name="referenceFont"/> if its baked size already matches
+        /// <paramref name="pixelSize"/>; otherwise loads/caches the same face at that size.
+        /// </summary>
+        public static Font? GetFontAtPixelSize(Font? referenceFont, int pixelSize)
+        {
+            if (referenceFont == null || pixelSize < 1)
+                return referenceFont;
+
+            if (Math.Abs(referenceFont.PixelHeight - pixelSize) < 0.51f)
+                return referenceFont;
+
+            string? source = referenceFont.SourcePath;
+            if (string.IsNullOrWhiteSpace(source))
+                source = Virtual3D.World.CurrentScene.Graph?.GuiFontPath;
+            if (string.IsNullOrWhiteSpace(source))
+                return referenceFont;
+
+            string cacheKey = NormalizePath(source) + "|" + pixelSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (_fontCache.TryGetValue(cacheKey, out Font? cached) && cached != null)
+                return cached;
+
+            // Absolute disk path (editor chrome fonts often use full paths).
+            if (File.Exists(source))
+            {
+                var fromDisk = new Font(source, pixelSize);
+                fromDisk.SourcePath = source;
+                _fontCache[cacheKey] = fromDisk;
+                return fromDisk;
+            }
+
+            Font? loaded = LoadFont(source, pixelSize);
+            return loaded ?? referenceFont;
         }
 
         /// <summary>
@@ -1970,6 +2009,119 @@ namespace Virtual3D.Core
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Reads <c>SceneName</c> from a .scene JSON without fully deserializing the graph.
+        /// </summary>
+        public static string? PeekSceneName(string path)
+        {
+            string? json = TryReadSceneJson(path);
+            if (string.IsNullOrEmpty(json))
+                return null;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("SceneName", out var prop)
+                    && prop.ValueKind == JsonValueKind.String)
+                {
+                    string? name = prop.GetString();
+                    if (!string.IsNullOrWhiteSpace(name))
+                        return name.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] PeekSceneName failed for '{path}': {ex.Message}");
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Display name for loading UI: scene <c>SceneName</c>, else file name without extension.
+        /// </summary>
+        public static string ResolveSceneDisplayName(string path)
+        {
+            string? peeked = PeekSceneName(path);
+            if (!string.IsNullOrWhiteSpace(peeked))
+                return peeked!;
+
+            string file = Path.GetFileNameWithoutExtension(NormalizePath(path));
+            return string.IsNullOrWhiteSpace(file) ? "Scene" : file;
+        }
+
+        /// <summary>
+        /// Reads <c>SceneImage</c> texture path from a .scene JSON without fully deserializing.
+        /// </summary>
+        public static string? PeekSceneImagePath(string path)
+        {
+            string? json = TryReadSceneJson(path);
+            if (string.IsNullOrEmpty(json))
+                return null;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("SceneImage", out var prop)
+                    && prop.ValueKind == JsonValueKind.String)
+                {
+                    string? img = prop.GetString();
+                    if (!string.IsNullOrWhiteSpace(img))
+                        return NormalizePath(img.Trim());
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] PeekSceneImagePath failed for '{path}': {ex.Message}");
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Reads <c>SceneScenario</c> from a .scene JSON without fully deserializing.
+        /// </summary>
+        public static string? PeekSceneScenario(string path)
+        {
+            string? json = TryReadSceneJson(path);
+            if (string.IsNullOrEmpty(json))
+                return null;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("SceneScenario", out var prop)
+                    && prop.ValueKind == JsonValueKind.String)
+                {
+                    string? text = prop.GetString();
+                    if (!string.IsNullOrWhiteSpace(text))
+                        return text;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] PeekSceneScenario failed for '{path}': {ex.Message}");
+            }
+
+            return null;
+        }
+
+        private static string? TryReadSceneJson(string path)
+        {
+            string normalizedPath = NormalizePath(path);
+            string? physicalPath = ResolvePhysicalAssetPath(normalizedPath);
+            if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
+            {
+                try { return File.ReadAllText(physicalPath); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Disk Read Error for scene {path}: {ex.Message}");
+                }
+            }
+
+            return LoadVFileText(normalizedPath);
         }
 
         /// <summary>

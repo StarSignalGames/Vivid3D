@@ -1,0 +1,300 @@
+{
+  "ReferenceResolution": [
+    1352.6671,
+    741.1332
+  ],
+  "Roots": [
+    {
+      "Type": "Virtual3D.UI.IImage",
+      "Name": "Object",
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\ui\\box2.png",
+        "Tint": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "KeepAspectRatio": false,
+        "ShowBorder": false,
+        "BorderColor": [
+          1,
+          1,
+          1,
+          0.4
+        ],
+        "BorderThickness": 1,
+        "Position": [
+          30,
+          660
+        ],
+        "Size": [
+          334,
+          39
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "ManagesOwnSize": false,
+        "TDRotation": [
+          0,
+          20,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": [
+        {
+          "Type": "Virtual3D.UI.IProgressBar",
+          "Name": "LoadProgress",
+          "Properties": {
+            "Progress": 0,
+            "ShowPercentage": true,
+            "SmoothAnimation": true,
+            "BackgroundColor": [
+              0.15,
+              0.15,
+              0.15,
+              1
+            ],
+            "FillColor": [
+              0.2,
+              0.6,
+              1,
+              1
+            ],
+            "BorderColor": [
+              0.3,
+              0.3,
+              0.3,
+              1
+            ],
+            "Position": [
+              4,
+              4
+            ],
+            "Size": [
+              326,
+              31
+            ],
+            "Rotation": 0,
+            "Scale": 1,
+            "Direction": 0,
+            "HorizontalAnchor": "Left",
+            "VerticalAnchor": "Top",
+            "ManagesOwnSize": false,
+            "TDRotation": [
+              0,
+              0,
+              0
+            ],
+            "IsVisible": true,
+            "IsEnabled": true,
+            "Text": "",
+            "TextColor": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "TextScale": 1,
+            "IsFlexible": false,
+            "CanFocus": false,
+            "ClipsContent": false,
+            "Category": "General",
+            "IsActive": true
+          },
+          "Children": []
+        }
+      ]
+    },
+    {
+      "Type": "Virtual3D.UI.IImage",
+      "Name": "SceneImage",
+      "Properties": {
+        "TexturePath": "C:\\GameProjects\\HWScene\\game\\images\\menus\\title1.png",
+        "Tint": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "KeepAspectRatio": true,
+        "ShowBorder": false,
+        "BorderColor": [
+          1,
+          1,
+          1,
+          0.4
+        ],
+        "BorderThickness": 1,
+        "Position": [
+          48.55039,
+          36
+        ],
+        "Size": [
+          832.4496,
+          480.04736
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "ManagesOwnSize": false,
+        "TDRotation": [
+          0,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    },
+    {
+      "Type": "Virtual3D.UI.ILabel",
+      "Name": "LoadText",
+      "Properties": {
+        "Muted": false,
+        "VerticalCenter": true,
+        "TextOffset": [
+          0,
+          0
+        ],
+        "FontSize": 73.12529,
+        "Position": [
+          641,
+          597.94635
+        ],
+        "Size": [
+          550,
+          100
+        ],
+        "Rotation": 0,
+        "Scale": 1.9571072,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "ManagesOwnSize": false,
+        "TDRotation": [
+          0,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "Loading - ",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1.0150194,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    },
+    {
+      "Type": "Virtual3D.UI.ISmartText",
+      "Name": "SceneScenario",
+      "Properties": {
+        "HorizontalAlignment": "Left",
+        "EllipsisOverflow": true,
+        "Position": [
+          881,
+          36
+        ],
+        "Size": [
+          414,
+          340
+        ],
+        "Rotation": 0,
+        "Scale": 1,
+        "Direction": 0,
+        "HorizontalAnchor": "Left",
+        "VerticalAnchor": "Top",
+        "ManagesOwnSize": false,
+        "TDRotation": [
+          0,
+          0,
+          0
+        ],
+        "IsVisible": true,
+        "IsEnabled": true,
+        "Text": "You are",
+        "TextColor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "TextScale": 1.2687026,
+        "IsFlexible": false,
+        "BackgroundColor": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "CanFocus": false,
+        "ClipsContent": false,
+        "Category": "General",
+        "IsActive": true
+      },
+      "Children": []
+    }
+  ]
+}

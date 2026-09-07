@@ -1329,8 +1329,10 @@ namespace VirtualEditor.States
             Virtual3D.IO.V3dSceneLoader.ClearFileAssetsCache();
             EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(path);
 
-            var loadWindow = ISceneLoadWindow.Show(ui, Path.GetFileName(path));
-            loadWindow.Report(0.01f, "Starting load...");
+            string displayName = Virtual3D.Core.ResourceManager.ResolveSceneDisplayName(path);
+            string loadingStatus = $"Loading {displayName}";
+            var loadWindow = ISceneLoadWindow.Show(ui, displayName);
+            loadWindow.Report(0.01f, loadingStatus);
 
             void RunOnMain(Action action)
             {
@@ -1365,7 +1367,7 @@ namespace VirtualEditor.States
                         renderer,
                         new SceneSerializer.SceneLoadOptions
                         {
-                            OnProgress = (fraction, status) => loadWindow.Report(fraction, status),
+                            OnProgress = (fraction, _) => loadWindow.Report(fraction, loadingStatus),
                             RunOnMainThread = RunOnMain
                         });
                 }
@@ -2410,6 +2412,15 @@ namespace VirtualEditor.States
             else if (EditorGlobals.CurrentGraph?.State == GraphState.Playing
                      || EditorGlobals.CurrentGraph?.State == GraphState.Paused)
                 EditorGlobals.CurrentGraph.Stop();
+
+            // Stop rain loop + clear scene render statics before GPU teardown (otherwise
+            // OpenAL keeps looping and leftover EnvironmentHdrPath sticks the next session).
+            try { Virtual3D.Audio.RainWeatherAudio.Stop(); } catch { }
+            try { Virtual3D.Draw.GameRenderer.ResetSceneRenderSettingsToDefaults(); } catch { }
+            EditorGlobals.IsSceneLoading = false;
+
+            // Drain in-flight SceneView work before device idle / dispose.
+            try { GlobalWindows.SceneView?.GameRenderer?.Wait(); } catch { }
 
             Virtual3D.Vulkan.VulkanEngine.Context?.SafeDeviceWaitIdle();
 

@@ -1,22 +1,36 @@
-# Virtual3D editor English UI phrase catalog.
-# One phrase per line. Newlines in a phrase are written as \n.
-# This is the source list for new locale files (Locales/xx.json).
-# When adding or changing UI copy: wrap with Loc.T / Loc.Tf, add or edit the
-# phrase here, and update every locale JSON key to match.
-#
-+ Add State
-▶ Test Project
+ ·  {0}
+— Select Preset —
 (Context Assigned)
 (Identity Matrix)
+[ Back ]
+{0:0.#} KB
+{0:0.#} MB
+{0} × {1} px  ·  {2}
+{0} B
+'{0}' has no skinned mesh / skeleton.
+
+Idle / Walk Mixamo FBXs are animation-only — use player.fbx (or another mesh FBX) as the preview skeletal, then add Idle.fbx / Walking.fbx as animation points.
+{0}×{1}
++ Add State
 + Create Var
 + Variable
-[ Back ]
+<Diff>
+▶ Test Project
+◌ Model
+→ {0}×{1} grid ({2} tris) over {3:0}×{4:0} m  ·  vertical {5:0} m{6}
+→ {0}×{1} heightmap over {2:0}×{3:0} m  ·  max elevation {4:0} m  ·  {5} vertices
+→ {0}×{1} mesh over {2:0}×{3:0} m  ·  max elevation {4:0} m  ·  {5} vertices
 3D Models
+3D Node Track
 3D Scene Editor
 3D Scene Files
 3D Scene View
 3D Sound
+3D Sound Track
 Active Game Camera
+Active influences: {0}
+Add
+Add a 2D music bed track (only one plays at a time)
 Add a blank ballistic ribbon/streak layer
 Add a blank branching lightning bolt layer
 Add a blank camera-facing particle layer with a visible default spray
@@ -24,397 +38,82 @@ Add a blank dual-shell afterburner plume (with tip ribbon)
 Add a blank hex shield / force-field shell
 Add a blank multi-layer FX (burst + sparks) to customize
 Add a blank tip-driven trail (wing tips, fins) that follows the emitter
+Add a credits / title text track (double-click to add 3s text keys)
+Add a cinematic sequence track (drop .cine from Content Browser)
+Add a custom C# scripting execution track
+Add a fullscreen video clip track (drop mp4/mov from Content Browser)
+Add a narration track for subtitled dialogue
+Add a new Sprite animation track
+Add a track that fires .event files at keyframes (drop from Content Browser)
+Add a track that slows or speeds cinematic/engine time
+Add a track to animate a 3D scene node (drop from Scene Graph)
+Add a track to animate a SoundNode (drop from Scene Graph)
+Add a track to animate render effects
+Add a track to animate the viewport camera
+Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)
+Add one-shot Begin keys for ParticleFXNodes (drop FX from Scene Graph onto the timeline)
+Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)
+Add Animation Point
+Add at least one animation point before saving.
+Add at Selected
 Add Light
+Add Marker
 Add Primitive
 Add Terrain
+Added animation '{0}' ({1} bones) from {2}.
+Added influence at {0}.
 Additional States:
+Adjust parameters — preview updates automatically.
+Advanced
 Afterburner
+Agent Height
+Agent Radius
+Albedo
 Align Camera To Node
 Align Gizmo (snap bounds to surface). Right-click for options.
 Align Node To Camera
 All Workspaces
+Animation '{0}' imported but not found in clip list.
+Animation '{0}' only matched {1}/{2} bones.
+Check that the animation uses the same Mixamo/skeleton naming as the mesh.
+
+Tip: load player.fbx as the mesh, then add Idle.fbx / Walking.fbx as animations.
+Animation FBX Files
+Anamorphic
+Anamorphic Intensity
+Anamorphic Stretch
+Anamorphic Tint
+Anti-Aliasing
+AppLanguage
+AppLanguage.BrazilianPortuguese
+AppLanguage.English
+AppLanguage.French
+AppLanguage.Japanese
+Applies to the whole editor window (SceneView + UI). Saved in editor config, not the scene.
+Defaults follow Windows HDR guidance: paper white ~200 nits (SDR ref), peak 1000, UI scale 1.
+Apply
+Apply a boolean CSG operation between two mesh nodes.
+Audio Scrub: Off
+Audio Scrub: On
 Author 3D particle effects with scene preview and docking layout.
 Author levels, place entities, and preview gameplay in real time.
 Author particle systems, visual effects, and emitters.
-Apply
 Auto Clean
 Back To Editor
 Back To Main Editor
-Billboard
-Blend Space Editor
-Browse for a .cs file that inherits from State
-Browse for a .cs State file to add
-Browse Project…
-Browse to a .scene file, then click Open.
-Build Complete
-Build Error
-Build generation failed: {0}
-Build menus, HUD layouts, and interactive UI screens.
-Build Project
-Build Standalone Complete
-Box
-C# Compilation Failed
-C# Files
-C# Material Class
-Camera
-Cancel
-Capsule
-Choose a folder and file name for the scene.
-Choose a workspace to begin
-Choose an empty folder (or a new folder name) for the project.
-Choose an empty folder, or a folder that already has project.info.
-Choose the folder where the standalone build will be written
-Choose the root folder of your game project
-Cinematic Editor
-Clear
-Close Editor
-Code Editor
-Compilation Error:\n{0}
-Compilation Failed
-Compile
-Compile states and run the initial state in a preview window
-Complex (PBR)
-Collisions
-Composite FX
-Console Output
-Content Browser
-Content packing failed: {0}
-Conversation Editor
-Copy
-Create
-Create a new 3D particle effect
-Create a new project folder with a starter scene and GameMain state
-Create and tune shaders, textures, and surface properties.
-Create Build
-Create Project
-CS Scripts
-CSG Tools
-Cube
-Cut
-Debug
-Debug build
-Debug: lightning opaque + depth write
-Default White
-Degrees per snap step
-Delete
-Delete Node
-Collapse Folder
-Expand Folder
-Select All in Folder
-Design 2D maps, tiles, and world layout data.
-Development
-Directional Light
-Don't Save
-Drop a .cs State file here, or click Set
-Drag & Drop to replace
-Duplicate
-Draw notes
-Duplicate Node
-Edit
-Edit C# gameplay scripts with syntax highlighting.
-Editor Mode (Scene / Terrain / Scene Draw / Decal Painter)
-Editors
-Event Editor
-Exit
-Exit Editor
-Export
-Export a Debug GamePlayer (symbols, asserts, easier crash diagnosis). Release is faster and closer to shipping.
-Export a standalone build of the game to a selected folder
-Export Material
-File
-Filter
-Filter asset types
-Filter templates
-Flat Terrain
-Folder Not Empty
-Force Field
-FPS Controller
-Fun
-FX Designer
-FX Scene Graph
-Game Cam
-Gizmo Space (Local / World)
-Go to Parent Directory
-Get the current value of variable '{0}'
-Global Settings
-GUI Designer
-GUI Settings
-GUI Viewport
-Height Map
-Images
-Import (FBX/OBJ)...
-Initial State:
-Internet Radio
-Invalid State File
-Lightmapper
-Lightning
-LightningDepth: Off
-LightningDepth: On
-Load a 3D particle effect file
-Load an existing project
-Load FX...
-Load Graph...
-Load GUI
-Load Logic Graph
-Load Material Graph
-Load Material...
-Load Particle FX
-Load Project
-Load Project Folder
-Load UI
-Logic Graph
-Logic Graph Compile Failed
-Logic Graph Editor
-Logic Variables
-Manage project settings, builds, and content packaging.
-Map Editor
-Material Editor
-Material Graph
-Material Preview
-Mode
-Model Files
-Navigation
-Nes Player
-New 3D Scene
-New FX
-New Logic Graph
-New Material
-New Project Failed
-New Project Folder
-New Project…
-New UI
-No Initial State
-No passes found in:\n{0}
-No Project
-No project selected
-No workspaces match your search.
-Node
-Noise
-Omni Gizmo (Move, Rotate, Scale)
-Open
-Open workspace
-Open 3D Scene
-Open the Cinematic Editor tool
-Open the Conversation Editor tool
-Open the Event Editor tool
-Pack all project files into a data.content binary blob and data.index
-Particle FX
-Particles: Off
-Particles: On
-Paste
-Pause / Resume (F1)
-PBR (Raytracer)
-Pinned
-Pixels per snap step
-Plane
-Play all — respects each FX Playback mode (Once / Loop)
-Play display (Full / Editor)
-Play Scene
-Playback
-Please load a project before creating a build.
-Please set an initial state before testing the project.
-Point Light
-Post Process Designer
-Post Process Preview
-Post Processes
-Lens Flare
-Chapman Classic
-HDRP Default
-HDRP Cinematic
-Anamorphic Blue
-JJ Abrams
-Subtle Anamorphic
-Ring of Fire
-Cyberpunk 2077
-Battlefield Dirt
-No Man's Sky
-Batman Knight
-Subtle Photographic
-Golden Hour
-Cold Sci-Fi
-Neon Night
-Dreamy Soft
-High Contrast Sun
-Vintage Film
-Ghosts Only
-Streaks Only
-Warped Halo
-Spectral Rainbow
-Cinema Iris
-Nuclear Bloom
-Off Axis Tilt
-Post-Process Pass
-Post-Process Pass: {0}
-Preview
-Preview Loop
-Preview Once
-Preview selected FX looped (or all if none selected)
-Preview selected FX once (or all if none selected)
-Project
-Project Created
-Project Loaded
-Project Loaded:
-Project Manager
-Project Manager — {0}
-Project Path Updated
-Project States Configuration
-Project Tree
-Properties
-Properties Editor
-<Diff>
-Pyramid
-Redo
-Reload
-Reload File
-Remove this state
-Render Settings
-Reset Camera
-Reset Transform
-Resize snap (px)
-Resize step ({0} px)
-Resize step (30 px)
-Return to the main editor screen
-Return to the workspace hub
-Ribbon
-Rotate Gizmo
-Rotate step ({0}°)
-Rotate step (5°)
-Rotate step snap
-Rotate step snap ({0}°)
-Rotation snap (°)
-S3D Particle FX
-Save
-Save 3D Scene
-Save 3D Scene As...
-Save Failed
-Save File
-Save FX
-Save FX As...
-Save Graph
-Save GUI
-Save Logic Graph
-Save Material
-Save Material Graph
-Save Particle FX
-Save Particle FX As
-Save Project
-Save the current 3D particle effect
-Save the current 3D particle effect to a new file
-Save the current project
-Save UI
-Scale Gizmo
-Scene & World
-Scene Graph
-Scene Settings
-Scene View
-Search...
-Search Controls...
-Search FX hierarchy by name
-Search FX nodes...
-Search nodes...
-Search project files
-Search scene nodes by name
-Search scene nodes...
-Search templates...
-Search UI Tree...
-Search workspaces...
-Select
-Select a State (.cs) to add
-Select an Initial State (.cs)
-Select Build Destination
-Select Material Type
-Select Project
-Select Project Folder
-Select the root folder of your game project
-Select Preview Model
-Selection Mode
-Set Initial State
-Shader Compile Error
-Shading & Effects
-Show Console Output
-Show Content Browser
-Show Grid
-Show Properties Editor
-Show Scene Graph
-Show Scene View
-Simple (Raytracer)
-Simple (Unlit)
-Snap
-Sphere
-Spot Light
-Standalone {0} build exported to:\n{1}
-Step must be greater than zero.
-Stop playback
-Stop Scene
-Successfully packed project assets into:\n{0}
-Templates
-Terrain Tools
-Decal Editor
-Drop albedo
-Drop normal (optional)
-Size
-Textures
-Normal Map
-The selected file does not inherit from State.\n\nFile: {0}
-This scene has unsaved changes. Save before continuing?
-Tip Trail
-Toggle GPU particle pass
-Tools
-Torus
-Transform
-Translate Gizmo
-Translate step ({0} px)
-Translate step (30 px)
-Translate step snap
-Translate step snap ({0})
-Translation snap (px)
-Tune bloom, color grading, and screen-space effects.
-UI & Scripting
-UI Controls
-UI Files
-UI Properties
-UI Tree
-Undo
-Unpin all workspaces
-Unsaved Changes
-Value:
-Variables
-View
-Windows
-Wire gameplay logic with visual node graphs.
-World units per snap step
-Workspace: Go to 3D Scene Editor
-Workspace: Go to Code Editor
-Workspace: Go to FX Designer
-Workspace: Go to GUI Designer
-Workspace: Go to Logic Graph Editor
-Workspace: Go to Map Editor
-Workspace: Go to Material Editor
-Workspace: Go to PostProcess Designer
-Workspace: Go to Project Manager
-Workspace: Go to S3D Particle FX
-🎁 Create Content Build
-🚀 Create Build
-◌ Model
-
-Active influences: {0}
-Add Animation Point
-Add at Selected
-Advanced
-Agent Height
-Agent Radius
-Albedo
-Animation FBX Files
-Anti-Aliasing
 Background Color
 Bake
+Bake a nav mesh from static scene geometry and tune influence volumes.
 Bake Settings
+Begin FX
+Billboard
 Billboard Reflections
 Blend Space
-Blend Space Editor — {0}
 Blend Space — Mesh Import Failed
 Blend Space — Missing Albedo Texture
 Blend Space — Need Skeletal Mesh
+Blend Space Editor
+Blend Space Editor — {0}
 BlendX (Horizontal)
 BlendX:
 BlendY (Vertical)
@@ -426,9 +125,45 @@ Bloom Intensity
 Bloom Threshold
 Bounce Count
 Browse
+Browse for a .cs file that inherits from State
+Browse for a .cs State file to add
+Browse Project…
+Browse to a .scene file, then click Open.
 Brush
+Build Complete
+Build Error
+Build generation failed: {0}
+Build menus, HUD layouts, and interactive UI screens.
+Build Project
+Build Standalone Complete
+Box
+C# Compilation Failed
+C# Files
+C# Material Class
+C# Script
+Call a method from the script at current time
+Camera
+Camera Shot Track
+Cancel
+Capsule
 Cell Size
+Choose a folder and file name for the scene.
+Choose a workspace to begin
+Choose an empty folder (or a new folder name) for the project.
+Choose an empty folder, or a folder that already has project.info.
+Choose the folder where the standalone build will be written
+Choose the root folder of your game project
+Cinematic Editor
+Cinematic Track
+Clamp Max
+Clear
+Clear Play Range
+Clear notes
+Cleared all influences.
+Click to browse…
+Click to expand/collapse folder
 Close
+Close Editor
 Cloud Amount
 Cloud Center X
 Cloud Center Y
@@ -440,317 +175,6 @@ Cloud Placement
 Cloud Quality
 Cloud Seed
 Cloud Wind
-CloudAmountPreset
-CloudQualityPreset
-CloudShaftStrengthPreset
-CloudWindPreset
-Day of Year
-Denoise Passes
-Denoiser
-Depth Sensitivity
-Display
-Display HDR (Vulkan editor)
-Drop
-Edit Mode
-Editor GPU Instance Cull
-Editor Viewport
-Emissive Bloom (disable to skip pass)
-Enable Display HDR
-Enable Global Illumination
-Enable Light Shafts (through clouds)
-Enable Normal Mapping
-Enable Reflections
-Enable Shadows
-Enable Volumetric Clouds
-Enable Volumetric Fog
-Environment
-Environment Intensity
-Environment Type
-EnvironmentType
-Error loading animation: {0}
-Error replacing animation: {0}
-Error: No active scene or graph found
-Error: {0}
-Failed to load mesh:
-{0}
-Failed to load mesh: {0}
-Firefly Clamp
-Firefly Mix
-Firefly Threshold
-Floor Offset
-Froxel Volumetrics
-GI Bounces
-GI Intensity
-GI Samples
-GPU-Driven Instance Pool
-GTAO Intensity
-GTAO Quality (0 Low, 1 Med, 2 High)
-GTAO Radius (m)
-Glossy dielectric reflections
-Ground-Truth Ambient Occlusion (GTAO)
-HDR
-HDR IBL Brightness
-HDR Skybox
-Half-Res Deferred Shading
-Half-Res G-Buffer Resolve
-HdrOutputMode
-Idle
-Image-Based Lighting (IBL)
-Indirect Scale
-Influence Radius
-Influence Strength
-Influences
-Internal Render Scale
-Latitude (deg)
-Layer {0}
-Layer {0} (Base)
-Layers
-Lighting Effects
-LightmapperQuality
-Load Blend Space
-Load error: {0}
-Longitude (deg)
-Low Bone Match
-Luma Sensitivity
-Materials
-Max Display Nits
-Max Ray Distance
-Max Slope
-Mesh (FBX):
-Metallic Bias
-Metallic Scale
-MsaaQuality
-Nav mesh: {0} verts, {1} tris
-Node to Edit
-Node to Use
-Normal
-Normal Sensitivity
-Operation
-Output Mode
-Overlay MSAA
-PAINT
-PBR Sky (SunCalc / Meeus)
-Paint Layer
-Paper White (nits)
-PbrSkyTimePreset
-Performance
-Play Rate (hours/sec)
-Preset:
-Preview Nav
-Preview Navigation Mesh
-Process
-Quality
-Radius
-Ray Tracing
-Ray Tracing (Vulkan)
-Raytracing Setup
-RaytracingSetup
-Reflect Min Metallic
-Reflection Softness
-Reflections
-Refraction Path shaders missing.\nFrag: {0}\nVert: {1}
-Replace Animation Source
-Reset Defaults
-Reset to Default
-Resolution Paths
-Resolve Tile Skip (8×8)
-Roughness Bias
-Roughness Scale
-RtReflectionQuality
-Save Blend Space
-Save error: {0}
-Save the current blend space to JSON
-Scattering Scale
-Scene Defaults
-Scene MSAA
-Screen-Space Effects
-Select Animation FBX File
-Select Skeletal Mesh FBX
-Selected
-Shadow Contrast
-Shadow Floor
-Shadow Map Cache
-Shadow Ray Bias
-Shadow Samples
-Shadow Softness
-Shadows
-Shaft Strength
-Show Agent Path
-Show Floor Grid
-Show Influence Volumes
-Skeletal Mesh Files
-Spatial Strength
-Specular
-Strength
-Temporal Accumulate
-Temporal Blend (current)
-Temporal Froxel History
-Temporal History
-Time (hours)
-Time of Day
-UI Brightness
-UV Scale (L0)
-UV Scale (L{0})
-UpScalingType
-Upscaler
-Upscaling & Scale
-Use GPU Baker
-Viewport
-Volumetric Clouds (Vulkan)
-Volumetrics
-from Content Browser
-— Select Preset —
- ·  {0}
-{0} × {1} px  ·  {2}
-{0} B
-{0}×{1}
-→ {0}×{1} grid ({2} tris) over {3:0}×{4:0} m  ·  vertical {5:0} m{6}
-→ {0}×{1} heightmap over {2:0}×{3:0} m  ·  max elevation {4:0} m  ·  {5} vertices
-→ {0}×{1} mesh over {2:0}×{3:0} m  ·  max elevation {4:0} m  ·  {5} vertices
-Click to browse…
-Compact 64m
-Create Flat Terrain
-Create from Height Map
-Create Noise Terrain
-Depth
-Feature Scale
-Height Map Terrain
-Height Preview
-Height Scale
-Image Files
-Import an image to preview
-Import failed
-Import Height Map
-Islands
-Lacunarity
-Large 512m
-Live Preview
-Mesh Detail
-Mountains
-No file selected
-Noise Parameters
-Noise Preview
-Octaves
-Offset X
-Offset Z
-Persistence
-Plains
-Please import a height map first
-PNG · JPG · BMP · TGA
-Procedural Noise Terrain
-Quick Presets
-Randomize Seed
-Rolling Hills
-Seed
-seed {0}  ·  {1} oct
-Select Height Map Image
-smooth
-smooth (high)
-smooth (light)
-smooth (max)
-Smooth terrain
-Source Image
-Square terrain (link W × D)
-Standard 256m
-Terrain Presets
-Terrain Settings
-TerrainHeightmapQuality
-Verts X
-Verts Z
-Width
-World & Mesh
-World Depth
-World Size
-World Width
-# Enum type names (EnumSelector prefix)
-EditorMode
-GizmoSpace
-SelectMode
-PlayDisplayMode
-AppLanguage
-ThemeKind
-GraphicsBackend
-GraphVarType
-TerrainEditMode
-CsgOperation
-IrisType
-
-# Enum members — key format EnumName.MemberName
-EditorMode.Scene
-EditorMode.SceneDraw
-EditorMode.Terrain
-EditorMode.DecalPainter
-GizmoSpace.Local
-GizmoSpace.World
-GizmoSpace.Camera
-IrisType.Radial
-IrisType.Cinema
-SelectMode.Node
-SelectMode.Mesh
-SelectMode.Material
-PlayDisplayMode.Full
-PlayDisplayMode.Editor
-AppLanguage.English
-AppLanguage.French
-AppLanguage.BrazilianPortuguese
-AppLanguage.Japanese
-ThemeKind.Dark
-ThemeKind.Arcade
-ThemeKind.Sky
-ThemeKind.Light
-ThemeKind.Beauty
-ThemeKind.Station
-ThemeKind.One
-ThemeKind.DarkPro
-ThemeKind.Metal
-ThemeKind.Solid
-GraphicsBackend.Vulkan
-GraphicsBackend.DX12
-TextFadeType
-TextFadeType.Smooth
-TextFadeType.Blur
-TextFadeType.CyberGlitch
-GraphVarType.Float
-GraphVarType.Int
-GraphVarType.Vec2
-GraphVarType.Vec3
-GraphVarType.Vec4
-GraphVarType.Matrix
-GraphVarType.String
-GraphVarType.GraphNode
-GraphVarType.GameGraph
-GraphVarType.Tex2D
-TerrainEditMode.Sculpt
-TerrainEditMode.Paint
-CsgOperation.Cut
-CsgOperation.Add
-CsgOperation.Intersect
-CsgOperation.Split
-CsgOperation.Carve
-
-# Render settings / tools enums
-Add at least one animation point before saving.
-Added animation '{0}' ({1} bones) from {2}.
-Added influence at {0}.
-Advanced
-Albedo
-Animation '{0}' imported but not found in clip list.
-Animation '{0}' only matched {1}/{2} bones.
-Check that the animation uses the same Mixamo/skeleton naming as the mesh.
-
-Tip: load player.fbx as the mesh, then add Idle.fbx / Walking.fbx as animations.
-Anti-Aliasing
-Applies to the whole editor window (SceneView + UI). Saved in editor config, not the scene.
-Defaults follow Windows HDR guidance: paper white ~200 nits (SDR ref), peak 1000, UI scale 1.
-Apply a boolean CSG operation between two mesh nodes.
-Bake
-Bake a nav mesh from static scene geometry and tune influence volumes.
-BlendX:
-BlendY:
-Browse
-Brush
-Cleared all influences.
-Close
 CloudAmountPreset
 CloudAmountPreset.Custom
 CloudAmountPreset.Heavy
@@ -770,61 +194,427 @@ CloudWindPreset.Calm
 CloudWindPreset.Custom
 CloudWindPreset.Moderate
 CloudWindPreset.Strong
+Code Editor
+Collapse Folder
+Compact 64m
+Compilation Error:
+{0}
+Compilation Failed
+Compile
+Compile states and run the initial state in a preview window
+Complex (PBR)
+Collisions
+Composite FX
+Console Output
+Content Browser
+Content packing failed: {0}
+Conversation Editor
+Copy
+Copy Keyframes
+Create
+Create a new 3D particle effect
+Create a new blank cinematic
+Create a new project folder with a starter scene and GameMain state
+Create and tune shaders, textures, and surface properties.
+Create Anim Keyframe
+Create Build
+Create Flat Terrain
+Create Folder
+Create Folder Here
+Create from Height Map
+Create an empty Scene Graph folder
+Create KeyFrame
+Create Method Call
+Create Noise Terrain
+Create Project
+CS Scripts
+CSG Tools
+CsgOperation
+CsgOperation.Add
+CsgOperation.Carve
+CsgOperation.Cut
+CsgOperation.Intersect
+CsgOperation.Split
+Cube
+Cut
+Day of Year
+Debug
+Debug build
+Debug: lightning opaque + depth write
+Default White
+Degrees per snap step
+Delete
+Delete Keyframe
+Delete Keyframes
+Delete Marker
+Delete Node
+Delete Folder
+Denoise Passes
 Denoiser
+Depth
+Depth Sensitivity
+Design 2D maps, tiles, and world layout data.
+Development
+Directional Light
+Director track for multi-camera cuts and blends
 Display
+Display HDR (Vulkan editor)
+Don't Save
+Drag & Drop to replace
 Drag FBX here or browse...
+Dreamy
 Drop
 Drop .hdr here
+Drop a .cs State file here, or click Set
 Drop or select a skeletal mesh (.fbx) to start.
+Duplicate
+Draw notes
+Duplicate Keyframes
+Duplicate Node
+Edit
+Edit C# gameplay scripts with syntax highlighting.
+Edit Mode
+Editor GPU Instance Cull
+Editor Mode (Scene / Terrain / Scene Draw)
+Editor Mode (Scene / Terrain / Scene Draw / Decal Painter)
+Editor Viewport
+EditorMode
+EditorMode.DecalPainter
+EditorMode.Scene
+EditorMode.SceneDraw
+EditorMode.Terrain
+Editors
+Emissive Bloom (disable to skip pass)
+Enable Display HDR
+Enable Global Illumination
+Enable Light Shafts (through clouds)
+Enable Normal Mapping
+Enable Play Range
+Enable Rain
+Effects
+Fall Speed Base
+Fall Speed Boost
+Fleck Strength
+Puddle Fade Seconds
+Puddles & Wetness
+Rain Box Height
+Rain Preset
+RainWeatherPreset
+RainWeatherPreset.Custom
+RainWeatherPreset.Downpour
+RainWeatherPreset.Drizzle
+RainWeatherPreset.HeavyRain
+RainWeatherPreset.LightRain
+RainWeatherPreset.Off
+RainWeatherPreset.SteadyRain
+RainWeatherPreset.Thunderstorm
+Splash Rate
+Streak Density
+Streaks
+Volume Haze
+Volume Strength
+Wetness Gain
+Wetness Loss
+Enable Reflections
+Enable Shadows
+Enable Volumetric Clouds
+Enable Volumetric Fog
+Enter valid dimensions to see mesh summary.
 Environment
+Environment Intensity
+Environment Type
 EnvironmentType
 EnvironmentType.Color
 EnvironmentType.CubeMap
 EnvironmentType.PbrSky
+Error loading animation: {0}
+Error replacing animation: {0}
+Error: {0}
+Error: No active scene or graph found
+Event Editor
+Exit
+Exit Editor
+Expand Folder
+Export
+Export a Debug GamePlayer (symbols, asserts, easier crash diagnosis). Release is faster and closer to shipping.
+Export a standalone build of the game to a selected folder
+Export Material
 Failed to import animation from {0}.
+Failed to load mesh: {0}
+Failed to load mesh:
+{0}
 Failed to parse blend space file.
+Feature Scale
 File
+Filter
+Filter asset types
+Filter templates
+Firefly Clamp
+Firefly Mix
+Firefly Threshold
+Flat Terrain
+Floor Offset
+Folder Not Empty
+Folder name cannot be empty.
+Folder name for Scene Graph grouping
+Force Field
+FPS Controller
+Arcade Neon
+from Content Browser
+Froxel Volumetrics
+Fun
+FX Designer
+FX Scene Graph
+Game Cam
+Game Event
+Generate organic landscapes with layered Perlin noise. Tweak parameters and watch the preview update live.
+Get the current value of variable '{0}'
+GI Bounces
+GI Intensity
+GI Samples
+Gizmo Space (Local / World)
+GizmoSpace
+GizmoSpace.Camera
+GizmoSpace.Local
+GizmoSpace.World
 Global fog pass. Per-light Volumetric still selects which lights scatter. Softness vs Contrast trade banding for shaft depth. Halton froxel jitter is applied each frame.
+Global Settings
+Glossy dielectric reflections
+Go to Parent Directory
+GPU-Driven Instance Pool
+GraphicsBackend
+GraphicsBackend.DX12
+GraphicsBackend.Vulkan
+GraphVarType
+GraphVarType.Float
+GraphVarType.GameGraph
+GraphVarType.GraphNode
+GraphVarType.Int
+GraphVarType.Matrix
+GraphVarType.String
+GraphVarType.Tex2D
+GraphVarType.Vec2
+GraphVarType.Vec3
+GraphVarType.Vec4
+Ground-Truth Ambient Occlusion (GTAO)
+GTAO Intensity
+GTAO Quality (0 Low, 1 Med, 2 High)
+GTAO Radius (m)
+GUI Designer
+GUI Settings
+GUI Viewport
+Half-Res Deferred Shading
+Half-Res G-Buffer Resolve
 HDR
+HDR IBL Brightness
+HDR Skybox
 HdrOutputMode
 HdrOutputMode.Auto
 HdrOutputMode.Hdr10
 HdrOutputMode.Scrgb
+Hear music and VO while dragging the playhead.
+Height Map
+Height Map Terrain
+Height Preview
+Height Scale
+High Contrast
 Idle
+Image Files
+Image-Based Lighting (IBL)
+Images
+Import (FBX/OBJ)...
+Import a grayscale image where brightness encodes elevation. Dark is low, bright is high.
+Import an image to preview
+Import failed
+Import Height Map
+Indirect Scale
+Indoor Occlusion
+Influence Radius
+Influence Strength
 Influences
+Initial State:
+Internal Render Scale
+Internet Radio
+Invalid State File
+Islands
+Lacunarity
+IrisType
+IrisType.Cinema
+IrisType.Radial
+Large 512m
+Lens Flare
+Large Sources Only
+Minimum Source Size
+Classic Ghosts
+Studio Default
+Studio Cinematic
+Anamorphic Blue
+Anamorphic Burst
+Subtle Anamorphic
+Ring of Fire
+Neon Megacity
+Combat Dirt
+Cosmic Drift
+Night Vigil
+Subtle Photographic
+Golden Hour
+Cold Sci-Fi
+Neon Night
+Dreamy Soft
+High Contrast Sun
+Vintage Film
+Ghosts Only
+Streaks Only
+Warped Halo
+Spectral Rainbow
+Cinema Iris
+Overbright Flare
+Off Axis Tilt
+Latitude (deg)
+Layer {0}
+Layer {0} (Base)
 Layers
+Lighting Effects
+Lightmapper
 LightmapperQuality
 LightmapperQuality.High
 LightmapperQuality.Low
 LightmapperQuality.Mid
 LightmapperQuality.Ultra
+Lightning
+LightningDepth: Off
+LightningDepth: On
+Live Preview
+Load a 3D particle effect file
 Load a saved blend space (.blendspace.json)
 Load a skeletal mesh (.fbx) before adding animations.
 Load a skeletal mesh before saving.
+Load an existing cinematic file
+Load an existing project
+Load Blend Space
 Load Blend Space...
+Load Cine
+Load error: {0}
+Load FX...
+Load Graph...
+Load GUI
+Load Logic Graph
+Load Material Graph
+Load Material...
+Load Particle FX
+Load Project
+Load Project Folder
+Load UI
 Loaded {0} ({1} bones) — warning: bone nodes not linked.
 Loaded {0} ({1}/{2} bones linked). Add animations next.
 Loaded blend space ({0} points, mesh: {1}).
 Loaded blend space with {0} missing animation(s).
+Lock track
+Logic Graph
+Logic Graph Compile Failed
+Logic Graph Editor
+Logic Variables
+Longitude (deg)
+Loop playback inside In/Out. Right-click the ruler to set In/Out.
+Loop Range: Off
+Loop Range: On
+Low Bone Match
+Luma Sensitivity
+Manage project settings, builds, and content packaging.
+Map Camera
+Map Editor
+Marker {0}
+Soft Sci-Fi
+Material Editor
+Material Graph
+Material Preview
 Materials
+Max Display Nits
+Max Ray Distance
+Max Slope
+Mesh (FBX):
+Mesh Detail
 Mesh has no skeleton; cannot add animation.
 Mesh has no skeleton; cannot replace animation.
+Metallic Bias
+Metallic Scale
+Tactical Soft
+Mode
+Model Files
+Mountains
 MsaaQuality
 MsaaQuality.Off
 MsaaQuality.X2
 MsaaQuality.X4
 MsaaQuality.X8
+Music Track
+Mute track
+Narration
 Nav mesh cleared.
 Nav mesh loaded ({0} verts, {1} tris). Enable Preview Nav to visualize.
+Nav mesh: {0} verts, {1} tris
+Navigation
+Neon City
+Nes Player
+New 3D Scene
+New Cine
+New FX
+New Folder
+New Logic Graph
+New Material
+New Project Failed
+New Project Folder
+New Project…
+New UI
+No file selected
+No Initial State
 No nav mesh baked yet.
 No node selected in the scene.
+No passes found in:
+{0}
+No Project
+No project selected
 No scene loaded.
 No skeletal mesh in {0}. Load the mesh FBX first.
 No UI host for file browser.
+No workspaces match your search.
+Node
+Node to Edit
+Node to Use
+Noise
+Noise Parameters
+Noise Preview
 Normal
+Normal Sensitivity
+Overbright
+Octaves
 Off leaves the raw ray image. Temporal and spatial filters both skip.
+Offset X
+Offset Z
+Omni Gizmo (Move, Rotate, Scale)
+Open
+Open 3D Scene
+Open the Cinematic Editor tool
+Open the Conversation Editor tool
+Open the Event Editor tool
+Open workspace
 Operation
+Output Mode
+Overlay MSAA
+Pack all project files into a data.content binary blob and data.index
 PAINT
+Paint Layer
+Paper White (nits)
+Particle FX
+Particle FX Track
+Particle FX One-Shot Track
+Particles: Off
+Particles: On
+Paste
+Paste Keyframes
+Pause / Resume (F1)
+PBR (Raytracer)
+PBR Sky (SunCalc / Meeus)
 PbrSkyTimePreset
 PbrSkyTimePreset.Afternoon
 PbrSkyTimePreset.Custom
@@ -834,12 +624,72 @@ PbrSkyTimePreset.Morning
 PbrSkyTimePreset.Night
 PbrSkyTimePreset.Noon
 Performance
+Persistence
 Picked {0}.
+Pinned
+Pixels per snap step
+Plains
+Plane
+Play all — respects each FX Playback mode (Once / Loop)
+Play display (Full / Editor)
+Play Rate (hours/sec)
+Play Scene
+Playback
+PlayDisplayMode
+PlayDisplayMode.Editor
+PlayDisplayMode.Full
+Please import a height map first
+Please load a project before creating a build.
+Please set an initial state before testing the project.
+PNG · JPG · BMP · TGA
+Point Light
+Post Process Designer
+Post Process Preview
+Post Processes
+Post Processing
+Post-Process Pass
+Post-Process Pass: {0}
 Preset:
+Preview
 Preview failed.
+Preview Loop
+Preview Nav
+Preview Navigation Mesh
+Preview Once
+Preview selected FX looped (or all if none selected)
+Preview selected FX once (or all if none selected)
+Procedural Noise Terrain
 Process
+Project
+Project Created
+Project Loaded
+Project Loaded:
+Project Manager
+Project Manager — {0}
+Project Path Updated
+Project States Configuration
+Project Tree
+Properties
+Properties Editor
+Puddle Amount
+Puddle Radius
+Pyramid
 Quality
+Quick Presets
 Radius
+Rain
+Rain Intensity
+Rain Splashes
+Rain Volume
+Rain Wind X
+Rain Wind Z
+Rain, splashes, and puddles follow the active camera.
+Randomize Seed
+Range: Off
+Range: On
+Ray Tracing
+Ray Tracing (Vulkan)
+Raytracing Setup
 RaytracingSetup
 RaytracingSetup.BrushedMetal
 RaytracingSetup.Cinematic
@@ -857,9 +707,52 @@ RaytracingSetup.SharpMirrors
 RaytracingSetup.SoftIndirect
 RaytracingSetup.StylizedClean
 RaytracingSetup.WetSurfaces
+Record
+Record 3D sound pose at playhead
+Record Animation Keyframe
+Record camera cut at playhead (K)
+Record camera pose at playhead (K)
+Record FX param pose at playhead
+Record keyframe at playhead (K)
+Record Param Pose
+Record selected track pose at the playhead (K)
+Record viewport / node pose at playhead (K)
+Redo
+Reflect Min Metallic
+Reflection Softness
 Reflections
+Refraction Path shaders missing.
+Frag: {0}
+Vert: {1}
+Reload
+Reload File
+Remove this state
+Rename Folder
+Render Settings
+Replace Animation Source
 Replaced point with '{0}'.
+Reset Camera
+Reset Defaults
+Reset to Default
+Reset Transform
+Resize snap (px)
+Resize step ({0} px)
+Resize step (30 px)
+Resolution Paths
+Resolve Tile Skip (8×8)
 Restored default render settings.
+Return to the main editor screen
+Return to the workspace hub
+Ribbon
+Rolling Hills
+Rotate Gizmo
+Rotate step ({0}°)
+Rotate step (5°)
+Rotate step snap
+Rotate step snap ({0}°)
+Rotation snap (°)
+Roughness Bias
+Roughness Scale
 RtReflectionQuality
 RtReflectionQuality.Brushed
 RtReflectionQuality.ClearCoat
@@ -868,204 +761,251 @@ RtReflectionQuality.Frosted
 RtReflectionQuality.LookingGlass
 RtReflectionQuality.Polished
 RtReflectionQuality.Satin
+S3D Particle FX
 Save
+Save 3D Scene
+Save 3D Scene As...
+Save Failed
+Save Blend Space
 Save Blend Space...
+Save Cine
+Save error: {0}
+Save File
+Save FX
+Save FX As...
+Save Graph
+Save GUI
+Save Logic Graph
+Save Material
+Save Material Graph
+Save Particle FX
+Save Particle FX As
+Save Project
+Save the current 3D particle effect
+Save the current 3D particle effect to a new file
+Save the current blend space to JSON
+Save the current cinematic to disk
+Save the current project
+Save UI
 Saved blend space to {0}.
+Scale Gizmo
 Scale then add bias on every hit. Scale 0 + bias 0.4 forces all surfaces to 0.4.
+Scatter
+Scattering Scale
+Scene & World
+Scene Defaults
+Scene Graph
+Scene MSAA
+Scene Settings
+Scene Name
+Scene Image
+Font Size
+Scene View
+Screen Flecks
+Screen-Space Effects
+Search Controls...
+Search FX hierarchy by name
+Search FX nodes...
+Search nodes...
+Search project files
+Search scene nodes by name
+Search scene nodes...
+Search templates...
+Search UI Tree...
+Search workspaces...
+Search...
+Seed
+seed {0}  ·  {1} oct
+Select
+Select a height map to continue.
 Select a node to place an influence.
+Select a State (.cs) to add
+Select All in Folder
+Select an Initial State (.cs)
+Select Animation FBX File
 Select both nodes before processing.
+Select Build Destination
+Select Height Map Image
+Select Material Type
+Select Preview Model
+Select Project
+Select Project Folder
+Select Skeletal Mesh FBX
+Select the root folder of your game project
 Select two nodes, then Process.
 Selected
 Selected node has no static mesh.
+Selection Mode
+SelectMode
+SelectMode.Material
+SelectMode.Mesh
+SelectMode.Node
+Set In Here
+Set Initial State
+Set Out Here
+Shader Compile Error
+Shading & Effects
+Shadow Contrast
+Shadow Floor
+Shadow Map Cache
+Shadow Ray Bias
+Shadow Samples
+Shadow Softness
 Shadows
 Shadows: CSM / 2D / cube (atlas VSM disabled). Upscaler: {0}. Save the scene to ship these settings in a game build.
+Shaft Strength
+Show Agent Path
+Show Console Output
+Show Content Browser
+Show Floor Grid
+Show Grid
+Show Influence Volumes
+Show Properties Editor
+Show Scene Graph
+Show Scene View
+Simple (Raytracer)
+Simple (Unlit)
+Skeletal Anim Track
+Skeletal Mesh Files
+smooth
+smooth (high)
+smooth (light)
+smooth (max)
+Smooth terrain
+Snap
+Snap keyframe drags to markers and other keys. Hold Shift to disable.
+Snap: Off
+Snap: On
+Soft Cinematic
+Soft Knee
 Softness 0 is a sharp mirror. Raise it for GGX gloss; keep Temporal on so samples integrate into a blur.
+Solo track
+Source Image
+Spatial Strength
 Specular
-Strength
-Tracing/denoise pack and reflection look are independent. Manual edits switch that dropdown to Custom.
-Traditional maps: CSM for directional, 2D for spot, cubemaps for point lights. Atlas VSM is disabled.
-Upscaler
-UpScalingType
-UpScalingType.FSR3
-UpScalingType.None
-UpScalingType.TSR3
-Viewport
-Volumetrics
-
-# Terrain heightmap enum
-{0:0.#} KB
-{0:0.#} MB
-Adjust parameters — preview updates automatically.
-Depth
-Enter valid dimensions to see mesh summary.
-Generate organic landscapes with layered Perlin noise. Tweak parameters and watch the preview update live.
-Import a grayscale image where brightness encodes elevation. Dark is low, bright is high.
-Islands
-Lacunarity
-Mountains
-Octaves
-Persistence
-Plains
-Select a height map to continue.
+Sphere
+Spot Light
+Sprite Track
+Square terrain (link W × D)
+Standalone {0} build exported to:
+{1}
+Standard 256m
 Start with a level heightmap — perfect for manual sculpting, texture painting, or importing layers later.
+Step must be greater than zero.
+Stop FX
+Stop playback
+Stop Scene
+Strength
+Subtle Glow
+Successfully packed project assets into:
+{0}
+Templates
+Temporal Accumulate
+Temporal Blend (current)
+Temporal Froxel History
+Temporal History
+Terrain Presets
+Terrain Settings
+Terrain Tools
+Decal Editor
+Drop albedo
+Drop normal (optional)
+Size
+Textures
+Normal Map
+TerrainEditMode
+TerrainEditMode.Paint
+TerrainEditMode.Sculpt
 TerrainHeightmapQuality
 TerrainHeightmapQuality.High
 TerrainHeightmapQuality.Low
 TerrainHeightmapQuality.Mid
 TerrainHeightmapQuality.Ultra
-Width
-
-# Cinematic editor QoL
-Mute track
-Solo track
-Lock track
-Record FX param pose at playhead
-Record 3D sound pose at playhead
-Record viewport / node pose at playhead (K)
-Record camera pose at playhead (K)
-Record keyframe at playhead (K)
-Record Animation Keyframe
-Call a method from the script at current time
-Marker {0}
-Delete Marker
-Add Marker
-Delete Keyframes
-Delete Keyframe
-Copy Keyframes
-Duplicate Keyframes
-Paste Keyframes
-Create KeyFrame
-Begin FX
-Stop FX
-Record Param Pose
-Create Anim Keyframe
-Create Method Call
-Snap: On
-Snap: Off
-Snap keyframe drags to markers and other keys. Hold Shift to disable.
-Record
-Record selected track pose at the playhead (K)
-
-# Cinematic short-list QoL
-Length:
-To End
-Set length to 0.1s after the last keyframe. Ignores audio tracks longer than 10s (music).
-Range: On
-Range: Off
-Loop playback inside In/Out. Right-click the ruler to set In/Out.
-Audio Scrub: On
-Audio Scrub: Off
-Hear music and VO while dragging the playhead.
-Set In Here
-Set Out Here
-Clear Play Range
-Clear notes
-Enable Play Range
-Loop Range: On
-Loop Range: Off
-Camera Shot Track
-Director track for multi-camera cuts and blends
-New Cine
-Create a new blank cinematic
-Load Cine
-Load an existing cinematic file
-Save Cine
-Save the current cinematic to disk
-Sprite Track
-Add a new Sprite animation track
-Music Track
-Add a 2D music bed track (only one plays at a time)
-Video Track
-Add a fullscreen video clip track (drop mp4/mov from Content Browser)
-Cinematic Track
-Add a cinematic sequence track (drop .cine from Content Browser)
 Text Track
-Add a credits / title text track (double-click to add 3s text keys)
-3D Sound Track
-Add a track to animate a SoundNode (drop from Scene Graph)
-Map Camera
-Add a track to animate the viewport camera
-3D Node Track
-Add a track to animate a 3D scene node (drop from Scene Graph)
-Skeletal Anim Track
-Add a track to play skeletal clips on a mesh (drop mesh from Scene Graph, drop FBX onto track)
-Particle FX Track
-Add a track to Begin/Stop and animate a ParticleFXNode (drop from Scene Graph)
-Particle FX One-Shot Track
-Add one-shot Begin keys for ParticleFXNodes (drop FX from Scene Graph onto the timeline)
-Post Processing
-Add a track to animate render effects
-C# Script
-Add a custom C# scripting execution track
-Narration
-Add a narration track for subtitled dialogue
-Game Event
-Add a track that fires .event files at keyframes (drop from Content Browser)
+TextFadeType
+TextFadeType.Blur
+TextFadeType.CyberGlitch
+TextFadeType.Smooth
+The selected file does not inherit from State.
+
+File: {0}
+ThemeKind
+ThemeKind.Arcade
+ThemeKind.Beauty
+ThemeKind.Dark
+ThemeKind.DarkPro
+ThemeKind.Light
+ThemeKind.Metal
+ThemeKind.One
+ThemeKind.Sky
+ThemeKind.Solid
+ThemeKind.Station
+This scene has unsaved changes. Save before continuing?
+Time (hours)
+Time of Day
 Time Track
-Add a track that slows or speeds cinematic/engine time
-Click to expand/collapse folder
-Record camera cut at playhead (K)
-Enable Rain
-Indoor Occlusion
-Puddle Amount
-Puddle Radius
-Puddle Fade Seconds
-Rain
-Rain Intensity
-Rain Preset
-Rain Splashes
-Rain Volume
-Rain Wind X
-Rain Wind Z
-Rain Box Height
-Rain, splashes, and puddles follow the active camera.
-Screen Flecks
-Streak Density
-Fall Speed Base
-Fall Speed Boost
-Splash Rate
-Volume Haze
-Volume Strength
-Fleck Strength
-Wetness Gain
-Wetness Loss
-Effects
-Streaks
-Puddles & Wetness
-RainWeatherPreset
-RainWeatherPreset.Off
-RainWeatherPreset.Drizzle
-RainWeatherPreset.LightRain
-RainWeatherPreset.SteadyRain
-RainWeatherPreset.HeavyRain
-RainWeatherPreset.Downpour
-RainWeatherPreset.Thunderstorm
-RainWeatherPreset.Custom
-Anamorphic
-Anamorphic Intensity
-Anamorphic Stretch
-Anamorphic Tint
-Clamp Max
-Create Folder
-Create Folder Here
-Create an empty Scene Graph folder
-Delete Folder
-Dreamy
-Folder name cannot be empty.
-Folder name for Scene Graph grouping
-FPS Neon
-High Contrast
-Mass Effect
-MGS5
-Neon City
-New Folder
-Nuclear
-Rename Folder
-Scatter
-Soft Cinematic
-Soft Knee
-Subtle Glow
 Tint
+Tip Trail
+Toggle GPU particle pass
+Tools
+Torus
+Tracing/denoise pack and reflection look are independent. Manual edits switch that dropdown to Custom.
+Traditional maps: CSM for directional, 2D for spot, cubemaps for point lights. Atlas VSM is disabled.
+Transform
+Translate Gizmo
+Translate step ({0} px)
+Translate step (30 px)
+Translate step snap
+Translate step snap ({0})
+Translation snap (px)
+Tune bloom, color grading, and screen-space effects.
+UI & Scripting
+UI Brightness
+UI Controls
+UI Files
+UI Properties
+UI Tree
+Undo
+Unpin all workspaces
+Unsaved Changes
+Upscaler
+Upscaling & Scale
+UpScalingType
+UpScalingType.FSR3
+UpScalingType.None
+UpScalingType.TSR3
+Use GPU Baker
+UV Scale (L{0})
+UV Scale (L0)
+Value:
+Variables
+Verts X
+Verts Z
+Video Track
+View
+Viewport
+Volumetric Clouds (Vulkan)
+Volumetrics
+Width
+Windows
+Wire gameplay logic with visual node graphs.
+Workspace: Go to 3D Scene Editor
+Workspace: Go to Code Editor
+Workspace: Go to FX Designer
+Workspace: Go to GUI Designer
+Workspace: Go to Logic Graph Editor
+Workspace: Go to Map Editor
+Workspace: Go to Material Editor
+Workspace: Go to PostProcess Designer
+Workspace: Go to Project Manager
+Workspace: Go to S3D Particle FX
+World & Mesh
+World Depth
+World Size
+World units per snap step
+World Width
+🎁 Create Content Build
+🚀 Create Build
 Export Cine to Video
 Render the cinematic to an MP4 file (3D scene, overlays, and audio)
 Export Cinematic to Video
@@ -1076,8 +1016,10 @@ Video Files
 Export complete.
 Export failed — see the console for details.
 Cinematic export failed. See the console for details.
-Cinematic export failed:\n{0}
-Saved cinematic video to:\n{0}
+Cinematic export failed:
+{0}
+Saved cinematic video to:
+{0}
 No cinematic is loaded.
 Invalid frame rate.
 Invalid custom resolution.
@@ -1113,3 +1055,6 @@ CineExportEncoderType.GpuH264
 CineExportEncoderType.CpuH265
 CineExportEncoderType.GpuH265
 CineExportEncoderType.GpuAv1
+To End
+Set length to 0.1s after the last keyframe. Ignores audio tracks longer than 10s (music).
+Length:

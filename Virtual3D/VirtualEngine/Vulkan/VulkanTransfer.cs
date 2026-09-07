@@ -66,6 +66,15 @@ namespace Virtual3D.Vulkan
                 submitFence = _syncFence;
                 _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
             }
+            else
+            {
+                // Caller-supplied fences (swapchain InFlightFence) may still be SIGNALED when
+                // AcquireNextImage(nonBlocking:true) skipped wait/reset — editor hub / uncapped path.
+                // Submitting a signaled fence is a validation abort (VUID-vkQueueSubmit2-fence-04894).
+                Result fenceStatus = _ctx.Vk.GetFenceStatus(_ctx.Device, submitFence);
+                if (fenceStatus == Result.Success)
+                    _ctx.Vk.ResetFences(_ctx.Device, 1, &submitFence);
+            }
 
             _ctx.SafeSubmit(cb, submitFence, waitSems, waitStages, signalSems);
             _ctx.Vk.WaitForFences(_ctx.Device, 1, &submitFence, true, ulong.MaxValue);

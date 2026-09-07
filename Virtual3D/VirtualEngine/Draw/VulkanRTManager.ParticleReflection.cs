@@ -48,7 +48,7 @@ namespace Virtual3D.Draw
 
             if (_particleRtBlas.Handle != 0)
             {
-                _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, _particleRtBlas, null);
+                _asManager.DestroyBLAS(_particleRtBlas);
                 _particleRtBlas = default;
             }
             _particleRtVertexBuffer?.Dispose();
@@ -71,7 +71,7 @@ namespace Virtual3D.Draw
 
             if (_particleRtBlas.Handle != 0)
             {
-                _ctx.ASExtension.DestroyAccelerationStructure(_ctx.Device, _particleRtBlas, null);
+                _asManager.DestroyBLAS(_particleRtBlas);
                 _particleRtBlas = default;
             }
             _particleRtVertexBuffer?.Dispose();

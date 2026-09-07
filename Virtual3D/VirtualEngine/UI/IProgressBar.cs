@@ -7,10 +7,23 @@ namespace Virtual3D.UI
 {
     public class IProgressBar : UIControl
     {
+        private float _progress;
+        private float _visualProgress;
+
         [ShowInEditor]
         [Category("State")]
         [Range(0f, 1f)]
-        public float Progress { get; set; } = 0.0f;
+        public float Progress
+        {
+            get => _progress;
+            set
+            {
+                _progress = MathHelper.Clamp(value, 0f, 1f);
+                // Keep fill in sync when Progress is set after OnUpdate (e.g. load UI).
+                if (!SmoothAnimation)
+                    _visualProgress = _progress;
+            }
+        }
 
         [ShowInEditor]
         [Category("Appearance")]
@@ -32,8 +45,6 @@ namespace Virtual3D.UI
         [Category("Appearance")]
         public Vector4 BorderColor { get; set; } = new Vector4(0.3f, 0.3f, 0.3f, 1.0f);
 
-        private float _visualProgress = 0.0f;
-
         public override Vector2 DefaultSize => new Vector2(200, 20);
         public IProgressBar()
         {
@@ -46,11 +57,15 @@ namespace Virtual3D.UI
             base.OnUpdate(args);
             if (SmoothAnimation)
             {
-                _visualProgress = MathHelper.Lerp(_visualProgress, Progress, MathHelper.Clamp((float)args.Time * 10.0f, 0, 1.0f));
+                float t = MathHelper.Clamp((float)args.Time * 10.0f, 0f, 1f);
+                _visualProgress = MathHelper.Lerp(_visualProgress, _progress, t);
+                // Lerp asymptotes — snap when close so 100% fill can actually complete.
+                if (Math.Abs(_visualProgress - _progress) < 0.002f)
+                    _visualProgress = _progress;
             }
             else
             {
-                _visualProgress = Progress;
+                _visualProgress = _progress;
             }
         }
 
@@ -61,13 +76,15 @@ namespace Virtual3D.UI
             // Using local coordinates (relative to Vector2.Zero)
             // because the renderer already has our world transform pushed.
 
+            float display = MathHelper.Clamp(_visualProgress, 0f, 1f);
+
             // Draw background
             renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null, BlendMode.Solid);
 
             // Draw progress fill
-            if (_visualProgress > 0)
+            if (display > 0)
             {
-                float fillWidth = Size.X * MathHelper.Clamp(_visualProgress, 0, 1);
+                float fillWidth = Size.X * display;
                 renderer.DrawRect(Vector2.Zero, new Vector2(fillWidth, Size.Y), FillColor, null, BlendMode.Alpha);
                 
                 // Subtle highlight at the leading edge
@@ -80,10 +97,10 @@ namespace Virtual3D.UI
             // Draw border
             renderer.DrawRectOutline(Vector2.Zero, Size, BorderColor, 1.0f);
 
-            // Draw percentage text
+            // Draw percentage text — same value as fill (not the unsmoothed target).
             if (ShowPercentage && font != null)
             {
-                int percentage = (int)(Progress * 100);
+                int percentage = (int)(display * 100f + 0.5f);
                 string text = $"{percentage}%";
                 float titleScale = TextScale * 0.8f;
                 Vector2 textSize = font.MeasureString(text, titleScale);

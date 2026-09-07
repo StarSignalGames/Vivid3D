@@ -23,7 +23,8 @@ namespace VirtualEditor.UI
         public void SetTarget(UIControl? control)
         {
             _lastSelected = control;
-            _editor.TargetObject = control;
+            if (_editor != null)
+                _editor.TargetObject = control;
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)

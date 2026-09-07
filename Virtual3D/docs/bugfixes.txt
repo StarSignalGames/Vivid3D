@@ -1,3 +1,15 @@
+07/09/2026 - GUI designer: defer gizmo recreate while gizmo has mouse lock (history mid-ProcessInput); null-safe selection; repair OwnerUI instead of false-clear
+07/09/2026 - DragPreviewManager.LateFrame: stop bare EndDrag after post-UI LMB sync (was cancelling SceneImage/Tex2D drops without OnDrop)
+07/09/2026 - Property DnD: DragContent drops only complete on sticky DragDropTarget (random chrome no longer EndDrag/cancels SceneImage drops)
+07/09/2026 - DnD: property Tex2D/SceneImage drops sticky row target + defer RebuildUI; tab-strip full merge; dock compass Center plate hit; no false-success ExecutePendingDrop
+07/09/2026 - Custom loading UI LoadText: look up UIControl (ILabel), not TextLabel — designer labels never updated
+07/09/2026 - IProgressBar: fill lagged behind % text (Progress set after OnUpdate) — sync _visualProgress on set when !SmoothAnimation; % uses display fill
+07/09/2026 - Exit editor crash: particle RT BLAS DestroyAccelerationStructure bypassed AS map — double-free on ASManager.Dispose; use DestroyBLAS
+07/09/2026 - RT pass crash: CmdPushConstants omitted MissBit while pipeline layout range includes rgen|chit|miss
+07/09/2026 - Scene load crash: RenderGrid used DepthStencilReadOnlyOptimal while MainDepth was still ShaderReadOnlyOptimal after skybox — transition before BeginRendering
+07/09/2026 - Hub crash: reset SIGNALED InFlightFence before QueueSubmit2 when Acquire used nonBlocking (editor uncapped)
+07/09/2026 - S3DEditor exit: stop rain audio; reset scene render statics; dispose IBL on SceneView teardown; unblock stuck Loading HDR (missing path / Tex2D IsLoading hang)
+07/09/2026 - Lens Flare Large Sources Only: fixed blank then full-white when toggling (rewrite size gate)
 07/09/2026 - Lens Flare: hard vertical mid-screen cutoff from atan2 polar UV branch cut — continuous radial warp
 07/09/2026 - Lens Flare Vulkan: no visible effect after HDRP retune — restored Chapman ghosts, FeatureGain ~1.35, soft vignette floor, milder composite
 06/09/2026 - GamePlayer black scene: particle default used new Tex2D (disk-only) for game/particle.png — abort every frame; load via VFS + isolate particle errors; CineNarrationTrack VO now VFS-aware

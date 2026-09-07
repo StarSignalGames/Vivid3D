@@ -24,6 +24,8 @@ namespace VirtualEditor.UI
         private Tex2D? _imageDragPreview;
         private string? _imageDragPreviewPath;
         private bool _paletteDragArmed;
+        private bool _pendingGizmoRefresh;
+        private bool _pendingGizmoForceRecreate;
 
         public GameUI ViewportUI => _viewportUI;
         public Action<UIControl?>? OnControlSelected { get; set; }
@@ -72,7 +74,7 @@ namespace VirtualEditor.UI
                 {
                     Console.WriteLine("[GUIDesigner] Selection cleared.");
                 }
-                UpdateGizmo();
+                RequestGizmoRefresh(forceRecreate: false);
                 OnControlSelected?.Invoke(control);
             };
 
@@ -178,7 +180,6 @@ namespace VirtualEditor.UI
         {
             GUIDesignerGlobals.CurrentControl = control;
             _viewportUI.OnControlSelected?.Invoke(control);
-            UpdateGizmo();
         }
 
         public override void OnDrop(object data)
@@ -189,6 +190,10 @@ namespace VirtualEditor.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+
+            // Flush gizmo rebuilds after ProcessInput so we never Dispose the active gizmo
+            // while GUIDesignerGizmo.ProcessInput is still on the stack (history / reparent).
+            FlushPendingGizmoRefresh();
 
             if (!GameUI.FocusedControlIsTextInput())
             {
@@ -658,7 +663,7 @@ namespace VirtualEditor.UI
 
             GUIDesignerGlobals.CurrentControl = next;
             _viewportUI.OnControlSelected?.Invoke(next);
-            UpdateGizmo(forceRecreate: true);
+            RequestGizmoRefresh(forceRecreate: true);
             return true;
         }
 
@@ -692,18 +697,23 @@ namespace VirtualEditor.UI
         private void OnDesignerHistoryChanged()
         {
             var selected = GUIDesignerGlobals.CurrentControl;
-            if (selected != null && selected is not IDesignerBoard && selected.OwnerUI != _viewportUI)
+            if (selected != null && selected is not IDesignerBoard)
             {
                 if (IsInViewportTree(selected))
-                    selected.OwnerUI = _viewportUI;
-                else
                 {
+                    // OwnerUI can be briefly wrong after reparent; repair instead of clearing.
+                    if (selected.OwnerUI != _viewportUI)
+                        selected.OwnerUI = _viewportUI;
+                }
+                else if (selected.OwnerUI != _viewportUI)
+                {
+                    // Truly orphaned — clear selection without tearing down the gizmo mid-input.
                     GUIDesignerGlobals.CurrentControl = null;
                     OnControlSelected?.Invoke(null);
                 }
             }
 
-            UpdateGizmo(forceRecreate: true);
+            RequestGizmoRefresh(forceRecreate: true);
         }
 
         private bool IsInViewportTree(UIControl control)
@@ -714,6 +724,39 @@ namespace VirtualEditor.UI
                     return true;
             }
             return _viewportUI.Roots.Contains(control);
+        }
+
+        private void RequestGizmoRefresh(bool forceRecreate)
+        {
+            if (IsGizmoInputLocked())
+            {
+                _pendingGizmoRefresh = true;
+                _pendingGizmoForceRecreate |= forceRecreate;
+                return;
+            }
+
+            UpdateGizmo(forceRecreate);
+        }
+
+        private void FlushPendingGizmoRefresh()
+        {
+            if (!_pendingGizmoRefresh) return;
+            if (IsGizmoInputLocked()) return;
+
+            bool force = _pendingGizmoForceRecreate;
+            _pendingGizmoRefresh = false;
+            _pendingGizmoForceRecreate = false;
+            UpdateGizmo(force);
+        }
+
+        private bool IsGizmoInputLocked()
+        {
+            var locked = GameUI.MouseLockedControl;
+            return locked != null
+                && (ReferenceEquals(locked, _gizmo)
+                    || ReferenceEquals(locked, _vboxGizmo)
+                    || ReferenceEquals(locked, _windowGizmo)
+                    || locked is GUIDesignerGizmo);
         }
 
         private void UpdateGizmo(bool forceRecreate = false)

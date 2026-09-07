@@ -42,6 +42,15 @@ namespace Virtual3D.World
         [Description("Color tint of all flare features.")]
         public Vector3 FlareColor { get; set; } = new Vector3(1.0f, 0.95f, 0.9f);
 
+        [Category("Lens Flare")]
+        [Description("Only large bright regions (sky/sun) drive flares — ignores tiny specular highlights.")]
+        public bool LargeSourcesOnly { get; set; } = true;
+
+        [Category("Lens Flare")]
+        [Description("Minimum bright-region size as a fraction of the shorter screen edge (when Large Sources Only is on).")]
+        [Range(0.02f, 0.2f)]
+        public float MinSourceSize { get; set; } = 0.05f;
+
         [Category("Ghosts")]
         [Description("Number of reflection ghosts.")]
         public int GhostCount { get; set; } = 3;
@@ -191,7 +200,7 @@ namespace Virtual3D.World
         private static readonly System.Collections.Generic.IReadOnlyList<PostProcessPreset> _presets = new[]
         {
             // ── Reference implementations ────────────────────────────────────
-            new PostProcessPreset("Chapman Classic", new()
+            new PostProcessPreset("Classic Ghosts", new()
             {
                 ["Threshold"] = 1.2f, ["SoftKnee"] = 0.4f, ["Intensity"] = 0.55f,
                 ["FlareColor"] = new Vector3(1f, 0.95f, 0.88f),
@@ -202,7 +211,7 @@ namespace Virtual3D.World
                 ["DirtIntensity"] = 0.2f, ["StarburstIntensity"] = 0.12f,
                 ["StreakIntensity"] = 0f, ["EnableIris"] = false
             }),
-            new PostProcessPreset("HDRP Default", new()
+            new PostProcessPreset("Studio Default", new()
             {
                 ["Threshold"] = 1.15f, ["SoftKnee"] = 0.35f, ["Intensity"] = 0.55f,
                 ["FlareColor"] = new Vector3(1f, 1f, 1f),
@@ -215,7 +224,7 @@ namespace Virtual3D.World
                 ["StreakThreshold"] = 0.25f, ["StreakColor"] = new Vector3(0.55f, 0.55f, 1f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("HDRP Cinematic", new()
+            new PostProcessPreset("Studio Cinematic", new()
             {
                 ["Threshold"] = 1.1f, ["SoftKnee"] = 0.35f, ["Intensity"] = 0.52f,
                 ["FlareColor"] = new Vector3(1f, 0.97f, 0.94f),
@@ -243,7 +252,7 @@ namespace Virtual3D.World
                 ["StreakThreshold"] = 0.2f, ["StreakColor"] = new Vector3(0.35f, 0.55f, 1.25f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("JJ Abrams", new()
+            new PostProcessPreset("Anamorphic Burst", new()
             {
                 ["Threshold"] = 0.95f, ["SoftKnee"] = 0.5f, ["Intensity"] = 0.7f,
                 ["FlareColor"] = new Vector3(1.05f, 0.95f, 0.85f),
@@ -284,7 +293,7 @@ namespace Virtual3D.World
             }),
 
             // ── Games / known looks ──────────────────────────────────────────
-            new PostProcessPreset("Cyberpunk 2077", new()
+            new PostProcessPreset("Neon Megacity", new()
             {
                 ["Threshold"] = 1.0f, ["SoftKnee"] = 0.4f, ["Intensity"] = 0.58f,
                 ["FlareColor"] = new Vector3(0.9f, 0.95f, 1.1f),
@@ -297,7 +306,7 @@ namespace Virtual3D.World
                 ["StreakThreshold"] = 0.2f, ["StreakColor"] = new Vector3(0.45f, 0.85f, 1.2f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("Mass Effect", new()
+            new PostProcessPreset("Soft Sci-Fi", new()
             {
                 ["Threshold"] = 1.15f, ["SoftKnee"] = 0.35f, ["Intensity"] = 0.5f,
                 ["FlareColor"] = new Vector3(0.95f, 0.98f, 1.08f),
@@ -310,7 +319,7 @@ namespace Virtual3D.World
                 ["StreakColor"] = new Vector3(0.5f, 0.65f, 1.15f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("MGS5", new()
+            new PostProcessPreset("Tactical Soft", new()
             {
                 ["Threshold"] = 1.25f, ["SoftKnee"] = 0.3f, ["Intensity"] = 0.4f,
                 ["FlareColor"] = new Vector3(1f, 0.98f, 0.95f),
@@ -323,7 +332,7 @@ namespace Virtual3D.World
                 ["StreakColor"] = new Vector3(0.55f, 0.6f, 1.0f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("Battlefield Dirt", new()
+            new PostProcessPreset("Combat Dirt", new()
             {
                 ["Threshold"] = 1.1f, ["SoftKnee"] = 0.4f, ["Intensity"] = 0.5f,
                 ["FlareColor"] = new Vector3(1.02f, 0.96f, 0.88f),
@@ -336,7 +345,7 @@ namespace Virtual3D.World
                 ["StreakColor"] = new Vector3(0.7f, 0.75f, 0.95f),
                 ["EnableIris"] = true, ["IrisIntensity"] = 0.3f
             }),
-            new PostProcessPreset("No Man's Sky", new()
+            new PostProcessPreset("Cosmic Drift", new()
             {
                 ["Threshold"] = 0.95f, ["SoftKnee"] = 0.5f, ["Intensity"] = 0.6f,
                 ["FlareColor"] = new Vector3(1.05f, 0.9f, 1.05f),
@@ -349,7 +358,7 @@ namespace Virtual3D.World
                 ["StreakColor"] = new Vector3(0.9f, 0.55f, 1.15f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("Batman Knight", new()
+            new PostProcessPreset("Night Vigil", new()
             {
                 ["Threshold"] = 1.2f, ["SoftKnee"] = 0.35f, ["Intensity"] = 0.55f,
                 ["FlareColor"] = new Vector3(0.95f, 0.98f, 1.05f),
@@ -533,7 +542,7 @@ namespace Virtual3D.World
                 ["EnableIris"] = true, ["IrisIntensity"] = 0.45f, ["IrisType"] = IrisType.Cinema,
                 ["IrisFanSpread"] = 0.08f, ["IrisColor"] = new Vector3(0.7f, 0.85f, 1.1f)
             }),
-            new PostProcessPreset("FPS Neon", new()
+            new PostProcessPreset("Arcade Neon", new()
             {
                 ["Threshold"] = 0.95f, ["SoftKnee"] = 0.45f, ["Intensity"] = 0.65f,
                 ["FlareColor"] = new Vector3(1.05f, 0.95f, 1.05f),
@@ -546,7 +555,7 @@ namespace Virtual3D.World
                 ["StreakColor"] = new Vector3(0.7f, 0.9f, 1.25f),
                 ["EnableIris"] = false
             }),
-            new PostProcessPreset("Nuclear Bloom", new()
+            new PostProcessPreset("Overbright Flare", new()
             {
                 ["Threshold"] = 0.75f, ["SoftKnee"] = 0.7f, ["Intensity"] = 0.75f,
                 ["FlareColor"] = new Vector3(1.1f, 1.05f, 0.85f),
@@ -648,6 +657,17 @@ namespace Virtual3D.World
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct SizeGatePush
+        {
+            public int DstW, DstH;
+            public float TexelX, TexelY;
+            public float RadiusPx;
+            public float GateLow;
+            public float GateHigh;
+            public float Strength;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct CompositePush
         {
             public int DstW, DstH;
@@ -659,8 +679,8 @@ namespace Virtual3D.World
             public float Pad0;
         }
 
-        private Pipeline _thresholdPipeline, _genPipeline, _streakPipeline, _irisPipeline, _blurPipeline, _compositePipeline;
-        private PipelineLayout _thresholdLayout, _genLayout, _streakLayout, _irisLayout, _blurLayout, _compositeLayout;
+        private Pipeline _thresholdPipeline, _genPipeline, _streakPipeline, _irisPipeline, _blurPipeline, _sizeGatePipeline, _compositePipeline;
+        private PipelineLayout _thresholdLayout, _genLayout, _streakLayout, _irisLayout, _blurLayout, _sizeGateLayout, _compositeLayout;
         private DescriptorSetLayout _twoBindingDsLayout, _compositeDsLayout;
         private DescriptorSet[] _thresholdSets = new DescriptorSet[2];
         private DescriptorSet[] _genSets = new DescriptorSet[2];
@@ -668,6 +688,7 @@ namespace Virtual3D.World
         private DescriptorSet[] _irisSets = new DescriptorSet[2];
         private DescriptorSet[] _blurHSets = new DescriptorSet[2];
         private DescriptorSet[] _blurVSets = new DescriptorSet[2];
+        private DescriptorSet[] _sizeGateSets = new DescriptorSet[2];
         private DescriptorSet[] _compositeSets = new DescriptorSet[2];
         private Sampler _sampler;
 
@@ -684,10 +705,11 @@ namespace Virtual3D.World
         private int _vkWidth, _vkHeight;
 
         private long _loadedThresholdTicks, _loadedGenTicks, _loadedStreakTicks;
-        private long _loadedIrisTicks, _loadedBlurTicks, _loadedCompositeTicks;
+        private long _loadedIrisTicks, _loadedBlurTicks, _loadedSizeGateTicks, _loadedCompositeTicks;
 
         public bool IsPropertyVisible(string propertyName)
         {
+            if (propertyName == nameof(MinSourceSize)) return LargeSourcesOnly;
             if (propertyName == nameof(IrisFanSpread)) return EnableIris && IrisType == IrisType.Cinema;
             if (propertyName == nameof(IrisType) || propertyName == nameof(IrisIntensity) ||
                 propertyName == nameof(IrisStreakLength) || propertyName == nameof(IrisColor))
@@ -763,6 +785,42 @@ namespace Virtual3D.World
                 VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &b);
             }
 
+            // Optional: kill tiny speculars so only large bright regions (sky/sun) feed flares.
+            ImageView brightSrcView = _vkThresholdView[fIdx];
+            if (LargeSourcesOnly && MinSourceSize > 0.001f && _sizeGatePipeline.Handle != 0)
+            {
+                float shortEdge = Math.Min(qw, qh);
+                float radiusPx = Math.Clamp(MinSourceSize * shortEdge, 2f, 12f);
+                // Absolute gates on quarter-res bright-pass (after soft-knee); keep modest so sky survives.
+                float gateLow = 0.02f;
+                float gateHigh = Math.Max(0.06f, Threshold * 0.08f);
+
+                {
+                    var barriers = stackalloc ImageMemoryBarrier[2];
+                    barriers[0] = Barrier(_vkThreshold[fIdx], AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit, AccessFlags.ShaderReadBit);
+                    barriers[1] = Barrier(_vkBlur[fIdx], AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit, AccessFlags.ShaderWriteBit);
+                    VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+                }
+
+                WriteTwoBinding(rt, _sizeGateSets[fIdx], _vkThresholdView[fIdx], _vkBlurView[fIdx]);
+                DispatchTwo(rt, cmd, _sizeGatePipeline, _sizeGateLayout, _sizeGateSets[fIdx],
+                    new SizeGatePush
+                    {
+                        DstW = (int)qw, DstH = (int)qh,
+                        TexelX = qTexelX, TexelY = qTexelY,
+                        RadiusPx = radiusPx,
+                        GateLow = gateLow,
+                        GateHigh = gateHigh,
+                        Strength = 1f
+                    }, sizeof(SizeGatePush), qw, qh);
+
+                {
+                    var b = Barrier(_vkBlur[fIdx], AccessFlags.ShaderWriteBit, AccessFlags.ShaderReadBit);
+                    VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &b);
+                }
+                brightSrcView = _vkBlurView[fIdx];
+            }
+
             float aspect = (float)qw / Math.Max(qh, 1);
             float phase = 0f;
             if (camera?.Owner != null)
@@ -784,7 +842,7 @@ namespace Virtual3D.World
             // 2. Ghost / halo feature generation (Chapman + HDRP regular/reversed/warped)
             if (wroteGhosts)
             {
-                WriteTwoBinding(rt, _genSets[fIdx], _vkThresholdView[fIdx], _vkFlareView[fIdx]);
+                WriteTwoBinding(rt, _genSets[fIdx], brightSrcView, _vkFlareView[fIdx]);
                 DispatchTwo(rt, cmd, _genPipeline, _genLayout, _genSets[fIdx],
                     new GenPush
                     {
@@ -818,7 +876,7 @@ namespace Virtual3D.World
                     VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &b);
                 }
 
-                WriteTwoBinding(rt, _streakSets[fIdx], _vkThresholdView[fIdx], _vkFlareView[fIdx], storageReadWrite: wroteGhosts);
+                WriteTwoBinding(rt, _streakSets[fIdx], brightSrcView, _vkFlareView[fIdx], storageReadWrite: wroteGhosts);
                 float orientRad = StreakOrientation * (MathF.PI / 180f);
                 DispatchTwo(rt, cmd, _streakPipeline, _streakLayout, _streakSets[fIdx],
                     new StreakPush
@@ -847,7 +905,7 @@ namespace Virtual3D.World
                 if (!wroteGhosts && !wroteStreak)
                 {
                     // First write zeros by running streak with intensity 0 is wasteful; use gen with all muls 0
-                    WriteTwoBinding(rt, _genSets[fIdx], _vkThresholdView[fIdx], _vkFlareView[fIdx]);
+                    WriteTwoBinding(rt, _genSets[fIdx], brightSrcView, _vkFlareView[fIdx]);
                     DispatchTwo(rt, cmd, _genPipeline, _genLayout, _genSets[fIdx],
                         new GenPush { DstW = (int)qw, DstH = (int)qh, Aspect = aspect, ColorR = 0, ColorG = 0, ColorB = 0 },
                         sizeof(GenPush), qw, qh);
@@ -855,7 +913,7 @@ namespace Virtual3D.World
                     VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &b2);
                 }
 
-                WriteTwoBinding(rt, _irisSets[fIdx], _vkThresholdView[fIdx], _vkFlareView[fIdx], storageReadWrite: true);
+                WriteTwoBinding(rt, _irisSets[fIdx], brightSrcView, _vkFlareView[fIdx], storageReadWrite: true);
                 // Mask path: IrisColor * IrisIntensity acts as mask strength (0-1).
                 var irisTint = IrisColor * Math.Clamp(IrisIntensity, 0f, 1f);
                 DispatchTwo(rt, cmd, _irisPipeline, _irisLayout, _irisSets[fIdx],
@@ -1095,6 +1153,7 @@ namespace Virtual3D.World
                 CompileIfNeeded("pp_lensflare_streak.comp");
                 CompileIfNeeded("pp_lensflare_starburst.comp");
                 CompileIfNeeded("pp_lensflare_blur.comp");
+                CompileIfNeeded("pp_lensflare_sizegate.comp");
                 CompileIfNeeded("pp_lensflare_composite.comp");
             }
             catch { }
@@ -1104,12 +1163,13 @@ namespace Virtual3D.World
             long st = SpvTicks("pp_lensflare_streak.comp.spv");
             long ir = SpvTicks("pp_lensflare_starburst.comp.spv");
             long bl = SpvTicks("pp_lensflare_blur.comp.spv");
+            long sg = SpvTicks("pp_lensflare_sizegate.comp.spv");
             long co = SpvTicks("pp_lensflare_composite.comp.spv");
 
             bool needInit = _thresholdPipeline.Handle == 0 || _genPipeline.Handle == 0 || _streakPipeline.Handle == 0
-                || _irisPipeline.Handle == 0 || _blurPipeline.Handle == 0 || _compositePipeline.Handle == 0
+                || _irisPipeline.Handle == 0 || _blurPipeline.Handle == 0 || _sizeGatePipeline.Handle == 0 || _compositePipeline.Handle == 0
                 || th != _loadedThresholdTicks || ge != _loadedGenTicks || st != _loadedStreakTicks
-                || ir != _loadedIrisTicks || bl != _loadedBlurTicks || co != _loadedCompositeTicks;
+                || ir != _loadedIrisTicks || bl != _loadedBlurTicks || sg != _loadedSizeGateTicks || co != _loadedCompositeTicks;
 
             if (!needInit)
                 return _thresholdPipeline.Handle != 0;
@@ -1138,6 +1198,7 @@ namespace Virtual3D.World
             _loadedStreakTicks = st;
             _loadedIrisTicks = ir;
             _loadedBlurTicks = bl;
+            _loadedSizeGateTicks = sg;
             _loadedCompositeTicks = co;
             return _thresholdPipeline.Handle != 0;
         }
@@ -1229,6 +1290,8 @@ namespace Virtual3D.World
                 }
                 CreatePipe(rt, "pp_lensflare_composite.comp.spv", (uint)sizeof(CompositePush), _compositeDsLayout, out _compositeLayout, out _compositePipeline, _compositeSets);
             }
+
+            CreatePipe(rt, "pp_lensflare_sizegate.comp.spv", (uint)sizeof(SizeGatePush), _twoBindingDsLayout, out _sizeGateLayout, out _sizeGatePipeline, _sizeGateSets);
         }
 
         private unsafe void CreatePipe(VulkanRTManager rt, string spvName, uint pushSize, DescriptorSetLayout dsLayout, out PipelineLayout pipeLayout, out Pipeline pipeline, DescriptorSet[]? sets)
@@ -1294,12 +1357,14 @@ namespace Virtual3D.World
             KillPipe(ref _streakPipeline);
             KillPipe(ref _irisPipeline);
             KillPipe(ref _blurPipeline);
+            KillPipe(ref _sizeGatePipeline);
             KillPipe(ref _compositePipeline);
             KillLayout(ref _thresholdLayout);
             KillLayout(ref _genLayout);
             KillLayout(ref _streakLayout);
             KillLayout(ref _irisLayout);
             KillLayout(ref _blurLayout);
+            KillLayout(ref _sizeGateLayout);
             KillLayout(ref _compositeLayout);
             KillDs(ref _twoBindingDsLayout);
             KillDs(ref _compositeDsLayout);
@@ -1312,6 +1377,7 @@ namespace Virtual3D.World
             Array.Clear(_irisSets);
             Array.Clear(_blurHSets);
             Array.Clear(_blurVSets);
+            Array.Clear(_sizeGateSets);
             Array.Clear(_compositeSets);
         }
 

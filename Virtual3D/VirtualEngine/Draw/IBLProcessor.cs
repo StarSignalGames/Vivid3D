@@ -309,7 +309,27 @@ namespace Virtual3D.Draw
         {
             // Load source HDR using Tex2D (which we know works)
             var hdr = new Tex2D(task.SourcePath);
-            while (hdr.IsLoading) System.Threading.Thread.Sleep(1);
+            const int maxWaitMs = 120_000;
+            int waited = 0;
+            while (hdr.IsLoading)
+            {
+                if (waited >= maxWaitMs)
+                {
+                    Console.WriteLine($"[IBLProcessor] HDR load timed out: {task.SourcePath}");
+                    task.LoadFailed = true;
+                    try { hdr.Dispose(); } catch { }
+                    return;
+                }
+                System.Threading.Thread.Sleep(1);
+                waited++;
+            }
+            if (hdr.Width <= 0 || hdr.Height <= 0)
+            {
+                Console.WriteLine($"[IBLProcessor] HDR decode empty: {task.SourcePath}");
+                task.LoadFailed = true;
+                try { hdr.Dispose(); } catch { }
+                return;
+            }
             hdr.PrepareVulkanTexture();
             
             if (hdr.VulkanTexture == null) { task.LoadFailed = true; return; }

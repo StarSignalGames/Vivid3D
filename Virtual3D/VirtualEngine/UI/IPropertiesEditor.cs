@@ -982,6 +982,12 @@ namespace Virtual3D.UI
 
                 SyncBoundProperties();
 
+                if (_needsRebuild)
+                {
+                    _needsRebuild = false;
+                    PerformRebuildUI();
+                }
+
                 _propertiesContainer.RecalculateLayout();
 
                 // Sync properties container height to its content for scroller
@@ -1295,6 +1301,12 @@ namespace Virtual3D.UI
 
         public void RebuildUI()
         {
+            // Never rebuild mid-drop / mid-ProcessInput — destroys hit targets and makes DnD flaky.
+            if (_inUpdateLoop || GameUI.DragData != null || _isRebuilding)
+            {
+                _needsRebuild = true;
+                return;
+            }
             PerformRebuildUI();
         }
 
@@ -2246,6 +2258,29 @@ namespace Virtual3D.UI
         private class PropertyRow : UIControl
         {
             public PropertyRowBackground? Bg { get; set; }
+
+            public override bool ProcessInput(bool inputConsumed = false)
+            {
+                // Claim sticky drop target before children run so release on label/preview
+                // still completes against this row instead of a no-op chrome control.
+                void ClaimStickyIfAccepting()
+                {
+                    if (GameUI.DragData == null || GameUI.DragData is IWindow || Bg == null)
+                        return;
+                    if (!UpdateLocalMouseHit())
+                        return;
+                    if (!Bg.IsDragOver)
+                        Bg.OnDragEnter(GameUI.DragData);
+                    if (Bg.IsDragOver)
+                        GameUI.DragDropTarget = Bg;
+                }
+
+                ClaimStickyIfAccepting();
+                bool result = base.ProcessInput(inputConsumed);
+                ClaimStickyIfAccepting();
+                return result;
+            }
+
             public override void OnDragEnter(object data)
             {
                 if (Bg != null) Bg.OnDragEnter(data);
@@ -2279,6 +2314,8 @@ namespace Virtual3D.UI
             public override void OnDragEnter(object data)
             {
                 OnDragEnterAction?.Invoke(data);
+                if (IsDragOver)
+                    GameUI.DragDropTarget = this;
             }
 
             public override void OnDragLeave(object data)
@@ -2287,6 +2324,8 @@ namespace Virtual3D.UI
                 // hover, ProcessInput clears our hover and fires OnDragLeave even though the
                 // pointer is still inside the row — keep the drop highlight until we truly leave.
                 if (UpdateLocalMouseHit())
+                    return;
+                if (Parent is PropertyRow row && row.UpdateLocalMouseHit())
                     return;
                 OnDragLeaveAction?.Invoke(data);
             }
@@ -2436,6 +2475,25 @@ namespace Virtual3D.UI
             if (string.IsNullOrEmpty(ext)) return false;
             ext = ext.ToLowerInvariant();
             return ext is ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp";
+        }
+
+        private static bool TryGetDragExtension(object data, out string ext, out DragContent? content)
+        {
+            content = null;
+            ext = "";
+            if (data is not DragContent dc || dc.IsFolder)
+                return false;
+            content = dc;
+            ext = dc.Extension;
+            if (string.IsNullOrEmpty(ext))
+                ext = System.IO.Path.GetExtension(dc.FilePath);
+            ext = (ext ?? "").ToLowerInvariant();
+            return !string.IsNullOrEmpty(ext);
+        }
+
+        private static bool CanAcceptImageDrag(object data)
+        {
+            return TryGetDragExtension(data, out string ext, out _) && IsImageExtension(ext);
         }
 
         private static string[] GetAcceptedExtensionsForProperty(PropertyData prop)
@@ -2749,12 +2807,13 @@ namespace Virtual3D.UI
                 preview.OnPathDropped = (path) => TryAssignMaterialToProperty(prop, preview, path);
 
                 WireRowDrop(bg,
-                    data => data is DragContent dc && !dc.IsFolder &&
-                            string.Equals(dc.Extension, ".cs", StringComparison.OrdinalIgnoreCase),
+                    data => TryGetDragExtension(data, out string ext, out _) &&
+                            string.Equals(ext, ".cs", StringComparison.OrdinalIgnoreCase),
                     data =>
                     {
-                        if (data is DragContent dc && !dc.IsFolder &&
-                            string.Equals(dc.Extension, ".cs", StringComparison.OrdinalIgnoreCase))
+                        if (TryGetDragExtension(data, out string ext, out DragContent? dc) &&
+                            string.Equals(ext, ".cs", StringComparison.OrdinalIgnoreCase) &&
+                            dc != null)
                             TryAssignMaterialToProperty(prop, preview, Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath));
                     });
 
@@ -2775,18 +2834,16 @@ namespace Virtual3D.UI
                     RebuildUI();
                 };
                 WireRowDrop(bg,
-                    data => data is DragContent dc && !dc.IsFolder &&
-                            IsImageExtension(dc.Extension),
+                    CanAcceptImageDrag,
                     data =>
                     {
-                        if (data is DragContent dc && !dc.IsFolder && IsImageExtension(dc.Extension))
-                        {
-                            string path = Core.ResourceManager.NormalizePath(dc.FilePath);
-                            var newTex = Core.ResourceManager.LoadTexture(path);
-                            CaptureMultiEditBaselines(prop);
-                            WritePropertyToAllTargets(prop, newTex);
-                            RebuildUI();
-                        }
+                        if (!CanAcceptImageDrag(data) || data is not DragContent dc)
+                            return;
+                        string path = Core.ResourceManager.NormalizePath(dc.FilePath);
+                        var newTex = Core.ResourceManager.LoadTexture(path);
+                        CaptureMultiEditBaselines(prop);
+                        WritePropertyToAllTargets(prop, newTex);
+                        RebuildUI();
                     });
                 row.AddChild(preview);
                 binders.Add(new PropertyBinder { Property = prop, Control = preview, Background = bg });
@@ -3429,6 +3486,9 @@ namespace Virtual3D.UI
                 
                 valArea.AddChild(vrow);
             }
+
+            if (valArea.Children.Count == 0)
+                valArea.IgnoresHitTest = true;
 
             targetContainer.AddChild(row);
         }

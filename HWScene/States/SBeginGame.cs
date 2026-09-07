@@ -14,8 +14,11 @@ namespace Y.States
         public override void InitState()
         {
             base.InitState();
-            Console.WriteLine("[SBeginGame] Loading opening scene s1.scene");
-            SetScene("s2.scene");
+            Virtual3D.Core.MemDiag.Checkpoint("SBeginGame.InitState before SetScene");
+            Console.WriteLine("[SBeginGame] Loading opening scene s2rt.scene");
+            SetLoadingUI("ui/loading.ui");
+            SetScene("s2rt.scene");
+            Virtual3D.Core.MemDiag.Checkpoint("SBeginGame.InitState after SetScene");
 
             // Ensure look/grab even when previewing from the editor (Mode=Editor, RunMode=Playing).
             ProjectInfo.CurrentRunMode = RunMode.Playing;
