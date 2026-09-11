@@ -118,16 +118,18 @@ namespace Virtual3D.UI
         private void PopulateCommands()
         {
             // Core library commands
-            AddCommand("Themes: Switch to Dark Theme", () => { GameUI.CurrentTheme = new ThemeDark(); SaveTheme(ThemeKind.Dark); });
-            AddCommand("Themes: Switch to Light Theme", () => { GameUI.CurrentTheme = new ThemeLight(); SaveTheme(ThemeKind.Light); });
-            AddCommand("Themes: Switch to Arcade Theme", () => { GameUI.CurrentTheme = new ThemeArcade(); SaveTheme(ThemeKind.Arcade); });
-            AddCommand("Themes: Switch to Sky Theme", () => { GameUI.CurrentTheme = new ThemeSky(); SaveTheme(ThemeKind.Sky); });
-            AddCommand("Themes: Switch to Beauty Theme", () => { GameUI.CurrentTheme = new ThemeBeauty(); SaveTheme(ThemeKind.Beauty); });
-            AddCommand("Themes: Switch to Station Theme", () => { GameUI.CurrentTheme = new ThemeStation(); SaveTheme(ThemeKind.Station); });
-            AddCommand("Themes: Switch to One Theme", () => { GameUI.CurrentTheme = new ThemeOne(); SaveTheme(ThemeKind.One); });
-            AddCommand("Themes: Switch to Dark Pro Theme", () => { GameUI.CurrentTheme = new ThemeDarkPro(); SaveTheme(ThemeKind.DarkPro); });
-            AddCommand("Themes: Switch to Metal Theme", () => { GameUI.CurrentTheme = new ThemeMetal(); SaveTheme(ThemeKind.Metal); });
-            AddCommand("Themes: Switch to Solid Theme", () => { GameUI.CurrentTheme = new ThemeSolid(); SaveTheme(ThemeKind.Solid); });
+            AddCommand("Themes: Switch to Dark Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Dark); SaveTheme(ThemeKind.Dark); });
+            AddCommand("Themes: Switch to Dark Flat Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.DarkFlat); SaveTheme(ThemeKind.DarkFlat); });
+            AddCommand("Themes: Switch to Light Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Light); SaveTheme(ThemeKind.Light); });
+            AddCommand("Themes: Switch to Light Flat Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.LightFlat); SaveTheme(ThemeKind.LightFlat); });
+            AddCommand("Themes: Switch to Arcade Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Arcade); SaveTheme(ThemeKind.Arcade); });
+            AddCommand("Themes: Switch to Sky Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Sky); SaveTheme(ThemeKind.Sky); });
+            AddCommand("Themes: Switch to Beauty Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Beauty); SaveTheme(ThemeKind.Beauty); });
+            AddCommand("Themes: Switch to Station Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Station); SaveTheme(ThemeKind.Station); });
+            AddCommand("Themes: Switch to One Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.One); SaveTheme(ThemeKind.One); });
+            AddCommand("Themes: Switch to Dark Pro Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.DarkPro); SaveTheme(ThemeKind.DarkPro); });
+            AddCommand("Themes: Switch to Metal Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Metal); SaveTheme(ThemeKind.Metal); });
+            AddCommand("Themes: Switch to Solid Theme", () => { GameUI.CurrentTheme = ThemeFactory.Create(ThemeKind.Solid); SaveTheme(ThemeKind.Solid); });
 
             // Undo / Redo
             AddCommand("Edit: Undo", () => HistoryManager.Undo());

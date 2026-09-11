@@ -1124,20 +1124,7 @@ namespace Virtual3D.Draw
             if (_gtaoMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _gtaoMemory, null);
             _gtaoView = default; _gtaoImage = default; _gtaoMemory = default;
 
-            if (_froxelView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelView, null);
-            if (_froxelImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelImage, null);
-            if (_froxelMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelMemory, null);
-            _froxelView = default; _froxelImage = default; _froxelMemory = default;
-
-            if (_froxelBlurredView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelBlurredView, null);
-            if (_froxelBlurredImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelBlurredImage, null);
-            if (_froxelBlurredMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelBlurredMemory, null);
-            _froxelBlurredView = default; _froxelBlurredImage = default; _froxelBlurredMemory = default;
-
-            if (_froxelHistoryView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelHistoryView, null);
-            if (_froxelHistoryImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelHistoryImage, null);
-            if (_froxelHistoryMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelHistoryMemory, null);
-            _froxelHistoryView = default; _froxelHistoryImage = default; _froxelHistoryMemory = default;
+            DisposeFroxelResources();
 
             if (_volBlueNoiseView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _volBlueNoiseView, null);
             if (_volBlueNoiseImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _volBlueNoiseImage, null);
@@ -2123,6 +2110,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _denoiseMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _denoiseImage, _denoiseMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"rt.Denoise {_renderWidth}x{_renderHeight}", (long)reqs.Size); } catch { }
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _denoiseImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _denoiseImageView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _denoiseImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2136,6 +2124,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _historyMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _historyImage, _historyMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"rt.History {_renderWidth}x{_renderHeight}", (long)reqs.Size); } catch { }
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyImageView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2150,6 +2139,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _historyNormalMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _historyNormalImage, _historyNormalMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"rt.HistoryNormal {_renderWidth}x{_renderHeight}", (long)reqs.Size); } catch { }
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyNormalImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16B16A16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyNormalView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyNormalImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2163,6 +2153,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _historyVarianceMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _historyVarianceImage, _historyVarianceMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"rt.HistoryVariance {_renderWidth}x{_renderHeight}", (long)reqs.Size); } catch { }
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _historyVarianceImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _historyVarianceView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _historyVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2176,6 +2167,7 @@ namespace Virtual3D.Draw
             var allocInfo = new MemoryAllocateInfo { SType = StructureType.MemoryAllocateInfo, AllocationSize = reqs.Size, MemoryTypeIndex = FindMemoryType(reqs.MemoryTypeBits, MemoryPropertyFlags.DeviceLocalBit) };
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out _renderVarianceMemory);
             _ctx.Vk.BindImageMemory(_ctx.Device, _renderVarianceImage, _renderVarianceMemory, 0);
+            try { ResourceLoadTrace.NoteGpuResource($"rt.RenderVariance {_renderWidth}x{_renderHeight}", (long)reqs.Size); } catch { }
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderVarianceImage, ViewType = ImageViewType.Type2D, Format = Format.R16G16Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderVarianceView);
             ExecuteOneTimeCommands(cmd => { var barrier = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.General, Image = _renderVarianceImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit }; VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 1, &barrier); });
@@ -2228,6 +2220,15 @@ namespace Virtual3D.Draw
 
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
 
+            try
+            {
+                ResourceLoadTrace.NoteGpuResource(
+                    $"rt.Image {width}x{height} {format}",
+                    (long)memReqs.Size,
+                    samples == SampleCountFlags.Count1Bit ? null : $"samples={samples}");
+            }
+            catch { /* ignore */ }
+
             return (image, memory, memReqs.Size);
         }
 
@@ -2276,10 +2277,18 @@ namespace Virtual3D.Draw
 
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
 
+            try
+            {
+                ResourceLoadTrace.NoteGpuResource(
+                    $"rt.MipImage {width}x{height} mips={mipLevels} {format}",
+                    (long)memReqs.Size);
+            }
+            catch { /* ignore */ }
+
             return (image, memory, memReqs.Size);
         }
 
-        private (Image image, DeviceMemory memory, ulong size) CreateInternalImage3D(uint width, uint height, uint depth, Format format, ImageUsageFlags usage)
+        private (Image image, DeviceMemory memory, ulong size) CreateInternalImage3D(uint width, uint height, uint depth, Format format, ImageUsageFlags usage, string? liveName = null)
         {
             bool isConcurrent = _ctx.QueueFamilyIndex != _ctx.ComputeQueueFamilyIndex;
             uint* queueFamilyIndices = stackalloc uint[2];
@@ -2324,6 +2333,13 @@ namespace Virtual3D.Draw
 
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
 
+            try
+            {
+                string name = liveName ?? $"rt.Image3D {width}x{height}x{depth} {format}";
+                ResourceLoadTrace.NoteGpuResource(name, (long)memReqs.Size, "froxel/volume", replaceLive: liveName != null);
+            }
+            catch { /* ignore */ }
+
             return (image, memory, memReqs.Size);
         }
 
@@ -2346,25 +2362,44 @@ namespace Virtual3D.Draw
 
         private void CreateFroxelImage()
         {
+            // Always allocate full froxel volumes here. Lazy placeholder→upgrade mid-frame
+            // destroyed ImageViews already written into deferred/skybox descriptor sets and
+            // produced a pure-black Scene View (sampler3D bound to freed views).
             ComputeFroxelDimensions(_renderWidth, _renderHeight, out _froxelWidth, out _froxelHeight);
             var froxelUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit;
 
-            (_froxelImage, _froxelMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
+            (_froxelImage, _froxelMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.Current");
             _froxelView = CreateView3D(_froxelImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General); });
-            Console.WriteLine($"[VulkanRTManager] FroxelImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelImage.Handle:x}");
 
-            (_froxelBlurredImage, _froxelBlurredMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
+            (_froxelBlurredImage, _froxelBlurredMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.Blurred");
             _froxelBlurredView = CreateView3D(_froxelBlurredImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelBlurredImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
-            Console.WriteLine($"[VulkanRTManager] FroxelBlurredImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelBlurredImage.Handle:x}");
 
-            (_froxelHistoryImage, _froxelHistoryMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage);
+            (_froxelHistoryImage, _froxelHistoryMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.History");
             _froxelHistoryView = CreateView3D(_froxelHistoryImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelHistoryImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
-            Console.WriteLine($"[VulkanRTManager] FroxelHistoryImage {_froxelWidth}x{_froxelHeight}x{FroxelDepth} handle: 0x{_froxelHistoryImage.Handle:x}");
 
+            Console.WriteLine($"[VulkanRTManager] FroxelImages {_froxelWidth}x{_froxelHeight}x{FroxelDepth}");
             EnsureVolBlueNoise();
+        }
+
+        private void DisposeFroxelResources()
+        {
+            if (_froxelView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelView, null);
+            if (_froxelImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelImage, null);
+            if (_froxelMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelMemory, null);
+            _froxelView = default; _froxelImage = default; _froxelMemory = default;
+
+            if (_froxelBlurredView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelBlurredView, null);
+            if (_froxelBlurredImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelBlurredImage, null);
+            if (_froxelBlurredMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelBlurredMemory, null);
+            _froxelBlurredView = default; _froxelBlurredImage = default; _froxelBlurredMemory = default;
+
+            if (_froxelHistoryView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _froxelHistoryView, null);
+            if (_froxelHistoryImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelHistoryImage, null);
+            if (_froxelHistoryMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelHistoryMemory, null);
+            _froxelHistoryView = default; _froxelHistoryImage = default; _froxelHistoryMemory = default;
         }
 
         private void EnsureVolBlueNoise()
@@ -5313,10 +5348,11 @@ namespace Virtual3D.Draw
             return dst;
         }
 
-        private bool TryCreateTextureImage(uint w, uint h, uint mipLevels, Format format, out Image image, out DeviceMemory memory)
+        private bool TryCreateTextureImage(uint w, uint h, uint mipLevels, Format format, out Image image, out DeviceMemory memory, out ulong allocatedBytes)
         {
             image = default;
             memory = default;
+            allocatedBytes = 0;
 
             var imgInfo = new ImageCreateInfo
             {
@@ -5378,6 +5414,7 @@ namespace Virtual3D.Draw
                 return false;
             }
 
+            allocatedBytes = reqs.Size;
             return true;
         }
 
@@ -5434,6 +5471,7 @@ namespace Virtual3D.Draw
             DeviceMemory memory = default;
             uint mipLevels = 1;
             bool generateMipmaps = false;
+            ulong allocatedBytes = 0;
 
             // Create + allocate; on OOM keep halving until 1x1 so bake does not crash.
             while (true)
@@ -5441,7 +5479,7 @@ namespace Virtual3D.Draw
                 generateMipmaps = tex.GenerateMipmaps && w > 1 && h > 1;
                 mipLevels = generateMipmaps ? (uint)(Math.Floor(Math.Log2(Math.Max(w, h))) + 1) : 1u;
 
-                if (TryCreateTextureImage(w, h, mipLevels, format, out image, out memory))
+                if (TryCreateTextureImage(w, h, mipLevels, format, out image, out memory, out allocatedBytes))
                     break;
 
                 if (w <= 1 && h <= 1)
@@ -5533,8 +5571,16 @@ namespace Virtual3D.Draw
             // Full-res CPU mirrors are no longer needed once the GPU copy exists (game builds).
             if (ProjectInfo.Mode == EngineMode.Game)
                 tex.ReleaseRetainedCpuPixels();
-            if (w * h * 4 >= 1024 * 1024)
-                MemDiag.Alloc("texture.GPU", (long)w * h * 4L, $"{tex.Path ?? "unknown"} {w}x{h} mips={mipLevels}");
+            if (allocatedBytes >= 1024 * 1024)
+                MemDiag.Alloc("texture.GPU", (long)allocatedBytes, $"{tex.Path ?? "unknown"} {w}x{h} mips={mipLevels}");
+            try
+            {
+                long gpuBytes = allocatedBytes > 0
+                    ? (long)allocatedBytes
+                    : ResourceLoadTrace.EstimateMipChainBytes((int)w, (int)h, (int)mipLevels);
+                ResourceLoadTrace.NoteTextureGpu(tex.Path, (int)w, (int)h, (int)mipLevels, gpuBytes, tex.IsGuiPreview);
+            }
+            catch { /* ignore */ }
             _descriptorsDirty[0] = true;
             _descriptorsDirty[1] = true;
         }

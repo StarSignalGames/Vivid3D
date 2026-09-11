@@ -9,9 +9,11 @@ namespace Virtual3D.UI
         public static UITheme Create(ThemeKind kind) => kind switch
         {
             ThemeKind.Dark => new ThemeDark(),
+            ThemeKind.DarkFlat => new ThemeDarkFlat(),
             ThemeKind.Arcade => new ThemeArcade(),
             ThemeKind.Sky => new ThemeSky(),
             ThemeKind.Light => new ThemeLight(),
+            ThemeKind.LightFlat => new ThemeLightFlat(),
             ThemeKind.Beauty => new ThemeBeauty(),
             ThemeKind.Station => new ThemeStation(),
             ThemeKind.One => new ThemeOne(),
@@ -25,6 +27,7 @@ namespace Virtual3D.UI
         {
             ThemeArcade => ThemeKind.Arcade,
             ThemeSky => ThemeKind.Sky,
+            ThemeLightFlat => ThemeKind.LightFlat,
             ThemeLight => ThemeKind.Light,
             ThemeBeauty => ThemeKind.Beauty,
             ThemeStation => ThemeKind.Station,
@@ -32,6 +35,7 @@ namespace Virtual3D.UI
             ThemeDarkPro => ThemeKind.DarkPro,
             ThemeMetal => ThemeKind.Metal,
             ThemeSolid => ThemeKind.Solid,
+            ThemeDarkFlat => ThemeKind.DarkFlat,
             ThemeDark => ThemeKind.Dark,
             _ => ThemeKind.Dark
         };

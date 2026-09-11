@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
+using Virtual3D.Core;
 using Virtual3D.Vulkan;
 
 namespace Virtual3D.Draw
@@ -1119,6 +1120,11 @@ namespace Virtual3D.Draw
             };
             _ctx.Vk.AllocateMemory(_ctx.Device, &alloc, null, out memory);
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
+            try
+            {
+                ResourceLoadTrace.NoteGpuResource($"cloud.Image2D {w}x{h} {format}", (long)reqs.Size, "cloud", replaceLive: false);
+            }
+            catch { /* ignore */ }
             var viewInfo = new ImageViewCreateInfo
             {
                 SType = StructureType.ImageViewCreateInfo,
@@ -1155,6 +1161,11 @@ namespace Virtual3D.Draw
             };
             _ctx.Vk.AllocateMemory(_ctx.Device, &alloc, null, out memory);
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
+            try
+            {
+                ResourceLoadTrace.NoteGpuResourceLive($"cloud.DensityVolume {w}x{h}x{d} {format}", (long)reqs.Size, "cloud density");
+            }
+            catch { /* ignore */ }
             var viewInfo = new ImageViewCreateInfo
             {
                 SType = StructureType.ImageViewCreateInfo,

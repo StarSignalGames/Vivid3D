@@ -546,10 +546,18 @@ namespace Virtual3D.Draw
                 ? Virtual3D.Graphics.GPUMemoryUsage.HostVisible
                 : Virtual3D.Graphics.GPUMemoryUsage.DeviceLocal;
 
-            if (!string.IsNullOrEmpty(diagName) && size >= 1024 * 1024)
+            if (!string.IsNullOrEmpty(diagName) || size >= 256 * 1024)
             {
                 string hostOrDevice = memory == Virtual3D.Graphics.GPUMemoryUsage.HostVisible ? "HostVisible" : "DeviceLocal";
-                MemDiag.Alloc(diagName, (long)size, $"{hostOrDevice} usage={halUsage}");
+                string name = string.IsNullOrEmpty(diagName) ? $"buffer.{size}" : diagName!;
+                bool live = !string.IsNullOrEmpty(diagName);
+                if (size >= 1024 * 1024)
+                    MemDiag.Alloc(name, (long)size, $"{hostOrDevice} usage={halUsage}");
+                try
+                {
+                    ResourceLoadTrace.NoteGpuResource(name, (long)size, $"{hostOrDevice} usage={halUsage}", replaceLive: live);
+                }
+                catch { /* ignore */ }
             }
 
             return Graphics.CreateBuffer(new Virtual3D.Graphics.BufferDesc
@@ -1469,7 +1477,10 @@ namespace Virtual3D.Draw
             var envImageView = Renderer.EnvironmentMap?.VulkanTexture?.ImageView ?? default;
             var skyView = SampledCubeView(envImageView, _rt.DummyCubeView);
             var skyInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = skyView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
-            var froxelInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = Sampled2DView(GetFroxelSampleView(), _rt.Dummy2DView), ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            var skyFroxelView = GetFroxelSampleView();
+            if (skyFroxelView.Handle == 0)
+                skyFroxelView = _rt.FroxelBlurredView.Handle != 0 ? _rt.FroxelBlurredView : _rt.FroxelView;
+            var froxelInfo = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = skyFroxelView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
 
             ImageView transView = Sampled2DView(_atmosphereLuts?.Transmittance?.ImageView ?? default, _rt.Dummy2DView);
             ImageView multiView = Sampled2DView(_atmosphereLuts?.MultiScatter?.ImageView ?? default, _rt.Dummy2DView);
@@ -2002,6 +2013,12 @@ namespace Virtual3D.Draw
             if (_particleSystem == null)
                 return false;
 
+            // Defer expensive particle GPU pools/pipelines until emitters or scrub overlays need them.
+            bool hasEmitters = _particleSystem.RegisteredEmitterCount > 0;
+            bool hasScrub = _particleSystem.HasPinnedScrubParticles;
+            if (!hasEmitters && !hasScrub)
+                return false;
+
             EnsureParticlePipelines();
             if (!_particlePipelinesInitialized)
                 return false;
@@ -2020,8 +2037,8 @@ namespace Virtual3D.Draw
             // during seek raced in-flight draws and caused appear/disappear flicker.
             _particleSystem.PrepareScrubOverlayForDraw();
 
-            bool hasEmitters = _particleSystem.RegisteredEmitterCount > 0;
-            bool hasScrub = _particleSystem.HasPinnedScrubParticles;
+            hasEmitters = _particleSystem.RegisteredEmitterCount > 0;
+            hasScrub = _particleSystem.HasPinnedScrubParticles;
             if (!hasEmitters && !hasScrub)
                 return false;
 
@@ -3282,20 +3299,17 @@ namespace Virtual3D.Draw
             // (Bake can run before Current points at this renderer).
             _minimalToolPreview = minimalToolPreview;
             _enableParticles = enableParticles;
-            _maxGlobalVertices = _minimalToolPreview ? MINIMAL_GLOBAL_VERTICES : MAX_GLOBAL_VERTICES;
-            _maxGlobalIndices = _minimalToolPreview ? MINIMAL_GLOBAL_INDICES : MAX_GLOBAL_INDICES;
+            // Always start small; EnsureGlobalMeshCapacity grows toward MAX_* on demand.
+            _maxGlobalVertices = MINIMAL_GLOBAL_VERTICES;
+            _maxGlobalIndices = MINIMAL_GLOBAL_INDICES;
             {
                 ulong atlasBytes = (ulong)_maxGlobalVertices * (ulong)sizeof(RTVertex)
                     + (ulong)_maxGlobalIndices * 4ul;
                 MemDiag.Checkpoint($"RasterManager.ctor begin minimal={_minimalToolPreview} particles={_enableParticles} rt={_rt.RenderWidth}x{_rt.RenderHeight}");
-                MemDiag.Note($"RasterManager atlas plan: {_maxGlobalVertices:N0} verts / {_maxGlobalIndices:N0} indices (~{MemDiag.FormatMb((long)atlasBytes)})");
-            }
-            if (_minimalToolPreview)
-            {
-                ulong atlasMb = ((ulong)_maxGlobalVertices * (ulong)sizeof(RTVertex)
-                    + (ulong)_maxGlobalIndices * 4ul) / (1024ul * 1024ul);
+                MemDiag.Note($"RasterManager atlas plan: {_maxGlobalVertices:N0} verts / {_maxGlobalIndices:N0} indices (~{MemDiag.FormatMb((long)atlasBytes)}) grow-on-demand cap {MAX_GLOBAL_VERTICES:N0}/{MAX_GLOBAL_INDICES:N0}");
+                ulong atlasMb = atlasBytes / (1024ul * 1024ul);
                 Console.WriteLine(
-                    $"[VulkanRasterManager] Minimal tool preview pools: {_maxGlobalVertices} verts / {_maxGlobalIndices} indices (~{atlasMb} MB atlas)");
+                    $"[VulkanRasterManager] Mesh atlas start: {_maxGlobalVertices} verts / {_maxGlobalIndices} indices (~{atlasMb} MB; grows to {MAX_GLOBAL_VERTICES:N0}/{MAX_GLOBAL_INDICES:N0})");
             }
 
             rt.EnsureDeferredGBufferSynced();
@@ -3372,7 +3386,7 @@ namespace Virtual3D.Draw
 
             if (!_minimalToolPreview || _enableParticles)
             {
-                MemDiag.Note("RasterManager creating ParticleSystemManager maxParticles=262144");
+                MemDiag.Note("RasterManager creating ParticleSystemManager maxParticles=262144 (GPU pools lazy)");
                 _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: 262_144, maxSpawnRequests: 2048, maxAliveIndices: 262_144);
                 MemDiag.Checkpoint("RasterManager after ParticleSystemManager");
                 _rainGpu = new RainWeatherGpu(rt);
@@ -5030,10 +5044,17 @@ namespace Virtual3D.Draw
             if (needV <= _maxGlobalVertices && needI <= _maxGlobalIndices)
                 return true;
 
+            if (needV > MAX_GLOBAL_VERTICES || needI > MAX_GLOBAL_INDICES)
+            {
+                MemoryPressure.NotifyExhausted(
+                    $"Mesh GPU atlas hard cap exceeded (need {needV:N0} verts / {needI:N0} indices; max {MAX_GLOBAL_VERTICES:N0}/{MAX_GLOBAL_INDICES:N0}).");
+                return false;
+            }
+
             int newV = _maxGlobalVertices;
             int newI = _maxGlobalIndices;
-            if (needV > newV) newV = NextAtlasCapacity(newV, needV);
-            if (needI > newI) newI = NextAtlasCapacity(newI, needI);
+            if (needV > newV) newV = Math.Min(MAX_GLOBAL_VERTICES, NextAtlasCapacity(newV, needV));
+            if (needI > newI) newI = Math.Min(MAX_GLOBAL_INDICES, NextAtlasCapacity(newI, needI));
             return TryGrowGlobalMeshBuffers(newV, newI);
         }
 
@@ -5048,11 +5069,13 @@ namespace Virtual3D.Draw
                 newVerts = CreateBuffer(
                     (ulong)newMaxVerts * (ulong)sizeof(RTVertex),
                     BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.VertexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
-                    MemoryPropertyFlags.DeviceLocalBit);
+                    MemoryPropertyFlags.DeviceLocalBit,
+                    "atlas.GlobalVertices");
                 newIndices = CreateBuffer(
                     (ulong)newMaxIndices * 4ul,
                     BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.ShaderDeviceAddressBit,
-                    MemoryPropertyFlags.DeviceLocalBit);
+                    MemoryPropertyFlags.DeviceLocalBit,
+                    "atlas.GlobalIndices");
             }
             catch (Exception ex) when (ex is GpuOutOfMemoryException or OutOfMemoryException)
             {
@@ -8103,7 +8126,8 @@ namespace Virtual3D.Draw
 
             if (!Renderer.EnableVolumetricFog || minimalPreview)
             {
-                TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
+                if (_rt.FroxelImage.Handle != 0)
+                    TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
             }
 
             // G-buffer samplers must be updated before any pass binds _clusteredGDescriptorSets this frame.
@@ -10127,7 +10151,11 @@ namespace Virtual3D.Draw
             // BRDF LUT must clamp — repeat would smear the integration edges
             var brdfSampler = _rt.BloomSampler.Handle != 0 ? _rt.BloomSampler : _rt.Sampler;
             imageInfos[6] = new DescriptorImageInfo { Sampler = brdfSampler, ImageView = brdfView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
-            imageInfos[7] = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = Sampled2DView(GetFroxelSampleView(), _rt.Dummy2DView), ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
+            // Froxel volume is sampler3D — never fall back to Dummy2DView (wrong view type → black).
+            var froxelView = GetFroxelSampleView();
+            if (froxelView.Handle == 0)
+                froxelView = _rt.FroxelBlurredView.Handle != 0 ? _rt.FroxelBlurredView : _rt.FroxelView;
+            imageInfos[7] = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = froxelView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
             imageInfos[8] = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = Sampled2DView(HalImageView(GBuffer.GtaoView), _rt.Dummy2DView), ImageLayout = ImageLayout.General };
 
             _rt.EnvMapView = envFallback;

@@ -243,6 +243,7 @@ namespace Virtual3D.Core
             if (DisableSplash) return;
             if (_isSplashActive || _hasShownSplash) return;
             Console.WriteLine("[Splash] Starting Splash Screen...");
+            Virtual3D.Core.ResourceLoadTrace.SetSection("Splash");
             _preSplashState = WindowState;
             _splashElapsed = 0;
             _isSplashInitComplete = false;
@@ -314,6 +315,9 @@ namespace Virtual3D.Core
             _splashImage?.Dispose();
             _splashImage = null;
 
+            // Warm VRAM overlay off-thread before the first post-splash FPS draw.
+            try { Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine(); } catch { }
+
             WindowState = WindowState.Maximized;
             WindowBorder = WindowBorder.Resizable;
         }
@@ -336,6 +340,8 @@ namespace Virtual3D.Core
 
             Virtual3D.Core.GameManager.StateHost = this;
             state.Window = this;
+            // Attribute loads during InitState to this section (must be set before InitState).
+            Virtual3D.Core.ResourceLoadTrace.SetSection(Virtual3D.Core.ResourceLoadTrace.SectionForState(state));
             _stateStack.Push(state);
             state.InitState();
             SyncActiveStateContext();
@@ -367,11 +373,14 @@ namespace Virtual3D.Core
             if (_stateStack.Count > 0)
             {
                 Virtual3D.Core.GameManager.StateHost = this;
-                GameManager.CurrentUI = _stateStack.Peek().UI;
+                var top = _stateStack.Peek();
+                GameManager.CurrentUI = top.UI;
+                Virtual3D.Core.ResourceLoadTrace.SetSection(Virtual3D.Core.ResourceLoadTrace.SectionForState(top));
             }
             else
             {
                 GameManager.CurrentUI = null;
+                Virtual3D.Core.ResourceLoadTrace.SetSection("None");
             }
         }
 
@@ -571,22 +580,33 @@ namespace Virtual3D.Core
                 return;
 
             string fpsText = $"FPS: {_currentFps}";
+            string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
             const float textScale = 2.8f * 0.4f;
-            Vector2 textSize = font.MeasureString(fpsText, textScale);
+            const float lineGap = 2f;
+            Vector2 fpsSize = font.MeasureString(fpsText, textScale);
+            Vector2 vramSize = vramText != null ? font.MeasureString(vramText, textScale) : Vector2.Zero;
+            float contentW = MathF.Max(fpsSize.X, vramSize.X);
+            float lineH = MathF.Max(font.Height * textScale, fpsSize.Y);
+            float contentH = lineH + (vramText != null ? lineGap + lineH : 0f);
             const float padX = 8f;
             const float padY = 5f;
-            float x = ClientSize.X - textSize.X - 20.0f;
+            float xRight = ClientSize.X - 20.0f;
             float y = 35.0f;
             // DrawString treats Y as the glyph baseline; Ascent is the rise above it.
             float top = y - font.Ascent * textScale;
-            float lineH = MathF.Max(font.Height * textScale, textSize.Y);
+            float boxX = xRight - contentW - padX;
             renderer.DrawRect(
-                new Vector2(x - padX, top - padY),
-                new Vector2(textSize.X + padX * 2f, lineH + padY * 2f),
+                new Vector2(boxX, top - padY),
+                new Vector2(contentW + padX * 2f, contentH + padY * 2f),
                 new Vector4(0.32f, 0.32f, 0.32f, 1f),
                 null,
                 Draw.BlendMode.Solid);
-            font.DrawString(renderer, fpsText, new Vector2(x, y), textScale, new Vector4(0, 1, 0, 1));
+            font.DrawString(renderer, fpsText, new Vector2(xRight - fpsSize.X, y), textScale, new Vector4(0, 1, 0, 1));
+            if (vramText != null)
+            {
+                float vramY = y + lineH + lineGap;
+                font.DrawString(renderer, vramText, new Vector2(xRight - vramSize.X, vramY), textScale, new Vector4(0.55f, 0.95f, 0.55f, 1f));
+            }
         }
 
 

@@ -885,6 +885,16 @@ namespace Virtual3D.Draw
             _ctx.Vk.AllocateMemory(_ctx.Device, &allocInfo, null, out var memory);
             _ctx.Vk.BindImageMemory(_ctx.Device, image, memory, 0);
 
+            try
+            {
+                string kind = isCube ? "cube" : "2d";
+                ResourceLoadTrace.NoteGpuResourceLive(
+                    $"ibl.{kind} {w}x{h} mips={mips} layers={layers} {format}",
+                    (long)reqs.Size,
+                    isCube ? "IBL cube" : "IBL");
+            }
+            catch { /* ignore */ }
+
             var viewInfo = new ImageViewCreateInfo
             {
                 SType = StructureType.ImageViewCreateInfo,

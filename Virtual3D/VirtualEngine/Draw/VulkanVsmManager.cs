@@ -509,6 +509,12 @@ namespace Virtual3D.Draw
             _vk.AllocateMemory(_device, &allocInfo, null, out DepthAtlasMemory);
             _vk.BindImageMemory(_device, DepthAtlasImage, DepthAtlasMemory, 0);
 
+            try
+            {
+                ResourceLoadTrace.NoteGpuResourceLive("vsm.DepthAtlas", (long)memReqs.Size, $"{res}x{res} D32");
+            }
+            catch { /* ignore */ }
+
             var viewInfo = new ImageViewCreateInfo
             {
                 SType = StructureType.ImageViewCreateInfo,

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU;x64</Platforms>
@@ -82,12 +82,10 @@
   </ItemGroup>
 
   <Target Name="ValidateInstallerEngineContent" BeforeTargets="Build">
-    <Error Condition="!Exists('data\engine.content') or !Exists('data\engine.index')"
-           Text="Missing prebuilt engine VFS. Place engine.content and engine.index in AppInstaller\data\ before building the installer." />
+    <Error Condition="!Exists('data\engine.content') or !Exists('data\engine.index')" Text="Missing prebuilt engine VFS. Place engine.content and engine.index in AppInstaller\data\ before building the installer." />
   </Target>
 
-  <Target Name="AppendInstallPayload" AfterTargets="Publish"
-          Condition="'$(PublishSingleFile)' == 'true' and Exists('payload\Virtual3DAppInstaller.zip')">
+  <Target Name="AppendInstallPayload" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true' and Exists('payload\Virtual3DAppInstaller.zip')">
     <PropertyGroup>
       <_PublishedInstallerExe>$(PublishDir)$(AssemblyName).exe</_PublishedInstallerExe>
     </PropertyGroup>

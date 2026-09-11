@@ -1,3 +1,6 @@
+11/09/2026 - Fixed pure-black Scene View after froxel lazy-init (placeholder upgrade freed ImageViews still in deferred/skybox descriptors)
+11/09/2026 - Hub stuck on stretched splash: GpuVramMonitor PDH init no longer blocks render thread after EndSplash
+11/09/2026 - AI chat: multiline GenImage prompts joined; image blocks included in scroll height; strip SD debug spam
 07/09/2026 - GUI designer: defer gizmo recreate while gizmo has mouse lock (history mid-ProcessInput); null-safe selection; repair OwnerUI instead of false-clear
 07/09/2026 - DragPreviewManager.LateFrame: stop bare EndDrag after post-UI LMB sync (was cancelling SceneImage/Tex2D drops without OnDrop)
 07/09/2026 - Property DnD: DragContent drops only complete on sticky DragDropTarget (random chrome no longer EndDrag/cancels SceneImage drops)

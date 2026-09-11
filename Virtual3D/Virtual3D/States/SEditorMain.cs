@@ -190,16 +190,7 @@ namespace VirtualEditor.States
                 TextScale = 0.7f
             };
 
-            if (GameUI.CurrentTheme is ThemeDark) themeSelector.SelectedValue = ThemeKind.Dark;
-            else if (GameUI.CurrentTheme is ThemeArcade) themeSelector.SelectedValue = ThemeKind.Arcade;
-            else if (GameUI.CurrentTheme is ThemeSky) themeSelector.SelectedValue = ThemeKind.Sky;
-            else if (GameUI.CurrentTheme is ThemeLight) themeSelector.SelectedValue = ThemeKind.Light;
-            else if (GameUI.CurrentTheme is ThemeBeauty) themeSelector.SelectedValue = ThemeKind.Beauty;
-            else if (GameUI.CurrentTheme is ThemeStation) themeSelector.SelectedValue = ThemeKind.Station;
-            else if (GameUI.CurrentTheme is ThemeOne) themeSelector.SelectedValue = ThemeKind.One;
-            else if (GameUI.CurrentTheme is ThemeDarkPro) themeSelector.SelectedValue = ThemeKind.DarkPro;
-            else if (GameUI.CurrentTheme is ThemeMetal) themeSelector.SelectedValue = ThemeKind.Metal;
-            else if (GameUI.CurrentTheme is ThemeSolid) themeSelector.SelectedValue = ThemeKind.Solid;
+            themeSelector.SelectedValue = ThemeFactory.KindOf(GameUI.CurrentTheme);
 
             themeSelector.OnValueChanged = val =>
             {
@@ -277,20 +268,7 @@ namespace VirtualEditor.States
 
         private static void ApplyThemeKind(ThemeKind kind)
         {
-            GameUI.CurrentTheme = kind switch
-            {
-                ThemeKind.Dark => new ThemeDark(),
-                ThemeKind.Arcade => new ThemeArcade(),
-                ThemeKind.Sky => new ThemeSky(),
-                ThemeKind.Light => new ThemeLight(),
-                ThemeKind.Beauty => new ThemeBeauty(),
-                ThemeKind.Station => new ThemeStation(),
-                ThemeKind.One => new ThemeOne(),
-                ThemeKind.DarkPro => new ThemeDarkPro(),
-                ThemeKind.Metal => new ThemeMetal(),
-                ThemeKind.Solid => new ThemeSolid(),
-                _ => new ThemeDark()
-            };
+            GameUI.CurrentTheme = ThemeFactory.Create(kind);
         }
 
         private void SelectProjectPath()

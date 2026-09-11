@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU;x64</Platforms>
@@ -36,6 +36,9 @@
     <Content Include="Locales\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="ModelBase.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="game\UI\IBMPlexSans-Regular.ttf">
       <Link>game\UI\IBMPlexSans-Regular.ttf</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -52,6 +55,8 @@
   <Import Project="..\VirtualEngine\NativeToolBuild.targets" />
   <Import Project="..\VirtualEngine\EngineContentBuild.targets" />
   <ItemGroup>
+    <PackageReference Include="LLamaSharp" Version="0.27.0" />
+    <PackageReference Include="LLamaSharp.Backend.Vulkan" Version="0.27.0" />
     <PackageReference Include="ManagedBass" Version="4.0.2" />
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260302" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260302" />
@@ -61,5 +66,33 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+
+  <!-- Build SdWorker then copy exe + Vulkan natives next to the editor (no ProjectReference —
+       that tried to copy AnyCPU Debug outputs and caused MSB3030). -->
+  <Target Name="BuildAndCopySdWorker" AfterTargets="Build">
+    <PropertyGroup>
+      <_SdPlatform Condition="'$(Platform)' == 'AnyCPU' or '$(Platform)' == ''">x64</_SdPlatform>
+      <_SdPlatform Condition="'$(Platform)' != 'AnyCPU' and '$(Platform)' != ''">$(Platform)</_SdPlatform>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\SdWorker\SdWorker.csproj"
+             Properties="Configuration=$(Configuration);Platform=$(_SdPlatform)"
+             Targets="Build" />
+    <PropertyGroup>
+      <_SdWorkerOut>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\SdWorker\bin\$(_SdPlatform)\$(Configuration)\net11.0-windows'))</_SdWorkerOut>
+      <_SdWorkerOutAny>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\SdWorker\bin\$(Configuration)\net11.0-windows'))</_SdWorkerOutAny>
+      <_SdWorkerSrc Condition="Exists('$(_SdWorkerOut)\SdWorker.exe')">$(_SdWorkerOut)</_SdWorkerSrc>
+      <_SdWorkerSrc Condition="'$(_SdWorkerSrc)' == '' and Exists('$(_SdWorkerOutAny)\SdWorker.exe')">$(_SdWorkerOutAny)</_SdWorkerSrc>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_SdWorkerSrc)' != ''">
+      <_SdWorkerFiles Include="$(_SdWorkerSrc)\**\*.*" />
+    </ItemGroup>
+    <MakeDir Directories="$(TargetDir)SdWorker" Condition="'$(_SdWorkerSrc)' != ''" />
+    <Copy SourceFiles="@(_SdWorkerFiles)"
+          DestinationFiles="@(_SdWorkerFiles->'$(TargetDir)SdWorker\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"
+          Condition="'$(_SdWorkerSrc)' != ''" />
+    <Error Text="SdWorker.exe was not produced under $(_SdWorkerOut) or $(_SdWorkerOutAny)."
+           Condition="'$(_SdWorkerSrc)' == ''" />
+  </Target>
 
 </Project>

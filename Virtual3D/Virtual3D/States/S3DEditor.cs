@@ -54,6 +54,7 @@ namespace VirtualEditor.States
         private IConsoleWindow? _consoleWindow;
         private IInternetRadioWindow? _radioWindow;
         private INesPlayerWindow?     _nesPlayerWindow;
+        private IAIChatWindow?        _aiChatWindow;
         private VirtualEditor.UI.ITerrainTools? _terrainToolsWindow;
         private VirtualEditor.UI.IDecalEditor? _decalEditorWindow;
 
@@ -890,10 +891,24 @@ namespace VirtualEditor.States
             });
             var nodeTab = new IMenuItem(Loc.T("Node"), null) { SubMenu = nodeMenu };
 
+            var aiMenu = new IVerticalMenu();
+            aiMenu.AddItem(new IMenuItem { Text = Loc.T("Chat"), Icon = ProceduralIcons.Conversation, Tooltip = Loc.T("Open the AI Chat window"), OnClick = () => OpenAIChat() });
+            var aiTab = new IMenuItem(Loc.T("AI"), null) { SubMenu = aiMenu };
+
             var funMenu = new IVerticalMenu();
             funMenu.AddItem(new IMenuItem { Text = Loc.T("Internet Radio"), Icon = ProceduralIcons.Window, OnClick = () => OpenInternetRadio() });
             funMenu.AddItem(new IMenuItem { Text = Loc.T("Nes Player"),     Icon = ProceduralIcons.Window, OnClick = () => OpenNesPlayer() });
             var funTab = new IMenuItem(Loc.T("Fun"), null) { SubMenu = funMenu };
+
+            var debugMenu = new IVerticalMenu();
+            debugMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Save Memory Trace..."),
+                Icon = ProceduralIcons.Save,
+                Tooltip = Loc.T("Write loaded textures/models and sizes to a text file"),
+                OnClick = SaveMemoryTrace
+            });
+            var debugTab = new IMenuItem(Loc.T("Debug"), null) { SubMenu = debugMenu };
 
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
@@ -906,7 +921,9 @@ namespace VirtualEditor.States
             _mainMenu.AddItem(windowsTab);
             _mainMenu.AddItem(toolsTab);
             _mainMenu.AddItem(editorsTab);
+            _mainMenu.AddItem(aiTab);
             _mainMenu.AddItem(funTab);
+            _mainMenu.AddItem(debugTab);
             UI.MainMenu = _mainMenu;
 
 
@@ -2916,6 +2933,51 @@ namespace VirtualEditor.States
                     ?? FindTabGroupContaining(splitter.Control2, window);
 
             return null;
+        }
+
+        private void OpenAIChat()
+        {
+            if (_aiChatWindow == null)
+                _aiChatWindow = new IAIChatWindow();
+            ShowWindow(_aiChatWindow);
+            _aiChatWindow.EnsureModelsLoaded();
+        }
+
+        private void SaveMemoryTrace()
+        {
+            string initialDir = GameManager.ProjectPath;
+            if (string.IsNullOrWhiteSpace(initialDir) || !Directory.Exists(initialDir))
+                initialDir = AppDomain.CurrentDomain.BaseDirectory;
+
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = "S3DEditor.SaveMemoryTrace",
+                Title = Loc.T("Save Memory Trace"),
+                Description = Loc.T("Choose where to save the texture/model memory trace."),
+                Mode = FileBrowserMode.Save,
+                InitialDirectory = initialDir,
+                InitialFileName = $"memory-trace-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
+                Filter = "*.txt",
+                FilterDisplayName = Loc.T("Text Files"),
+                SelectButtonText = Loc.T("Save")
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    return;
+
+                try
+                {
+                    string full = path;
+                    if (!full.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                        full += ".txt";
+                    ResourceLoadTrace.WriteToFile(full);
+                    Notifications.Send(Loc.T("Memory Trace Saved"), full);
+                }
+                catch (Exception ex)
+                {
+                    Notifications.Send(Loc.T("Save Failed"), ex.Message);
+                }
+            });
         }
 
         private void OpenInternetRadio()

@@ -95,6 +95,12 @@ namespace Virtual3D.Draw
                 _pendingFloatData = null;
                 _isLoading = false;
             }
+
+            try
+            {
+                ResourceLoadTrace.NoteTextureCpu(Path, width, height, data?.Length ?? (long)width * height * 4L, IsGuiPreview);
+            }
+            catch { /* ignore */ }
         }
 
         public void SetLoadingData(int width, int height, float[] data)
@@ -107,6 +113,13 @@ namespace Virtual3D.Draw
                 _pendingData = null;
                 _isLoading = false;
             }
+
+            try
+            {
+                long bytes = data != null ? data.Length * 4L : (long)width * height * 16L;
+                ResourceLoadTrace.NoteTextureCpu(Path, width, height, bytes, IsGuiPreview, "float");
+            }
+            catch { /* ignore */ }
         }
 
         public Tex2D(string path)
@@ -246,6 +259,13 @@ namespace Virtual3D.Draw
                     }
                 }
             }
+
+            try
+            {
+                long bytes = data?.Length ?? (long)width * height * 4L;
+                ResourceLoadTrace.NoteTextureCpu(Path ?? $"(procedural {width}x{height})", width, height, bytes, IsGuiPreview, "procedural");
+            }
+            catch { /* ignore */ }
         }
 
         /// <summary>Small UI/procedural icon — no mipmaps, deferred GPU upload until explicitly requested.</summary>
@@ -262,15 +282,79 @@ namespace Virtual3D.Draw
             {
                 tex._pendingData = data;
             }
+            try
+            {
+                ResourceLoadTrace.NoteTextureCpu($"(ui-icon {width}x{height})", width, height, data?.Length ?? 0, guiPreview: true, "ui-icon");
+            }
+            catch { /* ignore */ }
             return tex;
         }
 
         /// <summary>Upload pending pixel data to the GPU. Safe to call multiple times; failures are logged, not thrown.</summary>
         public void EnsureGpuUpload()
         {
-            if (_isLoading || VulkanTexture != null) return;
+            if (_isLoading || VulkanTexture != null)
+            {
+                if (VulkanTexture != null)
+                    NotifyGpuResident();
+                return;
+            }
             PrepareVulkanTexture();
         }
+
+        /// <summary>Report this texture's device-local VRAM to <see cref="ResourceLoadTrace"/>.</summary>
+        public void NotifyGpuResident()
+        {
+            try
+            {
+                if (VulkanTexture != null)
+                {
+                    int mips = (int)Math.Max(1u, VulkanTexture.MipLevels);
+                    long bytes = VulkanTexture.DeviceMemoryBytes > 0
+                        ? (long)VulkanTexture.DeviceMemoryBytes
+                        : ResourceLoadTrace.EstimateMipChainBytes(
+                            (int)VulkanTexture.Width,
+                            (int)VulkanTexture.Height,
+                            mips,
+                            BytesPerPixel(VulkanTexture.Format));
+                    ResourceLoadTrace.NoteTextureGpu(
+                        Path ?? $"(procedural {VulkanTexture.Width}x{VulkanTexture.Height})",
+                        (int)VulkanTexture.Width,
+                        (int)VulkanTexture.Height,
+                        mips,
+                        bytes,
+                        IsGuiPreview);
+                    return;
+                }
+
+                if (HalTexture != null && HalTexture.Width > 0 && HalTexture.Height > 0)
+                {
+                    int mips = GenerateMipmaps
+                        ? (int)(Math.Floor(Math.Log2(Math.Max(HalTexture.Width, HalTexture.Height))) + 1)
+                        : 1;
+                    long bytes = ResourceLoadTrace.EstimateMipChainBytes((int)HalTexture.Width, (int)HalTexture.Height, mips, 4);
+                    ResourceLoadTrace.NoteTextureGpu(
+                        Path ?? $"(hal {HalTexture.Width}x{HalTexture.Height})",
+                        (int)HalTexture.Width,
+                        (int)HalTexture.Height,
+                        mips,
+                        bytes,
+                        IsGuiPreview);
+                }
+            }
+            catch { /* ignore */ }
+        }
+
+        private static int BytesPerPixel(Format format) => format switch
+        {
+            Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm or Format.R8G8B8A8Srgb => 4,
+            Format.R16G16B16A16Sfloat => 8,
+            Format.R32G32B32A32Sfloat => 16,
+            Format.R32Sfloat => 4,
+            Format.R16Sfloat => 2,
+            Format.R8Unorm => 1,
+            _ => 4
+        };
 
         /// <summary>Ensure a GPU texture exists for framebuffer region capture.</summary>
         public void EnsureGpuCopyTarget(uint width, uint height, Silk.NET.Vulkan.Format format)
@@ -289,6 +373,7 @@ namespace Virtual3D.Draw
                 width,
                 height,
                 format);
+            NotifyGpuResident();
         }
 
         /// <summary>Ensure a GPU texture exists that can be rendered into and sampled (UI blur targets).</summary>
@@ -313,6 +398,7 @@ namespace Virtual3D.Draw
                 height,
                 format);
             _isColorTarget = true;
+            NotifyGpuResident();
         }
 
         private bool _isColorTarget;
@@ -322,6 +408,7 @@ namespace Virtual3D.Draw
             try
             {
                 VulkanTexture = new VulkanTexture(VulkanEngine.Context!, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+                NotifyGpuResident();
             }
             catch (Exception ex)
             {
@@ -368,6 +455,7 @@ namespace Virtual3D.Draw
                         _pendingData = null;
                         if (ProjectInfo.Mode == EngineMode.Game)
                             _retainedPixelData = null;
+                        NotifyGpuResident();
                     }
                     catch (Exception ex)
                     {
@@ -383,6 +471,7 @@ namespace Virtual3D.Draw
                         VulkanTexture?.Dispose();
                         VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, bytes, GenerateMipmaps, Format.R32G32B32A32Sfloat);
                         _pendingFloatData = null;
+                        NotifyGpuResident();
                     }
                     catch (Exception ex)
                     {
@@ -421,6 +510,7 @@ namespace Virtual3D.Draw
                         });
                         HalTexture.UploadFloatRGBA(_pendingFloatData);
                         _pendingFloatData = null;
+                        NotifyGpuResident();
                         return;
                     }
 
@@ -474,6 +564,7 @@ namespace Virtual3D.Draw
                     _pendingData = null;
                     if (ProjectInfo.Mode == EngineMode.Game)
                         _retainedPixelData = null;
+                    NotifyGpuResident();
                 }
                 catch (Exception ex)
                 {
@@ -628,6 +719,7 @@ namespace Virtual3D.Draw
             {
                 _pendingData = null;
             }
+            NotifyGpuResident();
         }
 
         /// <summary>
@@ -657,6 +749,7 @@ namespace Virtual3D.Draw
                 VulkanTexture?.Dispose();
                 VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, format);
             }
+            NotifyGpuResident();
         }
 
 

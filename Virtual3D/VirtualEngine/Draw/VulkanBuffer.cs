@@ -12,17 +12,19 @@ namespace Virtual3D.Draw
         private DeviceMemory _memory;
         private ulong _size;
         private void* _mappedData;
+        private string? _debugName;
         public void* MappedData => _mappedData;
 
         public Silk.NET.Vulkan.Buffer Buffer => _buffer;
         public DeviceMemory Memory => _memory;
         public ulong Size => _size;
 
-        public VulkanBuffer(Vk vk, Device device, PhysicalDevice physicalDevice, ulong size, BufferUsageFlags usage, MemoryPropertyFlags properties)
+        public VulkanBuffer(Vk vk, Device device, PhysicalDevice physicalDevice, ulong size, BufferUsageFlags usage, MemoryPropertyFlags properties, string? debugName = null)
         {
             _vk = vk;
             _device = device;
             _size = size;
+            _debugName = debugName;
 
             var ctx = VulkanRTManager.Current?.Context;
             bool isConcurrent = ctx != null && ctx.QueueFamilyIndex != ctx.ComputeQueueFamilyIndex;
@@ -86,6 +88,31 @@ namespace Virtual3D.Draw
                 void* pData;
                 _vk.MapMemory(_device, _memory, 0, size, 0, &pData);
                 _mappedData = pData;
+            }
+
+            // Trace large buffers. Growable named pools upsert; one-shot / AS append.
+            if (memReqs.Size >= 256 * 1024)
+            {
+                try
+                {
+                    string hostOrDevice = properties.HasFlag(MemoryPropertyFlags.HostVisibleBit) ? "HostVisible" : "DeviceLocal";
+                    bool named = !string.IsNullOrWhiteSpace(debugName);
+                    // Particle pools are NoteGpuResourceLive'd by ParticleSystemManager.
+                    if (!(named && debugName!.StartsWith("particles.", StringComparison.Ordinal)))
+                    {
+                        string name = named ? debugName! : $"vk.Buffer {memReqs.Size}";
+                        bool live = named && (
+                            debugName!.StartsWith("atlas.", StringComparison.Ordinal)
+                            || debugName.StartsWith("froxel.", StringComparison.Ordinal)
+                            || debugName.StartsWith("vsm.", StringComparison.Ordinal)
+                            || debugName.StartsWith("ibl.", StringComparison.Ordinal)
+                            || debugName.StartsWith("cloud.", StringComparison.Ordinal)
+                            || debugName.StartsWith("atm.", StringComparison.Ordinal)
+                            || debugName.StartsWith("swapchain.", StringComparison.Ordinal));
+                        ResourceLoadTrace.NoteGpuResource(name, (long)memReqs.Size, hostOrDevice, replaceLive: live);
+                    }
+                }
+                catch { /* ignore */ }
             }
         }
 

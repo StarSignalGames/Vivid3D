@@ -35,6 +35,7 @@ namespace Virtual3D.Draw.Particles
         private uint _frameIndex;
         private float _simTime;
         private bool _pipelinesReady;
+        private bool _gpuResourcesReady;
         private bool _simStepRanThisFrame;
         private bool _forceNextStep;
 
@@ -306,14 +307,25 @@ namespace Virtual3D.Draw.Particles
             _maxParticles = maxParticles;
             _maxSpawnRequests = maxSpawnRequests;
             _maxAliveIndices = maxAliveIndices;
+            // GPU pools (~450 MB at maxP=262k) allocate on first emitter/scrub/pipeline use.
+        }
 
+        /// <summary>True once particle SSBOs / ribbon history have been created.</summary>
+        public bool GpuResourcesReady => _gpuResourcesReady;
+
+        public void EnsureGpuResources()
+        {
+            if (_gpuResourcesReady)
+                return;
             AllocateGlobalResources();
+            _gpuResourcesReady = true;
         }
 
         public void RegisterEmitter(GpuParticleEmitter emitter)
         {
             if (emitter == null)
                 return;
+            EnsureGpuResources();
             emitter.BindGpuPool(this);
             _emitterRegistry.Add(emitter);
         }
@@ -327,6 +339,8 @@ namespace Virtual3D.Draw.Particles
         public unsafe void ResetForSceneChange()
         {
             _emitterRegistry.Clear();
+            if (!_gpuResourcesReady)
+                return;
             for (int poolIdx = 0; poolIdx < _particlePools.Length; poolIdx++)
             {
                 var pool = _particlePools[poolIdx];
@@ -473,6 +487,7 @@ namespace Virtual3D.Draw.Particles
         {
             // Pipeline creation requires valid pipeline layouts, which are created alongside
             // the descriptor set layout. Create descriptor resources first.
+            EnsureGpuResources();
             CreateDescriptorResources();
 
             if (bytecode.HasCompute)
@@ -677,6 +692,14 @@ namespace Virtual3D.Draw.Particles
             Virtual3D.Core.MemDiag.Alloc("particles.RibbonHistory", (long)ribbonHistoryBytes, $"maxP={_maxParticles} nodes={ParticleTopologyConstants.RibbonMaxNodes}");
             Virtual3D.Core.MemDiag.Alloc("particles.DeadList", (long)deadBytes);
             Virtual3D.Core.MemDiag.Alloc("particles.AliveLists", (long)aliveBytes * 2);
+            try
+            {
+                ResourceLoadTrace.NoteGpuResourceLive("particles.Poolsx2", (long)particleBytes * 2, $"HostVisible maxP={_maxParticles}");
+                ResourceLoadTrace.NoteGpuResourceLive("particles.RibbonHistory", (long)ribbonHistoryBytes, $"maxP={_maxParticles} nodes={ParticleTopologyConstants.RibbonMaxNodes}");
+                ResourceLoadTrace.NoteGpuResourceLive("particles.DeadList", (long)deadBytes);
+                ResourceLoadTrace.NoteGpuResourceLive("particles.AliveLists", (long)aliveBytes * 2);
+            }
+            catch { /* ignore */ }
 
             var ssbo = BufferUsageFlags.StorageBufferBit;
             var host = MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit;
@@ -1225,6 +1248,15 @@ namespace Virtual3D.Draw.Particles
                 _particlePools[i]?.Dispose();
                 _particlePools[i] = null;
             }
+
+            try
+            {
+                ResourceLoadTrace.ClearGpuResourceLive("particles.Poolsx2");
+                ResourceLoadTrace.ClearGpuResourceLive("particles.RibbonHistory");
+                ResourceLoadTrace.ClearGpuResourceLive("particles.DeadList");
+                ResourceLoadTrace.ClearGpuResourceLive("particles.AliveLists");
+            }
+            catch { /* ignore */ }
 
             _indirectDrawBuffer?.Dispose();
             _counterBuffer?.Dispose();

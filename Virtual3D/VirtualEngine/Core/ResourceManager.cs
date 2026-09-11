@@ -62,6 +62,38 @@ namespace Virtual3D.Core
 
             return (vfsBytes, _vfsCache.Count, _texCache.Count, _modelCache.Count, texCpu);
         }
+
+        /// <summary>Push current texture/model caches into <see cref="ResourceLoadTrace"/> before a dump.</summary>
+        public static void SyncLoadTraceFromCaches()
+        {
+            foreach (var kv in _texCache)
+            {
+                try
+                {
+                    var tex = kv.Value;
+                    if (tex == null) continue;
+                    long cpu = tex.EstimatedCpuPixelBytes;
+                    if (cpu <= 0 && tex.Width > 0 && tex.Height > 0)
+                        cpu = (long)tex.Width * tex.Height * 4L;
+                    ResourceLoadTrace.NoteTextureCpu(tex.Path ?? kv.Key.Replace("\0gui", "", StringComparison.Ordinal), tex.Width, tex.Height, cpu, tex.IsGuiPreview, "cache-sync");
+                    // Prefer real GPU residency when the texture has been uploaded.
+                    if (tex.VulkanTexture != null || tex.HalTexture != null)
+                        tex.NotifyGpuResident();
+                }
+                catch { /* disposed */ }
+            }
+
+            foreach (var kv in _modelCache)
+            {
+                try
+                {
+                    if (kv.Value == null) continue;
+                    ResourceLoadTrace.NoteModel(kv.Key, kv.Value);
+                }
+                catch { /* disposed */ }
+            }
+        }
+
         public static bool IsVFSLoaded => !string.IsNullOrEmpty(_vfsContentPath);
         public static bool IsEngineVFSLoaded =>
             _engineContentBlob != null || !string.IsNullOrEmpty(_engineContentPath);
@@ -793,6 +825,7 @@ namespace Virtual3D.Core
             Tex2D loadingTex = Tex2D.CreateLoading();
             loadingTex.Path = normalizedPath;
             loadingTex.IsGuiPreview = forGuiPreview;
+            ResourceLoadTrace.NoteTextureCpu(normalizedPath, 0, 0, 0, forGuiPreview, "request");
 
             // VFS: packed .tex sidecar (content builds leave png/jpg out when .tex exists),
             // or legacy packs that still store image bytes under the original key.
@@ -1056,6 +1089,18 @@ namespace Virtual3D.Core
                 if (model != null)
                 {
                     SetModelPathRecursive(model.RootNode, model, normalizedPath);
+                    long diskBytes = 0;
+                    try
+                    {
+                        if (File.Exists(diskCachePath))
+                            diskBytes = new FileInfo(diskCachePath).Length;
+                        else if (File.Exists(physicalPath))
+                            diskBytes = new FileInfo(physicalPath).Length;
+                        else if (data != null)
+                            diskBytes = data.Length;
+                    }
+                    catch { /* ignore */ }
+                    ResourceLoadTrace.NoteModel(normalizedPath, model, diskBytes);
                 }
             }
             catch (SkeletalImportException)

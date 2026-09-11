@@ -1,3 +1,7 @@
+09/2026 - ResourceLoadTrace + S3DEditor Debug menu: Save Memory Trace (texture/model paths + sizes)
+09/2026 - S3DEditor AI menu + Chat window (input + reply TextBox GUI)
+09/2026 - Local LLM foundation: LLamaSharp 0.27 + Vulkan backend (AMD GPU); Qwen3-8B Q4_K_M GGUF in Models/LLM
+09/2026 - Editor themes: Dark Flat and Light Flat (solid colors, no gradients)
 09/2026 - Lens Flare: Large Sources Only — ignore tiny speculars; only large bright regions (sky/sun) drive flares
 09/2026 - Cinematic Editor: To End sets Length to 0.1s after last keyframe (skips audio >10s / music)
 09/2026 - GameNode.IsPlayer + NodeInteraction.ColliderForPlayer (Entered/Left only for IsPlayer colliders)

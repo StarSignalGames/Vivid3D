@@ -27,6 +27,8 @@ namespace Virtual3D.Vulkan
         public uint Height => _height;
         public uint MipLevels => _mipLevels;
         public Format Format => _format;
+        /// <summary>Device-local VkDeviceMemory allocation size (0 for wrappers / unknown).</summary>
+        public ulong DeviceMemoryBytes { get; private set; }
         public DescriptorSet CachedDescriptorSet { get; set; }
         private readonly System.Collections.Generic.Dictionary<ulong, DescriptorSet> _poolDescriptorCache = new System.Collections.Generic.Dictionary<ulong, DescriptorSet>();
 
@@ -158,6 +160,7 @@ namespace Virtual3D.Vulkan
                 throw new Exception("Failed to allocate image memory.");
             }
 
+            DeviceMemoryBytes = memReqs.Size;
             _ctx.Vk.BindImageMemory(_ctx.Device, _image, _memory, 0);
 
             // 3. Copy Data to Image
@@ -501,6 +504,7 @@ namespace Virtual3D.Vulkan
             if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
                 throw new Exception("Failed to allocate copy-target texture memory.");
 
+            tex.DeviceMemoryBytes = memReqs.Size;
             ctx.Vk.BindImageMemory(ctx.Device, tex._image, tex._memory, 0);
 
             var viewInfo = new ImageViewCreateInfo
@@ -585,6 +589,7 @@ namespace Virtual3D.Vulkan
             if (ctx.Vk.AllocateMemory(ctx.Device, &allocInfo, null, out tex._memory) != Result.Success)
                 throw new Exception("Failed to allocate UI color-target texture memory.");
 
+            tex.DeviceMemoryBytes = memReqs.Size;
             ctx.Vk.BindImageMemory(ctx.Device, tex._image, tex._memory, 0);
 
             var viewInfo = new ImageViewCreateInfo

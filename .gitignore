@@ -131,3 +131,5 @@ HWScene/3D/Room7.fbx.lfm
 HWScene/3D/Room7.fbx.lfm
 HWScene/data/data.content
 HWScene/data/data.index
+Virtual3D/Models/LLM/Qwen3-8B-Q4_K_M.gguf
+Virtual3D/Models/LLM/DreamShaper_8_pruned.safetensors

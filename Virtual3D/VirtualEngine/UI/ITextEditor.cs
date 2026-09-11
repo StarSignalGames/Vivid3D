@@ -92,7 +92,7 @@ namespace Virtual3D.UI
 
             _vScrollbar = new IVerticalScroller();
             _vScrollbar.OnValueChanged = (val) => {
-                float totalH = (WordWrap ? _wrappedDisplayLines.Count : Lines.Count) * LineHeight;
+                float totalH = GetContentScrollHeight();
                 float viewH = Size.Y - Padding * 2;
                 if (totalH > viewH) _scroll.Y = val * (totalH - viewH);
             };
@@ -244,7 +244,7 @@ namespace Virtual3D.UI
 
             if (_vScrollbar != null)
             {
-                float totalH = (WordWrap ? _wrappedDisplayLines.Count : Lines.Count) * LineHeight;
+                float totalH = GetContentScrollHeight();
                 float viewH = Size.Y - Padding * 2;
                 _vScrollbar.IsVisible = ShowScrollbar && totalH > viewH;
                 if (_vScrollbar.IsVisible)
@@ -297,6 +297,13 @@ namespace Virtual3D.UI
                     continue;
                 }
 
+                // Keep certain lines intact (e.g. embedded [Image:...] tags) so layout height stays correct.
+                if (KeepLineUnwrapped(line))
+                {
+                    EmitWrapSegment(lineIdx, 0, line);
+                    continue;
+                }
+
                 // Character-preserving wrap: never Split on spaces (that collapses
                 // leading / multiple whitespace and breaks caret mapping).
                 int start = 0;
@@ -329,6 +336,9 @@ namespace Virtual3D.UI
             }
             _wrapCacheDirty = false;
         }
+
+        /// <summary>When true, the line is emitted as a single wrap segment (no word-wrap).</summary>
+        protected virtual bool KeepLineUnwrapped(string line) => false;
 
         private void EmitWrapSegment(int originalLineIndex, int startCharIndex, string text)
         {
@@ -564,7 +574,7 @@ namespace Virtual3D.UI
             EnsureCursorVisible();
         }
 
-        private void GetVisualPosition(int line, int col, out int visualLine, out int visualCol)
+        protected void GetVisualPosition(int line, int col, out int visualLine, out int visualCol)
         {
             visualLine = 0;
             visualCol = 0;
@@ -607,7 +617,8 @@ namespace Virtual3D.UI
             visualCol = 0;
         }
 
-        private float GetContentScrollHeight()
+        /// <summary>Total scrollable content height in pixels (override for variable-height lines).</summary>
+        protected virtual float GetContentScrollHeight()
             => (WordWrap ? _wrappedDisplayLines.Count : Lines.Count) * LineHeight;
 
         private float GetViewHeight()
@@ -785,7 +796,7 @@ namespace Virtual3D.UI
 
         public void ScrollToEnd()
         {
-            float totalH = (WordWrap ? _wrappedDisplayLines.Count : Lines.Count) * LineHeight;
+            float totalH = GetContentScrollHeight();
             float viewH = Size.Y - Padding * 2;
             if (totalH > viewH)
             {
@@ -795,7 +806,7 @@ namespace Virtual3D.UI
 
         public bool IsAtEnd()
         {
-            float totalH = (WordWrap ? _wrappedDisplayLines.Count : Lines.Count) * LineHeight;
+            float totalH = GetContentScrollHeight();
             float viewH = Size.Y - Padding * 2;
             if (totalH <= viewH) return true;
             return _scroll.Y >= (totalH - viewH - LineHeight * 2); // Allow a small buffer of 2 lines

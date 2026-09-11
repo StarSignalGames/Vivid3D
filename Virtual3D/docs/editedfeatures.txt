@@ -1,3 +1,21 @@
+11/09/2026 - Fix black Scene View: revert froxel placeholder upgrade (destroyed views left in deferred descriptors)
+11/09/2026 - Empty Scene View VRAM: mesh atlas starts minimal + grows on demand; particle GPU pools lazy until FX/rain
+11/09/2026 - Memory trace: live upsert for growable pools + hooks for VulkanBuffer/AS/IBL/VSM/clouds/atmosphere/swapchain
+11/09/2026 - Memory trace: Tex2D GPU VRAM from real VkDeviceMemory (+ mips) on all upload paths
+11/09/2026 - Memory trace: track GPU RTs/atlas/particle pools (empty SceneView ~2GB); fix unnamed tex GPU collapse
+11/09/2026 - Memory trace: per-section attribution (Editor Hub/S3DEditor/…) + section VRAM totals + nicer layout
+11/09/2026 - S3DEditor Debug menu: Save Memory Trace dumps texture/model load ledger to file
+11/09/2026 - FPS overlay VRAM: init PDH/DXGI off render thread (fixes hub stuck on stretched splash)
+11/09/2026 - FPS overlay: global GPU VRAM used/total (PDH Dedicated Usage + DXGI capacity) under FPS
+11/09/2026 - AI Chat close (X/tab close only): unload LLM + SdWorker to free VRAM; reload on reopen
+11/09/2026 - AI image gen: replace broken StableDiffusion.NET Vulkan with official sd.cpp win-vulkan (sd-server)
+11/09/2026 - AI SdWorker: sequential LLM→SD init, load heartbeats, drop flash-attn (AMD hang), denser progress
+11/09/2026 - AI SdWorker: fix UTF-8 BOM on stdin breaking LOAD command
+11/09/2026 - AI: SdWorker out-of-process Vulkan image gen so LLM+SD both stay GPU-resident (fixes 0xC0000374)
+11/09/2026 - AI: mutual GPU exclusion (LLM↔SD unload) to stop Vulkan heap crash; SD Vulkan-only (CPU off)
+11/09/2026 - AI image gen: in-chat SD Debug (backend/DLL/sysinfo/timing) + force LoadNativeLibrary(Vulkan)
+11/09/2026 - AI image gen: enable StableDiffusion.NET Vulkan GPU + load DreamShaper once with Loading/Loaded status
+08/09/2026 - Dark Flat: deeper window/panel/toolbar/hub backgrounds
 07/09/2026 - SceneScenario multi-line (5) in Scene Settings + scene JSON; SetScene loading UI fills ISmartText named SceneScenario
 07/09/2026 - SceneImage (Tex2D) in Scene Settings + scene JSON; loading UIs apply to IImage SceneImage / built-in overlay
 07/09/2026 - ILabel: Text Color white no longer remapped to theme blue; Font Size hides Text Scale when set; CanBeEdited for designer

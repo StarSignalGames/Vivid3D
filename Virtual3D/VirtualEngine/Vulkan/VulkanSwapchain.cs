@@ -4,6 +4,7 @@ using Silk.NET.Vulkan.Extensions.KHR;
 using Silk.NET.Core;
 using Silk.NET.Core.Native;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Core;
 using Image = Silk.NET.Vulkan.Image;
 
 namespace Virtual3D.Vulkan
@@ -287,6 +288,23 @@ namespace Virtual3D.Vulkan
                 };
                 _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _imageViews[i]);
             }
+
+            // OS-owned images; estimate VRAM from extent × bpp × count for the memory trace.
+            try
+            {
+                int bpp = surfaceFormat.Format switch
+                {
+                    Format.R16G16B16A16Sfloat or Format.A2B10G10R10UnormPack32 => 8,
+                    Format.B8G8R8A8Srgb or Format.B8G8R8A8Unorm or Format.R8G8B8A8Srgb or Format.R8G8B8A8Unorm => 4,
+                    _ => 4
+                };
+                long est = (long)_extent.Width * _extent.Height * bpp * imageCount;
+                ResourceLoadTrace.NoteGpuResourceLive(
+                    "swapchain.Images",
+                    est,
+                    $"{imageCount}×{_extent.Width}x{_extent.Height} {surfaceFormat.Format} (est)");
+            }
+            catch { /* ignore */ }
 
             // Create Semaphores and Fences
             _imageAvailableSemaphores = new Silk.NET.Vulkan.Semaphore[_maxFramesInFlight];

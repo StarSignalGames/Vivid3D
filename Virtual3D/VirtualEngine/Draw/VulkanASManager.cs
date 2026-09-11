@@ -93,7 +93,7 @@ namespace Virtual3D.Draw
             AccelerationStructureBuildSizesInfoKHR sizeInfo = new AccelerationStructureBuildSizesInfoKHR { SType = StructureType.AccelerationStructureBuildSizesInfoKhr };
             _ctx.ASExtension.GetAccelerationStructureBuildSizes(_ctx.Device, AccelerationStructureBuildTypeKHR.DeviceKhr, &buildInfo, &triCount, &sizeInfo);
 
-            var asBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.AccelerationStructureSize, BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.DeviceLocalBit);
+            var asBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.AccelerationStructureSize, BufferUsageFlags.AccelerationStructureStorageBitKhr | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.DeviceLocalBit, "as.BLAS");
             
             var createInfo = new AccelerationStructureCreateInfoKHR
             {
@@ -107,7 +107,7 @@ namespace Virtual3D.Draw
             _ctx.ASExtension.CreateAccelerationStructure(_ctx.Device, &createInfo, null, &handle);
             _blasBufferMap[handle.Handle] = asBuffer; 
 
-            var scratchBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.BuildScratchSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.DeviceLocalBit);
+            var scratchBuffer = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, sizeInfo.BuildScratchSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit, MemoryPropertyFlags.DeviceLocalBit, "as.BLAS.Scratch");
             
             var buildInfoLocal = buildInfo;
             buildInfoLocal.DstAccelerationStructure = handle;

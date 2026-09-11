@@ -157,10 +157,11 @@ namespace VirtualEditor.UI
             // Draw vertical column backgrounds for the 3 toggles (bright/dark/bright)
             if (typeof(T) == typeof(GraphNode))
             {
-                Vector4 brightCol = GameUI.CurrentTheme.Name == "Light"
+                bool isLightTheme = ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat;
+                Vector4 brightCol = isLightTheme
                     ? new Vector4(0.0f, 0.0f, 0.0f, 0.02f)
                     : new Vector4(1.0f, 1.0f, 1.0f, 0.02f);
-                Vector4 darkCol = GameUI.CurrentTheme.Name == "Light"
+                Vector4 darkCol = isLightTheme
                     ? new Vector4(0.0f, 0.0f, 0.0f, 0.06f)
                     : new Vector4(0.0f, 0.0f, 0.0f, 0.15f);
 
@@ -236,7 +237,7 @@ namespace VirtualEditor.UI
             {
                 Tex2D indicatorIcon = Provider.IsExpanded(item) ? ProceduralIcons.ArrowDown : ProceduralIcons.ArrowRight;
                 Vector4 indicatorColor = Vector4.One;
-                if (GameUI.CurrentTheme.Name == "Light")
+                if (ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat)
                 {
                     indicatorColor = new Vector4(0.8f, 0.8f, 0.8f, 1.0f);
                 }
@@ -250,7 +251,7 @@ namespace VirtualEditor.UI
             if (icon != null)
             {
                 Vector4 iconColor = Vector4.One;
-                if (GameUI.CurrentTheme.Name == "Light")
+                if (ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat)
                 {
                     iconColor = new Vector4(0.65f, 0.65f, 0.65f, 1.0f);
                 }

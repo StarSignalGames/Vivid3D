@@ -29,6 +29,8 @@ Idle / Walk Mixamo FBXs are animation-only — use player.fbx (or another mesh F
 3D Sound Track
 Active Game Camera
 Active influences: {0}
+AI
+AI Chat
 Add
 Add a 2D music bed track (only one plays at a time)
 Add a blank ballistic ribbon/streak layer
@@ -147,6 +149,7 @@ Camera Shot Track
 Cancel
 Capsule
 Cell Size
+Chat
 Choose a folder and file name for the scene.
 Choose a workspace to begin
 Choose an empty folder (or a new folder name) for the project.
@@ -594,6 +597,7 @@ Offset Z
 Omni Gizmo (Move, Rotate, Scale)
 Open
 Open 3D Scene
+Open the AI Chat window
 Open the Cinematic Editor tool
 Open the Conversation Editor tool
 Open the Event Editor tool
@@ -933,8 +937,10 @@ ThemeKind
 ThemeKind.Arcade
 ThemeKind.Beauty
 ThemeKind.Dark
+ThemeKind.DarkFlat
 ThemeKind.DarkPro
 ThemeKind.Light
+ThemeKind.LightFlat
 ThemeKind.Metal
 ThemeKind.One
 ThemeKind.Sky
@@ -942,6 +948,7 @@ ThemeKind.Solid
 ThemeKind.Station
 This scene has unsaved changes. Save before continuing?
 Time (hours)
+Type a message...
 Time of Day
 Time Track
 Tint
@@ -1058,3 +1065,9 @@ CineExportEncoderType.GpuAv1
 To End
 Set length to 0.1s after the last keyframe. Ignores audio tracks longer than 10s (music).
 Length:
+Save Memory Trace...
+Save Memory Trace
+Write loaded textures/models and sizes to a text file
+Choose where to save the texture/model memory trace.
+Memory Trace Saved
+Text Files
