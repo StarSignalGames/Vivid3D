@@ -1,3 +1,5 @@
+12/09/2026 - Project Audit: clickable Index (scenes + Bottlenecks); Bottlenecks last; empty text only when none found
+12/09/2026 - Project Audit: Contents index (scenes/models/textures/assets) + Bottlenecks (high-poly, 4K/8K textures, heavy scenes/lights)
 12/09/2026 - Project Audit: pause Scene View (IsSceneLoading) during export to avoid Vulkan hang on heavy scenes
 12/09/2026 - Project Audit: background export + progress UI; GraphOnly scene load (no Scene View GPU wipe); null-safe WaitForTexturesECS
 12/09/2026 - Project Audit: docx-only; offscreen mesh previews (SceneView FOV framing) for every static/skeletal mesh across all scenes

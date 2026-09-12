@@ -59,6 +59,10 @@ namespace Virtual3D.Core
             public DateTime GeneratedUtc;
             public string EngineMode = "";
             public List<AuditScene> Scenes = new();
+            public List<AuditMeshUsage> MeshUsages = new();
+            public List<AuditTextureUsage> TextureUsages = new();
+            public List<AuditAssetRef> AssetRefs = new();
+            public List<AuditBottleneck> Bottlenecks = new();
         }
 
         public sealed class AuditScene
@@ -72,6 +76,7 @@ namespace Virtual3D.Core
             public List<(string Key, string Value)> Settings = new();
             public List<AuditNode> Roots = new();
             public int NodeCount;
+            public int ShadowLightCount;
         }
 
         public sealed class AuditNode
@@ -103,6 +108,56 @@ namespace Virtual3D.Core
             public List<string> PreviewImagePaths = new();
         }
 
+        public sealed class AuditMeshUsage
+        {
+            public string SceneRelative = "";
+            public string NodePath = "";
+            public string NodeName = "";
+            public string ComponentType = "";
+            public string ModelPath = "";
+            public int MeshIndex;
+            public int TriangleCount;
+            public int VertexCount;
+        }
+
+        public sealed class AuditTextureUsage
+        {
+            public string SceneRelative = "";
+            public string NodePath = "";
+            public string Role = "";
+            public string Path = "";
+            public int Width;
+            public int Height;
+            public long FileBytes;
+        }
+
+        public sealed class AuditAssetRef
+        {
+            public string Kind = "";
+            public string Path = "";
+            public string SceneRelative = "";
+            public string NodePath = "";
+        }
+
+        public sealed class AuditBottleneck
+        {
+            public string Severity = "";
+            public string Category = "";
+            public string Summary = "";
+            public string Detail = "";
+        }
+
+        // Thresholds for bottleneck detection
+        private const int MeshTrisWarn = 100_000;
+        private const int MeshTrisHigh = 500_000;
+        private const int MeshTrisCritical = 1_000_000;
+        private const int TexDim4K = 4096;
+        private const int TexDim8K = 8192;
+        private const long TexBytesWarn = 16L * 1024 * 1024;
+        private const int SceneNodesWarn = 2_000;
+        private const int SceneNodesHigh = 5_000;
+        private const int ShadowLightsWarn = 8;
+
         // ── Collect ───────────────────────────────────────────────────────────
 
         public static AuditDocument Collect(string? projectRoot = null, AuditExportOptions? options = null)
@@ -132,9 +187,11 @@ namespace Virtual3D.Core
                 float sceneEnd = 0.05f + 0.85f * ((i + 1) / (float)Math.Max(1, scenes.Count));
                 string rel = GetRelativePath(root, scenes[i]);
                 Report(options, sceneStart, $"Loading scene {i + 1}/{scenes.Count}: {rel}");
-                doc.Scenes.Add(CollectScene(root, scenes[i], i + 1, scenes.Count, options, sceneStart, sceneEnd));
+                doc.Scenes.Add(CollectScene(doc, root, scenes[i], i + 1, scenes.Count, options, sceneStart, sceneEnd));
             }
 
+            Report(options, 0.90f, "Analyzing bottlenecks...");
+            BuildBottlenecks(doc);
             Report(options, 0.92f, "Scene walk complete");
             return doc;
         }
@@ -143,6 +200,7 @@ namespace Virtual3D.Core
             => options?.OnProgress?.Invoke(Math.Clamp(fraction, 0f, 1f), status);
 
         private static AuditScene CollectScene(
+            AuditDocument doc,
             string projectRoot,
             string scenePath,
             int index,
@@ -191,6 +249,7 @@ namespace Virtual3D.Core
             Report(options, progressStart + (progressEnd - progressStart) * 0.6f, $"Auditing {scene.RelativePath}...");
 
             scene.SceneImagePath = ResolveExistingImagePath(TexturePath(graph.SceneImage));
+            NoteTexture(doc, scene.RelativePath, "(scene)", "SceneImage", graph.SceneImage, TexturePath(graph.SceneImage));
             scene.Settings.Add(("SceneName", NullNone(graph.SceneName)));
             scene.Settings.Add(("SceneScenario", NullNone(Truncate(graph.SceneScenario, 200))));
             scene.Settings.Add(("SceneImage", NullNone(TexturePath(graph.SceneImage))));
@@ -204,6 +263,11 @@ namespace Virtual3D.Core
             if (graph.CollapsedFolders != null && graph.CollapsedFolders.Count > 0)
                 scene.Settings.Add(("CollapsedFolders", string.Join(", ", graph.CollapsedFolders)));
 
+            NoteAsset(doc, scene.RelativePath, "(scene)", "Hud", graph.SceneHud);
+            NoteAsset(doc, scene.RelativePath, "(scene)", "ConversationUI", graph.ConversationUI);
+            NoteAsset(doc, scene.RelativePath, "(scene)", "StartEvent", graph.StartEvent);
+            NoteAsset(doc, scene.RelativePath, "(scene)", "GuiFont", graph.GuiFontPath);
+
             var roots = graph.Roots
                 .Where(r => r != null && !r.IsEditorTransient && !(r is SceneFolderNode) && !SkipRootNames.Contains(r.Name ?? ""))
                 .ToList();
@@ -213,14 +277,14 @@ namespace Virtual3D.Core
             {
                 float t = progressStart + (progressEnd - progressStart) * (0.6f + 0.4f * ((r + 1) / (float)Math.Max(1, roots.Count)));
                 Report(options, t, $"Scene {index}/{total}: {roots[r].Name}");
-                scene.Roots.Add(CollectNode(roots[r], depth: 0, ref ordinal));
+                scene.Roots.Add(CollectNode(doc, scene, roots[r], depth: 0, ref ordinal));
             }
 
             scene.NodeCount = ordinal;
             return scene;
         }
 
-        private static AuditNode CollectNode(GraphNode node, int depth, ref int ordinal)
+        private static AuditNode CollectNode(AuditDocument doc, AuditScene scene, GraphNode node, int depth, ref int ordinal)
         {
             ordinal++;
             node.EnsureStableId();
@@ -248,17 +312,23 @@ namespace Virtual3D.Core
             if (!string.IsNullOrWhiteSpace(node.FolderName))
                 audit.Properties.Add(("FolderName", node.FolderName));
             if (!string.IsNullOrWhiteSpace(node.LogicGraphPath))
+            {
                 audit.Properties.Add(("LogicGraphPath", node.LogicGraphPath));
+                NoteAsset(doc, scene.RelativePath, audit.Path, "LogicGraph", node.LogicGraphPath);
+            }
             if (!string.IsNullOrWhiteSpace(node.CollisionFxPath) || !string.IsNullOrWhiteSpace(node.CollisionSoundPath))
             {
                 audit.Properties.Add(("CollisionFxPath", NullNone(node.CollisionFxPath)));
                 audit.Properties.Add(("CollisionFx", $"cooldown={node.CollisionFxCooldown:0.###}  useCooldown={node.UseCollisionFxCooldown}  minImpact={node.CollisionFxMinimumImpactStrength:0.###}"));
                 audit.Properties.Add(("CollisionSoundPath", NullNone(node.CollisionSoundPath)));
+                NoteAsset(doc, scene.RelativePath, audit.Path, "CollisionFx", node.CollisionFxPath);
+                NoteAsset(doc, scene.RelativePath, audit.Path, "CollisionSound", node.CollisionSoundPath);
             }
             if (node.ProceduralPrimitive != ProceduralPrimitiveType.None)
             {
                 audit.Properties.Add(("ProceduralPrimitive", node.ProceduralPrimitive.ToString()));
                 audit.Properties.Add(("ProceduralMaterial", NullNone(node.ProceduralRasterizerMaterialPath)));
+                NoteAsset(doc, scene.RelativePath, audit.Path, "Material", node.ProceduralRasterizerMaterialPath);
             }
 
             try
@@ -276,12 +346,15 @@ namespace Virtual3D.Core
                 audit.Properties.Add(("SkeletalMeshPath", NullNone(gameNode.SkeletalMeshPath)));
                 audit.Properties.Add(("StaticMeshPath", NullNone(gameNode.StaticMeshPath)));
                 audit.Properties.Add(("BlendSpacePath", NullNone(gameNode.BlendSpacePath)));
+                NoteAsset(doc, scene.RelativePath, audit.Path, "SkeletalMesh", gameNode.SkeletalMeshPath);
+                NoteAsset(doc, scene.RelativePath, audit.Path, "StaticMesh", gameNode.StaticMeshPath);
+                NoteAsset(doc, scene.RelativePath, audit.Path, "BlendSpace", gameNode.BlendSpacePath);
             }
 
             int cIdx = 0;
             foreach (var comp in node.Components)
             {
-                var att = CollectComponent(++cIdx, comp);
+                var att = CollectComponent(doc, scene, audit, ++cIdx, comp);
                 audit.Components.Add(att);
                 foreach (var img in att.PreviewImagePaths)
                     if (!audit.PreviewImagePaths.Contains(img, StringComparer.OrdinalIgnoreCase))
@@ -299,20 +372,25 @@ namespace Virtual3D.Core
                 catch { attachments = new List<(string, GraphNode)>(); }
 
                 foreach (var (parentPath, attachment) in attachments)
-                    audit.MeshAttachments.Add((parentPath, CollectNode(attachment, depth + 1, ref ordinal)));
+                    audit.MeshAttachments.Add((parentPath, CollectNode(doc, scene, attachment, depth + 1, ref ordinal)));
             }
 
             foreach (var child in node.Children.OfType<GraphNode>()
                 .Where(c => !c.IsEditorTransient)
                 .Where(c => !(node is GameNode gn && gn.ShouldSkipSerializingChild(c))))
             {
-                audit.Children.Add(CollectNode(child, depth + 1, ref ordinal));
+                audit.Children.Add(CollectNode(doc, scene, child, depth + 1, ref ordinal));
             }
 
             return audit;
         }
 
-        private static AuditAttachment CollectComponent(int index, NodeComponent comp)
+        private static AuditAttachment CollectComponent(
+            AuditDocument doc,
+            AuditScene scene,
+            AuditNode node,
+            int index,
+            NodeComponent comp)
         {
             var att = new AuditAttachment
             {
@@ -329,10 +407,12 @@ namespace Virtual3D.Core
                 att.Properties.Add(("ModelPath", NullNone(smc.ModelPath)));
                 att.Properties.Add(("MeshIndex", smc.MeshIndex.ToString(CultureInfo.InvariantCulture)));
                 att.Properties.Add(("HasCustomMaterial", smc.HasCustomMaterial.ToString()));
+                NoteMeshUsage(doc, scene, node, "StaticMeshComponent", smc.ModelPath, smc.MeshIndex, smc.Mesh);
                 if (smc.Material != null)
                 {
                     att.Properties.Add(("Material", DescribeMaterial(smc.Material)));
                     AddMaterialPreview(att, smc.Material);
+                    NoteMaterialTextures(doc, scene.RelativePath, node.Path, smc.Material);
                 }
                 TryAddMeshPreview(att, smc);
             }
@@ -342,10 +422,12 @@ namespace Virtual3D.Core
                 att.Properties.Add(("ModelPath", NullNone(sk.ModelPath)));
                 att.Properties.Add(("MeshIndex", sk.MeshIndex.ToString(CultureInfo.InvariantCulture)));
                 att.Properties.Add(("HasCustomMaterial", sk.HasCustomMaterial.ToString()));
+                NoteMeshUsage(doc, scene, node, "SkeletalMeshComponent", sk.ModelPath, sk.MeshIndex, sk.Mesh);
                 if (sk.Material != null)
                 {
                     att.Properties.Add(("Material", DescribeMaterial(sk.Material)));
                     AddMaterialPreview(att, sk.Material);
+                    NoteMaterialTextures(doc, scene.RelativePath, node.Path, sk.Material);
                 }
                 TryAddMeshPreview(att, sk);
             }
@@ -357,6 +439,8 @@ namespace Virtual3D.Core
                 att.Properties.Add(("Intensity / Range", $"{light.Intensity:0.###} / {light.Range:0.###}"));
                 att.Properties.Add(("Angles", $"inner={light.InnerAngle:0.###} outer={light.OuterAngle:0.###}"));
                 att.Properties.Add(("Shadows / Specular / Volumetric", $"{light.CastShadows} / {light.HasSpecular} / {light.EnableVolumetric}"));
+                if (light.CastShadows && light.IsEnabled)
+                    scene.ShadowLightCount++;
             }
             else if (comp is WaterComponent water)
             {
@@ -376,6 +460,8 @@ namespace Virtual3D.Core
                 att.Properties.Add(("Size", decal.Size.ToString("0.###", CultureInfo.InvariantCulture)));
                 string? albedo = ResolveExistingImagePath(decal.AlbedoPath);
                 if (albedo != null) att.PreviewImagePaths.Add(albedo);
+                NoteTexture(doc, scene.RelativePath, node.Path, "DecalAlbedo", null, decal.AlbedoPath);
+                NoteTexture(doc, scene.RelativePath, node.Path, "DecalNormal", null, decal.NormalPath);
             }
             else if (comp is CameraComponent)
             {
@@ -409,6 +495,236 @@ namespace Virtual3D.Core
             att.Properties.Add(("ColliderForPlayer", ix.ColliderForPlayer.ToString()));
             CollectReflectedExtras(att.Properties, ix, typeof(NodeInteraction), typeof(GameObject));
             return att;
+        }
+
+        private static void NoteMeshUsage(
+            AuditDocument doc,
+            AuditScene scene,
+            AuditNode node,
+            string componentType,
+            string? modelPath,
+            int meshIndex,
+            Mesh? mesh)
+        {
+            if (mesh == null && string.IsNullOrWhiteSpace(modelPath))
+                return;
+
+            doc.MeshUsages.Add(new AuditMeshUsage
+            {
+                SceneRelative = scene.RelativePath,
+                NodePath = node.Path,
+                NodeName = node.Name,
+                ComponentType = componentType,
+                ModelPath = string.IsNullOrWhiteSpace(modelPath) ? "(embedded/procedural)" : modelPath.Trim(),
+                MeshIndex = meshIndex,
+                TriangleCount = mesh?.TriangleCount ?? 0,
+                VertexCount = mesh?.VertexCount ?? 0
+            });
+
+            if (!string.IsNullOrWhiteSpace(modelPath))
+                NoteAsset(doc, scene.RelativePath, node.Path, "Model", modelPath);
+        }
+
+        private static void NoteMaterialTextures(AuditDocument doc, string sceneRel, string nodePath, Material mat)
+        {
+            if (mat is MaterialPBR pbr)
+            {
+                NoteTexture(doc, sceneRel, nodePath, "Albedo", pbr.AlbedoMap, TexturePath(pbr.AlbedoMap) ?? pbr.ImportedAlbedoSourcePath);
+                NoteTexture(doc, sceneRel, nodePath, "Normal", pbr.NormalMap, TexturePath(pbr.NormalMap));
+                NoteTexture(doc, sceneRel, nodePath, "Metallic", pbr.MetallicMap, TexturePath(pbr.MetallicMap));
+                NoteTexture(doc, sceneRel, nodePath, "Roughness", pbr.RoughnessMap, TexturePath(pbr.RoughnessMap));
+                NoteTexture(doc, sceneRel, nodePath, "AO", pbr.AOMap, TexturePath(pbr.AOMap));
+                NoteTexture(doc, sceneRel, nodePath, "Emissive", pbr.EmissiveMap, TexturePath(pbr.EmissiveMap));
+                NoteTexture(doc, sceneRel, nodePath, "Height", pbr.HeightMap, TexturePath(pbr.HeightMap));
+            }
+            else if (mat is MaterialSimple simple)
+            {
+                NoteTexture(doc, sceneRel, nodePath, "Diffuse", simple.DiffuseTexture, TexturePath(simple.DiffuseTexture));
+                NoteTexture(doc, sceneRel, nodePath, "Normal", simple.NormalMap, TexturePath(simple.NormalMap));
+            }
+            else if (mat is MaterialStandard std)
+            {
+                NoteTexture(doc, sceneRel, nodePath, "Albedo", std.AlbedoMap, TexturePath(std.AlbedoMap));
+                NoteTexture(doc, sceneRel, nodePath, "Normal", std.NormalMap, TexturePath(std.NormalMap));
+            }
+            else if (mat is UserMaterial user && user.Textures != null)
+            {
+                foreach (var kvp in user.Textures)
+                    NoteTexture(doc, sceneRel, nodePath, $"User:{kvp.Key}", kvp.Value, TexturePath(kvp.Value));
+                NoteAsset(doc, sceneRel, nodePath, "Material", user.FilePath);
+            }
+        }
+
+        private static void NoteTexture(
+            AuditDocument doc,
+            string sceneRel,
+            string nodePath,
+            string role,
+            Tex2D? tex,
+            string? logicalPath)
+        {
+            string? path = TexturePath(tex);
+            if (string.IsNullOrWhiteSpace(path) || path == "(Tex2D)")
+                path = logicalPath;
+            if (string.IsNullOrWhiteSpace(path) || path == "(none)" || path == "(Tex2D)")
+                return;
+
+            int w = tex is { Width: > 0, Height: > 0 } ? tex.Width : 0;
+            int h = tex is { Width: > 0, Height: > 0 } ? tex.Height : 0;
+            long bytes = 0;
+            string? resolved = ResolveExistingImagePath(path);
+            if (resolved != null)
+            {
+                try
+                {
+                    bytes = new FileInfo(resolved).Length;
+                    if (w <= 0 || h <= 0)
+                        TryReadImageSize(resolved, out w, out h);
+                }
+                catch { /* ignore */ }
+            }
+
+            doc.TextureUsages.Add(new AuditTextureUsage
+            {
+                SceneRelative = sceneRel,
+                NodePath = nodePath,
+                Role = role,
+                Path = path.Trim().Replace('\\', '/'),
+                Width = w,
+                Height = h,
+                FileBytes = bytes
+            });
+        }
+
+        private static void NoteAsset(AuditDocument doc, string sceneRel, string nodePath, string kind, string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path == "(none)")
+                return;
+            doc.AssetRefs.Add(new AuditAssetRef
+            {
+                Kind = kind,
+                Path = path.Trim().Replace('\\', '/'),
+                SceneRelative = sceneRel,
+                NodePath = nodePath
+            });
+        }
+
+        private static void TryReadImageSize(string path, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                var info = StbImageSharp.ImageInfo.FromStream(stream);
+                if (info != null)
+                {
+                    width = info.Value.Width;
+                    height = info.Value.Height;
+                }
+            }
+            catch { /* ignore */ }
+        }
+
+        private static void BuildBottlenecks(AuditDocument doc)
+        {
+            doc.Bottlenecks.Clear();
+
+            foreach (var mesh in doc.MeshUsages
+                .Where(m => m.TriangleCount >= MeshTrisWarn)
+                .OrderByDescending(m => m.TriangleCount))
+            {
+                string severity = mesh.TriangleCount >= MeshTrisCritical ? "Critical"
+                    : mesh.TriangleCount >= MeshTrisHigh ? "High" : "Medium";
+                doc.Bottlenecks.Add(new AuditBottleneck
+                {
+                    Severity = severity,
+                    Category = "Mesh",
+                    Summary = $"{mesh.TriangleCount:N0} triangles — {mesh.ModelPath}",
+                    Detail = $"{mesh.ComponentType} on '{mesh.NodeName}' ({mesh.NodePath}) in {mesh.SceneRelative}; vertices={mesh.VertexCount:N0}, meshIndex={mesh.MeshIndex}"
+                });
+            }
+
+            var seenTex = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tex in doc.TextureUsages
+                .OrderByDescending(t => Math.Max(t.Width, t.Height))
+                .ThenByDescending(t => t.FileBytes))
+            {
+                int dim = Math.Max(tex.Width, tex.Height);
+                bool largeDim = dim >= TexDim4K;
+                bool largeFile = tex.FileBytes >= TexBytesWarn;
+                if (!largeDim && !largeFile)
+                    continue;
+
+                string key = $"{tex.Path}|{dim}|{tex.FileBytes}";
+                if (!seenTex.Add(key))
+                    continue;
+
+                string severity = dim >= TexDim8K ? "High" : "Medium";
+                string sizeLabel = dim >= TexDim8K ? "8K+" : dim >= TexDim4K ? "4K+" : "large file";
+                string dims = tex.Width > 0 && tex.Height > 0 ? $"{tex.Width}×{tex.Height}" : "unknown size";
+                string fileMb = tex.FileBytes > 0 ? $"{tex.FileBytes / (1024.0 * 1024.0):0.0} MB" : "n/a";
+                doc.Bottlenecks.Add(new AuditBottleneck
+                {
+                    Severity = severity,
+                    Category = "Texture",
+                    Summary = $"{sizeLabel} texture — {tex.Path}",
+                    Detail = $"{tex.Role} on {tex.NodePath} in {tex.SceneRelative}; {dims}, disk={fileMb}"
+                });
+            }
+
+            foreach (var scene in doc.Scenes.Where(s => string.IsNullOrEmpty(s.LoadError)))
+            {
+                if (scene.NodeCount >= SceneNodesWarn)
+                {
+                    doc.Bottlenecks.Add(new AuditBottleneck
+                    {
+                        Severity = scene.NodeCount >= SceneNodesHigh ? "High" : "Medium",
+                        Category = "Scene",
+                        Summary = $"{scene.NodeCount:N0} audited nodes — {scene.RelativePath}",
+                        Detail = "Large scene graphs increase load time, audit size, and editor overhead."
+                    });
+                }
+
+                if (scene.ShadowLightCount >= ShadowLightsWarn)
+                {
+                    doc.Bottlenecks.Add(new AuditBottleneck
+                    {
+                        Severity = "Medium",
+                        Category = "Lighting",
+                        Summary = $"{scene.ShadowLightCount} shadow-casting lights — {scene.RelativePath}",
+                        Detail = "Many simultaneous shadow casters are expensive for raster and VSM paths."
+                    });
+                }
+            }
+
+            foreach (var group in doc.MeshUsages
+                .Where(m => m.TriangleCount >= MeshTrisWarn)
+                .GroupBy(m => m.ModelPath, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() >= 3))
+            {
+                doc.Bottlenecks.Add(new AuditBottleneck
+                {
+                    Severity = "Info",
+                    Category = "Mesh",
+                    Summary = $"Heavy mesh reused {group.Count()}× — {group.Key}",
+                    Detail = $"Max tris={group.Max(m => m.TriangleCount):N0} across scenes: {string.Join(", ", group.Select(m => m.SceneRelative).Distinct().Take(6))}"
+                });
+            }
+
+            // Stable severity order: Critical → High → Medium → Info
+            int Rank(string s) => s switch
+            {
+                "Critical" => 0,
+                "High" => 1,
+                "Medium" => 2,
+                _ => 3
+            };
+            doc.Bottlenecks = doc.Bottlenecks
+                .OrderBy(b => Rank(b.Severity))
+                .ThenBy(b => b.Category, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(b => b.Summary, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         private static void TryAddMeshPreview(AuditAttachment att, NodeComponent meshComponent)

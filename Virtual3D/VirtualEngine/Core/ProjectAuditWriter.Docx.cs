@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using DocumentFormat.OpenXml;
@@ -16,6 +17,8 @@ namespace Virtual3D.Core
         /// <summary>Word (.docx) image width in EMUs (English Metric Units). 5 inches.</summary>
         private const long ImageWidthEmu = 5L * 914400L;
 
+        private const string BookmarkBottlenecks = "audit_bottlenecks";
+
         public static void WriteDocxToFile(string outputPath, string? projectRoot = null, AuditExportOptions? options = null)
         {
             Report(options, 0.01f, "Collecting project audit...");
@@ -30,6 +33,7 @@ namespace Virtual3D.Core
             var main = word.AddMainDocumentPart();
             main.Document = new Document(new Body());
             var body = main.Document.Body!;
+            int nextBookmarkId = 1;
 
             body.AppendChild(MakeHeading($"Virtual3D Project Audit", 0));
             body.AppendChild(MakeParagraph($"Generated: {doc.GeneratedLocal:yyyy-MM-dd HH:mm:ss} (UTC {doc.GeneratedUtc:yyyy-MM-dd HH:mm:ss}Z)"));
@@ -37,7 +41,9 @@ namespace Virtual3D.Core
             body.AppendChild(MakeParagraph($"Scene files: {doc.Scenes.Count}"));
             body.AppendChild(MakeParagraph($"Mode: {doc.EngineMode}"));
             body.AppendChild(MakeParagraph(
-            "Every .scene under the project is listed with settings, node tree, components, interactions, GameNode mesh paths, mesh attachments, and children. Static/skeletal meshes include an offscreen rendered preview when available; SceneImage / albedo files are embedded when they resolve on disk."));
+                "Every .scene under the project is listed with settings, node tree, components, interactions, GameNode mesh paths, mesh attachments, and children. Static/skeletal meshes include an offscreen rendered preview when available; SceneImage / albedo files are embedded when they resolve on disk."));
+
+            AppendIndexDocx(body, doc);
 
             if (doc.Scenes.Count == 0)
             {
@@ -46,17 +52,70 @@ namespace Virtual3D.Core
             else
             {
                 foreach (var scene in doc.Scenes)
-                    AppendSceneDocx(main, body, scene);
+                    AppendSceneDocx(main, body, scene, ref nextBookmarkId);
             }
+
+            AppendBottlenecksDocx(body, doc, ref nextBookmarkId);
 
             body.AppendChild(MakeHeading("End of Project Audit", 1));
             main.Document.Save();
             Report(options, 1f, "Done");
         }
 
-        private static void AppendSceneDocx(MainDocumentPart main, Body body, AuditScene scene)
+        /// <summary>
+        /// Clickable index of later sections: one entry per scene, then Bottlenecks last.
+        /// </summary>
+        private static void AppendIndexDocx(Body body, AuditDocument doc)
         {
-            body.AppendChild(MakeHeading($"Scene {scene.Index}/{scene.Total}: {scene.RelativePath}", 1));
+            body.AppendChild(MakeHeading("Index", 1));
+            body.AppendChild(MakeParagraph("Click an entry to jump to that section."));
+
+            if (doc.Scenes.Count == 0)
+            {
+                body.AppendChild(MakeParagraph("(No scenes to index.)"));
+            }
+            else
+            {
+                foreach (var scene in doc.Scenes)
+                {
+                    string label = string.IsNullOrEmpty(scene.LoadError)
+                        ? $"Scene {scene.Index}/{scene.Total}: {scene.RelativePath} ({scene.NodeCount} nodes)"
+                        : $"Scene {scene.Index}/{scene.Total}: {scene.RelativePath} (load failed)";
+                    body.AppendChild(MakeInternalLinkParagraph(SceneBookmarkName(scene.Index), label));
+                }
+            }
+
+            body.AppendChild(MakeInternalLinkParagraph(BookmarkBottlenecks, "Bottlenecks"));
+        }
+
+        private static void AppendBottlenecksDocx(Body body, AuditDocument doc, ref int nextBookmarkId)
+        {
+            body.AppendChild(MakeBookmarkedHeading("Bottlenecks", 1, BookmarkBottlenecks, ref nextBookmarkId));
+            body.AppendChild(MakeParagraph(
+                "Heuristic flags from the collected audit: high-triangle meshes, 4K/8K (or very large) textures, oversized scenes, and heavy shadow-light counts. Thresholds: meshes ≥100k / 500k / 1M tris; textures ≥4096 / 8192 px or ≥16 MB on disk; scenes ≥2k / 5k nodes; ≥8 shadow lights."));
+
+            if (doc.Bottlenecks.Count == 0)
+            {
+                body.AppendChild(MakeParagraph("No trace of bottlenecks"));
+                return;
+            }
+
+            body.AppendChild(MakeParagraph($"{doc.Bottlenecks.Count} finding(s)"));
+            body.AppendChild(MakeAttachmentTable(
+                new[] { "Severity", "Category", "Summary", "Detail" },
+                doc.Bottlenecks.Select(b => new[]
+                {
+                    b.Severity,
+                    b.Category,
+                    b.Summary,
+                    b.Detail
+                })));
+        }
+
+        private static void AppendSceneDocx(MainDocumentPart main, Body body, AuditScene scene, ref int nextBookmarkId)
+        {
+            string title = $"Scene {scene.Index}/{scene.Total}: {scene.RelativePath}";
+            body.AppendChild(MakeBookmarkedHeading(title, 1, SceneBookmarkName(scene.Index), ref nextBookmarkId));
             body.AppendChild(MakeParagraph($"Absolute: {scene.AbsolutePath}"));
 
             if (!string.IsNullOrEmpty(scene.LoadError))
@@ -171,6 +230,33 @@ namespace Virtual3D.Core
 
             foreach (var child in node.Children)
                 AppendNodeDocx(main, body, child);
+        }
+
+        private static string SceneBookmarkName(int sceneIndex)
+            => $"audit_scene_{sceneIndex}";
+
+        private static Paragraph MakeBookmarkedHeading(string text, int level, string bookmarkName, ref int nextBookmarkId)
+        {
+            string styleId = level <= 0 ? "Title" : $"Heading{Math.Clamp(level, 1, 6)}";
+            string id = nextBookmarkId.ToString(CultureInfo.InvariantCulture);
+            nextBookmarkId++;
+
+            var paragraph = new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = styleId }));
+            paragraph.AppendChild(new BookmarkStart { Id = id, Name = bookmarkName });
+            paragraph.AppendChild(new Run(new Text(text)));
+            paragraph.AppendChild(new BookmarkEnd { Id = id });
+            return paragraph;
+        }
+
+        private static Paragraph MakeInternalLinkParagraph(string bookmarkName, string label)
+        {
+            var link = new Hyperlink { Anchor = bookmarkName, History = true };
+            link.AppendChild(new Run(
+                new RunProperties(
+                    new Color { Val = "0563C1" },
+                    new Underline { Val = UnderlineValues.Single }),
+                new Text(label)));
+            return new Paragraph(link);
         }
 
         private static Paragraph MakeHeading(string text, int level)
