@@ -7,7 +7,7 @@ using Virtual3D.UI;
 namespace VirtualEditor.UI
 {
     /// <summary>
-    /// Centered modal progress window shown while a scene loads on a background thread.
+    /// Centered modal progress window shown while a long job runs on a background thread.
     /// </summary>
     public sealed class ISceneLoadWindow : IWindow
     {
@@ -19,9 +19,9 @@ namespace VirtualEditor.UI
         private string _status = "Loading scene...";
         private readonly object _statusLock = new();
 
-        public ISceneLoadWindow(string sceneName)
+        public ISceneLoadWindow(string sceneName, string? windowTitle = null, string? initialStatus = null)
         {
-            Title = "Loading Scene";
+            Title = string.IsNullOrWhiteSpace(windowTitle) ? "Loading Scene" : windowTitle!;
             Size = new Vector2(480, 170);
             ShowTitleBar = true;
             IsDraggable = false;
@@ -38,9 +38,14 @@ namespace VirtualEditor.UI
             };
             AddChild(root);
 
+            string status = !string.IsNullOrWhiteSpace(initialStatus)
+                ? initialStatus!
+                : (string.IsNullOrWhiteSpace(sceneName) ? "Loading scene..." : $"Loading {sceneName}");
+            _status = status;
+
             _statusLabel = new TextLabel
             {
-                Text = string.IsNullOrWhiteSpace(sceneName) ? "Loading scene..." : $"Loading {sceneName}",
+                Text = status,
                 Size = new Vector2(440, 24),
                 TextScale = 0.85f,
                 TextColor = new Vector4(1, 1, 1, 1)
@@ -89,9 +94,9 @@ namespace VirtualEditor.UI
                 _statusLabel.Text = _status;
         }
 
-        public static ISceneLoadWindow Show(GameUI ui, string sceneName)
+        public static ISceneLoadWindow Show(GameUI ui, string sceneName, string? windowTitle = null, string? initialStatus = null)
         {
-            var win = new ISceneLoadWindow(sceneName);
+            var win = new ISceneLoadWindow(sceneName, windowTitle, initialStatus);
             ui.AddControl(win);
             win.CenterInOwner();
             return win;

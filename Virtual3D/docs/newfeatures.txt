@@ -1,3 +1,4 @@
+09/2026 - S3DEditor Audit menu: Project Audit dumps every scene/node/component/interaction to formatted text
 09/2026 - ResourceLoadTrace + S3DEditor Debug menu: Save Memory Trace (texture/model paths + sizes)
 09/2026 - S3DEditor AI menu + Chat window (input + reply TextBox GUI)
 09/2026 - Local LLM foundation: LLamaSharp 0.27 + Vulkan backend (AMD GPU); Qwen3-8B Q4_K_M GGUF in Models/LLM

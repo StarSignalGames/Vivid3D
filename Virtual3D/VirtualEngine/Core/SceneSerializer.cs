@@ -339,6 +339,13 @@ namespace Virtual3D.Core
         {
             public Action<float, string>? OnProgress { get; set; }
             public Action<Action>? RunOnMainThread { get; set; }
+
+            /// <summary>
+            /// Populate <see cref="GameGraph"/> only — skip applying global render settings,
+            /// <see cref="GameRenderer.ReleaseSceneGpuResources"/>, bake, and FX bind.
+            /// Used by Project Audit so loading every <c>.scene</c> does not destroy Scene View.
+            /// </summary>
+            public bool GraphOnly { get; set; }
         }
 
         public class DeferredReference
@@ -1475,8 +1482,8 @@ namespace Virtual3D.Core
                     graph.GuiTheme = guiTheme;
                 }
 
-                // Apply render settings
-                if (scene.RenderSettings != null)
+                // Apply render settings (live editor/game load only — never for GraphOnly audits)
+                if (options?.GraphOnly != true && scene.RenderSettings != null)
                 {
                     // Atlas VSM is forced off at runtime; restore the preference only so it round-trips.
                     GameRenderer.EnableVirtualShadowMapsPref = scene.RenderSettings.EnableVirtualShadowMaps;
@@ -1657,7 +1664,8 @@ namespace Virtual3D.Core
                     // Notify after Bake (below) once the graph is built.
                 }
 
-                ApplyPostProcesses(scene.PostProcesses, GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
+                if (options?.GraphOnly != true)
+                    ApplyPostProcesses(scene.PostProcesses, GameRenderer.PostProcesses, scene.RenderSettings?.EnableCinematicSSR);
 
                 graph.NavMesh = null;
                 graph.Influences.Clear();
@@ -1665,8 +1673,10 @@ namespace Virtual3D.Core
 
                 ParticleFXNode.UnbindAllInGraph(graph);
 
-                // Keep the editor camera when loading a new scene
-                editorCamera = graph.Roots.FirstOrDefault(r => r.Name == "Editor Camera");
+                // Keep the editor camera when loading a new scene (live graph only)
+                editorCamera = options?.GraphOnly == true
+                    ? null
+                    : graph.Roots.FirstOrDefault(r => r.Name == "Editor Camera");
 
                 // Roots.Clear() alone leaves Graph pointers on discarded nodes. Mid-play OpenScene
                 // then restores a host camera from the previous scene that still looks "alive".
@@ -1680,8 +1690,11 @@ namespace Virtual3D.Core
                 graph.Roots.Clear();
                 graph.InvalidateBVH();
 
-                GameRenderer.ReleaseSceneGpuResources();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized);
+                if (options?.GraphOnly != true)
+                {
+                    GameRenderer.ReleaseSceneGpuResources();
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized);
+                }
 
                 if (editorCamera != null)
                 {
@@ -1715,20 +1728,24 @@ namespace Virtual3D.Core
                 graph.IsDirty = true;
                 graph.StructureDirty = true;
 
-                // Rebake renderer to compile pipelines
-                renderer?.InvalidateCache();
-                renderer?.Bake(graph);
-                VulkanRTManager.Current?.WaitForTexturesECS(renderer?.World);
-
-                // Scene deserialize sets FxAssetPath (loads FX layers) but has no GPU particle
-                // system yet. After Bake, bind + preview-play so afterburners/etc. render.
-                BindParticleFxAfterSceneLoad(graph, renderer);
-
-                // Safe to restart IBL now that mesh/texture import for this load is done.
-                try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
-                catch (Exception ex)
+                // Rebake renderer to compile pipelines (skipped for GraphOnly audits)
+                if (options?.GraphOnly != true)
                 {
-                    Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                    renderer?.InvalidateCache();
+                    renderer?.Bake(graph);
+                    if (renderer?.World != null)
+                        VulkanRTManager.Current?.WaitForTexturesECS(renderer.World);
+
+                    // Scene deserialize sets FxAssetPath (loads FX layers) but has no GPU particle
+                    // system yet. After Bake, bind + preview-play so afterburners/etc. render.
+                    BindParticleFxAfterSceneLoad(graph, renderer);
+
+                    // Safe to restart IBL now that mesh/texture import for this load is done.
+                    try { GameRenderer.OnSceneRenderSettingsApplied?.Invoke(); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] OnSceneRenderSettingsApplied: {ex.Message}");
+                    }
                 }
 
                 string? navigationPath = scene.NavigationPath;
@@ -2664,18 +2681,26 @@ namespace Virtual3D.Core
             return count;
         }
 
+        private static void ReportNodeProgress(string? name, string verb)
+        {
+            if (_loadNodeTotal <= 0 || _activeLoadOptions?.OnProgress == null)
+                return;
+            float t = 0.18f + 0.64f * Math.Clamp(_loadNodeDone / (float)_loadNodeTotal, 0f, 1f);
+            string label = string.IsNullOrWhiteSpace(name) ? $"{verb} resources..." : $"{verb} {name}";
+            _activeLoadOptions.OnProgress(t, label);
+        }
+
         private static void ReportNodeLoaded(string? name)
         {
             if (_loadNodeTotal <= 0 || _activeLoadOptions?.OnProgress == null)
                 return;
             _loadNodeDone++;
-            float t = 0.18f + 0.64f * Math.Clamp(_loadNodeDone / (float)_loadNodeTotal, 0f, 1f);
-            string label = string.IsNullOrWhiteSpace(name) ? "Loading resources..." : $"Loading {name}";
-            _activeLoadOptions.OnProgress(t, label);
+            ReportNodeProgress(name, "Loaded");
         }
 
         private static GraphNode DeserializeNode(NodeData data)
         {
+            ReportNodeProgress(data.Name, "Loading");
             Type? nodeType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
             if (nodeType == null)
             {
@@ -2911,6 +2936,8 @@ namespace Virtual3D.Core
                 data.Properties.TryGetValue("SkeletalMeshPath", out var skelPathObj);
                 data.Properties.TryGetValue("StaticMeshPath", out var staticPathObj);
                 data.Properties.TryGetValue("BlendSpacePath", out var blendPathObj);
+                if (!string.IsNullOrWhiteSpace(skelPathObj?.ToString()) || !string.IsNullOrWhiteSpace(staticPathObj?.ToString()))
+                    ReportNodeProgress(node.Name, "Loading mesh for");
                 gameNode.ApplyScenePaths(
                     skelPathObj?.ToString(),
                     staticPathObj?.ToString(),

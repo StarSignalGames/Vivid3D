@@ -3540,6 +3540,9 @@ namespace Virtual3D.Draw
 
         public void WaitForTexturesECS(ECSWorld world)
         {
+            if (world?.Registry == null)
+                return;
+
             var registry = world.Registry;
             var textures = new HashSet<Tex2D>();
 

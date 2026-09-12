@@ -89,6 +89,7 @@ namespace VirtualEditor.States
         private EditorTabGroup? _bottomTabGroup;
         private bool _fullPlayActive;
         private bool _sceneLoadBusy;
+        private bool _projectAuditBusy;
 
         /// <summary>Full scene JSON captured at StartPlay; recalled on StopPlay.</summary>
         private string? _playRestoreJson;
@@ -900,15 +901,22 @@ namespace VirtualEditor.States
             funMenu.AddItem(new IMenuItem { Text = Loc.T("Nes Player"),     Icon = ProceduralIcons.Window, OnClick = () => OpenNesPlayer() });
             var funTab = new IMenuItem(Loc.T("Fun"), null) { SubMenu = funMenu };
 
-            var debugMenu = new IVerticalMenu();
-            debugMenu.AddItem(new IMenuItem
+            var auditMenu = new IVerticalMenu();
+            auditMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Project Audit..."),
+                Icon = ProceduralIcons.Save,
+                Tooltip = Loc.T("Export a Word audit of every scene, node, component, and mesh preview"),
+                OnClick = SaveProjectAudit
+            });
+            auditMenu.AddItem(new IMenuItem
             {
                 Text = Loc.T("Save Memory Trace..."),
                 Icon = ProceduralIcons.Save,
                 Tooltip = Loc.T("Write loaded textures/models and sizes to a text file"),
                 OnClick = SaveMemoryTrace
             });
-            var debugTab = new IMenuItem(Loc.T("Debug"), null) { SubMenu = debugMenu };
+            var auditTab = new IMenuItem(Loc.T("Audit"), null) { SubMenu = auditMenu };
 
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
@@ -923,7 +931,7 @@ namespace VirtualEditor.States
             _mainMenu.AddItem(editorsTab);
             _mainMenu.AddItem(aiTab);
             _mainMenu.AddItem(funTab);
-            _mainMenu.AddItem(debugTab);
+            _mainMenu.AddItem(auditTab);
             UI.MainMenu = _mainMenu;
 
 
@@ -2941,6 +2949,119 @@ namespace VirtualEditor.States
                 _aiChatWindow = new IAIChatWindow();
             ShowWindow(_aiChatWindow);
             _aiChatWindow.EnsureModelsLoaded();
+        }
+
+        private void SaveProjectAudit()
+        {
+            if (_projectAuditBusy)
+            {
+                Notifications.Send(Loc.T("Project Audit"), Loc.T("A project audit export is already running."));
+                return;
+            }
+
+            string initialDir = GameManager.ProjectPath;
+            if (string.IsNullOrWhiteSpace(initialDir) || !Directory.Exists(initialDir))
+                initialDir = AppDomain.CurrentDomain.BaseDirectory;
+
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = "S3DEditor.ProjectAudit",
+                Title = Loc.T("Save Project Audit"),
+                Description = Loc.T("Choose where to save the project audit Word document (.docx)."),
+                Mode = FileBrowserMode.Save,
+                InitialDirectory = initialDir,
+                InitialFileName = $"project-audit-{DateTime.Now:yyyyMMdd-HHmmss}.docx",
+                Filter = "*.docx",
+                FilterDisplayName = Loc.T("Word Documents"),
+                SelectButtonText = Loc.T("Save")
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                    return;
+                if (_projectAuditBusy)
+                    return;
+
+                string full = path;
+                if (!full.EndsWith(".docx", StringComparison.OrdinalIgnoreCase))
+                    full += ".docx";
+                string projectRoot = GameManager.ProjectPath;
+                if (string.IsNullOrWhiteSpace(projectRoot))
+                    projectRoot = ProjectInfo.CurrentProjectPath;
+
+                var ui = UI;
+                if (ui == null)
+                    return;
+
+                int gpuThreadId = Environment.CurrentManagedThreadId;
+                _projectAuditBusy = true;
+                EditorGlobals.IsSceneLoading = true;
+
+                var progressWindow = ISceneLoadWindow.Show(
+                    ui,
+                    sceneName: "",
+                    windowTitle: Loc.T("Exporting Project Audit"),
+                    initialStatus: Loc.T("Preparing project audit..."));
+                progressWindow.Report(0.01f, Loc.T("Preparing project audit..."));
+
+                void RunOnMain(Action action)
+                {
+                    if (Environment.CurrentManagedThreadId == gpuThreadId)
+                    {
+                        action();
+                        return;
+                    }
+
+                    using var done = new ManualResetEventSlim(false);
+                    Exception? error = null;
+                    ui.Post(() =>
+                    {
+                        try { action(); }
+                        catch (Exception ex) { error = ex; }
+                        finally { done.Set(); }
+                    });
+                    done.Wait();
+                    if (error != null)
+                        throw new InvalidOperationException(error.Message, error);
+                }
+
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    Exception? exportError = null;
+                    try
+                    {
+                        using (VirtualEditor.Audit.AuditMeshPreviewCapture.BeginSession(RunOnMain, gpuThreadId))
+                        {
+                            ProjectAuditWriter.WriteDocxToFile(full, projectRoot, new ProjectAuditWriter.AuditExportOptions
+                            {
+                                RunOnMainThread = RunOnMain,
+                                OnProgress = (fraction, status) => progressWindow.Report(fraction, status)
+                            });
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        exportError = ex;
+                        Console.WriteLine($"[S3DEditor] Project audit failed: {ex.Message}");
+                    }
+
+                    ui.Post(() =>
+                    {
+                        try
+                        {
+                            ui.RemoveControl(progressWindow);
+                            if (exportError != null)
+                                Notifications.Send(Loc.T("Save Failed"), exportError.Message);
+                            else
+                                Notifications.Send(Loc.T("Project Audit Saved"), full);
+                        }
+                        finally
+                        {
+                            EditorGlobals.IsSceneLoading = false;
+                            _projectAuditBusy = false;
+                        }
+                    });
+                });
+            });
         }
 
         private void SaveMemoryTrace()

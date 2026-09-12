@@ -1,3 +1,8 @@
+12/09/2026 - Project Audit: pause Scene View (IsSceneLoading) during export to avoid Vulkan hang on heavy scenes
+12/09/2026 - Project Audit: background export + progress UI; GraphOnly scene load (no Scene View GPU wipe); null-safe WaitForTexturesECS
+12/09/2026 - Project Audit: docx-only; offscreen mesh previews (SceneView FOV framing) for every static/skeletal mesh across all scenes
+12/09/2026 - Project Audit: Word (.docx) export via Open XML (tables, embedded images); keep .txt; default save .docx
+12/09/2026 - S3DEditor: renamed Debug menu to Audit; Project Audit is first item (Memory Trace kept)
 11/09/2026 - Fix black Scene View: revert froxel placeholder upgrade (destroyed views left in deferred descriptors)
 11/09/2026 - Empty Scene View VRAM: mesh atlas starts minimal + grows on demand; particle GPU pools lazy until FX/rain
 11/09/2026 - Memory trace: live upsert for growable pools + hooks for VulkanBuffer/AS/IBL/VSM/clouds/atmosphere/swapchain

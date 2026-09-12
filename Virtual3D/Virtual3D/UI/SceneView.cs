@@ -3851,29 +3851,13 @@ namespace VirtualEditor.UI
                 return false;
 
             EnsureNodeWorldTransforms(node);
-
-            if (!TryCollectMeshWorldBounds(node, out BoundingBox bounds))
-            {
-                Vector3 pos = node.WorldPosition;
-                float pad = 0.5f;
-                bounds = new BoundingBox(pos - new Vector3(pad), pos + new Vector3(pad));
-            }
-
-            center = (bounds.Min + bounds.Max) * 0.5f;
-            Vector3 half = (bounds.Max - bounds.Min) * 0.5f;
-            float radius = half.Length;
-            if (radius < 1e-3f)
-                radius = 0.5f;
-
-            float fovY = MathHelper.DegreesToRadians(Math.Clamp(EditorCamera.FieldOfView, 10f, 120f));
-            float aspect = Math.Max(EditorCamera.AspectRatio, 0.1f);
-            float halfFovY = fovY * 0.5f;
-            float halfFovX = MathF.Atan(MathF.Tan(halfFovY) * aspect);
-            float fitFov = MathF.Min(halfFovX, halfFovY);
-            idealDistance = radius / MathF.Max(MathF.Sin(fitFov), 1e-4f);
-            idealDistance *= 1.2f;
-            idealDistance = Math.Max(idealDistance, EditorCamera.NearPlane * 8f);
-            return true;
+            return VirtualEditor.Audit.EditorMeshFraming.TryGetFocus(
+                node,
+                EditorCamera.FieldOfView,
+                EditorCamera.AspectRatio,
+                EditorCamera.NearPlane,
+                out center,
+                out idealDistance);
         }
 
         private bool TryComputeFramePose(GraphNode node, out Vector3 endPos, out float endPitch, out float endYaw)
@@ -4216,42 +4200,7 @@ namespace VirtualEditor.UI
         }
 
         private static bool TryCollectMeshWorldBounds(GraphNode node, out BoundingBox bounds)
-        {
-            bounds = default;
-            bool any = false;
-            CollectMeshWorldBoundsRecursive(node, ref bounds, ref any);
-            return any;
-        }
-
-        private static void CollectMeshWorldBoundsRecursive(GraphNode node, ref BoundingBox bounds, ref bool any)
-        {
-            foreach (var comp in node.Components)
-            {
-                Mesh? mesh = comp switch
-                {
-                    StaticMeshComponent sm => sm.Mesh,
-                    SkeletalMeshComponent sk => sk.Mesh,
-                    _ => null
-                };
-                if (mesh == null)
-                    continue;
-
-                Matrix4 world = comp.Owner?.WorldMatrix ?? node.WorldMatrix;
-                BoundingBox worldBox = mesh.LocalAABB.Transform(world);
-                if (!any)
-                {
-                    bounds = worldBox;
-                    any = true;
-                }
-                else
-                {
-                    bounds.Merge(worldBox);
-                }
-            }
-
-            foreach (var child in node.Children.OfType<GraphNode>())
-                CollectMeshWorldBoundsRecursive(child, ref bounds, ref any);
-        }
+            => VirtualEditor.Audit.EditorMeshFraming.TryCollectMeshWorldBounds(node, out bounds);
 
         private void PumpDeferred3dAfterPresent()
         {

@@ -1054,5 +1054,16 @@
     "Write loaded textures/models and sizes to a text file":  "Gravar texturas/modelos carregados e tamanhos em um arquivo de texto",
     "Choose where to save the texture/model memory trace.":  "Escolha onde salvar o rastreamento de memoria de texturas/modelos.",
     "Memory Trace Saved":  "Rastreamento de memoria salvo",
-    "Text Files":  "Arquivos de texto"
+    "Text Files":  "Arquivos de texto",
+    "Word Documents":  "Documentos Word",
+    "Audit":  "Auditoria",
+    "Project Audit...":  "Auditoria do projeto...",
+    "Save Project Audit":  "Salvar auditoria do projeto",
+    "Export a Word audit of every scene, node, component, and mesh preview":  "Exportar uma auditoria Word de cada cena, no, componente e pre-visualizacao de malha",
+    "Choose where to save the project audit Word document (.docx).":  "Escolha onde salvar a auditoria do projeto como documento Word (.docx).",
+    "Project Audit Saved":  "Auditoria do projeto salva",
+    "Exporting Project Audit":  "Exportando auditoria do projeto",
+    "Preparing project audit...":  "Preparando auditoria do projeto...",
+    "A project audit export is already running.":  "Uma exportacao de auditoria do projeto ja esta em andamento.",
+    "Project Audit":  "Auditoria do projeto"
 }

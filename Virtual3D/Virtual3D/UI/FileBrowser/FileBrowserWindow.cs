@@ -725,11 +725,19 @@ namespace VirtualEditor.UI
 
         public static string EnsureExtension(string fileName, string filter)
         {
+            // Keep any extension already listed in the filter (e.g. *.docx;*.txt).
+            foreach (string part in filter.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!part.StartsWith("*.", StringComparison.Ordinal))
+                    continue;
+
+                string allowed = part[1..];
+                if (fileName.EndsWith(allowed, StringComparison.OrdinalIgnoreCase))
+                    return fileName;
+            }
+
             string? ext = GetPrimaryExtension(filter);
             if (string.IsNullOrEmpty(ext))
-                return fileName;
-
-            if (fileName.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
                 return fileName;
 
             return fileName + ext;

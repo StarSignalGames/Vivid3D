@@ -1071,3 +1071,14 @@ Write loaded textures/models and sizes to a text file
 Choose where to save the texture/model memory trace.
 Memory Trace Saved
 Text Files
+Word Documents
+Audit
+Project Audit...
+Save Project Audit
+Export a Word audit of every scene, node, component, and mesh preview
+Choose where to save the project audit Word document (.docx).
+Project Audit Saved
+Exporting Project Audit
+Preparing project audit...
+A project audit export is already running.
+Project Audit

@@ -236,6 +236,7 @@
     "Cut":  "Couper",
     "Day of Year":  "Jour de l'annee",
     "Debug":  "Debogage",
+    "Audit":  "Audit",
     "Debug build":  "Build debug",
     "Debug: lightning opaque + depth write":  "Debug : eclair opaque + ecriture de profondeur",
     "Default White":  "Blanc par defaut",
@@ -1054,5 +1055,15 @@
     "Write loaded textures/models and sizes to a text file":  "Ecrire les textures/modeles charges et leurs tailles dans un fichier texte",
     "Choose where to save the texture/model memory trace.":  "Choisissez ou enregistrer la trace memoire textures/modeles.",
     "Memory Trace Saved":  "Trace memoire enregistree",
-    "Text Files":  "Fichiers texte"
+    "Text Files":  "Fichiers texte",
+    "Word Documents":  "Documents Word",
+    "Project Audit...":  "Audit du projet...",
+    "Save Project Audit":  "Enregistrer l'audit du projet",
+    "Export a Word audit of every scene, node, component, and mesh preview":  "Exporter un audit Word de chaque scene, nœud, composant et apercu de mesh",
+    "Choose where to save the project audit Word document (.docx).":  "Choisissez ou enregistrer l'audit du projet en document Word (.docx).",
+    "Project Audit Saved":  "Audit du projet enregistre",
+    "Exporting Project Audit":  "Export de l'audit du projet",
+    "Preparing project audit...":  "Preparation de l'audit du projet...",
+    "A project audit export is already running.":  "Un export d'audit du projet est deja en cours.",
+    "Project Audit":  "Audit du projet"
 }

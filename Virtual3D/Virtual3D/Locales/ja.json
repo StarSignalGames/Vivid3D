@@ -1055,5 +1055,16 @@
     "Write loaded textures/models and sizes to a text file":  "読み込み済みテクスチャ/モデルとサイズをテキストファイルに書き出します",
     "Choose where to save the texture/model memory trace.":  "テクスチャ/モデルのメモリトレースの保存先を選んでください。",
     "Memory Trace Saved":  "メモリトレースを保存しました",
-    "Text Files":  "テキストファイル"
+    "Text Files":  "テキストファイル",
+    "Word Documents":  "Word文書",
+    "Audit":  "監査",
+    "Project Audit...":  "プロジェクト監査...",
+    "Save Project Audit":  "プロジェクト監査を保存",
+    "Export a Word audit of every scene, node, component, and mesh preview":  "全シーン・ノード・コンポーネント・メッシュプレビューのWord監査を書き出します",
+    "Choose where to save the project audit Word document (.docx).":  "プロジェクト監査のWord文書（.docx）の保存先を選んでください。",
+    "Project Audit Saved":  "プロジェクト監査を保存しました",
+    "Exporting Project Audit":  "プロジェクト監査を書き出し中",
+    "Preparing project audit...":  "プロジェクト監査を準備しています...",
+    "A project audit export is already running.":  "プロジェクト監査の書き出しはすでに実行中です。",
+    "Project Audit":  "プロジェクト監査"
 }
