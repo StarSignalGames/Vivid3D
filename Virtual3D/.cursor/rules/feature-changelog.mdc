@@ -1,5 +1,5 @@
 ---
-description: Log new features, edits, and bug fixes under docs/
+description: Log engine/editor changes in repo changelogs AND public docs Updates Info
 alwaysApply: true
 ---
 
@@ -7,7 +7,7 @@ alwaysApply: true
 
 **Do this every time** you finish implementing work the user asked for. Do not wait to be asked.
 
-Paths are relative to the Virtual3D repo root:
+## 1. Repo changelog (`Virtual3D/docs/`)
 
 | Kind | File | When |
 |------|------|------|
@@ -15,28 +15,39 @@ Paths are relative to the Virtual3D repo root:
 | Edit / enhancement of existing behavior | [`docs/editedfeatures.txt`](docs/editedfeatures.txt) | User asked to **change or extend** something that already exists |
 | Bug fix | [`docs/bugfixes.txt`](docs/bugfixes.txt) | User asked to **fix a bug** |
 
-## Entry format
-
-- **newfeatures.txt**: include **month/year** of creation (`MM/YYYY`).
-- **editedfeatures.txt** and **bugfixes.txt**: include **entry date** (`DD/MM/YYYY`).
-
-One entry per line (or a short multi-line block if needed). Newest entries at the **top**.
+- **newfeatures.txt**: month/year (`MM/YYYY`).
+- **editedfeatures.txt** and **bugfixes.txt**: entry date (`DD/MM/YYYY`).
+- Newest entries at the **top**. Short and concrete. Skip trivial typos/whitespace unless the user framed it as a bug fix.
 
 ```text
-# newfeatures.txt
-09/2026 - Interaction boxes: Entered/Left/UseOnce + Create→Collisions→Box
-
-# editedfeatures.txt
+09/2026 - Interaction boxes: Entered/Left/UseOnce + Create > Collisions > Box
 06/09/2026 - NodeInteractionSystem: aim + volume Entered/Left dispatch
-
-# bugfixes.txt
-06/09/2026 - Fixed RMB Clicked firing while not in Play mode
 ```
+
+## 2. Public docs Updates Info (engine / editor — mandatory)
+
+If the work changes **engine** (`VirtualEngine`) or **editor** (`Virtual3D` editor, Hub, S3D tools, VirtualReader) behavior, also update the HTML docs **in the same turn**:
+
+1. Append an entry to [`C:/GameProjects/Docs/_feature_log.json`](C:/GameProjects/Docs/_feature_log.json):
+   - `id`: stable kebab-case
+   - `date`: **the day the work landed** (`yyyy-MM-dd`) — same calendar day as `editedfeatures.txt` (`DD/MM/YYYY`). Do **not** stamp everything as today.
+   - `product`: `engine`, `editor`, or `both`
+   - `area`: short slug (`gameplay`, `cinematic-editor`, `gui`, …)
+   - `title` / `summary`: user-facing; no wall of text
+   - `docsPaths`: existing HTML pages to link (or `updates/index.html`)
+   - `includedInDocsUpdate`: same as `date`
+2. If that date is missing from `docsUpdates`, **prepend** `{ id, generatedDate, label: dd/MM/yyyy, summary }` and set `lastDocsUpdate` to the newest landing date. Never delete old dates.
+3. Run:
+   ```text
+   powershell -NoProfile -File C:\GameProjects\Docs\_generate_updates.ps1
+   powershell -NoProfile -File C:\GameProjects\Docs\_generate_mx.ps1
+   ```
+
+Updates Info groups by **landing date**, then **Engine** / **Editor**. `both` appears in both, with a badge on every item.
 
 ## Rules
 
-1. Append/update the matching file(s) in the **same turn** as the implementation (or immediately after if the turn was split).
-2. If the work spans categories (e.g. new feature plus a related fix), add a line to **each** relevant file.
-3. Keep descriptions short and concrete (what landed, not a full commit message).
-4. Create the file if it does not exist yet.
-5. Do **not** skip this for small features; do **not** log trivial typos/whitespace-only cleanups unless the user framed them as a bug fix.
+1. Do repo changelog **and** docs Updates in the same turn as the implementation.
+2. If work spans categories, add a line to **each** matching `docs/*.txt` file.
+3. Create changelog files if missing.
+4. Do not skip small engine/editor features.

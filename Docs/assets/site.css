@@ -214,6 +214,54 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
   margin-left: 0.35rem;
 }
 
+.update-batch > h3.update-product {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 1.75rem;
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+}
+
+.update-batch > h4 {
+  margin: 1.15rem 0 0.35rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.product-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.product-badge-engine {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.product-badge-editor {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+}
+
+.feature-list strong .product-badge,
+.feature-list li > div > .product-badge {
+  display: inline-flex;
+  margin: 0.2rem 0.35rem 0 0;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

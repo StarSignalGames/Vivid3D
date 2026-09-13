@@ -906,7 +906,7 @@ namespace VirtualEditor.States
             {
                 Text = Loc.T("Project Audit..."),
                 Icon = ProceduralIcons.Save,
-                Tooltip = Loc.T("Export a Word audit of every scene, node, component, and mesh preview"),
+                Tooltip = Loc.T("Export an MX audit of every scene, node, component, and mesh preview"),
                 OnClick = SaveProjectAudit
             });
             auditMenu.AddItem(new IMenuItem
@@ -2967,12 +2967,12 @@ namespace VirtualEditor.States
             {
                 MemoryKey = "S3DEditor.ProjectAudit",
                 Title = Loc.T("Save Project Audit"),
-                Description = Loc.T("Choose where to save the project audit Word document (.docx)."),
+                Description = Loc.T("Choose where to save the project audit Media JSON (.mx)."),
                 Mode = FileBrowserMode.Save,
                 InitialDirectory = initialDir,
-                InitialFileName = $"project-audit-{DateTime.Now:yyyyMMdd-HHmmss}.docx",
-                Filter = "*.docx",
-                FilterDisplayName = Loc.T("Word Documents"),
+                InitialFileName = $"project-audit-{DateTime.Now:yyyyMMdd-HHmmss}.mx",
+                Filter = "*.mx",
+                FilterDisplayName = Loc.T("MX Documents"),
                 SelectButtonText = Loc.T("Save")
             }, path =>
             {
@@ -2982,8 +2982,8 @@ namespace VirtualEditor.States
                     return;
 
                 string full = path;
-                if (!full.EndsWith(".docx", StringComparison.OrdinalIgnoreCase))
-                    full += ".docx";
+                if (!full.EndsWith(".mx", StringComparison.OrdinalIgnoreCase))
+                    full += ".mx";
                 string projectRoot = GameManager.ProjectPath;
                 if (string.IsNullOrWhiteSpace(projectRoot))
                     projectRoot = ProjectInfo.CurrentProjectPath;
@@ -3031,7 +3031,7 @@ namespace VirtualEditor.States
                     {
                         using (VirtualEditor.Audit.AuditMeshPreviewCapture.BeginSession(RunOnMain, gpuThreadId))
                         {
-                            ProjectAuditWriter.WriteDocxToFile(full, projectRoot, new ProjectAuditWriter.AuditExportOptions
+                            ProjectAuditWriter.WriteMxToFile(full, projectRoot, new ProjectAuditWriter.AuditExportOptions
                             {
                                 RunOnMainThread = RunOnMain,
                                 OnProgress = (fraction, status) => progressWindow.Report(fraction, status)
@@ -3041,7 +3041,7 @@ namespace VirtualEditor.States
                     catch (Exception ex)
                     {
                         exportError = ex;
-                        Console.WriteLine($"[S3DEditor] Project audit failed: {ex.Message}");
+                        Console.WriteLine($"[S3DEditor] Project audit failed: {ex}");
                     }
 
                     ui.Post(() =>
@@ -3050,9 +3050,14 @@ namespace VirtualEditor.States
                         {
                             ui.RemoveControl(progressWindow);
                             if (exportError != null)
+                            {
                                 Notifications.Send(Loc.T("Save Failed"), exportError.Message);
+                                IMessageBox.Show(ui, Loc.T("Save Failed"), exportError.ToString());
+                            }
                             else
+                            {
                                 Notifications.Send(Loc.T("Project Audit Saved"), full);
+                            }
                         }
                         finally
                         {

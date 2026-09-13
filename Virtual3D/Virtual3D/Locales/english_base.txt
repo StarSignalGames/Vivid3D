@@ -423,6 +423,8 @@ Height Scale
 High Contrast
 Idle
 Image Files
+Image Loading
+Image unavailable
 Image-Based Lighting (IBL)
 Images
 Import (FBX/OBJ)...
@@ -597,6 +599,9 @@ Offset Z
 Omni Gizmo (Move, Rotate, Scale)
 Open
 Open 3D Scene
+Open MX Document
+Open an .mx document to begin.
+Open Failed
 Open the AI Chat window
 Open the Cinematic Editor tool
 Open the Conversation Editor tool
@@ -946,6 +951,7 @@ ThemeKind.One
 ThemeKind.Sky
 ThemeKind.Solid
 ThemeKind.Station
+Theme
 This scene has unsaved changes. Save before continuing?
 Time (hours)
 Type a message...
@@ -1072,11 +1078,13 @@ Choose where to save the texture/model memory trace.
 Memory Trace Saved
 Text Files
 Word Documents
+MX Documents
+This MX file is too large to load in one piece. Re-export the project audit so images are stored beside the document instead of inside the JSON.
 Audit
 Project Audit...
 Save Project Audit
-Export a Word audit of every scene, node, component, and mesh preview
-Choose where to save the project audit Word document (.docx).
+Export an MX audit of every scene, node, component, and mesh preview
+Choose where to save the project audit Media JSON (.mx).
 Project Audit Saved
 Exporting Project Audit
 Preparing project audit...

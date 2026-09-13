@@ -44,50 +44,194 @@
         <div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><span>Updates Info</span></div>
       </div>
       <h1>Updates Info</h1>
-      <p class="lead">Cumulative changelog of features documented in each docs refresh. Older sections stay on this page. Latest docs refresh: <strong>25 August 2026</strong> (25/08/2026). 1 dated section; 15 features total.</p>
+      <p class="lead">Cumulative Engine and Editor changelog. Each section is the day the change landed, then split into Engine and Editor. Older days stay on this page. Latest change: <strong>13 September 2026</strong> (13/09/2026). 7 dated sections; 34 features total.</p>
       <div class="callout">
-        <strong>Maintainer note.</strong> Append product changes to <code class="inline">docs/_feature_log.json</code> with
-        <code class="inline">includedInDocsUpdate: null</code>. On a docs refresh: push a new object onto
-        <code class="inline">docsUpdates</code> (id / generatedDate / label as dd/MM/yyyy), set
-        <code class="inline">lastDocsUpdate</code>, stamp pending entries with that id, then run
-        <code class="inline">powershell -File docs/_generate_updates.ps1</code>. Previous batches are never removed.
+        <strong>Maintainer note.</strong> When Engine or Editor behavior changes, append an entry to
+        <code class="inline">_feature_log.json</code> with <code class="inline">date</code> set to the day the work
+        landed (<code class="inline">yyyy-MM-dd</code>), and <code class="inline">product</code> set to
+        <code class="inline">engine</code>, <code class="inline">editor</code>, or <code class="inline">both</code>.
+        Then run <code class="inline">powershell -File docs/_generate_updates.ps1</code>. Previous dates are never removed.
       </div>
-      <section class="update-batch" id="update-20260825">
-<h2>25 August 2026 <span class="meta">25/08/2026</span> <span class="badge">Latest</span></h2>
+      <section class="update-batch" id="update-20260913">
+<h2>13 September 2026 <span class="meta">13/09/2026</span> <span class="badge">Latest</span></h2>
+<p>MX document packages, VirtualReader, and Updates Info Engine/Editor layout.</p>
+<h3 class="update-product update-product-engine">Engine</h3>
+<h4>Documents</h4>
+<ul class="feature-list">
+<li><div><strong>MX document format (ZIP + pages)</strong><span class="product-badge product-badge-engine">Engine</span><span>VirtualEngine MX packages (mx.json plus media files) with pages, outline, tables, images, links, lists, and inline code. Save no longer embeds giant base64 blobs; ids keep dots so API member fragments survive.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
+</ul>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>Docs</h4>
+<ul class="feature-list">
+<li><div><strong>Docs HTML to Virtual3D.mx</strong><span class="product-badge product-badge-editor">Editor</span><span>DocsToMx converts GameProjects/Docs HTML into the VirtualReader book (outline, pages, images). Updates feature lists become title + body + page links instead of one flattened bullet.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
+<li><div><strong>Updates Info Engine / Editor sections</strong><span class="product-badge product-badge-editor">Editor</span><span>Each dated updates batch lists Engine then Editor. Every feature carries an Engine, Editor, or both badge from the product field in _feature_log.json.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
+</ul>
+<h4>Virtualreader</h4>
+<ul class="feature-list">
+<li><div><strong>VirtualReader MX book app</strong><span class="product-badge product-badge-editor">Editor</span><span>Standalone reader for .mx documents: File/View/Tools, index + page splitter, engine FileBrowser open, theme menu, wrapped headings/lists/tables, and async image decode with an Image Loading placeholder.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
+</ul>
+</section>
+<section class="update-batch" id="update-20260912">
+<h2>12 September 2026 <span class="meta">12/09/2026</span></h2>
+<p>Project Audit Word export, contents index, bottlenecks, and background scene walk.</p>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>Audit</h4>
+<ul class="feature-list">
+<li><div><strong>Project Audit (Word, MX, bottlenecks)</strong><span class="product-badge product-badge-editor">Editor</span><span>Audit menu (was Debug) Project Audit walks scenes in the background with progress UI, writes Word tables with mesh previews, optional MX export, Contents index, and Bottlenecks (high-poly, 4K/8K textures, heavy lights). Scene View pauses during export.</span> <span class="meta"><a href="../editor/s3d-editor/menus.html">menus.html</a></span></div></li>
+</ul>
+</section>
+<section class="update-batch" id="update-20260911">
+<h2>11 September 2026 <span class="meta">11/09/2026</span></h2>
+<p>AI Chat with local LLM and image gen, Memory Trace, FPS VRAM overlay, and on-demand GPU pools.</p>
+<h3 class="update-product update-product-engine">Engine</h3>
+<h4>Diagnostics</h4>
+<ul class="feature-list">
+<li><div><strong>FPS overlay GPU VRAM</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>FPS overlay shows dedicated GPU used/total (PDH + DXGI). Monitor init runs off the render thread so the Hub splash is not blocked.</span> <span class="meta"><a href="../editor/s3d-editor/index.html">index.html</a></span></div></li>
+</ul>
+<h4>Rendering</h4>
+<ul class="feature-list">
+<li><div><strong>On-demand GPU pools (atlas, particles)</strong><span class="product-badge product-badge-engine">Engine</span><span>Mesh atlas starts small and grows; particle GPU pools stay lazy until FX or rain. Cuts empty Scene View VRAM versus allocating full pools up front.</span> <span class="meta"><a href="../editor/s3d-editor/scene-view.html">scene-view.html</a></span></div></li>
+</ul>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>AI</h4>
+<ul class="feature-list">
+<li><div><strong>AI Chat, local LLM, and image gen</strong><span class="product-badge product-badge-editor">Editor</span><span>S3DEditor AI menu Chat window. LLamaSharp Vulkan LLM (Qwen3-8B) plus out-of-process sd.cpp image gen. Closing Chat unloads GPU workers; LLM and SD stay mutually exclusive to avoid heap crashes.</span> <span class="meta"><a href="../editor/s3d-editor/menus.html">menus.html</a></span></div></li>
+</ul>
+<h4>Diagnostics</h4>
+<ul class="feature-list">
+<li><div><strong>FPS overlay GPU VRAM</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>FPS overlay shows dedicated GPU used/total (PDH + DXGI). Monitor init runs off the render thread so the Hub splash is not blocked.</span> <span class="meta"><a href="../editor/s3d-editor/index.html">index.html</a></span></div></li>
+<li><div><strong>Save Memory Trace</strong><span class="product-badge product-badge-editor">Editor</span><span>Audit menu dumps texture/model load ledger and live GPU VRAM by section (Hub, S3DEditor, growable pools, RT/atlas/particles, IBL/VSM/clouds).</span> <span class="meta"><a href="../editor/s3d-editor/menus.html">menus.html</a></span></div></li>
+</ul>
+</section>
+<section class="update-batch" id="update-20260908">
+<h2>08 September 2026 <span class="meta">08/09/2026</span></h2>
+<p>Dark Flat / Light Flat solid editor themes.</p>
+<h3 class="update-product update-product-engine">Engine</h3>
+<h4>Theming</h4>
+<ul class="feature-list">
+<li><div><strong>Dark Flat and Light Flat themes</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Solid-color themes (no gradients) for editor chrome. Dark Flat uses deeper window, panel, toolbar, and Hub backgrounds.</span> <span class="meta"><a href="../api/gui/theming.html">theming.html</a> | <a href="../editor/s3d-editor/gui-settings.html">gui-settings.html</a></span></div></li>
+</ul>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>Theming</h4>
+<ul class="feature-list">
+<li><div><strong>Dark Flat and Light Flat themes</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Solid-color themes (no gradients) for editor chrome. Dark Flat uses deeper window, panel, toolbar, and Hub backgrounds.</span> <span class="meta"><a href="../api/gui/theming.html">theming.html</a> | <a href="../editor/s3d-editor/gui-settings.html">gui-settings.html</a></span></div></li>
+</ul>
+</section>
+<section class="update-batch" id="update-20260907">
+<h2>07 September 2026 <span class="meta">07/09/2026</span></h2>
+<p>Vulkan lens flare, async SetScene loading UI, ILabel font size, and dropdown scroll-to-current.</p>
+<h3 class="update-product update-product-engine">Engine</h3>
+<h4>GUI</h4>
+<ul class="feature-list">
+<li><div><strong>ILabel font size and text color</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>ILabel.FontSize bakes a pixel atlas (0 keeps TextScale). Pure white Text Color is no longer remapped to theme blue. CanBeEdited is exposed for the GUI designer.</span> <span class="meta"><a href="../api/gui/widgets.html">widgets.html</a> | <a href="../editor/gui-designer.html">gui-designer.html</a></span></div></li>
+</ul>
+<h4>Post Process</h4>
+<ul class="feature-list">
+<li><div><strong>Lens Flare (Vulkan screen-space)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Vulkan Apply path with Chapman / HDRP ghosts, chromatic aberration, Large Sources Only, and named presets in Post Processes. OpenGL shader path removed.</span> <span class="meta"><a href="../editor/s3d-editor/post-processes.html">post-processes.html</a> | <a href="../editor/postprocess.html">postprocess.html</a></span></div></li>
+</ul>
+<h4>Scenes</h4>
+<ul class="feature-list">
+<li><div><strong>Async SetScene loading UI</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>GameState.SetScene loads in the background with a progress overlay. SetLoadingUI optional .ui (LoadProgress / LoadText). Scene Settings serialize SceneName, SceneImage, and multi-line SceneScenario for loading screens.</span> <span class="meta"><a href="../api/current-scene.html">current-scene.html</a> | <a href="../editor/s3d-editor/scene-settings.html">scene-settings.html</a> | <a href="../api/gui/game.html">game.html</a></span></div></li>
+</ul>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>GUI</h4>
+<ul class="feature-list">
+<li><div><strong>Dropdowns outline and scroll to current</strong><span class="product-badge product-badge-editor">Editor</span><span>Preset and enum dropdowns outline the current item and scroll so the selection opens near the top or middle (post-process presets, EnumSelector, ISelector, terrain layers, scene node pick).</span> <span class="meta"><a href="../editor/s3d-editor/post-processes.html">post-processes.html</a> | <a href="../api/gui/widgets.html">widgets.html</a></span></div></li>
+<li><div><strong>ILabel font size and text color</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>ILabel.FontSize bakes a pixel atlas (0 keeps TextScale). Pure white Text Color is no longer remapped to theme blue. CanBeEdited is exposed for the GUI designer.</span> <span class="meta"><a href="../api/gui/widgets.html">widgets.html</a> | <a href="../editor/gui-designer.html">gui-designer.html</a></span></div></li>
+</ul>
+<h4>Post Process</h4>
+<ul class="feature-list">
+<li><div><strong>Lens Flare (Vulkan screen-space)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Vulkan Apply path with Chapman / HDRP ghosts, chromatic aberration, Large Sources Only, and named presets in Post Processes. OpenGL shader path removed.</span> <span class="meta"><a href="../editor/s3d-editor/post-processes.html">post-processes.html</a> | <a href="../editor/postprocess.html">postprocess.html</a></span></div></li>
+</ul>
+<h4>Scenes</h4>
+<ul class="feature-list">
+<li><div><strong>Async SetScene loading UI</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>GameState.SetScene loads in the background with a progress overlay. SetLoadingUI optional .ui (LoadProgress / LoadText). Scene Settings serialize SceneName, SceneImage, and multi-line SceneScenario for loading screens.</span> <span class="meta"><a href="../api/current-scene.html">current-scene.html</a> | <a href="../editor/s3d-editor/scene-settings.html">scene-settings.html</a> | <a href="../api/gui/game.html">game.html</a></span></div></li>
+</ul>
+</section>
+<section class="update-batch" id="update-20260906">
+<h2>06 September 2026 <span class="meta">06/09/2026</span></h2>
+<p>Player interaction volumes, collision-box overlay, .tex game packs, GamePlayer Vulkan packaging, and Cinematic To End.</p>
+<h3 class="update-product update-product-engine">Engine</h3>
+<h4>Builds</h4>
+<ul class="feature-list">
+<li><div><strong>GamePlayer Vulkan packaging</strong><span class="product-badge product-badge-engine">Engine</span><span>Shipped games force Vulkan (not DX12), copy FFmpeg natives, load textures/audio/video from VFS, and skip obj/bin AssemblyInfo scripts that caused CS0579. Game + Editor projects live in one .sln; game refs Virtual3D.dll only.</span> <span class="meta"><a href="../editor/project-manager.html">project-manager.html</a></span></div></li>
+<li><div><strong>VTEX (.tex) content and game packs</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Content and Create Build auto-cook 2K RGBA .tex sidecars, pack those instead of raw PNG/JPG when present, and refresh engine.content so SPIR-V stays in sync. VFS LoadTexture prefers .tex.</span> <span class="meta"><a href="../editor/project-manager.html">project-manager.html</a></span></div></li>
+</ul>
+<h4>Gameplay</h4>
+<ul class="feature-list">
+<li><div><strong>Player interaction volumes (Entered / Left / UseOnce)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>GameNode.IsPlayer and NodeInteraction.ColliderForPlayer gate volume Entered/Left (not crosshair). GraphNode.UseOnce / DisplayInteraction; FPSController defaults IsPlayer. Create &gt; Collisions &gt; Box with depth-tested overlay wires and face resize handles.</span> <span class="meta"><a href="../api/gamenode.html">gamenode.html</a> | <a href="../editor/s3d-editor/properties.html">properties.html</a> | <a href="../editor/s3d-editor/scene-view.html">scene-view.html</a></span></div></li>
+</ul>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>Builds</h4>
+<ul class="feature-list">
+<li><div><strong>VTEX (.tex) content and game packs</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Content and Create Build auto-cook 2K RGBA .tex sidecars, pack those instead of raw PNG/JPG when present, and refresh engine.content so SPIR-V stays in sync. VFS LoadTexture prefers .tex.</span> <span class="meta"><a href="../editor/project-manager.html">project-manager.html</a></span></div></li>
+</ul>
+<h4>Cinematic Editor</h4>
+<ul class="feature-list">
+<li><div><strong>Cinematic To End ignores long audio</strong><span class="product-badge product-badge-editor">Editor</span><span>To End sets timeline Length just after the last keyframe and skips audio tracks longer than 10 seconds (typical music beds).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+</ul>
+<h4>Gameplay</h4>
+<ul class="feature-list">
+<li><div><strong>Player interaction volumes (Entered / Left / UseOnce)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>GameNode.IsPlayer and NodeInteraction.ColliderForPlayer gate volume Entered/Left (not crosshair). GraphNode.UseOnce / DisplayInteraction; FPSController defaults IsPlayer. Create &gt; Collisions &gt; Box with depth-tested overlay wires and face resize handles.</span> <span class="meta"><a href="../api/gamenode.html">gamenode.html</a> | <a href="../editor/s3d-editor/properties.html">properties.html</a> | <a href="../editor/s3d-editor/scene-view.html">scene-view.html</a></span></div></li>
+</ul>
+<h4>Scene Editor</h4>
+<ul class="feature-list">
+<li><div><strong>Collision box overlay and picking</strong><span class="product-badge product-badge-editor">Editor</span><span>Depth-tested GPU wire overlay for CollisionBox, thicker edge pick halo, TRS gizmos win over edge picks, and wires stay visible while translating.</span> <span class="meta"><a href="../editor/s3d-editor/scene-view.html">scene-view.html</a></span></div></li>
+</ul>
+</section>
+<section class="update-batch" id="update-20260825">
+<h2>25 August 2026 <span class="meta">25/08/2026</span></h2>
 <p>Cinematic Editor QoL, New Scene environment reset, Content Browser tooltips, UITheme token pass, and full S3DEditor Tools/Editors documentation (Global Settings, Post Processes, Scene/GUI Settings, Conversation, Event, catalog on home).</p>
-<h3>cinematic-editor</h3>
+<h3 class="update-product update-product-engine">Engine</h3>
+<h4>Cinematic Editor</h4>
 <ul class="feature-list">
-<li><div><strong>Audio scrub while seeking</strong><span>Dragging the playhead scrub-previews Music and Narration (GameMusic.Seek / Channel.Seek). Toolbar Audio Scrub toggle; voices stop on seek end unless Playing.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Audio waveforms on music and narration blocks</strong><span>Peak envelopes drawn under Music Play blocks and Narration VO segments via AudioWaveformCache (NAudio).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Camera Shot Track (cuts and blends)</strong><span>New CineCameraShotTrack director track. Keys reference a 3D Node track by name with Cut or Blend (+ blend duration). When audible, owns ActivateCamera for preview, playback, and listener.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Cinematic timeline interaction polish</strong><span>Playhead drawn above the sticky ruler; ruler and empty-track clicks seek; Ctrl+drag marquee rebuilds selection each frame; context menus dismiss correctly; keyframe diamonds use fill + outline stroke.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Copy / paste / duplicate keyframes</strong><span>Ctrl+C / Ctrl+V / Ctrl+D on the timeline plus context menu. Paste offsets to the playhead; undoable via AddKeyframesCommand.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>In/Out play range</strong><span>UsePlayRange / PlayRangeIn / PlayRangeOut / LoopPlayRange on GameCine. Toolbar Range toggle; ruler grips and Set In/Out context items; dimmed outside band; Play starts at In and can loop the region.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Markers and keyframe snap</strong><span>Named markers on GameCine (ruler Add/Delete). Snap toolbar toggles snapping keyframe drags to markers and other keys; hold Shift to temporarily disable.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Track folders and persistent colors</strong><span>FolderName groups tracks under collapsible headers; TrackColor is serialized and editable in Properties (no longer JsonIgnore).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Track Mute / Solo / Lock</strong><span>Per-track M/S/L toggles on the track list (undoable). Solo gates playback so only soloed tracks apply; lock blocks drag/delete/create on that track.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Undo for drag, resize, and record</strong><span>MoveKeyframesCommand and ResizeKeyframeCommand on mouse-up; Record wraps new keys in AddKeyframesCommand; Edit → Undo/Redo in the cinematic menu.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
-<li><div><strong>Viewport record at playhead</strong><span>R buttons, toolbar Record, and hotkey K record selected camera / 3D node / sprite / FX / sound / shot poses at the playhead (with undo for newly added keys).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Audio scrub while seeking</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Dragging the playhead scrub-previews Music and Narration (GameMusic.Seek / Channel.Seek). Toolbar Audio Scrub toggle; voices stop on seek end unless Playing.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Camera Shot Track (cuts and blends)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>New CineCameraShotTrack director track. Keys reference a 3D Node track by name with Cut or Blend (+ blend duration). When audible, owns ActivateCamera for preview, playback, and listener.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>In/Out play range</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>UsePlayRange / PlayRangeIn / PlayRangeOut / LoopPlayRange on GameCine. Toolbar Range toggle; ruler grips and Set In/Out context items; dimmed outside band; Play starts at In and can loop the region.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Track folders and persistent colors</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>FolderName groups tracks under collapsible headers; TrackColor is serialized and editable in Properties (no longer JsonIgnore).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
 </ul>
-<h3>content-browser</h3>
+<h4>Scene Editor</h4>
 <ul class="feature-list">
-<li><div><strong>Content Browser hover tooltip placement</strong><span>Folder/content hover tooltips flip above or below based on the visible scroll viewport so they are not clipped by the Filter bar.</span> <span class="meta"><a href="../editor/s3d-editor/content-browser.html">content-browser.html</a></span></div></li>
+<li><div><strong>New Scene resets render / environment defaults</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>File &gt; New 3D Scene calls GameRenderer.ResetSceneRenderSettingsToDefaults (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset), forces HDR/IBL reload, and clears EnvironmentMap probes so a previous PBR sky cannot imprint on an empty scene.</span> <span class="meta"><a href="../editor/s3d-editor/menus.html">menus.html</a> | <a href="../editor/s3d-editor/render-settings.html">render-settings.html</a></span></div></li>
 </ul>
-<h3>docs</h3>
+<h4>Theming</h4>
 <ul class="feature-list">
-<li><div><strong>Full S3DEditor Tools and Editors documentation</strong><span>Documented every Tools settings dialog (Render, Global, Post Processes, Scene Settings, GUI Settings), Tools windows, and Editors menu (Cinematic, Conversation, Event). Added Tools and Editors catalog page; home and editor overview now surface Updates Info and S3D tool links.</span> <span class="meta"><a href="../editor/s3d-editor/index.html">index.html</a> | <a href="../editor/s3d-editor/dialogs.html">dialogs.html</a> | <a href="../editor/s3d-editor/global-settings.html">global-settings.html</a> | <a href="../editor/s3d-editor/post-processes.html">post-processes.html</a> | <a href="../editor/s3d-editor/scene-settings.html">scene-settings.html</a> | <a href="../editor/s3d-editor/gui-settings.html">gui-settings.html</a> | <a href="../editor/s3d-editor/conversation-editor.html">conversation-editor.html</a> | <a href="../editor/s3d-editor/event-editor.html">event-editor.html</a> | <a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a> | <a href="../index.html">index.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
+<li><div><strong>UITheme panel / timeline / tooltip tokens</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>New UITheme tokens for panel content, category sidebars, hints, tooltips, drop zones, cinematic timeline, marquee, and keyframe chrome. Wired through Dark, DarkPro, Light, Sky, Metal, One, Arcade, Beauty, Station, Solid so light themes stay readable (especially Environment labels).</span> <span class="meta"><a href="../editor/s3d-editor/render-settings.html">render-settings.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
 </ul>
-<h3>scene-editor</h3>
+<h3 class="update-product update-product-editor">Editor</h3>
+<h4>Cinematic Editor</h4>
 <ul class="feature-list">
-<li><div><strong>New Scene resets render / environment defaults</strong><span>File → New 3D Scene calls GameRenderer.ResetSceneRenderSettingsToDefaults (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset), forces HDR/IBL reload, and clears EnvironmentMap probes so a previous PBR sky cannot imprint on an empty scene.</span> <span class="meta"><a href="../editor/s3d-editor/menus.html">menus.html</a> | <a href="../editor/s3d-editor/render-settings.html">render-settings.html</a></span></div></li>
+<li><div><strong>Audio scrub while seeking</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>Dragging the playhead scrub-previews Music and Narration (GameMusic.Seek / Channel.Seek). Toolbar Audio Scrub toggle; voices stop on seek end unless Playing.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Audio waveforms on music and narration blocks</strong><span class="product-badge product-badge-editor">Editor</span><span>Peak envelopes drawn under Music Play blocks and Narration VO segments via AudioWaveformCache (NAudio).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Camera Shot Track (cuts and blends)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>New CineCameraShotTrack director track. Keys reference a 3D Node track by name with Cut or Blend (+ blend duration). When audible, owns ActivateCamera for preview, playback, and listener.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Cinematic timeline interaction polish</strong><span class="product-badge product-badge-editor">Editor</span><span>Playhead drawn above the sticky ruler; ruler and empty-track clicks seek; Ctrl+drag marquee rebuilds selection each frame; context menus dismiss correctly; keyframe diamonds use fill + outline stroke.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Copy / paste / duplicate keyframes</strong><span class="product-badge product-badge-editor">Editor</span><span>Ctrl+C / Ctrl+V / Ctrl+D on the timeline plus context menu. Paste offsets to the playhead; undoable via AddKeyframesCommand.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>In/Out play range</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>UsePlayRange / PlayRangeIn / PlayRangeOut / LoopPlayRange on GameCine. Toolbar Range toggle; ruler grips and Set In/Out context items; dimmed outside band; Play starts at In and can loop the region.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Markers and keyframe snap</strong><span class="product-badge product-badge-editor">Editor</span><span>Named markers on GameCine (ruler Add/Delete). Snap toolbar toggles snapping keyframe drags to markers and other keys; hold Shift to temporarily disable.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Track folders and persistent colors</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>FolderName groups tracks under collapsible headers; TrackColor is serialized and editable in Properties (no longer JsonIgnore).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Track Mute / Solo / Lock</strong><span class="product-badge product-badge-editor">Editor</span><span>Per-track M/S/L toggles on the track list (undoable). Solo gates playback so only soloed tracks apply; lock blocks drag/delete/create on that track.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Undo for drag, resize, and record</strong><span class="product-badge product-badge-editor">Editor</span><span>MoveKeyframesCommand and ResizeKeyframeCommand on mouse-up; Record wraps new keys in AddKeyframesCommand; Edit &gt; Undo/Redo in the cinematic menu.</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
+<li><div><strong>Viewport record at playhead</strong><span class="product-badge product-badge-editor">Editor</span><span>R buttons, toolbar Record, and hotkey K record selected camera / 3D node / sprite / FX / sound / shot poses at the playhead (with undo for newly added keys).</span> <span class="meta"><a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a></span></div></li>
 </ul>
-<h3>theming</h3>
+<h4>Content Browser</h4>
 <ul class="feature-list">
-<li><div><strong>UITheme panel / timeline / tooltip tokens</strong><span>New UITheme tokens for panel content, category sidebars, hints, tooltips, drop zones, cinematic timeline, marquee, and keyframe chrome. Wired through Dark, DarkPro, Light, Sky, Metal, One, Arcade, Beauty, Station, Solid so light themes stay readable (especially Environment labels).</span> <span class="meta"><a href="../editor/s3d-editor/render-settings.html">render-settings.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
+<li><div><strong>Content Browser hover tooltip placement</strong><span class="product-badge product-badge-editor">Editor</span><span>Folder/content hover tooltips flip above or below based on the visible scroll viewport so they are not clipped by the Filter bar.</span> <span class="meta"><a href="../editor/s3d-editor/content-browser.html">content-browser.html</a></span></div></li>
+</ul>
+<h4>Docs</h4>
+<ul class="feature-list">
+<li><div><strong>Full S3DEditor Tools and Editors documentation</strong><span class="product-badge product-badge-editor">Editor</span><span>Documented every Tools settings dialog (Render, Global, Post Processes, Scene Settings, GUI Settings), Tools windows, and Editors menu (Cinematic, Conversation, Event). Added Tools and Editors catalog page; home and editor overview now surface Updates Info and S3D tool links.</span> <span class="meta"><a href="../editor/s3d-editor/index.html">index.html</a> | <a href="../editor/s3d-editor/dialogs.html">dialogs.html</a> | <a href="../editor/s3d-editor/global-settings.html">global-settings.html</a> | <a href="../editor/s3d-editor/post-processes.html">post-processes.html</a> | <a href="../editor/s3d-editor/scene-settings.html">scene-settings.html</a> | <a href="../editor/s3d-editor/gui-settings.html">gui-settings.html</a> | <a href="../editor/s3d-editor/conversation-editor.html">conversation-editor.html</a> | <a href="../editor/s3d-editor/event-editor.html">event-editor.html</a> | <a href="../editor/s3d-editor/cinematic-editor.html">cinematic-editor.html</a> | <a href="../index.html">index.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
+</ul>
+<h4>Scene Editor</h4>
+<ul class="feature-list">
+<li><div><strong>New Scene resets render / environment defaults</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>File &gt; New 3D Scene calls GameRenderer.ResetSceneRenderSettingsToDefaults (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset), forces HDR/IBL reload, and clears EnvironmentMap probes so a previous PBR sky cannot imprint on an empty scene.</span> <span class="meta"><a href="../editor/s3d-editor/menus.html">menus.html</a> | <a href="../editor/s3d-editor/render-settings.html">render-settings.html</a></span></div></li>
+</ul>
+<h4>Theming</h4>
+<ul class="feature-list">
+<li><div><strong>UITheme panel / timeline / tooltip tokens</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>New UITheme tokens for panel content, category sidebars, hints, tooltips, drop zones, cinematic timeline, marquee, and keyframe chrome. Wired through Dark, DarkPro, Light, Sky, Metal, One, Arcade, Beauty, Station, Solid so light themes stay readable (especially Environment labels).</span> <span class="meta"><a href="../editor/s3d-editor/render-settings.html">render-settings.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
 </ul>
 </section>
 
-      <p class="footer-note">Source of truth: <code class="inline">_feature_log.json</code>. Page regenerated 25/08/2026.</p>
+      <p class="footer-note">Source of truth: <code class="inline">_feature_log.json</code>. Page regenerated 13/09/2026.</p>
     </main>
   </div>
   <script src="../assets/site.js"></script>

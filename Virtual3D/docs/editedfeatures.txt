@@ -1,3 +1,12 @@
+13/09/2026 - Docs Updates Info: group by landing date (editedfeatures DD/MM/YYYY), not the day entries were filed
+13/09/2026 - Docs Updates Info: Engine/Editor split + product badges; stamp engine/editor work into _feature_log.json
+13/09/2026 - DocsToMx: Updates feature items as title + body + links; headings drop badge clutter
+13/09/2026 - VirtualReader: wrap headings, lists, tables, and links instead of one-line overflow
+
+13/09/2026 - VirtualReader Open uses the engine FileBrowser (not the OS file dialog)
+13/09/2026 - MX save writes a ZIP package (mx.json + media files) instead of one giant JSON with base64 images
+13/09/2026 - VirtualReader: open/display MX documents (outline links, pages, tables, images)
+13/09/2026 - Project Audit: export Media JSON (.mx) with outline, page links, tables, and embedded images
 12/09/2026 - Project Audit: clickable Index (scenes + Bottlenecks); Bottlenecks last; empty text only when none found
 12/09/2026 - Project Audit: Contents index (scenes/models/textures/assets) + Bottlenecks (high-poly, 4K/8K textures, heavy scenes/lights)
 12/09/2026 - Project Audit: pause Scene View (IsSceneLoading) during export to avoid Vulkan hang on heavy scenes

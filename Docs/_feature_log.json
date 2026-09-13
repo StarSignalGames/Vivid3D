@@ -1,8 +1,44 @@
 {
-  "schemaVersion": 2,
-  "lastDocsUpdate": "2026-08-25",
-  "notes": "Append product features with includedInDocsUpdate null. On each docs refresh: prepend a new docsUpdates batch (never delete old batches), set lastDocsUpdate to that batch id (yyyy-MM-dd), stamp pending entries with the same id, then run _generate_updates.ps1. Updates Info keeps every dated section. Keep entry ids stable (kebab-case).",
+  "schemaVersion": 3,
+  "lastDocsUpdate": "2026-09-13",
+  "notes": "date is the day the change landed (yyyy-MM-dd), not the day it was filed into docs. product is engine, editor, or both. Append an entry with that landing date, then run _generate_updates.ps1 and _generate_mx.ps1. Updates Info groups by entry.date (Engine then Editor). Keep entry ids stable (kebab-case). Never delete old docsUpdates batches.",
   "docsUpdates": [
+    {
+      "id": "2026-09-13",
+      "generatedDate": "2026-09-13",
+      "label": "13/09/2026",
+      "summary": "MX document packages, VirtualReader, and Updates Info Engine/Editor layout."
+    },
+    {
+      "id": "2026-09-12",
+      "generatedDate": "2026-09-12",
+      "label": "12/09/2026",
+      "summary": "Project Audit Word export, contents index, bottlenecks, and background scene walk."
+    },
+    {
+      "id": "2026-09-11",
+      "generatedDate": "2026-09-11",
+      "label": "11/09/2026",
+      "summary": "AI Chat with local LLM and image gen, Memory Trace, FPS VRAM overlay, and on-demand GPU pools."
+    },
+    {
+      "id": "2026-09-08",
+      "generatedDate": "2026-09-08",
+      "label": "08/09/2026",
+      "summary": "Dark Flat / Light Flat solid editor themes."
+    },
+    {
+      "id": "2026-09-07",
+      "generatedDate": "2026-09-07",
+      "label": "07/09/2026",
+      "summary": "Vulkan lens flare, async SetScene loading UI, ILabel font size, and dropdown scroll-to-current."
+    },
+    {
+      "id": "2026-09-06",
+      "generatedDate": "2026-09-06",
+      "label": "06/09/2026",
+      "summary": "Player interaction volumes, collision-box overlay, .tex game packs, GamePlayer Vulkan packaging, and Cinematic To End."
+    },
     {
       "id": "2026-08-25",
       "generatedDate": "2026-08-25",
@@ -12,8 +48,199 @@
   ],
   "entries": [
     {
+      "id": "mx-zip-document-format",
+      "date": "2026-09-13",
+      "product": "engine",
+      "area": "documents",
+      "title": "MX document format (ZIP + pages)",
+      "summary": "VirtualEngine MX packages (mx.json plus media files) with pages, outline, tables, images, links, lists, and inline code. Save no longer embeds giant base64 blobs; ids keep dots so API member fragments survive.",
+      "docsPaths": ["updates/index.html"],
+      "includedInDocsUpdate": "2026-09-13"
+    },
+    {
+      "id": "interaction-player-volumes",
+      "date": "2026-09-06",
+      "product": "both",
+      "area": "gameplay",
+      "title": "Player interaction volumes (Entered / Left / UseOnce)",
+      "summary": "GameNode.IsPlayer and NodeInteraction.ColliderForPlayer gate volume Entered/Left (not crosshair). GraphNode.UseOnce / DisplayInteraction; FPSController defaults IsPlayer. Create > Collisions > Box with depth-tested overlay wires and face resize handles.",
+      "docsPaths": ["api/gamenode.html", "editor/s3d-editor/properties.html", "editor/s3d-editor/scene-view.html"],
+      "includedInDocsUpdate": "2026-09-06"
+    },
+    {
+      "id": "lens-flare-vulkan-pp",
+      "date": "2026-09-07",
+      "product": "both",
+      "area": "post-process",
+      "title": "Lens Flare (Vulkan screen-space)",
+      "summary": "Vulkan Apply path with Chapman / HDRP ghosts, chromatic aberration, Large Sources Only, and named presets in Post Processes. OpenGL shader path removed.",
+      "docsPaths": ["editor/s3d-editor/post-processes.html", "editor/postprocess.html"],
+      "includedInDocsUpdate": "2026-09-07"
+    },
+    {
+      "id": "setscene-async-loading-ui",
+      "date": "2026-09-07",
+      "product": "both",
+      "area": "scenes",
+      "title": "Async SetScene loading UI",
+      "summary": "GameState.SetScene loads in the background with a progress overlay. SetLoadingUI optional .ui (LoadProgress / LoadText). Scene Settings serialize SceneName, SceneImage, and multi-line SceneScenario for loading screens.",
+      "docsPaths": ["api/current-scene.html", "editor/s3d-editor/scene-settings.html", "api/gui/game.html"],
+      "includedInDocsUpdate": "2026-09-07"
+    },
+    {
+      "id": "ilabel-fontsize-text-color",
+      "date": "2026-09-07",
+      "product": "both",
+      "area": "gui",
+      "title": "ILabel font size and text color",
+      "summary": "ILabel.FontSize bakes a pixel atlas (0 keeps TextScale). Pure white Text Color is no longer remapped to theme blue. CanBeEdited is exposed for the GUI designer.",
+      "docsPaths": ["api/gui/widgets.html", "editor/gui-designer.html"],
+      "includedInDocsUpdate": "2026-09-07"
+    },
+    {
+      "id": "tex-vtex-game-packs",
+      "date": "2026-09-06",
+      "product": "both",
+      "area": "builds",
+      "title": "VTEX (.tex) content and game packs",
+      "summary": "Content and Create Build auto-cook 2K RGBA .tex sidecars, pack those instead of raw PNG/JPG when present, and refresh engine.content so SPIR-V stays in sync. VFS LoadTexture prefers .tex.",
+      "docsPaths": ["editor/project-manager.html"],
+      "includedInDocsUpdate": "2026-09-06"
+    },
+    {
+      "id": "gameplayer-vulkan-vfs",
+      "date": "2026-09-06",
+      "product": "engine",
+      "area": "builds",
+      "title": "GamePlayer Vulkan packaging",
+      "summary": "Shipped games force Vulkan (not DX12), copy FFmpeg natives, load textures/audio/video from VFS, and skip obj/bin AssemblyInfo scripts that caused CS0579. Game + Editor projects live in one .sln; game refs Virtual3D.dll only.",
+      "docsPaths": ["editor/project-manager.html"],
+      "includedInDocsUpdate": "2026-09-06"
+    },
+    {
+      "id": "lazy-gpu-vram-pools",
+      "date": "2026-09-11",
+      "product": "engine",
+      "area": "rendering",
+      "title": "On-demand GPU pools (atlas, particles)",
+      "summary": "Mesh atlas starts small and grows; particle GPU pools stay lazy until FX or rain. Cuts empty Scene View VRAM versus allocating full pools up front.",
+      "docsPaths": ["editor/s3d-editor/scene-view.html"],
+      "includedInDocsUpdate": "2026-09-11"
+    },
+    {
+      "id": "fps-overlay-vram",
+      "date": "2026-09-11",
+      "product": "both",
+      "area": "diagnostics",
+      "title": "FPS overlay GPU VRAM",
+      "summary": "FPS overlay shows dedicated GPU used/total (PDH + DXGI). Monitor init runs off the render thread so the Hub splash is not blocked.",
+      "docsPaths": ["editor/s3d-editor/index.html"],
+      "includedInDocsUpdate": "2026-09-11"
+    },
+    {
+      "id": "flat-editor-themes",
+      "date": "2026-09-08",
+      "product": "both",
+      "area": "theming",
+      "title": "Dark Flat and Light Flat themes",
+      "summary": "Solid-color themes (no gradients) for editor chrome. Dark Flat uses deeper window, panel, toolbar, and Hub backgrounds.",
+      "docsPaths": ["api/gui/theming.html", "editor/s3d-editor/gui-settings.html"],
+      "includedInDocsUpdate": "2026-09-08"
+    },
+    {
+      "id": "virtualreader-mx-app",
+      "date": "2026-09-13",
+      "product": "editor",
+      "area": "virtualreader",
+      "title": "VirtualReader MX book app",
+      "summary": "Standalone reader for .mx documents: File/View/Tools, index + page splitter, engine FileBrowser open, theme menu, wrapped headings/lists/tables, and async image decode with an Image Loading placeholder.",
+      "docsPaths": ["updates/index.html"],
+      "includedInDocsUpdate": "2026-09-13"
+    },
+    {
+      "id": "docs-to-mx-book",
+      "date": "2026-09-13",
+      "product": "editor",
+      "area": "docs",
+      "title": "Docs HTML to Virtual3D.mx",
+      "summary": "DocsToMx converts GameProjects/Docs HTML into the VirtualReader book (outline, pages, images). Updates feature lists become title + body + page links instead of one flattened bullet.",
+      "docsPaths": ["updates/index.html"],
+      "includedInDocsUpdate": "2026-09-13"
+    },
+    {
+      "id": "project-audit-exports",
+      "date": "2026-09-12",
+      "product": "editor",
+      "area": "audit",
+      "title": "Project Audit (Word, MX, bottlenecks)",
+      "summary": "Audit menu (was Debug) Project Audit walks scenes in the background with progress UI, writes Word tables with mesh previews, optional MX export, Contents index, and Bottlenecks (high-poly, 4K/8K textures, heavy lights). Scene View pauses during export.",
+      "docsPaths": ["editor/s3d-editor/menus.html"],
+      "includedInDocsUpdate": "2026-09-12"
+    },
+    {
+      "id": "ai-chat-llm-image-gen",
+      "date": "2026-09-11",
+      "product": "editor",
+      "area": "ai",
+      "title": "AI Chat, local LLM, and image gen",
+      "summary": "S3DEditor AI menu Chat window. LLamaSharp Vulkan LLM (Qwen3-8B) plus out-of-process sd.cpp image gen. Closing Chat unloads GPU workers; LLM and SD stay mutually exclusive to avoid heap crashes.",
+      "docsPaths": ["editor/s3d-editor/menus.html"],
+      "includedInDocsUpdate": "2026-09-11"
+    },
+    {
+      "id": "memory-trace-menu",
+      "date": "2026-09-11",
+      "product": "editor",
+      "area": "diagnostics",
+      "title": "Save Memory Trace",
+      "summary": "Audit menu dumps texture/model load ledger and live GPU VRAM by section (Hub, S3DEditor, growable pools, RT/atlas/particles, IBL/VSM/clouds).",
+      "docsPaths": ["editor/s3d-editor/menus.html"],
+      "includedInDocsUpdate": "2026-09-11"
+    },
+    {
+      "id": "cinematic-to-end-length",
+      "date": "2026-09-06",
+      "product": "editor",
+      "area": "cinematic-editor",
+      "title": "Cinematic To End ignores long audio",
+      "summary": "To End sets timeline Length just after the last keyframe and skips audio tracks longer than 10 seconds (typical music beds).",
+      "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
+      "includedInDocsUpdate": "2026-09-06"
+    },
+    {
+      "id": "collision-box-overlay-gizmo",
+      "date": "2026-09-06",
+      "product": "editor",
+      "area": "scene-editor",
+      "title": "Collision box overlay and picking",
+      "summary": "Depth-tested GPU wire overlay for CollisionBox, thicker edge pick halo, TRS gizmos win over edge picks, and wires stay visible while translating.",
+      "docsPaths": ["editor/s3d-editor/scene-view.html"],
+      "includedInDocsUpdate": "2026-09-06"
+    },
+    {
+      "id": "selector-dropdown-scroll",
+      "date": "2026-09-07",
+      "product": "editor",
+      "area": "gui",
+      "title": "Dropdowns outline and scroll to current",
+      "summary": "Preset and enum dropdowns outline the current item and scroll so the selection opens near the top or middle (post-process presets, EnumSelector, ISelector, terrain layers, scene node pick).",
+      "docsPaths": ["editor/s3d-editor/post-processes.html", "api/gui/widgets.html"],
+      "includedInDocsUpdate": "2026-09-07"
+    },
+    {
+      "id": "docs-updates-engine-editor-split",
+      "date": "2026-09-13",
+      "product": "editor",
+      "area": "docs",
+      "title": "Updates Info Engine / Editor sections",
+      "summary": "Each dated updates batch lists Engine then Editor. Every feature carries an Engine, Editor, or both badge from the product field in _feature_log.json.",
+      "docsPaths": ["updates/index.html"],
+      "includedInDocsUpdate": "2026-09-13"
+    },
+    {
       "id": "content-browser-tooltip-flip",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "content-browser",
       "title": "Content Browser hover tooltip placement",
       "summary": "Folder/content hover tooltips flip above or below based on the visible scroll viewport so they are not clipped by the Filter bar.",
@@ -23,6 +250,7 @@
     {
       "id": "ui-theme-tokens-overhaul",
       "date": "2026-08-25",
+      "product": "both",
       "area": "theming",
       "title": "UITheme panel / timeline / tooltip tokens",
       "summary": "New UITheme tokens for panel content, category sidebars, hints, tooltips, drop zones, cinematic timeline, marquee, and keyframe chrome. Wired through Dark, DarkPro, Light, Sky, Metal, One, Arcade, Beauty, Station, Solid so light themes stay readable (especially Environment labels).",
@@ -32,6 +260,7 @@
     {
       "id": "cine-timeline-interaction-pass",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Cinematic timeline interaction polish",
       "summary": "Playhead drawn above the sticky ruler; ruler and empty-track clicks seek; Ctrl+drag marquee rebuilds selection each frame; context menus dismiss correctly; keyframe diamonds use fill + outline stroke.",
@@ -41,15 +270,17 @@
     {
       "id": "new-scene-env-reset",
       "date": "2026-08-25",
+      "product": "both",
       "area": "scene-editor",
       "title": "New Scene resets render / environment defaults",
-      "summary": "File → New 3D Scene calls GameRenderer.ResetSceneRenderSettingsToDefaults (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset), forces HDR/IBL reload, and clears EnvironmentMap probes so a previous PBR sky cannot imprint on an empty scene.",
+      "summary": "File > New 3D Scene calls GameRenderer.ResetSceneRenderSettingsToDefaults (CubeMap, fog, bloom, PBR/cloud factory defaults, RT reset), forces HDR/IBL reload, and clears EnvironmentMap probes so a previous PBR sky cannot imprint on an empty scene.",
       "docsPaths": ["editor/s3d-editor/menus.html", "editor/s3d-editor/render-settings.html"],
       "includedInDocsUpdate": "2026-08-25"
     },
     {
       "id": "cine-mute-solo-lock",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Track Mute / Solo / Lock",
       "summary": "Per-track M/S/L toggles on the track list (undoable). Solo gates playback so only soloed tracks apply; lock blocks drag/delete/create on that track.",
@@ -59,6 +290,7 @@
     {
       "id": "cine-copy-paste-duplicate",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Copy / paste / duplicate keyframes",
       "summary": "Ctrl+C / Ctrl+V / Ctrl+D on the timeline plus context menu. Paste offsets to the playhead; undoable via AddKeyframesCommand.",
@@ -68,6 +300,7 @@
     {
       "id": "cine-markers-snap",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Markers and keyframe snap",
       "summary": "Named markers on GameCine (ruler Add/Delete). Snap toolbar toggles snapping keyframe drags to markers and other keys; hold Shift to temporarily disable.",
@@ -77,6 +310,7 @@
     {
       "id": "cine-audio-waveforms",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Audio waveforms on music and narration blocks",
       "summary": "Peak envelopes drawn under Music Play blocks and Narration VO segments via AudioWaveformCache (NAudio).",
@@ -86,6 +320,7 @@
     {
       "id": "cine-viewport-record",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Viewport record at playhead",
       "summary": "R buttons, toolbar Record, and hotkey K record selected camera / 3D node / sprite / FX / sound / shot poses at the playhead (with undo for newly added keys).",
@@ -95,6 +330,7 @@
     {
       "id": "cine-play-range",
       "date": "2026-08-25",
+      "product": "both",
       "area": "cinematic-editor",
       "title": "In/Out play range",
       "summary": "UsePlayRange / PlayRangeIn / PlayRangeOut / LoopPlayRange on GameCine. Toolbar Range toggle; ruler grips and Set In/Out context items; dimmed outside band; Play starts at In and can loop the region.",
@@ -104,15 +340,17 @@
     {
       "id": "cine-undo-drag-resize-record",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "cinematic-editor",
       "title": "Undo for drag, resize, and record",
-      "summary": "MoveKeyframesCommand and ResizeKeyframeCommand on mouse-up; Record wraps new keys in AddKeyframesCommand; Edit → Undo/Redo in the cinematic menu.",
+      "summary": "MoveKeyframesCommand and ResizeKeyframeCommand on mouse-up; Record wraps new keys in AddKeyframesCommand; Edit > Undo/Redo in the cinematic menu.",
       "docsPaths": ["editor/s3d-editor/cinematic-editor.html"],
       "includedInDocsUpdate": "2026-08-25"
     },
     {
       "id": "cine-camera-shot-track",
       "date": "2026-08-25",
+      "product": "both",
       "area": "cinematic-editor",
       "title": "Camera Shot Track (cuts and blends)",
       "summary": "New CineCameraShotTrack director track. Keys reference a 3D Node track by name with Cut or Blend (+ blend duration). When audible, owns ActivateCamera for preview, playback, and listener.",
@@ -122,6 +360,7 @@
     {
       "id": "cine-audio-scrub",
       "date": "2026-08-25",
+      "product": "both",
       "area": "cinematic-editor",
       "title": "Audio scrub while seeking",
       "summary": "Dragging the playhead scrub-previews Music and Narration (GameMusic.Seek / Channel.Seek). Toolbar Audio Scrub toggle; voices stop on seek end unless Playing.",
@@ -131,6 +370,7 @@
     {
       "id": "cine-folders-colors",
       "date": "2026-08-25",
+      "product": "both",
       "area": "cinematic-editor",
       "title": "Track folders and persistent colors",
       "summary": "FolderName groups tracks under collapsible headers; TrackColor is serialized and editable in Properties (no longer JsonIgnore).",
@@ -140,6 +380,7 @@
     {
       "id": "docs-s3d-tools-catalog",
       "date": "2026-08-25",
+      "product": "editor",
       "area": "docs",
       "title": "Full S3DEditor Tools and Editors documentation",
       "summary": "Documented every Tools settings dialog (Render, Global, Post Processes, Scene Settings, GUI Settings), Tools windows, and Editors menu (Cinematic, Conversation, Event). Added Tools and Editors catalog page; home and editor overview now surface Updates Info and S3D tool links.",

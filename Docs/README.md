@@ -1,21 +1,31 @@
 # Virtual3D documentation
 
-Static HTML under this folder. Open `index.html` in a browser.
+HTML under this folder (`index.html` in a browser) and a packaged MX book for VirtualReader:
+
+`Virtual3D.mx`
+
+Open that file in VirtualReader (File → Open). Rebuild after HTML generators:
+
+```text
+powershell -NoProfile -File C:\GameProjects\docs\_generate_mx.ps1
+```
 
 ## Updates Info (feature log)
 
 Cumulative changelog: `updates/index.html`. Source of truth: `_feature_log.json`.
 
+Each dated section is the **day the change landed**, split into **Engine** and **Editor**. Every entry has `date` (`yyyy-MM-dd`) plus `product`: `engine`, `editor`, or `both`.
+
 ```text
 powershell -NoProfile -File C:\GameProjects\docs\_generate_updates.ps1
+powershell -NoProfile -File C:\GameProjects\docs\_generate_mx.ps1
 ```
 
-Workflow:
+Workflow (do this in the same turn as an engine/editor change — do not wait for a later “docs refresh”):
 
-1. When a product feature lands, append an entry to `_feature_log.json` with `includedInDocsUpdate: null`.
-2. On a docs refresh: **prepend** a new object to `docsUpdates` (`id` / `generatedDate` as `yyyy-MM-dd`, `label` as `dd/MM/yyyy`). Never delete old `docsUpdates` batches.
-3. Set `lastDocsUpdate` to that id and stamp pending entries with the same id.
-4. Run `_generate_updates.ps1` (and any other generators that need content updates).
+1. Append an entry to `_feature_log.json` with `date` = the day the work landed (not the day you are writing docs), plus `product`, `area`, `title`, `summary`, `docsPaths`.
+2. If that date is not already in `docsUpdates`, **prepend** a new object (`id` / `generatedDate` as `yyyy-MM-dd`, `label` as `dd/MM/yyyy`) and set `lastDocsUpdate` to the newest landing date. Never delete old dates.
+3. Run `_generate_updates.ps1` then `_generate_mx.ps1`.
 
 The Updates page keeps every dated section (newest first). Regenerating does not remove previous batches.
 

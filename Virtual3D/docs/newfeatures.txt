@@ -1,3 +1,9 @@
+09/2026 - Docs Updates Info: Engine / Editor sections and product badges
+
+09/2026 - DocsToMx: convert GameProjects/Docs HTML into Virtual3D.mx for VirtualReader
+09/2026 - VirtualReader: Tools → Theme menu (all engine themes, persisted)
+09/2026 - MX (Media JSON .mx): VirtualEngine document format with pages, outline, tables, images, links, lists
+09/2026 - VirtualReader: standalone document-reader shell (File/View menu, toolbar, index/page splitter)
 09/2026 - S3DEditor Audit menu: Project Audit dumps every scene/node/component/interaction to formatted text
 09/2026 - ResourceLoadTrace + S3DEditor Debug menu: Save Memory Trace (texture/model paths + sizes)
 09/2026 - S3DEditor AI menu + Chat window (input + reply TextBox GUI)

@@ -14,6 +14,9 @@
     <Platform Solution="Debug|x64" Project="x64" />
   </Project>
   <Project Path="StartPlayer/StartPlayer.vcxproj" Id="22e93ab8-ac54-4ff9-aba6-852d8f9d83e6" />
+  <Project Path="Tools/DocsToMx/DocsToMx.csproj">
+    <Platform Solution="Debug|x64" Project="x64" />
+  </Project>
   <Project Path="Tools/PackEngineContent/PackEngineContent.csproj">
     <Platform Solution="Debug|x64" Project="x64" />
   </Project>
@@ -27,6 +30,10 @@
     <Platform Solution="Debug|Any CPU" Project="x64" />
   </Project>
   <Project Path="VirtualEngine/VirtualEngine.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="Debug|Any CPU" Project="x64" />
+  </Project>
+  <Project Path="VirtualReader/VirtualReader.csproj">
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="Debug|Any CPU" Project="x64" />
   </Project>

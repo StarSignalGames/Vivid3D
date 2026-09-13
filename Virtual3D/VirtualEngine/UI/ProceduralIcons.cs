@@ -29,6 +29,7 @@ namespace Virtual3D.UI
         private static Tex2D? _compile;
         private static Tex2D? _clean;
         private static Tex2D? _back;
+        private static Tex2D? _forward;
         private static Tex2D? _sceneView;
         private static Tex2D? _sceneGraph;
         private static Tex2D? _properties;
@@ -105,6 +106,7 @@ namespace Virtual3D.UI
         public static Tex2D Compile => _compile ??= CreateCompileIcon();
         public static Tex2D Clean => _clean ??= CreateCleanIcon();
         public static Tex2D Back => _back ??= CreateBackIcon();
+        public static Tex2D Forward => _forward ??= CreateForwardIcon();
         public static Tex2D SceneView => _sceneView ??= CreateSceneViewIcon();
         public static Tex2D SceneGraph => _sceneGraph ??= CreateSceneGraphIcon();
         public static Tex2D Properties => _properties ??= CreatePropertiesIcon();
@@ -776,6 +778,17 @@ namespace Virtual3D.UI
                 DrawLine(data, 2, 8, 13, 8, 230);
                 DrawLine(data, 2, 8, 6, 4, 230);
                 DrawLine(data, 2, 8, 6, 12, 230);
+            }, 200, 200, 225); // cool grey – navigation
+        }
+
+        private static Tex2D CreateForwardIcon()
+        {
+            return CreateIcon(data =>
+            {
+                // Arrow pointing right (mirror of Back)
+                DrawLine(data, 13, 8, 2, 8, 230);
+                DrawLine(data, 13, 8, 9, 4, 230);
+                DrawLine(data, 13, 8, 9, 12, 230);
             }, 200, 200, 225); // cool grey – navigation
         }
 

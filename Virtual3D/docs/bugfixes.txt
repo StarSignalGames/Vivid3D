@@ -1,3 +1,7 @@
+13/09/2026 - VirtualReader: DX12 device-removed crash on Prev/Next — page change disposed GPU textures still in flight
+
+13/09/2026 - VirtualReader: opening a ~1.5GB audit MX no longer loads the whole file as UTF-16 JSON (OOM / Insufficient memory)
+13/09/2026 - Project Audit MX save: public JSON block converter (internal type could not be constructed; export looked done but wrote no file)
 11/09/2026 - Fixed pure-black Scene View after froxel lazy-init (placeholder upgrade freed ImageViews still in deferred/skybox descriptors)
 11/09/2026 - Hub stuck on stretched splash: GpuVramMonitor PDH init no longer blocks render thread after EndSplash
 11/09/2026 - AI chat: multiline GenImage prompts joined; image blocks included in scroll height; strip SD debug spam

@@ -14,8 +14,8 @@ namespace Virtual3D.Core
 {
     /// <summary>
     /// Builds a structured project audit (every <c>*.scene</c>) and writes it as
-    /// Word <c>.docx</c> (Open XML) with tables and embedded images, including
-    /// offscreen-rendered static/skeletal mesh previews when the editor hook is set.
+    /// Media JSON <c>.mx</c> with tables, embedded images, and a linked outline.
+    /// Word <c>.docx</c> export remains available via <see cref="WriteDocxToFile"/>.
     /// </summary>
     public static partial class ProjectAuditWriter
     {
@@ -48,6 +48,7 @@ namespace Virtual3D.Core
             public Action<Action>? RunOnMainThread { get; set; }
         }
 
+        // WriteMxToFile is in ProjectAuditWriter.Mx.cs
         // WriteDocxToFile is in ProjectAuditWriter.Docx.cs
 
         // ── Audit model ───────────────────────────────────────────────────────
