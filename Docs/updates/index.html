@@ -44,7 +44,7 @@
         <div class="crumbs"><a href="../index.html">Docs</a><span class="sep">/</span><span>Updates Info</span></div>
       </div>
       <h1>Updates Info</h1>
-      <p class="lead">Cumulative Engine and Editor changelog. Each section is the day the change landed, then split into Engine and Editor. Older days stay on this page. Latest change: <strong>13 September 2026</strong> (13/09/2026). 7 dated sections; 34 features total.</p>
+      <p class="lead">Cumulative Engine and Editor changelog. Each section is the day the change landed, then split into Engine and Editor. Older days stay on this page. Latest change: <strong>13 September 2026</strong> (13/09/2026). 7 dated sections; 35 features total.</p>
       <div class="callout">
         <strong>Maintainer note.</strong> When Engine or Editor behavior changes, append an entry to
         <code class="inline">_feature_log.json</code> with <code class="inline">date</code> set to the day the work
@@ -54,17 +54,25 @@
       </div>
       <section class="update-batch" id="update-20260913">
 <h2>13 September 2026 <span class="meta">13/09/2026</span> <span class="badge">Latest</span></h2>
-<p>MX document packages, VirtualReader, and Updates Info Engine/Editor layout.</p>
+<p>MX document packages, VirtualReader Doc* theme palettes, and Updates Info Engine/Editor layout.</p>
 <h3 class="update-product update-product-engine">Engine</h3>
 <h4>Documents</h4>
 <ul class="feature-list">
 <li><div><strong>MX document format (ZIP + pages)</strong><span class="product-badge product-badge-engine">Engine</span><span>VirtualEngine MX packages (mx.json plus media files) with pages, outline, tables, images, links, lists, and inline code. Save no longer embeds giant base64 blobs; ids keep dots so API member fragments survive.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
+</ul>
+<h4>GUI</h4>
+<ul class="feature-list">
+<li><div><strong>VirtualReader document theme colors (Doc*)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>UITheme Doc* tokens (opaque page/index, body text, links, code, quotes, callouts, tables) filled per theme without changing S3DEditor chrome. VirtualReader page and index use these so Light, Sky, One, and Metal stay readable.</span> <span class="meta"><a href="../api/gui/theming.html">theming.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
 </ul>
 <h3 class="update-product update-product-editor">Editor</h3>
 <h4>Docs</h4>
 <ul class="feature-list">
 <li><div><strong>Docs HTML to Virtual3D.mx</strong><span class="product-badge product-badge-editor">Editor</span><span>DocsToMx converts GameProjects/Docs HTML into the VirtualReader book (outline, pages, images). Updates feature lists become title + body + page links instead of one flattened bullet.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
 <li><div><strong>Updates Info Engine / Editor sections</strong><span class="product-badge product-badge-editor">Editor</span><span>Each dated updates batch lists Engine then Editor. Every feature carries an Engine, Editor, or both badge from the product field in _feature_log.json.</span> <span class="meta"><a href="../updates/index.html">index.html</a></span></div></li>
+</ul>
+<h4>GUI</h4>
+<ul class="feature-list">
+<li><div><strong>VirtualReader document theme colors (Doc*)</strong><span class="product-badge product-badge-engine">Engine</span><span class="product-badge product-badge-editor">Editor</span><span>UITheme Doc* tokens (opaque page/index, body text, links, code, quotes, callouts, tables) filled per theme without changing S3DEditor chrome. VirtualReader page and index use these so Light, Sky, One, and Metal stay readable.</span> <span class="meta"><a href="../api/gui/theming.html">theming.html</a> | <a href="../updates/index.html">index.html</a></span></div></li>
 </ul>
 <h4>Virtualreader</h4>
 <ul class="feature-list">

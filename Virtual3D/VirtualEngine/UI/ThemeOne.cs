@@ -212,6 +212,11 @@ namespace Virtual3D.UI
             // Legacy values
             ButtonColor = new Vector4(0.85f, 0.85f, 0.87f, 1.0f);
             ButtonHoverColor = new Vector4(0.90f, 0.90f, 0.92f, 1.0f);
+
+            SetReaderDocumentPalette(
+                new Vector4(WindowBgColorTop.X, WindowBgColorTop.Y, WindowBgColorTop.Z, 1f),
+                TextColor,
+                TabActiveHeaderLineColor);
         }
     }
 }

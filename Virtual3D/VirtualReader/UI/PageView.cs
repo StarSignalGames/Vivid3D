@@ -15,7 +15,7 @@ namespace VirtualReader.UI
     public sealed class PageView : UIControl
     {
         public const float Pad = 28f;
-        public static readonly Vector4 LinkColor = new Vector4(0.40f, 0.70f, 1.0f, 1.0f);
+        public static Vector4 LinkColor => GameUI.CurrentTheme.DocLinkColor;
 
         private readonly ILabel _emptyTitle;
         private readonly ILabel _emptyBody;
@@ -88,7 +88,11 @@ namespace VirtualReader.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
-            BackgroundColor = GameUI.CurrentTheme.BackgroundColor;
+            var theme = GameUI.CurrentTheme;
+            BackgroundColor = theme.DocPageBgColor;
+            _emptyTitle.TextColor = theme.DocTextColor;
+            _emptyBody.TextColor = theme.DocMutedTextColor;
+            _emptyBody.Muted = false;
 
             if (_scroller.IsVisible)
             {
@@ -124,8 +128,8 @@ namespace VirtualReader.UI
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            renderer.DrawRect(Vector2.Zero, Size, theme.BackgroundColor, null);
-            renderer.DrawRectOutline(Vector2.Zero, Size, theme.WindowBorderColor, 1.0f);
+            renderer.DrawRect(Vector2.Zero, Size, theme.DocPageBgColor, null);
+            renderer.DrawRectOutline(Vector2.Zero, Size, theme.DocBorderColor, 1.0f);
 
             var children = Children;
             for (int i = 0; i < children.Count; i++)
@@ -368,6 +372,14 @@ namespace VirtualReader.UI
             public string? BlockId { get; set; }
             public virtual float GapAfter => 12f;
             public abstract float MeasureHeight(float width);
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                ApplyDocTheme(GameUI.CurrentTheme);
+                base.OnUpdate(args);
+            }
+
+            protected virtual void ApplyDocTheme(UITheme theme) { }
         }
 
         private sealed class HeadingView : BlockView
@@ -387,6 +399,11 @@ namespace VirtualReader.UI
                     VerticalAlignment = VAlignment.Top
                 };
                 AddChild(_label);
+            }
+
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                _label.TextColor = theme.DocTextColor;
             }
 
             public override float GapAfter => _level <= 2 ? 14f : _level == 3 ? 10f : 6f;
@@ -422,10 +439,14 @@ namespace VirtualReader.UI
                         TextScale = 0.88f,
                         VerticalAlignment = VAlignment.Top
                     };
-                    if (block.Bold)
-                        _plain.TextColor = Vector4.One;
                     AddChild(_plain);
                 }
+            }
+
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                if (_plain != null)
+                    _plain.TextColor = theme.DocTextColor;
             }
 
             public override float MeasureHeight(float width)
@@ -519,13 +540,14 @@ namespace VirtualReader.UI
 
                 foreach (var span in _inlines)
                 {
-                    Vector4 color = LinkColor;
+                    var theme = GameUI.CurrentTheme;
+                    Vector4 color = theme.DocLinkColor;
                     if (string.IsNullOrEmpty(span.Link))
                     {
                         if (span.Code)
-                            color = new Vector4(0.78f, 0.86f, 0.52f, 1f);
+                            color = theme.DocCodeTextColor;
                         else
-                            color = string.IsNullOrWhiteSpace(span.Color) ? Vector4.One : ParseColor(span.Color);
+                            color = string.IsNullOrWhiteSpace(span.Color) ? theme.DocTextColor : ParseColor(span.Color);
                     }
                     if (span.Bold)
                         color = new Vector4(color.X, color.Y, color.Z, 1f);
@@ -585,9 +607,9 @@ namespace VirtualReader.UI
                 float colW = Size.X / cols;
                 float innerW = Math.Max(16f, colW - 12f);
                 var theme = GameUI.CurrentTheme;
-                var headerBg = theme.TabActiveTopColor;
-                var altBg = theme.TreeBright;
-                var border = theme.WindowBorderColor;
+                var headerBg = theme.DocTableHeaderBgColor;
+                var altBg = theme.DocTableAltRowBgColor;
+                var border = theme.DocTableBorderColor;
 
                 float y = 0f;
                 float headerH = CellHeight(font, _table.Header, cols, innerW);
@@ -643,7 +665,7 @@ namespace VirtualReader.UI
                     float ty = y + font.Ascent * scale + 5f;
                     foreach (string line in lines)
                     {
-                        font.DrawString(renderer, line, new Vector2(x, ty), scale, Vector4.One);
+                        font.DrawString(renderer, line, new Vector2(x, ty), scale, GameUI.CurrentTheme.DocTableTextColor);
                         ty += lineH;
                     }
                 }
@@ -671,6 +693,12 @@ namespace VirtualReader.UI
                 };
                 AddChild(_image);
                 AddChild(_caption);
+            }
+
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                _caption.TextColor = theme.DocMutedTextColor;
+                _caption.Muted = false;
             }
 
             public override float MeasureHeight(float width)
@@ -702,8 +730,8 @@ namespace VirtualReader.UI
                 if (_image.Image == null)
                 {
                     var theme = GameUI.CurrentTheme;
-                    Vector4 bg = theme.SearchBarBgColor;
-                    Vector4 border = theme.SearchBarBorderColor;
+                    Vector4 bg = theme.DocImagePlaceholderBgColor;
+                    Vector4 border = theme.DocBorderColor;
                     renderer.DrawRoundedRect(_image.Position, _image.Size, bg, 6f);
                     renderer.DrawRoundedRectOutline(_image.Position, _image.Size, border, 6f, 1f);
                     font ??= GameUI.CurrentFont;
@@ -715,7 +743,7 @@ namespace VirtualReader.UI
                         var pos = _image.Position + new Vector2(
                             MathF.Max(8f, (_image.Size.X - size.X) * 0.5f),
                             _image.Size.Y * 0.5f + font.Ascent * scale * 0.15f);
-                        font.DrawString(renderer, label, pos, scale, theme.TextColor * new Vector4(1, 1, 1, 0.7f));
+                        font.DrawString(renderer, label, pos, scale, theme.DocMutedTextColor);
                     }
                 }
 
@@ -745,6 +773,11 @@ namespace VirtualReader.UI
                 };
                 _label.OnClick = () => _owner.Navigate(_href);
                 AddChild(_label);
+            }
+
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                _label.TextColor = theme.DocLinkColor;
             }
 
             public override float MeasureHeight(float width)
@@ -821,8 +854,9 @@ namespace VirtualReader.UI
                     var lines = WrapLines(font, item.Text ?? "", scale, textW);
                     if (lines.Count == 0)
                         lines.Add("");
-                    font.DrawString(renderer, bullet, new Vector2(x, y), scale, new Vector4(0.7f, 0.7f, 0.75f, 1f));
-                    Vector4 color = string.IsNullOrEmpty(item.Link) ? Vector4.One : LinkColor;
+                    var theme = GameUI.CurrentTheme;
+                    font.DrawString(renderer, bullet, new Vector2(x, y), scale, theme.DocListBulletColor);
+                    Vector4 color = string.IsNullOrEmpty(item.Link) ? theme.DocTextColor : theme.DocLinkColor;
                     float textX = x + 22f;
                     float lineY = y;
                     foreach (string line in lines)
@@ -873,10 +907,14 @@ namespace VirtualReader.UI
                     Text = block.Text,
                     TextScale = 0.88f,
                     PaddingLeft = 16,
-                    VerticalAlignment = VAlignment.Top,
-                    TextColor = new Vector4(0.85f, 0.85f, 0.9f, 1f)
+                    VerticalAlignment = VAlignment.Top
                 };
                 AddChild(_text);
+            }
+
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                _text.TextColor = theme.DocQuoteTextColor;
             }
 
             public override float MeasureHeight(float width)
@@ -890,8 +928,9 @@ namespace VirtualReader.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
-                renderer.DrawRect(Vector2.Zero, new Vector2(3, Size.Y), LinkColor, null);
-                renderer.DrawRect(new Vector2(3, 0), new Vector2(Size.X - 3, Size.Y), new Vector4(0.18f, 0.18f, 0.22f, 1f), null);
+                var theme = GameUI.CurrentTheme;
+                renderer.DrawRect(Vector2.Zero, new Vector2(3, Size.Y), theme.DocQuoteBarColor, null);
+                renderer.DrawRect(new Vector2(3, 0), new Vector2(Size.X - 3, Size.Y), theme.DocQuoteBgColor, null);
                 base.OnRender(renderer, font);
             }
         }
@@ -918,6 +957,11 @@ namespace VirtualReader.UI
                 AddChild(_text);
             }
 
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                _text.TextColor = theme.DocCalloutTextColor;
+            }
+
             public override float MeasureHeight(float width)
             {
                 _text.Position = Vector2.Zero;
@@ -929,11 +973,12 @@ namespace VirtualReader.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                var theme = GameUI.CurrentTheme;
                 Vector4 bg = _block.Kind.ToLowerInvariant() switch
                 {
-                    "warning" or "error" => new Vector4(0.35f, 0.18f, 0.12f, 1f),
-                    "success" => new Vector4(0.12f, 0.28f, 0.16f, 1f),
-                    _ => new Vector4(0.14f, 0.22f, 0.32f, 1f)
+                    "warning" or "error" => theme.DocCalloutWarningBgColor,
+                    "success" => theme.DocCalloutSuccessBgColor,
+                    _ => theme.DocCalloutInfoBgColor
                 };
                 renderer.DrawRoundedRect(Vector2.Zero, Size, bg, 6f);
                 base.OnRender(renderer, font);
@@ -960,6 +1005,11 @@ namespace VirtualReader.UI
                 AddChild(_text);
             }
 
+            protected override void ApplyDocTheme(UITheme theme)
+            {
+                _text.TextColor = theme.DocCodeTextColor;
+            }
+
             public override float MeasureHeight(float width)
             {
                 _text.Position = Vector2.Zero;
@@ -971,7 +1021,7 @@ namespace VirtualReader.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
-                renderer.DrawRoundedRect(Vector2.Zero, Size, new Vector4(0.08f, 0.08f, 0.10f, 1f), 4f);
+                renderer.DrawRoundedRect(Vector2.Zero, Size, GameUI.CurrentTheme.DocCodeBgColor, 4f);
                 base.OnRender(renderer, font);
             }
         }
@@ -982,7 +1032,7 @@ namespace VirtualReader.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
-                renderer.DrawRect(new Vector2(0, Size.Y * 0.5f), new Vector2(Size.X, 1), new Vector4(0.32f, 0.32f, 0.36f, 1f), null);
+                renderer.DrawRect(new Vector2(0, Size.Y * 0.5f), new Vector2(Size.X, 1), GameUI.CurrentTheme.DocRuleColor, null);
             }
         }
 
@@ -1051,7 +1101,7 @@ namespace VirtualReader.UI
             {
                 return new Vector4(r / 255f, g / 255f, b / 255f, 1f);
             }
-            return Vector4.One;
+            return GameUI.CurrentTheme.DocTextColor;
         }
     }
 }

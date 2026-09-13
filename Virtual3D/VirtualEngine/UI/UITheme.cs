@@ -276,6 +276,115 @@ namespace Virtual3D.UI
         public Vector4 HubCardTitleTextColor { get; set; } = Vector4.One;
         public Vector4 HubCardDescTextColor { get; set; } = new Vector4(0.72f, 0.75f, 0.80f, 0.95f);
 
+        // VirtualReader document surface only. Editor chrome above is unchanged.
+        public Vector4 DocPageBgColor { get; set; } = new Vector4(0.14f, 0.14f, 0.16f, 1.0f);
+        public Vector4 DocIndexBgColor { get; set; } = new Vector4(0.10f, 0.10f, 0.12f, 1.0f);
+        public Vector4 DocIndexHeaderBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.14f, 1.0f);
+        public Vector4 DocIndexHoverBgColor { get; set; } = new Vector4(1.0f, 1.0f, 1.0f, 0.06f);
+        public Vector4 DocIndexSelectedBgColor { get; set; } = new Vector4(0.22f, 0.28f, 0.40f, 1.0f);
+        public Vector4 DocIndexAccentColor { get; set; } = new Vector4(0.40f, 0.70f, 1.0f, 1.0f);
+        public Vector4 DocTextColor { get; set; } = Vector4.One;
+        public Vector4 DocMutedTextColor { get; set; } = new Vector4(0.70f, 0.70f, 0.75f, 1.0f);
+        public Vector4 DocLinkColor { get; set; } = new Vector4(0.40f, 0.70f, 1.0f, 1.0f);
+        public Vector4 DocCodeTextColor { get; set; } = new Vector4(0.78f, 0.86f, 0.52f, 1.0f);
+        public Vector4 DocCodeBgColor { get; set; } = new Vector4(0.08f, 0.08f, 0.10f, 1.0f);
+        public Vector4 DocQuoteBgColor { get; set; } = new Vector4(0.18f, 0.18f, 0.22f, 1.0f);
+        public Vector4 DocQuoteBarColor { get; set; } = new Vector4(0.40f, 0.70f, 1.0f, 1.0f);
+        public Vector4 DocQuoteTextColor { get; set; } = new Vector4(0.85f, 0.85f, 0.90f, 1.0f);
+        public Vector4 DocCalloutInfoBgColor { get; set; } = new Vector4(0.14f, 0.22f, 0.32f, 1.0f);
+        public Vector4 DocCalloutWarningBgColor { get; set; } = new Vector4(0.35f, 0.18f, 0.12f, 1.0f);
+        public Vector4 DocCalloutSuccessBgColor { get; set; } = new Vector4(0.12f, 0.28f, 0.16f, 1.0f);
+        public Vector4 DocCalloutTextColor { get; set; } = Vector4.One;
+        public Vector4 DocTableHeaderBgColor { get; set; } = new Vector4(0.22f, 0.28f, 0.42f, 1.0f);
+        public Vector4 DocTableAltRowBgColor { get; set; } = new Vector4(1.0f, 1.0f, 1.0f, 0.04f);
+        public Vector4 DocTableTextColor { get; set; } = Vector4.One;
+        public Vector4 DocTableBorderColor { get; set; } = new Vector4(0.32f, 0.32f, 0.36f, 1.0f);
+        public Vector4 DocListBulletColor { get; set; } = new Vector4(0.70f, 0.70f, 0.75f, 1.0f);
+        public Vector4 DocRuleColor { get; set; } = new Vector4(0.32f, 0.32f, 0.36f, 1.0f);
+        public Vector4 DocBorderColor { get; set; } = new Vector4(0.32f, 0.32f, 0.36f, 1.0f);
+        public Vector4 DocImagePlaceholderBgColor { get; set; } = new Vector4(0.10f, 0.10f, 0.12f, 1.0f);
+
+        /// <summary>
+        /// Fills VirtualReader document colors from a page background, body text, and accent.
+        /// Does not modify editor chrome properties.
+        /// </summary>
+        public void SetReaderDocumentPalette(Vector4 pageBg, Vector4 text, Vector4 accent)
+        {
+            pageBg = Opaque(pageBg);
+            text = Opaque(text);
+            accent = Opaque(accent);
+            bool light = Luma(pageBg) >= 0.55f;
+
+            Vector4 muted = Mix(text, pageBg, 0.40f);
+            Vector4 link = light ? Mix(accent, text, 0.28f) : accent;
+            Vector4 codeBg = light ? Darken(pageBg, 0.07f) : Lighten(pageBg, 0.07f);
+            Vector4 codeText = light
+                ? new Vector4(0.10f, 0.42f, 0.28f, 1f)
+                : Mix(text, new Vector4(0.55f, 0.90f, 0.40f, 1f), 0.40f);
+            Vector4 quoteBg = codeBg;
+            Vector4 infoBg = light
+                ? Mix(pageBg, new Vector4(0.20f, 0.45f, 0.80f, 1f), 0.16f)
+                : new Vector4(0.14f, 0.22f, 0.32f, 1f);
+            Vector4 warnBg = light
+                ? Mix(pageBg, new Vector4(0.85f, 0.40f, 0.10f, 1f), 0.16f)
+                : new Vector4(0.35f, 0.18f, 0.12f, 1f);
+            Vector4 okBg = light
+                ? Mix(pageBg, new Vector4(0.12f, 0.55f, 0.28f, 1f), 0.16f)
+                : new Vector4(0.12f, 0.28f, 0.16f, 1f);
+            Vector4 indexBg = light ? Darken(pageBg, 0.05f) : Darken(pageBg, 0.035f);
+            Vector4 headerBg = light ? Darken(indexBg, 0.04f) : Lighten(indexBg, 0.05f);
+            Vector4 hover = light ? Darken(indexBg, 0.08f) : Lighten(indexBg, 0.10f);
+            Vector4 selected = Mix(indexBg, link, light ? 0.22f : 0.32f);
+            Vector4 border = light ? Darken(pageBg, 0.22f) : Lighten(pageBg, 0.20f);
+            Vector4 tableHeader = light ? Darken(pageBg, 0.10f) : Lighten(pageBg, 0.10f);
+            Vector4 tableAlt = light ? Darken(pageBg, 0.035f) : Lighten(pageBg, 0.045f);
+
+            DocPageBgColor = pageBg;
+            DocIndexBgColor = indexBg;
+            DocIndexHeaderBgColor = headerBg;
+            DocIndexHoverBgColor = hover;
+            DocIndexSelectedBgColor = selected;
+            DocIndexAccentColor = link;
+            DocTextColor = text;
+            DocMutedTextColor = muted;
+            DocLinkColor = link;
+            DocCodeTextColor = codeText;
+            DocCodeBgColor = codeBg;
+            DocQuoteBgColor = quoteBg;
+            DocQuoteBarColor = link;
+            DocQuoteTextColor = muted;
+            DocCalloutInfoBgColor = infoBg;
+            DocCalloutWarningBgColor = warnBg;
+            DocCalloutSuccessBgColor = okBg;
+            DocCalloutTextColor = text;
+            DocTableHeaderBgColor = tableHeader;
+            DocTableAltRowBgColor = tableAlt;
+            DocTableTextColor = text;
+            DocTableBorderColor = border;
+            DocListBulletColor = muted;
+            DocRuleColor = border;
+            DocBorderColor = border;
+            DocImagePlaceholderBgColor = codeBg;
+        }
+
+        private static float Luma(Vector4 c) => 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
+
+        private static Vector4 Opaque(Vector4 c) => new Vector4(c.X, c.Y, c.Z, 1f);
+
+        private static Vector4 Mix(Vector4 a, Vector4 b, float t)
+        {
+            t = Math.Clamp(t, 0f, 1f);
+            return new Vector4(
+                a.X + (b.X - a.X) * t,
+                a.Y + (b.Y - a.Y) * t,
+                a.Z + (b.Z - a.Z) * t,
+                1f);
+        }
+
+        private static Vector4 Darken(Vector4 c, float amount) => Mix(c, new Vector4(0f, 0f, 0f, 1f), amount);
+
+        private static Vector4 Lighten(Vector4 c, float amount) => Mix(c, Vector4.One, amount);
+
         // Legacy Fields
         public Vector4 ButtonColor { get; set; } = new Vector4(0.5f, 0.5f, 0.5f, 1.0f);
         public Vector4 ButtonHoverColor { get; set; } = new Vector4(0.7f, 0.7f, 0.7f, 1.0f);

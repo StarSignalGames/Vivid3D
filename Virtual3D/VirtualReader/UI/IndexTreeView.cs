@@ -26,7 +26,7 @@ namespace VirtualReader.UI
         {
             AcceptsChildren = true;
             ClipsContent = true;
-            BackgroundColor = new Vector4(0.08f, 0.08f, 0.10f, 1.0f);
+            BackgroundColor = new Vector4(0.10f, 0.10f, 0.12f, 1.0f);
 
             _header = new ILabel("Index")
             {
@@ -98,6 +98,9 @@ namespace VirtualReader.UI
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
         {
             base.OnUpdate(args);
+            var theme = GameUI.CurrentTheme;
+            BackgroundColor = theme.DocIndexBgColor;
+            _header.TextColor = theme.DocTextColor;
             _header.Size = new Vector2(Size.X, HeaderHeight);
             _scroller.Position = new Vector2(0, HeaderHeight);
             _scroller.Size = new Vector2(Size.X, Math.Max(0, Size.Y - HeaderHeight));
@@ -113,10 +116,10 @@ namespace VirtualReader.UI
         public override void OnRender(Draw2D renderer, Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            renderer.DrawRect(Vector2.Zero, Size, theme.BackgroundColor, null);
-            renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, HeaderHeight), theme.ToolBarBgColorTop, null);
-            renderer.DrawRect(new Vector2(0, HeaderHeight - 1), new Vector2(Size.X, 1), theme.ToolBarBorderColor, null);
-            renderer.DrawRectOutline(Vector2.Zero, Size, theme.WindowBorderColor, 1.0f);
+            renderer.DrawRect(Vector2.Zero, Size, theme.DocIndexBgColor, null);
+            renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, HeaderHeight), theme.DocIndexHeaderBgColor, null);
+            renderer.DrawRect(new Vector2(0, HeaderHeight - 1), new Vector2(Size.X, 1), theme.DocBorderColor, null);
+            renderer.DrawRectOutline(Vector2.Zero, Size, theme.DocBorderColor, 1.0f);
 
             var children = Children;
             for (int i = 0; i < children.Count; i++)
@@ -208,9 +211,9 @@ namespace VirtualReader.UI
             public override void OnRender(Draw2D renderer, Font? font)
             {
                 var theme = GameUI.CurrentTheme;
-                Vector4 selectedCol = theme.MenuHoverBgColor;
-                Vector4 hoverCol = theme.TreeBright;
-                Vector4 accent = theme.TabActiveHeaderLineColor;
+                Vector4 selectedCol = theme.DocIndexSelectedBgColor;
+                Vector4 hoverCol = theme.DocIndexHoverBgColor;
+                Vector4 accent = theme.DocIndexAccentColor;
 
                 for (int i = 0; i < _owner._rows.Count; i++)
                 {
@@ -232,7 +235,7 @@ namespace VirtualReader.UI
                     if (row.Entry.Children.Count > 0)
                     {
                         string indicator = row.Entry.IsExpanded ? "v" : ">";
-                        font?.DrawString(renderer, indicator, new Vector2(indent, textY), textScale, theme.TreeViewTextColor);
+                        font?.DrawString(renderer, indicator, new Vector2(indent, textY), textScale, theme.DocTextColor);
                         indent += 16f;
                     }
                     else
@@ -240,7 +243,7 @@ namespace VirtualReader.UI
                         indent += 16f;
                     }
 
-                    font?.DrawString(renderer, row.Entry.Title, new Vector2(indent, textY), textScale, theme.TreeViewTextColor);
+                    font?.DrawString(renderer, row.Entry.Title, new Vector2(indent, textY), textScale, theme.DocTextColor);
                 }
             }
 

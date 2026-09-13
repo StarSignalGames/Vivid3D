@@ -7,7 +7,7 @@
       "id": "2026-09-13",
       "generatedDate": "2026-09-13",
       "label": "13/09/2026",
-      "summary": "MX document packages, VirtualReader, and Updates Info Engine/Editor layout."
+      "summary": "MX document packages, VirtualReader Doc* theme palettes, and Updates Info Engine/Editor layout."
     },
     {
       "id": "2026-09-12",
@@ -47,6 +47,16 @@
     }
   ],
   "entries": [
+    {
+      "id": "virtualreader-doc-theme-tokens",
+      "date": "2026-09-13",
+      "product": "both",
+      "area": "gui",
+      "title": "VirtualReader document theme colors (Doc*)",
+      "summary": "UITheme Doc* tokens (opaque page/index, body text, links, code, quotes, callouts, tables) filled per theme without changing S3DEditor chrome. VirtualReader page and index use these so Light, Sky, One, and Metal stay readable.",
+      "docsPaths": ["api/gui/theming.html", "updates/index.html"],
+      "includedInDocsUpdate": "2026-09-13"
+    },
     {
       "id": "mx-zip-document-format",
       "date": "2026-09-13",
