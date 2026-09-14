@@ -110,6 +110,42 @@ namespace Virtual3D.Video
         /// <summary>Presentation clock in seconds (audio-synced when available).</summary>
         public double PresentationTime => GetPresentationTime();
 
+        /// <summary>Decoded frame size after a successful <see cref="Open"/> (0 before that).</summary>
+        public int FrameWidth { get; private set; }
+
+        /// <summary>Decoded frame size after a successful <see cref="Open"/> (0 before that).</summary>
+        public int FrameHeight { get; private set; }
+
+        private float _volume = 1f;
+        private bool _affectedByTimeTracks = true;
+
+        /// <summary>OpenAL gain for the optional audio stream (0–1). Applied when a channel exists.</summary>
+        public float Volume
+        {
+            get => _volume;
+            set
+            {
+                _volume = Math.Clamp(value, 0f, 1f);
+                if (_audioChannel != null)
+                    _audioChannel.Volume = _volume;
+            }
+        }
+
+        /// <summary>
+        /// When false, cinematic time-scale tracks do not pitch-shift this player's audio
+        /// (standalone Fun Media Player). Default true matches in-world cinematic clips.
+        /// </summary>
+        public bool AffectedByTimeTracks
+        {
+            get => _audioChannel?.AffectedByTimeTracks ?? _affectedByTimeTracks;
+            set
+            {
+                _affectedByTimeTracks = value;
+                if (_audioChannel != null)
+                    _audioChannel.AffectedByTimeTracks = value;
+            }
+        }
+
         public Tex2D? TexY => _texY;
         public Tex2D? TexU => _texU;
         public Tex2D? TexV => _texV;
@@ -378,6 +414,8 @@ namespace Virtual3D.Video
 
             int w = _pVideoCodecContext->width;
             int h = _pVideoCodecContext->height;
+            FrameWidth = w;
+            FrameHeight = h;
             _planeYSize = w * h;
             _planeUvSize = (w / 2) * (h / 2);
             _texY = new Tex2D(w, h, null) { GenerateMipmaps = false };
@@ -396,6 +434,8 @@ namespace Virtual3D.Video
                 _audioTimeBase = ffmpeg.av_q2d(aStream->time_base);
                 // Extra OpenAL buffers so the decode thread never has to block on audio.
                 _audioChannel = new StreamChannel(12);
+                _audioChannel.Volume = _volume;
+                _audioChannel.AffectedByTimeTracks = _affectedByTimeTracks;
 
                 // Setup Audio Resampler (Modern FFmpeg 7/8 API)
                 AVChannelLayout outLayout;

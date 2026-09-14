@@ -131,6 +131,7 @@ Browse for a .cs file that inherits from State
 Browse for a .cs State file to add
 Browse Project…
 Browse to a .scene file, then click Open.
+Browse to a video file, then click Open.
 Brush
 Build Complete
 Build Error
@@ -346,7 +347,9 @@ Failed to import animation from {0}.
 Failed to load mesh: {0}
 Failed to load mesh:
 {0}
+Failed to load video
 Failed to parse blend space file.
+Fast Forward
 Feature Scale
 File
 Filter
@@ -537,6 +540,7 @@ Materials
 Max Display Nits
 Max Ray Distance
 Max Slope
+Media Player
 Mesh (FBX):
 Mesh Detail
 Mesh has no skeleton; cannot add animation.
@@ -553,6 +557,7 @@ MsaaQuality.X2
 MsaaQuality.X4
 MsaaQuality.X8
 Music Track
+Mute
 Mute track
 Narration
 Nav mesh cleared.
@@ -572,6 +577,7 @@ New Project Folder
 New Project…
 New UI
 No file selected
+No media loaded
 No Initial State
 No nav mesh baked yet.
 No node selected in the scene.
@@ -599,6 +605,7 @@ Offset Z
 Omni Gizmo (Move, Rotate, Scale)
 Open
 Open 3D Scene
+Open Media...
 Open MX Document
 Open an .mx document to begin.
 Open Failed
@@ -621,6 +628,7 @@ Particles: Off
 Particles: On
 Paste
 Paste Keyframes
+Pause
 Pause / Resume (F1)
 PBR (Raytracer)
 PBR Sky (SunCalc / Meeus)
@@ -639,6 +647,7 @@ Pinned
 Pixels per snap step
 Plains
 Plane
+Play
 Play all — respects each FX Playback mode (Once / Loop)
 Play display (Full / Editor)
 Play Rate (hours/sec)
@@ -747,6 +756,7 @@ Reset Transform
 Resize snap (px)
 Resize step ({0} px)
 Resize step (30 px)
+Rewind
 Resolution Paths
 Resolve Tile Skip (8×8)
 Restored default render settings.
@@ -901,6 +911,7 @@ Standalone {0} build exported to:
 Standard 256m
 Start with a level heightmap — perfect for manual sculpting, texture painting, or importing layers later.
 Step must be greater than zero.
+Stop
 Stop FX
 Stop playback
 Stop Scene
@@ -957,6 +968,7 @@ Time (hours)
 Type a message...
 Time of Day
 Time Track
+Timeline
 Tint
 Tip Trail
 Toggle GPU particle pass
@@ -979,6 +991,7 @@ UI Files
 UI Properties
 UI Tree
 Undo
+Unmute
 Unpin all workspaces
 Unsaved Changes
 Upscaler
@@ -997,6 +1010,7 @@ Verts Z
 Video Track
 View
 Viewport
+Volume
 Volumetric Clouds (Vulkan)
 Volumetrics
 Width

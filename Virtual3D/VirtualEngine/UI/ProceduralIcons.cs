@@ -55,6 +55,8 @@ namespace Virtual3D.UI
         private static Tex2D? _play32;
         private static Tex2D? _stop32;
         private static Tex2D? _pause32;
+        private static Tex2D? _rewind32;
+        private static Tex2D? _fastForward32;
         private static string? _transportThemeName;
         private static Tex2D? _folder32;
         private static Tex2D? _folderBack32;
@@ -134,13 +136,16 @@ namespace Virtual3D.UI
             _play32 = null;
             _stop32 = null;
             _pause32 = null;
+            _rewind32 = null;
+            _fastForward32 = null;
             _transportThemeName = null;
         }
 
         private static void EnsureTransportIcons()
         {
             string themeName = GameUI.CurrentTheme?.Name ?? "Default";
-            if (_transportThemeName == themeName && _play != null && _play32 != null && _stop32 != null && _pause32 != null)
+            if (_transportThemeName == themeName && _play != null && _play32 != null && _stop32 != null && _pause32 != null
+                && _rewind32 != null && _fastForward32 != null)
                 return;
 
             _transportThemeName = themeName;
@@ -148,6 +153,8 @@ namespace Virtual3D.UI
             _play32 = CreatePlayIcon32();
             _stop32 = CreateStopIcon32();
             _pause32 = CreatePauseIcon32();
+            _rewind32 = CreateRewindIcon32();
+            _fastForward32 = CreateFastForwardIcon32();
         }
 
         public static Tex2D Omni32 => _omni32 ??= CreateOmniIcon32();
@@ -182,6 +189,24 @@ namespace Virtual3D.UI
             {
                 EnsureTransportIcons();
                 return _pause32!;
+            }
+        }
+
+        public static Tex2D Rewind32
+        {
+            get
+            {
+                EnsureTransportIcons();
+                return _rewind32!;
+            }
+        }
+
+        public static Tex2D FastForward32
+        {
+            get
+            {
+                EnsureTransportIcons();
+                return _fastForward32!;
             }
         }
         public static Tex2D Folder32 => _folder32 ??= CreateFolderIcon32();
@@ -1560,6 +1585,51 @@ namespace Virtual3D.UI
                     for (int x = left1; x < left1 + barW; x++)
                         PutPixel32(data, x, y, r, g, b, 255);
                 }
+            }, 255, 255, 255);
+        }
+
+        private static void FillThemeTriangle32(
+            byte[] data, int ax, int ay, int bx, int by, int cx, int cy, Vector4 top, Vector4 bottom)
+        {
+            int minX = Math.Min(ax, Math.Min(bx, cx));
+            int maxX = Math.Max(ax, Math.Max(bx, cx));
+            int minY = Math.Min(ay, Math.Min(by, cy));
+            int maxY = Math.Max(ay, Math.Max(by, cy));
+            for (int y = minY; y <= maxY; y++)
+            {
+                float t = (maxY == minY) ? 0f : (y - minY) / (float)(maxY - minY);
+                LerpThemeColor(top, bottom, t, out byte r, out byte g, out byte b);
+                for (int x = minX; x <= maxX; x++)
+                {
+                    if (PointInTriangle32(x, y, ax, ay, bx, by, cx, cy))
+                        PutPixel32(data, x, y, r, g, b, 255);
+                }
+            }
+        }
+
+        private static Tex2D CreateRewindIcon32()
+        {
+            var theme = GameUI.CurrentTheme;
+            Vector4 top = theme.SliderFillTopColor;
+            Vector4 bottom = theme.SliderFillBottomColor;
+
+            return CreateIcon32(data =>
+            {
+                FillThemeTriangle32(data, 5, 16, 15, 8, 15, 24, top, bottom);
+                FillThemeTriangle32(data, 14, 16, 24, 8, 24, 24, top, bottom);
+            }, 255, 255, 255);
+        }
+
+        private static Tex2D CreateFastForwardIcon32()
+        {
+            var theme = GameUI.CurrentTheme;
+            Vector4 top = theme.SliderFillTopColor;
+            Vector4 bottom = theme.SliderFillBottomColor;
+
+            return CreateIcon32(data =>
+            {
+                FillThemeTriangle32(data, 8, 8, 8, 24, 18, 16, top, bottom);
+                FillThemeTriangle32(data, 17, 8, 17, 24, 27, 16, top, bottom);
             }, 255, 255, 255);
         }
 

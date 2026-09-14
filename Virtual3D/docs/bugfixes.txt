@@ -1,3 +1,4 @@
+14/09/2026 - Media Player: GameVideo no longer paints a stretched frame across the S3DEditor toolbar (YUV pipeline left bound)
 13/09/2026 - VirtualReader: Light/Sky/One/Metal no longer draw white body/table/list text on light pages
 13/09/2026 - VirtualReader: DX12 device-removed crash on Prev/Next — page change disposed GPU textures still in flight
 

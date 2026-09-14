@@ -1,3 +1,5 @@
+09/2026 - S3DEditor Fun menu: Media Player (Open Media + FFmpeg GameVideo playback, timeline, transport)
+
 09/2026 - UITheme Doc* colors: VirtualReader page/index/code/callout palette (editor chrome tokens unchanged)
 
 09/2026 - Docs Updates Info: Engine / Editor sections and product badges

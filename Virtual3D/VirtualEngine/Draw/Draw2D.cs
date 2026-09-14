@@ -153,7 +153,12 @@ namespace Virtual3D.Draw
                 ? (ulong)_halWhite.NativeHandle
                 : TextureHandleId(WhiteTexture);
 
-        public void ForceStateReset() { _stateReset = true; }
+        public void ForceStateReset()
+        {
+            _stateReset = true;
+            if (_isRecording)
+                CurrentHalCommandBuffer.InvalidateGraphicsBindings();
+        }
 
         /// <summary>Increments on every <see cref="Begin"/>; used to dedupe once-per-frame overlays.</summary>
         public int BeginSerial { get; private set; }

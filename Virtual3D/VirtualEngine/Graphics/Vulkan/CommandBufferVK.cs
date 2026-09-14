@@ -258,6 +258,14 @@ namespace Virtual3D.Graphics.Vulkan
             _api.Context.Vk.CmdBindPipeline(_cmd.Handle, Silk.NET.Vulkan.PipelineBindPoint.Compute, vk.VkPipeline);
             _boundPipeline = vk;
         }
+
+        public override void InvalidateGraphicsBindings()
+        {
+            _boundPipeline = null;
+            _boundVbo = null;
+            _boundVboOffset = ulong.MaxValue;
+            _boundTexture = null;
+        }
         public override void BindDescriptorSet(PipelineBindPoint point, PipelineState layoutOwner, uint setIndex, DescriptorSet set)
         {
             if (layoutOwner is not PipelineStateVK pipeline || set is not DescriptorSetVK descriptor) throw new ArgumentException("Pipeline and descriptor set must be Vulkan.");
@@ -592,7 +600,15 @@ namespace Virtual3D.Graphics.Vulkan
             _api.Context.Vk.CmdEndRendering(_cmd.Handle);
             _inColorPass = false;
         }
-        internal void BindPipelineRaw(Silk.NET.Vulkan.PipelineBindPoint point, Pipeline pipeline) => _api.Context.Vk.CmdBindPipeline(_cmd.Handle, point, pipeline);
+        internal void BindPipelineRaw(Silk.NET.Vulkan.PipelineBindPoint point, Pipeline pipeline)
+        {
+            _api.Context.Vk.CmdBindPipeline(_cmd.Handle, point, pipeline);
+            // Unknown (non-HAL) pipeline is now bound — cached default/UI pipeline is stale.
+            _boundPipeline = null;
+            _boundTexture = null;
+            _boundVbo = null;
+            _boundVboOffset = ulong.MaxValue;
+        }
         internal void BindDescriptorSetsRaw(Silk.NET.Vulkan.PipelineBindPoint point, PipelineLayout layout, uint firstSet, uint setCount, Silk.NET.Vulkan.DescriptorSet* sets, uint dynamicOffsetCount = 0, uint* dynamicOffsets = null) =>
             _api.Context.Vk.CmdBindDescriptorSets(_cmd.Handle, point, layout, firstSet, setCount, sets, dynamicOffsetCount, dynamicOffsets);
         internal void PushConstantsRaw(PipelineLayout layout, ShaderStageFlags stages, uint offset, uint size, void* data) => _api.Context.Vk.CmdPushConstants(_cmd.Handle, layout, stages, offset, size, data);

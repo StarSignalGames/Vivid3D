@@ -54,6 +54,7 @@ namespace VirtualEditor.States
         private IConsoleWindow? _consoleWindow;
         private IInternetRadioWindow? _radioWindow;
         private INesPlayerWindow?     _nesPlayerWindow;
+        private IMediaPlayerWindow?   _mediaPlayerWindow;
         private IAIChatWindow?        _aiChatWindow;
         private VirtualEditor.UI.ITerrainTools? _terrainToolsWindow;
         private VirtualEditor.UI.IDecalEditor? _decalEditorWindow;
@@ -358,6 +359,12 @@ namespace VirtualEditor.States
                 Id = "dialog-nes-player",
                 EnsureVisible = DocsEnsureNesPlayer,
                 AfterCapture = () => DocsHideDialog(_nesPlayerWindow)
+            });
+            targets.Dialogs.Add(new DocsDialogCapture
+            {
+                Id = "dialog-media-player",
+                EnsureVisible = DocsEnsureMediaPlayer,
+                AfterCapture = () => DocsHideDialog(_mediaPlayerWindow)
             });
 
             targets.PrepareSceneForDocs = () =>
@@ -700,6 +707,14 @@ namespace VirtualEditor.States
             return _nesPlayerWindow;
         }
 
+        private IWindow? DocsEnsureMediaPlayer()
+        {
+            if (_mediaPlayerWindow == null)
+                _mediaPlayerWindow = new IMediaPlayerWindow();
+            ShowWindow(_mediaPlayerWindow);
+            return _mediaPlayerWindow;
+        }
+
         private void ShowWindow(Virtual3D.UI.IWindow? window)
         {
             if (window == null) return;
@@ -899,6 +914,7 @@ namespace VirtualEditor.States
             var funMenu = new IVerticalMenu();
             funMenu.AddItem(new IMenuItem { Text = Loc.T("Internet Radio"), Icon = ProceduralIcons.Window, OnClick = () => OpenInternetRadio() });
             funMenu.AddItem(new IMenuItem { Text = Loc.T("Nes Player"),     Icon = ProceduralIcons.Window, OnClick = () => OpenNesPlayer() });
+            funMenu.AddItem(new IMenuItem { Text = Loc.T("Media Player"),   Icon = ProceduralIcons.Play, OnClick = () => OpenMediaPlayer() });
             var funTab = new IMenuItem(Loc.T("Fun"), null) { SubMenu = funMenu };
 
             var auditMenu = new IVerticalMenu();
@@ -3122,6 +3138,15 @@ namespace VirtualEditor.States
                 _nesPlayerWindow = new INesPlayerWindow();
             }
             ShowWindow(_nesPlayerWindow);
+        }
+
+        private void OpenMediaPlayer()
+        {
+            if (_mediaPlayerWindow == null)
+            {
+                _mediaPlayerWindow = new IMediaPlayerWindow();
+            }
+            ShowWindow(_mediaPlayerWindow);
         }
     }
 }

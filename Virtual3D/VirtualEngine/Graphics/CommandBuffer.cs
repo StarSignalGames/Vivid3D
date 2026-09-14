@@ -96,6 +96,13 @@ namespace Virtual3D.Graphics
         public abstract void ResetQueryPool(nint queryPoolHandle, uint firstQuery, uint queryCount);
         public abstract void WriteTimestamp(PipelineStageMask stage, nint queryPoolHandle, uint query);
 
+        /// <summary>
+        /// Drop cached pipeline / VBO / texture binds. Call after recording graphics state
+        /// outside this command buffer (e.g. raw Vulkan <c>GameVideo.DrawVideo</c>) so the next
+        /// <see cref="BindPipeline"/> actually rebinds instead of no-opping.
+        /// </summary>
+        public virtual void InvalidateGraphicsBindings() { }
+
         public abstract void Dispose();
     }
 }

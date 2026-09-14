@@ -1,3 +1,7 @@
+14/09/2026 - Media Player: timeline time labels (and volume %) pick a theme text color with contrast against the well
+14/09/2026 - Media Player: Open Media and playback via engine GameVideo (FFmpeg)
+14/09/2026 - Media Player: full-width timeline bar between media stage and transport (0s → clip length)
+
 13/09/2026 - VirtualReader: page and index use Doc* theme colors (opaque, contrast-safe) instead of editor chrome tokens
 13/09/2026 - Docs Updates Info: group by landing date (editedfeatures DD/MM/YYYY), not the day entries were filed
 13/09/2026 - Docs Updates Info: Engine/Editor split + product badges; stamp engine/editor work into _feature_log.json

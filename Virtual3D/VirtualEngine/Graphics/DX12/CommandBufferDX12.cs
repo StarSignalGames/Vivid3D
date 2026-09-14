@@ -252,6 +252,13 @@ namespace Virtual3D.Graphics.DX12
             _boundPipeline = dx;
         }
 
+        public override void InvalidateGraphicsBindings()
+        {
+            _boundPipeline = null;
+            _boundVertexStrides = null;
+            _boundVertexOffsets = null;
+        }
+
         public override void BindDescriptorSet(PipelineBindPoint point, PipelineState layoutOwner, uint setIndex, DescriptorSet set)
         {
             ThrowIfDisposed();
