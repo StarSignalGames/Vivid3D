@@ -166,8 +166,7 @@ namespace Virtual3D.Graphics.DX12
             if (CompilerPath == null)
                 return null;
 
-            string cacheDir = Path.Combine(AppContext.BaseDirectory, "shader_cache_dx12");
-            Directory.CreateDirectory(cacheDir);
+            string cacheDir = VirtualInstall.ResolveWritableCacheDirectory("shader_cache_dx12");
 
             // Nuke stale entries for this shader name so a bad/partial compile can't stick forever.
             // (Hash folders can accumulate; we only delete matches for this HLSL basename.)

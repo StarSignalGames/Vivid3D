@@ -21,12 +21,14 @@ namespace VirtualEditor
                 Console.WriteLine($"[DocsCapture] Enabled tool={docsCapture.ToolId} out={docsCapture.OutDir}");
                 if (!string.IsNullOrWhiteSpace(docsCapture.ProjectPath))
                 {
-                    ProjectInfo.CurrentProjectPath = docsCapture.ProjectPath;
-                    Console.WriteLine($"[DocsCapture] Project: {docsCapture.ProjectPath}");
+                    ApplyStartupProjectPath(docsCapture.ProjectPath, "DocsCapture");
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(ProjectInfo.CurrentProjectPath))
+            // Always honor a positional project folder from Manager / shortcuts.
+            // Do not gate on CurrentProjectPath — it has a non-empty YProject default,
+            // so "only if empty" never applied CLI paths.
+            if (!EditorGlobals.ProjectPathFromCommandLine)
             {
                 foreach (string a in args)
                 {
@@ -36,10 +38,11 @@ namespace VirtualEditor
                         string path = Path.GetFullPath(a);
                         if (Directory.Exists(path))
                         {
-                            ProjectInfo.CurrentProjectPath = path;
-                            Console.WriteLine($"[Program] Project path: {path}");
+                            ApplyStartupProjectPath(path, "Program");
                             break;
                         }
+
+                        Console.WriteLine($"[Program] Ignoring non-directory arg: {path}");
                     }
                     catch (Exception ex)
                     {
@@ -74,6 +77,14 @@ namespace VirtualEditor
             {
                 window.Run();
             }
+        }
+
+        private static void ApplyStartupProjectPath(string path, string source)
+        {
+            string full = Path.GetFullPath(path);
+            ProjectInfo.CurrentProjectPath = full;
+            EditorGlobals.ProjectPathFromCommandLine = true;
+            Console.WriteLine($"[{source}] Project path: {full}");
         }
     }
 }

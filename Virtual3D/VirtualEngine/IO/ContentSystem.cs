@@ -39,29 +39,42 @@ namespace Virtual3D.IO
             string indexPath = Path.Combine(outputDir, "data.index");
             string logPath = Path.Combine(outputDir, "buildlog.txt");
 
-            var validFiles = BuildProjectPackFileList(sourceDir, contentPath, indexPath);
+            var packItems = BuildProjectPackItems(sourceDir, contentPath, indexPath);
 
-            var buildLog = PackFileList(
-                validFiles,
-                sourceDir,
+            var buildLog = PackItemList(
+                packItems,
                 contentPath,
                 indexPath,
-                relativePathFactory: (file, root) => GetRelativePath(file, root).Replace('\\', '/'),
-                lastWriteFactory: file => File.GetLastWriteTimeUtc(file).Ticks,
-                payloadFactory: ReadProjectPayload,
+                lastWriteFactory: item =>
+                {
+                    if (item.DataLess || string.IsNullOrEmpty(item.SourcePath) || !File.Exists(item.SourcePath))
+                        return DateTime.UtcNow.Ticks;
+                    return File.GetLastWriteTimeUtc(item.SourcePath).Ticks;
+                },
+                payloadFactory: ReadProjectPackItemPayload,
                 options: options ?? ContentPackOptions.Plaintext,
                 onProgress: onProgress);
 
-            WriteBuildLog(logPath, buildLog, outputDir, validFiles.Count);
+            WriteBuildLog(logPath, buildLog, outputDir, packItems.Count);
+        }
+
+        private readonly struct ProjectPackItem
+        {
+            /// <summary>Physical file to read (ignored when <see cref="DataLess"/>).</summary>
+            public string SourcePath { get; init; }
+            /// <summary>VFS key stored in the index (project-relative, forward slashes).</summary>
+            public string RelativePath { get; init; }
+            /// <summary>Index-only stub so original png/jpg paths resolve; payload is empty.</summary>
+            public bool DataLess { get; init; }
         }
 
         /// <summary>
-        /// Builds the pack file list. Cookable images with a valid sibling <c>.tex</c> contribute
-        /// only the <c>.tex</c> (original png/jpg/… are left out of the pack).
+        /// Builds pack entries. Cookable images with a valid <c>.tex</c> contribute:
+        /// the cooked <c>.tex</c> (full payload) plus a dataless stub for the original png/jpg key.
         /// </summary>
-        private static List<string> BuildProjectPackFileList(string sourceDir, string contentPath, string indexPath)
+        private static List<ProjectPackItem> BuildProjectPackItems(string sourceDir, string contentPath, string indexPath)
         {
-            var validFiles = new List<string>();
+            var items = new List<ProjectPackItem>();
             var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (string file in EnumerateProjectPackCandidateFiles(sourceDir))
@@ -75,28 +88,85 @@ namespace Virtual3D.IO
                     string relativeImage = GetRelativePath(file, sourceDir).Replace('\\', '/');
                     EnsureTextureSidecar(file, relativeImage);
 
-                    string texPath = TexDiskCache.GetCachePath(file);
-                    if (TexDiskCache.TryLoad(file, out _, out _, out _) && File.Exists(texPath))
+                    string relativeTex = Path.ChangeExtension(relativeImage, ".tex")?.Replace('\\', '/') ?? string.Empty;
+                    string texPhysical = TexDiskCache.GetCachePath(file);
+                    // Prefer any existing cache location (overlay or beside source).
+                    foreach (string candidate in TexDiskCache.EnumerateCachePaths(file))
                     {
-                        if (included.Add(texPath))
+                        if (File.Exists(candidate))
                         {
-                            validFiles.Add(texPath);
-                            string relativeTex = GetRelativePath(texPath, sourceDir).Replace('\\', '/');
-                            Console.WriteLine($"[ContentSystem] Packing {relativeTex} (skipping original {relativeImage})");
+                            texPhysical = candidate;
+                            break;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(relativeTex)
+                        && TexDiskCache.TryLoad(file, out _, out _, out _)
+                        && File.Exists(texPhysical))
+                    {
+                        if (included.Add(relativeTex))
+                        {
+                            items.Add(new ProjectPackItem
+                            {
+                                SourcePath = texPhysical,
+                                RelativePath = relativeTex,
+                                DataLess = false
+                            });
+                            Console.WriteLine($"[ContentSystem] Packing {relativeTex} (tex cache)");
+                        }
+
+                        if (included.Add(relativeImage))
+                        {
+                            items.Add(new ProjectPackItem
+                            {
+                                SourcePath = file,
+                                RelativePath = relativeImage,
+                                DataLess = true
+                            });
+                            Console.WriteLine($"[ContentSystem] Packing {relativeImage} (dataless stub → {relativeTex})");
                         }
                         continue;
                     }
 
-                    if (included.Add(file))
-                        validFiles.Add(file);
+                    if (included.Add(relativeImage))
+                    {
+                        items.Add(new ProjectPackItem
+                        {
+                            SourcePath = file,
+                            RelativePath = relativeImage,
+                            DataLess = false
+                        });
+                    }
                     continue;
                 }
 
-                if (included.Add(file))
-                    validFiles.Add(file);
+                string relative = GetRelativePath(file, sourceDir).Replace('\\', '/');
+                if (included.Add(relative))
+                {
+                    items.Add(new ProjectPackItem
+                    {
+                        SourcePath = file,
+                        RelativePath = relative,
+                        DataLess = false
+                    });
+                }
             }
 
-            return validFiles;
+            return items;
+        }
+
+        private static PayloadReadResult ReadProjectPackItemPayload(ProjectPackItem item)
+        {
+            if (item.DataLess)
+            {
+                return new PayloadReadResult
+                {
+                    Payload = Array.Empty<byte>(),
+                    BuildStatus = "dataless-stub"
+                };
+            }
+
+            return ReadProjectPayload(item.SourcePath, item.RelativePath);
         }
 
         /// <summary>
@@ -317,6 +387,38 @@ namespace Virtual3D.IO
             ContentPackOptions options,
             Action<int, int, string>? onProgress = null)
         {
+            var items = new List<ProjectPackItem>(validFiles.Count);
+            foreach (string file in validFiles)
+            {
+                items.Add(new ProjectPackItem
+                {
+                    SourcePath = file,
+                    RelativePath = relativePathFactory(file, rootDir),
+                    DataLess = false
+                });
+            }
+
+            return PackItemList(
+                items,
+                contentPath,
+                indexPath,
+                lastWriteFactory: item => lastWriteFactory(item.SourcePath),
+                payloadFactory: item => payloadFactory(item.SourcePath, item.RelativePath),
+                options: options,
+                onProgress: onProgress);
+        }
+
+        private delegate PayloadReadResult ProjectPackPayloadFactory(ProjectPackItem item);
+
+        private static List<string> PackItemList(
+            List<ProjectPackItem> items,
+            string contentPath,
+            string indexPath,
+            Func<ProjectPackItem, long> lastWriteFactory,
+            ProjectPackPayloadFactory payloadFactory,
+            ContentPackOptions options,
+            Action<int, int, string>? onProgress = null)
+        {
             var buildLog = new List<string>();
             bool encrypt = options.Encrypt && options.EncryptionKey != null && options.EncryptionKey.Length == ContentEncryption.KeySize;
             int pakVersion = encrypt ? ContentEncryption.YpakVersionEncrypted : ContentEncryption.YpakVersionPlain;
@@ -327,28 +429,38 @@ namespace Virtual3D.IO
             using (FileStream indexStream = new FileStream(indexPath, FileMode.Create, FileAccess.Write))
             using (BinaryWriter indexWriter = new BinaryWriter(indexStream, Encoding.UTF8))
             {
-                YpakIndexIO.WriteHeader(indexWriter, pakVersion, validFiles.Count);
+                YpakIndexIO.WriteHeader(indexWriter, pakVersion, items.Count);
 
                 int currentCount = 0;
-                int totalCount = validFiles.Count;
+                int totalCount = items.Count;
 
-                foreach (string file in validFiles)
+                foreach (ProjectPackItem item in items)
                 {
                     currentCount++;
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    string relativePath = relativePathFactory(file, rootDir);
+                    string relativePath = item.RelativePath.Replace('\\', '/');
                     onProgress?.Invoke(currentCount, totalCount, relativePath);
-                    PayloadReadResult payloadResult = payloadFactory(file, relativePath);
-                    byte[] payload = payloadResult.Payload;
+                    PayloadReadResult payloadResult = payloadFactory(item);
+                    byte[] payload = payloadResult.Payload ?? Array.Empty<byte>();
                     int originalLength = payload.Length;
-                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    string ext = Path.GetExtension(relativePath).ToLowerInvariant();
 
-                    byte[] storedPayload = ContentEncryption.CompressIfBeneficial(payload, ext, out bool compressed);
+                    byte[] storedPayload;
+                    bool compressed = false;
+                    if (item.DataLess || payload.Length == 0)
+                    {
+                        storedPayload = Array.Empty<byte>();
+                    }
+                    else
+                    {
+                        storedPayload = ContentEncryption.CompressIfBeneficial(payload, ext, out compressed);
+                    }
+
                     byte flags = compressed ? ContentEncryption.FlagCompressed : (byte)0;
                     byte[] nonce = Array.Empty<byte>();
                     byte[] tag = Array.Empty<byte>();
 
-                    if (encrypt)
+                    if (encrypt && storedPayload.Length > 0)
                     {
                         var encrypted = ContentEncryption.Encrypt(storedPayload, relativePath, encryptionKey!);
                         storedPayload = encrypted.Ciphertext;
@@ -360,7 +472,13 @@ namespace Virtual3D.IO
                     long currentOffset = contentWriter.BaseStream.Position;
                     sw.Stop();
 
-                    buildLog.Add(FormatBuildLogLine(relativePath, originalLength, storedPayload.Length, sw.Elapsed.TotalMilliseconds, encrypt, payloadResult.BuildStatus));
+                    buildLog.Add(FormatBuildLogLine(
+                        relativePath,
+                        originalLength,
+                        storedPayload.Length,
+                        sw.Elapsed.TotalMilliseconds,
+                        encrypt && storedPayload.Length > 0,
+                        payloadResult.BuildStatus));
 
                     var entry = new YpakEntry
                     {
@@ -369,17 +487,18 @@ namespace Virtual3D.IO
                         SizeOnDisk = storedPayload.Length,
                         OriginalSize = originalLength,
                         Flags = flags,
-                        LastWriteTime = lastWriteFactory(file),
+                        LastWriteTime = lastWriteFactory(item),
                         Nonce = nonce,
                         Tag = tag,
                     };
 
                     YpakIndexIO.WriteEntry(indexWriter, entry, pakVersion);
-                    contentWriter.Write(storedPayload);
+                    if (storedPayload.Length > 0)
+                        contentWriter.Write(storedPayload);
                 }
             }
 
-            EngineDiagnostics.LogVerbose($"[ContentSystem] Packed {validFiles.Count} files into {Path.GetDirectoryName(contentPath)} (encrypted={encrypt})");
+            EngineDiagnostics.LogVerbose($"[ContentSystem] Packed {items.Count} files into {Path.GetDirectoryName(contentPath)} (encrypted={encrypt})");
             return buildLog;
         }
 
@@ -623,7 +742,7 @@ namespace Virtual3D.IO
 
             string ext = Path.GetExtension(filePath);
             // Cooked model caches are packed as the payload for .fbx/.obj.
-            // .tex sidecars are added explicitly when replacing png/jpg in BuildProjectPackFileList.
+            // .tex sidecars are added explicitly (with dataless png/jpg stubs) in BuildProjectPackItems.
             if (ext.Equals(".bin", StringComparison.OrdinalIgnoreCase) ||
                 ext.Equals(".lfm", StringComparison.OrdinalIgnoreCase) ||
                 ext.Equals(".tex", StringComparison.OrdinalIgnoreCase))

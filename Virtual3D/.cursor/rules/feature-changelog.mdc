@@ -1,13 +1,13 @@
 ---
-description: Log engine/editor changes in repo changelogs AND public docs Updates Info
+description: Log engine/editor changes in repo changelogs; public docs/MX only when asked
 alwaysApply: true
 ---
 
-# Feature / change changelog (mandatory)
+# Feature / change changelog
 
 **Do this every time** you finish implementing work the user asked for. Do not wait to be asked.
 
-## 1. Repo changelog (`Virtual3D/docs/`)
+## 1. Repo changelog (`Virtual3D/docs/`) — always
 
 | Kind | File | When |
 |------|------|------|
@@ -24,9 +24,11 @@ alwaysApply: true
 06/09/2026 - NodeInteractionSystem: aim + volume Entered/Left dispatch
 ```
 
-## 2. Public docs Updates Info (engine / editor — mandatory)
+## 2. Public docs / MX — only when the user asks
 
-If the work changes **engine** (`VirtualEngine`) or **editor** (`Virtual3D` editor, Hub, S3D tools, VirtualReader) behavior, also update the HTML docs **in the same turn**:
+Do **not** update HTML docs, `_feature_log.json`, run `_generate_updates.ps1`, or run `_generate_mx.ps1` unless the user **explicitly** asks to generate docs, update docs, or make the docs MX.
+
+When they do ask, and the work changed **engine** (`VirtualEngine`) or **editor** (`Virtual3D` editor, Hub, S3D tools, VirtualReader) behavior:
 
 1. Append an entry to [`C:/GameProjects/Docs/_feature_log.json`](C:/GameProjects/Docs/_feature_log.json):
    - `id`: stable kebab-case
@@ -47,7 +49,8 @@ Updates Info groups by **landing date**, then **Engine** / **Editor**. `both` ap
 
 ## Rules
 
-1. Do repo changelog **and** docs Updates in the same turn as the implementation.
-2. If work spans categories, add a line to **each** matching `docs/*.txt` file.
-3. Create changelog files if missing.
-4. Do not skip small engine/editor features.
+1. Always write the repo changelog in the same turn as the implementation.
+2. Public docs HTML, feature log, Updates Info, and MX are **opt-in** — wait for an explicit ask.
+3. If work spans categories, add a line to **each** matching `docs/*.txt` file.
+4. Create changelog files if missing.
+5. Do not skip small engine/editor features in the repo changelog.

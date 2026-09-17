@@ -100,7 +100,10 @@ public sealed class InstallRunner
 
             Report(0.99f, "Creating shortcuts...");
             if (OperatingSystem.IsWindows())
+            {
                 ShortcutInstaller.Create(_ctx, target);
+                RegisterMxAssociation(target);
+            }
 
             Report(1f, "Installation complete.");
             _completed = true;
@@ -111,6 +114,26 @@ public sealed class InstallRunner
             _failed = true;
             Report(_progress, $"Installation failed: {ex.Message}");
             Console.WriteLine($"[Installer] Install failed: {ex}");
+        }
+    }
+
+    private static void RegisterMxAssociation(string installRoot)
+    {
+        try
+        {
+            string? readerExe = Virtual3D.Documents.MxFileAssociation.FindReaderExeUnderInstallRoot(installRoot);
+            if (readerExe == null)
+            {
+                Console.WriteLine("[Installer] VirtualReader.exe not found in install; skipping .mx association.");
+                return;
+            }
+
+            if (Virtual3D.Documents.MxFileAssociation.EnsureRegistered(readerExe))
+                Console.WriteLine($"[Installer] Registered .mx → {readerExe}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Installer] Failed to register .mx association: {ex.Message}");
         }
     }
 

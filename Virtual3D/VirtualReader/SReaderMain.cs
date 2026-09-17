@@ -84,6 +84,13 @@ namespace VirtualReader
 
             UI.AddControl(_shell);
             LayoutShell();
+
+            if (!string.IsNullOrWhiteSpace(StartupOptions.DocumentPath))
+            {
+                string path = StartupOptions.DocumentPath;
+                StartupOptions.DocumentPath = null;
+                LoadDocument(path);
+            }
         }
 
         public override void UpdateState(FrameEventArgs args)

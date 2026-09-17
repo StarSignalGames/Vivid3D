@@ -56,6 +56,15 @@ namespace Virtual3D.UI
         public float MinChildSize { get; set; } = 80f;
         public float MinDockSize { get; set; } = 180f;
 
+        /// <summary>Optional gizmo / editor-mode snapshot stored with dock layouts.</summary>
+        public static Func<LayoutEditorStateDto?>? CaptureEditorLayoutState { get; set; }
+
+        /// <summary>Optional apply of <see cref="LayoutEditorStateDto"/> after a layout is restored.</summary>
+        public static Action<LayoutEditorStateDto>? ApplyEditorLayoutState { get; set; }
+
+        /// <summary>Fired after dock windows have been reconstructed (and editor state applied).</summary>
+        public static Action? AfterLayoutApplied { get; set; }
+
         private float GetHorizontalPercentage(float pixelWidth)
         {
             return Size.X > 0.001f ? MathHelper.Clamp(pixelWidth / Size.X, 0.0f, 1.0f) : 0.25f;
@@ -1194,6 +1203,85 @@ namespace Virtual3D.UI
             }
         }
 
+        private static readonly JsonSerializerOptions LayoutJsonOptions = new()
+        {
+            WriteIndented = true,
+            PropertyNameCaseInsensitive = true
+        };
+
+        public static string LayoutsDirectory =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts");
+
+        public static string CustomLayoutsDirectory =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "custom_Layout");
+
+        public const string CustomLayoutExtension = ".layout";
+
+        public static string EnsureCustomLayoutsDirectory()
+        {
+            string dir = CustomLayoutsDirectory;
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        public static string[] ListCustomLayoutFiles(string? editorName)
+        {
+            if (string.IsNullOrWhiteSpace(editorName))
+                return Array.Empty<string>();
+
+            string dir = CustomLayoutsDirectory;
+            if (!Directory.Exists(dir))
+                return Array.Empty<string>();
+
+            try
+            {
+                return Directory.GetFiles(dir, "*" + CustomLayoutExtension)
+                    .Where(path => LayoutBelongsToEditor(path, editorName))
+                    .OrderBy(p => Path.GetFileNameWithoutExtension(p), StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+            catch
+            {
+                return Array.Empty<string>();
+            }
+        }
+
+        public static bool LayoutBelongsToEditor(string path, string? editorName)
+        {
+            if (string.IsNullOrWhiteSpace(editorName))
+                return false;
+
+            string? parent = ReadCustomLayoutParent(path);
+            return !string.IsNullOrEmpty(parent)
+                && string.Equals(parent, editorName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string? ReadCustomLayoutParent(string path)
+        {
+            try
+            {
+                if (!File.Exists(path))
+                    return null;
+
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.TryGetProperty("Parent", out JsonElement parentProp))
+                {
+                    string? parent = parentProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(parent))
+                        return parent.Trim();
+                }
+            }
+            catch
+            {
+                // Not a valid layout JSON.
+            }
+
+            return null;
+        }
+
+        public string? ActiveEditorName => GetActiveStateName();
+
         private void LoadLayout()
         {
             if (OwnerUI == null) return;
@@ -1201,14 +1289,13 @@ namespace Virtual3D.UI
             if (string.IsNullOrEmpty(stateName)) return;
 
             // Check if initial layout file exists. If not, serialize and save the current layout as the initial layout.
-            string initialPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts", $"initial_layout_{stateName}.json");
+            string initialPath = Path.Combine(LayoutsDirectory, $"initial_layout_{stateName}.json");
             if (!File.Exists(initialPath))
             {
                 try
                 {
                     var dto = SerializeCurrentLayout();
-                    var options = new JsonSerializerOptions { WriteIndented = true };
-                    string json = JsonSerializer.Serialize(dto, options);
+                    string json = JsonSerializer.Serialize(dto, LayoutJsonOptions);
                     string dir = Path.GetDirectoryName(initialPath)!;
                     if (!Directory.Exists(dir))
                     {
@@ -1223,83 +1310,16 @@ namespace Virtual3D.UI
                 }
             }
 
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts", $"layout_{stateName}.json");
+            string path = Path.Combine(LayoutsDirectory, $"layout_{stateName}.json");
             if (!File.Exists(path)) return;
 
             try
             {
                 string json = File.ReadAllText(path);
-                var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json);
+                var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json, LayoutJsonOptions);
                 if (savedLayout == null) return;
 
-                // Layout loaded successfully! Now detach all windows and reconstruct.
-                var allWindows = new List<IWindow>();
-                CollectIWindowsFromUI(OwnerUI, allWindows);
-
-                foreach (var win in allWindows)
-                {
-                    GameUI.EnsureFullyUndocked(win);
-                }
-
-                var restoredWindows = new HashSet<IWindow>();
-
-                // Restore docking tree
-                RootNode = RestoreNode(savedLayout.Root, allWindows, restoredWindows);
-
-                // Restore floating windows
-                if (savedLayout.Floating != null)
-                {
-                    foreach (var floatDto in savedLayout.Floating)
-                    {
-                        var mainWin = ResolveWindow(floatDto.Title, floatDto.Content, allWindows, restoredWindows);
-                        if (mainWin != null)
-                        {
-                            restoredWindows.Add(mainWin);
-                            mainWin.Position = new Vector2(floatDto.X, floatDto.Y);
-                            mainWin.Size = new Vector2(floatDto.Width, floatDto.Height);
-
-                            foreach (var tab in GetFloatingTabEntries(floatDto))
-                            {
-                                var guestWin = ResolveWindow(tab.Title, tab.Content, allWindows, restoredWindows, tab.FilePath);
-                                if (guestWin != null && guestWin != mainWin)
-                                {
-                                    restoredWindows.Add(guestWin);
-                                    mainWin.Dock(guestWin);
-                                }
-                            }
-
-                            if (floatDto.ActiveTab >= 0 && floatDto.ActiveTab < mainWin.DockedEntries.Count)
-                                mainWin.ActiveDockIndex = floatDto.ActiveTab;
-                            else
-                                mainWin.ActiveDockIndex = -1;
-
-                            mainWin.IsDraggable = true;
-                            mainWin.IsResizable = true;
-                            mainWin.IsInternal = false;
-                            mainWin.ShowTitleBar = true;
-                            mainWin.IsVisible = true;
-
-                            OwnerUI.AddControl(mainWin);
-                        }
-                    }
-                }
-
-                // Windows absent from the saved layout stay hidden (user closed them;
-                // they can be reopened from menus). Do not resurrect as floating panels.
-                foreach (var win in allWindows)
-                {
-                    if (!restoredWindows.Contains(win))
-                    {
-                        win.IsVisible = false;
-                        win.IsDraggable = true;
-                        win.IsResizable = true;
-                        win.IsInternal = false;
-                        win.ShowTitleBar = true;
-                    }
-                }
-
-                _lastSavedJson = json; // Set the initial cached JSON so we don't immediately rewrite it
-                NormalizeDockTree();
+                ApplySavedLayout(savedLayout, markDirty: false, sourceJson: json);
                 Console.WriteLine($"[WindowDockManager] Successfully loaded layout from {path}");
             }
             catch (Exception ex)
@@ -1314,82 +1334,183 @@ namespace Virtual3D.UI
             string? stateName = GetActiveStateName();
             if (string.IsNullOrEmpty(stateName)) return;
 
-            string initialPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts", $"initial_layout_{stateName}.json");
+            string initialPath = Path.Combine(LayoutsDirectory, $"initial_layout_{stateName}.json");
             if (!File.Exists(initialPath)) return;
 
             try
             {
                 string json = File.ReadAllText(initialPath);
-                var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json);
+                var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json, LayoutJsonOptions);
                 if (savedLayout == null) return;
 
-                var allWindows = new List<IWindow>();
-                CollectIWindowsFromUI(OwnerUI, allWindows);
-
-                foreach (var win in allWindows)
-                {
-                    GameUI.EnsureFullyUndocked(win);
-                }
-
-                var restoredWindows = new HashSet<IWindow>();
-                RootNode = RestoreNode(savedLayout.Root, allWindows, restoredWindows);
-
-                if (savedLayout.Floating != null)
-                {
-                    foreach (var floatDto in savedLayout.Floating)
-                    {
-                        var mainWin = ResolveWindow(floatDto.Title, floatDto.Content, allWindows, restoredWindows);
-                        if (mainWin != null)
-                        {
-                            restoredWindows.Add(mainWin);
-                            mainWin.Position = new Vector2(floatDto.X, floatDto.Y);
-                            mainWin.Size = new Vector2(floatDto.Width, floatDto.Height);
-
-                            foreach (var tab in GetFloatingTabEntries(floatDto))
-                            {
-                                var guestWin = ResolveWindow(tab.Title, tab.Content, allWindows, restoredWindows, tab.FilePath);
-                                if (guestWin != null && guestWin != mainWin)
-                                {
-                                    restoredWindows.Add(guestWin);
-                                    mainWin.Dock(guestWin);
-                                }
-                            }
-
-                            if (floatDto.ActiveTab >= 0 && floatDto.ActiveTab < mainWin.DockedEntries.Count)
-                                mainWin.ActiveDockIndex = floatDto.ActiveTab;
-                            else
-                                mainWin.ActiveDockIndex = -1;
-
-                            mainWin.IsDraggable = true;
-                            mainWin.IsResizable = true;
-                            mainWin.IsInternal = false;
-                            mainWin.ShowTitleBar = true;
-                            mainWin.IsVisible = true;
-                            OwnerUI.AddControl(mainWin);
-                        }
-                    }
-                }
-
-                foreach (var win in allWindows)
-                {
-                    if (!restoredWindows.Contains(win))
-                    {
-                        win.IsVisible = false;
-                        win.IsDraggable = true;
-                        win.IsResizable = true;
-                        win.IsInternal = false;
-                        win.ShowTitleBar = true;
-                    }
-                }
-
-                _isLayoutDirty = true;
-                NormalizeDockTree();
+                ApplySavedLayout(savedLayout, markDirty: true, sourceJson: null);
                 Console.WriteLine($"[WindowDockManager] Successfully restored initial layout from {initialPath}");
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[WindowDockManager] Error restoring initial layout: {ex.Message}");
             }
+        }
+
+        public LayoutFileResult SaveLayoutToFile(string path, out string? error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                error = "No path selected.";
+                return LayoutFileResult.Failed;
+            }
+
+            try
+            {
+                var dto = SerializeCurrentLayout();
+                string json = JsonSerializer.Serialize(dto, LayoutJsonOptions);
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(path, json);
+                Console.WriteLine($"[WindowDockManager] Saved layout to {path}");
+                return LayoutFileResult.Ok;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                Console.WriteLine($"[WindowDockManager] Error saving layout to {path}: {ex.Message}");
+                return LayoutFileResult.Failed;
+            }
+        }
+
+        public LayoutFileResult LoadLayoutFromFile(string path, out string? error, out string? layoutParent)
+        {
+            error = null;
+            layoutParent = null;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                error = "File not found.";
+                return LayoutFileResult.Failed;
+            }
+
+            try
+            {
+                string json = File.ReadAllText(path);
+                var savedLayout = JsonSerializer.Deserialize<SavedLayoutDto>(json, LayoutJsonOptions);
+                if (savedLayout == null)
+                {
+                    error = "Invalid layout file.";
+                    return LayoutFileResult.InvalidFile;
+                }
+
+                layoutParent = ResolveLayoutParent(savedLayout, path);
+                string? current = GetActiveStateName();
+                if (!string.IsNullOrEmpty(layoutParent) && !string.IsNullOrEmpty(current)
+                    && !string.Equals(layoutParent, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    return LayoutFileResult.WrongEditor;
+                }
+
+                ApplySavedLayout(savedLayout, markDirty: true, sourceJson: null);
+                Console.WriteLine($"[WindowDockManager] Adopted layout from {path}");
+                return LayoutFileResult.Ok;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                Console.WriteLine($"[WindowDockManager] Error loading layout from {path}: {ex.Message}");
+                return LayoutFileResult.Failed;
+            }
+        }
+
+        private static string? ResolveLayoutParent(SavedLayoutDto dto, string? filePath)
+        {
+            if (!string.IsNullOrWhiteSpace(dto.Parent))
+                return dto.Parent.Trim();
+
+            if (string.IsNullOrEmpty(filePath))
+                return null;
+
+            string name = Path.GetFileNameWithoutExtension(filePath);
+            const string initialPrefix = "initial_layout_";
+            const string layoutPrefix = "layout_";
+            if (name.StartsWith(initialPrefix, StringComparison.OrdinalIgnoreCase))
+                return name.Substring(initialPrefix.Length);
+            if (name.StartsWith(layoutPrefix, StringComparison.OrdinalIgnoreCase))
+                return name.Substring(layoutPrefix.Length);
+            return null;
+        }
+
+        private void ApplySavedLayout(SavedLayoutDto savedLayout, bool markDirty, string? sourceJson)
+        {
+            if (OwnerUI == null) return;
+
+            var allWindows = new List<IWindow>();
+            CollectIWindowsFromUI(OwnerUI, allWindows);
+
+            foreach (var win in allWindows)
+                GameUI.EnsureFullyUndocked(win);
+
+            var restoredWindows = new HashSet<IWindow>();
+            RootNode = RestoreNode(savedLayout.Root, allWindows, restoredWindows);
+
+            if (savedLayout.Floating != null)
+            {
+                foreach (var floatDto in savedLayout.Floating)
+                {
+                    var mainWin = ResolveWindow(floatDto.Title, floatDto.Content, allWindows, restoredWindows);
+                    if (mainWin == null)
+                        continue;
+
+                    restoredWindows.Add(mainWin);
+                    mainWin.Position = new Vector2(floatDto.X, floatDto.Y);
+                    mainWin.Size = new Vector2(floatDto.Width, floatDto.Height);
+
+                    foreach (var tab in GetFloatingTabEntries(floatDto))
+                    {
+                        var guestWin = ResolveWindow(tab.Title, tab.Content, allWindows, restoredWindows, tab.FilePath);
+                        if (guestWin != null && guestWin != mainWin)
+                        {
+                            restoredWindows.Add(guestWin);
+                            mainWin.Dock(guestWin);
+                        }
+                    }
+
+                    if (floatDto.ActiveTab >= 0 && floatDto.ActiveTab < mainWin.DockedEntries.Count)
+                        mainWin.ActiveDockIndex = floatDto.ActiveTab;
+                    else
+                        mainWin.ActiveDockIndex = -1;
+
+                    mainWin.IsDraggable = true;
+                    mainWin.IsResizable = true;
+                    mainWin.IsInternal = false;
+                    mainWin.ShowTitleBar = true;
+                    mainWin.IsVisible = true;
+                    OwnerUI.AddControl(mainWin);
+                }
+            }
+
+            // Windows absent from the saved layout stay hidden (user closed them;
+            // they can be reopened from menus). Do not resurrect as floating panels.
+            foreach (var win in allWindows)
+            {
+                if (!restoredWindows.Contains(win))
+                {
+                    win.IsVisible = false;
+                    win.IsDraggable = true;
+                    win.IsResizable = true;
+                    win.IsInternal = false;
+                    win.ShowTitleBar = true;
+                }
+            }
+
+            if (markDirty)
+                _isLayoutDirty = true;
+            if (sourceJson != null)
+                _lastSavedJson = sourceJson;
+
+            NormalizeDockTree();
+
+            if (savedLayout.Editor != null)
+                ApplyEditorLayoutState?.Invoke(savedLayout.Editor);
+            AfterLayoutApplied?.Invoke();
         }
 
         private UIControl? RestoreNode(LayoutNodeDto? dto, List<IWindow> availableWindows, HashSet<IWindow> restoredWindows)
@@ -1506,30 +1627,17 @@ namespace Virtual3D.UI
 
             try
             {
-                if (string.Equals(type.FullName, "VirtualEditor.UI.ICodeEditorWindow", StringComparison.Ordinal)
-                    && !string.IsNullOrEmpty(filePath))
-                {
-                    var openMethod = type.GetMethod("OpenFile", BindingFlags.Public | BindingFlags.Static);
-                    if (openMethod != null && OwnerUI != null)
-                    {
-                        var opened = openMethod.Invoke(null, new object?[] { filePath, OwnerUI }) as IWindow;
-                        if (opened != null)
-                        {
-                            availableWindows.Add(opened);
-                            return opened;
-                        }
-                    }
-                }
-
-                if (Activator.CreateInstance(type) is not IWindow created)
+                if (TryInstantiateWindow(type, filePath) is not IWindow created)
                     return null;
 
                 // Ephemeral dialogs (export, etc.) must only open from their own UI entry points.
                 if (!created.PersistInLayout)
                     return null;
 
-                availableWindows.Add(created);
-                OwnerUI?.AddControl(created);
+                if (!availableWindows.Contains(created))
+                    availableWindows.Add(created);
+                if (created.Parent == null)
+                    OwnerUI?.AddControl(created);
                 return created;
             }
             catch (Exception ex)
@@ -1537,6 +1645,32 @@ namespace Virtual3D.UI
                 Console.WriteLine($"[WindowDockManager] Failed to create window '{contentType}': {ex.Message}");
                 return null;
             }
+        }
+
+        private IWindow? TryInstantiateWindow(Type type, string? filePath)
+        {
+            if (string.Equals(type.FullName, "VirtualEditor.UI.ICodeEditorWindow", StringComparison.Ordinal)
+                && !string.IsNullOrEmpty(filePath))
+            {
+                var openMethod = type.GetMethod("OpenFile", BindingFlags.Public | BindingFlags.Static);
+                if (openMethod != null && OwnerUI != null)
+                {
+                    var opened = openMethod.Invoke(null, new object?[] { filePath, OwnerUI }) as IWindow;
+                    if (opened != null)
+                        return opened;
+                }
+            }
+
+            var getOrCreate = type.GetMethod("GetOrCreate", BindingFlags.Public | BindingFlags.Static);
+            if (getOrCreate != null
+                && getOrCreate.GetParameters().Length == 0
+                && typeof(IWindow).IsAssignableFrom(getOrCreate.ReturnType))
+            {
+                if (getOrCreate.Invoke(null, null) is IWindow singleton)
+                    return singleton;
+            }
+
+            return Activator.CreateInstance(type) as IWindow;
         }
 
         private static Type? ResolveWindowType(string typeName)
@@ -1562,12 +1696,11 @@ namespace Virtual3D.UI
             try
             {
                 var dto = SerializeCurrentLayout();
-                var options = new JsonSerializerOptions { WriteIndented = true };
-                string json = JsonSerializer.Serialize(dto, options);
+                string json = JsonSerializer.Serialize(dto, LayoutJsonOptions);
 
                 if (json != _lastSavedJson)
                 {
-                    string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Layouts");
+                    string dir = LayoutsDirectory;
                     if (!Directory.Exists(dir))
                     {
                         Directory.CreateDirectory(dir);
@@ -1586,8 +1719,12 @@ namespace Virtual3D.UI
 
         private SavedLayoutDto SerializeCurrentLayout()
         {
-            var dto = new SavedLayoutDto();
-            dto.Root = SerializeNode(RootNode);
+            var dto = new SavedLayoutDto
+            {
+                Parent = GetActiveStateName() ?? "",
+                Root = SerializeNode(RootNode),
+                Editor = CaptureEditorLayoutState?.Invoke()
+            };
 
             // Collect all floating windows
             if (OwnerUI != null)
@@ -1712,9 +1849,38 @@ namespace Virtual3D.UI
         public int ActiveTab { get; set; }
     }
 
+    public class LayoutEditorStateDto
+    {
+        public string? EditMode { get; set; }
+        public string? GizmoSpace { get; set; }
+        public string? SelectMode { get; set; }
+        public string? EditorMode { get; set; }
+        public string? TerrainBrushMode { get; set; }
+        public float? TerrainBrushRadius { get; set; }
+        public float? TerrainBrushStrength { get; set; }
+        public int? TerrainActivePaintLayer { get; set; }
+        public bool? TranslateStepMode { get; set; }
+        public bool? RotateStepMode { get; set; }
+        public float? TranslateStep { get; set; }
+        public float? RotateStep { get; set; }
+        public bool? AlignToNormal { get; set; }
+        public bool? SmartAlign { get; set; }
+    }
+
     public class SavedLayoutDto
     {
+        /// <summary>Editor state that owns this layout (e.g. S3DEditor, SMaterialEditor).</summary>
+        public string Parent { get; set; } = "";
+        public LayoutEditorStateDto? Editor { get; set; }
         public LayoutNodeDto? Root { get; set; }
         public List<FloatingWindowDto> Floating { get; set; } = new List<FloatingWindowDto>();
+    }
+
+    public enum LayoutFileResult
+    {
+        Ok,
+        WrongEditor,
+        InvalidFile,
+        Failed
     }
 }

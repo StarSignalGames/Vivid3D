@@ -1,5 +1,6 @@
 using Virtual3D.World;
 using Virtual3D.Core;
+using Virtual3D.UI;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -88,6 +89,80 @@ namespace VirtualEditor
 
     public static class EditorGlobals
     {
+        static EditorGlobals()
+        {
+            WindowDockManager.CaptureEditorLayoutState = CaptureLayoutEditorState;
+            WindowDockManager.ApplyEditorLayoutState = ApplyLayoutEditorState;
+        }
+
+        public static LayoutEditorStateDto CaptureLayoutEditorState()
+        {
+            return new LayoutEditorStateDto
+            {
+                EditMode = EditMode.ToString(),
+                GizmoSpace = GizmoSpace.ToString(),
+                SelectMode = CurrentSelectMode.ToString(),
+                EditorMode = CurrentEditorMode.ToString(),
+                TerrainBrushMode = TerrainBrushMode.ToString(),
+                TerrainBrushRadius = TerrainBrushRadius,
+                TerrainBrushStrength = TerrainBrushStrength,
+                TerrainActivePaintLayer = TerrainActivePaintLayer,
+                TranslateStepMode = GizmoGlobals.TranslateStepMode,
+                RotateStepMode = GizmoGlobals.RotateStepMode,
+                TranslateStep = GizmoGlobals.TranslateStepDegrees,
+                RotateStep = GizmoGlobals.RotateStepDegrees,
+                AlignToNormal = GizmoGlobals.AlignToNormal,
+                SmartAlign = GizmoGlobals.SmartAlign
+            };
+        }
+
+        public static void ApplyLayoutEditorState(LayoutEditorStateDto state)
+        {
+            if (state == null)
+                return;
+
+            TrySetEnum<ObjectEditMode>(state.EditMode, v => EditMode = v);
+            TrySetEnum<GizmoSpace>(state.GizmoSpace, v =>
+            {
+                GizmoSpace = v;
+                SpaceMode = v;
+            });
+            TrySetEnum<SelectMode>(state.SelectMode, v => CurrentSelectMode = v);
+            TrySetEnum<EditorMode>(state.EditorMode, v => CurrentEditorMode = v);
+            TrySetEnum<TerrainEditMode>(state.TerrainBrushMode, v => TerrainBrushMode = v);
+
+            if (state.TerrainBrushRadius.HasValue)
+                TerrainBrushRadius = state.TerrainBrushRadius.Value;
+            if (state.TerrainBrushStrength.HasValue)
+                TerrainBrushStrength = state.TerrainBrushStrength.Value;
+            if (state.TerrainActivePaintLayer.HasValue)
+                TerrainActivePaintLayer = state.TerrainActivePaintLayer.Value;
+            if (state.TranslateStepMode.HasValue)
+                GizmoGlobals.TranslateStepMode = state.TranslateStepMode.Value;
+            if (state.RotateStepMode.HasValue)
+                GizmoGlobals.RotateStepMode = state.RotateStepMode.Value;
+            if (state.TranslateStep.HasValue)
+                GizmoGlobals.TranslateStepDegrees = state.TranslateStep.Value;
+            if (state.RotateStep.HasValue)
+                GizmoGlobals.RotateStepDegrees = state.RotateStep.Value;
+            if (state.AlignToNormal.HasValue)
+                GizmoGlobals.AlignToNormal = state.AlignToNormal.Value;
+            if (state.SmartAlign.HasValue)
+                GizmoGlobals.SmartAlign = state.SmartAlign.Value;
+        }
+
+        private static void TrySetEnum<T>(string? name, Action<T> set) where T : struct, Enum
+        {
+            if (!string.IsNullOrWhiteSpace(name) && Enum.TryParse(name, ignoreCase: true, out T value))
+                set(value);
+        }
+
+        /// <summary>
+        /// True when startup args (Manager Open, DocsCapture --project, etc.) already chose a project.
+        /// <see cref="LoadEditorConfig"/> must not overwrite that with the last saved hub path.
+        /// </summary>
+        public static bool ProjectPathFromCommandLine { get; set; }
+
         public static SelectMode CurrentSelectMode { get; set; } = SelectMode.Node;
         public static GameTile? ActiveEditTile { get; set; }
         private static GameObject? _selectedObject;
@@ -415,6 +490,11 @@ namespace VirtualEditor
             ShowViewportGrid ? Grid.GetMesh() : null;
 
         private static string ConfigFilePath =>
+            VirtualInstall.ResolveWritableFilePath(
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor_config.json"));
+
+        /// <summary>Beside-exe config used before LocalAppData overlay existed (installed layouts).</summary>
+        private static string LegacyConfigFilePath =>
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor_config.json");
 
         public static void SaveEditorConfig()
@@ -445,20 +525,36 @@ namespace VirtualEditor
         {
             try
             {
-                if (File.Exists(ConfigFilePath))
+                string path = ConfigFilePath;
+                if (!File.Exists(path)
+                    && !string.Equals(path, LegacyConfigFilePath, StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(LegacyConfigFilePath))
                 {
-                    string json = File.ReadAllText(ConfigFilePath);
+                    path = LegacyConfigFilePath;
+                }
+
+                if (File.Exists(path))
+                {
+                    string json = File.ReadAllText(path);
                     var config = JsonSerializer.Deserialize<EditorConfig>(json);
                     if (config != null)
                     {
                         ShowViewportGrid = config.ShowViewportGrid;
-                        // Always restore a saved project path when present. CurrentProjectPath has a
-                        // non-empty default (YProject), so an "only if empty" check never applied the
-                        // hub selection after restart.
-                        if (!string.IsNullOrWhiteSpace(config.ProjectPath)
+                        // Restore last hub project only when nothing was passed on the command line.
+                        // Manager Open / CLI paths set ProjectPathFromCommandLine first; overwriting
+                        // them here made VirtualEditor always reopen the previous project.
+                        if (!ProjectPathFromCommandLine
+                            && !string.IsNullOrWhiteSpace(config.ProjectPath)
                             && Directory.Exists(config.ProjectPath))
                         {
                             ProjectInfo.CurrentProjectPath = config.ProjectPath;
+                        }
+                        else if (ProjectPathFromCommandLine)
+                        {
+                            Console.WriteLine(
+                                $"[EditorConfig] Keeping command-line project: {ProjectInfo.CurrentProjectPath}");
+                            // Persist Manager/CLI selection so a later editor restart without args matches.
+                            SaveEditorConfig();
                         }
 
                         Virtual3D.Draw.HdrDisplay.Enable = config.EnableDisplayHdr;

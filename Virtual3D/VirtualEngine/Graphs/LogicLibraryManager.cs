@@ -35,6 +35,16 @@ namespace Virtual3D.Graphs
             string libsDir = Path.Combine(projectPath, "assets", "libs");
             if (!Directory.Exists(libsDir))
             {
+                // Sample projects under Program Files are read-only — skip create, scan nothing.
+                if (VirtualInstall.IsPathUnderProtectedInstall(libsDir)
+                    || VirtualInstall.IsPathUnderProtectedInstall(projectPath))
+                {
+                    Console.WriteLine(
+                        $"[LogicLibraryManager] Skipping library create under protected path: {libsDir}");
+                    _isLoaded = true;
+                    return;
+                }
+
                 try
                 {
                     Directory.CreateDirectory(libsDir);
@@ -43,6 +53,7 @@ namespace Virtual3D.Graphs
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[LogicLibraryManager] Error creating library directory: {ex.Message}");
+                    _isLoaded = true;
                     return;
                 }
             }

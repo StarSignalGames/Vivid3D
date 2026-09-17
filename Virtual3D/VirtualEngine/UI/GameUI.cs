@@ -2,11 +2,14 @@ using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Draw;
 using Virtual3D.Input;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
 using Virtual3D.World;
 using System.Linq;
+using VirtualEditor.UI;
 
 namespace Virtual3D.UI
 {
@@ -20,6 +23,26 @@ namespace Virtual3D.UI
 
     public class GameUI
     {
+        /// <summary>Optional phrase localizer (wired by editor Loc). English keys pass through when unset.</summary>
+        public static Func<string, string>? Localize { get; set; }
+
+        public static string L(string english) => Localize?.Invoke(english) ?? english;
+
+        public static string Lf(string englishFormat, params object[] args)
+        {
+            string format = L(englishFormat);
+            if (args == null || args.Length == 0)
+                return format;
+            try
+            {
+                return string.Format(format, args);
+            }
+            catch (FormatException)
+            {
+                return format;
+            }
+        }
+
         public List<UIControl> Roots { get; } = new List<UIControl>();
         private IMainMenu? _mainMenu;
         public IMainMenu? MainMenu 
@@ -36,6 +59,15 @@ namespace Virtual3D.UI
             }
         }
 
+        private string? _customLayoutMenuSignature;
+
+        private static bool MenuLabelIs(IMenuItem item, string english, string? id = null)
+        {
+            if (!string.IsNullOrEmpty(id) && item.Name == id)
+                return true;
+            return item.Text == english || item.Text == L(english);
+        }
+
         private void AddRestoreInitialLayoutMenuItem(IMainMenu menu)
         {
             if (menu == null) return;
@@ -43,7 +75,7 @@ namespace Virtual3D.UI
             IMenuItem? windowsItem = null;
             foreach (var child in menu.Children.OfType<IMenuItem>())
             {
-                if (child.Text == "Windows")
+                if (MenuLabelIs(child, "Windows", "WindowsMenu"))
                 {
                     windowsItem = child;
                     break;
@@ -53,34 +85,182 @@ namespace Virtual3D.UI
             if (windowsItem == null)
             {
                 var windowsMenu = new IVerticalMenu();
-                windowsItem = new IMenuItem("Windows", null) { SubMenu = windowsMenu };
+                windowsItem = new IMenuItem
+                {
+                    Name = "WindowsMenu",
+                    Text = L("Windows"),
+                    SubMenu = windowsMenu
+                };
                 menu.AddItem(windowsItem);
             }
-
-            if (windowsItem.SubMenu != null)
+            else
             {
-                bool hasRestore = false;
-                foreach (var item in windowsItem.SubMenu.Children.OfType<IMenuItem>())
-                {
-                    if (item.Text == "Restore Initial Layout")
-                    {
-                        hasRestore = true;
-                        break;
-                    }
-                }
-
-                if (!hasRestore)
-                {
-                    if (windowsItem.SubMenu.Children.Count > 0)
-                    {
-                        windowsItem.SubMenu.AddSeparator();
-                    }
-                    windowsItem.SubMenu.AddItem("Restore Initial Layout", () =>
-                    {
-                        Dock?.RestoreInitialLayout();
-                    });
-                }
+                windowsItem.Name = "WindowsMenu";
             }
+
+            if (windowsItem.SubMenu == null)
+                return;
+
+            IMenuItem? layoutItem = null;
+            IMenuItem? restoreItem = null;
+            foreach (var item in windowsItem.SubMenu.Children.OfType<IMenuItem>())
+            {
+                if (MenuLabelIs(item, "Layout", "EditorLayoutMenu"))
+                    layoutItem = item;
+                else if (MenuLabelIs(item, "Restore Initial Layout", "EditorRestoreInitialLayout"))
+                    restoreItem = item;
+            }
+
+            bool createdLayoutMenu = false;
+            if (layoutItem == null)
+            {
+                if (windowsItem.SubMenu.Children.Count > 0)
+                    windowsItem.SubMenu.AddSeparator();
+
+                var layoutMenu = new IVerticalMenu();
+                layoutMenu.AddItem(new IMenuItem
+                {
+                    Name = "EditorSaveLayout",
+                    Text = L("Save Layout"),
+                    OnClick = PromptSaveLayout
+                });
+
+                layoutItem = new IMenuItem
+                {
+                    Name = "EditorLayoutMenu",
+                    Text = L("Layout"),
+                    SubMenu = layoutMenu
+                };
+                windowsItem.SubMenu.AddItem(layoutItem);
+                createdLayoutMenu = true;
+            }
+
+            if (layoutItem.SubMenu != null && (createdLayoutMenu || menu.IsMenuActive))
+                RefreshCustomLayoutMenu(layoutItem.SubMenu);
+
+            if (restoreItem == null)
+            {
+                windowsItem.SubMenu.AddItem(new IMenuItem
+                {
+                    Name = "EditorRestoreInitialLayout",
+                    Text = L("Restore Initial Layout"),
+                    OnClick = () => Dock?.RestoreInitialLayout()
+                });
+            }
+        }
+
+        private void RefreshCustomLayoutMenu(IVerticalMenu layoutMenu)
+        {
+            string? editorName = Dock?.ActiveEditorName;
+            string[] files = WindowDockManager.ListCustomLayoutFiles(editorName);
+            string signature = (editorName ?? "") + ":" + string.Join("|", files);
+            bool hasSave = layoutMenu.Children.OfType<IMenuItem>().Any(i => i.Name == "EditorSaveLayout");
+            if (hasSave && signature == _customLayoutMenuSignature)
+                return;
+
+            _customLayoutMenuSignature = signature;
+
+            IMenuItem? saveItem = layoutMenu.Children.OfType<IMenuItem>()
+                .FirstOrDefault(i => i.Name == "EditorSaveLayout");
+            if (saveItem == null)
+            {
+                saveItem = new IMenuItem
+                {
+                    Name = "EditorSaveLayout",
+                    Text = L("Save Layout"),
+                    OnClick = PromptSaveLayout
+                };
+                layoutMenu.AddItem(saveItem);
+            }
+
+            foreach (var child in layoutMenu.Children.OfType<IMenuItem>().ToList())
+            {
+                if (child == saveItem)
+                    continue;
+                layoutMenu.RemoveItem(child);
+            }
+
+            if (files.Length == 0)
+                return;
+
+            layoutMenu.AddSeparator();
+            foreach (string path in files)
+            {
+                string filePath = path;
+                layoutMenu.AddItem(new IMenuItem
+                {
+                    Name = "EditorCustomLayoutFile",
+                    Text = Path.GetFileNameWithoutExtension(filePath),
+                    Tag = filePath,
+                    OnClick = () => ApplyCustomLayout(filePath)
+                });
+            }
+        }
+
+        private void PromptSaveLayout()
+        {
+            if (Dock == null)
+            {
+                IMessageBox.Show(this, L("Save Layout"), L("This editor has no dock layout to save."));
+                return;
+            }
+
+            string layoutsDir;
+            try
+            {
+                layoutsDir = WindowDockManager.EnsureCustomLayoutsDirectory();
+            }
+            catch
+            {
+                layoutsDir = AppDomain.CurrentDomain.BaseDirectory;
+            }
+
+            string editorName = Dock.ActiveEditorName ?? "layout";
+            FileBrowser.Show(this, new FileBrowserOptions
+            {
+                MemoryKey = "Editor.SaveCustomLayout",
+                Title = L("Save Layout"),
+                Mode = FileBrowserMode.Save,
+                InitialDirectory = layoutsDir,
+                InitialFileName = editorName + WindowDockManager.CustomLayoutExtension,
+                Filter = "*" + WindowDockManager.CustomLayoutExtension,
+                FilterDisplayName = L("Layout Files"),
+                SelectButtonText = L("Save"),
+                ClampToProjectRoot = false
+            }, path =>
+            {
+                if (string.IsNullOrWhiteSpace(path) || Dock == null)
+                    return;
+
+                var result = Dock.SaveLayoutToFile(path, out string? error);
+                if (result != LayoutFileResult.Ok)
+                    IMessageBox.Show(this, L("Save Layout"), Lf("Could not save layout: {0}", error ?? ""));
+                else
+                    _customLayoutMenuSignature = null;
+            });
+        }
+
+        private void ApplyCustomLayout(string path)
+        {
+            if (Dock == null)
+            {
+                IMessageBox.Show(this, L("Load Layout"), L("This editor has no dock layout to load."));
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+
+            var result = Dock.LoadLayoutFromFile(path, out string? error, out string? layoutParent);
+            if (result == LayoutFileResult.WrongEditor)
+            {
+                IMessageBox.Show(this, L("Load Layout"),
+                    Lf("This layout belongs to {0} and cannot be loaded here.", layoutParent ?? ""));
+                return;
+            }
+
+            if (result != LayoutFileResult.Ok)
+                IMessageBox.Show(this, L("Load Layout"), Lf("Could not load layout: {0}", error ?? ""));
         }
         
         private IToolBar? _toolBar;

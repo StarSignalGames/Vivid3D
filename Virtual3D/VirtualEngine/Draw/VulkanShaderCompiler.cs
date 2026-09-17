@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using Virtual3D.Core;
 using System.Security.Cryptography;
 using System.Text;
 using Virtual3D.Core;
@@ -349,8 +348,7 @@ namespace Virtual3D.Draw
             if (srcData == null || srcData.Length == 0)
                 return false;
 
-            string cacheDir = Path.Combine(AppContext.BaseDirectory, "shader_cache");
-            Directory.CreateDirectory(cacheDir);
+            string cacheDir = VirtualInstall.ResolveWritableCacheDirectory("shader_cache");
             StageEngineGlslIncludes(cacheDir);
 
             string hash = ComputeEngineShaderHash(sourceName, srcData, cacheDir);
@@ -513,7 +511,7 @@ namespace Virtual3D.Draw
             }
             sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
 
-            string cacheDir = Path.Combine(AppContext.BaseDirectory, "shader_cache", "project");
+            string cacheDir = Path.Combine(VirtualInstall.ResolveWritableCacheDirectory("shader_cache"), "project");
             Directory.CreateDirectory(cacheDir);
             string target = Path.Combine(cacheDir, Convert.ToHexString(sha.Hash!) + "_" + Path.GetFileName(source) + ".spv");
             if (!File.Exists(target) && !CompileShader(source, target, out string errors, SHADER_DIR))

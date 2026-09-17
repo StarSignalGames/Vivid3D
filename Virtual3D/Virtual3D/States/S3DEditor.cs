@@ -77,6 +77,7 @@ namespace VirtualEditor.States
         private IGizmoStepPopup? _activeStepPopup;
         private EnumSelector? _spaceSelector;
         private EnumSelector? _editorModeSelector;
+        private EnumSelector? _selectModeSelector;
         private IButton? _btnPlay;
         private IButton? _btnPause;
         private IButton? _btnStop;
@@ -158,6 +159,7 @@ namespace VirtualEditor.States
                 BottomHeight = 200f
             };
             UI.Dock = _dockManager;
+            WindowDockManager.AfterLayoutApplied += OnDockLayoutApplied;
 
             // Instantiate/get panels
             if (GlobalWindows.ContentBrowser == null)
@@ -1048,7 +1050,7 @@ namespace VirtualEditor.States
             };
             modeGroup.AddControl(_spaceSelector);
 
-            var selectModeSelector = new EnumSelector(typeof(SelectMode))
+            _selectModeSelector = new EnumSelector(typeof(SelectMode))
             {
                 Size = new Vector2(140, 20),
                 SelectedValue = EditorGlobals.CurrentSelectMode,
@@ -1064,7 +1066,7 @@ namespace VirtualEditor.States
                     }
                 }
             };
-            modeGroup.AddControl(selectModeSelector);
+            modeGroup.AddControl(_selectModeSelector);
             _toolBar.AddTool(modeGroup);
 
             _toolBar.AddSeparator(10);
@@ -1868,6 +1870,7 @@ namespace VirtualEditor.States
             if (_btnAlign != null) _btnAlign.IsSelected = (EditorGlobals.EditMode == ObjectEditMode.Align);
             if (_spaceSelector != null) _spaceSelector.SelectedValue = EditorGlobals.SpaceMode;
             if (_editorModeSelector != null) _editorModeSelector.SelectedValue = EditorGlobals.CurrentEditorMode;
+            if (_selectModeSelector != null) _selectModeSelector.SelectedValue = EditorGlobals.CurrentSelectMode;
             if (_btnTranslateStep != null) _btnTranslateStep.IsSelected = GizmoGlobals.TranslateStepMode;
             if (_btnRotateStep != null) _btnRotateStep.IsSelected = GizmoGlobals.RotateStepMode;
             if (_btnTranslateStep != null)
@@ -2486,6 +2489,8 @@ namespace VirtualEditor.States
                 UI.Dock = null;
             }
 
+            WindowDockManager.AfterLayoutApplied -= OnDockLayoutApplied;
+
             if (_dockManager != null)
             {
                 _dockManager.Dispose();
@@ -2683,6 +2688,22 @@ namespace VirtualEditor.States
             _decalEditorWindow!.IsVisible = !_decalEditorWindow.IsVisible;
             _decalEditorWindow.IsEnabled = _decalEditorWindow.IsVisible;
             SetEditorMode(_decalEditorWindow.IsVisible ? EditorMode.DecalPainter : EditorMode.Scene);
+        }
+
+        private void OnDockLayoutApplied()
+        {
+            _terrainToolsWindow = VirtualEditor.UI.ITerrainTools.GetOrCreate();
+            if (EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
+                _decalEditorWindow = VirtualEditor.UI.IDecalEditor.GetOrCreate();
+
+            if (EditorGlobals.CurrentEditorMode == EditorMode.Terrain)
+            {
+                if (EditorGlobals.ActiveTerrain == null && EditorGlobals.CurrentGraph != null)
+                    EditorGlobals.ActiveTerrain = FindFirstTerrain(EditorGlobals.CurrentGraph);
+                _terrainToolsWindow.RefreshLayers();
+            }
+
+            UpdateToolbarHighlights();
         }
 
         private void EnsureTerrainToolsWindow()

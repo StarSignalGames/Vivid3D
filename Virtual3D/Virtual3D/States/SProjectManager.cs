@@ -433,7 +433,7 @@ namespace VirtualEditor.States
             System.Threading.Tasks.Task.Run(() => 
             {
                 string sourceDir = ProjectInfo.CurrentProjectPath;
-                string outputDir = Path.Combine(ProjectInfo.CurrentProjectPath, "data");
+                string outputDir = VirtualInstall.ResolveProjectDataDirectory(ProjectInfo.CurrentProjectPath);
                 
                 IBuildProgressWindow? progressWindow = null;
                 

@@ -236,16 +236,28 @@ namespace Virtual3D.Core
 
             if (string.IsNullOrEmpty(projectPath)) return;
 
-            string dataDir = Path.Combine(projectPath, "data");
+            // Prefer LocalAppData mirror when the project lives under Program Files.
+            string dataDir = VirtualInstall.ResolveProjectDataDirectory(projectPath);
             string indexPath = Path.Combine(dataDir, "data.index");
             string contentPath = Path.Combine(dataDir, "data.content");
 
             Console.WriteLine($"[ResourceManager] InitVFS Checking Path A: {indexPath}");
 
-            // If not in /data/, check project root directly
+            // If not in resolved data/, check project-local data/ then project root.
             if (!File.Exists(indexPath) || !File.Exists(contentPath))
             {
-                Console.WriteLine($"[ResourceManager] InitVFS Path A not found. Checking Path B (Project Root)");
+                string localDataDir = Path.Combine(projectPath, "data");
+                if (!string.Equals(localDataDir, dataDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine($"[ResourceManager] InitVFS Path A not found. Checking project-local data/");
+                    indexPath = Path.Combine(localDataDir, "data.index");
+                    contentPath = Path.Combine(localDataDir, "data.content");
+                }
+            }
+
+            if (!File.Exists(indexPath) || !File.Exists(contentPath))
+            {
+                Console.WriteLine($"[ResourceManager] InitVFS data/ not found. Checking Path B (Project Root)");
                 indexPath = Path.Combine(projectPath, "data.index");
                 contentPath = Path.Combine(projectPath, "data.content");
                 Console.WriteLine($"[ResourceManager] InitVFS Checking Path B: {indexPath}");
@@ -827,8 +839,7 @@ namespace Virtual3D.Core
             loadingTex.IsGuiPreview = forGuiPreview;
             ResourceLoadTrace.NoteTextureCpu(normalizedPath, 0, 0, 0, forGuiPreview, "request");
 
-            // VFS: packed .tex sidecar (content builds leave png/jpg out when .tex exists),
-            // or legacy packs that still store image bytes under the original key.
+            // VFS: packed .tex sidecar + optional dataless png/jpg stub under the original key.
             string texKey = GetVfsTexSidecarKey(normalizedPath);
             bool vfsHasImage = FileExistsInVFS(normalizedPath);
             bool vfsHasTex = !string.IsNullOrEmpty(texKey)
@@ -843,10 +854,10 @@ namespace Virtual3D.Core
                         byte[]? vfsData = null;
                         if (vfsHasTex)
                             vfsData = LoadVFileData(texKey);
-                        if (vfsData == null && vfsHasImage)
+                        if ((vfsData == null || vfsData.Length == 0) && vfsHasImage)
                             vfsData = LoadVFileData(normalizedPath);
 
-                        if (vfsData == null)
+                        if (vfsData == null || vfsData.Length == 0)
                         {
                             MarkTextureLoadFailed(loadingTex, relativePath, "VFS payload was empty.");
                             return;

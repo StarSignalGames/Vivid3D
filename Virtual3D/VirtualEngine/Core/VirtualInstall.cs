@@ -18,6 +18,8 @@ namespace Virtual3D.Core
     public static class VirtualInstall
     {
         public const string InstallPathEnvironmentVariable = "V3D_Path";
+        public const string PublisherFolderName = "Star Signal Games";
+        public const string ProductFolderName = "Virtual3D";
 
         private static string _installPath = string.Empty;
         private static bool _initialized;
@@ -231,6 +233,136 @@ namespace Virtual3D.Core
                 return string.Empty;
 
             return SampleProjectsPath;
+        }
+
+        /// <summary>
+        /// Per-user LocalAppData root: %LocalAppData%\Star Signal Games\Virtual3D\
+        /// </summary>
+        public static string ResolveLocalAppDataRoot() =>
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                PublisherFolderName,
+                ProductFolderName);
+
+        /// <summary>
+        /// Maps a path that would be written under Program Files / Windows into a mirror under
+        /// <see cref="ResolveLocalAppDataRoot"/>\WritableFiles\. Writable projects are unchanged.
+        /// </summary>
+        public static string ResolveWritableFilePath(string intendedPath)
+        {
+            if (string.IsNullOrWhiteSpace(intendedPath))
+                return intendedPath;
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(intendedPath);
+            }
+            catch
+            {
+                return intendedPath;
+            }
+
+            if (!IsPathUnderProtectedInstall(full))
+                return full;
+
+            string root = Path.GetPathRoot(full) ?? string.Empty;
+            string relative = string.IsNullOrEmpty(root) ? full : full.Substring(root.Length);
+            string driveKey = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Replace(":", "", StringComparison.Ordinal);
+            if (string.IsNullOrWhiteSpace(driveKey))
+                driveKey = "_";
+
+            string mirror = Path.Combine(ResolveLocalAppDataRoot(), "WritableFiles", driveKey, relative);
+            string? dir = Path.GetDirectoryName(mirror);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            return mirror;
+        }
+
+        /// <summary>
+        /// Project <c>data/</c> folder used for content packs. Under Program Files this is mirrored
+        /// to LocalAppData so packing does not require elevation.
+        /// </summary>
+        public static string ResolveProjectDataDirectory(string projectPath)
+        {
+            if (string.IsNullOrWhiteSpace(projectPath))
+                return projectPath;
+
+            string localData = Path.Combine(projectPath, "data");
+            return ResolveWritableFilePath(localData);
+        }
+
+        /// <summary>
+        /// Writable cache folder. Dev builds keep caches next to the exe; installed / Program Files
+        /// layouts use LocalAppData so CreateDirectory does not fail under UAC.
+        /// </summary>
+        public static string ResolveWritableCacheDirectory(string cacheFolderName)
+        {
+            if (string.IsNullOrWhiteSpace(cacheFolderName))
+                throw new ArgumentException("Cache folder name is required.", nameof(cacheFolderName));
+
+            string localApp = Path.Combine(ResolveLocalAppDataRoot(), cacheFolderName);
+
+            if (IsInstalledRuntime || IsInstallerRuntime || IsProtectedInstallDirectory(AppContext.BaseDirectory))
+            {
+                Directory.CreateDirectory(localApp);
+                return localApp;
+            }
+
+            string besideExe = Path.Combine(AppContext.BaseDirectory, cacheFolderName);
+            try
+            {
+                Directory.CreateDirectory(besideExe);
+                return besideExe;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                Console.WriteLine(
+                    $"[VirtualInstall] Cannot write '{besideExe}' ({ex.Message}); using '{localApp}'.");
+                Directory.CreateDirectory(localApp);
+                return localApp;
+            }
+        }
+
+        /// <summary>
+        /// True when <paramref name="path"/> is under Program Files / Windows (read-only for normal users).
+        /// </summary>
+        public static bool IsPathUnderProtectedInstall(string? path) =>
+            IsProtectedInstallDirectory(path ?? string.Empty);
+
+        private static bool IsProtectedInstallDirectory(string directory)
+        {
+            if (string.IsNullOrWhiteSpace(directory))
+                return false;
+
+            string full;
+            try
+            {
+                // Accept either a directory or a file path under Program Files.
+                full = File.Exists(directory)
+                    ? NormalizeDirectory(Path.GetDirectoryName(directory) ?? directory)
+                    : NormalizeDirectory(directory);
+            }
+            catch
+            {
+                return false;
+            }
+
+            return IsUnderSpecialFolder(full, Environment.SpecialFolder.ProgramFiles)
+                || IsUnderSpecialFolder(full, Environment.SpecialFolder.ProgramFilesX86)
+                || IsUnderSpecialFolder(full, Environment.SpecialFolder.Windows);
+        }
+
+        private static bool IsUnderSpecialFolder(string fullDir, Environment.SpecialFolder folder)
+        {
+            string root = Environment.GetFolderPath(folder);
+            if (string.IsNullOrWhiteSpace(root))
+                return false;
+
+            string normalizedRoot = NormalizeDirectory(root);
+            return fullDir.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase)
+                || fullDir.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

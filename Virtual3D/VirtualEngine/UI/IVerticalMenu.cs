@@ -49,6 +49,12 @@ namespace Virtual3D.UI
             AddItem(item);
         }
 
+        public void RemoveItem(IMenuItem item)
+        {
+            RemoveChild(item);
+            RecalculateSize();
+        }
+
         private void RecalculateSize()
         {
             float maxWidth = 100;

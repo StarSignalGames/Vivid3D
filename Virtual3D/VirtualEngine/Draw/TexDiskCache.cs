@@ -1,13 +1,16 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
     /// <summary>
-    /// Sidecar disk cache for project textures: beside the source as <c>*.tex</c>,
-    /// holding an uncompressed RGBA8 chunk capped at 2K for fast reloads.
+    /// Sidecar disk cache for project textures: beside the source as <c>*.tex</c>
+    /// (or under LocalAppData when the project lives in Program Files), holding an
+    /// uncompressed RGBA8 chunk capped at 2K for fast reloads.
     /// </summary>
     public static class TexDiskCache
     {
@@ -17,11 +20,33 @@ namespace Virtual3D.Draw
         private const uint LegacyRgbVersion = 1;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("VTEX");
 
+        /// <summary>
+        /// Preferred write path for the sidecar (Program Files sources redirect to LocalAppData).
+        /// </summary>
         public static string GetCachePath(string sourcePath)
         {
             if (string.IsNullOrEmpty(sourcePath))
                 return string.Empty;
-            return Path.ChangeExtension(sourcePath, ".tex");
+            string beside = Path.ChangeExtension(sourcePath, ".tex") ?? string.Empty;
+            if (string.IsNullOrEmpty(beside))
+                return string.Empty;
+            return VirtualInstall.ResolveWritableFilePath(beside);
+        }
+
+        /// <summary>All candidate <c>.tex</c> locations (writable overlay first, then beside source).</summary>
+        public static IEnumerable<string> EnumerateCachePaths(string sourcePath)
+        {
+            if (string.IsNullOrEmpty(sourcePath))
+                yield break;
+
+            string beside = Path.ChangeExtension(sourcePath, ".tex") ?? string.Empty;
+            if (string.IsNullOrEmpty(beside))
+                yield break;
+
+            string writable = VirtualInstall.ResolveWritableFilePath(beside);
+            if (!string.Equals(writable, beside, StringComparison.OrdinalIgnoreCase))
+                yield return writable;
+            yield return beside;
         }
 
         /// <summary>
@@ -35,30 +60,34 @@ namespace Virtual3D.Draw
             height = 0;
             rgba = Array.Empty<byte>();
 
-            string cachePath = GetCachePath(sourcePath);
-            if (string.IsNullOrEmpty(cachePath) || !File.Exists(cachePath))
-                return false;
-
-            try
+            foreach (string cachePath in EnumerateCachePaths(sourcePath))
             {
-                if (File.Exists(sourcePath))
+                if (string.IsNullOrEmpty(cachePath) || !File.Exists(cachePath))
+                    continue;
+
+                try
                 {
-                    var srcTime = File.GetLastWriteTimeUtc(sourcePath);
-                    var cacheTime = File.GetLastWriteTimeUtc(cachePath);
-                    if (srcTime > cacheTime)
-                        return false;
-                }
+                    if (File.Exists(sourcePath))
+                    {
+                        var srcTime = File.GetLastWriteTimeUtc(sourcePath);
+                        var cacheTime = File.GetLastWriteTimeUtc(cachePath);
+                        if (srcTime > cacheTime)
+                            continue;
+                    }
 
-                return TryLoadFromBytes(File.ReadAllBytes(cachePath), out width, out height, out rgba);
+                    if (TryLoadFromBytes(File.ReadAllBytes(cachePath), out width, out height, out rgba))
+                        return true;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[TexDiskCache] Failed to load {cachePath}: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[TexDiskCache] Failed to load {cachePath}: {ex.Message}");
-                width = 0;
-                height = 0;
-                rgba = Array.Empty<byte>();
-                return false;
-            }
+
+            width = 0;
+            height = 0;
+            rgba = Array.Empty<byte>();
+            return false;
         }
 
         /// <summary>

@@ -1,3 +1,10 @@
+17/09/2026 - Layout menu lists only custom_Layout files whose Parent matches the current editor card
+17/09/2026 - Layout restore recreates singleton tool windows (Terrain Tools / Decal Editor GetOrCreate)
+17/09/2026 - Dock layouts store gizmo/edit state (Edit Mode, Gizmo Space, Select Mode, Editor Mode, snap)
+17/09/2026 - Layout menu: Save Layout, then listed custom_Layout/*.layout files (name without extension)
+17/09/2026 - Custom dock layouts save/load under custom_Layout/ (created on demand)
+16/09/2026 - Create Build / content pack: inject cooked .tex caches and keep dataless png/jpg index stubs so the game VFS resolves original texture paths
+16/09/2026 - GamePlayer.csproj: Release/Debug template OutputPath uses net11 (was still net10)
 14/09/2026 - Media Player: timeline time labels (and volume %) pick a theme text color with contrast against the well
 14/09/2026 - Media Player: Open Media and playback via engine GameVideo (FFmpeg)
 14/09/2026 - Media Player: full-width timeline bar between media stage and transport (0s → clip length)

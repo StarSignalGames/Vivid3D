@@ -121,8 +121,10 @@ namespace VirtualEditor.UI
             _grid.CurrentPath = _currentPath;
 
             AddChild(_grid);
-            
-            _thumbDataPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".thumbnails", "thumbs.data");
+
+            // Installed layouts live under Program Files — keep thumbnail cache in LocalAppData.
+            string thumbDir = Virtual3D.Core.VirtualInstall.ResolveWritableCacheDirectory("thumbnails");
+            _thumbDataPath = Path.Combine(thumbDir, "thumbs.data");
             LoadThumbnailIndex();
 
             Refresh();
@@ -135,7 +137,17 @@ namespace VirtualEditor.UI
             {
                 _thumbIndex.Clear();
                 string dir = Path.GetDirectoryName(_thumbDataPath)!;
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                try
+                {
+                    if (!Directory.Exists(dir))
+                        Directory.CreateDirectory(dir);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[IContent] Thumbnail cache dir unavailable ({dir}): {ex.Message}");
+                    return;
+                }
+
                 if (!File.Exists(_thumbDataPath)) return;
 
                 try
@@ -474,20 +486,27 @@ namespace VirtualEditor.UI
                     byte[] encodedPng;
                     Cv2.ImEncode(".png", res, out encodedPng);
 
-                    // Append to binary file
-                    long appendOffset = 0;
-                    using (var fs = new FileStream(_thumbDataPath, FileMode.Append, FileAccess.Write))
-                    using (var writer = new BinaryWriter(fs))
+                    // Append to binary file (LocalAppData when installed; may fail if cache unavailable)
+                    try
                     {
-                        appendOffset = fs.Length; // Might not be 0
-                        writer.Write(originalPath);
-                        writer.Write(currentTicks);
-                        writer.Write(encodedPng.Length);
-                        writer.Write(encodedPng);
+                        long appendOffset = 0;
+                        using (var fs = new FileStream(_thumbDataPath, FileMode.Append, FileAccess.Write))
+                        using (var writer = new BinaryWriter(fs))
+                        {
+                            appendOffset = fs.Length;
+                            writer.Write(originalPath);
+                            writer.Write(currentTicks);
+                            writer.Write(encodedPng.Length);
+                            writer.Write(encodedPng);
+                        }
+
+                        _thumbIndex[originalPath] = (appendOffset, currentTicks);
+                    }
+                    catch (Exception writeEx)
+                    {
+                        Console.WriteLine($"[IContent] Thumbnail cache write skipped: {writeEx.Message}");
                     }
 
-                    _thumbIndex[originalPath] = (appendOffset, currentTicks);
-                    
                     var newTex = new Tex2D(encodedPng);
                     _thumbnailCache[originalPath] = newTex;
                     return newTex;

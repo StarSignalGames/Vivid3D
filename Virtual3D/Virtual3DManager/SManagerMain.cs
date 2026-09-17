@@ -231,7 +231,8 @@ namespace Virtual3D.Manager
 
         private string GetSettingsPath()
         {
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json");
+            return VirtualInstall.ResolveWritableFilePath(
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json"));
         }
 
         private ManagerSettings LoadSettings()
@@ -288,11 +289,14 @@ namespace Virtual3D.Manager
             string[] searchPaths = new string[]
             {
                 Path.Combine(baseDir, "VirtualEditor.exe"),
-                Path.GetFullPath(Path.Combine(baseDir, "../../../../Virtual3D/bin/x64/Debug/net10.0-windows10.0.19041.0/VirtualEditor.exe")),
-                Path.GetFullPath(Path.Combine(baseDir, "../../../Virtual3D/bin/x64/Debug/net10.0-windows10.0.19041.0/VirtualEditor.exe")),
-                Path.GetFullPath(Path.Combine(baseDir, "../../Virtual3D/bin/x64/Debug/net10.0-windows10.0.19041.0/VirtualEditor.exe")),
-                Path.GetFullPath(Path.Combine(baseDir, "../Virtual3D/bin/x64/Debug/net10.0-windows10.0.19041.0/VirtualEditor.exe")),
-                Path.GetFullPath(Path.Combine(baseDir, "../Virtual3D/bin/Debug/net10.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../../../../Virtual3D/bin/x64/Debug/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../../../Virtual3D/bin/x64/Debug/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../../Virtual3D/bin/x64/Debug/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../Virtual3D/bin/x64/Debug/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../Virtual3D/bin/Debug/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../../../../Virtual3D/bin/x64/Release/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../../../Virtual3D/bin/x64/Release/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
+                Path.GetFullPath(Path.Combine(baseDir, "../../Virtual3D/bin/x64/Release/net11.0-windows10.0.19041.0/VirtualEditor.exe")),
                 Path.GetFullPath(Path.Combine(baseDir, "../Editor/VirtualEditor.exe")),
                 Path.GetFullPath(Path.Combine(baseDir, "../VirtualEditor/VirtualEditor.exe"))
             };
@@ -818,7 +822,8 @@ namespace Virtual3D.Manager
 
         private string GetProjectsInfoPath()
         {
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "projects.info");
+            return VirtualInstall.ResolveWritableFilePath(
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "projects.info"));
         }
 
         private void LoadProjectsInfo()
