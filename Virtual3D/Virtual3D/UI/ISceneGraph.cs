@@ -20,6 +20,10 @@ namespace VirtualEditor.UI
         private readonly HashSet<GraphNode> _expanded = new HashSet<GraphNode>();
         private readonly Dictionary<string, SceneFolderNode> _folderProxies =
             new Dictionary<string, SceneFolderNode>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<GraphNode, ModifiersFolderNode> _modifiersFolders =
+            new Dictionary<GraphNode, ModifiersFolderNode>();
+        private readonly Dictionary<Virtual3D.World.Modifiers.NodeModifier, ModifierProxyNode> _modifierProxies =
+            new Dictionary<Virtual3D.World.Modifiers.NodeModifier, ModifierProxyNode>();
         private readonly HashSet<string> _collapsedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private GameGraph? _boundGraph;
 
@@ -248,7 +252,14 @@ namespace VirtualEditor.UI
             return !string.Equals(NormalizeFolderName(parent.FolderName), folderKey, StringComparison.OrdinalIgnoreCase);
         }
 
-        public string GetLabel(GraphNode item) => item.Name ?? "Node";
+        public string GetLabel(GraphNode item)
+        {
+            if (item is ModifiersFolderNode)
+                return Loc.T("Modifiers");
+            if (item is ModifierProxyNode proxy)
+                return Loc.T(proxy.Modifier?.DisplayName ?? proxy.Name ?? "Modifier");
+            return item.Name ?? "Node";
+        }
 
         public IEnumerable<GraphNode> GetChildren(GraphNode item)
         {
@@ -259,11 +270,19 @@ namespace VirtualEditor.UI
                 return folder.Members.Where(c => NodeMatchesFilter(c, Filter));
             }
 
+            if (item is ModifiersFolderNode modsFolder)
+                return GetModifierProxies(modsFolder.OwnerNode);
+
+            if (item is ModifierProxyNode)
+                return Array.Empty<GraphNode>();
+
             // Children with a different FolderName are shown under that folder instead
             // (display-only — Parent is unchanged).
             string parentFolder = NormalizeFolderName(item.FolderName);
             IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>().Where(c =>
             {
+                if (c.IsEditorTransient && c is not ModifiersFolderNode and not ModifierProxyNode)
+                    return false;
                 string childFolder = NormalizeFolderName(c.FolderName);
                 if (string.IsNullOrEmpty(childFolder))
                     return true;
@@ -271,8 +290,62 @@ namespace VirtualEditor.UI
                 return string.Equals(childFolder, parentFolder, StringComparison.OrdinalIgnoreCase);
             });
 
-            if (string.IsNullOrEmpty(Filter)) return children;
-            return children.Where(c => NodeMatchesFilter(c, Filter));
+            var list = children.ToList();
+            if (item.Modifiers.Count > 0)
+                list.Insert(0, GetOrCreateModifiersFolder(item));
+
+            if (string.IsNullOrEmpty(Filter)) return list;
+            return list.Where(c =>
+                c is ModifiersFolderNode || c is ModifierProxyNode || NodeMatchesFilter(c, Filter));
+        }
+
+        private ModifiersFolderNode GetOrCreateModifiersFolder(GraphNode owner)
+        {
+            if (!_modifiersFolders.TryGetValue(owner, out var folder) || folder == null)
+            {
+                folder = new ModifiersFolderNode(owner);
+                _modifiersFolders[owner] = folder;
+            }
+            return folder;
+        }
+
+        private IEnumerable<GraphNode> GetModifierProxies(GraphNode owner)
+        {
+            var result = new List<GraphNode>();
+            foreach (var mod in owner.Modifiers)
+            {
+                if (!_modifierProxies.TryGetValue(mod, out var proxy) || proxy == null)
+                {
+                    proxy = new ModifierProxyNode(owner, mod);
+                    _modifierProxies[mod] = proxy;
+                }
+                else
+                {
+                    proxy.RefreshLabel();
+                }
+                result.Add(proxy);
+            }
+            return result;
+        }
+
+        public ModifierProxyNode? FindModifierProxy(Virtual3D.World.Modifiers.NodeModifier? modifier)
+        {
+            if (modifier == null) return null;
+            if (_modifierProxies.TryGetValue(modifier, out var proxy) && proxy != null)
+                return proxy;
+            if (modifier.Source == null) return null;
+            foreach (var p in GetModifierProxies(modifier.Source))
+            {
+                if (p is ModifierProxyNode mp && ReferenceEquals(mp.Modifier, modifier))
+                    return mp;
+            }
+            return null;
+        }
+
+        public ModifiersFolderNode? FindModifiersFolder(GraphNode? owner)
+        {
+            if (owner == null || owner.Modifiers.Count == 0) return null;
+            return GetOrCreateModifiersFolder(owner);
         }
 
         private static bool ShouldHideRoot(GraphNode r)
@@ -312,6 +385,12 @@ namespace VirtualEditor.UI
                 return GetChildren(folder).Any();
             }
 
+            if (item is ModifiersFolderNode modsFolder)
+                return modsFolder.OwnerNode.Modifiers.Count > 0;
+
+            if (item is ModifierProxyNode)
+                return false;
+
             if (string.IsNullOrEmpty(Filter))
                 return GetChildren(item).Any();
             return GetChildren(item).Any();
@@ -320,6 +399,8 @@ namespace VirtualEditor.UI
         public Tex2D? GetIcon(GraphNode item)
         {
             if (item is SceneFolderNode) return ProceduralIcons.Folder;
+            if (item is ModifiersFolderNode) return ProceduralIcons.Folder;
+            if (item is ModifierProxyNode) return ProceduralIcons.Settings;
             if (item is SoundNode) return ProceduralIcons.Audio;
             if (item.GetComponent<GameLight3D>() != null) return ProceduralIcons.Light;
             if (item.GetComponent<CameraComponent>() != null) return ProceduralIcons.SceneView;
@@ -423,6 +504,19 @@ namespace VirtualEditor.UI
                     return;
                 }
 
+                if (node is ModifiersFolderNode modsFolder)
+                {
+                    _provider.SetExpanded(modsFolder, !_provider.IsExpanded(modsFolder));
+                    _treeView.RequestRebuild();
+                    return;
+                }
+
+                if (node is ModifierProxyNode proxy)
+                {
+                    VirtualEditor.Modifiers.ModifierSession.Edit(proxy.Modifier);
+                    return;
+                }
+
                 bool shift = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
                     || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
                 if (shift)
@@ -441,6 +535,19 @@ namespace VirtualEditor.UI
                     return;
                 }
 
+                if (node is ModifiersFolderNode modsFolder)
+                {
+                    _provider.SetExpanded(modsFolder, true);
+                    _treeView.RequestRebuild();
+                    return;
+                }
+
+                if (node is ModifierProxyNode proxy)
+                {
+                    VirtualEditor.Modifiers.ModifierSession.Edit(proxy.Modifier);
+                    return;
+                }
+
                 EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
                 GlobalWindows.Properties?.ForceRefresh();
                 GlobalWindows.SceneView?.FrameOnNode(node);
@@ -453,6 +560,9 @@ namespace VirtualEditor.UI
                     ShowFolderContextMenu(folder, screenPos);
                     return;
                 }
+
+                if (node is ModifiersFolderNode || node is ModifierProxyNode)
+                    return;
 
                 EditorGlobals.SetSelection(node, node, pinPropertyTarget: false);
                 GlobalWindows.Properties?.ForceRefresh();
@@ -694,13 +804,29 @@ namespace VirtualEditor.UI
             }
 
             // Sync selection from EditorGlobals and reveal nested picks in the tree.
-            GraphNode? selected = EditorGlobals.SelectedNode
+            // When Properties are pinned to a modifier, highlight its proxy row instead.
+            GraphNode? selected = null;
+            if (EditorGlobals.PropertyTarget is Virtual3D.World.Modifiers.NodeModifier activeMod)
+            {
+                selected = _provider.FindModifierProxy(activeMod);
+                if (selected != null && activeMod.Source != null)
+                {
+                    var modsFolder = _provider.FindModifiersFolder(activeMod.Source);
+                    if (modsFolder != null)
+                        _provider.ExpandNode(modsFolder, expanded: true);
+                }
+            }
+            selected ??= EditorGlobals.SelectedNode
                 ?? (EditorGlobals.SelectedObject as GraphNode);
+
             if (selected != null)
             {
                 if (!ReferenceEquals(selected, _lastRevealedSelection))
                 {
-                    RevealNodeInTree(selected);
+                    if (selected is ModifierProxyNode proxy)
+                        RevealModifierProxyInTree(proxy);
+                    else
+                        RevealNodeInTree(selected);
                     _lastRevealedSelection = selected;
                 }
                 _treeView.SetSelected(selected);
@@ -720,7 +846,13 @@ namespace VirtualEditor.UI
             {
                 if (n is SceneFolderNode) return;
                 if (string.Equals(n.Name, "Translation Gizmo", StringComparison.Ordinal)) return;
-                parts.Add($"{n.StableId}\t{SceneGraphProvider.NormalizeFolderName(n.FolderName)}\t{(n.IsVisible ? 1 : 0)}");
+                string modSig = "";
+                if (n.Modifiers.Count > 0)
+                {
+                    modSig = string.Join(",", n.Modifiers.Select(m =>
+                        $"{m.GetType().Name}:{m.IsApplied}:{(m.DisplayName ?? "")}"));
+                }
+                parts.Add($"{n.StableId}\t{SceneGraphProvider.NormalizeFolderName(n.FolderName)}\t{(n.IsVisible ? 1 : 0)}\t{n.Modifiers.Count}\t{modSig}");
                 foreach (var c in n.Children.OfType<GraphNode>())
                     Walk(c);
             }
@@ -738,7 +870,7 @@ namespace VirtualEditor.UI
         /// <summary>Expand all ancestors of <paramref name="node"/> and scroll it into view.</summary>
         public void RevealNodeInTree(GraphNode node)
         {
-            if (node == null || node is SceneFolderNode)
+            if (node == null || node is SceneFolderNode || node is ModifiersFolderNode || node is ModifierProxyNode)
                 return;
 
             // Expand folder group when the node (or an ancestor) has a FolderName.
@@ -762,6 +894,22 @@ namespace VirtualEditor.UI
             _treeView.SetSelected(node);
 
             float y = _treeView.GetItemContentY(node);
+            if (y >= 0f && _scrollContainer != null)
+                _scrollContainer.ScrollToContentY(y, _treeView.RowHeight);
+        }
+
+        private void RevealModifierProxyInTree(ModifierProxyNode proxy)
+        {
+            if (proxy?.OwnerNode == null) return;
+
+            RevealNodeInTree(proxy.OwnerNode);
+            var modsFolder = _provider.FindModifiersFolder(proxy.OwnerNode);
+            if (modsFolder != null)
+                _provider.ExpandNode(modsFolder, expanded: true);
+            _provider.ExpandNode(proxy.OwnerNode, expanded: true);
+            _treeView.SetSelected(proxy);
+
+            float y = _treeView.GetItemContentY(proxy);
             if (y >= 0f && _scrollContainer != null)
                 _scrollContainer.ScrollToContentY(y, _treeView.RowHeight);
         }

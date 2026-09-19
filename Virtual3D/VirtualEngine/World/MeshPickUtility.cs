@@ -39,6 +39,14 @@ namespace Virtual3D.World
         {
             if (comp is SkeletalMeshComponent sk)
                 return ResolveSkeletalSelectionNode(sk);
+
+            // Mesh comps on children of a NodeInstance should select the instance root.
+            for (GraphNode? walk = comp.Owner; walk != null; walk = walk.Parent as GraphNode)
+            {
+                if (walk is NodeInstance ni)
+                    return ni;
+            }
+
             return comp.Owner!;
         }
 
@@ -54,8 +62,11 @@ namespace Virtual3D.World
             }
 
             // Scene object (e.g. TestAgent : GameNode) — moving this relocates the whole character.
+            // NodeInstance roots (Array copies) should likewise be selected as a unit.
             for (GraphNode? walk = sk.Owner; walk != null; walk = walk.Parent as GraphNode)
             {
+                if (walk is NodeInstance ni)
+                    return ni;
                 if (walk is GameNode)
                     return walk;
             }

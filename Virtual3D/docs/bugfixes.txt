@@ -1,3 +1,8 @@
+19/09/2026 - Properties: int slider writes boxed float via ternary promotion — cast through object; PropertyData.SetValue coerces types (Array Instances crash)
+19/09/2026 - Properties: IVBox no longer reserves layout space for IsVisible=false children (fixes gap under identity banner when Cancel/Apply strip is hidden)
+19/09/2026 - NativeModelCache.Save: fix IndexOutOfRange on huge meshes (3*len/4 int overflow in hash sample)
+19/09/2026 - Build failed with 0 Error List items: stale SdWorker NuGet assets after PackageReference removal (MSB3030 nested build); Restore before SdWorker copy + Release|x64 platform maps for GamePlayer/SdWorker
+18/09/2026 - Game build loading title dropped letters from 'r' onward (Icarus' Apartment → Ica' Apamen): Latin font atlas was fixed 512² and overflowed at ILabel FontSize used at fullscreen
 16/09/2026 - Installed/Program Files: writable overlay under LocalAppData (tex cache, project data packs, Manager/editor settings); Create Build packs .tex + dataless png/jpg stubs
 16/09/2026 - Project Manager on installed samples: Content Browser thumbnails use LocalAppData; skip creating assets/libs under Program Files
 16/09/2026 - Manager Open / CLI project path: VirtualEditor no longer ignores the folder arg (YProject default gated it) or overwrite it with editor_config.json’s last project

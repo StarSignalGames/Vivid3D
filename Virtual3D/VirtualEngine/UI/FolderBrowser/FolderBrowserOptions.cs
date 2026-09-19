@@ -29,6 +29,12 @@ namespace VirtualEditor.UI
         /// <summary>Highlights folders that contain a Virtual3D <c>project.info</c>.</summary>
         public bool HighlightProjectRoots { get; set; } = true;
 
+        /// <summary>
+        /// When true, writes a missing <c>project.info</c> on Select so the chosen folder
+        /// becomes a recognized project. Does not affect the project badge while browsing.
+        /// </summary>
+        public bool AutoCreateMissingProjectInfo { get; set; }
+
         /// <summary>Reserved — create-folder flow will plug in here.</summary>
         public bool ShowNewFolderButton { get; set; }
     }

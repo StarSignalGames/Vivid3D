@@ -58,5 +58,61 @@ namespace Virtual3D.Core
         /// over the local development shader tree.
         /// </summary>
         public static bool UseShippedEnginePack { get; set; }
+
+        /// <summary>True when <paramref name="projectPath"/> contains a <c>project.info</c> file.</summary>
+        public static bool HasProjectInfo(string? projectPath)
+        {
+            if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
+                return false;
+            return File.Exists(Path.Combine(projectPath, "project.info"));
+        }
+
+        /// <summary>
+        /// Creates a minimal <c>project.info</c> when missing. Prefers an existing States entry for line 1.
+        /// </summary>
+        /// <returns>True if the file exists after the call (created or already present).</returns>
+        public static bool EnsureProjectInfo(string? projectPath)
+        {
+            if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
+                return false;
+
+            string infoPath = Path.Combine(projectPath, "project.info");
+            if (File.Exists(infoPath))
+                return true;
+
+            try
+            {
+                File.WriteAllText(infoPath, GuessInitialStateLine(projectPath));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ProjectInfo] Failed to create project.info at {infoPath}: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static string GuessInitialStateLine(string projectPath)
+        {
+            string gameMain = Path.Combine(projectPath, "States", "GameMain.cs");
+            if (File.Exists(gameMain))
+                return "States/GameMain.cs\n";
+
+            string statesDir = Path.Combine(projectPath, "States");
+            if (Directory.Exists(statesDir))
+            {
+                try
+                {
+                    string? first = Directory.EnumerateFiles(statesDir, "*.cs", SearchOption.TopDirectoryOnly)
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                    if (!string.IsNullOrEmpty(first))
+                        return "States/" + Path.GetFileName(first) + "\n";
+                }
+                catch { /* fall through */ }
+            }
+
+            return "\n";
+        }
     }
 }

@@ -9,6 +9,7 @@ using OpenTK.Windowing.GraphicsLibraryFramework;
 using Virtual3D.Input;
 using Virtual3D.Draw;
 using Virtual3D.World;
+using Virtual3D.World.Modifiers;
 using Virtual3D.Core;
 using Virtual3D.Scripting;
 
@@ -71,7 +72,9 @@ namespace Virtual3D.UI
                 if (Info != null) 
                 {
                     if (actualTarget == null) return;
-                    ResolveProperty(actualTarget, Info).SetValue(actualTarget, val);
+                    var pi = ResolveProperty(actualTarget, Info);
+                    object? coerced = CoerceForProperty(val, pi.PropertyType);
+                    pi.SetValue(actualTarget, coerced);
                 }
                 else Setter?.Invoke(val);
 
@@ -88,6 +91,30 @@ namespace Virtual3D.UI
                 else if (actualTarget is NodeInteraction nix && nix.Node?.Graph != null)
                 {
                     nix.Node.Graph.IsDirty = true;
+                }
+                else if (actualTarget is Virtual3D.World.Modifiers.NodeModifier mod && mod.Source?.Graph != null)
+                {
+                    mod.Source.Graph.IsDirty = true;
+                }
+            }
+
+            private static object? CoerceForProperty(object? value, Type targetType)
+            {
+                if (value == null) return null;
+                Type nonNull = Nullable.GetUnderlyingType(targetType) ?? targetType;
+                if (nonNull.IsInstanceOfType(value)) return value;
+                try
+                {
+                    if (nonNull.IsEnum)
+                    {
+                        if (value is string s) return Enum.Parse(nonNull, s);
+                        return Enum.ToObject(nonNull, value);
+                    }
+                    return Convert.ChangeType(value, nonNull, System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch
+                {
+                    return value;
                 }
             }
 
@@ -199,8 +226,15 @@ namespace Virtual3D.UI
         private IScrollContainer _scroller;
         private IVBox _propertiesContainer;
         private TextInput _searchBar;
+        private TargetIdentityBanner _targetBanner;
+        private IHBox? _modifierActions;
+        private IButton? _btnCancelModifier;
+        private IButton? _btnApplyModifier;
         private string _searchFilter = "";
         private float _padding = 10f;
+        private const float SearchBarHeight = 40f;
+        private const float TargetBannerHeight = 28f;
+        private const float ModifierActionsHeight = 36f;
         private List<PropertyBinder> _binders = new List<PropertyBinder>();
         private Dictionary<string, bool> _categoryExpanded = new Dictionary<string, bool>();
         private Dictionary<string, List<PropertyInfo>> _categoryProperties = new Dictionary<string, List<PropertyInfo>>();
@@ -212,6 +246,22 @@ namespace Virtual3D.UI
         private bool _needsRebuild = false;
         private int _materialAssignCooldown = 0;
 
+        /// <summary>
+        /// Optional object used only for the top identity banner when properties are driven by
+        /// <see cref="ManualProperties"/> (e.g. particle FX) and <see cref="TargetObject"/> is null.
+        /// </summary>
+        public object? BannerSource { get; set; }
+
+        /// <summary>Localized caption when nothing is selected.</summary>
+        public string EmptyTargetCaption { get; set; } = "No selection";
+
+        /// <summary>Suffix for multi-select, with <c>{0}</c> = extra count (not including primary).</summary>
+        public string MultiSelectSuffixFormat { get; set; } = " (+{0})";
+
+        /// <summary>Localized captions for modifier Cancel/Apply (set by the editor shell).</summary>
+        public string CancelModifierCaption { get; set; } = "Cancel";
+        public string ApplyModifierCaption { get; set; } = "Apply";
+
         public object? TargetObject
         {
             get => _target;
@@ -222,8 +272,11 @@ namespace Virtual3D.UI
                     _target = value;
                     _extraTargets.Clear();
                     _manualProperties = null; // Clear manual properties when target is set
+                    if (value != null)
+                        BannerSource = value;
                     _binders.Clear(); // Clear immediately to prevent SyncBoundProperties crash before rebuild
                     CaptureDefaultValues();
+                    UpdateModifierActionsVisibility();
                     RebuildUI();
                 }
             }
@@ -238,6 +291,7 @@ namespace Virtual3D.UI
             _binders.Clear();
             _extraTargets.Clear();
             _target = primary;
+            BannerSource = primary;
             if (additional != null)
             {
                 foreach (var t in additional)
@@ -248,6 +302,7 @@ namespace Virtual3D.UI
                 }
             }
             CaptureDefaultValues();
+            UpdateModifierActionsVisibility();
             RebuildUI();
         }
 
@@ -639,6 +694,7 @@ namespace Virtual3D.UI
                 {
                     _manualProperties = value;
                     _target = null; // Clear target when manual properties are set
+                    _extraTargets.Clear();
                     _binders.Clear();
                     _defaultValues.Clear();
                     RebuildUI();
@@ -924,7 +980,7 @@ namespace Virtual3D.UI
             AddChild(_rootContainer);
 
             // Search Bar Area
-            var searchArea = new IHBox { Size = new Vector2(250, 40), Padding = new Vector4(10, 5, 10, 5), Interval = 5, AutoSizeChildren = false };
+            var searchArea = new IHBox { Size = new Vector2(250, SearchBarHeight), Padding = new Vector4(10, 5, 10, 5), Interval = 5, AutoSizeChildren = false };
             _searchBar = new TextInput { Placeholder = "Search Properties...", Size = new Vector2(230, 26), TextScale = 0.8f };
             _searchBar.OnTextChanged = (text) => {
                 _searchFilter = text.ToLower();
@@ -933,23 +989,76 @@ namespace Virtual3D.UI
             searchArea.AddChild(_searchBar);
             _rootContainer.AddChild(searchArea);
 
+            _targetBanner = new TargetIdentityBanner
+            {
+                Size = new Vector2(250, TargetBannerHeight),
+                CanFocus = false,
+                IsEnabled = false
+            };
+            _rootContainer.AddChild(_targetBanner);
+
+            _modifierActions = new IHBox
+            {
+                Size = new Vector2(250, ModifierActionsHeight),
+                Interval = 8,
+                AutoSizeChildren = false,
+                IsVisible = false,
+                Padding = new Vector4(10, 4, 10, 4)
+            };
+            _btnCancelModifier = new IButton
+            {
+                Text = CancelModifierCaption,
+                Size = new Vector2(96, 28),
+                TextScale = 0.75f,
+                Color = new Vector4(0.22f, 0.22f, 0.26f, 1f),
+                HoverColor = new Vector4(0.30f, 0.30f, 0.36f, 1f)
+            };
+            _btnCancelModifier.OnClick = () =>
+            {
+                if (_target is NodeModifier mod)
+                    mod.Cancel();
+            };
+            _btnApplyModifier = new IButton
+            {
+                Text = ApplyModifierCaption,
+                Size = new Vector2(96, 28),
+                TextScale = 0.75f,
+                Color = new Vector4(0.20f, 0.42f, 0.78f, 1f),
+                HoverColor = new Vector4(0.28f, 0.52f, 0.90f, 1f)
+            };
+            _btnApplyModifier.OnClick = () =>
+            {
+                if (_target is NodeModifier mod)
+                    mod.Apply();
+            };
+            _modifierActions.AddChild(_btnCancelModifier);
+            _modifierActions.AddChild(_btnApplyModifier);
+            _rootContainer.AddChild(_modifierActions);
+
             // Properties Area (Scrollable)
             _scroller = new IScrollContainer { AllowScrolling = true, Position = Vector2.Zero };
             _propertiesContainer = new IVBox { Padding = new Vector4(5, 5, 5, 40), Interval = 2, AutoSizeChildren = false };
             _scroller.SetContent(_propertiesContainer);
             _rootContainer.AddChild(_scroller);
+
+            RefreshTargetBanner();
+            UpdateModifierActionsVisibility();
         }
+
+        private float ChromeHeight =>
+            SearchBarHeight + TargetBannerHeight
+            + ((_modifierActions != null && _modifierActions.IsVisible) ? ModifierActionsHeight : 0f);
 
         public override float GetContentHeight()
         {
-            return 40; // Only the static header (Search bar) contributes to fixed content height
+            return ChromeHeight;
         }
 
         /// <summary>Total height needed to show all property rows without scrolling.</summary>
         public float GetDesiredContentHeight()
         {
             _propertiesContainer.RecalculateLayout();
-            return 40f + _propertiesContainer.GetContentHeight() + 8f;
+            return ChromeHeight + _propertiesContainer.GetContentHeight() + 8f;
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
@@ -963,18 +1072,32 @@ namespace Virtual3D.UI
             if (rootSize.X > 0)
             {
                 _rootContainer.Size = rootSize;
+                float headerH = ChromeHeight;
                 if (_rootContainer.Children.Count > 0)
                 {
-                    _rootContainer.Children[0].Size = new Vector2(rootSize.X, 40); // Search area
+                    _rootContainer.Children[0].Size = new Vector2(rootSize.X, SearchBarHeight); // Search area
                     _searchBar.Size = new Vector2(rootSize.X - 20, 26);
                 }
-                _scroller.Size = new Vector2(rootSize.X, rootSize.Y - 40);
+                _targetBanner.Size = new Vector2(rootSize.X, TargetBannerHeight);
+                if (_modifierActions != null)
+                {
+                    _modifierActions.Size = new Vector2(rootSize.X, ModifierActionsHeight);
+                    if (_btnCancelModifier != null)
+                        _btnCancelModifier.Text = CancelModifierCaption;
+                    if (_btnApplyModifier != null)
+                        _btnApplyModifier.Text = ApplyModifierCaption;
+                }
+                _scroller.Size = new Vector2(rootSize.X, Math.Max(0f, rootSize.Y - headerH));
                 if (_propertiesContainer.Size.X != rootSize.X)
                 {
                     _propertiesContainer.Size = new Vector2(rootSize.X, _propertiesContainer.Size.Y);
                 }
             }
             _rootContainer.Position = Vector2.Zero;
+
+                // Keep banner text in sync (e.g. node rename without rebuild).
+                RefreshTargetBanner();
+                UpdateModifierActionsVisibility();
             
                 // Sync from target to UI if UI is not focused
                 if (_materialAssignCooldown > 0)
@@ -1002,6 +1125,15 @@ namespace Virtual3D.UI
             {
                 _inUpdateLoop = false;
             }
+        }
+
+        private void UpdateModifierActionsVisibility()
+        {
+            if (_modifierActions == null)
+                return;
+            bool show = _target is NodeModifier;
+            if (_modifierActions.IsVisible != show)
+                _modifierActions.IsVisible = show;
         }
 
         private float GetVectorValue(object vector, int index)
@@ -1453,6 +1585,7 @@ namespace Virtual3D.UI
             {
                 _propertiesContainer.ReplaceChildren(new List<UIControl>());
                 _binders.Clear();
+                RefreshTargetBanner();
                 return;
             }
 
@@ -1663,6 +1796,7 @@ namespace Virtual3D.UI
             // --- SWAP ---
             _binders = newBinders;
             _propertiesContainer.ReplaceChildren(newChildren);
+            RefreshTargetBanner();
 
             // --- RESTORE SCROLL ---
             if (scroller != null)
@@ -1719,6 +1853,111 @@ namespace Virtual3D.UI
                 p = p.Parent;
             }
             return null;
+        }
+
+        private void RefreshTargetBanner()
+        {
+            if (_targetBanner == null)
+                return;
+
+            object? source = _target ?? BannerSource;
+            int extras = _extraTargets.Count;
+            _targetBanner.SetCaption(FormatTargetCaption(source, extras));
+        }
+
+        private string FormatTargetCaption(object? source, int extraCount)
+        {
+            if (source == null)
+                return EmptyTargetCaption;
+
+            string typeName = GetFriendlyTypeName(source.GetType());
+            string? instanceName = TryGetInstanceName(source);
+
+            string caption = !string.IsNullOrWhiteSpace(instanceName)
+                ? $"{typeName} — {instanceName}"
+                : typeName;
+
+            if (extraCount > 0)
+                caption += string.Format(MultiSelectSuffixFormat, extraCount);
+
+            return caption;
+        }
+
+        private static string GetFriendlyTypeName(Type type)
+        {
+            string name = type.Name;
+            int tick = name.IndexOf('`');
+            if (tick >= 0)
+                name = name.Substring(0, tick);
+            return name;
+        }
+
+        private static string? TryGetInstanceName(object source)
+        {
+            if (source is GameObject go && !string.IsNullOrWhiteSpace(go.Name)
+                && !string.Equals(go.Name, "Object", StringComparison.Ordinal)
+                && !string.Equals(go.Name, "Component", StringComparison.Ordinal))
+            {
+                return go.Name;
+            }
+
+            try
+            {
+                var prop = source.GetType().GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
+                if (prop != null && prop.PropertyType == typeof(string) && prop.CanRead)
+                {
+                    string? n = prop.GetValue(source) as string;
+                    if (!string.IsNullOrWhiteSpace(n)
+                        && !string.Equals(n, "Object", StringComparison.Ordinal)
+                        && !string.Equals(n, source.GetType().Name, StringComparison.Ordinal))
+                    {
+                        return n;
+                    }
+                }
+            }
+            catch { /* ignore */ }
+
+            return null;
+        }
+
+        /// <summary>Fixed header strip showing the inspected type / instance name.</summary>
+        private sealed class TargetIdentityBanner : UIControl
+        {
+            private readonly TextLabel _label;
+
+            public TargetIdentityBanner()
+            {
+                CanBeEdited = false;
+                _label = new TextLabel
+                {
+                    Text = "",
+                    TextScale = 0.72f,
+                    CanFocus = false,
+                    IsEnabled = false,
+                    Position = new Vector2(10, 5),
+                    Size = new Vector2(200, 18)
+                };
+                AddChild(_label);
+            }
+
+            public void SetCaption(string caption)
+            {
+                if (_label.Text != caption)
+                    _label.Text = caption ?? "";
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                var theme = GameUI.CurrentTheme;
+                renderer.DrawRect(Vector2.Zero, Size, theme.PropRowLabelBgColor, null);
+                renderer.DrawRect(new Vector2(0, Size.Y - 1f), new Vector2(Size.X, 1f), theme.PropHeaderNormalColor, null);
+
+                _label.TextColor = theme.PropListHeaderTextColor;
+                _label.Position = new Vector2(10f, Math.Max(2f, (Size.Y - 16f) * 0.5f));
+                _label.Size = new Vector2(Math.Max(40f, Size.X - 20f), 18f);
+
+                base.OnRender(renderer, font);
+            }
         }
 
         private class PropertyCategorySection : UIControl
@@ -3276,8 +3515,9 @@ namespace Virtual3D.UI
                             }
                             float fval = min + v * (max - min);
                             if (propType == typeof(int)) fval = MathF.Round(fval);
-                            
-                            object finalVal = (propType == typeof(int)) ? (int)fval : fval;
+
+                            // Ternary int/float promotes to float before boxing — cast through object.
+                            object finalVal = propType == typeof(int) ? (object)(int)fval : fval;
                             WritePropertyToAllTargets(prop, finalVal);
                             input.SetValue(Convert.ToDouble(finalVal, System.Globalization.CultureInfo.InvariantCulture), notify: false);
                         };

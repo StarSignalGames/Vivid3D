@@ -81,14 +81,26 @@ namespace Virtual3D.UI
 
             if (AutoSizeChildren)
             {
-                float availableHeight = Size.Y - Padding.Y - Padding.W - (Children.Count - 1) * Interval;
+                int visibleCount = 0;
+                var children = Children;
+                for (int i = 0; i < children.Count; i++)
+                {
+                    if (children[i].IsVisible)
+                        visibleCount++;
+                }
+                if (visibleCount == 0) return;
+
+                float availableHeight = Size.Y - Padding.Y - Padding.W - (visibleCount - 1) * Interval;
                 if (availableHeight < 0) availableHeight = 0;
 
-                float childHeight = availableHeight / Children.Count;
+                float childHeight = availableHeight / visibleCount;
                 float currentY = Padding.Y;
 
-                foreach (var child in Children)
+                for (int i = 0; i < children.Count; i++)
                 {
+                    var child = children[i];
+                    if (!child.IsVisible) continue;
+
                     child.Position = new Vector2(Padding.X, currentY);
                     float childWidth = StretchWidth ? (Size.X - Padding.X - Padding.Z) : child.Size.X;
                     child.Size = new Vector2(childWidth, childHeight);
@@ -99,13 +111,20 @@ namespace Virtual3D.UI
             {
                 float currentY = Padding.Y;
 
-                // Handle Vertical Centering/Bottom
+                // Handle Vertical Centering/Bottom (visible children only —
+                // IsVisible=false must not reserve layout space).
                 float totalChildrenHeight = 0;
-                foreach (var child in Children)
+                int visibleCount = 0;
+                var children = Children;
+                for (int i = 0; i < children.Count; i++)
                 {
+                    var child = children[i];
+                    if (!child.IsVisible) continue;
                     totalChildrenHeight += child.Size.Y;
+                    visibleCount++;
                 }
-                totalChildrenHeight += (Children.Count - 1) * Interval;
+                if (visibleCount > 0)
+                    totalChildrenHeight += (visibleCount - 1) * Interval;
 
                 if (VerticalAlignment == VAlignment.Center)
                 {
@@ -116,8 +135,11 @@ namespace Virtual3D.UI
                     currentY = Size.Y - Padding.W - totalChildrenHeight;
                 }
 
-                foreach (var child in Children)
+                for (int i = 0; i < children.Count; i++)
                 {
+                    var child = children[i];
+                    if (!child.IsVisible) continue;
+
                     float currentX = Padding.X;
                     if (HorizontalAlignment == UIAlignment.Center)
                         currentX = Padding.X + (Size.X - Padding.X - Padding.Z - child.Size.X) * 0.5f;

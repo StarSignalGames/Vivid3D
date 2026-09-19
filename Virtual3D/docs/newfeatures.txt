@@ -1,4 +1,6 @@
-09/2026 - Editor Windows menu: Layout -> Load Layout / Save Layout (JSON with parent editor; mismatch shows an error)
+09/2026 - Modifiers: base NodeModifier + Array (linear/radial); NodeInstance shares meshes with own transform; Properties Cancel/Apply
+09/2026 - Engine Settings (Tools menu): project-wide TextureQuality (Ultra/High/Mid/Low = 1×/2×/4×/8×) in engineSettings.json; model .tex cook + live rebuild
+
 
 09/2026 - VirtualReader: Windows double-click opens .mx (CLI arg + HKCU association; installer registers too)
 09/2026 - System requirements MX: Min Specs, Recommended Specs, Recommended Specs for Ray/Path tracing (VirtualReader, 3 index pages)

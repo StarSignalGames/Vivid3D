@@ -41,6 +41,10 @@ namespace VirtualEditor.UI
             EnableScrollbar = false;
 
             _editor = new IPropertiesEditor { Position = new Vector2(0, 0) };
+            _editor.EmptyTargetCaption = Loc.T("No selection");
+            _editor.MultiSelectSuffixFormat = Loc.T(" (+{0})");
+            _editor.CancelModifierCaption = Loc.T("Cancel");
+            _editor.ApplyModifierCaption = Loc.T("Apply");
             IPropertiesEditor.OnMeshMaterialAssigned = (_) =>
             {
                 EditorGlobals.PropertyTargetPinned = true;
@@ -95,6 +99,7 @@ namespace VirtualEditor.UI
                     _lastTarget = null;
                     _lastAttachStamp = 0;
                     _lastTargetsHash = 0;
+                    _editor.BannerSource = null;
                     _editor.ManualProperties = GlobalProperties;
                 }
             }
@@ -114,11 +119,16 @@ namespace VirtualEditor.UI
             if (selected != null)
                 BindTarget(selected);
             else
+            {
+                _editor.BannerSource = null;
                 _editor.RebuildUI();
+            }
         }
 
         private void BindTarget(object selected)
         {
+            _editor.BannerSource = selected;
+
             // Particle FX placed in the scene: show emitter/layer controls (not only FxAssetPath).
             // Multi-edit is not supported for manual particle property builders.
             if (EditorGlobals.PropertyTargets.Count <= 1)
@@ -145,6 +155,7 @@ namespace VirtualEditor.UI
             {
                 // Bypass TargetObject's equality short-circuit by clearing first.
                 _editor.TargetObject = null;
+                _editor.BannerSource = selected;
                 _editor.TargetObject = selected;
             }
             else

@@ -332,12 +332,14 @@ namespace VirtualEditor.States
                 InitialPath = ProjectInfo.CurrentProjectPath,
                 SelectButtonText = Loc.T("Load Project"),
                 HighlightProjectRoots = true,
+                AutoCreateMissingProjectInfo = true,
                 ClampToProjectRoot = false
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))
                     return;
 
+                ProjectInfo.EnsureProjectInfo(path);
                 ProjectInfo.CurrentProjectPath = path;
                 EditorGlobals.RefreshGameProject(path);
                 EditorGlobals.SaveEditorConfig();

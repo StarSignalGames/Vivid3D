@@ -37,7 +37,32 @@ namespace Virtual3D.Draw
         /// preventing descriptor set collisions that caused AMD driver timeouts.
         /// </summary>
         public bool IsGuiPreview { get; set; } = false;
+
+        /// <summary>
+        /// When true, this texture was loaded for 3D model materials and respects
+        /// <see cref="EngineSettings.TextureQuality"/> (GPU should trust the cooked size).
+        /// </summary>
+        public bool UsesTextureQuality { get; set; }
+
+        /// <summary>
+        /// Quality tier applied when this texture's pixels were last cooked.
+        /// Null when the texture is not quality-managed (GUI / particles / procedural).
+        /// </summary>
+        public TextureQuality? LoadedTextureQuality { get; set; }
+
         public OpenTK.Mathematics.Vector2 Hotspot { get; set; } = new OpenTK.Mathematics.Vector2(16, 16);
+
+        /// <summary>Drops owned GPU images so the next import uploads current CPU pixels.</summary>
+        public void InvalidateGpu()
+        {
+            if (VulkanTexture != null && !VulkanTexture.IsWrapper)
+            {
+                try { VulkanTexture.Dispose(); }
+                catch { /* ignore */ }
+            }
+            VulkanTexture = null;
+            HalTexture = null;
+        }
 
         public static Tex2D FromHandle(int handle, int width, int height) => new Tex2D() { Handle = handle, Width = width, Height = height };
         public static Tex2D FromHal(Virtual3D.Graphics.Texture tex)

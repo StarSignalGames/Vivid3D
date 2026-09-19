@@ -1,3 +1,15 @@
+19/09/2026 - Array Offset: dropdown is the offset mode (Custom + bounds options); Offset Amount vector only when Custom; bounds modes replace spacing (not one-shot snap)
+19/09/2026 - Modifiers: persistent ordered stack on GraphNode; Scene Graph virtual Modifiers folder + proxy rows; Apply commits / Cancel removes + rebuilds later; scene save/load
+19/09/2026 - Content Browser folder tree: default width 60px narrower; click/hit-test maps through scroll viewport (no longer selects row above)
+19/09/2026 - Properties Editor: fixed top banner shows inspected class and object name (multi-select suffix)
+19/09/2026 - Content Browser: left project-rooted folder tree (highlights current path) + right content grid; theme-tintable back-folder icon
+19/09/2026 - TextureQuality change: rebuild scene model textures (was skipping \\0tq cache keys); Tex2D.LoadedTextureQuality tracks cook tier
+19/09/2026 - TexDiskCache VTEX v3 embeds TextureQuality; wrong-quality caches recook; material GPU upload trusts .tex (no 2K cap)
+19/09/2026 - Content pack loads/saves engineSettings.json and cooks .tex at project TextureQuality; ResourceManager loads settings from disk/VFS
+19/09/2026 - ModelImporter: project-wide texture fallback by filename; post-import Loaded/Missing texture report
+19/09/2026 - ModelImporter FBX cook: drop Assimp CalculateTangentSpace (known 25min hang); ImportFile + engine tangents; no full-project texture dir walk
+19/09/2026 - ModelImporter First-Time Cook: stage timestamps + Flush so console shows where FBX import hangs
+19/09/2026 - Editor hub Browse Project: write missing project.info on Select only; project badge only when file exists
 17/09/2026 - Layout menu lists only custom_Layout files whose Parent matches the current editor card
 17/09/2026 - Layout restore recreates singleton tool windows (Terrain Tools / Decal Editor GetOrCreate)
 17/09/2026 - Dock layouts store gizmo/edit state (Edit Mode, Gizmo Space, Select Mode, Editor Mode, snap)

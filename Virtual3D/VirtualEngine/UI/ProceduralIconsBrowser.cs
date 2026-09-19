@@ -255,8 +255,45 @@ namespace Virtual3D.UI
 
         // --- icons -----------------------------------------------------------------
 
+        private static void PunchThickLine(byte[] data, float ax, float ay, float bx, float by, float thickness)
+        {
+            int x0 = Math.Max(0, (int)(Math.Min(ax, bx) - thickness - 1));
+            int x1 = Math.Min(127, (int)(Math.Max(ax, bx) + thickness + 1));
+            int y0 = Math.Max(0, (int)(Math.Min(ay, by) - thickness - 1));
+            int y1 = Math.Min(127, (int)(Math.Max(ay, by) + thickness + 1));
+            for (int py = y0; py <= y1; py++)
+            {
+                for (int px = x0; px <= x1; px++)
+                {
+                    float d = SegDist(px + 0.5f, py + 0.5f, ax, ay, bx, by) - thickness / 2f;
+                    float cov = Math.Clamp(0.5f - d, 0f, 1f);
+                    if (cov <= 0f) continue;
+                    int i = (py * 128 + px) * 4;
+                    data[i + 3] = (byte)Math.Clamp(data[i + 3] * (1f - cov), 0f, 255f);
+                }
+            }
+        }
+
         private static Tex2D CreateFolderIcon32() => BuildFolder(false);
-        private static Tex2D CreateFolderBackIcon32() => BuildFolder(true);
+
+        /// <summary>
+        /// White silhouette folder+back-arrow so <see cref="IButton"/> theme icon tint
+        /// (ButtonIconColor / IconButtonIconColor) works on light and dark themes.
+        /// </summary>
+        private static Tex2D CreateFolderBackIcon32()
+        {
+            return CreateIcon128(data =>
+            {
+                Col w = new Col(255, 255, 255);
+                FillRoundRectV(data, 15, 30, 54, 22, 8, w, w, 0.88f);
+                FillRoundRectV(data, 11, 38, 106, 76, 12, w, w, 0.95f);
+                FillRoundRectV(data, 11, 54, 106, 60, 12, w, w);
+                // Punch arrow so the tinted color reads as a cut-out glyph.
+                PunchThickLine(data, 82, 84, 46, 84, 9f);
+                PunchThickLine(data, 66, 68, 44, 84, 9f);
+                PunchThickLine(data, 66, 100, 44, 84, 9f);
+            });
+        }
 
         private static Tex2D CreateFolderContentBackIcon32()
         {
@@ -293,7 +330,7 @@ namespace Virtual3D.UI
         {
             return CreateIcon128(data =>
             {
-                // Cool dark blue/gray gradient — sleek and professional
+                // Cool dark blue/gray gradient — sleek and professional (content grid / non-tinted uses)
                 Col tabTop = back ? new Col(64, 78, 104) : new Col(86, 104, 138);
                 Col tabBot = back ? new Col(42, 52, 74) : new Col(56, 70, 98);
                 Col bodyTop = back ? new Col(56, 68, 92) : new Col(72, 88, 118);

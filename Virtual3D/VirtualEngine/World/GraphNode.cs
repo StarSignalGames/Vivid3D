@@ -994,6 +994,7 @@ namespace Virtual3D.World
         public IEnumerable<NodeComponent> Components => Children.OfType<NodeComponent>();
 
         private readonly List<NodeInteraction> _interactions = new();
+        private readonly List<Virtual3D.World.Modifiers.NodeModifier> _modifiers = new();
 
         /// <summary>
         /// Interaction scripts attached to this node (not scene-graph children).
@@ -1001,6 +1002,12 @@ namespace Virtual3D.World
         /// </summary>
         [Browsable(false)]
         public List<NodeInteraction> Interactions => _interactions;
+
+        /// <summary>
+        /// Ordered modifier stack (Array, etc.). Not scene-graph children; serialized with the node.
+        /// </summary>
+        [Browsable(false)]
+        public IReadOnlyList<Virtual3D.World.Modifiers.NodeModifier> Modifiers => _modifiers;
 
         public GraphNode()
         {
@@ -1066,6 +1073,73 @@ namespace Virtual3D.World
 
             interaction.OnDetach();
             interaction.Node = null;
+        }
+
+        public int IndexOfModifier(Virtual3D.World.Modifiers.NodeModifier modifier)
+        {
+            if (modifier == null) return -1;
+            return _modifiers.IndexOf(modifier);
+        }
+
+        public void AddModifier(Virtual3D.World.Modifiers.NodeModifier modifier)
+        {
+            if (modifier == null) return;
+            if (_modifiers.Contains(modifier)) return;
+
+            if (!ReferenceEquals(modifier.Source, this))
+                modifier.AttachTo(this);
+
+            _modifiers.Add(modifier);
+            if (Graph != null)
+            {
+                Graph.IsDirty = true;
+                Graph.StructureDirty = true;
+            }
+        }
+
+        /// <summary>
+        /// Remove a modifier at <paramref name="index"/> without discarding outputs
+        /// (caller already discarded). Rebuilds modifiers from that index onward.
+        /// </summary>
+        public void RemoveModifierAt(int index, int rebuildFrom)
+        {
+            if (index < 0 || index >= _modifiers.Count)
+                return;
+
+            _modifiers.RemoveAt(index);
+            if (Graph != null)
+            {
+                Graph.IsDirty = true;
+                Graph.StructureDirty = true;
+            }
+
+            RebuildModifiersFrom(rebuildFrom);
+        }
+
+        public bool RemoveModifier(Virtual3D.World.Modifiers.NodeModifier modifier)
+        {
+            int index = IndexOfModifier(modifier);
+            if (index < 0) return false;
+            modifier.DiscardOutputs();
+            RemoveModifierAt(index, rebuildFrom: index);
+            return true;
+        }
+
+        /// <summary>Run <see cref="Virtual3D.World.Modifiers.NodeModifier.RebuildPreview"/> from index through end of stack.</summary>
+        public void RebuildModifiersFrom(int index)
+        {
+            if (index < 0) index = 0;
+            for (int i = index; i < _modifiers.Count; i++)
+                _modifiers[i].RebuildPreview();
+        }
+
+        /// <summary>Used by scene load to restore stack without running previews yet.</summary>
+        internal void AddModifierInternal(Virtual3D.World.Modifiers.NodeModifier modifier)
+        {
+            if (modifier == null || _modifiers.Contains(modifier)) return;
+            if (!ReferenceEquals(modifier.Source, this))
+                modifier.AttachTo(this);
+            _modifiers.Add(modifier);
         }
 
         public T? GetInteraction<T>() where T : NodeInteraction =>

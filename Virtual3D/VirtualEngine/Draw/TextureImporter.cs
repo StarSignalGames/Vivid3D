@@ -259,7 +259,7 @@ namespace Virtual3D.Draw
                 {
                     try
                     {
-                        mat.AlbedoMap = ResourceManager.LoadTexture(albedoPath);
+                        mat.AlbedoMap = ResourceManager.LoadTexture(albedoPath, forGuiPreview: false, applyTextureQuality: true);
                         mat.ImportedAlbedoSourcePath ??= albedoPath;
                         Console.WriteLine($"[{tag}]   ✓ Albedo discovered beside mesh: {Path.GetFileName(albedoPath)}");
                         EngineDiagnostics.LogTextureLoaded(tag, "Albedo", albedoPath);
@@ -358,7 +358,7 @@ namespace Virtual3D.Draw
 
             try
             {
-                var tex = ResourceManager.LoadTexture(path);
+                var tex = ResourceManager.LoadTexture(path, forGuiPreview: false, applyTextureQuality: true);
                 Console.WriteLine($"[{tag}]   ✓ {mapType} discovered: {Path.GetFileName(path)}");
                 EngineDiagnostics.LogTextureLoaded(tag, mapType, path);
                 return tex;
@@ -441,7 +441,7 @@ namespace Virtual3D.Draw
                 else
                 {
                     // Cached / content-relative paths may only resolve through ResourceManager.
-                    packed = ResourceManager.LoadTexture(path);
+                    packed = ResourceManager.LoadTexture(path, forGuiPreview: false, applyTextureQuality: true);
                     byte[] pixels = packed.GetPixelData();
                     if (pixels.Length < packed.Width * packed.Height * 4 || packed.Width <= 0)
                     {
@@ -603,6 +603,88 @@ namespace Virtual3D.Draw
             return null;
         }
 
+        /// <summary>
+        /// Recursive project-tree lookup by filename (and alternate image extensions).
+        /// Used when the fast local searchDirs miss.
+        /// </summary>
+        public static string? FindFileInProjectTree(string? projectRoot, string? fileNameOrPath)
+        {
+            if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+                return null;
+            if (string.IsNullOrWhiteSpace(fileNameOrPath))
+                return null;
+
+            string fileName = Path.GetFileName(fileNameOrPath);
+            if (string.IsNullOrEmpty(fileName))
+                return null;
+
+            string stem = Path.GetFileNameWithoutExtension(fileName);
+            string? preferredExt = Path.GetExtension(fileName);
+
+            try
+            {
+                // Exact filename match anywhere under the project
+                foreach (string hit in Directory.EnumerateFiles(projectRoot, fileName, SearchOption.AllDirectories))
+                    return hit;
+
+                // Same stem, any image extension (FourLane…_BaseColor.png vs .JPEG)
+                string? altHit = null;
+                foreach (string hit in Directory.EnumerateFiles(projectRoot, stem + ".*", SearchOption.AllDirectories))
+                {
+                    if (!IsImageExtension(Path.GetExtension(hit)))
+                        continue;
+                    string ext = Path.GetExtension(hit);
+                    if (!string.IsNullOrEmpty(preferredExt)
+                        && ext.Equals(preferredExt, StringComparison.OrdinalIgnoreCase))
+                        return hit;
+                    altHit ??= hit;
+                }
+                return altHit;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Appends every subdirectory under <paramref name="projectRoot"/> to <paramref name="searchDirs"/>
+        /// (once). Enables heuristic sibling-map discovery after a project-wide hit.
+        /// </summary>
+        public static void AppendAllProjectSubdirectories(List<string> searchDirs, string? projectRoot)
+        {
+            if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot))
+                return;
+
+            // Sentinel: avoid repeating a full walk
+            const string marker = ".__v3d_project_wide__";
+            if (searchDirs.Contains(marker, StringComparer.Ordinal))
+                return;
+            searchDirs.Add(marker);
+
+            try
+            {
+                Console.WriteLine($"[TextureImporter] Expanding texture search to all folders under {projectRoot}...");
+                Console.Out.Flush();
+                int added = 0;
+                foreach (string sub in Directory.EnumerateDirectories(projectRoot, "*", SearchOption.AllDirectories))
+                {
+                    if (!searchDirs.Contains(sub, StringComparer.OrdinalIgnoreCase))
+                    {
+                        searchDirs.Add(sub);
+                        added++;
+                    }
+                }
+                Console.WriteLine($"[TextureImporter] Project-wide search ready (+{added} folders, {searchDirs.Count} total entries)");
+                Console.Out.Flush();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[TextureImporter] Project-wide expand failed: {ex.Message}");
+                Console.Out.Flush();
+            }
+        }
+
         private static string? FindFileIgnoreCaseAndExt(string dir, string stem, string? preferredExt)
         {
             string[] files;
@@ -643,7 +725,7 @@ namespace Virtual3D.Draw
             string tag = string.IsNullOrEmpty(logTag) ? "TextureImporter" : logTag;
             try
             {
-                var tex = ResourceManager.LoadTexture(path);
+                var tex = ResourceManager.LoadTexture(path, forGuiPreview: false, applyTextureQuality: true);
                 Console.WriteLine($"[{tag}]   ✓ {mapType} found via Heuristic: {Path.GetFileName(path)}");
                 EngineDiagnostics.LogTextureLoaded(tag, mapType, path);
                 return tex;
@@ -665,13 +747,25 @@ namespace Virtual3D.Draw
 
             try
             {
-                if (TexDiskCache.TryLoad(path, out int cacheW, out int cacheH, out byte[] cacheRgba))
-                    return new Tex2D(cacheW, cacheH, cacheRgba) { Path = path };
+                TextureQuality quality = EngineSettings.Current.TextureQuality;
+                if (TexDiskCache.TryLoad(path, out int cacheW, out int cacheH, out byte[] cacheRgba, quality))
+                    return new Tex2D(cacheW, cacheH, cacheRgba)
+                    {
+                        Path = path,
+                        UsesTextureQuality = true,
+                        LoadedTextureQuality = quality
+                    };
 
                 using var stream = File.OpenRead(path);
                 var image = StbImageSharp.ImageResult.FromStream(stream, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-                TexDiskCache.SaveAsync(path, image.Width, image.Height, image.Data);
-                return new Tex2D(image.Width, image.Height, image.Data) { Path = path };
+                byte[] pixels = TexDiskCache.CookRgba8(image.Data, image.Width, image.Height, quality, out int outW, out int outH);
+                TexDiskCache.SaveAsync(path, image.Width, image.Height, image.Data, quality);
+                return new Tex2D(outW, outH, pixels)
+                {
+                    Path = path,
+                    UsesTextureQuality = true,
+                    LoadedTextureQuality = quality
+                };
             }
             catch (Exception ex) when (ex is not ImageLoadException)
             {

@@ -70,6 +70,9 @@ namespace Virtual3D.Draw
         public List<AnimationClip> Animations { get; } = new List<AnimationClip>();
         public Skeleton? Skeleton { get; set; }
 
+        /// <summary>Per-slot texture resolve results for the post-import report.</summary>
+        public List<TextureImportRecord> TextureImportLog { get; } = new List<TextureImportRecord>();
+
         /// <summary>When false, <see cref="Dispose"/> does not destroy shared mesh/texture assets
         /// (used by scene instances cloned from a cached prototype).</summary>
         public bool OwnsSharedAssets { get; set; } = true;
@@ -86,8 +89,39 @@ namespace Virtual3D.Draw
         }
     }
 
+    public readonly struct TextureImportRecord
+    {
+        public string Material { get; }
+        public string Slot { get; }
+        public string Requested { get; }
+        public string? ResolvedPath { get; }
+        public bool Loaded { get; }
+
+        public TextureImportRecord(string material, string slot, string requested, string? resolvedPath, bool loaded)
+        {
+            Material = material;
+            Slot = slot;
+            Requested = requested;
+            ResolvedPath = resolvedPath;
+            Loaded = loaded;
+        }
+    }
+
     public static class ModelImporter
     {
+        /// <summary>
+        /// Fast Assimp post-process set for first-time cooks.
+        /// Deliberately omits <see cref="PostProcessSteps.CalculateTangentSpace"/> — Assimp's
+        /// implementation uses a near-quadratic spatial neighbor search and is known to turn
+        /// large FBX imports from ~30s into 25+ minutes (assimp#5544). Tangents are computed
+        /// in-engine with an O(triangles) pass instead.
+        /// </summary>
+        private static readonly PostProcessSteps FastImportFlags =
+            PostProcessSteps.Triangulate |
+            PostProcessSteps.FlipUVs |
+            PostProcessSteps.GenerateNormals |
+            PostProcessSteps.GlobalScale;
+
         /// <summary>
         /// Assimp FBX importer emits per-component pivot channels like
         /// <c>mixamorig:LeftArm_$AssimpFbx$_Rotation</c>. These must collapse to the real bone name.
@@ -103,6 +137,36 @@ namespace Virtual3D.Draw
             "_$AssimpFbx$_GeometricRotation",
             "_$AssimpFbx$_GeometricScaling",
         };
+
+        private static void ConfigureAssimpForFastImport(AssimpContext context)
+        {
+            // Speed: skip FBX pivot channel explosion, unused camera/light nodes, unreferenced mats.
+            context.SetConfig(new Assimp.Configs.FBXPreservePivotsConfig(false));
+            context.SetConfig(new Assimp.Configs.FBXImportCamerasConfig(false));
+            context.SetConfig(new Assimp.Configs.FBXImportLightsConfig(false));
+            context.SetConfig(new Assimp.Configs.FBXImportAllMaterialsConfig(false));
+        }
+
+        private static Scene? ImportAssimpFromFile(string filePath, Action<string>? stage = null)
+        {
+            stage?.Invoke($"creating AssimpContext (fast FBX config, flags={FastImportFlags})...");
+            var context = new AssimpContext();
+            ConfigureAssimpForFastImport(context);
+
+            // Prefer path-based ImportFile: avoids a second full-file MemoryStream copy and lets
+            // Assimp stream/mmap from disk (better for 100MB+ FBX).
+            stage?.Invoke($"Assimp ImportFile START — {new FileInfo(filePath).Length / (1024.0 * 1024.0):F1} MB...");
+            var scene = context.ImportFile(filePath, FastImportFlags);
+            stage?.Invoke($"Assimp ImportFile DONE (scene={(scene != null)}, root={(scene?.RootNode != null)}, meshes={scene?.MeshCount ?? 0})");
+            return scene;
+        }
+
+        private static Scene? ImportAssimpFromStream(Stream stream, string extension)
+        {
+            var context = new AssimpContext();
+            ConfigureAssimpForFastImport(context);
+            return context.ImportFileFromStream(stream, FastImportFlags, extension);
+        }
 
         public static string StripNamespace(string name)
         {
@@ -239,7 +303,7 @@ namespace Virtual3D.Draw
         {
             using var stream = new MemoryStream(fileData);
             var context = new AssimpContext();
-            context.SetConfig(new Assimp.Configs.FBXPreservePivotsConfig(false));
+            ConfigureAssimpForFastImport(context);
 
             var scene = context.ImportFileFromStream(
                 stream,
@@ -301,15 +365,11 @@ namespace Virtual3D.Draw
 
             using var stream = new MemoryStream(fileData);
             var context = new AssimpContext();
-            context.SetConfig(new Assimp.Configs.FBXPreservePivotsConfig(false));
+            ConfigureAssimpForFastImport(context);
 
             var scene = context.ImportFileFromStream(
                 stream,
-                PostProcessSteps.Triangulate |
-                PostProcessSteps.FlipUVs |
-                PostProcessSteps.GenerateNormals |
-                PostProcessSteps.CalculateTangentSpace |
-                PostProcessSteps.GlobalScale,
+                PostProcessSteps.Triangulate | PostProcessSteps.GlobalScale,
                 extension);
 
             if (scene?.RootNode == null)
@@ -396,67 +456,60 @@ namespace Virtual3D.Draw
 
             string cachePath = filePath + ".lfm";
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            string fileName = Path.GetFileName(filePath);
+            long fileBytes = new FileInfo(filePath).Length;
+
+            void Stage(string msg)
+            {
+                Console.WriteLine($"[ModelImporter] [{sw.Elapsed.TotalSeconds:F2}s] {fileName}: {msg}");
+                Console.Out.Flush();
+            }
 
             // 1. Try to load from high-speed native cache
+            Stage($"checking native cache ({cachePath})...");
             var cachedModel = NativeModelCache.Load(cachePath, shaderBound);
             if (cachedModel != null)
             {
                 sw.Stop();
-                Console.WriteLine($"[ModelImporter] Finished loading {Path.GetFileName(filePath)} in {sw.Elapsed.TotalMilliseconds:F2}ms (Native Cache Method)");
+                Console.WriteLine($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (Native Cache Method)");
                 return cachedModel;
             }
 
             // 2. Fallback to slow Assimp parse if cache is missing or outdated
-            Console.WriteLine($"[ModelImporter] Cache missing or outdated for {Path.GetFileName(filePath)}. Initializing First-Time Cook...");
-            
-            byte[] fileData = File.ReadAllBytes(filePath);
-            var extension = Path.GetExtension(filePath);
+            Stage($"cache missing/outdated — First-Time Cook ({fileBytes / (1024.0 * 1024.0):F1} MB)");
 
-            using (var stream = new MemoryStream(fileData))
-            {
-                var context = new AssimpContext();
-                
-                // Speed Optimization: Disable expensive FBX pivot preservation
-                context.SetConfig(new Assimp.Configs.FBXPreservePivotsConfig(false));
+            var scene = ImportAssimpFromFile(filePath, Stage);
+            if (scene == null || scene.RootNode == null)
+                throw new Exception($"Failed to load model: {filePath}");
 
-                var scene = context.ImportFileFromStream(stream,
-                    PostProcessSteps.Triangulate |
-                    PostProcessSteps.FlipUVs |
-                    PostProcessSteps.GenerateNormals |
-                    PostProcessSteps.CalculateTangentSpace |
-                    PostProcessSteps.GlobalScale,
-                    extension);
+            long assimpTime = sw.ElapsedMilliseconds;
+            Stage($"InternalLoad START (meshes={scene.MeshCount}, mats={scene.MaterialCount}, anims={scene.AnimationCount})...");
+            var model = InternalLoad(scene, Path.GetDirectoryName(filePath) ?? "", shaderBound, filePath);
+            Stage("InternalLoad DONE");
 
-                if (scene == null || scene.RootNode == null)
-                    throw new Exception($"Failed to load model from memory: {filePath}");
+            Stage("FinalizeImportedModelMeshes START...");
+            FinalizeImportedModelMeshes(model, logFirstTimeCook: true, sourcePathHint: filePath);
+            Stage("FinalizeImportedModelMeshes DONE");
 
-                long assimpTime = sw.ElapsedMilliseconds;
-                var model = InternalLoad(scene, Path.GetDirectoryName(filePath) ?? "", shaderBound, filePath);
-                FinalizeImportedModelMeshes(model, logFirstTimeCook: true, sourcePathHint: filePath);
+            Stage($"NativeModelCache.Save START → {cachePath}");
+            NativeModelCache.Save(model, cachePath);
+            Stage("NativeModelCache.Save DONE");
 
-                // 4. Cook the asset for future loads
-                NativeModelCache.Save(model, cachePath);
-                
-                sw.Stop();
-                Console.WriteLine($"[ModelImporter] Performance breakdown for {Path.GetFileName(filePath)}:");
-                Console.WriteLine($"   Assimp Parse: {assimpTime}ms");
-                Console.WriteLine($"   Engine Conversion: {sw.ElapsedMilliseconds - assimpTime}ms");
-                Console.WriteLine($"[ModelImporter] Finished loading {Path.GetFileName(filePath)} in {sw.Elapsed.TotalMilliseconds:F2}ms (First-Time Cook)");
-                
-                return model;
-            }
+            sw.Stop();
+            Console.WriteLine($"[ModelImporter] Performance breakdown for {fileName}:");
+            Console.WriteLine($"   Assimp Parse: {assimpTime}ms");
+            Console.WriteLine($"   Engine Conversion: {sw.ElapsedMilliseconds - assimpTime}ms");
+            Console.WriteLine($"[ModelImporter] Finished loading {fileName} in {sw.Elapsed.TotalMilliseconds:F2}ms (First-Time Cook)");
+            Console.Out.Flush();
+
+            return model;
         }
 
         public static ImportedModel LoadFromStream(Stream stream, string extension, string modelDir, Shader? shaderBound = null)
         {
-            var context = new AssimpContext();
-            var scene = context.ImportFileFromStream(stream,
-                PostProcessSteps.Triangulate |
-                PostProcessSteps.FlipUVs |
-                PostProcessSteps.GenerateNormals |
-                PostProcessSteps.CalculateTangentSpace |
-                PostProcessSteps.JoinIdenticalVertices |
-                PostProcessSteps.GlobalScale, extension);
+            Console.WriteLine($"[ModelImporter] LoadFromStream (ext={extension}, flags={FastImportFlags})...");
+            Console.Out.Flush();
+            var scene = ImportAssimpFromStream(stream, extension);
 
             if (scene == null || scene.RootNode == null)
                 throw new Exception($"Failed to load model from stream with extension {extension}");
@@ -469,32 +522,48 @@ namespace Virtual3D.Draw
         private static ImportedModel InternalLoad(Scene scene, string modelDir, Shader? shaderBound = null, string? modelPath = null)
         {
             var result = new ImportedModel();
-            
-            // Build search directories for heuristic-based texture discovery
-            var searchDirs = BuildSearchDirs(modelDir, GameManager.ProjectPath ?? ProjectInfo.CurrentProjectPath);
+            var stageSw = System.Diagnostics.Stopwatch.StartNew();
+            void Stage(string msg)
+            {
+                Console.WriteLine($"[ModelImporter]   [conv {stageSw.Elapsed.TotalSeconds:F2}s] {msg}");
+                Console.Out.Flush();
+            }
 
-            Console.WriteLine($"[ModelImporter] Scene: {scene.MeshCount} meshes, {scene.MaterialCount} materials, {scene.AnimationCount} animations");
+            // Build search directories for heuristic-based texture discovery
+            string? projectPath = GameManager.ProjectPath ?? ProjectInfo.CurrentProjectPath;
+            Stage($"BuildSearchDirs (modelDir={modelDir})...");
+            var searchDirs = BuildSearchDirs(modelDir, projectPath);
+            Stage($"BuildSearchDirs done ({searchDirs.Count} dirs)");
+
+            Stage($"Scene: {scene.MeshCount} meshes, {scene.MaterialCount} materials, {scene.AnimationCount} animations");
 
             // 0. Extract Animations
+            Stage($"ConvertAnimations START ({scene.AnimationCount})...");
             for (int i = 0; i < scene.AnimationCount; i++)
             {
                 result.Animations.Add(ConvertAnimation(scene.Animations[i]));
             }
+            Stage($"ConvertAnimations DONE ({result.Animations.Count})");
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             // 1. Convert Materials (PBR)
             string? meshStem = !string.IsNullOrEmpty(modelPath)
                 ? Path.GetFileNameWithoutExtension(modelPath)
                 : Path.GetFileName(modelDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            Stage($"ConvertMaterials START ({scene.MaterialCount})...");
             for (int i = 0; i < scene.MaterialCount; i++)
             {
-                var mat = ConvertMaterialPBR(scene.Materials[i], shaderBound, searchDirs, result, meshStem);
+                if (i == 0 || (i + 1) % 25 == 0 || i + 1 == scene.MaterialCount)
+                    Stage($"  material {i + 1}/{scene.MaterialCount}...");
+                var mat = ConvertMaterialPBR(scene.Materials[i], shaderBound, searchDirs, result, meshStem, projectPath);
                 mat = MaterialRegistry.GetOrRegister(mat);
                 result.Materials.Add(mat);
             }
             long matTime = sw.ElapsedMilliseconds;
+            Stage($"ConvertMaterials DONE ({matTime}ms)");
 
             // 2. Pre-scan for Global Skeleton and Convert Shared Meshes
+            Stage($"Skeleton pre-scan START ({scene.MeshCount} meshes)...");
             for (int i = 0; i < scene.MeshCount; i++)
             {
                 var aiMesh = scene.Meshes[i];
@@ -515,26 +584,98 @@ namespace Virtual3D.Draw
                     }
                 }
             }
+            Stage($"Skeleton pre-scan DONE (bones={result.Skeleton?.Bones.Count ?? 0})");
 
             // 2. On-Demand Mesh Generation Registry (to handle mesh sharing)
             var generatedMeshes = new Dictionary<int, Mesh>();
-            
+
             // 3. Convert Node Hierarchy (This will now drive mesh generation at the correct scale)
+            Stage("ConvertNode hierarchy START...");
             result.RootNode = ConvertNode(scene.RootNode, scene, result.Materials, result.Skeleton, generatedMeshes, result, null, 0);
+            Stage($"ConvertNode DONE (meshes built={generatedMeshes.Count}, model.Meshes={result.Meshes.Count})");
 
             // 4. Run Post-Load Setup (Bone Linking, Animator, etc)
+            Stage("PostLoadSetup START...");
             PostLoadSetup(result);
+            Stage("PostLoadSetup DONE");
+
+            Stage("RequireSkeletalAlbedoTextures START...");
             RequireSkeletalAlbedoTextures(result, modelPath ?? modelDir);
+            Stage("RequireSkeletalAlbedoTextures DONE");
 
             sw.Stop();
             Console.WriteLine($"   -> Materials/Textures: {matTime}ms");
             Console.WriteLine($"   -> Total Conversion: {sw.ElapsedMilliseconds}ms");
+            Console.Out.Flush();
 
+            LogTextureImportReport(result, modelPath ?? modelDir);
             return result;
+        }
+
+        private static void LogTextureImportReport(ImportedModel model, string? sourceHint)
+        {
+            string label = string.IsNullOrWhiteSpace(sourceHint)
+                ? "(model)"
+                : Path.GetFileName(sourceHint);
+
+            var loaded = model.TextureImportLog.Where(r => r.Loaded).ToList();
+            var missing = model.TextureImportLog.Where(r => !r.Loaded).ToList();
+
+            // Also surface maps that heuristics attached without going through ResolveAndLoad
+            foreach (var matObj in model.Materials)
+            {
+                if (matObj is not MaterialPBR pbr)
+                    continue;
+                void NoteLoaded(string slot, Tex2D? tex)
+                {
+                    if (tex == null || string.IsNullOrEmpty(tex.Path))
+                        return;
+                    bool already = model.TextureImportLog.Any(r =>
+                        r.Loaded
+                        && string.Equals(r.ResolvedPath, tex.Path, StringComparison.OrdinalIgnoreCase));
+                    if (!already)
+                        loaded.Add(new TextureImportRecord(pbr.Name ?? "?", slot, Path.GetFileName(tex.Path), tex.Path, true));
+                }
+                NoteLoaded("Albedo", pbr.AlbedoMap);
+                NoteLoaded("Normal", pbr.NormalMap);
+                NoteLoaded("Metallic", pbr.MetallicMap);
+                NoteLoaded("Roughness", pbr.RoughnessMap);
+                NoteLoaded("AO", pbr.AOMap);
+                NoteLoaded("Emissive", pbr.EmissiveMap);
+                NoteLoaded("Height", pbr.HeightMap);
+            }
+
+            Console.WriteLine();
+            Console.WriteLine($"========== Texture Import Report: {label} ==========");
+            Console.WriteLine($"Loaded ({loaded.Count}):");
+            if (loaded.Count == 0)
+                Console.WriteLine("  (none)");
+            else
+            {
+                foreach (var r in loaded)
+                {
+                    string where = r.ResolvedPath ?? r.Requested;
+                    Console.WriteLine($"  ✓ [{r.Material}] {r.Slot}: {where}");
+                }
+            }
+
+            Console.WriteLine($"Missing ({missing.Count}):");
+            if (missing.Count == 0)
+                Console.WriteLine("  (none)");
+            else
+            {
+                foreach (var r in missing)
+                    Console.WriteLine($"  ✗ [{r.Material}] {r.Slot}: {r.Requested}");
+            }
+            Console.WriteLine("======================================================");
+            Console.Out.Flush();
         }
 
         private static void FinalizeImportedModelMeshes(ImportedModel model, bool logFirstTimeCook, string? sourcePathHint = null)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Console.WriteLine($"[ModelImporter] Finalize: EnsureBVH for {model.Meshes.Count} mesh(es)...");
+            Console.Out.Flush();
             for (int i = 0; i < model.Meshes.Count; i++)
             {
                 var mesh = model.Meshes[i];
@@ -542,8 +683,15 @@ namespace Virtual3D.Draw
                 // Legacy LOD and ODO generation are globally disabled.
                 mesh.LodGroup = null;
                 mesh.OdoAsset = null;
+                if (i == 0 || (i + 1) % 50 == 0 || i + 1 == model.Meshes.Count)
+                {
+                    Console.WriteLine($"[ModelImporter]   EnsureBVH {i + 1}/{model.Meshes.Count} ({sw.Elapsed.TotalSeconds:F2}s)...");
+                    Console.Out.Flush();
+                }
                 mesh.EnsureBVH();
             }
+            Console.WriteLine($"[ModelImporter] Finalize DONE in {sw.Elapsed.TotalMilliseconds:F0}ms");
+            Console.Out.Flush();
         }
 
         public static void PostLoadSetup(ImportedModel model)
@@ -631,7 +779,8 @@ namespace Virtual3D.Draw
             Shader? shader,
             List<string> searchDirs,
             ImportedModel model,
-            string? meshStem = null)
+            string? meshStem = null,
+            string? projectPath = null)
         {
             var mat = new MaterialPBR(shader);
             mat.Name = aiMat.HasName ? aiMat.Name : "Unnamed";
@@ -701,16 +850,20 @@ namespace Virtual3D.Draw
 
             // Packed RM/ORM is a fallback only — never stuff it into the metallic slot, which
             // used to skip dedicated *_metallic / *_roughness siblings (HotelBed_metallic.JPEG + HotelBed_rm.PNG).
-            string? packedMetalRoughPath = FindPackedMetallicRoughnessPath(aiMat, searchDirs);
+            string? packedMetalRoughPath = FindPackedMetallicRoughnessPath(aiMat, searchDirs, projectPath);
 
             mat.ImportedAlbedoSourcePath = albedoPath;
-            mat.AlbedoMap = ResolveAndLoad(albedoPath, "Albedo", searchDirs, model);
-            mat.NormalMap = ResolveAndLoad(normalPath, "Normal", searchDirs, model);
-            mat.MetallicMap = ResolveAndLoad(metallicPath, "Metalic", searchDirs, model);
-            mat.RoughnessMap = ResolveAndLoad(roughnessPath, "Roughness", searchDirs, model);
-            mat.AOMap = ResolveAndLoad(aoPath, "AO", searchDirs, model);
-            mat.EmissiveMap = ResolveAndLoad(emissivePath, "Emissive", searchDirs, model);
-            mat.HeightMap = ResolveAndLoad(heightPath, "Height", searchDirs, model);
+            mat.AlbedoMap = ResolveAndLoad(albedoPath, "Albedo", searchDirs, model, mat.Name, projectPath);
+            mat.NormalMap = ResolveAndLoad(normalPath, "Normal", searchDirs, model, mat.Name, projectPath);
+            mat.MetallicMap = ResolveAndLoad(metallicPath, "Metalic", searchDirs, model, mat.Name, projectPath);
+            mat.RoughnessMap = ResolveAndLoad(roughnessPath, "Roughness", searchDirs, model, mat.Name, projectPath);
+            mat.AOMap = ResolveAndLoad(aoPath, "AO", searchDirs, model, mat.Name, projectPath);
+            mat.EmissiveMap = ResolveAndLoad(emissivePath, "Emissive", searchDirs, model, mat.Name, projectPath);
+            mat.HeightMap = ResolveAndLoad(heightPath, "Height", searchDirs, model, mat.Name, projectPath);
+
+            // Expand once before heuristics so sibling maps can be found anywhere in the project.
+            if (!string.IsNullOrWhiteSpace(projectPath))
+                TextureImporter.AppendAllProjectSubdirectories(searchDirs, projectPath);
 
             // 2. Heuristic / folder scan — dedicated metallic/roughness first, packed RM only for leftovers.
             string? baseMap = albedoPath ?? normalPath ?? packedMetalRoughPath ?? metallicPath ?? mat.AlbedoMap?.Path;
@@ -731,7 +884,7 @@ namespace Virtual3D.Draw
             return mat;
         }
 
-        private static string? FindPackedMetallicRoughnessPath(Assimp.Material aiMat, List<string> searchDirs)
+        private static string? FindPackedMetallicRoughnessPath(Assimp.Material aiMat, List<string> searchDirs, string? projectPath)
         {
             var candidates = new List<string?>();
 
@@ -775,10 +928,16 @@ namespace Virtual3D.Draw
                 string fileName = Path.GetFileName(path!);
                 foreach (var dir in searchDirs)
                 {
+                    if (dir.StartsWith(".__", StringComparison.Ordinal))
+                        continue;
                     string candidate = Path.Combine(dir, fileName);
                     if (File.Exists(candidate))
                         return candidate;
                 }
+
+                string? projectHit = TextureImporter.FindFileInProjectTree(projectPath, fileName);
+                if (projectHit != null)
+                    return projectHit;
             }
 
             return null;
@@ -793,7 +952,13 @@ namespace Virtual3D.Draw
             }
         }
 
-        private static Tex2D? ResolveAndLoad(string? path, string type, List<string> searchDirs, ImportedModel model)
+        private static Tex2D? ResolveAndLoad(
+            string? path,
+            string type,
+            List<string> searchDirs,
+            ImportedModel model,
+            string? materialName,
+            string? projectPath)
         {
             if (string.IsNullOrEmpty(path)) return null;
 
@@ -801,54 +966,179 @@ namespace Virtual3D.Draw
             if (TextureImporter.IsPackedMetallicRoughnessPath(path))
                 return null;
 
+            string matLabel = string.IsNullOrWhiteSpace(materialName) ? "?" : materialName;
+            string requested = Path.GetFileName(path);
+
             string? absolutePath = TextureImporter.ResolveExistingPath(path, searchDirs);
+            if (absolutePath == null && !string.IsNullOrWhiteSpace(projectPath))
+            {
+                absolutePath = TextureImporter.FindFileInProjectTree(projectPath, path);
+                if (absolutePath != null)
+                {
+                    Console.WriteLine($"[ModelImporter]   → {type} found via project-wide search: {absolutePath}");
+                    string? hitDir = Path.GetDirectoryName(absolutePath);
+                    if (!string.IsNullOrEmpty(hitDir)
+                        && !searchDirs.Contains(hitDir, StringComparer.OrdinalIgnoreCase))
+                        searchDirs.Add(hitDir);
+                }
+            }
+
             if (absolutePath == null)
             {
-                Console.WriteLine($"[ModelImporter]   ✗ {type} not found (also scanned project): {Path.GetFileName(path)}");
+                Console.WriteLine($"[ModelImporter]   ✗ {type} not found (scanned local dirs + project tree): {requested}");
                 EngineDiagnostics.LogTextureFailed("ModelImporter", type, path);
+                model.TextureImportLog.Add(new TextureImportRecord(matLabel, type, requested, null, false));
                 return null;
             }
 
             if (!string.Equals(absolutePath, path, StringComparison.OrdinalIgnoreCase) && !File.Exists(path))
-                Console.WriteLine($"[ModelImporter]   → {type} relocated: {Path.GetFileName(path)} → {absolutePath}");
+                Console.WriteLine($"[ModelImporter]   → {type} relocated: {requested} → {absolutePath}");
 
             try
             {
-                var tex = ResourceManager.LoadTexture(absolutePath);
+                var tex = ResourceManager.LoadTexture(absolutePath, forGuiPreview: false, applyTextureQuality: true);
                 Console.WriteLine($"[ModelImporter]   ✓ {type} found in Slot: {Path.GetFileName(absolutePath)}");
                 EngineDiagnostics.LogTextureLoaded("ModelImporter", type, absolutePath);
                 model.LoadedTextures.Add(tex);
+                model.TextureImportLog.Add(new TextureImportRecord(matLabel, type, requested, absolutePath, true));
                 return tex;
             }
             catch (ImageLoadException ex)
             {
                 Console.WriteLine($"[ModelImporter]   ✗ {type} failed to load: {ex.Message}");
                 EngineDiagnostics.LogTextureFailed("ModelImporter", type, absolutePath);
+                model.TextureImportLog.Add(new TextureImportRecord(matLabel, type, requested, absolutePath, false));
                 return null;
             }
         }
 
         private static List<string> BuildSearchDirs(string modelDir, string? projectPath)
         {
+            // Keep this cheap: full-project AllDirectories walks hang large projects (NegativePlus, etc.).
             var dirs = new List<string>();
-            if (Directory.Exists(modelDir)) dirs.Add(modelDir);
-            
-            if (!string.IsNullOrEmpty(projectPath) && Directory.Exists(projectPath))
+            void Add(string? path)
             {
-                if (!dirs.Contains(projectPath, StringComparer.OrdinalIgnoreCase))
-                    dirs.Add(projectPath);
+                if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+                    return;
+                if (!dirs.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    dirs.Add(path);
+            }
 
-                try
+            Add(modelDir);
+
+            try
+            {
+                var cur = new DirectoryInfo(modelDir);
+                string? projectFull = null;
+                if (!string.IsNullOrWhiteSpace(projectPath))
                 {
-                    foreach (var subDir in Directory.GetDirectories(projectPath, "*", SearchOption.AllDirectories))
+                    try { projectFull = Path.GetFullPath(projectPath); } catch { /* ignore */ }
+                }
+
+                for (int i = 0; i < 10 && cur != null; i++, cur = cur.Parent)
+                {
+                    Add(cur.FullName);
+                    if (projectFull != null &&
+                        string.Equals(cur.FullName, projectFull, StringComparison.OrdinalIgnoreCase))
+                        break;
+                }
+            }
+            catch { /* ignore */ }
+
+            if (!string.IsNullOrWhiteSpace(projectPath))
+            {
+                Add(projectPath);
+                foreach (string name in new[]
+                         { "Content", "content", "Assets", "assets", "Textures", "textures", "Materials", "materials" })
+                    Add(Path.Combine(projectPath, name));
+            }
+
+            try
+            {
+                if (Directory.Exists(modelDir))
+                {
+                    foreach (string sub in Directory.EnumerateDirectories(modelDir))
                     {
-                        if (!dirs.Contains(subDir, StringComparer.OrdinalIgnoreCase))
-                            dirs.Add(subDir);
+                        string n = Path.GetFileName(sub);
+                        if (n.Contains("tex", StringComparison.OrdinalIgnoreCase)
+                            || n.Contains("mat", StringComparison.OrdinalIgnoreCase)
+                            || n.Equals("maps", StringComparison.OrdinalIgnoreCase)
+                            || n.Equals("textures", StringComparison.OrdinalIgnoreCase)
+                            || n.Equals("materials", StringComparison.OrdinalIgnoreCase))
+                            Add(sub);
                     }
                 }
-                catch { }
             }
+            catch { /* ignore */ }
+
+            Console.WriteLine($"[ModelImporter] BuildSearchDirs: {dirs.Count} dirs (no full-project recurse)");
+            Console.Out.Flush();
             return dirs;
+        }
+
+        /// <summary>
+        /// O(triangles) tangent generation (accumulate + Gram-Schmidt).
+        /// Replaces Assimp CalculateTangentSpace which is pathologically slow on dense meshes.
+        /// </summary>
+        private static Vector3[] ComputeFastTangents(Assimp.Mesh aiMesh, float scale)
+        {
+            int count = aiMesh.VertexCount;
+            var tanAcc = new Vector3[count];
+            var uvs = aiMesh.TextureCoordinateChannels[0];
+
+            foreach (var face in aiMesh.Faces)
+            {
+                if (face.IndexCount != 3)
+                    continue;
+
+                int i0 = face.Indices[0];
+                int i1 = face.Indices[1];
+                int i2 = face.Indices[2];
+
+                var p0 = aiMesh.Vertices[i0];
+                var p1 = aiMesh.Vertices[i1];
+                var p2 = aiMesh.Vertices[i2];
+                Vector3 v0 = new((float)p0.X * scale, (float)p0.Y * scale, (float)p0.Z * scale);
+                Vector3 v1 = new((float)p1.X * scale, (float)p1.Y * scale, (float)p1.Z * scale);
+                Vector3 v2 = new((float)p2.X * scale, (float)p2.Y * scale, (float)p2.Z * scale);
+
+                Vector2 w0 = new((float)uvs[i0].X, (float)uvs[i0].Y);
+                Vector2 w1 = new((float)uvs[i1].X, (float)uvs[i1].Y);
+                Vector2 w2 = new((float)uvs[i2].X, (float)uvs[i2].Y);
+
+                Vector3 e1 = v1 - v0;
+                Vector3 e2 = v2 - v0;
+                Vector2 d1 = w1 - w0;
+                Vector2 d2 = w2 - w0;
+                float denom = d1.X * d2.Y - d2.X * d1.Y;
+                if (MathF.Abs(denom) < 1e-8f)
+                    continue;
+
+                float r = 1f / denom;
+                Vector3 t = (e1 * d2.Y - e2 * d1.Y) * r;
+                tanAcc[i0] += t;
+                tanAcc[i1] += t;
+                tanAcc[i2] += t;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 n = aiMesh.HasNormals
+                    ? new Vector3(aiMesh.Normals[i].X, aiMesh.Normals[i].Y, aiMesh.Normals[i].Z)
+                    : Vector3.UnitY;
+                Vector3 t = tanAcc[i];
+                if (t.LengthSquared < 1e-12f)
+                {
+                    tanAcc[i] = Vector3.UnitX;
+                    continue;
+                }
+
+                t -= n * Vector3.Dot(n, t);
+                float lenSq = t.LengthSquared;
+                tanAcc[i] = lenSq > 1e-12f ? Vector3.Normalize(t) : Vector3.UnitX;
+            }
+
+            return tanAcc;
         }
 
         private static Mesh ConvertMesh(Assimp.Mesh aiMesh, Skeleton? globalSkeleton, float scale = 1.0f, string? parentNodeName = null)
@@ -858,6 +1148,22 @@ namespace Virtual3D.Draw
             bool hasUVs = aiMesh.HasTextureCoords(0);
             bool hasTangents = aiMesh.HasTangentBasis;
             bool hasColors = aiMesh.HasVertexColors(0);
+
+            Vector3[]? fastTangents = null;
+            if (!hasTangents && hasNormals && hasUVs && aiMesh.VertexCount > 0)
+                fastTangents = ComputeFastTangents(aiMesh, scale);
+
+            Assimp.Vector3D ResolveTangent(int i)
+            {
+                if (hasTangents)
+                    return aiMesh.Tangents[i];
+                if (fastTangents != null)
+                {
+                    var t = fastTangents[i];
+                    return new Assimp.Vector3D(t.X, t.Y, t.Z);
+                }
+                return new Assimp.Vector3D(1, 0, 0);
+            }
 
             if (globalSkeleton != null)
             {
@@ -895,7 +1201,7 @@ namespace Virtual3D.Draw
                     var p = aiMesh.Vertices[i];
                     var n = hasNormals ? aiMesh.Normals[i] : new Assimp.Vector3D(0, 1, 0);
                     var uv = hasUVs ? aiMesh.TextureCoordinateChannels[0][i] : new Assimp.Vector3D(0, 0, 0);
-                    var tan = hasTangents ? aiMesh.Tangents[i] : new Assimp.Vector3D(1, 0, 0);
+                    var tan = ResolveTangent(i);
                     var c = hasColors ? aiMesh.VertexColorChannels[0][i] : new Color4D(1.0f, 1.0f, 1.0f, 1.0f);
 
                     var bWeights = Vector4.Zero;
@@ -933,7 +1239,7 @@ namespace Virtual3D.Draw
 
                     var n = hasNormals ? aiMesh.Normals[i] : new Assimp.Vector3D(0, 1, 0);
                     var uv = hasUVs ? aiMesh.TextureCoordinateChannels[0][i] : new Assimp.Vector3D(0, 0, 0);
-                    var tan = hasTangents ? aiMesh.Tangents[i] : new Assimp.Vector3D(1, 0, 0);
+                    var tan = ResolveTangent(i);
                     var c = hasColors ? aiMesh.VertexColorChannels[0][i] : new Color4D(1.0f, 1.0f, 1.0f, 1.0f);
 
                     var bWeights = Vector4.Zero;

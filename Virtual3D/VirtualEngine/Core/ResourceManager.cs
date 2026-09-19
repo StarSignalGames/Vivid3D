@@ -326,6 +326,8 @@ namespace Virtual3D.Core
                     Console.WriteLine($"[ResourceManager] Failed to init VFS: {ex.Message}");
                 }
             }
+
+            EngineSettings.Load(projectPath);
         }
 
         public static void InitEngineVFS(string exeDir)
@@ -818,25 +820,49 @@ namespace Virtual3D.Core
         /// When true, returns a GUI-only cache entry (<see cref="Tex2D.IsGuiPreview"/>) so HUD/UI
         /// loads do not mutate material textures that share the same path.
         /// </param>
-        public static Tex2D LoadTexture(string relativePath, bool forGuiPreview = false)
+        /// <param name="applyTextureQuality">
+        /// When true (3D model / material maps), cooks and loads via <see cref="EngineSettings.TextureQuality"/>.
+        /// GUI and particle textures should leave this false so they keep inherent resolution.
+        /// </param>
+        public static Tex2D LoadTexture(string relativePath, bool forGuiPreview = false, bool applyTextureQuality = false)
         {
             if (string.IsNullOrWhiteSpace(relativePath))
                 throw new ImageLoadException(relativePath, "Required image path is empty.");
 
+            // GUI preview never applies model texture quality.
+            if (forGuiPreview)
+                applyTextureQuality = false;
+
             string normalizedPath = NormalizePath(relativePath);
-            string cacheKey = forGuiPreview ? normalizedPath + "\0gui" : normalizedPath;
-            
+            TextureQuality? requiredQuality = applyTextureQuality
+                ? EngineSettings.Current.TextureQuality
+                : null;
+            // Non-model loads only reuse Ultra caches; quality-scaled .tex stays for materials.
+            TextureQuality? diskRequiredQuality = applyTextureQuality
+                ? requiredQuality
+                : TextureQuality.Ultra;
+
+            // Separate cache entries so model (quality-scaled) and GUI/particle (full-res) never share.
+            // Quality tier is not part of the key — RebuildQualityScaledTextures updates these in place.
+            string cacheKey = forGuiPreview
+                ? normalizedPath + "\0gui"
+                : applyTextureQuality
+                    ? normalizedPath + "\0tq"
+                    : normalizedPath;
+
             if (_texCache.TryGetValue(cacheKey, out var cachedTex))
             {
                 return cachedTex;
             }
 
-            Console.WriteLine($"[ResourceManager] Requesting Texture: {relativePath} (Normalized: {normalizedPath}, GuiPreview: {forGuiPreview})");
+            Console.WriteLine($"[ResourceManager] Requesting Texture: {relativePath} (Normalized: {normalizedPath}, GuiPreview: {forGuiPreview}, Quality: {(applyTextureQuality ? requiredQuality.ToString() : "n/a")})");
             ImageLoadException.ThrowIfMissing(relativePath, TextureSourceExists(normalizedPath));
 
             Tex2D loadingTex = Tex2D.CreateLoading();
             loadingTex.Path = normalizedPath;
             loadingTex.IsGuiPreview = forGuiPreview;
+            loadingTex.UsesTextureQuality = applyTextureQuality;
+            loadingTex.LoadedTextureQuality = applyTextureQuality ? requiredQuality : null;
             ResourceLoadTrace.NoteTextureCpu(normalizedPath, 0, 0, 0, forGuiPreview, "request");
 
             // VFS: packed .tex sidecar + optional dataless png/jpg stub under the original key.
@@ -848,40 +874,20 @@ namespace Virtual3D.Core
 
             if (vfsHasImage || vfsHasTex)
             {
+                bool applyQuality = applyTextureQuality;
+                TextureQuality quality = requiredQuality ?? TextureQuality.Ultra;
                 System.Threading.Tasks.Task.Run(() => {
                     try
                     {
-                        byte[]? vfsData = null;
-                        if (vfsHasTex)
-                            vfsData = LoadVFileData(texKey);
-                        if ((vfsData == null || vfsData.Length == 0) && vfsHasImage)
-                            vfsData = LoadVFileData(normalizedPath);
-
-                        if (vfsData == null || vfsData.Length == 0)
+                        if (TryLoadVfsTexturePixels(normalizedPath, texKey, vfsHasImage, vfsHasTex, applyQuality, quality,
+                                out int w, out int h, out byte[] rgba, out string source))
                         {
-                            MarkTextureLoadFailed(loadingTex, relativePath, "VFS payload was empty.");
+                            loadingTex.SetLoadingData(w, h, rgba);
+                            Console.WriteLine($"[ResourceManager] Loaded VFS texture: {normalizedPath} ({w}x{h}) via {source}");
                             return;
                         }
 
-                        if (TexDiskCache.TryLoadFromBytes(vfsData, out int cacheW, out int cacheH, out byte[] cacheRgba))
-                        {
-                            loadingTex.SetLoadingData(cacheW, cacheH, cacheRgba);
-                            Console.WriteLine($"[ResourceManager] Loaded VFS .tex cache: {normalizedPath} ({cacheW}x{cacheH})");
-                            return;
-                        }
-
-                        using (MemoryStream ms = new MemoryStream(vfsData))
-                        {
-                            var image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
-                            if (image == null)
-                            {
-                                MarkTextureLoadFailed(loadingTex, relativePath, "StbImageSharp failed to decode VFS image data.");
-                                return;
-                            }
-
-                            loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
-                            Console.WriteLine($"[ResourceManager] Successfully background loaded VFS texture: {normalizedPath} ({image.Width}x{image.Height} decoded from raw binary)");
-                        }
+                        MarkTextureLoadFailed(loadingTex, relativePath, "VFS payload was empty or invalid.");
                     }
                     catch (Exception ex)
                     {
@@ -894,35 +900,26 @@ namespace Virtual3D.Core
             }
 
             // Otherwise, load from disk as a standard encoded image (PNG/JPG/HDR),
-            // preferring a sidecar .tex RGB cache when present.
+            // preferring a sidecar .tex cache when present at the required quality.
             bool isHDR = normalizedPath.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase);
-            string diskPath = GetPath(normalizedPath);
-            // Standalone game/ root: also probe stripped game/ paths for .tex sidecars.
-            if (!File.Exists(diskPath))
-            {
-                foreach (string candidate in EnumerateProjectRelativePathCandidates(normalizedPath))
-                {
-                    string alt = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", candidate);
-                    if (File.Exists(alt))
-                    {
-                        diskPath = alt;
-                        break;
-                    }
-                }
-            }
+            string diskPath = ResolveTextureDiskPath(normalizedPath);
+            bool applyQualityDisk = applyTextureQuality;
+            TextureQuality qualityDisk = requiredQuality ?? TextureQuality.Ultra;
 
             System.Threading.Tasks.Task.Run(() => {
                 try
                 {
-                    if (!isHDR && TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                    if (!isHDR
+                        && !string.IsNullOrEmpty(diskPath)
+                        && TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba, diskRequiredQuality))
                     {
                         loadingTex.SetLoadingData(cacheW, cacheH, cacheRgba);
-                        Console.WriteLine($"[ResourceManager] Loaded .tex cache: {normalizedPath} ({cacheW}x{cacheH})");
+                        Console.WriteLine($"[ResourceManager] Loaded .tex cache: {normalizedPath} ({cacheW}x{cacheH}, quality={diskRequiredQuality})");
                         return;
                     }
 
                     byte[]? diskData = LoadVFileData(normalizedPath);
-                    if (diskData == null)
+                    if (diskData == null || diskData.Length == 0)
                     {
                         MarkTextureLoadFailed(loadingTex, relativePath, "File data was empty.");
                         return;
@@ -938,9 +935,21 @@ namespace Virtual3D.Core
                         else
                         {
                             var image = StbImageSharp.ImageResult.FromStream(ms, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-                            loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
-                            if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
-                                TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data);
+                            byte[] pixels = image.Data;
+                            int outW = image.Width;
+                            int outH = image.Height;
+                            if (applyQualityDisk)
+                            {
+                                pixels = TexDiskCache.CookRgba8(image.Data, image.Width, image.Height, qualityDisk, out outW, out outH);
+                                if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
+                                    TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data, qualityDisk);
+                            }
+                            else if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
+                            {
+                                TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data, TextureQuality.Ultra);
+                            }
+
+                            loadingTex.SetLoadingData(outW, outH, pixels);
                         }
                         Console.WriteLine($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({loadingTex.Width}x{loadingTex.Height})");
                     }
@@ -952,6 +961,274 @@ namespace Virtual3D.Core
             });
             _texCache[cacheKey] = loadingTex;
             return loadingTex;
+        }
+
+        private static string ResolveTextureDiskPath(string normalizedPath)
+        {
+            string diskPath = GetPath(normalizedPath);
+            if (File.Exists(diskPath))
+                return diskPath;
+
+            foreach (string candidate in EnumerateProjectRelativePathCandidates(normalizedPath))
+            {
+                string alt = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", candidate);
+                if (File.Exists(alt))
+                    return alt;
+            }
+
+            return diskPath;
+        }
+
+        private static bool TryLoadVfsTexturePixels(
+            string normalizedPath,
+            string texKey,
+            bool vfsHasImage,
+            bool vfsHasTex,
+            bool applyTextureQuality,
+            TextureQuality quality,
+            out int width,
+            out int height,
+            out byte[] rgba,
+            out string source)
+        {
+            width = 0;
+            height = 0;
+            rgba = Array.Empty<byte>();
+            source = "";
+
+            // Model textures: prefer matching-quality .tex.
+            if (applyTextureQuality && vfsHasTex)
+            {
+                byte[]? texData = LoadVFileData(texKey);
+                if (texData != null
+                    && texData.Length > 0
+                    && TexDiskCache.TryLoadFromBytes(texData, out width, out height, out rgba, out TextureQuality cachedQuality)
+                    && cachedQuality == quality)
+                {
+                    source = $".tex/{quality}";
+                    return true;
+                }
+            }
+
+            // Full original image when present (GUI / particle / quality mismatch rebuild).
+            if (vfsHasImage)
+            {
+                byte[]? imageData = LoadVFileData(normalizedPath);
+                if (imageData != null && imageData.Length > 0)
+                {
+                    if (TexDiskCache.TryLoadFromBytes(imageData, out width, out height, out rgba, out TextureQuality embeddedQuality))
+                    {
+                        if (!applyTextureQuality || embeddedQuality == quality)
+                        {
+                            source = "image-as-tex";
+                            return true;
+                        }
+                    }
+                    else
+                    {
+                        using var ms = new MemoryStream(imageData);
+                        var image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
+                        if (image != null)
+                        {
+                            if (applyTextureQuality)
+                            {
+                                rgba = TexDiskCache.CookRgba8(image.Data, image.Width, image.Height, quality, out width, out height);
+                                source = $"decoded+{quality}";
+                            }
+                            else
+                            {
+                                width = image.Width;
+                                height = image.Height;
+                                rgba = image.Data;
+                                source = "decoded";
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // Fallback: any .tex (packed games may only ship the sidecar).
+            if (vfsHasTex)
+            {
+                byte[]? texData = LoadVFileData(texKey);
+                if (texData != null
+                    && texData.Length > 0
+                    && TexDiskCache.TryLoadFromBytes(texData, out width, out height, out rgba, out _))
+                {
+                    source = ".tex/fallback";
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Re-cooks every quality-managed texture to the current <see cref="EngineSettings.TextureQuality"/>
+        /// in-place so materials keep their <see cref="Tex2D"/> references.
+        /// Also walks <paramref name="graph"/> mesh materials so scene models pick up the new tier
+        /// even if a Tex2D was not registered under the expected cache key.
+        /// </summary>
+        public static void RebuildQualityScaledTextures(GameGraph? graph = null)
+        {
+            TextureQuality quality = EngineSettings.Current.TextureQuality;
+            Console.WriteLine($"[ResourceManager] Rebuilding model textures for TextureQuality={quality}");
+
+            int rebuilt = 0;
+            var seen = new HashSet<Tex2D>();
+
+            foreach (var kv in _texCache.ToArray())
+            {
+                // Skip GUI-only cache entries; keep quality-managed "\0tq" keys.
+                if (kv.Key.IndexOf("\0gui", StringComparison.Ordinal) >= 0)
+                    continue;
+
+                Tex2D tex = kv.Value;
+                if (tex == null || string.IsNullOrEmpty(tex.Path))
+                    continue;
+                if (!tex.UsesTextureQuality && tex.LoadedTextureQuality == null && kv.Key.IndexOf("\0tq", StringComparison.Ordinal) < 0)
+                    continue;
+
+                if (!seen.Add(tex))
+                    continue;
+
+                if (TryReloadTexturePixelsInPlace(tex, quality))
+                    rebuilt++;
+            }
+
+            if (graph != null)
+            {
+                foreach (var root in graph.Roots)
+                    rebuilt += RebuildMaterialTexturesInNode(root, quality, seen);
+            }
+
+            Console.WriteLine($"[ResourceManager] Quality rebuild finished: {rebuilt} texture(s) at {quality}");
+        }
+
+        private static int RebuildMaterialTexturesInNode(GraphNode node, TextureQuality quality, HashSet<Tex2D> seen)
+        {
+            int rebuilt = 0;
+            foreach (var comp in node.Components)
+            {
+                if (comp is StaticMeshComponent sm)
+                    rebuilt += RebuildMaterialTextures(sm.Material, quality, seen);
+                else if (comp is SkeletalMeshComponent sk)
+                    rebuilt += RebuildMaterialTextures(sk.Material, quality, seen);
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                rebuilt += RebuildMaterialTexturesInNode(child, quality, seen);
+
+            return rebuilt;
+        }
+
+        private static int RebuildMaterialTextures(Material? mat, TextureQuality quality, HashSet<Tex2D> seen)
+        {
+            if (mat == null)
+                return 0;
+
+            int rebuilt = 0;
+            void Consider(Tex2D? tex)
+            {
+                if (tex == null || string.IsNullOrEmpty(tex.Path) || tex.IsGuiPreview)
+                    return;
+                if (!seen.Add(tex))
+                    return;
+
+                // Scene model maps with a source path are quality-managed going forward.
+                tex.UsesTextureQuality = true;
+                if (TryReloadTexturePixelsInPlace(tex, quality))
+                    rebuilt++;
+            }
+
+            if (mat is MaterialPBR pbr)
+            {
+                Consider(pbr.AlbedoMap);
+                Consider(pbr.NormalMap);
+                Consider(pbr.MetallicMap);
+                Consider(pbr.RoughnessMap);
+                Consider(pbr.AOMap);
+                Consider(pbr.EmissiveMap);
+                Consider(pbr.HeightMap);
+                Consider(pbr.LightmapMap);
+            }
+            else if (mat is MaterialSimple simple)
+            {
+                Consider(simple.DiffuseTexture);
+                Consider(simple.NormalMap);
+            }
+            else if (mat is UserMaterial userMat)
+            {
+                foreach (var kvp in userMat.Textures)
+                    Consider(kvp.Value);
+            }
+
+            return rebuilt;
+        }
+
+        private static bool TryReloadTexturePixelsInPlace(Tex2D tex, TextureQuality quality)
+        {
+            if (tex.LoadedTextureQuality == quality && !tex.IsLoading && tex.Width > 1)
+            {
+                // Already at the requested tier (still mark managed).
+                tex.UsesTextureQuality = true;
+                tex.LoadedTextureQuality = quality;
+                return false;
+            }
+
+            string normalizedPath = NormalizePath(tex.Path!);
+            string diskPath = ResolveTextureDiskPath(normalizedPath);
+
+            // Prefer original image on disk so we can re-scale from full resolution.
+            if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath)
+                && !diskPath.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase))
+            {
+                // Never reuse a .tex that was cooked for a different quality — decode source and recook.
+                if (TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba, quality))
+                {
+                    tex.UsesTextureQuality = true;
+                    tex.LoadedTextureQuality = quality;
+                    tex.InvalidateGpu();
+                    tex.SetLoadingData(cacheW, cacheH, cacheRgba);
+                    Console.WriteLine($"[ResourceManager] Reloaded .tex at {quality}: {normalizedPath} ({cacheW}x{cacheH})");
+                    return true;
+                }
+
+                using var fs = File.OpenRead(diskPath);
+                var image = ImageResult.FromStream(fs, ColorComponents.RedGreenBlueAlpha);
+                if (image == null)
+                    return false;
+
+                byte[] pixels = TexDiskCache.CookRgba8(image.Data, image.Width, image.Height, quality, out int outW, out int outH);
+                TexDiskCache.Save(diskPath, image.Width, image.Height, image.Data, quality);
+                tex.UsesTextureQuality = true;
+                tex.LoadedTextureQuality = quality;
+                tex.InvalidateGpu();
+                tex.SetLoadingData(outW, outH, pixels);
+                Console.WriteLine($"[ResourceManager] Recooked texture at {quality}: {normalizedPath} ({image.Width}x{image.Height} → {outW}x{outH})");
+                return true;
+            }
+
+            string texKey = GetVfsTexSidecarKey(normalizedPath);
+            bool vfsHasImage = FileExistsInVFS(normalizedPath);
+            bool vfsHasTex = !string.IsNullOrEmpty(texKey)
+                && !texKey.Equals(normalizedPath, StringComparison.OrdinalIgnoreCase)
+                && FileExistsInVFS(texKey);
+
+            if (TryLoadVfsTexturePixels(normalizedPath, texKey, vfsHasImage, vfsHasTex, applyTextureQuality: true, quality,
+                    out int w, out int h, out byte[] rgba, out string source))
+            {
+                tex.UsesTextureQuality = true;
+                tex.LoadedTextureQuality = quality;
+                tex.InvalidateGpu();
+                tex.SetLoadingData(w, h, rgba);
+                Console.WriteLine($"[ResourceManager] Reloaded VFS texture at {quality}: {normalizedPath} ({w}x{h}) via {source}");
+                return true;
+            }
+
+            Console.WriteLine($"[ResourceManager] Quality rebuild skipped (no source): {tex.Path}");
+            return false;
         }
 
         private static void MarkTextureLoadFailed(Tex2D loadingTex, string relativePath, string reason)
@@ -1000,10 +1277,11 @@ namespace Virtual3D.Core
 
         /// <summary>
         /// Loads a texture and ensures it is queued for Vulkan import/layout transition.
+        /// Applies project <see cref="EngineSettings.TextureQuality"/>.
         /// </summary>
         public static Tex2D? LoadMaterialTexture(string relativePath)
         {
-            var tex = LoadTexture(relativePath);
+            var tex = LoadTexture(relativePath, forGuiPreview: false, applyTextureQuality: true);
             VulkanRTManager.Current?.GetOrImportTexture(tex);
             return tex;
         }

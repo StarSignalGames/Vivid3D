@@ -99,6 +99,14 @@ namespace Virtual3D.UI
             Content = content;
         }
 
+        /// <summary>
+        /// Viewport height for parent layout (window / splitter). Scrolled content height
+        /// lives on <see cref="Content"/> — using that here inflated parents when content
+        /// was tall or when Content.Position.Y was negative from scrolling.
+        /// </summary>
+        public override float GetContentHeight() =>
+            Size.Y > 0.5f ? Size.Y : (Content?.GetContentHeight() ?? base.GetContentHeight());
+
         private void OnScroll(float value)
         {
             UpdateContentPosition();

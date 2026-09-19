@@ -21,6 +21,7 @@ using VirtualEditor.EditorPlugins;
 using VirtualEditor.Docs;
 using VirtualEditor.Utils;
 using VirtualEditor.Localization;
+using VirtualEditor.Modifiers;
 using Font = Virtual3D.Draw.Font;
 using Keys = OpenTK.Windowing.GraphicsLibraryFramework.Keys;
 
@@ -138,6 +139,9 @@ namespace VirtualEditor.States
 
             MemoryPressure.Exhausted -= OnMemoryExhausted;
             MemoryPressure.Exhausted += OnMemoryExhausted;
+
+            EngineSettings.Changed -= OnEngineSettingsChanged;
+            EngineSettings.Changed += OnEngineSettingsChanged;
 
             // 2. Scene Graph Setup
             // Scene graph initialization and IBL setup moved to SceneView
@@ -823,6 +827,7 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Render Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenRenderSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Global Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGlobalSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processes"), Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Engine Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEngineSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("GUI Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -936,6 +941,15 @@ namespace VirtualEditor.States
             });
             var auditTab = new IMenuItem(Loc.T("Audit"), null) { SubMenu = auditMenu };
 
+            var modifiersMenu = new IVerticalMenu();
+            modifiersMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Array"),
+                Tooltip = Loc.T("Array-duplicate the selected node as instances"),
+                OnClick = StartArrayModifier
+            });
+            var modifiersTab = new IMenuItem(Loc.T("Modifiers"), null) { SubMenu = modifiersMenu };
+
             _mainMenu = new IMainMenu();
             _mainMenu.Size = new Vector2(Window.ClientSize.X, 24);
             _mainMenu.Position = new Vector2(0, 0);
@@ -943,6 +957,7 @@ namespace VirtualEditor.States
             _mainMenu.AddItem(editTab);
             _mainMenu.AddItem(createTab);
             _mainMenu.AddItem(nodeTab);
+            _mainMenu.AddItem(modifiersTab);
             _mainMenu.AddItem(viewTab);
             _mainMenu.AddItem(windowsTab);
             _mainMenu.AddItem(toolsTab);
@@ -2449,6 +2464,7 @@ namespace VirtualEditor.States
         public override void DestroyState()
         {
             MemoryPressure.Exhausted -= OnMemoryExhausted;
+            EngineSettings.Changed -= OnEngineSettingsChanged;
             Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded -= OnScriptsReloaded;
 
             if (_fullPlayActive || ProjectInfo.IsPlaySession)
@@ -2588,6 +2604,71 @@ namespace VirtualEditor.States
                 _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
         }
 
+        private void OnEngineSettingsChanged()
+        {
+            // Always rebuild quality-managed textures (cache + scene materials).
+            // Settings are already saved by EngineSettings.TextureQuality setter for future loads.
+            ResourceManager.RebuildQualityScaledTextures(EditorGlobals.CurrentGraph);
+
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph != null)
+            {
+                var rt = VulkanRTManager.Current;
+                if (rt != null)
+                {
+                    foreach (var root in graph.Roots)
+                        PrewarmNodeMaterials(root, rt);
+                }
+
+                _sceneViewWindow?.GameRenderer?.InvalidateCache();
+                _sceneViewWindow?.GameRenderer?.Bake(graph);
+            }
+
+            EditorConsole.WriteLine(
+                $"Texture quality → {EngineSettings.Current.TextureQuality}; model textures rebuilt.",
+                0.55f, 0.85f, 1f);
+        }
+
+        private static void PrewarmNodeMaterials(GraphNode node, VulkanRTManager rt)
+        {
+            foreach (var comp in node.Components)
+            {
+                if (comp is StaticMeshComponent sm)
+                {
+                    if (sm.Material is MaterialPBR pbr)
+                    {
+                        rt.GetOrImportTexture(pbr.AlbedoMap);
+                        rt.GetOrImportTexture(pbr.NormalMap);
+                        rt.GetOrImportTexture(pbr.MetallicMap);
+                        rt.GetOrImportTexture(pbr.RoughnessMap);
+                        rt.GetOrImportTexture(pbr.AOMap);
+                        rt.GetOrImportTexture(pbr.EmissiveMap);
+                        rt.GetOrImportTexture(pbr.HeightMap);
+                        rt.GetOrImportTexture(pbr.LightmapMap);
+                    }
+                    else if (sm.Material is MaterialSimple simple)
+                    {
+                        rt.GetOrImportTexture(simple.DiffuseTexture);
+                        rt.GetOrImportTexture(simple.NormalMap);
+                    }
+                }
+                else if (comp is SkeletalMeshComponent sk && sk.Material is MaterialPBR skPbr)
+                {
+                    rt.GetOrImportTexture(skPbr.AlbedoMap);
+                    rt.GetOrImportTexture(skPbr.NormalMap);
+                    rt.GetOrImportTexture(skPbr.MetallicMap);
+                    rt.GetOrImportTexture(skPbr.RoughnessMap);
+                    rt.GetOrImportTexture(skPbr.AOMap);
+                    rt.GetOrImportTexture(skPbr.EmissiveMap);
+                    rt.GetOrImportTexture(skPbr.HeightMap);
+                    rt.GetOrImportTexture(skPbr.LightmapMap);
+                }
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                PrewarmNodeMaterials(child, rt);
+        }
+
         private void OpenRenderSettings()
         {
             if (_renderSettingsDialog == null)
@@ -2641,6 +2722,28 @@ namespace VirtualEditor.States
             _guiSettingsSheet.Bind(EditorGlobals.CurrentGraph);
             EditorGlobals.PropertyTargetPinned = true;
             EditorGlobals.PropertyTarget = _guiSettingsSheet;
+            ShowWindow(_propertiesWindow);
+        }
+
+        private void StartArrayModifier()
+        {
+            var node = EditorNodeCommands.GetSelectedSceneNode();
+            if (node == null || node is SceneFolderNode)
+                return;
+
+            var modifier = new ArrayModifier(node);
+            ModifierSession.Begin(modifier);
+            ShowWindow(_propertiesWindow);
+        }
+
+        private void OpenEngineSettings()
+        {
+            EngineSettings.Load();
+            if (!File.Exists(Path.Combine(ProjectInfo.CurrentProjectPath ?? "", EngineSettings.FileName)))
+                EngineSettings.Save();
+
+            EditorGlobals.PropertyTargetPinned = true;
+            EditorGlobals.PropertyTarget = EngineSettings.Current;
             ShowWindow(_propertiesWindow);
         }
 

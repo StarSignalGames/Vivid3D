@@ -457,7 +457,7 @@ namespace Virtual3D.IO
                     return null;
                 }
 
-                var tex = ResourceManager.LoadTexture(resolved);
+                var tex = ResourceManager.LoadTexture(resolved, forGuiPreview: false, applyTextureQuality: true);
                 EngineDiagnostics.LogTextureLoaded("V3dSceneLoader", mapType, resolved);
                 return tex;
             }

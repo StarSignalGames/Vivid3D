@@ -15,6 +15,10 @@ namespace Virtual3D.Draw
         private int _bitmapHeight = 512;
         private float _pixelHeight;
 
+        private const int LatinFirstChar = 32;
+        private const int LatinCharCount = 224;
+        private const int LatinAtlasMaxSize = 4096;
+
         // Unicode / CJK dynamic atlas path
         private readonly bool _unicodeMode;
         private StbTrueType.stbtt_fontinfo _fontInfo;
@@ -69,10 +73,27 @@ namespace Virtual3D.Draw
 
         private void InitLatinBakedFont(byte[] ttfData)
         {
-            byte[] bitmap = new byte[_bitmapWidth * _bitmapHeight];
-            _cdata = new StbTrueType.stbtt_bakedchar[224];
+            _cdata = new StbTrueType.stbtt_bakedchar[LatinCharCount];
+            _bitmapWidth = ChooseLatinAtlasSize(_pixelHeight, LatinCharCount);
+            _bitmapHeight = _bitmapWidth;
 
-            StbTrueType.stbtt_BakeFontBitmap(ttfData, 0, _pixelHeight, bitmap, _bitmapWidth, _bitmapHeight, 32, 224, _cdata);
+            // StbTrueTypeSharp returns bool (C stbtt returns fitted-count int). Detect overflow
+            // from empty baked quads so we can grow the atlas when large FontSize packs fail.
+            byte[] bitmap = BakeLatinAtlas(ttfData);
+            int fitted = CountFittedLatinGlyphs();
+            while (fitted < LatinCharCount && _bitmapWidth < LatinAtlasMaxSize)
+            {
+                _bitmapWidth = Math.Min(LatinAtlasMaxSize, _bitmapWidth * 2);
+                _bitmapHeight = _bitmapWidth;
+                bitmap = BakeLatinAtlas(ttfData);
+                fitted = CountFittedLatinGlyphs();
+            }
+
+            if (fitted < LatinCharCount)
+            {
+                Console.WriteLine(
+                    $"[Font] Latin atlas {_bitmapWidth}x{_bitmapHeight} at {_pixelHeight:0.#}px only fitted {fitted}/{LatinCharCount} glyphs — later letters will be missing.");
+            }
 
             float minY = 0;
             float maxY = 0;
@@ -96,6 +117,56 @@ namespace Virtual3D.Draw
             }
 
             _fontTexture = new Tex2D(_bitmapWidth, _bitmapHeight, rgba);
+        }
+
+        /// <summary>
+        /// stbtt packs 224 Latin glyphs into a bitmap. A fixed 512² atlas overflows once
+        /// ILabel FontSize (or UI resolution scale) goes past ~40px, dropping letters from
+        /// 'r' onward — Game Preview often scaled below that; fullscreen builds did not.
+        /// </summary>
+        private static int ChooseLatinAtlasSize(float pixelHeight, int numChars)
+        {
+            int glyphPx = Math.Max(8, (int)Math.Ceiling(pixelHeight));
+            int minDim = Math.Max(512, glyphPx + 8);
+            double cellW = glyphPx * 0.7 + 2.0;
+            double cellH = glyphPx + 2.0;
+            int area = (int)Math.Ceiling(numChars * cellW * cellH);
+            int size = 512;
+            while (size < minDim || (long)size * size < area)
+            {
+                int next = size * 2;
+                if (next > LatinAtlasMaxSize)
+                    return LatinAtlasMaxSize;
+                size = next;
+            }
+            return size;
+        }
+
+        private byte[] BakeLatinAtlas(byte[] ttfData)
+        {
+            var bitmap = new byte[_bitmapWidth * _bitmapHeight];
+            StbTrueType.stbtt_BakeFontBitmap(
+                ttfData, 0, _pixelHeight, bitmap, _bitmapWidth, _bitmapHeight,
+                LatinFirstChar, LatinCharCount, _cdata);
+            return bitmap;
+        }
+
+        private int CountFittedLatinGlyphs()
+        {
+            if (_cdata == null)
+                return 0;
+
+            int fitted = 0;
+            for (int i = 0; i < _cdata.Length; i++)
+            {
+                var c = _cdata[i];
+                // Unpacked slots stay at zero extents; space (i==0) is legitimately empty.
+                if (i == 0 || c.x1 > c.x0 || c.y1 > c.y0 || Math.Abs(c.xadvance) > 0.001f)
+                    fitted++;
+                else
+                    break;
+            }
+            return fitted;
         }
 
         private unsafe void InitUnicodeFont(byte[] ttfData)

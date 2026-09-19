@@ -157,7 +157,8 @@ namespace VirtualEditor.UI
             // Draw vertical column backgrounds for the 3 toggles (bright/dark/bright)
             if (typeof(T) == typeof(GraphNode))
             {
-                bool isLightTheme = ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat;
+                bool isLightTheme = ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat
+                    or ThemeKind.Sky or ThemeKind.One or ThemeKind.Metal;
                 Vector4 brightCol = isLightTheme
                     ? new Vector4(0.0f, 0.0f, 0.0f, 0.02f)
                     : new Vector4(1.0f, 1.0f, 1.0f, 0.02f);
@@ -195,6 +196,42 @@ namespace VirtualEditor.UI
             return a.Equals(b);
         }
 
+        /// <summary>
+        /// Mouse in content-local space. When hosted in <see cref="IScrollContainer"/>,
+        /// derive Y from the viewport hit + Content.Position so row picks match the
+        /// clipped/scrolled visuals (world-matrix hits can land one row above).
+        /// </summary>
+        private Vector2 GetHitLocalMouse()
+        {
+            if (Parent is IScrollContainer scroll)
+            {
+                Vector2 sp = scroll.LocalMouseHit;
+                return new Vector2(sp.X, sp.Y - Position.Y);
+            }
+            return LocalMouseHit;
+        }
+
+        public override bool UpdateLocalMouseHit()
+        {
+            if (Parent is IScrollContainer scroll)
+            {
+                if (!IsVisible || !IsEnabled)
+                    return false;
+
+                // Parent ProcessInput already refreshed scroll.LocalMouseHit.
+                Vector2 sp = scroll.LocalMouseHit;
+                LocalMouseHit = new Vector2(sp.X, sp.Y - Position.Y);
+
+                bool inViewport = sp.X >= 0f && sp.X <= scroll.ContentViewportWidth
+                    && sp.Y >= 0f && sp.Y <= scroll.Size.Y;
+                bool inContent = LocalMouseHit.X >= 0f && LocalMouseHit.X <= Size.X
+                    && LocalMouseHit.Y >= 0f && LocalMouseHit.Y <= Size.Y;
+                return inViewport && inContent;
+            }
+
+            return base.UpdateLocalMouseHit();
+        }
+
         private void RenderNodeRecursive(Draw2D renderer, Virtual3D.Draw.Font? font, T item, int depth, ref float currentY, Vector2 basePos)
         {
             if (Provider == null) return;
@@ -205,7 +242,7 @@ namespace VirtualEditor.UI
             bool isDraggedOver = false;
             if (GameUI.DragData != null && IsHovered)
             {
-                var hoveredNode = GetNodeAtPosition(LocalMouseHit);
+                var hoveredNode = GetNodeAtPosition(GetHitLocalMouse());
                 if (AreItemsEqual(hoveredNode, item))
                 {
                     isDraggedOver = true;
@@ -237,10 +274,8 @@ namespace VirtualEditor.UI
             {
                 Tex2D indicatorIcon = Provider.IsExpanded(item) ? ProceduralIcons.ArrowDown : ProceduralIcons.ArrowRight;
                 Vector4 indicatorColor = Vector4.One;
-                if (ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat)
-                {
-                    indicatorColor = new Vector4(0.8f, 0.8f, 0.8f, 1.0f);
-                }
+                if (IsLightTreeTheme())
+                    indicatorColor = GameUI.CurrentTheme.TreeViewTextColor;
                 renderer.DrawRect(new Vector2(nodePos.X + indent + indicatorOffset, cy - 8.0f), new Vector2(16, 16), indicatorColor, indicatorIcon);
             }
 
@@ -251,10 +286,8 @@ namespace VirtualEditor.UI
             if (icon != null)
             {
                 Vector4 iconColor = Vector4.One;
-                if (ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat)
-                {
-                    iconColor = new Vector4(0.65f, 0.65f, 0.65f, 1.0f);
-                }
+                if (IsLightTreeTheme())
+                    iconColor = GameUI.CurrentTheme.TreeViewTextColor;
                 renderer.DrawRect(new Vector2(nodePos.X + indent + 16.0f, cy - 8.0f), new Vector2(16, 16), iconColor, icon);
             }
 
@@ -307,7 +340,7 @@ namespace VirtualEditor.UI
 
             if (button == MouseButton.Left)
             {
-                Vector2 localMouse = LocalMouseHit;
+                Vector2 localMouse = GetHitLocalMouse();
                 
                 float currentY = 0;
                 T? clickedItem = null;
@@ -382,7 +415,7 @@ namespace VirtualEditor.UI
             }
             else if (button == MouseButton.Right)
             {
-                Vector2 localMouse = LocalMouseHit;
+                Vector2 localMouse = GetHitLocalMouse();
                 
                 float currentY = 0;
                 T? clickedItem = null;
@@ -484,7 +517,7 @@ namespace VirtualEditor.UI
             base.OnDoubleClick(button);
             if (button == MouseButton.Left && Provider != null)
             {
-                Vector2 localMouse = LocalMouseHit;
+                Vector2 localMouse = GetHitLocalMouse();
                 float currentY = 0;
                 T? clickedItem = null;
                 bool clickedToggle = false;
@@ -548,6 +581,10 @@ namespace VirtualEditor.UI
             SelectedItem = item;
         }
 
+        private static bool IsLightTreeTheme() =>
+            ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat
+                or ThemeKind.Sky or ThemeKind.One or ThemeKind.Metal;
+
         /// <summary>
         /// Y offset of <paramref name="item"/> in tree content space, or -1 if not found / collapsed away.
         /// </summary>
@@ -600,12 +637,13 @@ namespace VirtualEditor.UI
 
         public override void OnDrop(object data)
         {
-            if (data is GraphNode dragged && TryReparentDroppedNode(dragged, LocalMouseHit))
+            Vector2 hit = GetHitLocalMouse();
+            if (data is GraphNode dragged && TryReparentDroppedNode(dragged, hit))
                 return;
 
             if (data is T genericDragged && OnItemReparented != null)
             {
-                if (TryReparentDroppedItem(genericDragged, LocalMouseHit))
+                if (TryReparentDroppedItem(genericDragged, hit))
                     return;
             }
 

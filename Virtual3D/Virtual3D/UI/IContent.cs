@@ -9,6 +9,7 @@ using Virtual3D.Scripting;
 using System.Linq;
 using Virtual3D.Draw;
 using Virtual3D.Input;
+using Virtual3D.Core;
 using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
@@ -19,7 +20,15 @@ namespace VirtualEditor.UI
         public Action<string>? OnOpenScene { get; set; }
 
         private IContentBrowserGrid _grid;
+        private ISplitter _splitter;
+        private IScrollContainer _treeScroll;
+        private IScrollContainer _gridScroll;
+        private IGenericTreeView<DirectoryInfo> _folderTree;
+        private ContentFolderTreeProvider _folderProvider;
         private string _currentPath;
+        private string _projectRoot = "";
+        private bool _syncingTree;
+        private bool _treeSplitInitialized;
         private IButton _btnUp;
         private TextInput _searchBar;
         private IButton _btnFilter;
@@ -43,8 +52,10 @@ namespace VirtualEditor.UI
             ShowTitleBar = true;
             IsDraggable = true;
             IsResizable = true;
+            EnableScrollbar = false;
 
-            _currentPath = Virtual3D.Core.ProjectInfo.CurrentProjectPath;
+            _projectRoot = NormalizeDir(ProjectInfo.CurrentProjectPath);
+            _currentPath = _projectRoot;
 
             // Use the IWindow.ToolBar for the content browser's quick-action buttons
             var contentToolBar = new IToolBar();
@@ -53,7 +64,8 @@ namespace VirtualEditor.UI
             _btnUp = new IButton 
             { 
                 Icon = ProceduralIcons.FolderBack32, 
-                IconOnly = true, 
+                IconOnly = true,
+                TintIcon = true,
                 Size = new Vector2(38, 38), 
                 Tooltip = Loc.T("Go to Parent Directory") 
             };
@@ -89,8 +101,39 @@ namespace VirtualEditor.UI
 
             ToolBar = contentToolBar;
 
+            _folderProvider = new ContentFolderTreeProvider();
+            _folderTree = new IGenericTreeView<DirectoryInfo>
+            {
+                Provider = _folderProvider,
+                Position = Vector2.Zero,
+                MinHeight = 80f,
+                RowHeight = 24f
+            };
+            _folderTree.OnItemSelected = (dir) =>
+            {
+                if (_syncingTree || dir == null)
+                    return;
+                NavigateTo(dir.FullName, syncTree: false);
+                _folderTree.SetSelected(dir);
+            };
+            _folderTree.OnItemDoubleClicked = (dir) =>
+            {
+                if (dir == null) return;
+                _folderProvider.SetExpanded(dir, !_folderProvider.IsExpanded(dir));
+                _folderTree.RequestRebuild();
+            };
+
+            _treeScroll = new IScrollContainer
+            {
+                AllowScrolling = true,
+                ClipsContent = true,
+                Name = "ContentFolderTreeScroll"
+            };
+            _treeScroll.SetContent(_folderTree);
+            _folderTree.ClipsContent = false;
+
             _grid = new IContentBrowserGrid {
-                Position = new Vector2(5, 5),
+                Position = Vector2.Zero,
                 Size = new Vector2(390, 440),
                 Padding = 2f
             };
@@ -98,9 +141,7 @@ namespace VirtualEditor.UI
             _grid.OnItemDoubleClicked = (item) => {
                 if (item.IsFolder)
                 {
-                    _currentPath = item.Path;
-                    _grid.CurrentPath = _currentPath;
-                    Refresh();
+                    NavigateTo(item.Path);
                     return;
                 }
 
@@ -117,18 +158,41 @@ namespace VirtualEditor.UI
 
             _grid.OnFolderModified = () => {
                 Refresh();
+                RefreshFolderTree();
             };
             _grid.CurrentPath = _currentPath;
 
-            AddChild(_grid);
+            _gridScroll = new IScrollContainer
+            {
+                AllowScrolling = true,
+                ClipsContent = true,
+                Name = "ContentGridScroll"
+            };
+            _gridScroll.SetContent(_grid);
+            _grid.ClipsContent = false;
+
+            _splitter = new ISplitter
+            {
+                Orientation = SplitterOrientation.Horizontal,
+                // Absolute width applied on first real layout (0.28×W − 60px).
+                KeepSplitPointFixed = true,
+                SplitPoint = 0.28f,
+                MinChildSize = 100f,
+                ManagesOwnSize = true,
+                Position = Vector2.Zero
+            };
+            _splitter.Control1 = _treeScroll;
+            _splitter.Control2 = _gridScroll;
+            AddChild(_splitter);
 
             // Installed layouts live under Program Files — keep thumbnail cache in LocalAppData.
-            string thumbDir = Virtual3D.Core.VirtualInstall.ResolveWritableCacheDirectory("thumbnails");
+            string thumbDir = VirtualInstall.ResolveWritableCacheDirectory("thumbnails");
             _thumbDataPath = Path.Combine(thumbDir, "thumbs.data");
             LoadThumbnailIndex();
 
+            RebuildFolderTreeRoot();
             Refresh();
-            Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded += Refresh;
+            ScriptManager.Instance.OnScriptsReloaded += Refresh;
         }
 
         private void LoadThumbnailIndex()
@@ -215,38 +279,179 @@ namespace VirtualEditor.UI
                 ToolBar.Size = new Vector2(Size.X - 2, ToolBar.Size.Y);
             }
 
-            // The IWindow scroll container already starts after titlebar + toolbar.
-            // Grid just needs a small top margin inside the scroll area.
-            float targetW = Size.X - 10;
-            float targetH = _grid.GetContentHeight();
-
-            // Ensure the grid stretches to fill the scroll container if content is smaller
-            if (_scrollContainer != null && targetH < _scrollContainer.Size.Y - 4)
+            // Rebuild tree root if project path changed.
+            string liveRoot = NormalizeDir(ProjectInfo.CurrentProjectPath);
+            if (!string.Equals(liveRoot, _projectRoot, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(liveRoot))
             {
-                targetH = _scrollContainer.Size.Y - 4;
+                _projectRoot = liveRoot;
+                if (!_currentPath.StartsWith(_projectRoot, StringComparison.OrdinalIgnoreCase))
+                    _currentPath = _projectRoot;
+                RebuildFolderTreeRoot();
+                Refresh();
             }
 
-            if (Math.Abs(_grid.Size.X - targetW) >= 1f || Math.Abs(_grid.Size.Y - targetH) >= 1f)
+            // Fill the window content area with the folder tree | grid splitter.
+            if (_scrollContainer != null)
             {
-                _grid.Size = new Vector2(targetW, targetH);
+                float paneW = Math.Max(1f, _scrollContainer.Size.X);
+                float paneH = Math.Max(1f, _scrollContainer.Size.Y);
+                if (Math.Abs(_splitter.Size.X - paneW) >= 1f || Math.Abs(_splitter.Size.Y - paneH) >= 1f
+                    || _splitter.Position != Vector2.Zero)
+                {
+                    _splitter.Position = Vector2.Zero;
+                    _splitter.Size = new Vector2(paneW, paneH);
+                }
+
+                // Default left pane: previous 28% width, 60px narrower (absolute, stays put on resize).
+                if (!_treeSplitInitialized && paneW > 100f)
+                {
+                    float desired = Math.Max(_splitter.MinChildSize, paneW * 0.28f - 60f);
+                    _splitter.SplitPoint = desired;
+                    _treeSplitInitialized = true;
+                }
             }
 
-            if (_grid.Position != new Vector2(5, 2))
+            // Size tree/grid content to their scroll viewports (and content height for scrolling).
+            float treeViewW = Math.Max(1f, _treeScroll.ContentViewportWidth);
+            float treeContentH = Math.Max(_treeScroll.Size.Y, _folderTree.GetContentHeight());
+            if (Math.Abs(_folderTree.Size.X - treeViewW) >= 1f || Math.Abs(_folderTree.Size.Y - treeContentH) >= 1f)
+                _folderTree.Size = new Vector2(treeViewW, treeContentH);
+            // Resync scroll Position after Size changes so hit-tests match the clipped viewport.
+            _treeScroll.UpdateLayout();
+
+            float gridViewW = Math.Max(1f, _gridScroll.ContentViewportWidth);
+            float gridContentH = Math.Max(_gridScroll.Size.Y, _grid.GetContentHeight());
+            if (Math.Abs(_grid.Size.X - gridViewW) >= 1f || Math.Abs(_grid.Size.Y - gridContentH) >= 1f)
+                _grid.Size = new Vector2(gridViewW, gridContentH);
+            _gridScroll.UpdateLayout();
+
+            // Update Up button state — cannot leave the project root.
+            _btnUp.IsEnabled = IsUnderProjectRoot(_currentPath)
+                && _currentPath.Length > _projectRoot.Length;
+        }
+
+        private void NavigateTo(string path, bool syncTree = true)
+        {
+            string normalized = NormalizeDir(path);
+            if (string.IsNullOrEmpty(normalized) || !Directory.Exists(normalized))
+                return;
+
+            if (!IsUnderProjectRoot(normalized))
+                normalized = _projectRoot;
+
+            if (string.Equals(_currentPath, normalized, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(_grid.CurrentPath, normalized, StringComparison.OrdinalIgnoreCase))
             {
-                _grid.Position = new Vector2(5, 2);
+                if (syncTree)
+                    SyncFolderTreeSelection(normalized);
+                return;
             }
 
-            // Update Up button state
-            _btnUp.IsEnabled = _currentPath.Length > Virtual3D.Core.ProjectInfo.CurrentProjectPath.Length;
+            _currentPath = normalized;
+            _grid.CurrentPath = _currentPath;
+            Refresh();
+            if (syncTree)
+                SyncFolderTreeSelection(_currentPath);
         }
 
         private void GoUp()
         {
             string? parent = Directory.GetParent(_currentPath)?.FullName;
-            if (parent != null && _currentPath.StartsWith(Virtual3D.Core.ProjectInfo.CurrentProjectPath, StringComparison.OrdinalIgnoreCase) && _currentPath.Length > Virtual3D.Core.ProjectInfo.CurrentProjectPath.Length)
+            if (parent != null && IsUnderProjectRoot(parent))
+                NavigateTo(parent);
+        }
+
+        private void RebuildFolderTreeRoot()
+        {
+            if (string.IsNullOrEmpty(_projectRoot) || !Directory.Exists(_projectRoot))
             {
-                _currentPath = parent;
-                Refresh();
+                _folderTree.SetRoots(Array.Empty<DirectoryInfo>(), force: true);
+                return;
+            }
+
+            var root = new DirectoryInfo(_projectRoot);
+            _folderTree.SetRoots(new[] { root }, force: true);
+            _folderProvider.SetExpanded(root, true);
+            SyncFolderTreeSelection(_currentPath);
+        }
+
+        private void RefreshFolderTree()
+        {
+            // Force re-query of children (new folders from create/delete).
+            _folderTree.RequestRebuild();
+            SyncFolderTreeSelection(_currentPath);
+        }
+
+        private void SyncFolderTreeSelection(string path)
+        {
+            if (string.IsNullOrEmpty(_projectRoot) || !Directory.Exists(_projectRoot))
+                return;
+
+            string target = NormalizeDir(path);
+            if (!IsUnderProjectRoot(target))
+                target = _projectRoot;
+
+            _syncingTree = true;
+            try
+            {
+                // Expand every ancestor from project root → target.
+                var chain = new List<DirectoryInfo>();
+                var cur = new DirectoryInfo(target);
+                var root = new DirectoryInfo(_projectRoot);
+                while (true)
+                {
+                    chain.Add(cur);
+                    if (string.Equals(NormalizeDir(cur.FullName), _projectRoot, StringComparison.OrdinalIgnoreCase))
+                        break;
+                    var parent = cur.Parent;
+                    if (parent == null)
+                        break;
+                    cur = parent;
+                    if (!IsUnderProjectRoot(cur.FullName))
+                        break;
+                }
+                chain.Reverse();
+
+                foreach (var dir in chain)
+                    _folderProvider.SetExpanded(dir, true);
+
+                var selected = chain.Count > 0 ? chain[^1] : root;
+                _folderTree.SetSelected(selected);
+                _folderTree.RequestRebuild();
+
+                float y = _folderTree.GetItemContentY(selected);
+                if (y >= 0f)
+                    _treeScroll.ScrollToContentY(y, _folderTree.RowHeight);
+            }
+            finally
+            {
+                _syncingTree = false;
+            }
+        }
+
+        private bool IsUnderProjectRoot(string path)
+        {
+            string n = NormalizeDir(path);
+            if (string.IsNullOrEmpty(n) || string.IsNullOrEmpty(_projectRoot))
+                return false;
+            return n.StartsWith(_projectRoot, StringComparison.OrdinalIgnoreCase)
+                && (n.Length == _projectRoot.Length
+                    || n[_projectRoot.Length] == Path.DirectorySeparatorChar
+                    || n[_projectRoot.Length] == Path.AltDirectorySeparatorChar);
+        }
+
+        private static string NormalizeDir(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return "";
+            try
+            {
+                return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch
+            {
+                return path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
         }
 
@@ -580,6 +785,88 @@ namespace VirtualEditor.UI
             };
 
             OwnerUI?.AddOverlay(dropdown);
+        }
+    }
+
+    /// <summary>
+    /// Project-rooted folder-only tree for the Content Browser. Cannot navigate above the project path.
+    /// </summary>
+    public sealed class ContentFolderTreeProvider : ITreeProvider<DirectoryInfo>
+    {
+        private readonly HashSet<string> _expandedPaths = new(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly HashSet<string> SkipFolderNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "bin", "obj", ".git", ".vs", ".svn", ".hg", "node_modules", "temp"
+        };
+
+        public string GetLabel(DirectoryInfo item)
+        {
+            if (item == null) return "";
+            string projectRoot = NormalizeDir(ProjectInfo.CurrentProjectPath);
+            if (!string.IsNullOrEmpty(projectRoot)
+                && string.Equals(NormalizeDir(item.FullName), projectRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return item.Name; // project folder name (e.g. MyProject)
+            }
+            return item.Name;
+        }
+
+        public IEnumerable<DirectoryInfo> GetChildren(DirectoryInfo item)
+        {
+            if (item == null || !item.Exists)
+                return Enumerable.Empty<DirectoryInfo>();
+
+            try
+            {
+                return item.EnumerateDirectories()
+                    .Where(d => !SkipFolderNames.Contains(d.Name) && !d.Attributes.HasFlag(FileAttributes.Hidden))
+                    .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return Enumerable.Empty<DirectoryInfo>();
+            }
+        }
+
+        public bool IsExpanded(DirectoryInfo item) =>
+            item != null && _expandedPaths.Contains(NormalizeDir(item.FullName));
+
+        public void SetExpanded(DirectoryInfo item, bool expanded)
+        {
+            if (item == null) return;
+            string key = NormalizeDir(item.FullName);
+            if (expanded) _expandedPaths.Add(key);
+            else _expandedPaths.Remove(key);
+        }
+
+        public bool HasChildren(DirectoryInfo item)
+        {
+            if (item == null || !item.Exists) return false;
+            try
+            {
+                return item.EnumerateDirectories()
+                    .Any(d => !SkipFolderNames.Contains(d.Name) && !d.Attributes.HasFlag(FileAttributes.Hidden));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public Tex2D? GetIcon(DirectoryInfo item) => ProceduralIcons.Folder;
+
+        private static string NormalizeDir(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            try
+            {
+                return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch
+            {
+                return path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
         }
     }
 }

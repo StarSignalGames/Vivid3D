@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Virtual3D.World;
+using Virtual3D.World.Modifiers;
 using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.Draw.Particles;
@@ -94,6 +95,13 @@ namespace Virtual3D.Core
             public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
         }
 
+        public class ModifierData
+        {
+            public string Type { get; set; } = "";
+            public bool IsApplied { get; set; }
+            public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
+        }
+
         public class NodeData
         {
             public string Name { get; set; } = "Node";
@@ -129,6 +137,7 @@ namespace Virtual3D.Core
             public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
             public List<ComponentData> Components { get; set; } = new List<ComponentData>();
             public List<ComponentData> Interactions { get; set; } = new List<ComponentData>();
+            public List<ModifierData> Modifiers { get; set; } = new List<ModifierData>();
             public List<NodeData> Children { get; set; } = new List<NodeData>();
             /// <summary>
             /// User nodes parented under a GameNode runtime mesh root (e.g. ParticleFX on an FBX).
@@ -1377,6 +1386,7 @@ namespace Virtual3D.Core
                 var tempGraph = new GameGraph();
                 tempGraph.AddRoot(node);
                 ResolveDeferredReferences(tempGraph);
+                FinalizeModifiersAfterLoad(tempGraph);
                 tempGraph.RemoveRoot(node);
 
                 if (assignNewStableIds)
@@ -1723,6 +1733,7 @@ namespace Virtual3D.Core
 
                 // Resolve any references once all nodes exist in the graph
                 ResolveDeferredReferences(graph);
+                FinalizeModifiersAfterLoad(graph);
 
                 graph.UpdateAnimationMatrices();
                 graph.IsDirty = true;
@@ -1926,6 +1937,9 @@ namespace Virtual3D.Core
             foreach (var interaction in node.Interactions)
                 data.Interactions.Add(SerializeInteraction(interaction));
 
+            foreach (var modifier in node.Modifiers)
+                data.Modifiers.Add(SerializeModifier(modifier));
+
             if (node is GameNode gameNode)
             {
                 if (gameNode.IsPlayer)
@@ -2013,6 +2027,226 @@ namespace Virtual3D.Core
             }
 
             return data;
+        }
+
+        private static ModifierData SerializeModifier(NodeModifier modifier)
+        {
+            var data = new ModifierData
+            {
+                Type = modifier.GetType().Name,
+                IsApplied = modifier.IsApplied
+            };
+
+            var modifierType = modifier.GetType();
+            var props = modifierType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .GroupBy(p => p.Name)
+                .Select(g => g.First());
+
+            foreach (var prop in props)
+            {
+                if (!prop.CanRead || !prop.CanWrite) continue;
+                if (prop.Name == nameof(NodeModifier.Source)
+                    || prop.Name == nameof(NodeModifier.Name)
+                    || prop.Name == nameof(NodeModifier.DisplayName)
+                    || prop.Name == nameof(NodeModifier.IsApplied)
+                    || prop.Name == nameof(NodeModifier.SuspendRebuild))
+                    continue;
+                if (prop.DeclaringType == typeof(object)) continue;
+
+                // Always persist OwnedInstanceIds even though it is Browsable(false).
+                bool forcePersist = string.Equals(prop.Name, "OwnedInstanceIds", StringComparison.Ordinal);
+                if (!forcePersist && Attribute.IsDefined(prop, typeof(BrowsableAttribute)))
+                {
+                    var browsable = prop.GetCustomAttribute<BrowsableAttribute>();
+                    if (browsable != null && !browsable.Browsable) continue;
+                }
+
+                var val = prop.GetValue(modifier);
+                if (val == null) continue;
+
+                if (val is System.Collections.IList list && prop.PropertyType != typeof(string))
+                {
+                    var items = new List<object?>();
+                    foreach (var item in list)
+                        items.Add(item);
+                    data.Properties[prop.Name] = items;
+                    continue;
+                }
+
+                if (!IsSerializableType(prop.PropertyType)) continue;
+
+                var serializedVal = SerializePropertyVal(val);
+                if (serializedVal != null)
+                    data.Properties[prop.Name] = serializedVal;
+            }
+
+            return data;
+        }
+
+        private static NodeModifier? DeserializeModifier(ModifierData data)
+        {
+            try
+            {
+                Type? modType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
+                if (modType == null)
+                {
+                    modType = Type.GetType(data.Type) ??
+                              AppDomain.CurrentDomain.GetAssemblies()
+                              .Select(a =>
+                                  a.GetType(data.Type)
+                                  ?? a.GetType("Virtual3D.World.Modifiers." + data.Type)
+                                  ?? a.GetType("VirtualEditor.Modifiers." + data.Type))
+                              .FirstOrDefault(t => t != null);
+                }
+
+                if (modType == null || !typeof(NodeModifier).IsAssignableFrom(modType))
+                {
+                    Console.WriteLine($"[SceneSerializer] Warning: Could not resolve NodeModifier type '{data.Type}'.");
+                    return null;
+                }
+
+                var modifier = (NodeModifier)Activator.CreateInstance(modType)!;
+                modifier.SuspendRebuild = true;
+                modifier.IsApplied = data.IsApplied;
+
+                var props = modType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .GroupBy(p => p.Name)
+                    .Select(g => g.First());
+
+                foreach (var prop in props)
+                {
+                    if (!prop.CanWrite) continue;
+                    if (prop.Name == nameof(NodeModifier.Source)
+                        || prop.Name == nameof(NodeModifier.Name)
+                        || prop.Name == nameof(NodeModifier.DisplayName)
+                        || prop.Name == nameof(NodeModifier.IsApplied)
+                        || prop.Name == nameof(NodeModifier.SuspendRebuild))
+                        continue;
+                    if (!data.Properties.TryGetValue(prop.Name, out var val) || val == null) continue;
+
+                    try
+                    {
+                        if (prop.PropertyType == typeof(List<string>)
+                            || (prop.PropertyType.IsGenericType
+                                && prop.PropertyType.GetGenericTypeDefinition() == typeof(List<>)
+                                && prop.PropertyType.GetGenericArguments()[0] == typeof(string)))
+                        {
+                            var list = new List<string>();
+                            if (val is JsonElement jeList && jeList.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var el in jeList.EnumerateArray())
+                                {
+                                    string? s = el.ValueKind == JsonValueKind.String ? el.GetString() : el.ToString();
+                                    if (!string.IsNullOrEmpty(s))
+                                        list.Add(s);
+                                }
+                            }
+                            else if (val is System.Collections.IEnumerable enumerable && val is not string)
+                            {
+                                foreach (var item in enumerable)
+                                {
+                                    string? s = item?.ToString();
+                                    if (!string.IsNullOrEmpty(s))
+                                        list.Add(s);
+                                }
+                            }
+                            prop.SetValue(modifier, list);
+                            continue;
+                        }
+
+                        object? convertedVal = null;
+                        if (prop.PropertyType == typeof(Vector2))
+                        {
+                            var v2Data = JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
+                            if (v2Data != null) convertedVal = v2Data.ToVector2();
+                        }
+                        else if (prop.PropertyType == typeof(Vector3))
+                        {
+                            var v3Data = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
+                            if (v3Data != null) convertedVal = v3Data.ToVector3();
+                        }
+                        else if (prop.PropertyType == typeof(Vector4))
+                        {
+                            var v4Data = JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
+                            if (v4Data != null) convertedVal = v4Data.ToVector4();
+                        }
+                        else if (prop.PropertyType.IsEnum)
+                        {
+                            if (val is JsonElement eje)
+                            {
+                                if (eje.ValueKind == JsonValueKind.Number)
+                                    convertedVal = Enum.ToObject(prop.PropertyType, eje.GetInt32());
+                                else
+                                {
+                                    string? enumStr = eje.ValueKind == JsonValueKind.String ? eje.GetString() : eje.ToString();
+                                    if (!string.IsNullOrEmpty(enumStr))
+                                        convertedVal = Enum.Parse(prop.PropertyType, enumStr, true);
+                                }
+                            }
+                            else if (val is int ei)
+                                convertedVal = Enum.ToObject(prop.PropertyType, ei);
+                            else if (val is long el)
+                                convertedVal = Enum.ToObject(prop.PropertyType, el);
+                            else
+                            {
+                                string? enumStr = val.ToString();
+                                if (!string.IsNullOrEmpty(enumStr))
+                                    convertedVal = Enum.Parse(prop.PropertyType, enumStr, true);
+                            }
+                        }
+                        else if (val is JsonElement je)
+                        {
+                            if (prop.PropertyType == typeof(string)) convertedVal = je.GetString();
+                            else if (prop.PropertyType == typeof(bool)) convertedVal = je.GetBoolean();
+                            else if (prop.PropertyType == typeof(int)) convertedVal = je.GetInt32();
+                            else if (prop.PropertyType == typeof(float)) convertedVal = (float)je.GetDouble();
+                            else if (prop.PropertyType == typeof(double)) convertedVal = je.GetDouble();
+                            else convertedVal = JsonSerializer.Deserialize(je.GetRawText(), prop.PropertyType);
+                        }
+                        else
+                        {
+                            convertedVal = Convert.ChangeType(val.ToString(), prop.PropertyType);
+                        }
+
+                        if (convertedVal != null)
+                            prop.SetValue(modifier, convertedVal);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] Warning: Failed to set property {prop.Name} on modifier {data.Type}: {ex.Message}");
+                    }
+                }
+
+                return modifier;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error deserializing modifier {data.Type}: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static void FinalizeModifiersAfterLoad(GameGraph graph)
+        {
+            if (graph == null) return;
+
+            void Walk(GraphNode n)
+            {
+                if (n.Modifiers.Count > 0)
+                {
+                    foreach (var mod in n.Modifiers)
+                    {
+                        if (!ReferenceEquals(mod.Source, n))
+                            mod.AttachTo(n);
+                        mod.OnAfterSceneLoad();
+                    }
+                }
+                foreach (var c in n.Children.OfType<GraphNode>())
+                    Walk(c);
+            }
+
+            foreach (var r in graph.Roots)
+                Walk(r);
         }
 
         private static ComponentData SerializeComponent(NodeComponent comp)
@@ -2921,6 +3155,16 @@ namespace Virtual3D.Core
                     // Legacy: UseOnce used to live on NodeInteraction Properties — promote to the node.
                     if (ixData != null && GetPropBool(ixData.Properties, "UseOnce", false))
                         node.UseOnce = true;
+                }
+            }
+
+            if (data.Modifiers != null && data.Modifiers.Count > 0)
+            {
+                foreach (var modData in data.Modifiers)
+                {
+                    var modifier = DeserializeModifier(modData);
+                    if (modifier != null)
+                        node.AddModifierInternal(modifier);
                 }
             }
 

@@ -63,6 +63,9 @@ namespace Game
                 if (!File.Exists(infoPath) || string.IsNullOrWhiteSpace(File.ReadAllText(infoPath)))
                     File.WriteAllText(infoPath, "States/GameMain.cs\n");
 
+                EngineSettings.Load(projectPath);
+                EngineSettings.Save(projectPath);
+
                 EditorGlobals.RefreshGameProject(projectPath);
                 return true;
             }

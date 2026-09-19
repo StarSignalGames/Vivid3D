@@ -2,6 +2,7 @@
 — Select Preset —
 (Context Assigned)
 (Identity Matrix)
+ (+{0})
 [ Back ]
 {0:0.#} KB
 {0:0.#} MB
@@ -95,6 +96,29 @@ Applies to the whole editor window (SceneView + UI). Saved in editor config, not
 Defaults follow Windows HDR guidance: paper white ~200 nits (SDR ref), peak 1000, UI scale 1.
 Apply
 Apply a boolean CSG operation between two mesh nodes.
+Array
+Array-duplicate the selected node as instances
+ArrayAxis
+ArrayAxis.X
+ArrayAxis.Y
+ArrayAxis.Z
+ArrayBoundsSnap
+ArrayBoundsSnap.Custom
+ArrayBoundsSnap.FullX
+ArrayBoundsSnap.HalfX
+ArrayBoundsSnap.FullY
+ArrayBoundsSnap.HalfY
+ArrayBoundsSnap.FullZ
+ArrayBoundsSnap.HalfZ
+ArrayBoundsSnap.FullXYZ
+ArrayBoundsSnap.HalfXYZ
+ArrayMode
+ArrayMode.Linear
+ArrayMode.Radial
+ArrayOrientation
+ArrayOrientation.FaceCenter
+ArrayOrientation.Keep
+Offset Amount
 Audio Scrub: Off
 Audio Scrub: On
 Author 3D particle effects with scene preview and docking layout.
@@ -326,6 +350,7 @@ Enable Shadows
 Enable Volumetric Clouds
 Enable Volumetric Fog
 Enter valid dimensions to see mesh summary.
+Engine Settings
 Environment
 Environment Intensity
 Environment Type
@@ -555,6 +580,7 @@ Metallic Scale
 Tactical Soft
 Mode
 Model Files
+Modifiers
 Mountains
 MsaaQuality
 MsaaQuality.Off
@@ -591,6 +617,7 @@ No passes found in:
 No Project
 No project selected
 No scene loaded.
+No selection
 No skeletal mesh in {0}. Load the mesh FBX first.
 No UI host for file browser.
 No workspaces match your search.
@@ -939,6 +966,12 @@ Drop albedo
 Drop normal (optional)
 Size
 Textures
+Texture Quality
+TextureQuality
+TextureQuality.High
+TextureQuality.Low
+TextureQuality.Mid
+TextureQuality.Ultra
 Normal Map
 TerrainEditMode
 TerrainEditMode.Paint

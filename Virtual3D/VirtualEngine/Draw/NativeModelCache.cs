@@ -48,12 +48,18 @@ namespace Virtual3D.Draw
         {
             if (model.RootNode == null) return;
 
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Console.WriteLine($"[NativeModelCache] Save START → {cachePath} (mats={model.Materials.Count}, meshes={model.Meshes.Count})");
+            Console.Out.Flush();
+
             using (var bw = new BinaryWriter(File.Create(cachePath)))
             {
                 bw.Write(Magic);
                 bw.Write(CurrentVersion);
 
                 // 1. Materials
+                Console.WriteLine($"[NativeModelCache] writing materials ({model.Materials.Count})...");
+                Console.Out.Flush();
                 bw.Write(model.Materials.Count);
                 foreach (var mat in model.Materials)
                 {
@@ -79,6 +85,8 @@ namespace Virtual3D.Draw
                 }
 
                 // 2. Meshes
+                Console.WriteLine($"[NativeModelCache] writing meshes ({model.Meshes.Count})...");
+                Console.Out.Flush();
                 bw.Write(model.Meshes.Count);
                 // Group UNIQUE meshes by (vCount, iCount) + their computed hash for fast lookups
                 var meshBuckets = new Dictionary<(int vCount, int iCount), List<(int index, long hash)>>();
@@ -90,9 +98,13 @@ namespace Virtual3D.Draw
                     int iCount = mesh.Indices.Length;
                     var bucketKey = (vCount, iCount);
 
+                    Console.WriteLine($"[NativeModelCache]   mesh {i + 1}/{model.Meshes.Count}: verts={vCount}, indices={iCount}, id={mesh.MeshId}");
+                    Console.Out.Flush();
+
                     bool foundDuplicate = false;
-                    
-                    // We only compute the hash for THIS mesh once
+
+                    // Hash/sample without requiring a second full copy when possible; still need
+                    // contiguous bytes for Write. For huge meshes ToArray is the serialization source.
                     byte[] vBytes = MemoryMarshal.AsBytes(mesh.Vertices.AsSpan()).ToArray();
                     byte[] iBytes = MemoryMarshal.AsBytes(mesh.Indices.AsSpan()).ToArray();
                     long currentHash = CalculateHash(vBytes, iBytes);
@@ -199,11 +211,16 @@ namespace Virtual3D.Draw
                 }
 
                 // 5. Hierarchy
+                Console.WriteLine($"[NativeModelCache] writing hierarchy...");
+                Console.Out.Flush();
                 var matMapping = new Dictionary<Material, int>();
                 for (int i = 0; i < model.Materials.Count; i++) matMapping[model.Materials[i]] = i;
                 
                 SaveNodeRecursive(bw, model.RootNode, matMapping);
             }
+
+            Console.WriteLine($"[NativeModelCache] Save DONE in {sw.Elapsed.TotalMilliseconds:F0}ms → {cachePath}");
+            Console.Out.Flush();
         }
 
         private static void SaveNodeRecursive(BinaryWriter bw, GraphNode node, Dictionary<Material, int> matMapping)
@@ -287,7 +304,7 @@ namespace Virtual3D.Draw
 
             try
             {
-                var tex = ResourceManager.LoadTexture(path);
+                var tex = ResourceManager.LoadTexture(path, forGuiPreview: false, applyTextureQuality: true);
                 EngineDiagnostics.LogTextureLoaded("NativeModelCache", mapType, path);
                 model.LoadedTextures.Add(tex);
                 return tex;
@@ -845,19 +862,19 @@ namespace Virtual3D.Draw
                 long hash = currentHash;
                 int len = data.Length;
                 hash = hash * 31 + len;
-                
+
                 if (len > 0)
                 {
-                    // Hash start, middle, and end to be extremely fast but robust
+                    // Use long math for mid/quarter indices — 3*len overflows int above ~715MB
+                    // (common for high-poly FBX vertex buffers) and throws IndexOutOfRangeException.
                     hash = hash * 31 + data[0];
                     hash = hash * 31 + data[len / 2];
                     hash = hash * 31 + data[len - 1];
-                    
-                    // Add a few more points for entropy
+
                     if (len > 100)
                     {
                         hash = hash * 31 + data[len / 4];
-                        hash = hash * 31 + data[3 * len / 4];
+                        hash = hash * 31 + data[(int)(3L * len / 4)];
                     }
                 }
                 return hash;

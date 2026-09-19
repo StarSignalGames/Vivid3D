@@ -35,6 +35,12 @@ namespace Virtual3D.IO
             if (!Directory.Exists(outputDir))
                 Directory.CreateDirectory(outputDir);
 
+            // Ensure project engine settings are loaded and present so TextureQuality cooks match the pack.
+            EngineSettings.Load(sourceDir);
+            string settingsPath = Path.Combine(sourceDir, EngineSettings.FileName);
+            if (!File.Exists(settingsPath))
+                EngineSettings.Save(sourceDir);
+
             string contentPath = Path.Combine(outputDir, "data.content");
             string indexPath = Path.Combine(outputDir, "data.index");
             string logPath = Path.Combine(outputDir, "buildlog.txt");
@@ -101,7 +107,7 @@ namespace Virtual3D.IO
                     }
 
                     if (!string.IsNullOrEmpty(relativeTex)
-                        && TexDiskCache.TryLoad(file, out _, out _, out _)
+                        && TexDiskCache.TryLoad(file, out _, out _, out _, EngineSettings.Current.TextureQuality)
                         && File.Exists(texPhysical))
                     {
                         if (included.Add(relativeTex))
@@ -574,23 +580,24 @@ namespace Virtual3D.IO
         }
 
         /// <summary>
-        /// Ensures a current VTEX sidecar exists beside <paramref name="file"/> (cooks if missing/stale).
+        /// Ensures a current VTEX sidecar exists beside <paramref name="file"/> (cooks if missing/stale/wrong quality).
         /// </summary>
         private static void EnsureTextureSidecar(string file, string relativePath)
         {
-            if (TexDiskCache.TryLoad(file, out _, out _, out _))
+            TextureQuality quality = EngineSettings.Current.TextureQuality;
+            if (TexDiskCache.TryLoad(file, out _, out _, out _, quality))
                 return;
 
             string cachePath = TexDiskCache.GetCachePath(file);
-            string reason = !File.Exists(cachePath) ? "missing-tex" : "stale-or-invalid-tex";
-            Console.WriteLine($"[ContentSystem] Auto-Cooking texture {relativePath} ({reason})...");
+            string reason = !File.Exists(cachePath) ? "missing-tex" : "stale-or-wrong-quality-tex";
+            Console.WriteLine($"[ContentSystem] Auto-Cooking texture {relativePath} ({reason}, quality={quality})...");
             try
             {
                 using var fs = File.OpenRead(file);
                 var image = StbImageSharp.ImageResult.FromStream(fs, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
                 if (image == null || image.Data == null)
                     throw new InvalidOperationException("StbImageSharp returned no pixels.");
-                TexDiskCache.Save(file, image.Width, image.Height, image.Data);
+                TexDiskCache.Save(file, image.Width, image.Height, image.Data, quality);
             }
             catch (Exception ex)
             {

@@ -74,9 +74,10 @@
       <_SdPlatform Condition="'$(Platform)' == 'AnyCPU' or '$(Platform)' == ''">x64</_SdPlatform>
       <_SdPlatform Condition="'$(Platform)' != 'AnyCPU' and '$(Platform)' != ''">$(Platform)</_SdPlatform>
     </PropertyGroup>
+    <!-- Restore first so stale obj assets (e.g. removed PackageReferences) cannot fail the copy step. -->
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\SdWorker\SdWorker.csproj"
              Properties="Configuration=$(Configuration);Platform=$(_SdPlatform)"
-             Targets="Build" />
+             Targets="Restore;Build" />
     <PropertyGroup>
       <_SdWorkerOut>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\SdWorker\bin\$(_SdPlatform)\$(Configuration)\net11.0-windows'))</_SdWorkerOut>
       <_SdWorkerOutAny>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\SdWorker\bin\$(Configuration)\net11.0-windows'))</_SdWorkerOutAny>

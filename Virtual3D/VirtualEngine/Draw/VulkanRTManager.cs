@@ -5128,16 +5128,15 @@ namespace Virtual3D.Draw
             if (string.IsNullOrWhiteSpace(logicalPath))
                 return null;
 
-            string diskPath = ResourceManager.GetPath(logicalPath);
-            if (!File.Exists(diskPath))
+            try
             {
-                Console.WriteLine($"[VulkanRTManager] Material texture missing for '{logicalPath}' (resolved: '{diskPath}')");
+                return ResourceManager.LoadTexture(logicalPath, forGuiPreview: false, applyTextureQuality: true);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRTManager] Material texture load failed for '{logicalPath}': {ex.Message}");
                 return null;
             }
-
-            var matTex = new Tex2D(diskPath);
-            matTex.Path = logicalPath; // keep project-relative identity for cache matching
-            return matTex;
         }
 
         public int GetOrImportTexture(Tex2D? tex) 
@@ -5175,9 +5174,13 @@ namespace Virtual3D.Draw
                 {
                     // If it was previously imported as a dummy/loading texture, but is now ready, queue a re-import
                     var cachedRes = _vulkanTextures[idx];
-                    if (cachedRes.Width <= 1 && cachedRes.Height <= 1 && !tex.IsLoading && tex.Width > 1)
+                    bool sizeChanged = !tex.IsLoading
+                        && tex.Width > 0
+                        && tex.Height > 0
+                        && (cachedRes.Width != (uint)tex.Width || cachedRes.Height != (uint)tex.Height);
+                    if ((cachedRes.Width <= 1 && cachedRes.Height <= 1 && !tex.IsLoading && tex.Width > 1) || sizeChanged)
                     {
-                         Console.WriteLine($"[VulkanRTManager] Texture {tex.Path ?? "unknown"} is now ready ({tex.Width}x{tex.Height}), queueing re-import to index {idx}...");
+                         Console.WriteLine($"[VulkanRTManager] Texture {tex.Path ?? "unknown"} needs re-import ({tex.Width}x{tex.Height}, was {cachedRes.Width}x{cachedRes.Height}), queueing to index {idx}...");
                          // Always defer — never call ImportTextureInternal here, it does a SafeSubmit
                          // which can race with the background render task.
                          _pendingImports[tex] = idx;
@@ -5315,11 +5318,7 @@ namespace Virtual3D.Draw
             }
         }
 
-        /// <summary>
-        /// Cap material GPU uploads so scenes with many 4K maps (e.g. HWScene Room1)
-        /// do not exhaust device-local memory. Full-res source pixels stay on CPU.
-        /// </summary>
-        private const uint MaxMaterialTextureDimension = 2048;
+        // Material resolution is owned by EngineSettings.TextureQuality / .tex cook — trust uploaded pixels.
 
         private static byte[] DownscaleRgba8(byte[] src, int srcW, int srcH, int dstW, int dstH)
         {
@@ -5438,13 +5437,6 @@ namespace Virtual3D.Draw
 
             uint w = (uint)srcW;
             uint h = (uint)srcH;
-            if (w > MaxMaterialTextureDimension || h > MaxMaterialTextureDimension)
-            {
-                float scale = Math.Min(MaxMaterialTextureDimension / (float)w, MaxMaterialTextureDimension / (float)h);
-                w = Math.Max(1u, (uint)(w * scale));
-                h = Math.Max(1u, (uint)(h * scale));
-                Console.WriteLine($"[VulkanRTManager] Capping texture {tex.Path ?? "unknown"} from {srcW}x{srcH} to {w}x{h} for GPU import.");
-            }
 
             byte[] pixels = DownscaleRgba8(srcPixels, srcW, srcH, (int)w, (int)h);
             const Format format = Format.R8G8B8A8Unorm;

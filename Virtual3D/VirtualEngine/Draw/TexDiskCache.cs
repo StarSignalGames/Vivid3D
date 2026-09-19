@@ -10,14 +10,17 @@ namespace Virtual3D.Draw
     /// <summary>
     /// Sidecar disk cache for project textures: beside the source as <c>*.tex</c>
     /// (or under LocalAppData when the project lives in Program Files), holding an
-    /// uncompressed RGBA8 chunk capped at 2K for fast reloads.
+    /// uncompressed RGBA8 chunk. Model textures store <see cref="TextureQuality"/> so
+    /// quality changes invalidate the cache.
     /// </summary>
     public static class TexDiskCache
     {
-        public const uint MaxDimension = 2048;
-        /// <summary>v1 = RGB8 (alpha discarded — caused black boxes on transparent UI/HUD). v2 = RGBA8.</summary>
-        private const uint Version = 2;
+        /// <summary>v1 = RGB8 (rejected). v2 = RGBA8 no quality. v3 = RGBA8 + TextureQuality.</summary>
+        private const uint VersionV2 = 2;
+        private const uint VersionV3 = 3;
         private const uint LegacyRgbVersion = 1;
+        private const int HeaderSizeV2 = 16;
+        private const int HeaderSizeV3 = 20;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("VTEX");
 
         /// <summary>
@@ -51,10 +54,15 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Tries to load RGBA8 pixels from the sidecar <c>.tex</c> next to <paramref name="sourcePath"/>.
-        /// Returns false if missing, stale, or invalid. Legacy v1 RGB caches are ignored so they
-        /// rebuild as v2 with correct alpha (transparent UI/HUD textures).
+        /// When <paramref name="requiredQuality"/> is set, caches cooked at a different quality are ignored.
+        /// Legacy v1 RGB caches are ignored. v2 caches are treated as <see cref="TextureQuality.Ultra"/>.
         /// </summary>
-        public static bool TryLoad(string sourcePath, out int width, out int height, out byte[] rgba)
+        public static bool TryLoad(
+            string sourcePath,
+            out int width,
+            out int height,
+            out byte[] rgba,
+            TextureQuality? requiredQuality = null)
         {
             width = 0;
             height = 0;
@@ -75,8 +83,11 @@ namespace Virtual3D.Draw
                             continue;
                     }
 
-                    if (TryLoadFromBytes(File.ReadAllBytes(cachePath), out width, out height, out rgba))
+                    if (TryLoadFromBytes(File.ReadAllBytes(cachePath), out width, out height, out rgba, out TextureQuality cachedQuality)
+                        && MatchesRequiredQuality(cachedQuality, requiredQuality))
+                    {
                         return true;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -91,15 +102,28 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Parses a VTEX v2 chunk (content-pack / VFS payload under the source image key).
+        /// Parses a VTEX chunk (content-pack / VFS payload).
         /// </summary>
         public static bool TryLoadFromBytes(byte[]? chunk, out int width, out int height, out byte[] rgba)
+            => TryLoadFromBytes(chunk, out width, out height, out rgba, out _);
+
+        /// <summary>
+        /// Parses a VTEX chunk and reports the cooked <see cref="TextureQuality"/>.
+        /// v2 caches report <see cref="TextureQuality.Ultra"/>.
+        /// </summary>
+        public static bool TryLoadFromBytes(
+            byte[]? chunk,
+            out int width,
+            out int height,
+            out byte[] rgba,
+            out TextureQuality quality)
         {
             width = 0;
             height = 0;
             rgba = Array.Empty<byte>();
+            quality = TextureQuality.Ultra;
 
-            if (chunk == null || chunk.Length < 16)
+            if (chunk == null || chunk.Length < HeaderSizeV2)
                 return false;
 
             try
@@ -108,11 +132,29 @@ namespace Virtual3D.Draw
                     return false;
 
                 uint version = BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(4));
-                // Skip legacy RGB caches — they force A=255 and turn transparent PNGs into black boxes.
                 if (version == LegacyRgbVersion)
                     return false;
-                if (version != Version)
+
+                int headerSize;
+                if (version == VersionV3)
+                {
+                    headerSize = HeaderSizeV3;
+                    if (chunk.Length < headerSize)
+                        return false;
+                    uint rawQuality = BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(16));
+                    if (rawQuality > (uint)TextureQuality.Low)
+                        return false;
+                    quality = (TextureQuality)rawQuality;
+                }
+                else if (version == VersionV2)
+                {
+                    headerSize = HeaderSizeV2;
+                    quality = TextureQuality.Ultra;
+                }
+                else
+                {
                     return false;
+                }
 
                 width = (int)BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(8));
                 height = (int)BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(12));
@@ -120,11 +162,11 @@ namespace Virtual3D.Draw
                     return false;
 
                 long rgbaBytes = (long)width * height * 4;
-                if (16 + rgbaBytes != chunk.Length)
+                if (headerSize + rgbaBytes != chunk.Length)
                     return false;
 
                 rgba = new byte[rgbaBytes];
-                Buffer.BlockCopy(chunk, 16, rgba, 0, (int)rgbaBytes);
+                Buffer.BlockCopy(chunk, headerSize, rgba, 0, (int)rgbaBytes);
                 return true;
             }
             catch (Exception ex)
@@ -133,6 +175,7 @@ namespace Virtual3D.Draw
                 width = 0;
                 height = 0;
                 rgba = Array.Empty<byte>();
+                quality = TextureQuality.Ultra;
                 return false;
             }
         }
@@ -151,10 +194,41 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Writes a 2K-capped RGBA8 sidecar beside <paramref name="sourcePath"/>.
-        /// <paramref name="rgba"/> must be tightly packed RGBA8 for <paramref name="width"/>×<paramref name="height"/>.
+        /// Cooks <paramref name="rgba"/> to the active quality scale and returns the scaled buffer.
         /// </summary>
-        public static void Save(string sourcePath, int width, int height, byte[] rgba)
+        public static byte[] CookRgba8(
+            byte[] rgba,
+            int width,
+            int height,
+            TextureQuality quality,
+            out int outW,
+            out int outH)
+        {
+            outW = width;
+            outH = height;
+            if (rgba == null || width <= 0 || height <= 0)
+            {
+                outW = Math.Max(1, outW);
+                outH = Math.Max(1, outH);
+                return rgba ?? Array.Empty<byte>();
+            }
+
+            int divisor = EngineSettings.GetScaleDivisor(quality);
+            if (divisor <= 1)
+                return rgba;
+
+            outW = Math.Max(1, width / divisor);
+            outH = Math.Max(1, height / divisor);
+            if (outW == width && outH == height)
+                return rgba;
+
+            return DownscaleRgba8(rgba, width, height, outW, outH);
+        }
+
+        /// <summary>
+        /// Writes an RGBA8 sidecar beside <paramref name="sourcePath"/> at <paramref name="quality"/>.
+        /// </summary>
+        public static void Save(string sourcePath, int width, int height, byte[] rgba, TextureQuality quality = TextureQuality.Ultra)
         {
             if (string.IsNullOrEmpty(sourcePath) || rgba == null || width <= 0 || height <= 0)
                 return;
@@ -165,28 +239,18 @@ namespace Virtual3D.Draw
 
             try
             {
-                int outW = width;
-                int outH = height;
-                byte[] pixels = rgba;
-
-                if (outW > MaxDimension || outH > MaxDimension)
-                {
-                    float scale = Math.Min(MaxDimension / (float)outW, MaxDimension / (float)outH);
-                    outW = Math.Max(1, (int)(outW * scale));
-                    outH = Math.Max(1, (int)(outH * scale));
-                    pixels = DownscaleRgba8(rgba, width, height, outW, outH);
-                }
-
+                byte[] pixels = CookRgba8(rgba, width, height, quality, out int outW, out int outH);
                 int rgbaLen = outW * outH * 4;
                 if (pixels.Length < rgbaLen)
                     return;
 
-                byte[] chunk = new byte[16 + rgbaLen];
+                byte[] chunk = new byte[HeaderSizeV3 + rgbaLen];
                 Magic.CopyTo(chunk, 0);
-                BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(4), Version);
+                BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(4), VersionV3);
                 BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(8), (uint)outW);
                 BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(12), (uint)outH);
-                Buffer.BlockCopy(pixels, 0, chunk, 16, rgbaLen);
+                BinaryPrimitives.WriteUInt32LittleEndian(chunk.AsSpan(16), (uint)quality);
+                Buffer.BlockCopy(pixels, 0, chunk, HeaderSizeV3, rgbaLen);
 
                 string? dir = Path.GetDirectoryName(cachePath);
                 if (!string.IsNullOrEmpty(dir))
@@ -195,7 +259,7 @@ namespace Virtual3D.Draw
                 string tmpPath = cachePath + ".tmp";
                 File.WriteAllBytes(tmpPath, chunk);
                 File.Move(tmpPath, cachePath, overwrite: true);
-                Console.WriteLine($"[TexDiskCache] Saved {cachePath} ({outW}x{outH} RGBA, {chunk.Length / 1024} KB)");
+                Console.WriteLine($"[TexDiskCache] Saved {cachePath} ({outW}x{outH} RGBA, quality={quality}, {chunk.Length / 1024} KB)");
             }
             catch (Exception ex)
             {
@@ -211,13 +275,19 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>Fire-and-forget save so decode paths stay responsive.</summary>
-        public static void SaveAsync(string sourcePath, int width, int height, byte[] rgba)
+        public static void SaveAsync(string sourcePath, int width, int height, byte[] rgba, TextureQuality quality = TextureQuality.Ultra)
         {
             if (string.IsNullOrEmpty(sourcePath) || rgba == null)
                 return;
 
-            // Copy reference is fine — callers retain pixel buffers after SetLoadingData.
-            System.Threading.Tasks.Task.Run(() => Save(sourcePath, width, height, rgba));
+            System.Threading.Tasks.Task.Run(() => Save(sourcePath, width, height, rgba, quality));
+        }
+
+        private static bool MatchesRequiredQuality(TextureQuality cached, TextureQuality? required)
+        {
+            if (required == null)
+                return true;
+            return cached == required.Value;
         }
 
         private static byte[] DownscaleRgba8(byte[] src, int srcW, int srcH, int dstW, int dstH)

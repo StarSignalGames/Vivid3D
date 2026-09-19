@@ -27,6 +27,7 @@ namespace VirtualEditor.States
             Editor.BeginSplash();
 
             EditorGlobals.RefreshGameProject();
+            ProjectInfo.EnsureProjectInfo(ProjectInfo.CurrentProjectPath);
 
             Virtual3D.Core.GameManager.Initialize(Window.ClientSize.X, Window.ClientSize.Y);
 
@@ -280,12 +281,14 @@ namespace VirtualEditor.States
                 Description = Loc.T("Choose the root folder of your game project"),
                 InitialPath = ProjectInfo.CurrentProjectPath,
                 SelectButtonText = Loc.T("Select Project"),
-                HighlightProjectRoots = true
+                HighlightProjectRoots = true,
+                AutoCreateMissingProjectInfo = true
             }, path =>
             {
                 if (string.IsNullOrWhiteSpace(path))
                     return;
 
+                ProjectInfo.EnsureProjectInfo(path);
                 ProjectInfo.CurrentProjectPath = path;
                 _hubView?.SetProjectPath(path);
 
