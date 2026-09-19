@@ -1,3 +1,7 @@
+19/09/2026 - Rain under a roof: wrap slides to the nearest lip (streaks in the opening); volume haze stays off while sheltered (no sky-distance fog wall)
+19/09/2026 - Content Browser: last folder path is restored per project after editor restart
+19/09/2026 - Rain under a bridge: hide the whole roof column (no recycle-onto-deck flashes); cull before streaks poke through the slab
+19/09/2026 - Rain under roofs/bridges: mid-air height cull + no wrap-back under the deck; volume/lens shelter; streaks depth-fade so they do not draw through the underside
 19/09/2026 - Bevel Segments>1: rolling-ball fillet (cylindrical edges + spherical corners), not arcs around original verts
 19/09/2026 - Bevel Segments>1: corner patch follows edge profile arcs (spherical tri-grid), no notched cube corners
 19/09/2026 - Bevel recode: Blender offset-meet inset + poly-pattern (no original-vertex hubs); coplanar n-gon merge; live sliders; Width 0.001–0.35

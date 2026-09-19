@@ -62,7 +62,9 @@ namespace VirtualEditor.UI
             EnableScrollbar = false;
 
             _projectRoot = NormalizeDir(ProjectInfo.CurrentProjectPath);
-            _currentPath = _projectRoot;
+            _currentPath = ResolveRememberedFolder();
+            if (string.IsNullOrEmpty(_currentPath))
+                _currentPath = _projectRoot;
 
             // Use the IWindow.ToolBar for the content browser's quick-action buttons
             var contentToolBar = new IToolBar();
@@ -332,8 +334,8 @@ namespace VirtualEditor.UI
                 && !string.IsNullOrEmpty(liveRoot))
             {
                 _projectRoot = liveRoot;
-                if (!_currentPath.StartsWith(_projectRoot, StringComparison.OrdinalIgnoreCase))
-                    _currentPath = _projectRoot;
+                _currentPath = ResolveRememberedFolder();
+                _grid.CurrentPath = _currentPath;
                 RebuildFolderTreeRoot();
                 Refresh();
                 BindPathWatcher(_currentPath);
@@ -379,6 +381,31 @@ namespace VirtualEditor.UI
                 && _currentPath.Length > _projectRoot.Length;
         }
 
+        private const string FolderMemoryKey = "IContent.Folder";
+
+        private static string FolderMemoryKeyFor(string projectRoot) =>
+            string.IsNullOrEmpty(projectRoot)
+                ? FolderMemoryKey
+                : FolderMemoryKey + ":" + projectRoot;
+
+        private string ResolveRememberedFolder()
+        {
+            string fallback = string.IsNullOrEmpty(_projectRoot) ? "" : _projectRoot;
+            string? restored = BrowserPathMemory.ResolveDirectory(
+                FolderMemoryKeyFor(_projectRoot), fallback, clampToProjectRoot: true);
+            string start = NormalizeDir(restored);
+            if (string.IsNullOrEmpty(start) || !Directory.Exists(start) || !IsUnderProjectRoot(start))
+                return fallback;
+            return start;
+        }
+
+        private void RememberCurrentFolder()
+        {
+            if (string.IsNullOrEmpty(_currentPath) || !IsUnderProjectRoot(_currentPath))
+                return;
+            BrowserPathMemory.RememberFolderSelection(FolderMemoryKeyFor(_projectRoot), _currentPath);
+        }
+
         private void NavigateTo(string path, bool syncTree = true)
         {
             string normalized = NormalizeDir(path);
@@ -398,6 +425,7 @@ namespace VirtualEditor.UI
 
             _currentPath = normalized;
             _grid.CurrentPath = _currentPath;
+            RememberCurrentFolder();
             Refresh();
             BindPathWatcher(_currentPath);
             if (syncTree)

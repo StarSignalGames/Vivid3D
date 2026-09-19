@@ -37,9 +37,12 @@ bool ColumnBlocksRain(vec2 worldXz)
     vec4 hn = textureLod(uHeight, hUv, 0.0);
     float y = hn.r;
     float ny = hn.b * 2.0 - 1.0;
-    if (y <= -500.0 || y >= 4000.0 || ny <= 0.42)
+    if (y <= -500.0 || y >= 4000.0)
         return false;
-    return pc.uCamPos.y < y - 0.55;
+    // Steep walls are not roofs, but a bridge deck (ny ~ 1) is.
+    if (ny < 0.18)
+        return false;
+    return pc.uCamPos.y < y - 0.35;
 }
 
 bool CameraSheltered()
@@ -53,7 +56,7 @@ bool CameraSheltered()
     hits += ColumnBlocksRain(xz + vec2(-2.2, 0.0)) ? 1 : 0;
     hits += ColumnBlocksRain(xz + vec2(0.0, 2.2)) ? 1 : 0;
     hits += ColumnBlocksRain(xz + vec2(0.0, -2.2)) ? 1 : 0;
-    return hits >= 3;
+    return hits >= 2;
 }
 
 void main()
@@ -68,6 +71,8 @@ void main()
     float rawDepth = textureLod(uDepth, uv, 0.0).r;
     float intensity = clamp(pc.uCamPos.w, 0.0, 1.0);
 
+    // Under a roof the 220 m sky path became a fog wall. Streaks in the opening
+    // are particles; do not fill the gap with volume haze.
     if (intensity < 0.02 || CameraSheltered())
     {
         imageStore(uOut, pix, vec4(color, 1.0));

@@ -133,6 +133,72 @@ vec3 quatRotate(vec4 q, vec3 v)
     return v + q.w * t + cross(q.xyz, t);
 }
 
+bool RainColumnIsRoof(vec2 xz, float camY, vec2 mapOrigin, float mapSize)
+{
+    vec2 uv = (xz - mapOrigin) / mapSize + 0.5;
+    uv.x = 1.0 - uv.x;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+        return false;
+    float y = textureLod(uRainHeight, uv, 0.0).r;
+    return y > -500.0 && y < 4000.0 && camY < y - 0.22;
+}
+
+// When the camera is under a roof, slide the wrap box to the nearest lip so
+// streaks sit in the opening. Flatten look to XZ (looking up at the gap still
+// finds the edge). Do not shove the field past the lip into the far fog.
+vec2 RainShelteredWrapShift(vec2 wrapHxz)
+{
+    if (uSim.uRainBoxCenter.w < 0.5 || uSim.uRainMapOrigin.z < 0.5)
+        return vec2(0.0);
+    vec2 mapOrigin = uSim.uRainMapOrigin.xy;
+    float mapSize = max(1.0, uSim.uRainBoxHalfExtents.w);
+    vec2 camXz = uSim.uCameraPosition.xz;
+    float camY = uSim.uCameraPosition.y;
+    if (!RainColumnIsRoof(camXz, camY, mapOrigin, mapSize))
+        return vec2(0.0);
+
+    vec3 fwd3 = cross(uSim.uCameraRight.xyz, uSim.uCameraUp.xyz);
+    vec2 fwd = fwd3.xz;
+    vec2 right = uSim.uCameraRight.xz;
+    float f2 = dot(fwd, fwd);
+    float r2 = dot(right, right);
+    if (f2 > 1e-4)
+        fwd *= inversesqrt(f2);
+    else
+        fwd = vec2(0.0);
+    if (r2 > 1e-4)
+        right *= inversesqrt(r2);
+    else
+        right = vec2(1.0, 0.0);
+
+    float bestT = 1e9;
+    vec2 bestDir = vec2(0.0);
+    for (int d = 0; d < 4; d++)
+    {
+        vec2 dir = (d == 0) ? fwd : ((d == 1) ? -fwd : ((d == 2) ? right : -right));
+        if (dot(dir, dir) < 0.5)
+            continue;
+        for (int i = 1; i <= 14; i++)
+        {
+            float t = 3.0 * float(i);
+            if (!RainColumnIsRoof(camXz + dir * t, camY, mapOrigin, mapSize))
+            {
+                if (t < bestT)
+                {
+                    bestT = t;
+                    bestDir = dir;
+                }
+                break;
+            }
+        }
+    }
+    if (bestT > 100.0)
+        return vec2(0.0);
+    float radius = max(wrapHxz.x, wrapHxz.y);
+    float shift = max(0.0, bestT - radius * 0.20);
+    return bestDir * shift;
+}
+
 void main()
 {
     uint tid = gl_GlobalInvocationID.x;
@@ -345,6 +411,7 @@ void main()
             : (farLayer
                 ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 8.0, uSim.uCameraPosition.z)
                 : vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 5.0, uSim.uCameraPosition.z));
+        wrapC.xz += RainShelteredWrapShift(wrapH.xz);
         vec3 rel = p.Position.xyz - wrapC;
         rel.x -= (2.0 * wrapH.x) * floor((rel.x + wrapH.x) / (2.0 * wrapH.x));
         rel.z -= (2.0 * wrapH.z) * floor((rel.z + wrapH.z) / (2.0 * wrapH.z));
@@ -355,53 +422,92 @@ void main()
         bool nearFloor = p.Position.y < floorBand;
         bool aboveLid = p.Position.y > wrapC.y + wrapH.y;
         bool hasHeight = uSim.uRainBoxCenter.w > 0.5;
+        bool indoor = uSim.uRainMapOrigin.z > 0.5;
         vec2 mapOrigin = uSim.uRainMapOrigin.xy;
         float mapSize = max(1.0, uSim.uRainBoxHalfExtents.w);
 
-        // Height map only when recycling or near the floor — mid-air fetches were ~42k/frame.
-        if (nearFloor || rainAgeRecycle || aboveLid)
+        // Indoor roofs (bridges, overpasses): must sample the column even mid-air.
+        // Near-floor-only fetches let drops fall through a deck above the camera.
+        bool wantHeight = hasHeight && (indoor || nearFloor || rainAgeRecycle || aboveLid);
+        bool hitGround = false;
+        bool underRoof = false;
+        float groundY = wrapC.y - wrapH.y;
+        bool validH = false;
+        if (wantHeight)
         {
-            bool hitGround = false;
-            float groundY = wrapC.y - wrapH.y;
-            bool validH = false;
-            if (hasHeight && (nearFloor || rainAgeRecycle))
+            vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
+            uv.x = 1.0 - uv.x;
+            if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
             {
-                vec2 uv = (p.Position.xz - mapOrigin) / mapSize + 0.5;
-                uv.x = 1.0 - uv.x;
-                if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
-                {
-                    vec4 hn = textureLod(uRainHeight, uv, 0.0);
-                    groundY = hn.r;
-                    validH = groundY > -500.0 && groundY < 4000.0;
-                    float ny = hn.b * 2.0 - 1.0;
-                    if (validH && ny > 0.42 && p.Position.y < groundY + 0.08)
-                        hitGround = true;
-                }
+                vec4 hn = textureLod(uRainHeight, uv, 0.0);
+                groundY = hn.r;
+                validH = groundY > -500.0 && groundY < 4000.0;
+                float ny = hn.b * 2.0 - 1.0;
+                // Camera under this column's roof: hide the whole column (not after
+                // the drop has already poked through). Streaks are ~0.5 m long.
+                if (validH && indoor && uSim.uCameraPosition.y < groundY - 0.22)
+                    underRoof = true;
+                else if (validH && indoor && p.Position.y < groundY + 0.85
+                    && uSim.uCameraPosition.y < groundY - 0.08)
+                    underRoof = true;
+                if (validH && ny > 0.42 && p.Position.y < groundY + 0.08)
+                    hitGround = true;
             }
-            if (p.Position.y < wrapC.y - wrapH.y || hitGround || rainAgeRecycle)
+        }
+
+        if (p.Position.y < wrapC.y - wrapH.y || hitGround || rainAgeRecycle)
+        {
+            float hsh = fract(sin(float(idx) * 12.9898 + float(uSim.uFrameIndex) * 0.13) * 43758.5453);
+            float top = wrapC.y + wrapH.y * 0.95;
+            float bot = wrapC.y - wrapH.y * 0.38;
+            // Do not lift back onto the deck while the camera is under it — that
+            // made a one/two-frame flash as the drop fell through again.
+            if (validH && !underRoof)
+                bot = max(bot, groundY + 1.2);
+            if (validH && indoor && !underRoof && bot >= top - 0.5)
             {
-                float hsh = fract(sin(float(idx) * 12.9898 + float(uSim.uFrameIndex) * 0.13) * 43758.5453);
-                float top = wrapC.y + wrapH.y * 0.95;
-                float bot = wrapC.y - wrapH.y * 0.38;
-                if (validH)
-                    bot = max(bot, groundY + 1.8);
+                p.Position.y = wrapC.y + mix(-wrapH.y * 0.15, wrapH.y * 0.75, hsh);
+                p.Velocity.y = -max(0.5, uSim.uWindIntensity.y);
+                p.Velocity.xz = uSim.uWindIntensity.xz;
+                p.Age = 0.0;
+                underRoof = true;
+            }
+            else
+            {
                 bot = min(bot, top - 2.0);
                 p.Position.y = mix(bot, top, hsh);
-                if (validH)
-                    p.Position.y = max(p.Position.y, groundY + 1.8);
+                if (validH && !underRoof)
+                    p.Position.y = max(p.Position.y, groundY + 1.2);
                 float fall = -max(0.5, uSim.uWindIntensity.y);
                 p.Velocity.y = fall;
                 p.Velocity.xz = uSim.uWindIntensity.xz;
                 p.Age = 0.0;
             }
-            else if (aboveLid)
-            {
-                float hsh = fract(sin(float(idx) * 91.7) * 43758.5453);
-                float top = wrapC.y + wrapH.y * 0.95;
-                float bot = wrapC.y - wrapH.y * 0.20;
-                p.Position.y = mix(bot, top, hsh);
-                p.Velocity.y = min(p.Velocity.y, -max(0.5, uSim.uWindIntensity.y));
-            }
+        }
+        else if (aboveLid)
+        {
+            float hsh = fract(sin(float(idx) * 91.7) * 43758.5453);
+            float top = wrapC.y + wrapH.y * 0.95;
+            float bot = wrapC.y - wrapH.y * 0.20;
+            p.Position.y = mix(bot, top, hsh);
+            p.Velocity.y = min(p.Velocity.y, -max(0.5, uSim.uWindIntensity.y));
+        }
+
+        // Re-test after Y wrap so a lid recycle into the undercroft is hidden this frame.
+        if (validH && indoor && uSim.uCameraPosition.y < groundY - 0.22)
+            underRoof = true;
+        else if (validH && indoor && p.Position.y < groundY + 0.85
+            && uSim.uCameraPosition.y < groundY - 0.08)
+            underRoof = true;
+
+        if (underRoof)
+        {
+            gParticles.Particles[idx] = p;
+            uint cap = uSim.uTotalParticleCapacity;
+            uint allSlot = atomicAdd(gCnt.AliveTotalCount, 1u);
+            if (allSlot < cap)
+                gAliveAll.Indices[allSlot] = idx;
+            return;
         }
 
         gParticles.Particles[idx] = p;
@@ -574,6 +680,7 @@ void main()
                 : (farLayer
                     ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 8.0, uSim.uCameraPosition.z)
                     : vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 5.0, uSim.uCameraPosition.z));
+            wrapC.xz += RainShelteredWrapShift(wrapH.xz);
             vec3 rel = p.Position.xyz - wrapC;
             rel.x -= (2.0 * wrapH.x) * floor((rel.x + wrapH.x) / (2.0 * wrapH.x));
             rel.z -= (2.0 * wrapH.z) * floor((rel.z + wrapH.z) / (2.0 * wrapH.z));

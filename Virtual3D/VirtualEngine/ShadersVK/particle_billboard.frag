@@ -78,9 +78,10 @@ void main()
         float head = smoothstep(0.02, 0.22, vUV.y);
         float tail = mix(0.22, 1.0, pow(clamp(vUV.y, 0.0, 1.0), 0.55));
         float profile = head * tail;
-        // Soft depth only for near streaks — far rain rarely intersects opaque geo
-        // and scene-depth sampling dominated fragment cost at 42k quads.
-        float soft = vRainFar > 0.55 ? 1.0 : sceneSoftFade(0.55, 0.0);
+        // Soft depth: skip only for far outdoor streaks (42k quads). Under a roof/bridge
+        // far rain sits behind the deck and must fade, or it draws through the underside.
+        bool indoor = uSim.uRainMapOrigin.z > 0.5;
+        float soft = (!indoor && vRainFar > 0.55) ? 1.0 : sceneSoftFade(0.55, 0.0);
         float a = clamp(vColor.a * mask * farThin * profile * soft, 0.0, 1.0);
         if (a < 0.004)
         {

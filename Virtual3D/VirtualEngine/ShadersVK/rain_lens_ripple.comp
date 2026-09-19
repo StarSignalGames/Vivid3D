@@ -32,13 +32,17 @@ bool ColumnBlocksRain(vec2 worldXz)
     vec4 hn = textureLod(uHeight, hUv, 0.0);
     float y = hn.r;
     float ny = hn.b * 2.0 - 1.0;
-    if (y <= -500.0 || y >= 4000.0 || ny <= 0.42)
+    if (y <= -500.0 || y >= 4000.0)
         return false;
-    return pc.uCamPos.y < y - 0.55;
+    if (ny < 0.18)
+        return false;
+    return pc.uCamPos.y < y - 0.35;
 }
 
 bool CameraShelteredFromRain()
 {
+    if (pc.uOriginSize.w < 0.5)
+        return false;
     vec2 xz = pc.uCamPos.xz;
     int hits = 0;
     hits += ColumnBlocksRain(xz) ? 1 : 0;
@@ -46,7 +50,7 @@ bool CameraShelteredFromRain()
     hits += ColumnBlocksRain(xz + vec2(-2.2, 0.0)) ? 1 : 0;
     hits += ColumnBlocksRain(xz + vec2(0.0, 2.2)) ? 1 : 0;
     hits += ColumnBlocksRain(xz + vec2(0.0, -2.2)) ? 1 : 0;
-    return hits >= 3;
+    return hits >= 2;
 }
 
 float ValueNoise(vec2 p)
