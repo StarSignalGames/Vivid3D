@@ -574,6 +574,8 @@ namespace VirtualEditor
                 Console.WriteLine($"Failed to load editor config: {ex.Message}");
             }
 
+            EditorSettings.Load();
+
             if (!string.IsNullOrWhiteSpace(ProjectInfo.CurrentProjectPath))
                 ResourceManager.InitVFS(ProjectInfo.CurrentProjectPath);
         }

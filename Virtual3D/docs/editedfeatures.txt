@@ -1,3 +1,10 @@
+19/09/2026 - Bevel Segments>1: rolling-ball fillet (cylindrical edges + spherical corners), not arcs around original verts
+19/09/2026 - Bevel Segments>1: corner patch follows edge profile arcs (spherical tri-grid), no notched cube corners
+19/09/2026 - Bevel recode: Blender offset-meet inset + poly-pattern (no original-vertex hubs); coplanar n-gon merge; live sliders; Width 0.001–0.35
+19/09/2026 - Bevel: live slider updates (no Properties ForceRefresh on preview); Width 0.001–0.35, Segments 1–5, Angle 1–180; MeshBevel recoded (coplanar merge + offset-line inset)
+19/09/2026 - Scene camera: RMB look works while flying with WASD (no longer blocked by userFly)
+19/09/2026 - Content Browser: RMB Copy/Delete on files & folders; FileSystemWatcher live refresh for current path
+19/09/2026 - Properties identity banner: CamelCase type names get spaces (EditorSettings → Editor Settings)
 19/09/2026 - Array Offset: dropdown is the offset mode (Custom + bounds options); Offset Amount vector only when Custom; bounds modes replace spacing (not one-shot snap)
 19/09/2026 - Modifiers: persistent ordered stack on GraphNode; Scene Graph virtual Modifiers folder + proxy rows; Apply commits / Cancel removes + rebuilds later; scene save/load
 19/09/2026 - Content Browser folder tree: default width 60px narrower; click/hit-test maps through scroll viewport (no longer selects row above)

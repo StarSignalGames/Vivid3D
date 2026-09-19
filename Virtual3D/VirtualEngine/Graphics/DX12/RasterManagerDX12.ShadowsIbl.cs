@@ -401,35 +401,19 @@ namespace Virtual3D.Graphics.DX12
             Vector3 right = Vector3.Normalize(Vector3.Cross(up, lightDir));
             Vector3 shadowUp = Vector3.Normalize(Vector3.Cross(lightDir, right));
 
-            float minR = float.MaxValue, maxR = float.MinValue;
-            float minU = float.MaxValue, maxU = float.MinValue;
-            float minD = float.MaxValue, maxD = float.MinValue;
-
-            for (int i = 0; i < boundPoints.Length; i++)
-            {
-                Vector3 p = boundPoints[i];
-                float r = Vector3.Dot(p, right);
-                float u = Vector3.Dot(p, shadowUp);
-                float d = Vector3.Dot(p, lightDir);
-                minR = Math.Min(minR, r); maxR = Math.Max(maxR, r);
-                minU = Math.Min(minU, u); maxU = Math.Max(maxU, u);
-                minD = Math.Min(minD, d); maxD = Math.Max(maxD, d);
-            }
-
-            float centerR = (minR + maxR) * 0.5f;
-            float centerU = (minU + maxU) * 0.5f;
-            float extentR = (maxR - minR) * 0.5f;
-            float extentU = (maxU - minU) * 0.5f;
-            float half = Math.Max(Math.Max(extentR, extentU) * 1.08f, 1f);
-            half = Virtual3D.Draw.ShadowCascadeFit.ClampOrthoHalfExtent(half, boundPoints, right, shadowUp);
+            Virtual3D.Draw.ShadowCascadeFit.FitCascadeOrtho(
+                boundPoints, lightDir, right, shadowUp, padScale: 1.08f,
+                out float centerR, out float centerU, out float half, out float minD, out float maxD);
 
             Vector3 focus = right * centerR + shadowUp * centerU + lightDir * ((minD + maxD) * 0.5f);
             focus = SnapDirectionalShadowFocus(focus, lightDir, up, half, cascadeTexelRes);
 
-            Vector3 shadowOrigin = focus - lightDir * half;
+            float depthSpan = Math.Max(maxD - minD, 1f);
+            float pullBack = Math.Max(half, depthSpan * 0.5f + half * 0.5f);
+            Vector3 shadowOrigin = focus - lightDir * pullBack;
             shadowView = Matrix4.LookAt(shadowOrigin, focus, up);
-            float depthRange = Math.Max(maxD - minD, half * 2f) + half * 2.5f;
-            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, depthRange) * zRemap;
+            float depthRange = depthSpan + pullBack * 2f + half;
+            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, Math.Max(depthRange, 1f)) * zRemap;
         }
 
         private void RecordDirectionalCsm(CommandBuffer cmd, ECSRegistry registry, int slot, uint shadowRes, Vector3 lightDir, Vector3 up, Matrix4 zRemap, float near, float far)

@@ -256,38 +256,21 @@ namespace Virtual3D.Draw
             Vector3 right = Vector3.Normalize(Vector3.Cross(up, lightDir));
             Vector3 shadowUp = Vector3.Normalize(Vector3.Cross(lightDir, right));
 
-            float minR = float.MaxValue, maxR = float.MinValue;
-            float minU = float.MaxValue, maxU = float.MinValue;
-            float minD = float.MaxValue, maxD = float.MinValue;
-
-            for (int i = 0; i < boundPoints.Length; i++)
-            {
-                Vector3 p = boundPoints[i];
-                float r = Vector3.Dot(p, right);
-                float u = Vector3.Dot(p, shadowUp);
-                float d = Vector3.Dot(p, lightDir);
-                minR = Math.Min(minR, r); maxR = Math.Max(maxR, r);
-                minU = Math.Min(minU, u); maxU = Math.Max(maxU, u);
-                minD = Math.Min(minD, d); maxD = Math.Max(maxD, d);
-            }
-
-            float centerR = (minR + maxR) * 0.5f;
-            float centerU = (minU + maxU) * 0.5f;
-            float extentR = (maxR - minR) * 0.5f;
-            float extentU = (maxU - minU) * 0.5f;
-            float half = Math.Max(Math.Max(extentR, extentU) * 1.12f, 1f);
-            // Do NOT clamp to camera-frustum-only extent. Cascades must cover casters that
-            // sit outside the view but still shadow receivers inside it (landing craft, towers).
-            // Terrain inflation is already limited by ShadowCascadeFit.TryGetCascadeCasterCorners.
-            half = ShadowCascadeFit.ClampOrthoHalfExtent(half, boundPoints, right, shadowUp);
+            ShadowCascadeFit.FitCascadeOrtho(
+                boundPoints, lightDir, right, shadowUp, padScale: 1.12f,
+                out float centerR, out float centerU, out float half, out float minD, out float maxD);
 
             Vector3 focus = right * centerR + shadowUp * centerU + lightDir * ((minD + maxD) * 0.5f);
             focus = SnapDirectionalShadowFocus(focus, lightDir, up, half, cascadeTexelRes);
 
-            Vector3 shadowOrigin = focus - lightDir * half;
+            // Pull the light far enough back that [minD, maxD] stays in front of the near plane
+            // (XY half alone is too short at grazing sun angles).
+            float depthSpan = Math.Max(maxD - minD, 1f);
+            float pullBack = Math.Max(half, depthSpan * 0.5f + half * 0.5f);
+            Vector3 shadowOrigin = focus - lightDir * pullBack;
             shadowView = Matrix4.LookAt(shadowOrigin, focus, up);
-            float depthRange = Math.Max(maxD - minD, half * 2f) + half * 2.5f;
-            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, depthRange) * zRemap;
+            float depthRange = depthSpan + pullBack * 2f + half;
+            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, Math.Max(depthRange, 1f)) * zRemap;
         }
 
         private void RenderDirectionalCsmShadows(

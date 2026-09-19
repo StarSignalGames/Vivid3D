@@ -485,7 +485,11 @@ namespace Virtual3D.Draw
         public const int FroxelMaxHeight = 360;
         public const int FroxelDepth = 128;
         public const float VolNear = 0.5f;
-        public const float VolFar = 145.0f;
+        /// <summary>
+        /// Froxel far plane (meters). Was 145 — long outdoor scenes (bridges) lost IBL
+        /// past that because ambient is multiplied by froxel transmittance.
+        /// </summary>
+        public const float VolFar = 800.0f;
 
         private int _froxelWidth = FroxelMinWidth;
         private int _froxelHeight = FroxelMinHeight;

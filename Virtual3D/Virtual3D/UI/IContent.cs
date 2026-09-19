@@ -1,6 +1,7 @@
 using Virtual3D.UI;
 using Virtual3D.World;
 using OpenTK.Mathematics;
+using System;
 using System.IO;
 using OpenCvSharp;
 using Size = OpenCvSharp.Size;
@@ -45,6 +46,12 @@ namespace VirtualEditor.UI
         private object _cacheLock = new object();
         private static readonly Dictionary<string, (long ticks, List<Tex2D?> icons, List<string> summary)> _folderTypeCache =
             new Dictionary<string, (long, List<Tex2D?>, List<string>)>(StringComparer.OrdinalIgnoreCase);
+
+        private IVerticalMenu? _contextMenu;
+        private FileSystemWatcher? _pathWatcher;
+        private readonly object _watcherLock = new object();
+        private volatile bool _watcherRefreshPending;
+        private double _watcherDebounce;
 
         public IContent()
         {
@@ -122,6 +129,12 @@ namespace VirtualEditor.UI
                 _folderProvider.SetExpanded(dir, !_folderProvider.IsExpanded(dir));
                 _folderTree.RequestRebuild();
             };
+            _folderTree.OnRightClick = (dir, screenPos) =>
+            {
+                if (dir == null) return;
+                _folderTree.SetSelected(dir);
+                ShowPathContextMenu(dir.FullName, isFolder: true, screenPos);
+            };
 
             _treeScroll = new IScrollContainer
             {
@@ -154,6 +167,11 @@ namespace VirtualEditor.UI
                 {
                     ICodeEditorWindow.OpenFile(item.Path, OwnerUI);
                 }
+            };
+
+            _grid.OnItemRightClicked = (item, screenPos) =>
+            {
+                ShowPathContextMenu(item.Path, item.IsFolder, screenPos);
             };
 
             _grid.OnFolderModified = () => {
@@ -192,6 +210,7 @@ namespace VirtualEditor.UI
 
             RebuildFolderTreeRoot();
             Refresh();
+            BindPathWatcher(_currentPath);
             ScriptManager.Instance.OnScriptsReloaded += Refresh;
         }
 
@@ -253,12 +272,40 @@ namespace VirtualEditor.UI
                 GoUp();
             }
 
-            // Auto-refresh every 2 seconds
-            _refreshTimer += args.Time;
-            if (_refreshTimer >= 2.0)
+            // FileSystemWatcher debounce → refresh grid + folder tree.
+            if (_watcherRefreshPending)
+            {
+                _watcherDebounce += args.Time;
+                if (_watcherDebounce >= 0.2)
+                {
+                    _watcherRefreshPending = false;
+                    _watcherDebounce = 0;
+                    if (_pathWatcher == null)
+                        BindPathWatcher(_currentPath);
+                    Refresh();
+                    RefreshFolderTree();
+                }
+            }
+            else
+            {
+                _watcherDebounce = 0;
+            }
+
+            // While searching recursively, watchers only cover the current folder —
+            // keep a slow poll so deep matches still appear.
+            bool isSearching = !string.IsNullOrEmpty(_searchBar?.Text);
+            if (isSearching)
+            {
+                _refreshTimer += args.Time;
+                if (_refreshTimer >= 2.0)
+                {
+                    _refreshTimer = 0;
+                    Refresh();
+                }
+            }
+            else
             {
                 _refreshTimer = 0;
-                Refresh();
             }
 
             // Apply pending items from background refresh
@@ -289,6 +336,7 @@ namespace VirtualEditor.UI
                     _currentPath = _projectRoot;
                 RebuildFolderTreeRoot();
                 Refresh();
+                BindPathWatcher(_currentPath);
             }
 
             // Fill the window content area with the folder tree | grid splitter.
@@ -351,6 +399,7 @@ namespace VirtualEditor.UI
             _currentPath = normalized;
             _grid.CurrentPath = _currentPath;
             Refresh();
+            BindPathWatcher(_currentPath);
             if (syncTree)
                 SyncFolderTreeSelection(_currentPath);
         }
@@ -381,6 +430,231 @@ namespace VirtualEditor.UI
             // Force re-query of children (new folders from create/delete).
             _folderTree.RequestRebuild();
             SyncFolderTreeSelection(_currentPath);
+        }
+
+        private void ShowPathContextMenu(string path, bool isFolder, Vector2 screenPos)
+        {
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            // Never offer delete/copy on the project root itself.
+            bool isProjectRoot = string.Equals(NormalizeDir(path), _projectRoot, StringComparison.OrdinalIgnoreCase);
+            if (isProjectRoot)
+                return;
+
+            if (!IsUnderProjectRoot(path))
+                return;
+
+            if (_contextMenu == null)
+                _contextMenu = new IVerticalMenu();
+
+            _contextMenu.ClearChildren();
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Copy"), () =>
+            {
+                GameUI.ActiveContextMenu = null;
+                CopyPathEntry(path, isFolder);
+            }));
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Delete"), () =>
+            {
+                GameUI.ActiveContextMenu = null;
+                DeletePathEntry(path, isFolder);
+            }));
+
+            if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
+                OwnerUI.AddControl(_contextMenu);
+
+            _contextMenu.Open(screenPos);
+            _contextMenu.Focus();
+        }
+
+        private void CopyPathEntry(string path, bool isFolder)
+        {
+            try
+            {
+                string? parent = Path.GetDirectoryName(path);
+                if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
+                    return;
+
+                if (isFolder)
+                {
+                    string baseName = Path.GetFileName(path);
+                    string dest = MakeUniqueDirectoryPath(parent, baseName);
+                    CopyDirectoryRecursive(path, dest);
+                }
+                else
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    string ext = Path.GetExtension(path);
+                    string dest = MakeUniqueFilePath(parent, name, ext);
+                    File.Copy(path, dest, overwrite: false);
+                }
+
+                Refresh();
+                RefreshFolderTree();
+            }
+            catch (Exception ex)
+            {
+                if (OwnerUI != null)
+                    IMessageBox.Show(OwnerUI, Loc.T("Copy"), Loc.Tf("Failed to copy: {0}", ex.Message));
+                else
+                    Console.WriteLine($"[IContent] Copy failed: {ex.Message}");
+            }
+        }
+
+        private void DeletePathEntry(string path, bool isFolder)
+        {
+            try
+            {
+                if (isFolder)
+                {
+                    if (Directory.Exists(path))
+                        Directory.Delete(path, recursive: true);
+                }
+                else
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+
+                // If we deleted the folder we were browsing, go up.
+                string deletedNorm = NormalizeDir(path);
+                if (isFolder
+                    && (_currentPath.Equals(deletedNorm, StringComparison.OrdinalIgnoreCase)
+                        || _currentPath.StartsWith(deletedNorm + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                        || _currentPath.StartsWith(deletedNorm + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                {
+                    string? parent = Directory.GetParent(path)?.FullName;
+                    if (parent != null && IsUnderProjectRoot(parent))
+                        NavigateTo(parent);
+                    else
+                        NavigateTo(_projectRoot);
+                }
+                else
+                {
+                    Refresh();
+                    RefreshFolderTree();
+                }
+            }
+            catch (Exception ex)
+            {
+                if (OwnerUI != null)
+                    IMessageBox.Show(OwnerUI, Loc.T("Delete"), Loc.Tf("Failed to delete: {0}", ex.Message));
+                else
+                    Console.WriteLine($"[IContent] Delete failed: {ex.Message}");
+            }
+        }
+
+        private static string MakeUniqueFilePath(string folder, string baseName, string extension)
+        {
+            string fullPath = Path.Combine(folder, baseName + extension);
+            if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+                return fullPath;
+
+            int i = 1;
+            while (true)
+            {
+                string candidate = Path.Combine(folder, $"{baseName}_{i}{extension}");
+                if (!File.Exists(candidate) && !Directory.Exists(candidate))
+                    return candidate;
+                i++;
+            }
+        }
+
+        private static string MakeUniqueDirectoryPath(string folder, string baseName)
+        {
+            string fullPath = Path.Combine(folder, baseName);
+            if (!Directory.Exists(fullPath) && !File.Exists(fullPath))
+                return fullPath;
+
+            int i = 1;
+            while (true)
+            {
+                string candidate = Path.Combine(folder, $"{baseName}_{i}");
+                if (!Directory.Exists(candidate) && !File.Exists(candidate))
+                    return candidate;
+                i++;
+            }
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string destDir)
+        {
+            Directory.CreateDirectory(destDir);
+            foreach (string file in Directory.GetFiles(sourceDir))
+            {
+                string destFile = Path.Combine(destDir, Path.GetFileName(file));
+                File.Copy(file, destFile, overwrite: false);
+            }
+            foreach (string dir in Directory.GetDirectories(sourceDir))
+            {
+                string destSub = Path.Combine(destDir, Path.GetFileName(dir));
+                CopyDirectoryRecursive(dir, destSub);
+            }
+        }
+
+        private void BindPathWatcher(string path)
+        {
+            lock (_watcherLock)
+            {
+                DisposePathWatcher_NoLock();
+
+                if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
+                    return;
+
+                try
+                {
+                    var watcher = new FileSystemWatcher(path)
+                    {
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                        IncludeSubdirectories = false,
+                        EnableRaisingEvents = true
+                    };
+                    watcher.Created += OnWatchedPathChanged;
+                    watcher.Deleted += OnWatchedPathChanged;
+                    watcher.Renamed += OnWatchedPathRenamed;
+                    watcher.Error += OnWatchedPathError;
+                    _pathWatcher = watcher;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[IContent] FileSystemWatcher failed for '{path}': {ex.Message}");
+                }
+            }
+        }
+
+        private void DisposePathWatcher_NoLock()
+        {
+            if (_pathWatcher == null)
+                return;
+            try
+            {
+                _pathWatcher.EnableRaisingEvents = false;
+                _pathWatcher.Created -= OnWatchedPathChanged;
+                _pathWatcher.Deleted -= OnWatchedPathChanged;
+                _pathWatcher.Renamed -= OnWatchedPathRenamed;
+                _pathWatcher.Error -= OnWatchedPathError;
+                _pathWatcher.Dispose();
+            }
+            catch { /* ignore dispose races */ }
+            _pathWatcher = null;
+        }
+
+        private void OnWatchedPathChanged(object sender, FileSystemEventArgs e)
+        {
+            _watcherRefreshPending = true;
+        }
+
+        private void OnWatchedPathRenamed(object sender, RenamedEventArgs e)
+        {
+            _watcherRefreshPending = true;
+        }
+
+        private void OnWatchedPathError(object sender, ErrorEventArgs e)
+        {
+            _watcherRefreshPending = true;
+            lock (_watcherLock)
+            {
+                DisposePathWatcher_NoLock();
+            }
         }
 
         private void SyncFolderTreeSelection(string path)

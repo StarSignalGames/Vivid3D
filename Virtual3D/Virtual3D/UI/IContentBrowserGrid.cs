@@ -110,6 +110,8 @@ namespace VirtualEditor.UI
         public List<ContentItem> Items { get; } = new List<ContentItem>();
         public Action<ContentItem>? OnItemSelected { get; set; }
         public Action<ContentItem>? OnItemDoubleClicked { get; set; }
+        /// <summary>Right-click on a file/folder tile (item, screen mouse position).</summary>
+        public Action<ContentItem, Vector2>? OnItemRightClicked { get; set; }
         public Action? OnFolderModified { get; set; }
         public string CurrentPath { get; set; } = "";
 
@@ -658,6 +660,16 @@ namespace VirtualEditor.UI
                 else
                 {
                     _isDragging = false;
+                }
+            }
+            else if (button == MouseButton.Right)
+            {
+                _hoveredIndex = GetItemIndexAt(LocalMouseHit);
+                if (_hoveredIndex >= 0 && _hoveredIndex < Items.Count)
+                {
+                    _selectedIndex = _hoveredIndex;
+                    OnItemSelected?.Invoke(Items[_selectedIndex]);
+                    OnItemRightClicked?.Invoke(Items[_selectedIndex], GameInput.MousePosition);
                 }
             }
         }

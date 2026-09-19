@@ -547,8 +547,19 @@ void main()
         // Direct local lighting (diffuse + specular) must not be scaled by camera-path
         // volumetric transmittance — that incorrectly fades highlights with view depth
         // even when the light is farther away than the shaded surface.
-        // Apply transmittance only to ambient/IBL for aerial perspective.
-        finalColor += totalLo + ambient * transmittance;
+        // Ambient/IBL is faded by T for aerial perspective; replace lost energy with
+        // sky-colored inscatter so distant surfaces keep the HDR look (was white haze).
+        vec3 skyInscatter = vec3(0.0);
+        if (envIntensity > 1e-4 && transmittance < 0.999) {
+            vec3 skyDir = normalize(-V);
+            if (skySh.useSkySh >= 0.5)
+                skyInscatter = max(skyShIrradiance(skyDir), vec3(0.0)) * envIntensity;
+            else
+                skyInscatter = texture(uIrradianceMap, skyDir).rgb * envIntensity;
+        }
+        finalColor += totalLo
+            + ambient * transmittance
+            + skyInscatter * (1.0 - transmittance);
     }
     outColor = vec4(finalColor, 1.0);
 }

@@ -1,3 +1,6 @@
+19/09/2026 - IBL + volumetrics: sky-colored inscatter replaces faded ambient; VolFar 145→800m so long outdoor scenes keep HDR look at distance
+19/09/2026 - Skybox: infinite projection (w=0) so HDR/sky still covers the frame when looking nearly straight up; clamp Inf HDR instead of blacking pixels
+19/09/2026 - Directional CSM: cascade ortho XY center locked to camera frustum (casters expand extent only) — fixes shadows vanishing on slight camera rotation
 19/09/2026 - Properties: int slider writes boxed float via ternary promotion — cast through object; PropertyData.SetValue coerces types (Array Instances crash)
 19/09/2026 - Properties: IVBox no longer reserves layout space for IsVisible=false children (fixes gap under identity banner when Cancel/Apply strip is hidden)
 19/09/2026 - NativeModelCache.Save: fix IndexOutOfRange on huge meshes (3*len/4 int overflow in hash sample)

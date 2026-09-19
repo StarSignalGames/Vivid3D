@@ -37,7 +37,8 @@ VSOutput main(uint vertexID : SV_VertexID)
     float3 pos = cubeCoords[vertexID];
     o.vRayDir = pos;
 
-    o.position = mul(uProjection, mul(uView, float4(pos, 1.0)));
+    // w=0 = direction at infinity (finite w=1 cube leaves holes at steep pitch).
+    o.position = mul(uProjection, mul(uView, float4(pos, 0.0)));
     // Far plane (DepthClip disabled on skybox PSO). Exact z=w matches Vulkan.
     o.position.z = o.position.w;
     return o;

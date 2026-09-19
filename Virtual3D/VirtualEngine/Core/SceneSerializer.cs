@@ -2053,8 +2053,13 @@ namespace Virtual3D.Core
                     continue;
                 if (prop.DeclaringType == typeof(object)) continue;
 
-                // Always persist OwnedInstanceIds even though it is Browsable(false).
-                bool forcePersist = string.Equals(prop.Name, "OwnedInstanceIds", StringComparison.Ordinal);
+                // Always persist modifier payloads even when Browsable(false).
+                bool forcePersist = string.Equals(prop.Name, "OwnedInstanceIds", StringComparison.Ordinal)
+                    || string.Equals(prop.Name, "BasePositions", StringComparison.Ordinal)
+                    || string.Equals(prop.Name, "BaseUVs", StringComparison.Ordinal)
+                    || string.Equals(prop.Name, "BaseColors", StringComparison.Ordinal)
+                    || string.Equals(prop.Name, "BaseIndices", StringComparison.Ordinal)
+                    || string.Equals(prop.Name, "EdgeMaskKeys", StringComparison.Ordinal);
                 if (!forcePersist && Attribute.IsDefined(prop, typeof(BrowsableAttribute)))
                 {
                     var browsable = prop.GetCustomAttribute<BrowsableAttribute>();
@@ -2126,32 +2131,38 @@ namespace Virtual3D.Core
 
                     try
                     {
-                        if (prop.PropertyType == typeof(List<string>)
-                            || (prop.PropertyType.IsGenericType
-                                && prop.PropertyType.GetGenericTypeDefinition() == typeof(List<>)
-                                && prop.PropertyType.GetGenericArguments()[0] == typeof(string)))
+                        if (prop.PropertyType.IsGenericType
+                            && prop.PropertyType.GetGenericTypeDefinition() == typeof(List<>))
                         {
-                            var list = new List<string>();
-                            if (val is JsonElement jeList && jeList.ValueKind == JsonValueKind.Array)
+                            Type elemType = prop.PropertyType.GetGenericArguments()[0];
+                            if (elemType == typeof(string))
                             {
-                                foreach (var el in jeList.EnumerateArray())
-                                {
-                                    string? s = el.ValueKind == JsonValueKind.String ? el.GetString() : el.ToString();
-                                    if (!string.IsNullOrEmpty(s))
-                                        list.Add(s);
-                                }
+                                var list = new List<string>();
+                                FillModifierStringList(val, list);
+                                prop.SetValue(modifier, list);
+                                continue;
                             }
-                            else if (val is System.Collections.IEnumerable enumerable && val is not string)
+                            if (elemType == typeof(float))
                             {
-                                foreach (var item in enumerable)
-                                {
-                                    string? s = item?.ToString();
-                                    if (!string.IsNullOrEmpty(s))
-                                        list.Add(s);
-                                }
+                                var list = new List<float>();
+                                FillModifierFloatList(val, list);
+                                prop.SetValue(modifier, list);
+                                continue;
                             }
-                            prop.SetValue(modifier, list);
-                            continue;
+                            if (elemType == typeof(uint))
+                            {
+                                var list = new List<uint>();
+                                FillModifierUIntList(val, list);
+                                prop.SetValue(modifier, list);
+                                continue;
+                            }
+                            if (elemType == typeof(ulong))
+                            {
+                                var list = new List<ulong>();
+                                FillModifierULongList(val, list);
+                                prop.SetValue(modifier, list);
+                                continue;
+                            }
                         }
 
                         object? convertedVal = null;
@@ -2223,6 +2234,103 @@ namespace Virtual3D.Core
             {
                 Console.WriteLine($"[SceneSerializer] Error deserializing modifier {data.Type}: {ex.Message}");
                 return null;
+            }
+        }
+
+        private static void FillModifierStringList(object val, List<string> list)
+        {
+            if (val is JsonElement jeList && jeList.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in jeList.EnumerateArray())
+                {
+                    string? s = el.ValueKind == JsonValueKind.String ? el.GetString() : el.ToString();
+                    if (!string.IsNullOrEmpty(s))
+                        list.Add(s);
+                }
+            }
+            else if (val is System.Collections.IEnumerable enumerable && val is not string)
+            {
+                foreach (var item in enumerable)
+                {
+                    string? s = item?.ToString();
+                    if (!string.IsNullOrEmpty(s))
+                        list.Add(s);
+                }
+            }
+        }
+
+        private static void FillModifierFloatList(object val, List<float> list)
+        {
+            if (val is JsonElement jeList && jeList.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in jeList.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.Number)
+                        list.Add((float)el.GetDouble());
+                    else if (float.TryParse(el.ToString(), out float f))
+                        list.Add(f);
+                }
+            }
+            else if (val is System.Collections.IEnumerable enumerable && val is not string)
+            {
+                foreach (var item in enumerable)
+                {
+                    if (item is float f) list.Add(f);
+                    else if (item is double d) list.Add((float)d);
+                    else if (item is int i) list.Add(i);
+                    else if (item != null && float.TryParse(item.ToString(), out float p))
+                        list.Add(p);
+                }
+            }
+        }
+
+        private static void FillModifierUIntList(object val, List<uint> list)
+        {
+            if (val is JsonElement jeList && jeList.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in jeList.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.Number)
+                        list.Add(el.TryGetUInt32(out uint u) ? u : (uint)el.GetInt64());
+                    else if (uint.TryParse(el.ToString(), out uint p))
+                        list.Add(p);
+                }
+            }
+            else if (val is System.Collections.IEnumerable enumerable && val is not string)
+            {
+                foreach (var item in enumerable)
+                {
+                    if (item is uint u) list.Add(u);
+                    else if (item is int i && i >= 0) list.Add((uint)i);
+                    else if (item is long l && l >= 0) list.Add((uint)l);
+                    else if (item != null && uint.TryParse(item.ToString(), out uint p))
+                        list.Add(p);
+                }
+            }
+        }
+
+        private static void FillModifierULongList(object val, List<ulong> list)
+        {
+            if (val is JsonElement jeList && jeList.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in jeList.EnumerateArray())
+                {
+                    if (el.ValueKind == JsonValueKind.Number)
+                        list.Add(el.TryGetUInt64(out ulong u) ? u : (ulong)el.GetInt64());
+                    else if (ulong.TryParse(el.ToString(), out ulong p))
+                        list.Add(p);
+                }
+            }
+            else if (val is System.Collections.IEnumerable enumerable && val is not string)
+            {
+                foreach (var item in enumerable)
+                {
+                    if (item is ulong u) list.Add(u);
+                    else if (item is long l && l >= 0) list.Add((ulong)l);
+                    else if (item is int i && i >= 0) list.Add((ulong)i);
+                    else if (item != null && ulong.TryParse(item.ToString(), out ulong p))
+                        list.Add(p);
+                }
             }
         }
 

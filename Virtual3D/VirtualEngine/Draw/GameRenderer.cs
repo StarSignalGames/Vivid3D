@@ -1461,7 +1461,10 @@ namespace Virtual3D.Draw
 
             var viewMatrix = camera.GetViewMatrix();
             var invViewMatrix = Matrix4.Invert(viewMatrix);
-            var camForward = -invViewMatrix.Column2.Xyz;
+            // Match GraphNode.Forward (-Row2). Column2 diverges under pitch and breaks
+            // celestial / volume paths when looking nearly straight up.
+            var camForward = camera.Owner?.Forward
+                ?? Vector3.Normalize(-invViewMatrix.Row2.Xyz);
             Renderer.CameraPosition = camera.Owner?.WorldPosition ?? invViewMatrix.ExtractTranslation();
 
             // Sync celestial Sun/Moon into the live ECS before cache matching / snapshot copy.

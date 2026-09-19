@@ -107,6 +107,90 @@ namespace Virtual3D.Draw
             return Math.Min(half, cap);
         }
 
+        /// <summary>
+        /// Fit cascade ortho: frustum-centered XY, caster-expanded extent, then soft clamp
+        /// that never leaves the camera frustum outside the atlas tile.
+        /// </summary>
+        /// <remarks>
+        /// Centering on frustum+casters then clamping half from frustum-only size left
+        /// receivers outside the tile (fully lit) when the camera rotated slightly.
+        /// </remarks>
+        public static void FitCascadeOrtho(
+            ReadOnlySpan<Vector3> boundPoints,
+            Vector3 lightDir,
+            Vector3 lightRight,
+            Vector3 lightUp,
+            float padScale,
+            out float centerR,
+            out float centerU,
+            out float half,
+            out float minD,
+            out float maxD)
+        {
+            centerR = 0f;
+            centerU = 0f;
+            half = 1f;
+            minD = float.MaxValue;
+            maxD = float.MinValue;
+
+            if (boundPoints.Length == 0)
+            {
+                minD = 0f;
+                maxD = 1f;
+                return;
+            }
+
+            int frustumCount = Math.Min(8, boundPoints.Length);
+
+            float fMinR = float.MaxValue, fMaxR = float.MinValue;
+            float fMinU = float.MaxValue, fMaxU = float.MinValue;
+
+            for (int i = 0; i < frustumCount; i++)
+            {
+                Vector3 p = boundPoints[i];
+                float r = Vector3.Dot(p, lightRight);
+                float u = Vector3.Dot(p, lightUp);
+                float d = Vector3.Dot(p, lightDir);
+                fMinR = Math.Min(fMinR, r); fMaxR = Math.Max(fMaxR, r);
+                fMinU = Math.Min(fMinU, u); fMaxU = Math.Max(fMaxU, u);
+                minD = Math.Min(minD, d); maxD = Math.Max(maxD, d);
+            }
+
+            // Lock XY center to the cascade camera frustum — never let casters drag it.
+            centerR = (fMinR + fMaxR) * 0.5f;
+            centerU = (fMinU + fMaxU) * 0.5f;
+            float frustumHalf = Math.Max((fMaxR - fMinR) * 0.5f, (fMaxU - fMinU) * 0.5f);
+            half = Math.Max(frustumHalf * padScale, 1f);
+
+            // Casters / extra receivers only expand extent (and depth range).
+            for (int i = 0; i < boundPoints.Length; i++)
+            {
+                Vector3 p = boundPoints[i];
+                float r = Vector3.Dot(p, lightRight);
+                float u = Vector3.Dot(p, lightUp);
+                float d = Vector3.Dot(p, lightDir);
+                half = Math.Max(half, Math.Abs(r - centerR));
+                half = Math.Max(half, Math.Abs(u - centerU));
+                minD = Math.Min(minD, d);
+                maxD = Math.Max(maxD, d);
+            }
+
+            half = ClampOrthoHalfExtent(half, boundPoints, lightRight, lightUp);
+
+            // After clamp, guarantee every frustum corner still fits.
+            for (int i = 0; i < frustumCount; i++)
+            {
+                Vector3 p = boundPoints[i];
+                float r = Vector3.Dot(p, lightRight);
+                float u = Vector3.Dot(p, lightUp);
+                half = Math.Max(half, Math.Abs(r - centerR));
+                half = Math.Max(half, Math.Abs(u - centerU));
+            }
+
+            half *= 1.02f;
+            half = Math.Max(half, 1f);
+        }
+
         public static float ViewDepth(Matrix4 view, Vector3 worldPos)
         {
             var v = view * new Vector4(worldPos, 1f);

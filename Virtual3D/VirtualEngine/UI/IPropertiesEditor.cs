@@ -1889,7 +1889,8 @@ namespace Virtual3D.UI
             int tick = name.IndexOf('`');
             if (tick >= 0)
                 name = name.Substring(0, tick);
-            return name;
+            // EditorSettings / EngineSettings → "Editor Settings" / "Engine Settings"
+            return Regex.Replace(name, "([a-z])([A-Z])", "$1 $2");
         }
 
         private static string? TryGetInstanceName(object source)

@@ -85,7 +85,9 @@ void main()
         skyColor = textureLod(uSkybox, ray, 0.0).rgb;
     }
 
-    if (any(isnan(skyColor)) || any(isinf(skyColor))) skyColor = vec3(0.0);
+    if (any(isnan(skyColor))) skyColor = vec3(0.0);
+    // Clamp Inf HDR (sun/hot spots) — do not black the whole pixel.
+    skyColor = clamp(skyColor, vec3(0.0), vec3(65504.0));
 
     vec3 volumetricLight = vec3(0.0);
     float transmittance = 1.0;

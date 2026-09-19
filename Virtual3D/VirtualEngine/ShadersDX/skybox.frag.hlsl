@@ -81,10 +81,9 @@ float4 main(PSInput input) : SV_Target0
         skyColor = uSkybox.Sample(uSkybox_s, dir).rgb;
     }
 
-    if (any(isnan(skyColor)) || any(isinf(skyColor)))
+    if (any(isnan(skyColor)))
         skyColor = float3(0.0, 0.0, 0.0);
-    else
-        skyColor = min(max(skyColor, float3(0.0, 0.0, 0.0)), float3(256.0, 256.0, 256.0));
+    skyColor = clamp(skyColor, float3(0.0, 0.0, 0.0), float3(65504.0, 65504.0, 65504.0));
 
     float3 volumetricLight = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;

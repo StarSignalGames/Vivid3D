@@ -828,6 +828,7 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Global Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGlobalSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processes"), Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Engine Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEngineSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Editor Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEditorSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("GUI Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -947,6 +948,12 @@ namespace VirtualEditor.States
                 Text = Loc.T("Array"),
                 Tooltip = Loc.T("Array-duplicate the selected node as instances"),
                 OnClick = StartArrayModifier
+            });
+            modifiersMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Bevel"),
+                Tooltip = Loc.T("Bevel edges of the selected mesh (Width / Segments)"),
+                OnClick = StartBevelModifier
             });
             var modifiersTab = new IMenuItem(Loc.T("Modifiers"), null) { SubMenu = modifiersMenu };
 
@@ -2736,6 +2743,29 @@ namespace VirtualEditor.States
             ShowWindow(_propertiesWindow);
         }
 
+        private void StartBevelModifier()
+        {
+            var node = EditorNodeCommands.GetSelectedSceneNode();
+            if (node == null || node is SceneFolderNode)
+                return;
+
+            if (node.GetComponent<StaticMeshComponent>()?.Mesh == null)
+            {
+                Console.WriteLine("[Bevel] Selected node has no static mesh.");
+                return;
+            }
+
+            var modifier = new BevelModifier(node);
+            if (!modifier.CaptureBaseFromSource())
+            {
+                Console.WriteLine("[Bevel] Could not capture base mesh.");
+                return;
+            }
+
+            ModifierSession.Begin(modifier);
+            ShowWindow(_propertiesWindow);
+        }
+
         private void OpenEngineSettings()
         {
             EngineSettings.Load();
@@ -2744,6 +2774,16 @@ namespace VirtualEditor.States
 
             EditorGlobals.PropertyTargetPinned = true;
             EditorGlobals.PropertyTarget = EngineSettings.Current;
+            ShowWindow(_propertiesWindow);
+        }
+
+        private void OpenEditorSettings()
+        {
+            EditorSettings.Load();
+            EditorSettings.Save();
+
+            EditorGlobals.PropertyTargetPinned = true;
+            EditorGlobals.PropertyTarget = EditorSettings.Current;
             ShowWindow(_propertiesWindow);
         }
 

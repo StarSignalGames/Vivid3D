@@ -98,6 +98,15 @@ Apply
 Apply a boolean CSG operation between two mesh nodes.
 Array
 Array-duplicate the selected node as instances
+Bevel
+Bevel edges of the selected mesh (Width / Segments)
+BevelLimitMethod
+BevelLimitMethod.None
+BevelLimitMethod.Angle
+Width
+Segments
+Limit Method
+Angle
 ArrayAxis
 ArrayAxis.X
 ArrayAxis.Y
@@ -351,6 +360,8 @@ Enable Volumetric Clouds
 Enable Volumetric Fog
 Enter valid dimensions to see mesh summary.
 Engine Settings
+Editor Settings
+Camera Speed
 Environment
 Environment Intensity
 Environment Type
@@ -370,6 +381,8 @@ Export
 Export a Debug GamePlayer (symbols, asserts, easier crash diagnosis). Release is faster and closer to shipping.
 Export a standalone build of the game to a selected folder
 Export Material
+Failed to copy: {0}
+Failed to delete: {0}
 Failed to import animation from {0}.
 Failed to load mesh: {0}
 Failed to load mesh:

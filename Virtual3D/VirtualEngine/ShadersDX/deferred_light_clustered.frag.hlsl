@@ -672,11 +672,20 @@ float4 main(PSInput input) : SV_Target0
     }
     else
     {
-        // Direct local lighting (diffuse + specular) must not be scaled by camera-path
-        // volumetric transmittance - that incorrectly fades highlights with view depth
-        // even when the light is farther away than the shaded surface.
-        // Apply transmittance only to ambient/IBL for aerial perspective.
-        finalColor += totalLo + ambient * transmittance;
+        // Direct lights unscaled by path transmittance. Ambient/IBL fades with T;
+        // replace with sky-colored inscatter so distant IBL look is preserved.
+        float3 skyInscatter = float3(0.0, 0.0, 0.0);
+        if (envIntensity > 1e-4 && transmittance < 0.999)
+        {
+            float3 skyDir = normalize(-V);
+            if (skySh[0].useSkySh >= 0.5)
+                skyInscatter = max(skyShIrradiance(skyDir), float3(0.0, 0.0, 0.0)) * envIntensity;
+            else
+                skyInscatter = uIrradianceMap.SampleLevel(uIrradianceMap_s, skyDir, 0.0).rgb * envIntensity;
+        }
+        finalColor += totalLo
+            + ambient * transmittance
+            + skyInscatter * (1.0 - transmittance);
     }
 
     // Epoch 26 litmus: R=metallic G=roughness. Hex edges must show green variation if maps bind.

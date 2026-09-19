@@ -1217,9 +1217,10 @@ namespace VirtualEditor.UI
                 }
 
                 // Ctrl+RMB orbit is handled in UpdateCapturedPointerInteractions (screen wrap / off-view).
-                if (!wantOrbit && !userFly && !userPan)
+                // RMB look must still work while WASD flying (userFly); only pan/orbit block it.
+                if (!wantOrbit && !userPan)
                 {
-                    if (_orbitCamState != OrbitCamState.Idle)
+                    if (!userFly && _orbitCamState != OrbitCamState.Idle)
                         CancelOrbitCamera();
 
                     if (userLook)
@@ -1231,9 +1232,10 @@ namespace VirtualEditor.UI
 
                         camNode.LocalRotation = Matrix4.CreateRotationX(_cameraPitch) * Matrix4.CreateRotationY(_cameraYaw);
                     }
-
-                    if (!userLook)
+                    else if (!userFly)
+                    {
                         UpdateFrameCameraAnimation(dt);
+                    }
                 }
                 else if (wantOrbit && userFly)
                 {
@@ -2355,7 +2357,9 @@ namespace VirtualEditor.UI
 
         private static float GetEditorCameraSpeedScale()
         {
-            return GameInput.IsKeyDown(Keys.LeftAlt) ? 1f / CameraAltSlowFactor : 1f;
+            float user = EditorSettings.Current.CameraSpeed;
+            float alt = GameInput.IsKeyDown(Keys.LeftAlt) ? 1f / CameraAltSlowFactor : 1f;
+            return user * alt;
         }
 
         public override void OnMouseUp(MouseButton button)
