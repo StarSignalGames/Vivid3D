@@ -56,6 +56,7 @@ namespace VirtualEditor
             ClearSelection();
             GeometryRevision++;
             Bump();
+            MeshEditPicker.Warmup();
             return true;
         }
 
@@ -72,6 +73,7 @@ namespace VirtualEditor
             ClearSelection();
             GeometryRevision++;
             Bump();
+            MeshEditPicker.Warmup();
             return true;
         }
 
@@ -83,6 +85,7 @@ namespace VirtualEditor
             ClearSelection();
             GeometryRevision++;
             Bump();
+            MeshEditPicker.Reset();
         }
 
         /// <summary>True when the locked node is still in the current graph and still has pickable meshes.</summary>
@@ -274,14 +277,25 @@ namespace VirtualEditor
 
         public static Vector3[] GetWorldPositions(NodeComponent comp, Mesh mesh)
         {
+            var worldPos = new Vector3[mesh.Vertices.Length];
+            FillWorldPositions(comp, mesh, worldPos);
+            return worldPos;
+        }
+
+        public static void FillWorldPositions(NodeComponent comp, Mesh mesh, Vector3[] dst)
+        {
             if (comp is SkeletalMeshComponent sk)
-                return MeshPickUtility.BuildPosedVerticesWorld(sk, mesh);
+            {
+                Vector3[] posed = MeshPickUtility.BuildPosedVerticesWorld(sk, mesh);
+                int n = Math.Min(dst.Length, posed.Length);
+                Array.Copy(posed, dst, n);
+                return;
+            }
 
             Matrix4 world = MeshPickUtility.GetPickWorldMatrix(comp);
-            var worldPos = new Vector3[mesh.Vertices.Length];
-            for (int i = 0; i < mesh.Vertices.Length; i++)
-                worldPos[i] = Vector3.TransformPosition(mesh.Vertices[i].Position, world);
-            return worldPos;
+            int count = Math.Min(dst.Length, mesh.Vertices.Length);
+            for (int i = 0; i < count; i++)
+                dst[i] = Vector3.TransformPosition(mesh.Vertices[i].Position, world);
         }
 
         private static ulong Pack(NodeComponent comp, uint payload)

@@ -1,4 +1,5 @@
-20/09/2026 - Mesh Edit line/face pick: unique-edge cache + one view-projection (no per-edge camera invert); coincident uses a position hash
+20/09/2026 - Mesh Edit coincident expand: Parallel.For above 8k verts/tris; line coincident uses endpoint index sets
+20/09/2026 - Mesh Edit pick: ray-hit triangle only (3 corners / 3 edges / that face); coincident is a position scan; enter only EnsureBVH if missing
 20/09/2026 - Mesh Edit overlay vertices/lines/faces depth-test against the scene (LessOrEqual) so they no longer draw through nearer geometry
 20/09/2026 - Mesh Edit: selection highlight is a separate GPU line/face buffer drawn after wires (no WaitIdle hitch; selected lines show orange)
 20/09/2026 - Mesh Edit overlay: GPU line/point buffers (no CPU tubes); rebuild only on geo/selection, not camera
