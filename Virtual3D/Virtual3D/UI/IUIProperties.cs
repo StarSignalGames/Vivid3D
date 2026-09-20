@@ -1,6 +1,6 @@
 using Virtual3D.UI;
-using Virtual3D.World;
 using OpenTK.Mathematics;
+using VirtualEditor;
 using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
@@ -8,7 +8,6 @@ namespace VirtualEditor.UI
     public class IUIProperties : IWindow
     {
         private IPropertiesEditor _editor;
-        private UIControl? _lastSelected;
 
         public IUIProperties()
         {
@@ -22,9 +21,8 @@ namespace VirtualEditor.UI
 
         public void SetTarget(UIControl? control)
         {
-            _lastSelected = control;
             if (_editor != null)
-                _editor.TargetObject = control;
+                _editor.TargetObject = ResolvePropertiesTarget(control);
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
@@ -33,13 +31,29 @@ namespace VirtualEditor.UI
             
             _editor.Size = Size;
 
-            var selected = GUIDesignerGlobals.CurrentControl;
-            if (selected != _lastSelected)
+            var target = ResolvePropertiesTarget(GUIDesignerGlobals.CurrentControl);
+            if (!ReferenceEquals(_editor.TargetObject, target))
+                _editor.TargetObject = target;
+        }
+
+        /// <summary>
+        /// Empty canvas (or the board itself) shows document-wide GUI settings.
+        /// </summary>
+        private static UIControl? ResolvePropertiesTarget(UIControl? selected)
+        {
+            if (selected != null && selected is not IDesignerBoard)
+                return selected;
+
+            if (GUIDesignerGlobals.ActiveViewport is IGUIViewport vp)
             {
-                _lastSelected = selected;
-                // Since UIControl now inherits from GameObject, we can pass it to the properties editor
-                _editor.TargetObject = selected;
+                foreach (var root in vp.ViewportUI.Roots)
+                {
+                    if (root is IDesignerBoard board)
+                        return board;
+                }
             }
+
+            return selected;
         }
     }
 }

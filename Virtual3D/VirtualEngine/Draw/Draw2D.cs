@@ -44,6 +44,18 @@ namespace Virtual3D.Draw
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct PushConstantsGlitch
+    {
+        public Vector2 Resolution;
+        public float Intensity;
+        public float Time;
+        public float RgbSplit;
+        public float BandCount;
+        public float BlockPx;
+        public float Decode;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct PushConstantsRoundedRect
     {
         public Vector2 Size;
@@ -68,6 +80,7 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.PipelineState _halPipelineDefault;
         private Virtual3D.Graphics.PipelineState? _halPipelineBlur;
         private Virtual3D.Graphics.PipelineState? _halPipelineRounded;
+        private Virtual3D.Graphics.PipelineState? _halPipelineGlitch;
         private Matrix4 _projection;
 
         private readonly Draw2DState _state;
@@ -80,6 +93,7 @@ namespace Virtual3D.Draw
         private const int PipelineDefault = 0;
         private const int PipelineBlur = 1;
         private const int PipelineRounded = 2;
+        private const int PipelineGlitch = 3;
         private bool _isRecording = false;
 
         private Virtual3D.Graphics.PipelineState? _currentPipeline;
@@ -233,6 +247,7 @@ namespace Virtual3D.Draw
             {
                 _halPipelineBlur = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Blur);
                 _halPipelineRounded = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.RoundedRect);
+                _halPipelineGlitch = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Glitch);
             }
             catch (Exception ex) { Console.WriteLine($"Warning: Could not load shaders: {ex.Message}"); }
 
@@ -302,6 +317,8 @@ namespace Virtual3D.Draw
                 return PipelineBlur;
             if (pipeline == _halPipelineRounded)
                 return PipelineRounded;
+            if (pipeline == _halPipelineGlitch)
+                return PipelineGlitch;
             return PipelineDefault;
         }
 
@@ -318,6 +335,8 @@ namespace Virtual3D.Draw
                 return _halPipelineBlur;
             if (pipelineId == PipelineRounded && _halPipelineRounded != null)
                 return _halPipelineRounded;
+            if (pipelineId == PipelineGlitch && _halPipelineGlitch != null)
+                return _halPipelineGlitch;
             return _halPipelineDefault;
         }
 
@@ -327,6 +346,8 @@ namespace Virtual3D.Draw
                 return blur;
             if (_halPipelineRounded is PipelineStateVK rounded && ReferenceEquals(pipeline, rounded.Inner))
                 return rounded;
+            if (_halPipelineGlitch is PipelineStateVK glitch && ReferenceEquals(pipeline, glitch.Inner))
+                return glitch;
             return _halPipelineDefault;
         }
 
@@ -520,6 +541,20 @@ namespace Virtual3D.Draw
         {
             _cmdWriter.PopScissor();
             _stateReset = true;
+        }
+
+        /// <summary>
+        /// Multiplies subsequent vertex alpha by <paramref name="alpha"/> (0 = invisible, 1 = unchanged).
+        /// Nested with <see cref="PopAlpha"/>.
+        /// </summary>
+        public void PushAlpha(float alpha)
+        {
+            _cmdWriter.PushAlpha(alpha);
+        }
+
+        public void PopAlpha()
+        {
+            _cmdWriter.PopAlpha();
         }
 
         public void PopTransform()
@@ -1033,6 +1068,13 @@ namespace Virtual3D.Draw
                 fixed (float* pBlur = blur)
                     cmd.PushConstants(64, 32, pBlur);
             }
+            else if (activePipeline == _halPipelineGlitch)
+            {
+                Span<float> glitch = stackalloc float[8];
+                _state.GetGlitchPushConstants(glitch);
+                fixed (float* pGlitch = glitch)
+                    cmd.PushConstants(64, 32, pGlitch);
+            }
             else if (activePipeline == _halPipelineRounded)
             {
                 Span<float> rounded = stackalloc float[10];
@@ -1101,6 +1143,30 @@ namespace Virtual3D.Draw
                 textureId, tex.Width, tex.Height, radius, chromaticAmount, (int)mode,
                 size.X, size.Y, cornerRadius),
                 _halPipelineBlur);
+        }
+
+        public void DrawGlitched(
+            Vector2 position, Vector2 size, Tex2D tex,
+            float intensity, float time,
+            float rgbSplit = 8f, float bandCount = 48f, float blockPx = 28f,
+            BlendMode mode = BlendMode.Solid,
+            float decode = 1f)
+        {
+            if (tex == null)
+                return;
+            bool needsShader = intensity >= 0.001f || decode < 0.999f;
+            if (_halPipelineGlitch == null || !needsShader)
+            {
+                DrawRect(position, size, Vector4.One, tex, mode);
+                return;
+            }
+
+            ulong textureId = ResolveTextureId(tex, out _);
+            RecordDrawWithPipeline(() => _cmdWriter.DrawGlitchedRect(
+                position.X, position.Y, size.X, size.Y, Vector4.One,
+                textureId, tex.Width, tex.Height,
+                intensity, time, rgbSplit, bandCount, blockPx, (int)mode, decode),
+                _halPipelineGlitch);
         }
 
         public void DrawRect(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, BlendMode mode = BlendMode.Alpha)
@@ -1300,11 +1366,13 @@ namespace Virtual3D.Draw
             try { _halPipelineDefault?.Dispose(); } catch { }
             try { _halPipelineBlur?.Dispose(); } catch { }
             try { _halPipelineRounded?.Dispose(); } catch { }
+            try { _halPipelineGlitch?.Dispose(); } catch { }
             _halPipelineDefault = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Default);
             try
             {
                 _halPipelineBlur = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Blur);
                 _halPipelineRounded = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.RoundedRect);
+                _halPipelineGlitch = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Glitch);
             }
             catch (Exception ex) { Console.WriteLine($"Warning: Could not reload optional 2D shaders: {ex.Message}"); }
             _currentPipeline = _halPipelineDefault;
@@ -1316,6 +1384,7 @@ namespace Virtual3D.Draw
             _halPipelineDefault.Dispose();
             _halPipelineBlur?.Dispose();
             _halPipelineRounded?.Dispose();
+            _halPipelineGlitch?.Dispose();
             foreach (var vbo in _halVbos)
                 vbo.Dispose();
             foreach (var cmd in _halCmdBuffers)

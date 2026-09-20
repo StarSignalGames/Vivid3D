@@ -417,6 +417,7 @@ namespace VirtualEditor.States
                     return;
 
                 var loadedControls = ResourceManager.LoadUI(path);
+                _guiViewport.ViewportUI.ApplyDocumentSettings(loadedControls);
 
                 var board = _guiViewport.ViewportUI.Roots.OfType<IDesignerBoard>().FirstOrDefault();
                 if (board != null)

@@ -137,9 +137,7 @@ namespace VirtualEditor.Gizmos
             _initialMousePos = mousePos;
             _initialNodeRot = EditorGlobals.SelectedNode.LocalRotation;
             _baselines = GizmoMultiTransform.CaptureBaselines();
-            _initialPivotWorld = _baselines.Count > 0
-                ? GizmoMultiTransform.CentroidWorld(_baselines)
-                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld = GizmoMultiTransform.GetLivePivotWorld();
             _dragGizmoRotation = RootNode.LocalRotation;
         }
 
@@ -151,9 +149,7 @@ namespace VirtualEditor.Gizmos
             _initialMousePos    = mousePos;
             _initialNodeRot     = EditorGlobals.SelectedNode.LocalRotation;
             _baselines          = GizmoMultiTransform.CaptureBaselines();
-            _initialPivotWorld  = _baselines.Count > 0
-                ? GizmoMultiTransform.CentroidWorld(_baselines)
-                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld  = GizmoMultiTransform.GetLivePivotWorld();
             _dragGizmoRotation  = RootNode.LocalRotation;
 
             // ── Rotation axis in world space ──────────────────────────────────
@@ -301,7 +297,7 @@ namespace VirtualEditor.Gizmos
             // ── Apply rotation ────────────────────────────────────────────────
             // Multi-select: always orbit the group around the centroid using the
             // active gizmo axis in world (_dragRotAxis is world-cardinal or primary-local).
-            if (_baselines.Count > 1)
+            if (MeshEditSession.IsActive || _baselines.Count > 1)
             {
                 GizmoMultiTransform.ApplyWorldRotationAroundPivot(
                     _baselines, _initialPivotWorld, _dragRotAxis, angle);
@@ -341,7 +337,7 @@ namespace VirtualEditor.Gizmos
             // Keep gizmo position in sync; orientation stays frozen until mouse-up.
             RootNode.LocalRotation = _dragGizmoRotation;
             SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
-            RootNode.LocalPosition = _baselines.Count > 1
+            RootNode.LocalPosition = MeshEditTransform.IsArmed || _baselines.Count > 1
                 ? _initialPivotWorld
                 : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
 
@@ -511,7 +507,9 @@ namespace VirtualEditor.Gizmos
             if (EditorGlobals.SelectedNode != null)
             {
                 Position = _isDragging
-                    ? (_baselines.Count > 1 ? _initialPivotWorld : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode))
+                    ? (MeshEditTransform.IsArmed || _baselines.Count > 1
+                        ? _initialPivotWorld
+                        : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode))
                     : GizmoMultiTransform.GetLivePivotWorld();
 
                 Vector3 cameraPos   = camera.Owner?.WorldPosition ?? Vector3.Zero;
@@ -522,9 +520,7 @@ namespace VirtualEditor.Gizmos
                 RootNode.LocalPosition = Position;
                 RootNode.LocalRotation = _isDragging
                     ? _dragGizmoRotation
-                    : EditorGlobals.SpaceMode == GizmoSpace.Local
-                        ? EditorGlobals.SelectedNode.WorldRotation
-                        : Matrix4.Identity;
+                    : GizmoMultiTransform.GetGizmoWorldRotation();
 
                 SyncForwardIndicator(_forwardNode, RootNode.LocalRotation);
 

@@ -49,7 +49,16 @@ namespace VirtualEditor
         Scene,
         Terrain,
         SceneDraw,
-        DecalPainter
+        DecalPainter,
+        MeshEdit
+    }
+
+    /// <summary>Component sub-mode while <see cref="EditorMode.MeshEdit"/> is active.</summary>
+    public enum MeshEditComponentMode
+    {
+        Vertex,
+        Lines,
+        Triangles
     }
 
     /// <summary>How the editor presents the viewport while playing.</summary>
@@ -185,7 +194,13 @@ namespace VirtualEditor
             get => _propertyTarget;
             set
             {
-                _propertyTarget = value;
+                if (MeshEditSession.IsActive)
+                {
+                    _propertyTarget = MeshEditingProperties.Instance;
+                    _propertyTargetPinned = true;
+                }
+                else
+                    _propertyTarget = value;
                 SyncPropertyTargetsListFromPrimary();
             }
         }
@@ -224,9 +239,7 @@ namespace VirtualEditor
                 _selectedNodes.Add(node);
 
             _selectedObject = node;
-            _propertyTarget = propertyTarget;
-            _propertyTargetPinned = pinPropertyTarget;
-            SyncPropertyTargetsListFromPrimary();
+            AssignPropertyTarget(propertyTarget, pinPropertyTarget);
         }
 
         /// <summary>
@@ -250,8 +263,10 @@ namespace VirtualEditor
 
             _selectedNode = primary ?? (_selectedNodes.Count > 0 ? _selectedNodes[_selectedNodes.Count - 1] : null);
             _selectedObject = _selectedNode;
-            _propertyTargetPinned = pinPropertyTarget;
-            SetPropertyTargets(_selectedNodes, _selectedNode, pinPropertyTarget);
+            if (MeshEditSession.IsActive)
+                AssignPropertyTarget(MeshEditingProperties.Instance, pinPropertyTarget: true);
+            else
+                SetPropertyTargets(_selectedNodes, _selectedNode, pinPropertyTarget);
         }
 
         /// <summary>Shift-click: add or remove a node from the scene selection.</summary>
@@ -275,8 +290,13 @@ namespace VirtualEditor
             }
 
             _selectedObject = _selectedNode;
-            _propertyTargetPinned = false;
-            SetPropertyTargets(_selectedNodes, _selectedNode, pinPropertyTarget: false);
+            if (MeshEditSession.IsActive)
+                AssignPropertyTarget(MeshEditingProperties.Instance, pinPropertyTarget: true);
+            else
+            {
+                _propertyTargetPinned = false;
+                SetPropertyTargets(_selectedNodes, _selectedNode, pinPropertyTarget: false);
+            }
         }
 
         public static bool IsNodeSelected(GraphNode? node)
@@ -334,6 +354,15 @@ namespace VirtualEditor
         /// </summary>
         public static void SetPropertyTargets(IEnumerable<object?> targets, object? primary, bool pinPropertyTarget)
         {
+            if (MeshEditSession.IsActive)
+            {
+                _propertyTargets.Clear();
+                _propertyTargets.Add(MeshEditingProperties.Instance);
+                _propertyTarget = MeshEditingProperties.Instance;
+                _propertyTargetPinned = true;
+                return;
+            }
+
             _propertyTargets.Clear();
             foreach (var t in targets)
             {
@@ -360,6 +389,22 @@ namespace VirtualEditor
             }
 
             _propertyTargetPinned = pinPropertyTarget;
+        }
+
+        private static void AssignPropertyTarget(object? propertyTarget, bool pinPropertyTarget)
+        {
+            if (MeshEditSession.IsActive)
+            {
+                _propertyTarget = MeshEditingProperties.Instance;
+                _propertyTargetPinned = true;
+            }
+            else
+            {
+                _propertyTarget = propertyTarget;
+                _propertyTargetPinned = pinPropertyTarget;
+            }
+
+            SyncPropertyTargetsListFromPrimary();
         }
 
         private static void SyncPropertyTargetsListFromPrimary()
@@ -438,6 +483,13 @@ namespace VirtualEditor
         // -----------------------------------------------------------------------
         // Terrain editor state
         public static EditorMode CurrentEditorMode { get; set; } = EditorMode.Scene;
+
+        /// <summary>Whole-scene viewport shading (Render menu). Forwards to <see cref="Virtual3D.Draw.GameRenderer.ViewportRenderMode"/>.</summary>
+        public static Virtual3D.Draw.ViewportRenderMode ViewportRenderMode
+        {
+            get => Virtual3D.Draw.GameRenderer.ViewportRenderMode;
+            set => Virtual3D.Draw.GameRenderer.ViewportRenderMode = value;
+        }
         public static TerrainEditMode TerrainBrushMode { get; set; } = TerrainEditMode.Paint;
         public static float TerrainBrushRadius { get; set; } = 1f;
         public static float TerrainBrushStrength { get; set; } = 0.3f;

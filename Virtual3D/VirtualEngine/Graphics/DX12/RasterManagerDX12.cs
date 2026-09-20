@@ -188,6 +188,10 @@ namespace Virtual3D.Graphics.DX12
         private PipelineState? _skyboxPipeline;
         private PipelineState? _gizmoPipeline;
         private PipelineState? _notesPipeline;
+        private PipelineState? _meshEditWirePipeline;
+        private PipelineState? _meshEditLinePipeline;
+        private PipelineState? _meshEditPointPipeline;
+        private PipelineState? _meshEditSolidPipeline;
         private string? _pipelineShaderStamp;
 
         private DescriptorSetLayout? _clusterGenLayout;
@@ -515,6 +519,7 @@ namespace Virtual3D.Graphics.DX12
                 byte[] skyPs = DX12ShaderCompiler.LoadOrCompile("skybox.frag.hlsl", DX12ShaderCompiler.ShaderKind.Fragment);
                 byte[] gizmoVs = DX12ShaderCompiler.LoadOrCompile("gizmo.vert.hlsl", DX12ShaderCompiler.ShaderKind.Vertex);
                 byte[] gizmoPs = DX12ShaderCompiler.LoadOrCompile("gizmo.frag.hlsl", DX12ShaderCompiler.ShaderKind.Fragment);
+                byte[] editVs = DX12ShaderCompiler.LoadOrCompile("overlay_edit.vert.hlsl", DX12ShaderCompiler.ShaderKind.Vertex);
 
                 step = "descriptor layouts/pool";
                 _clusterGenLayout = _api.CreateDescriptorSetLayout(new[]
@@ -838,6 +843,89 @@ namespace Virtual3D.Graphics.DX12
                         new PushConstantRangeDesc { Stages = ShaderStage.Vertex, Offset = 0, Size = 64 }
                     }
                 });
+                step = "mesh-edit overlay pipelines";
+                var editPush = new[] { new PushConstantRangeDesc { Stages = ShaderStage.Vertex, Offset = 0, Size = 64 } };
+                _meshEditWirePipeline = _api.CreateGraphicsPipeline(new GraphicsPipelineDesc
+                {
+                    VS = _api.CreateShaderModule(editVs),
+                    FS = _api.CreateShaderModule(gizmoPs),
+                    SetLayouts = Array.Empty<DescriptorSetLayout>(),
+                    VertexLayout = gizmoLayout,
+                    ColorFormats = new[] { GPUFormat.R8G8B8A8Unorm },
+                    DepthFormat = GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    DepthTest = true,
+                    DepthWrite = false,
+                    DepthCompare = CompareOp.LessOrEqual,
+                    Topology = PrimitiveTopology.TriangleList,
+                    PolygonMode = PolygonMode.Line,
+                    Cull = CullMode.None,
+                    Blend = BlendState.Opaque,
+                    DepthBiasEnable = true,
+                    DepthBiasConstant = -0.5f,
+                    DepthBiasSlope = 0f,
+                    PushConstants = editPush
+                });
+                _meshEditLinePipeline = _api.CreateGraphicsPipeline(new GraphicsPipelineDesc
+                {
+                    VS = _api.CreateShaderModule(editVs),
+                    FS = _api.CreateShaderModule(gizmoPs),
+                    SetLayouts = Array.Empty<DescriptorSetLayout>(),
+                    VertexLayout = gizmoLayout,
+                    ColorFormats = new[] { GPUFormat.R8G8B8A8Unorm },
+                    DepthFormat = GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    DepthTest = true,
+                    DepthWrite = false,
+                    DepthCompare = CompareOp.LessOrEqual,
+                    Topology = PrimitiveTopology.LineList,
+                    Cull = CullMode.None,
+                    Blend = BlendState.Opaque,
+                    DepthBiasEnable = true,
+                    DepthBiasConstant = -0.5f,
+                    DepthBiasSlope = 0f,
+                    PushConstants = editPush
+                });
+                _meshEditPointPipeline = _api.CreateGraphicsPipeline(new GraphicsPipelineDesc
+                {
+                    VS = _api.CreateShaderModule(editVs),
+                    FS = _api.CreateShaderModule(gizmoPs),
+                    SetLayouts = Array.Empty<DescriptorSetLayout>(),
+                    VertexLayout = gizmoLayout,
+                    ColorFormats = new[] { GPUFormat.R8G8B8A8Unorm },
+                    DepthFormat = GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    DepthTest = true,
+                    DepthWrite = false,
+                    DepthCompare = CompareOp.LessOrEqual,
+                    Topology = PrimitiveTopology.PointList,
+                    Cull = CullMode.None,
+                    Blend = BlendState.Opaque,
+                    DepthBiasEnable = true,
+                    DepthBiasConstant = -0.5f,
+                    DepthBiasSlope = 0f,
+                    PushConstants = editPush
+                });
+                _meshEditSolidPipeline = _api.CreateGraphicsPipeline(new GraphicsPipelineDesc
+                {
+                    VS = _api.CreateShaderModule(editVs),
+                    FS = _api.CreateShaderModule(gizmoPs),
+                    SetLayouts = Array.Empty<DescriptorSetLayout>(),
+                    VertexLayout = gizmoLayout,
+                    ColorFormats = new[] { GPUFormat.R8G8B8A8Unorm },
+                    DepthFormat = GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    DepthTest = true,
+                    DepthWrite = false,
+                    DepthCompare = CompareOp.LessOrEqual,
+                    Topology = PrimitiveTopology.TriangleList,
+                    Cull = CullMode.None,
+                    Blend = BlendState.Alpha,
+                    DepthBiasEnable = true,
+                    DepthBiasConstant = -0.5f,
+                    DepthBiasSlope = 0f,
+                    PushConstants = editPush
+                });
 
                 step = "light buffer";
                 _lightBuffer ??= _api.CreateBuffer((ulong)(MaxLights * sizeof(RTLight)), GPUBufferUsage.Vertex, GPUMemoryUsage.HostVisible);
@@ -917,6 +1005,10 @@ namespace Virtual3D.Graphics.DX12
             _skyboxPipeline?.Dispose(); _skyboxPipeline = null;
             _gizmoPipeline?.Dispose(); _gizmoPipeline = null;
             _notesPipeline?.Dispose(); _notesPipeline = null;
+            _meshEditWirePipeline?.Dispose(); _meshEditWirePipeline = null;
+            _meshEditLinePipeline?.Dispose(); _meshEditLinePipeline = null;
+            _meshEditPointPipeline?.Dispose(); _meshEditPointPipeline = null;
+            _meshEditSolidPipeline?.Dispose(); _meshEditSolidPipeline = null;
             _gtaoPipeline?.Dispose(); _gtaoPipeline = null;
             _lightingPipeline?.Dispose(); _lightingPipeline = null;
             _clusterCullPipeline?.Dispose(); _clusterCullPipeline = null;
@@ -1894,11 +1986,20 @@ namespace Virtual3D.Graphics.DX12
             if (collision != null)
                 UpsertMeshGpu(collision);
             RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, collision);
+
+            VulkanRasterManager.CaptureMeshEditOverlay?.Invoke();
+            VulkanRasterManager.EnumerateMeshEditOverlayMeshes(UpsertMeshGpu);
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, VulkanRasterManager.GetMeshEditOverlayWireMesh?.Invoke(), _meshEditWirePipeline);
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, VulkanRasterManager.GetMeshEditOverlayPointMesh?.Invoke(), _meshEditPointPipeline);
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, VulkanRasterManager.GetMeshEditOverlaySelectSolidMesh?.Invoke(), _meshEditSolidPipeline);
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, VulkanRasterManager.GetMeshEditOverlaySelectLineMesh?.Invoke(), _meshEditLinePipeline);
+            RecordUnlitDepthOverlayMesh(cmd, in view, in vulkanProj, VulkanRasterManager.GetMeshEditOverlaySelectPointMesh?.Invoke(), _meshEditPointPipeline);
         }
 
-        private void RecordUnlitDepthOverlayMesh(CommandBuffer cmd, in Matrix4 view, in Matrix4 vulkanProj, Mesh? mesh)
+        private void RecordUnlitDepthOverlayMesh(CommandBuffer cmd, in Matrix4 view, in Matrix4 vulkanProj, Mesh? mesh, PipelineState? pipeline = null)
         {
-            if (_notesPipeline == null)
+            pipeline ??= _notesPipeline;
+            if (pipeline == null)
                 return;
             if (mesh == null || mesh.IndexCount <= 0)
                 return;
@@ -1930,13 +2031,13 @@ namespace Virtual3D.Graphics.DX12
             });
             cmd.SetViewport(Viewport.FromSize(gb.Width, gb.Height));
             cmd.SetScissor(ScissorRect.FromSize((int)gb.Width, (int)gb.Height));
-            cmd.BindPipeline(_notesPipeline);
+            cmd.BindPipeline(pipeline);
 
             UpsertMeshGpu(mesh);
             if (_meshCache.TryGetValue(mesh.MeshId, out var gpu))
             {
                 var mvp = view * vulkanProj;
-                cmd.PushConstants(_notesPipeline, ShaderStage.Vertex, 0, 64, &mvp);
+                cmd.PushConstants(pipeline, ShaderStage.Vertex, 0, 64, &mvp);
                 cmd.BindVertexBuffer(gpu.Vbo);
                 cmd.BindIndexBuffer(gpu.Ibo, 0, IndexType.UInt32);
                 cmd.DrawIndexed((uint)gpu.IndexCount);
@@ -2559,7 +2660,8 @@ namespace Virtual3D.Graphics.DX12
             if (_meshCache.TryGetValue(mesh.MeshId, out var cached))
             {
                 // Recreate if size changed; otherwise rewrite (interactive rings).
-                if (cached.Vbo.SizeBytes == vbytes && cached.Ibo.SizeBytes == ibytes)
+                if (cached.Vbo.SizeBytes >= vbytes && cached.Ibo.SizeBytes >= ibytes
+                    && vbytes > 0 && ibytes > 0)
                 {
                     fixed (Vertex* vp = mesh.Vertices)
                         cached.Vbo.Write(0, vp, vbytes);
@@ -2632,6 +2734,10 @@ namespace Virtual3D.Graphics.DX12
             _skyboxPipeline?.Dispose();
             _gizmoPipeline?.Dispose();
             _notesPipeline?.Dispose();
+            _meshEditWirePipeline?.Dispose();
+            _meshEditLinePipeline?.Dispose();
+            _meshEditPointPipeline?.Dispose();
+            _meshEditSolidPipeline?.Dispose();
             _gtaoPipeline?.Dispose();
             _lightingPipeline?.Dispose();
             _clusterCullPipeline?.Dispose();

@@ -14,6 +14,8 @@ namespace Virtual3D.Draw
         public const uint PopTransform = 3;
         public const uint PushScissor = 4;
         public const uint PopScissor = 5;
+        public const uint PushAlpha = 6;
+        public const uint PopAlpha = 7;
         public const uint DrawRectGradient = 10;
         public const uint DrawRectGradientV = 11;
         public const uint DrawQuad = 12;
@@ -29,6 +31,7 @@ namespace Virtual3D.Draw
         public const uint DrawCircleOutline = 22;
         public const uint DrawGlyphs = 23;
         public const uint DrawFullscreenQuad = 24;
+        public const uint DrawGlitchedRect = 25;
     }
 
     public unsafe struct Draw2DCommandWriter
@@ -123,6 +126,19 @@ namespace Virtual3D.Draw
         {
             byte* slot = NextSlot();
             WriteU32(slot, 0, Draw2DCommands.PopScissor);
+        }
+
+        public void PushAlpha(float alpha)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.PushAlpha);
+            WriteF32(slot, 8, alpha);
+        }
+
+        public void PopAlpha()
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.PopAlpha);
         }
 
         public void DrawRectGradient(
@@ -366,6 +382,31 @@ namespace Virtual3D.Draw
         {
             byte* slot = NextSlot();
             WriteU32(slot, 0, Draw2DCommands.DrawFullscreenQuad);
+        }
+
+        public void DrawGlitchedRect(
+            float px, float py, float sx, float sy, Vector4 color,
+            ulong textureId, float texWidth, float texHeight,
+            float intensity, float time, float rgbSplit, float bandCount, float blockPx, int blendMode,
+            float decode = 1f)
+        {
+            byte* slot = NextSlot();
+            WriteU32(slot, 0, Draw2DCommands.DrawGlitchedRect);
+            WriteI32(slot, 8, blendMode);
+            WriteF32(slot, 12, px);
+            WriteF32(slot, 16, py);
+            WriteF32(slot, 20, sx);
+            WriteF32(slot, 24, sy);
+            WriteColor(slot, 28, color);
+            WriteU64(slot, 44, textureId);
+            WriteF32(slot, 52, texWidth);
+            WriteF32(slot, 56, texHeight);
+            WriteF32(slot, 60, intensity);
+            WriteF32(slot, 64, time);
+            WriteF32(slot, 68, rgbSplit);
+            WriteF32(slot, 72, bandCount);
+            WriteF32(slot, 76, blockPx);
+            WriteF32(slot, 80, decode);
         }
     }
 

@@ -58,6 +58,9 @@ namespace VirtualEditor.Gizmos
 
         public static Vector3 GetLivePivotWorld()
         {
+            if (MeshEditTransform.IsArmed)
+                return MeshEditTransform.GetPivotWorld();
+
             var targets = EditorGlobals.GetGizmoTransformTargets();
             if (targets.Count == 0) return Vector3.Zero;
             Vector3 sum = Vector3.Zero;
@@ -66,9 +69,24 @@ namespace VirtualEditor.Gizmos
             return sum / targets.Count;
         }
 
+        /// <summary>World-space gizmo axes (Local follows the mesh-edit frame or the primary node).</summary>
+        public static Matrix4 GetGizmoWorldRotation()
+        {
+            if (EditorGlobals.SpaceMode != GizmoSpace.Local)
+                return Matrix4.Identity;
+            if (MeshEditTransform.IsArmed)
+                return MeshEditTransform.GetLocalRotation();
+            return EditorGlobals.SelectedNode?.WorldRotation ?? Matrix4.Identity;
+        }
+
         /// <summary>Apply the same world-space translation to every captured node.</summary>
         public static void ApplyWorldTranslation(IReadOnlyList<PoseBaseline> baselines, Vector3 worldDelta)
         {
+            if (MeshEditSession.IsActive)
+            {
+                MeshEditTransform.TryApplyTranslation(worldDelta);
+                return;
+            }
             if (baselines.Count == 0) return;
 
             for (int i = 0; i < baselines.Count; i++)
@@ -92,6 +110,11 @@ namespace VirtualEditor.Gizmos
             Vector3 worldAxis,
             float angleRadians)
         {
+            if (MeshEditSession.IsActive)
+            {
+                MeshEditTransform.TryApplyRotation(pivot, worldAxis, angleRadians);
+                return;
+            }
             if (baselines.Count == 0) return;
             worldAxis = GizmoDragMath.SafeNormalize(worldAxis, Vector3.UnitY);
             Matrix4 deltaRot = Matrix4.CreateFromAxisAngle(worldAxis, angleRadians);
@@ -133,6 +156,11 @@ namespace VirtualEditor.Gizmos
             Vector3 axisScale,
             Matrix4 gizmoRotation)
         {
+            if (MeshEditSession.IsActive)
+            {
+                MeshEditTransform.TryApplyScale(pivot, axisScale, gizmoRotation);
+                return;
+            }
             if (baselines.Count == 0) return;
 
             Quaternion q = gizmoRotation.ExtractRotation();

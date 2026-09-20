@@ -128,6 +128,8 @@ namespace Virtual3D.World
         public Vector3 RayDirection { get; set; }
         public GraphNode? HitNode { get; set; }
         public NodeComponent? HitComponent { get; set; }
+        /// <summary>Triangle index into the hit mesh (0-based). -1 when unknown.</summary>
+        public int TriangleIndex { get; set; } = -1;
 
         /// <summary>Owning <see cref="GameNode"/> for the hit, walking parents if needed.</summary>
         public GameNode? HitGameNode

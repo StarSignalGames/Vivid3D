@@ -60,7 +60,10 @@ namespace Virtual3D.UI
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
-            Font? shared = GameUI.GetActiveFont(OwnerUI) ?? font;
+            // Game canvas uses PlayFont; editor chrome uses the passed IBM Plex CurrentFont.
+            Font? shared = (OwnerUI != null && OwnerUI.UseGameChrome)
+                ? (GameUI.GetActiveFont(OwnerUI) ?? font)
+                : (font ?? GameUI.CurrentFont ?? GameUI.GetActiveFont(OwnerUI));
             if (shared == null || string.IsNullOrEmpty(Text))
             {
                 base.OnRender(renderer, font);

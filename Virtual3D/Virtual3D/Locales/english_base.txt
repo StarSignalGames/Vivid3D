@@ -2,6 +2,7 @@
 — Select Preset —
 (Context Assigned)
 (Identity Matrix)
+(none)
  (+{0})
 [ Back ]
 {0:0.#} KB
@@ -75,6 +76,7 @@ Albedo
 Align Camera To Node
 Align Gizmo (snap bounds to surface). Right-click for options.
 Align Node To Camera
+Also select vertices, edges, and faces that occupy the same location.
 All Workspaces
 Animation '{0}' imported but not found in clip list.
 Animation '{0}' only matched {1}/{2} bones.
@@ -244,6 +246,7 @@ Compile states and run the initial state in a preview window
 Complex (PBR)
 Collisions
 Composite FX
+Component
 Console Output
 Content Browser
 Content packing failed: {0}
@@ -316,13 +319,16 @@ Edit Mode
 Editor GPU Instance Cull
 Editor Mode (Scene / Terrain / Scene Draw)
 Editor Mode (Scene / Terrain / Scene Draw / Decal Painter)
+Editor Mode (Scene / Terrain / Scene Draw / Decal Painter / Mesh Edit)
 Editor Viewport
 EditorMode
 EditorMode.DecalPainter
+EditorMode.MeshEdit
 EditorMode.Scene
 EditorMode.SceneDraw
 EditorMode.Terrain
 Editors
+Editing {0}  ·  {1} selected
 Emissive Bloom (disable to skip pass)
 Enable Display HDR
 Enable Global Illumination
@@ -586,6 +592,12 @@ Max Slope
 Media Player
 Mesh (FBX):
 Mesh Detail
+Mesh Edit
+Mesh Editor
+MeshEditComponentMode
+MeshEditComponentMode.Lines
+MeshEditComponentMode.Triangles
+MeshEditComponentMode.Vertex
 Mesh has no skeleton; cannot add animation.
 Mesh has no skeleton; cannot replace animation.
 Metallic Bias
@@ -659,6 +671,7 @@ Open the Cinematic Editor tool
 Open the Conversation Editor tool
 Open the Event Editor tool
 Open workspace
+Opacity
 Operation
 Output Mode
 Overlay MSAA
@@ -887,6 +900,7 @@ Select a height map to continue.
 Select a node to place an influence.
 Select a State (.cs) to add
 Select All in Folder
+Select All Vertices in Selection
 Select an Initial State (.cs)
 Select Animation FBX File
 Select both nodes before processing.
@@ -906,6 +920,16 @@ SelectMode
 SelectMode.Material
 SelectMode.Mesh
 SelectMode.Node
+Select a node with a mesh to enter Mesh Edit.
+Shaded
+Show Mesh Editor
+Render
+Textured + Lit
+ViewportRenderMode
+ViewportRenderMode.Shaded
+ViewportRenderMode.TexturedLit
+ViewportRenderMode.Wireframe
+Wireframe
 Set In Here
 Set Initial State
 Set Out Here
@@ -1057,6 +1081,7 @@ UpScalingType.FSR3
 UpScalingType.None
 UpScalingType.TSR3
 Use GPU Baker
+Use Opacity
 UV Scale (L{0})
 UV Scale (L0)
 Value:

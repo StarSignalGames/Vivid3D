@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 using Virtual3D.Draw;
 using Virtual3D.ECS;
+using Virtual3D.Graphics;
 using Virtual3D.World;
 
 namespace Virtual3D.Graphics.DX12
@@ -36,9 +37,12 @@ namespace Virtual3D.Graphics.DX12
             public Matrix4 View;
             public Matrix4 InverseProjection;
             public Matrix4 PrevViewProj;
+            public uint EnableTileSkip;
+            public uint Pad0, Pad1, Pad2;
         }
 
         private PipelineState? _visPipeline;
+        private PipelineState? _visWireframePipeline;
         private PipelineState? _resolvePipeline;
         private DescriptorSetLayout? _visLayout;
         private DescriptorSetLayout? _resolveSet0Layout;
@@ -130,6 +134,29 @@ namespace Virtual3D.Graphics.DX12
                     DepthCompare = CompareOp.Less,
                     Cull = CullMode.Back,
                     Topology = PrimitiveTopology.TriangleList,
+                    Blend = BlendState.Opaque,
+                    VertexLayout = meshLayout,
+                    PushConstants = new[]
+                    {
+                        new PushConstantRangeDesc { Stages = ShaderStage.Vertex | ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(VisMeshPush) }
+                    }
+                });
+
+                _visWireframePipeline = _api.CreateGraphicsPipeline(new GraphicsPipelineDesc
+                {
+                    VS = _api.CreateShaderModule(visVs),
+                    FS = _api.CreateShaderModule(visPs),
+                    SetLayouts = Array.Empty<DescriptorSetLayout>(),
+                    BindlessHeapIndexing = false,
+                    ColorFormats = new[] { GPUFormat.R32G32Uint },
+                    DepthFormat = GPUFormat.D32Sfloat,
+                    HasDepth = true,
+                    DepthTest = true,
+                    DepthWrite = true,
+                    DepthCompare = CompareOp.Less,
+                    Cull = CullMode.None,
+                    Topology = PrimitiveTopology.TriangleList,
+                    PolygonMode = PolygonMode.Line,
                     Blend = BlendState.Opaque,
                     VertexLayout = meshLayout,
                     PushConstants = new[]
@@ -324,6 +351,7 @@ namespace Virtual3D.Graphics.DX12
                 data.AlbedoMapIdx = GetOrImportTexture(simple.DiffuseTexture);
                 data.NormalMapIdx = GetOrImportTexture(simple.NormalMap);
             }
+            GameRenderer.ApplyViewportShading(ref data);
             return data;
         }
 
@@ -422,7 +450,10 @@ namespace Virtual3D.Graphics.DX12
             });
             cmd.SetViewport(Viewport.FromSize(gb.Width, gb.Height));
             cmd.SetScissor(ScissorRect.FromSize((int)gb.Width, (int)gb.Height));
-            cmd.BindPipeline(_visPipeline);
+            var visPipe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe && _visWireframePipeline != null
+                ? _visWireframePipeline
+                : _visPipeline;
+            cmd.BindPipeline(visPipe);
 
             // Traditional VB + MVP (same as RecordGBuffer) — bindless vertex-pull was collapsing the scene.
             Matrix4 viewProj = view * vulkanProj;
@@ -440,7 +471,7 @@ namespace Virtual3D.Graphics.DX12
                 var model = registry.Transforms[i].WorldMatrix;
                 var mvp = model * view * vulkanProj;
                 var push = new VisMeshPush { MVP = mvp, InstanceId = instIdx };
-                cmd.PushConstants(_visPipeline, ShaderStage.Vertex | ShaderStage.Fragment, 0, (uint)sizeof(VisMeshPush), &push);
+                cmd.PushConstants(visPipe, ShaderStage.Vertex | ShaderStage.Fragment, 0, (uint)sizeof(VisMeshPush), &push);
                 cmd.BindVertexBuffer(gpu.Vbo);
                 cmd.BindIndexBuffer(gpu.Ibo, 0, IndexType.UInt32);
                 cmd.DrawIndexed((uint)gpu.IndexCount);
@@ -500,7 +531,10 @@ namespace Virtual3D.Graphics.DX12
                 Jitter = Vector2.Zero,
                 View = view,
                 InverseProjection = Matrix4.Invert(vulkanProj),
-                PrevViewProj = visPush.PrevViewProj
+                PrevViewProj = visPush.PrevViewProj,
+                EnableTileSkip = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
+                    ? GameRenderer.ViewportWireframeResolveBit
+                    : 0u
             };
             cmd.PushConstants(_resolvePipeline, ShaderStage.Fragment, 0, (uint)sizeof(ResolvePush), &resolvePush);
             cmd.Draw(3);
@@ -603,6 +637,7 @@ namespace Virtual3D.Graphics.DX12
         private void DisposeBindlessVis(bool disposeMeshCaches = true)
         {
             _visPipeline?.Dispose(); _visPipeline = null;
+            _visWireframePipeline?.Dispose(); _visWireframePipeline = null;
             _resolvePipeline?.Dispose(); _resolvePipeline = null;
             _visLayout?.Dispose(); _visLayout = null;
             _resolveSet0Layout?.Dispose(); _resolveSet0Layout = null;

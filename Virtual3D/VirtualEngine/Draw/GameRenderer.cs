@@ -10,6 +10,14 @@ using Virtual3D.Draw.Particles;
 
 namespace Virtual3D.Draw
 {
+    /// <summary>Whole-scene viewport shading chosen from the editor Render menu.</summary>
+    public enum ViewportRenderMode
+    {
+        Wireframe = 0,
+        Shaded = 1,
+        TexturedLit = 2
+    }
+
     /// <summary>
     /// Modern renderer that manages the ECS-driven rasterization pipeline.
     /// Replaces the legacy HyRenderer with an optimized ECS architecture.
@@ -449,6 +457,55 @@ namespace Virtual3D.Draw
 
         /// <summary>Editor-only debug view: render only ODO triangle edges in resolve.</summary>
         public static bool OdoDebugWireframe { get; set; } = false;
+
+        /// <summary>Resolve push bit: full-scene viewport wireframe tint (Render menu).</summary>
+        public const uint ViewportWireframeResolveBit = 4u;
+
+        private static ViewportRenderMode _viewportRenderMode = ViewportRenderMode.TexturedLit;
+
+        /// <summary>Whole-scene viewport shading. Changing this rebuilds vis material caches.</summary>
+        public static ViewportRenderMode ViewportRenderMode
+        {
+            get => _viewportRenderMode;
+            set
+            {
+                if (_viewportRenderMode == value)
+                    return;
+                _viewportRenderMode = value;
+                lock (_instances)
+                {
+                    foreach (var r in _instances)
+                    {
+                        r.RasterManager?.InvalidateResolveCaches();
+                        r._rasterManagerDx12?.InvalidateResolveCaches();
+                    }
+                }
+            }
+        }
+
+        /// <summary>Clay/gray untextured albedo used by <see cref="ViewportRenderMode.Shaded"/>.</summary>
+        public static readonly Vector4 ViewportClayAlbedo = new(0.72f, 0.72f, 0.74f, 1f);
+
+        /// <summary>Strips maps and forces clay albedo when Shaded mode is active.</summary>
+        public static void ApplyViewportShading(ref RTMaterialData data)
+        {
+            if (_viewportRenderMode != ViewportRenderMode.Shaded)
+                return;
+
+            data.AlbedoColor = ViewportClayAlbedo;
+            data.EmissiveColor = Vector3.Zero;
+            data.Metallic = 0.02f;
+            data.Roughness = 0.5f;
+            data.AO = 1f;
+            data.AlbedoMapIdx = -1;
+            data.NormalMapIdx = -1;
+            data.MetallicMapIdx = -1;
+            data.RoughnessMapIdx = -1;
+            data.AOMapIdx = -1;
+            data.EmissiveMapIdx = -1;
+            data.HeightMapIdx = -1;
+            data.LightmapMapIdx = -1;
+        }
 
         /// <summary>
         /// Experimental Phase 2 mesh/task vis-buffer raster path.
@@ -963,6 +1020,9 @@ namespace Virtual3D.Draw
             var collisionMesh = VulkanRasterManager.GetCollisionBoxOverlayMesh?.Invoke();
             if (collisionMesh != null)
                 rt.UpsertImportedMesh(collisionMesh);
+
+            VulkanRasterManager.CaptureMeshEditOverlay?.Invoke();
+            VulkanRasterManager.EnumerateMeshEditOverlayMeshes(m => rt.UpsertImportedMesh(m));
 
             var gizmoRoots = VulkanRasterManager.GetGizmoRoots?.Invoke();
             if (gizmoRoots == null) return;

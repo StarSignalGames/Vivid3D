@@ -266,12 +266,26 @@ namespace VirtualEditor.Runtime
             return FindStateType(_compiledAssembly, className);
         }
 
+        private Vector2i _notifiedClientSize;
+
+        public void NotifyClientResize()
+        {
+            if (ClientSize.X < 1 || ClientSize.Y < 1)
+                return;
+            if (ClientSize == _notifiedClientSize)
+                return;
+
+            _notifiedClientSize = ClientSize;
+            GetCurrentState()?.ResizeState(new ResizeEventArgs(ClientSize.X, ClientSize.Y));
+        }
+
         public void PushState(State state)
         {
             state.Window = this;
             _stateStack.Push(state);
             ApplyInputModeForState(state);
             state.InitState();
+            _notifiedClientSize = ClientSize;
             StatusMessage = $"Running: {state.GetType().Name}";
         }
 

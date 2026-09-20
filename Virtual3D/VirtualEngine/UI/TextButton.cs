@@ -41,8 +41,11 @@ namespace Virtual3D.UI
         {
             // Vector2 absPos = GetAbsolutePosition(); // Transitioned to local coordinates
             var theme = GameUI.GetActiveTheme(OwnerUI);
-            // Designer/play: scene PlayFont first so editor chrome CurrentFont does not win.
-            Font? drawFont = GameUI.GetActiveFont(OwnerUI) ?? theme?.Font ?? font ?? GameUI.NarrationFont;
+            // Game canvas (designer/play): PlayFont. Editor chrome: passed CurrentFont / IBM Plex.
+            bool gameChrome = OwnerUI != null && OwnerUI.UseGameChrome;
+            Font? drawFont = gameChrome
+                ? (GameUI.GetActiveFont(OwnerUI) ?? theme?.Font ?? font ?? GameUI.NarrationFont)
+                : (font ?? GameUI.CurrentFont ?? theme?.Font ?? GameUI.NarrationFont);
 
             if (ShowBody)
             {
@@ -64,11 +67,17 @@ namespace Virtual3D.UI
 
             if (drawFont != null && !string.IsNullOrEmpty(Text))
             {
-                Vector4 color = _isHovered
-                    ? HoverColor
-                    : (IgnoreThemeColors || theme == null
-                        ? NormalColor
-                        : (ShowBody ? theme.ButtonTextColor : theme.TextColor));
+                Vector4 color;
+                if (IgnoreThemeColors || theme == null)
+                {
+                    color = _isHovered ? HoverColor : NormalColor;
+                }
+                else
+                {
+                    color = _isHovered
+                        ? HoverColor
+                        : (ShowBody ? theme.ButtonTextColor : theme.TextColor);
+                }
                 
                 Vector2 textSize = drawFont.MeasureString(Text, TextScale);
                 float x = 0;

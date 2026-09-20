@@ -1268,13 +1268,15 @@ namespace Virtual3D.Draw
             };
 
             Virtual3D.Graphics.PipelineState selectedPipeline = _halOdoVisPipeline;
+            bool viewportWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe;
+            bool wantWireframe = GameRenderer.OdoDebugWireframe || viewportWireframe;
             bool useMeshShaderPath =
                 GameRenderer.EnableOdoMeshShaderFastPath &&
                 _odoVisMeshPipeline.Handle != 0 &&
                 _rt.Context.SupportsTaskShaders &&
                 _rt.Context.MeshShaderExtension != null &&
-                !GameRenderer.OdoDebugWireframe;
-            if (GameRenderer.OdoDebugWireframe)
+                !wantWireframe;
+            if (wantWireframe)
             {
                 if (_odoVisWireframePipeline.Handle != 0)
                 {
@@ -1282,7 +1284,7 @@ namespace Virtual3D.Draw
                 }
                 else if (!_odoWireframeUnsupportedLogged)
                 {
-                    Console.WriteLine("[ODO] Wireframe debug requested, but FillModeNonSolid is unavailable on this device/session.");
+                    Console.WriteLine("[ODO] Wireframe requested, but FillModeNonSolid is unavailable on this device/session.");
                     _odoWireframeUnsupportedLogged = true;
                 }
             }
@@ -1290,7 +1292,7 @@ namespace Virtual3D.Draw
             {
                 selectedPipeline = _halOdoVisMeshPipeline!;
             }
-            _lastOdoRasterPath = GameRenderer.OdoDebugWireframe
+            _lastOdoRasterPath = wantWireframe
                 ? "wireframe"
                 : (useMeshShaderPath ? "mesh" : "indexed");
             _odoGpuTimestampUsedMeshPath[_frameIndex] = useMeshShaderPath;

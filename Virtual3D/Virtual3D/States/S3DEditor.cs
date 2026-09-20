@@ -59,6 +59,9 @@ namespace VirtualEditor.States
         private IAIChatWindow?        _aiChatWindow;
         private VirtualEditor.UI.ITerrainTools? _terrainToolsWindow;
         private VirtualEditor.UI.IDecalEditor? _decalEditorWindow;
+        private IMenuItem? _renderWireframeItem;
+        private IMenuItem? _renderShadedItem;
+        private IMenuItem? _renderTexturedItem;
 
         // Chrome UI
         private IMainMenu? _mainMenu;
@@ -136,6 +139,12 @@ namespace VirtualEditor.States
             Virtual3D.Draw.VulkanRasterManager.GetSceneNotesMesh = SceneNotes.GetViewportMesh;
             Virtual3D.Draw.VulkanRasterManager.GetCollisionBoxOverlayMesh = CollisionBoxOverlay.GetCapturedMesh;
             Virtual3D.Draw.VulkanRasterManager.CaptureCollisionBoxOverlay = CollisionBoxOverlay.CaptureForFrame;
+            Virtual3D.Draw.VulkanRasterManager.GetMeshEditOverlayWireMesh = MeshEditOverlay.GetCapturedWireMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetMeshEditOverlayPointMesh = MeshEditOverlay.GetCapturedPointMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetMeshEditOverlaySelectLineMesh = MeshEditOverlay.GetCapturedSelectLineMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetMeshEditOverlaySelectPointMesh = MeshEditOverlay.GetCapturedSelectPointMesh;
+            Virtual3D.Draw.VulkanRasterManager.GetMeshEditOverlaySelectSolidMesh = MeshEditOverlay.GetCapturedSelectSolidMesh;
+            Virtual3D.Draw.VulkanRasterManager.CaptureMeshEditOverlay = MeshEditOverlay.CaptureForFrame;
 
             MemoryPressure.Exhausted -= OnMemoryExhausted;
             MemoryPressure.Exhausted += OnMemoryExhausted;
@@ -257,17 +266,18 @@ namespace VirtualEditor.States
 
         private static void EnsureUiFonts()
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string menuFontPath = Path.Combine(baseDir, "game/UI/menufont.ttf");
-            if (GameUI.CurrentFont == null && File.Exists(menuFontPath))
-                GameUI.CurrentFont = new Font(menuFontPath, 20);
+            // Editor chrome = IBM Plex (never menufont — that is the game / GUI-designer canvas font).
+            EditorUiFonts.Initialize();
 
-            string gameFontPath = Path.Combine(baseDir, "game/UI/gamefont.ttf");
-            if (GameUI.NarrationFont == null && File.Exists(gameFontPath))
-                GameUI.NarrationFont = new Font(gameFontPath, 24);
+            if (GameUI.NarrationFont == null)
+            {
+                string gameFontPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "game/UI/gamefont.ttf");
+                if (File.Exists(gameFontPath))
+                    GameUI.NarrationFont = new Font(gameFontPath, 24);
+            }
 
             if (GameUI.CurrentFont == null)
-                Console.WriteLine("[S3DEditor] WARNING: UI font not loaded (game/UI/menufont.ttf missing). Text will not render.");
+                Console.WriteLine("[S3DEditor] WARNING: Editor UI font not loaded (IBM Plex / Inter missing). Text will not render.");
         }
 
         private void RegisterDocsCaptureTargets()
@@ -803,7 +813,12 @@ namespace VirtualEditor.States
             var windowsMenu = new IVerticalMenu();
             windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene View"),        Icon = ProceduralIcons.SceneView,  Tooltip = Loc.T("Show Scene View"),        OnClick = () => ShowWindow(_sceneViewWindow) });
             windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Graph"),       Icon = ProceduralIcons.SceneGraph, Tooltip = Loc.T("Show Scene Graph"),       OnClick = () => ShowWindow(_sceneGraphWindow) });
-            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Properties Editor"), Icon = ProceduralIcons.Properties, Tooltip = Loc.T("Show Properties Editor"), OnClick = () => ShowWindow(_propertiesWindow) });
+            windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Mesh Editor"), Icon = ProceduralIcons.Window, Tooltip = Loc.T("Show Mesh Editor"), OnClick = () =>
+            {
+                if (EditorGlobals.CurrentEditorMode != EditorMode.MeshEdit)
+                    SetEditorMode(EditorMode.MeshEdit);
+                ShowWindow(_propertiesWindow);
+            }});
             windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Content Browser"),   Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Show Content Browser"),   OnClick = () => ShowWindow(_contentBrowser) });
             windowsMenu.AddItem(new IMenuItem { Text = Loc.T("Console Output"),    Icon = ProceduralIcons.Window,     Tooltip = Loc.T("Show Console Output"),    OnClick = () => ShowWindow(_consoleWindow) });
             var windowsTab = new IMenuItem(Loc.T("Windows"), null) { SubMenu = windowsMenu };
@@ -821,6 +836,33 @@ namespace VirtualEditor.States
                 }
             });
             var viewTab = new IMenuItem(Loc.T("View"), null) { SubMenu = viewMenu };
+
+            var renderMenu = new IVerticalMenu();
+            _renderWireframeItem = new IMenuItem
+            {
+                Text = Loc.T("Wireframe"),
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ViewportRenderMode == ViewportRenderMode.Wireframe,
+                OnToggle = _ => SetViewportRenderMode(ViewportRenderMode.Wireframe)
+            };
+            _renderShadedItem = new IMenuItem
+            {
+                Text = Loc.T("Shaded"),
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ViewportRenderMode == ViewportRenderMode.Shaded,
+                OnToggle = _ => SetViewportRenderMode(ViewportRenderMode.Shaded)
+            };
+            _renderTexturedItem = new IMenuItem
+            {
+                Text = Loc.T("Textured + Lit"),
+                IsCheckable = true,
+                IsChecked = EditorGlobals.ViewportRenderMode == ViewportRenderMode.TexturedLit,
+                OnToggle = _ => SetViewportRenderMode(ViewportRenderMode.TexturedLit)
+            };
+            renderMenu.AddItem(_renderWireframeItem);
+            renderMenu.AddItem(_renderShadedItem);
+            renderMenu.AddItem(_renderTexturedItem);
+            var renderTab = new IMenuItem(Loc.T("Render"), null) { SubMenu = renderMenu };
 
             // --- Tools Menu ---
             var toolsMenu = new IVerticalMenu();
@@ -966,6 +1008,7 @@ namespace VirtualEditor.States
             _mainMenu.AddItem(nodeTab);
             _mainMenu.AddItem(modifiersTab);
             _mainMenu.AddItem(viewTab);
+            _mainMenu.AddItem(renderTab);
             _mainMenu.AddItem(windowsTab);
             _mainMenu.AddItem(toolsTab);
             _mainMenu.AddItem(editorsTab);
@@ -1047,7 +1090,7 @@ namespace VirtualEditor.States
             {
                 Size = new Vector2(160, 20),
                 SelectedValue = EditorGlobals.CurrentEditorMode,
-                Tooltip = Loc.T("Editor Mode (Scene / Terrain / Scene Draw / Decal Painter)"),
+                Tooltip = Loc.T("Editor Mode (Scene / Terrain / Scene Draw / Decal Painter / Mesh Edit)"),
                 OnValueChanged = (val) =>
                 {
                     if (val is EditorMode mode)
@@ -1845,6 +1888,14 @@ namespace VirtualEditor.States
 
             HandleSceneHotkeys();
 
+            if (EditorGlobals.CurrentEditorMode == EditorMode.MeshEdit)
+            {
+                if (!MeshEditSession.IsTargetValid())
+                    SetEditorMode(EditorMode.Scene);
+                else
+                    MeshEditSession.Tick();
+            }
+
             // Update ScriptManager to process file system watcher compile events
             Virtual3D.Scripting.ScriptManager.Instance.Update();
 
@@ -2537,6 +2588,9 @@ namespace VirtualEditor.States
 
             NavigationEditor.ResetAll();
             NavigationEditor.OnSceneGraphChanged = null;
+            MeshEditSession.End();
+            MeshEditOverlay.Reset();
+            MeshEditingProperties.Unpin();
 
             base.DestroyState();
         }
@@ -2884,6 +2938,27 @@ namespace VirtualEditor.States
         /// </summary>
         private void SetEditorMode(EditorMode mode)
         {
+            EditorMode previous = EditorGlobals.CurrentEditorMode;
+            if (mode == EditorMode.MeshEdit)
+            {
+                if (!MeshEditSession.IsActive)
+                {
+                    if (!MeshEditSession.Begin(EditorGlobals.SelectedNode))
+                    {
+                        EditorConsole.WriteLine(Loc.T("Select a node with a mesh to enter Mesh Edit."), 1f, 0.55f, 0.3f);
+                        if (_editorModeSelector != null)
+                            _editorModeSelector.SelectedValue = previous;
+                        return;
+                    }
+                }
+            }
+            else if (previous == EditorMode.MeshEdit)
+            {
+                MeshEditSession.End();
+                MeshEditOverlay.Reset();
+                MeshEditingProperties.Unpin();
+            }
+
             EditorGlobals.CurrentEditorMode = mode;
 
             // Keep the toolbar selector in sync
@@ -2925,6 +3000,27 @@ namespace VirtualEditor.States
                 if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
                     EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
                 EditorGlobals.CurrentGizmo = null;
+            }
+            else if (mode == EditorMode.MeshEdit)
+            {
+                if (_terrainToolsWindow != null)
+                {
+                    _terrainToolsWindow.IsVisible = false;
+                    _terrainToolsWindow.IsEnabled = false;
+                }
+                if (_decalEditorWindow != null)
+                {
+                    _decalEditorWindow.IsVisible = false;
+                    _decalEditorWindow.IsEnabled = false;
+                }
+                EditorGlobals.ActiveTerrain = null;
+
+                if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
+                    EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                EditorGlobals.CurrentGizmo = null;
+
+                MeshEditingProperties.Pin();
+                ShowWindow(_propertiesWindow);
             }
             else
             {
@@ -3034,6 +3130,17 @@ namespace VirtualEditor.States
                 _eventEditor.IsVisible = !_eventEditor.IsVisible;
                 _eventEditor.IsEnabled = _eventEditor.IsVisible;
             }
+        }
+
+        private void SetViewportRenderMode(ViewportRenderMode mode)
+        {
+            EditorGlobals.ViewportRenderMode = mode;
+            if (_renderWireframeItem != null)
+                _renderWireframeItem.IsChecked = mode == ViewportRenderMode.Wireframe;
+            if (_renderShadedItem != null)
+                _renderShadedItem.IsChecked = mode == ViewportRenderMode.Shaded;
+            if (_renderTexturedItem != null)
+                _renderTexturedItem.IsChecked = mode == ViewportRenderMode.TexturedLit;
         }
 
         private void OpenCinematicEditor()

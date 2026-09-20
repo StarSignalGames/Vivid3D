@@ -90,12 +90,8 @@ namespace VirtualEditor.States
 
             _renderer = new Draw2D(Window.ClientSize.X, Window.ClientSize.Y);
 
-            // Set up basic UI font if available (menufont for editor)
-            string fontPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "game/UI/menufont.ttf");
-            if (File.Exists(fontPath))
-            {
-                GameUI.CurrentFont = new Font(fontPath, 20);
-            }
+            // Editor chrome = IBM Plex (never menufont / game UI font).
+            EditorUiFonts.Initialize();
 
             // Setup Theme
             if (GameUI.CurrentTheme == null || GameUI.CurrentTheme.GetType() == typeof(UITheme))

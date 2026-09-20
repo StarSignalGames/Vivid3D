@@ -8,6 +8,7 @@ using Virtual3D.World;
 using Virtual3D.Scripting;
 using Virtual3D.Core;
 using VirtualEditor.UI;
+using VirtualEditor.Localization;
 using Virtual3D.Input;
 using System.IO;
 using System.Linq;
@@ -72,17 +73,17 @@ namespace VirtualEditor.States
 
             Virtual3D.Core.GameManager.StateHost = Window;
             GameUI.ClearStatics();
-            // Initialize default font for UI (menufont) and Narration (gamefont)
-            string menuFontPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "game/UI/menufont.ttf");
-            if (System.IO.File.Exists(menuFontPath)) {
-                GameUI.CurrentFont = new Virtual3D.Draw.Font(menuFontPath, 20);
-                Console.WriteLine("[SMapEditor] Successfully loaded GameUI.CurrentFont (menufont).");
-            }
-            
-            string gameFontPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "game/UI/gamefont.ttf");
-            if (System.IO.File.Exists(gameFontPath)) {
-                GameUI.NarrationFont = new Virtual3D.Draw.Font(gameFontPath, 24);
-                Console.WriteLine("[SMapEditor] Successfully loaded GameUI.NarrationFont (gamefont).");
+            // Editor chrome = IBM Plex (never menufont).
+            EditorUiFonts.Initialize();
+
+            if (GameUI.NarrationFont == null)
+            {
+                string gameFontPath = System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "game/UI/gamefont.ttf");
+                if (System.IO.File.Exists(gameFontPath))
+                {
+                    GameUI.NarrationFont = new Virtual3D.Draw.Font(gameFontPath, 24);
+                    Console.WriteLine("[SMapEditor] Successfully loaded GameUI.NarrationFont (gamefont).");
+                }
             }
             
             _renderer = new Draw2D(Window.ClientSize.X, Window.ClientSize.Y);

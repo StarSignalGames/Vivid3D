@@ -97,6 +97,12 @@ namespace VirtualEditor.Gizmos
             if (forwardNode == null || EditorGlobals.SelectedNode == null)
                 return;
 
+            if (MeshEditTransform.IsArmed)
+            {
+                forwardNode.LocalRotation = Matrix4.Identity;
+                return;
+            }
+
             Matrix4 objectWorldRot = EditorGlobals.SelectedNode.WorldRotation;
             Matrix4 offset = objectWorldRot * Matrix4.Invert(rootLocalRotation);
             forwardNode.LocalRotation = Matrix4.CreateFromQuaternion(offset.ExtractRotation());

@@ -21,6 +21,7 @@ namespace Virtual3D.Graphics
         private readonly PipelineState _pipelineDefault;
         private readonly PipelineState? _pipelineBlur;
         private readonly PipelineState? _pipelineRounded;
+        private readonly PipelineState? _pipelineGlitch;
 
         private CommandBuffer? _externalCommandBuffer;
         private ColorTargetInfo _colorTargetOverride;
@@ -96,6 +97,7 @@ namespace Virtual3D.Graphics
             {
                 _pipelineBlur = api.Create2DPipeline(PipelineKind2D.Blur);
                 _pipelineRounded = api.Create2DPipeline(PipelineKind2D.RoundedRect);
+                _pipelineGlitch = api.Create2DPipeline(PipelineKind2D.Glitch);
             }
             catch (Exception ex)
             {
@@ -251,6 +253,7 @@ namespace Virtual3D.Graphics
             {
                 PipelineKind2D.Blur when _pipelineBlur != null => _pipelineBlur,
                 PipelineKind2D.RoundedRect when _pipelineRounded != null => _pipelineRounded,
+                PipelineKind2D.Glitch when _pipelineGlitch != null => _pipelineGlitch,
                 _ => _pipelineDefault
             };
 
@@ -411,6 +414,67 @@ namespace Virtual3D.Graphics
         }
 
         /// <summary>
+        /// Draw a captured region through the digital-glitch fragment shader.
+        /// Falls back to a plain blit when that pipeline is unavailable.
+        /// </summary>
+        public void DrawGlitched(
+            float x, float y, float w, float h, Texture texture,
+            float intensity, float time,
+            float rgbSplit = 8f, float bandCount = 48f, float blockPx = 28f,
+            float decode = 1f)
+        {
+            ThrowIfDisposed();
+            if (!_recording)
+                throw new InvalidOperationException("Draw2D.Begin must be called before DrawGlitched.");
+
+            bool needsShader = intensity >= 0.001f || decode < 0.999f;
+            if (_pipelineGlitch == null || !needsShader)
+            {
+                DrawRect(x, y, w, h, 1f, 1f, 1f, 1f, texture);
+                return;
+            }
+
+            PipelineState previous = _currentPipeline;
+            SetPipeline(PipelineKind2D.Glitch);
+            SetTexture(texture);
+
+            if (_vertexCount + 6 > MaxVertices)
+                Flush();
+
+            CommandBuffer cmd = ActiveCommandBuffer;
+            EnsureInsideColorPass(cmd);
+            BindDrawState(cmd);
+
+            var push = new GlitchPushConstants
+            {
+                ResolutionX = texture.Width,
+                ResolutionY = texture.Height,
+                Intensity = intensity,
+                Time = time,
+                RgbSplit = rgbSplit,
+                BandCount = bandCount,
+                BlockPx = blockPx,
+                Decode = decode
+            };
+            cmd.PushConstants(64, (uint)sizeof(GlitchPushConstants), &push);
+
+            Vertex2D* verts = (Vertex2D*)CurrentVbo.MappedData + _vertexCount;
+            float x1 = x + w;
+            float y1 = y + h;
+            verts[0] = Vertex2D.Create(x, y, 0f, 0f, 1f, 1f, 1f, 1f);
+            verts[1] = Vertex2D.Create(x1, y, 1f, 0f, 1f, 1f, 1f, 1f);
+            verts[2] = Vertex2D.Create(x1, y1, 1f, 1f, 1f, 1f, 1f, 1f);
+            verts[3] = verts[0];
+            verts[4] = verts[2];
+            verts[5] = Vertex2D.Create(x, y1, 0f, 1f, 1f, 1f, 1f, 1f);
+            _vertexCount += 6;
+
+            Flush();
+            _currentPipeline = previous;
+            _stateDirty = true;
+        }
+
+        /// <summary>
         /// Push the orthographic projection (64 bytes) as vertex-stage constants.
         /// OpenTK stores matrices row-major; GLSL expects column-major — transpose on upload.
         /// </summary>
@@ -433,6 +497,7 @@ namespace Virtual3D.Graphics
 
             _pipelineRounded?.Dispose();
             _pipelineBlur?.Dispose();
+            _pipelineGlitch?.Dispose();
             _pipelineDefault.Dispose();
             _whiteTexture.Dispose();
             foreach (var vbo in _vbos)
@@ -542,6 +607,19 @@ namespace Virtual3D.Graphics
         Alpha = 1,
         Additive = 2,
         Max = 3,
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct GlitchPushConstants
+    {
+        public float ResolutionX;
+        public float ResolutionY;
+        public float Intensity;
+        public float Time;
+        public float RgbSplit;
+        public float BandCount;
+        public float BlockPx;
+        public float Decode;
     }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]

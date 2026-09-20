@@ -1,5 +1,6 @@
 using OpenTK.Mathematics;
 using Virtual3D.Draw;
+using System;
 using System.ComponentModel;
 
 namespace Virtual3D.UI
@@ -61,6 +62,26 @@ namespace Virtual3D.UI
         [Range(0f, 16f)]
         public float BorderThickness { get; set; } = 1.0f;
 
+        /// <summary>Texture blit offset in local pixels. Children are not moved (menu parallax).</summary>
+        [Browsable(false)]
+        public Vector2 TextureOffset { get; set; }
+
+        /// <summary>Extra pixels on each side of the texture blit so a parallax offset does not show edges.</summary>
+        [Browsable(false)]
+        public float TextureOverscan { get; set; }
+
+        /// <summary>Fill the control rect (crop overflow) instead of letterboxing.</summary>
+        [Browsable(false)]
+        public bool CoverFill { get; set; }
+
+        /// <summary>Draw a faint perspective scan-field over the image, under children.</summary>
+        [Browsable(false)]
+        public bool ShowDigitalField { get; set; }
+
+        /// <summary>Time seed for the digital field animation.</summary>
+        [Browsable(false)]
+        public float DigitalFieldTime { get; set; }
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             // Using local coordinates (relative to Vector2.Zero)
@@ -68,33 +89,53 @@ namespace Virtual3D.UI
             
             if (Image != null)
             {
-                if (KeepAspectRatio)
+                Vector2 drawPos;
+                Vector2 drawSize;
+                float texAspect = Image.Height > 0 ? (float)Image.Width / Image.Height : 1f;
+                float viewAspect = Size.X / Math.Max(Size.Y, 0.001f);
+
+                if (CoverFill)
                 {
-                    float texAspect = (float)Image.Width / Image.Height;
-                    float viewAspect = Size.X / Size.Y;
-
-                    Vector2 drawSize;
-                    Vector2 drawPos = Vector2.Zero;
-
+                    drawPos = Vector2.Zero;
                     if (texAspect > viewAspect)
                     {
-                        // Texture is wider than view
+                        drawSize = new Vector2(Size.Y * texAspect, Size.Y);
+                        drawPos.X += (Size.X - drawSize.X) * 0.5f;
+                    }
+                    else
+                    {
+                        drawSize = new Vector2(Size.X, Size.X / texAspect);
+                        drawPos.Y += (Size.Y - drawSize.Y) * 0.5f;
+                    }
+                }
+                else if (KeepAspectRatio)
+                {
+                    drawPos = Vector2.Zero;
+                    if (texAspect > viewAspect)
+                    {
                         drawSize = new Vector2(Size.X, Size.X / texAspect);
                         drawPos.Y += (Size.Y - drawSize.Y) * 0.5f;
                     }
                     else
                     {
-                        // Texture is taller than view
                         drawSize = new Vector2(Size.Y * texAspect, Size.Y);
                         drawPos.X += (Size.X - drawSize.X) * 0.5f;
                     }
-
-                    renderer.DrawRect(drawPos, drawSize, Tint, Image);
                 }
                 else
                 {
-                    renderer.DrawRect(Vector2.Zero, Size, Tint, Image);
+                    drawPos = Vector2.Zero;
+                    drawSize = Size;
                 }
+
+                float over = Math.Max(0f, TextureOverscan);
+                drawPos += TextureOffset - new Vector2(over, over);
+                drawSize += new Vector2(over * 2f, over * 2f);
+
+                renderer.DrawRect(drawPos, drawSize, Tint, Image);
+
+                if (ShowDigitalField)
+                    DigitalLinkHud.DrawScanField(renderer, Size, DigitalFieldTime, 0.22f);
             }
 
             if (ShowBorder)

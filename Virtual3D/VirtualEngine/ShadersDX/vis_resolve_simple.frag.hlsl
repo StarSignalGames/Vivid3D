@@ -25,6 +25,10 @@ cbuffer PushConstants : register(b0)
     float4x4 uView;
     float4x4 uInverseProjection;
     float4x4 uPrevViewProj;
+    uint uEnableTileSkip;
+    uint uPad0;
+    uint uPad1;
+    uint uPad2;
 };
 
 struct PSInput
@@ -166,6 +170,16 @@ PSOutput main(PSInput input)
     float3 T = normalize(mul(normalMat, modelTangent));
     T = normalize(T - N * dot(N, T));
     float3 B = cross(N, T);
+
+    if ((uEnableTileSkip & 4u) != 0u)
+    {
+        float3 wireColor = float3(0.82, 0.85, 0.88);
+        o.AlbedoRough = float4(wireColor, 1.0);
+        o.NormalMetallic = float4(N * 0.5 + 0.5, 0.0);
+        o.VelocityAO = float4(P, 1.0);
+        o.LinearDepth = abs(P.z);
+        return o;
+    }
 
     // Stable analytic UV grads — same formula as Vulkan vis_resolve.frag.
     // Hardware ddx/ddy across vis-primitive edges under-filters (dirt stays sharp at distance).

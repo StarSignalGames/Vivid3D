@@ -47,9 +47,7 @@ namespace VirtualEditor.Gizmos
             _initialMousePos = mousePos;
             _initialScale = EditorGlobals.SelectedNode.LocalScale;
             _baselines = GizmoMultiTransform.CaptureBaselines();
-            _initialPivotWorld = _baselines.Count > 0
-                ? GizmoMultiTransform.CentroidWorld(_baselines)
-                : EditorGlobals.SelectedNode.WorldPosition;
+            _initialPivotWorld = GizmoMultiTransform.GetLivePivotWorld();
             _scaleBasis = RootNode.LocalRotation;
             CaptureAxisScreenDir(camera, viewportSize);
             GizmoTransformHistory.CaptureSelection("Scale");
@@ -106,7 +104,9 @@ namespace VirtualEditor.Gizmos
             else if (_activeAxis == "Y") axisScale = new Vector3(1f, factor, 1f);
             else if (_activeAxis == "Z") axisScale = new Vector3(1f, 1f, factor);
 
-            if (_baselines.Count > 1)
+            if (MeshEditSession.IsActive)
+                MeshEditTransform.TryApplyScale(_initialPivotWorld, axisScale, _scaleBasis);
+            else if (_baselines.Count > 1)
             {
                 GizmoMultiTransform.ApplyScaleFromPivot(_baselines, _initialPivotWorld, axisScale, _scaleBasis);
             }
@@ -156,9 +156,7 @@ namespace VirtualEditor.Gizmos
             float distance = Math.Max((Position - cameraPos).Length, 1e-3f);
             RootNode.LocalScale = new Vector3(distance * 0.264f);
             RootNode.LocalPosition = Position;
-            RootNode.LocalRotation = EditorGlobals.SpaceMode == GizmoSpace.Local
-                ? EditorGlobals.SelectedNode.WorldRotation
-                : Matrix4.Identity;
+            RootNode.LocalRotation = GizmoMultiTransform.GetGizmoWorldRotation();
         }
 
         private void EnsureMeshesBuilt()

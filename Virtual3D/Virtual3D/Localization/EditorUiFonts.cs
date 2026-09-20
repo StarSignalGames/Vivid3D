@@ -15,6 +15,7 @@ namespace VirtualEditor.Localization
 
         private static Font? _latinUiFont;
         private static Font? _latinNarrationFont;
+        private static bool _initialized;
 
         public static void Initialize()
         {
@@ -29,7 +30,12 @@ namespace VirtualEditor.Localization
             if (File.Exists(gameFontPath))
                 _latinNarrationFont = new Font(gameFontPath, NarrationFontSize);
 
-            Loc.LanguageChanged += ApplyForCurrentLanguage;
+            if (!_initialized)
+            {
+                Loc.LanguageChanged += ApplyForCurrentLanguage;
+                _initialized = true;
+            }
+
             ApplyForCurrentLanguage();
         }
 
@@ -55,14 +61,16 @@ namespace VirtualEditor.Localization
                 GameUI.NarrationFont = _latinNarrationFont;
         }
 
-        /// <summary>IBM Plex Sans for Latin UI; Inter and menufont.ttf kept as fallbacks.</summary>
+        /// <summary>
+        /// IBM Plex Sans for Latin editor chrome; Inter as fallback.
+        /// Never use menufont/gamefont here — those are play / GUI-designer canvas fonts.
+        /// </summary>
         private static string ResolveLatinUiFontPath(string baseDir)
         {
             string[] candidates =
             {
                 Path.Combine(baseDir, "game/UI/IBMPlexSans-Regular.ttf"),
                 Path.Combine(baseDir, "game/UI/Inter-Regular.ttf"),
-                Path.Combine(baseDir, "game/UI/menufont.ttf"),
             };
 
             foreach (string path in candidates)

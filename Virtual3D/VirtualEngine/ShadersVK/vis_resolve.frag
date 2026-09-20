@@ -336,6 +336,15 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
         vel -= vec2(push.uJitter.x * 0.5, -push.uJitter.y * 0.5);
     }
 
+    if ((push.uEnableTileSkip & 4u) != 0u) {
+        vec3 wireColor = vec3(0.82, 0.85, 0.88);
+        lit = vec4(wireColor, 1.0);
+        albedoRough = vec4(wireColor, 1.0);
+        normalMetallic = vec4(normalize(vec3(N)) * 0.5 + 0.5, 0.0);
+        velocityAO = vec4(vel, 1.0, 1.0);
+        return true;
+    }
+
     if (isOdo && (push.uEnableTileSkip & 2u) != 0u) {
         // ODO wireframe early-out: write debug color and skip material shading.
         vec3 wireColor = vec3(0.10, 1.00, 0.18);

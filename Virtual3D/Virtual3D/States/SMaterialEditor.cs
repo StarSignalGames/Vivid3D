@@ -223,13 +223,10 @@ namespace VirtualEditor.States
 
         private static void EnsureUiFonts()
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string menuFontPath = Path.Combine(baseDir, "game/UI/menufont.ttf");
-            if (GameUI.CurrentFont == null && File.Exists(menuFontPath))
-                GameUI.CurrentFont = new Font(menuFontPath, 20);
+            EditorUiFonts.Initialize();
 
             if (GameUI.CurrentFont == null)
-                Console.WriteLine("[SMaterialEditor] WARNING: UI font not loaded (game/UI/menufont.ttf missing). Text will not render.");
+                Console.WriteLine("[SMaterialEditor] WARNING: Editor UI font not loaded (IBM Plex / Inter missing). Text will not render.");
         }
 
         private void PrepareDocsCaptureSampleGraph()

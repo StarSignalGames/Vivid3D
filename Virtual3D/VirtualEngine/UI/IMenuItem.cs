@@ -185,7 +185,8 @@ namespace Virtual3D.UI
             }
 
             var theme = GameUI.CurrentTheme;
-            Font? drawFont = theme?.Font ?? font;
+            // Prefer host-passed editor font (IBM Plex) over theme.Font.
+            Font? drawFont = font ?? theme?.Font;
             if (drawFont != null && !string.IsNullOrEmpty(Text))
             {
                 float menuScale = TextScale * 0.85f;
@@ -244,7 +245,7 @@ namespace Virtual3D.UI
         public float MeasureWidth(Font? font)
         {
             var theme = GameUI.CurrentTheme;
-            Font? drawFont = theme?.Font ?? font;
+            Font? drawFont = font ?? theme?.Font;
             if (drawFont == null || string.IsNullOrEmpty(Text)) return 20;
 
             float menuScale = TextScale * 0.85f;

@@ -585,6 +585,7 @@ namespace Virtual3D.Draw
                 "default.frag",
                 "blur_chromatic.frag",
                 "rounded_rect.frag",
+                "glitch.frag",
                 "video_yuv.frag"
             };
             foreach (var name in splashShaders)

@@ -357,6 +357,7 @@ namespace Virtual3D.Graphics.Vulkan
             {
                 PipelineKind2D.Blur => VulkanShaderCompiler.LoadShaderBytes("blur_chromatic.frag.spv"),
                 PipelineKind2D.RoundedRect => VulkanShaderCompiler.LoadShaderBytes("rounded_rect.frag.spv"),
+                PipelineKind2D.Glitch => VulkanShaderCompiler.LoadShaderBytes("glitch.frag.spv"),
                 _ => VulkanShaderCompiler.LoadShaderBytes("default.frag.spv")
             };
 
@@ -366,6 +367,11 @@ namespace Virtual3D.Graphics.Vulkan
             PushConstantRange[]? push = kind switch
             {
                 PipelineKind2D.Blur => new[]
+                {
+                    new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit, Offset = 0, Size = 64 },
+                    new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 32 }
+                },
+                PipelineKind2D.Glitch => new[]
                 {
                     new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit, Offset = 0, Size = 64 },
                     new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 32 }

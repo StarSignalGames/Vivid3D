@@ -1388,6 +1388,13 @@ namespace VirtualEditor.UI
                             EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
                         EditorGlobals.CurrentGizmo = null;
                     }
+                    else if (EditorGlobals.CurrentEditorMode == EditorMode.MeshEdit
+                             && MeshEditSession.SelectionCount == 0)
+                    {
+                        if (EditorGlobals.CurrentGizmo?.RootNode != null && EditorGlobals.CurrentGraph != null)
+                            EditorGlobals.CurrentGraph.GizmoRoots.Remove(EditorGlobals.CurrentGizmo.RootNode);
+                        EditorGlobals.CurrentGizmo = null;
+                    }
                     else
                     {
                         UpdateActiveGizmo();
@@ -1936,6 +1943,25 @@ namespace VirtualEditor.UI
                 return;
             }
 
+            // ── Mesh Edit Mode ─────────────────────────────────────────────────
+            if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.MeshEdit)
+            {
+                if (EditorCamera != null && TryGetViewportMouse(out Vector2 localMouse, out Vector2 vpSize))
+                {
+                    EditorCamera.ApplyToRenderer();
+                    if (EditorGlobals.CurrentGizmo != null)
+                    {
+                        if (EditorGlobals.CurrentGizmo.OnMouseDown(button, localMouse, EditorCamera, vpSize))
+                            return;
+                        if (EditorGlobals.CurrentGizmo.BlocksScenePick(localMouse, EditorCamera, vpSize))
+                            return;
+                    }
+
+                    MeshEditPicker.TryPick(localMouse.X, localMouse.Y, EditorCamera, vpSize, additive: IsShiftHeld());
+                }
+                return;
+            }
+
             // ── Decal painter mode ─────────────────────────────────────────────
             if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
             {
@@ -2088,6 +2114,8 @@ namespace VirtualEditor.UI
             if (EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
                 return;
             if (EditorGlobals.CurrentEditorMode == EditorMode.DecalPainter)
+                return;
+            if (EditorGlobals.CurrentEditorMode == EditorMode.MeshEdit)
                 return;
             if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
                 return;
@@ -2900,7 +2928,11 @@ namespace VirtualEditor.UI
 
         private void UpdateActiveGizmo()
         {
-            bool replace = EditorGlobals.EditMode switch
+            ObjectEditMode mode = EditorGlobals.EditMode;
+            if (EditorGlobals.CurrentEditorMode == EditorMode.MeshEdit && mode == ObjectEditMode.Align)
+                mode = ObjectEditMode.Translate;
+
+            bool replace = mode switch
             {
                 ObjectEditMode.Omni => EditorGlobals.CurrentGizmo is not OmniGizmo,
                 ObjectEditMode.Translate => EditorGlobals.CurrentGizmo is not TranslateGizmo,
@@ -2912,7 +2944,7 @@ namespace VirtualEditor.UI
             if (replace)
                 EditorGlobals.CurrentGizmo?.CancelDrag();
 
-            if (EditorGlobals.EditMode == ObjectEditMode.Omni)
+            if (mode == ObjectEditMode.Omni)
             {
                 if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is OmniGizmo))
                 {
@@ -2923,7 +2955,7 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new OmniGizmo();
                 }
             }
-            else if (EditorGlobals.EditMode == ObjectEditMode.Translate)
+            else if (mode == ObjectEditMode.Translate)
             {
                 if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is TranslateGizmo))
                 {
@@ -2934,7 +2966,7 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new TranslateGizmo();
                 }
             }
-            else if (EditorGlobals.EditMode == ObjectEditMode.Rotate)
+            else if (mode == ObjectEditMode.Rotate)
             {
                 if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is RotateGizmo))
                 {
@@ -2945,7 +2977,7 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new RotateGizmo();
                 }
             }
-            else if (EditorGlobals.EditMode == ObjectEditMode.Scale)
+            else if (mode == ObjectEditMode.Scale)
             {
                 if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is ScaleGizmo))
                 {
@@ -2956,7 +2988,7 @@ namespace VirtualEditor.UI
                     EditorGlobals.CurrentGizmo = new ScaleGizmo();
                 }
             }
-            else if (EditorGlobals.EditMode == ObjectEditMode.Align)
+            else if (mode == ObjectEditMode.Align)
             {
                 if (EditorGlobals.CurrentGizmo == null || !(EditorGlobals.CurrentGizmo is AlignGizmo))
                 {

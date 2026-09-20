@@ -86,6 +86,7 @@ namespace Virtual3D.Graphics
         Default = 0,
         Blur = 1,
         RoundedRect = 2,
+        Glitch = 3,
     }
 
     /// <summary>

@@ -38,13 +38,22 @@ namespace Virtual3D.Draw
             BoneWeights = boneWeights;
         }
 
-        private static uint PackNormal(Vector3 n)
+        public static uint PackNormal(Vector3 n)
         {
             n.Normalize();
             uint x = (uint)((n.X * 0.5f + 0.5f) * 1023.0f);
             uint y = (uint)((n.Y * 0.5f + 0.5f) * 1023.0f);
             uint z = (uint)((n.Z * 0.5f + 0.5f) * 1023.0f);
             return x | (y << 10) | (z << 20);
+        }
+
+        public static Vector3 UnpackNormal(uint packed)
+        {
+            float x = ((packed & 1023u) / 1023f) * 2f - 1f;
+            float y = (((packed >> 10) & 1023u) / 1023f) * 2f - 1f;
+            float z = (((packed >> 20) & 1023u) / 1023f) * 2f - 1f;
+            var n = new Vector3(x, y, z);
+            return n.LengthSquared > 1e-12f ? n.Normalized() : Vector3.UnitZ;
         }
 
         private static uint PackColor(Vector4 c)

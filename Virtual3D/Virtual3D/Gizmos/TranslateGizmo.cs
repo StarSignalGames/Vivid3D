@@ -96,9 +96,7 @@ namespace VirtualEditor.Gizmos
             float distance = Math.Max((Position - cameraPos).Length, 1e-3f);
             RootNode.LocalScale = new Vector3(distance * 0.264f);
             RootNode.LocalPosition = Position;
-            RootNode.LocalRotation = EditorGlobals.SpaceMode == GizmoSpace.Local
-                ? EditorGlobals.SelectedNode.WorldRotation
-                : Matrix4.Identity;
+            RootNode.LocalRotation = GizmoMultiTransform.GetGizmoWorldRotation();
             // Live WorldMatrix is baked on the present-thread 3D kick, not here.
         }
 
@@ -110,9 +108,7 @@ namespace VirtualEditor.Gizmos
             // Keep the frozen drag plane; only re-baseline distances so re-entry doesn't jump/flip.
             _baselines = GizmoMultiTransform.CaptureBaselines();
             _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-            _initialPivotWorld = _baselines.Count > 0
-                ? GizmoMultiTransform.CentroidWorld(_baselines)
-                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld = GizmoMultiTransform.GetLivePivotWorld();
             _initialWorldNodePos = _initialPivotWorld;
             _lastGoodWorldDelta = Vector3.Zero;
             _initialMousePos = mousePos;
@@ -144,9 +140,7 @@ namespace VirtualEditor.Gizmos
 
             _baselines = GizmoMultiTransform.CaptureBaselines();
             _initialNodePos = EditorGlobals.SelectedNode.LocalPosition;
-            _initialPivotWorld = _baselines.Count > 0
-                ? GizmoMultiTransform.CentroidWorld(_baselines)
-                : GizmoDragMath.ComposeWorldTranslation(EditorGlobals.SelectedNode);
+            _initialPivotWorld = GizmoMultiTransform.GetLivePivotWorld();
             _initialWorldNodePos = _initialPivotWorld;
             _lastGoodWorldDelta = Vector3.Zero;
 
@@ -224,7 +218,9 @@ namespace VirtualEditor.Gizmos
             else if (deltaLenSq > maxDelta * maxDelta)
                 worldDelta *= maxDelta / MathF.Sqrt(deltaLenSq);
 
-            if (_baselines.Count > 0)
+            if (MeshEditSession.IsActive)
+                MeshEditTransform.TryApplyTranslation(worldDelta);
+            else if (_baselines.Count > 0)
                 GizmoMultiTransform.ApplyWorldTranslation(_baselines, worldDelta);
             else if (EditorGlobals.SelectedNode.Parent is GraphNode parentNode)
             {

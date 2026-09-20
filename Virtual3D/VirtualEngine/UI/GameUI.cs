@@ -299,6 +299,30 @@ namespace Virtual3D.UI
         /// </summary>
         public bool UseGameChrome { get; set; }
 
+        /// <summary>
+        /// When true, <see cref="Opacity"/> multiplies every draw in this GUI (0 = invisible, 1 = fully visible).
+        /// Off by default so existing UIs are unchanged.
+        /// </summary>
+        public bool UseOpacity { get; set; }
+
+        private float _opacity = 1f;
+
+        /// <summary>GUI-wide alpha strength. Ignored unless <see cref="UseOpacity"/> is on.</summary>
+        public float Opacity
+        {
+            get => _opacity;
+            set => _opacity = Math.Clamp(value, 0f, 1f);
+        }
+
+        /// <summary>Copy document-level .ui flags (opacity, etc.) onto this host.</summary>
+        public void ApplyDocumentSettings(UICollection? collection)
+        {
+            if (collection == null)
+                return;
+            UseOpacity = collection.UseOpacity;
+            Opacity = collection.Opacity;
+        }
+
         /// <summary>Theme for a control's owner UI (play HUD prefers scene GUI settings).</summary>
         public static UITheme GetActiveTheme(GameUI? ownerUi = null)
         {
@@ -316,8 +340,13 @@ namespace Virtual3D.UI
                     return PlayFont;
                 if (PlayTheme?.Font != null)
                     return PlayTheme.Font;
+                // Missing PlayFont stays missing so designer/play can keep resolving game fonts
+                // instead of silently falling back to editor IBM Plex.
+                return null;
             }
-            return CurrentTheme?.Font ?? CurrentFont ?? NarrationFont;
+
+            // Editor chrome: CurrentFont (IBM Plex) wins. Never PlayFont / menufont.
+            return CurrentFont ?? CurrentTheme?.Font ?? NarrationFont;
         }
 
         private static UIControl? _mouseLockedControl;
@@ -519,6 +548,13 @@ namespace Virtual3D.UI
 
         public void AddCollection(UICollection collection)
         {
+            // Enable document opacity when the .ui asks for it; do not disable a host
+            // that already has opacity from another collection or from code.
+            if (collection != null && collection.UseOpacity)
+            {
+                UseOpacity = true;
+                Opacity = collection.Opacity;
+            }
             foreach (var control in collection)
             {
                 AddControl(control);
@@ -791,6 +827,16 @@ namespace Virtual3D.UI
                 return false;
             }
 
+            if (UseOpacity && Opacity <= 0.001f && !IsEditorMode)
+            {
+                if (ReferenceEquals(HoveredControl?.OwnerUI, this))
+                    HoveredControl = null;
+                _tooltipControl = null;
+                _tooltipVisible = false;
+                _hoverTimer = 0f;
+                return false;
+            }
+
             UIControl.MouseWheelConsumed = false;
             // Global Shortcuts (Tab navigation has priority)
             if (!inputConsumed)
@@ -998,6 +1044,21 @@ namespace Virtual3D.UI
         {
             SuppressInCanvasDragVisual = false;
 
+            bool pushedAlpha = false;
+            if (UseOpacity)
+            {
+                float a = Math.Clamp(Opacity, 0f, 1f);
+                if (a <= 0.0001f)
+                    return;
+                if (a < 0.9999f)
+                {
+                    renderer.PushAlpha(a);
+                    pushedAlpha = true;
+                }
+            }
+
+            try
+            {
             Font? uiFont = UseGameChrome ? (GetActiveFont(this) ?? CurrentFont) : CurrentFont;
 
             // Render background docking layout first
@@ -1069,6 +1130,12 @@ namespace Virtual3D.UI
 
             if (includePlayOverlays)
                 RenderPlayOverlays(renderer);
+            }
+            finally
+            {
+                if (pushedAlpha)
+                    renderer.PopAlpha();
+            }
         }
 
         /// <summary>

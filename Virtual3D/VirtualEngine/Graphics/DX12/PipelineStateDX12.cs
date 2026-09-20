@@ -65,6 +65,7 @@ namespace Virtual3D.Graphics.DX12
             {
                 PipelineKind2D.Blur => ("default.vert.hlsl", "blur_chromatic.frag.hlsl"),
                 PipelineKind2D.RoundedRect => ("default.vert.hlsl", "rounded_rect.frag.hlsl"),
+                PipelineKind2D.Glitch => ("default.vert.hlsl", "glitch.frag.hlsl"),
                 _ => ("default.vert.hlsl", "default.frag.hlsl")
             };
 

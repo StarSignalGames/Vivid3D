@@ -2,6 +2,7 @@ using OpenTK.Mathematics;
 using Virtual3D.UI;
 using Virtual3D.Draw;
 using System;
+using System.ComponentModel;
 
 namespace VirtualEditor.UI
 {
@@ -14,6 +15,44 @@ namespace VirtualEditor.UI
             AcceptsChildren = true;
             CanBeEdited = true; // Ensure it can be selected to clear other selections
             Name = "DesignerBoard";
+        }
+
+        [ShowInEditor]
+        [Category("GUI Settings")]
+        [DisplayName("Use Opacity")]
+        [Description("When enabled, this GUI is drawn with the Opacity strength (0 = invisible, 1 = fully visible).")]
+        public bool UseOpacity
+        {
+            get => OwnerUI?.UseOpacity ?? false;
+            set
+            {
+                if (OwnerUI != null)
+                    OwnerUI.UseOpacity = value;
+            }
+        }
+
+        [ShowInEditor]
+        [Category("GUI Settings")]
+        [DisplayName("Opacity")]
+        [Description("GUI-wide alpha. 0 is invisible, 1 is fully visible.")]
+        [Range(0f, 1f)]
+        public float Opacity
+        {
+            get => OwnerUI?.Opacity ?? 1f;
+            set
+            {
+                if (OwnerUI != null)
+                    OwnerUI.Opacity = value;
+            }
+        }
+
+        public override bool IsPropertyVisible(string propertyName)
+        {
+            if (propertyName == nameof(UseOpacity))
+                return true;
+            if (propertyName == nameof(Opacity))
+                return UseOpacity;
+            return false;
         }
 
         public override void OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)

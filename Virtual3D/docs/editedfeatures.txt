@@ -1,3 +1,26 @@
+20/09/2026 - Mesh Edit line/face pick: unique-edge cache + one view-projection (no per-edge camera invert); coincident uses a position hash
+20/09/2026 - Mesh Edit overlay vertices/lines/faces depth-test against the scene (LessOrEqual) so they no longer draw through nearer geometry
+20/09/2026 - Mesh Edit: selection highlight is a separate GPU line/face buffer drawn after wires (no WaitIdle hitch; selected lines show orange)
+20/09/2026 - Mesh Edit overlay: GPU line/point buffers (no CPU tubes); rebuild only on geo/selection, not camera
+20/09/2026 - Mesh Edit: leftover wireframe after deleting the edited node; tools live in Properties via MeshEditingProperties
+20/09/2026 - Mesh Edit coincident transform: moving a line/face also moves every split vertex at those corners so the mesh stays welded
+
+
+
+20/09/2026 - Main menu: keep title art uncropped; ground grid is screen-wide under the panel
+20/09/2026 - Main menu: cover-fill title (no tilt letterbox); scan-field is a short apron under the panel; LINK sits under the menu
+20/09/2026 - Main menu title image TDRot follows the mouse; child window counter-rotates to keep its authored tilt
+20/09/2026 - Main menu: parallax title image, faint scan-field, live LINK pip, hover channel-split on buttons
+20/09/2026 - Startup logos reconstruct as a data-link (block decode, signal-lock burst, HUD brackets/status, soft bloom)
+20/09/2026 - Digital glitch is a fullscreen fragment shader (band jitter, true RGB split, block remap) instead of tinted Draw2D rects
+20/09/2026 - Digital glitch bars offset the captured menu/logo (RGB-split image tear), not flat color overlays
+20/09/2026 - Digital glitch: fewer colored lines; tears/lines are random rects (not full-width bars)
+20/09/2026 - Digital glitch scanlines/tears use saturated cyan/magenta/lime (not gray Additive streaks)
+20/09/2026 - Logo sequence and main menu use periodic fullscreen digital glitches (data-link bursts, not a constant overlay)
+20/09/2026 - Main menu fades in over 2s (GUI Use Opacity 0→1); resize reload keeps the fade
+20/09/2026 - TextButton Ignore Theme Colors is saved/loaded as bool; menu play uses game chrome (not editor Sky text)
+20/09/2026 - .ui load maps designer canvas to play size (full-screen roots fill Test Project/builds; preview resize relayouts)
+20/09/2026 - Editor chrome font restored to IBM Plex (menufont only for play / GUI designer canvas)
 20/09/2026 - Shift+LMB selects host IWindow (not IVBox) and drags it while Shift+LMB stay held
 20/09/2026 - GUI designer Shift+click selects next interactive ancestor (skips cosmetics; leaf → IVBox → Window)
 20/09/2026 - GUI designer drops on IVBox/IHBox children still insert into the layout box (not the leaf)

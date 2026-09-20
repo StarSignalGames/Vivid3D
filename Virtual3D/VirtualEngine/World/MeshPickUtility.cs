@@ -160,6 +160,28 @@ namespace Virtual3D.World
             return Vector3.TransformPosition(v.Position, skinMat);
         }
 
+        /// <summary>Blended bone matrix used by <see cref="SkinPosition"/>, or identity if unweighted.</summary>
+        public static bool TryGetSkinMatrix(in Vertex v, SkeletalMeshComponent sk, out Matrix4 skinMat)
+        {
+            skinMat = Matrix4.Identity;
+            Matrix4[] bones = sk.BoneMatrices;
+            if (bones == null || bones.Length == 0)
+                return false;
+
+            Matrix4 sum = Matrix4.Zero;
+            AccumulateSkinMatrix(ref sum, bones, v.BoneIndices.X, v.BoneWeights.X);
+            AccumulateSkinMatrix(ref sum, bones, v.BoneIndices.Y, v.BoneWeights.Y);
+            AccumulateSkinMatrix(ref sum, bones, v.BoneIndices.Z, v.BoneWeights.Z);
+            AccumulateSkinMatrix(ref sum, bones, v.BoneIndices.W, v.BoneWeights.W);
+
+            float skinWeight = v.BoneWeights.X + v.BoneWeights.Y + v.BoneWeights.Z + v.BoneWeights.W;
+            if (skinWeight <= 0f)
+                return false;
+
+            skinMat = sum;
+            return true;
+        }
+
         private static void AccumulateSkinMatrix(ref Matrix4 sum, Matrix4[] bones, int index, float weight)
         {
             // Match skinning.comp: zero weight contributes nothing; non-zero uses bones[index].
@@ -270,7 +292,8 @@ namespace Virtual3D.World
                         Distance = worldT,
                         HitNode = ResolveSelectionNode(comp),
                         HitComponent = comp,
-                        Position = worldStart + worldDir * worldT
+                        Position = worldStart + worldDir * worldT,
+                        TriangleIndex = localTri / 3
                     };
                     ApplyTriangleSurface(bvhHit, mesh, localTri, world, worldDir);
                     return bvhHit;
@@ -384,6 +407,7 @@ namespace Virtual3D.World
                 result.HitNode = ResolveSelectionNode(comp);
                 result.HitComponent = comp;
                 result.Position = worldStart + worldDir * t;
+                result.TriangleIndex = tri;
                 bestTriIndex = tri;
                 Vector3 worldN = Vector3.Cross(v1 - v0, v2 - v0);
                 if (worldN.LengthSquared > 1e-12f)
@@ -447,6 +471,7 @@ namespace Virtual3D.World
                 result.HitNode = ResolveSelectionNode(comp);
                 result.HitComponent = comp;
                 result.Position = worldStart + worldDir * worldT;
+                result.TriangleIndex = i / 3;
                 Vector3 localN = Vector3.Cross(v1 - v0, v2 - v0);
                 if (localN.LengthSquared > 1e-12f)
                 {

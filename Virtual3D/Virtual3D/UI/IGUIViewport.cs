@@ -70,6 +70,8 @@ namespace VirtualEditor.UI
             SceneGuiSettings.ApplyForDesigner(EditorGlobals.CurrentGraph);
             _designerFontGraph = EditorGlobals.CurrentGraph;
             _designerFontLoadFailed = GameUI.PlayFont == null;
+            // Keep editor chrome on IBM Plex — ApplyForDesigner only sets PlayFont.
+            EditorUiFonts.ApplyForCurrentLanguage();
             _viewportUI.AddControl(_board); // Add board to internal UI instead of window children
             _viewportUI.OnControlSelected = (control) => {
                 GUIDesignerGlobals.CurrentControl = control;
@@ -103,6 +105,8 @@ namespace VirtualEditor.UI
             SceneGuiSettings.ApplyForDesigner(graph);
             _designerFontGraph = graph;
             _designerFontLoadFailed = GameUI.PlayFont == null;
+            // Keep editor chrome on IBM Plex — ApplyForDesigner only sets PlayFont.
+            EditorUiFonts.ApplyForCurrentLanguage();
         }
 
         public void AddControlToViewport(Type controlType, Vector2? screenPosition = null, UIControl? preferredParent = null)

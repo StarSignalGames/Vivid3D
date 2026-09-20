@@ -53,11 +53,24 @@ namespace VirtualEditor.Gizmos
 
         public static void CaptureSelection(string member)
         {
+            if (MeshEditTransform.IsArmed)
+            {
+                MeshEditTransform.Capture(member);
+                _entries = null;
+                return;
+            }
+
             Capture(EditorGlobals.GetGizmoTransformTargets(), member);
         }
 
         public static void Commit()
         {
+            if (MeshEditTransform.Commit())
+            {
+                _entries = null;
+                return;
+            }
+
             var entries = _entries;
             _entries = null;
             if (entries == null || entries.Count == 0)

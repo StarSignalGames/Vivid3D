@@ -219,7 +219,10 @@ namespace VirtualEditor.UI
                     // Keep runner size on the content rect only (avoid thrashing RT resize).
                     var contentClient = new Vector2i((int)contentSize.X, (int)contentSize.Y);
                     if (_runner.ClientSize != contentClient)
+                    {
                         _runner.ClientSize = contentClient;
+                        _runner.NotifyClientResize();
+                    }
 
                     var oldFont = GameUI.CurrentFont;
                     var oldTheme = GameUI.CurrentTheme;

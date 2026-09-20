@@ -3187,7 +3187,10 @@ namespace Virtual3D.Draw
                     var iBuf = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, iSize, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.ShaderDeviceAddressBit | BufferUsageFlags.AccelerationStructureBuildInputReadOnlyBitKhr | BufferUsageFlags.IndexBufferBit | BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
                     fixed (RTVertex* pV = rtVerts) vBuf.CopyFrom(pV, vSize); fixed (uint* pI = mesh.Indices) iBuf.CopyFrom(pI, iSize);
                     res = new VulkanMeshResource { VertexBuffer = vBuf, IndexBuffer = iBuf, IndexCount = (uint)mesh.Indices.Length };
-                    res.BLAS = _asManager.CreateBLAS(vBuf.GetDeviceAddress(), iBuf.GetDeviceAddress(), (uint)rtVerts.Length, (uint)mesh.Indices.Length);
+                    // Editor overlays (grid, mesh-edit wires) are raster-only — BLAS + WaitIdle
+                    // on every new selection mesh was stalling the editor for tens of ms.
+                    if (!mesh.ExcludeFromShadows)
+                        res.BLAS = _asManager.CreateBLAS(vBuf.GetDeviceAddress(), iBuf.GetDeviceAddress(), (uint)rtVerts.Length, (uint)mesh.Indices.Length);
                     _meshCache[(mesh, false)] = res;
                     return res;
                 }

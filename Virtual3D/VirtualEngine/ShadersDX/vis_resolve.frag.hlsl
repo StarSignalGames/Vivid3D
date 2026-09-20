@@ -341,6 +341,17 @@ PSOutput main(PSInput input)
         vel.y = -vel.y; // Match Vulkan compute UV space (Y points down)
     }
 
+    if ((uEnableTileSkip & 4u) != 0u)
+    {
+        float3 wireColor = float3(0.82, 0.85, 0.88);
+        result.outLitColor = float4(wireColor, 1.0);
+        result.outAlbedoRough = float4(wireColor, 1.0);
+        result.outNormalMetallic = float4(normalize(N) * 0.5 + 0.5, 0.0);
+        result.outVelocityAO = float4(vel, 1.0, 1.0);
+        result.outLinearDepth = linearDepth;
+        return result;
+    }
+
     if (isOdo && (uEnableTileSkip & 2u) != 0u)
     {
         float3 wireColor = float3(0.10, 1.00, 0.18);

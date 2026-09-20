@@ -1814,7 +1814,7 @@ namespace Virtual3D.UI
                 }
 
                 var section = new PropertyCategorySection(
-                    catName,
+                    GameUI.L(catName),
                     w,
                     _categoryExpanded[catName],
                     expanded => _categoryExpanded[catName] = expanded);
@@ -2430,9 +2430,10 @@ namespace Virtual3D.UI
         private static string GetPropertyDisplayName(PropertyData prop)
         {
             var displayName = prop.Info?.GetCustomAttribute<System.ComponentModel.DisplayNameAttribute>()?.DisplayName;
-            if (!string.IsNullOrWhiteSpace(displayName))
-                return displayName;
-            return Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+            string name = !string.IsNullOrWhiteSpace(displayName)
+                ? displayName
+                : Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+            return GameUI.L(name);
         }
 
         private const float PropertyLabelLeftPadding = 15f;
@@ -3036,7 +3037,7 @@ namespace Virtual3D.UI
                 Size = new Vector2(labelTextWidth, 18), 
                 TextScale = PropertyLabelTextScale, 
                 TextColor = GameUI.CurrentTheme.TextColor,
-                Tooltip = description,
+                Tooltip = string.IsNullOrEmpty(description) ? null : GameUI.L(description),
                 ClipsContent = true
             };
             row.AddChild(label);
@@ -3351,6 +3352,7 @@ namespace Virtual3D.UI
             {
                 var valueLabel = new TextLabel { Text = val?.ToString() ?? "", Size = new Vector2(valWidth, 18), TextScale = 0.70f, TextColor = GameUI.CurrentTheme.TextColor };
                 valArea.AddChild(valueLabel);
+                binders.Add(new PropertyBinder { Property = prop, Control = valueLabel, Background = bg });
             }
             else if (propType == typeof(string) && IsSceneNodeNameStringProperty(prop))
             {

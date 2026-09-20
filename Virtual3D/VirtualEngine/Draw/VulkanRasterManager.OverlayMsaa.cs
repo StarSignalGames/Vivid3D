@@ -39,6 +39,10 @@ namespace Virtual3D.Draw
         private ImageLayout _gizmoResolveColorLayout = ImageLayout.Undefined;
 
         private Virtual3D.Graphics.PipelineState? _halGridPipelineMsaa;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditWirePipelineMsaa;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditLinePipelineMsaa;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditPointPipelineMsaa;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditSolidPipelineMsaa;
         private Virtual3D.Graphics.PipelineState? _halGizmoPipelineMsaa;
         private Virtual3D.Graphics.PipelineState? _halOverlayBlendHdrPipeline;
         private Virtual3D.Graphics.PipelineState? _halOverlayBlendSdrPipeline;
@@ -242,6 +246,14 @@ namespace Virtual3D.Draw
         {
             _halGridPipelineMsaa?.Dispose();
             _halGridPipelineMsaa = null;
+            _halMeshEditWirePipelineMsaa?.Dispose();
+            _halMeshEditWirePipelineMsaa = null;
+            _halMeshEditLinePipelineMsaa?.Dispose();
+            _halMeshEditLinePipelineMsaa = null;
+            _halMeshEditPointPipelineMsaa?.Dispose();
+            _halMeshEditPointPipelineMsaa = null;
+            _halMeshEditSolidPipelineMsaa?.Dispose();
+            _halMeshEditSolidPipelineMsaa = null;
             _halGizmoPipelineMsaa?.Dispose();
             _halGizmoPipelineMsaa = null;
             _halOverlayBlendHdrPipeline?.Dispose();
@@ -357,16 +369,44 @@ namespace Virtual3D.Draw
 
             var gridVert = VulkanShaderCompiler.LoadShaderBytes("grid.vert.spv");
             var gridFrag = VulkanShaderCompiler.LoadShaderBytes("overlay_grid.frag.spv");
+            var overlayPush = new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } };
+            var overlayColor = new[] { Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat };
+            var overlayBlend = new[] { Virtual3D.Graphics.BlendState.Alpha };
             _halGridPipelineMsaa = CreateGraphicsPipeline(
                 gridVert, gridFrag, new[] { _overlayDepthDescriptorLayout }, 1, false, false,
-                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } },
+                overlayPush,
                 vertexLayout: gridVertexLayout,
                 cull: Virtual3D.Graphics.CullMode.None,
-                colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat },
-                colorBlends: new[] { Virtual3D.Graphics.BlendState.Alpha },
+                colorFormats: overlayColor,
+                colorBlends: overlayBlend,
                 hasDepthAttachment: false,
                 additiveBlend: false,
                 sampleCount: samples);
+
+            var editVert = VulkanShaderCompiler.LoadShaderBytes("overlay_edit.vert.spv");
+            _halMeshEditWirePipelineMsaa = CreateGraphicsPipeline(
+                editVert, gridFrag, new[] { _overlayDepthDescriptorLayout }, 1, false, false,
+                overlayPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                polygonMode: Virtual3D.Graphics.PolygonMode.Line,
+                colorFormats: overlayColor, colorBlends: overlayBlend,
+                hasDepthAttachment: false, additiveBlend: false, sampleCount: samples);
+            _halMeshEditLinePipelineMsaa = CreateGraphicsPipeline(
+                editVert, gridFrag, new[] { _overlayDepthDescriptorLayout }, 1, false, false,
+                overlayPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormats: overlayColor, colorBlends: overlayBlend,
+                hasDepthAttachment: false, additiveBlend: false, sampleCount: samples,
+                topology: Virtual3D.Graphics.PrimitiveTopology.LineList);
+            _halMeshEditPointPipelineMsaa = CreateGraphicsPipeline(
+                editVert, gridFrag, new[] { _overlayDepthDescriptorLayout }, 1, false, false,
+                overlayPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormats: overlayColor, colorBlends: overlayBlend,
+                hasDepthAttachment: false, additiveBlend: false, sampleCount: samples,
+                topology: Virtual3D.Graphics.PrimitiveTopology.PointList);
+            _halMeshEditSolidPipelineMsaa = CreateGraphicsPipeline(
+                editVert, gridFrag, new[] { _overlayDepthDescriptorLayout }, 1, false, false,
+                overlayPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormats: overlayColor, colorBlends: overlayBlend,
+                hasDepthAttachment: false, additiveBlend: false, sampleCount: samples);
 
             var gizmoVert = VulkanShaderCompiler.LoadShaderBytes("gizmo.vert.spv");
             var gizmoFrag = VulkanShaderCompiler.LoadShaderBytes("overlay_gizmo.frag.spv");
@@ -492,7 +532,8 @@ namespace Virtual3D.Draw
             bool hasCollision = collisionMesh != null
                 && _rt.TryGetCachedMesh(collisionMesh, out collisionRes!)
                 && collisionRes.IndexCount > 0;
-            if (!hasGrid && !hasCollision) return;
+            bool hasMeshEdit = AnyMeshEditOverlay();
+            if (!hasGrid && !hasCollision && !hasMeshEdit) return;
             if (!OverlayMsaaReady) return;
 
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
@@ -540,6 +581,7 @@ namespace Virtual3D.Draw
                 Hal(cmd).BindIndexBuffer(HalBuffer(collisionRes.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
                 Hal(cmd).DrawIndexed(collisionRes.IndexCount, 1, 0, 0, 0);
             }
+            DrawMeshEditOverlaysMsaa(cmd, in mvp, depthSet);
             Hal(cmd).EndRendering();
             _overlayMsaaColorLayout = ImageLayout.ColorAttachmentOptimal;
 
@@ -573,6 +615,30 @@ namespace Virtual3D.Draw
             BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halOverlayBlendHdrPipeline!, 0, 1, &blendSet);
             Hal(cmd).Draw(3, 1, 0, 0);
             Hal(cmd).EndRendering();
+        }
+
+        private void DrawMeshEditOverlaysMsaa(CommandBuffer cmd, in Matrix4 mvp, DescriptorSet depthSet)
+        {
+            DrawMeshEditPartMsaa(cmd, _halMeshEditWirePipelineMsaa, GetMeshEditOverlayWireMesh?.Invoke(), mvp, depthSet);
+            DrawMeshEditPartMsaa(cmd, _halMeshEditPointPipelineMsaa, GetMeshEditOverlayPointMesh?.Invoke(), mvp, depthSet);
+            DrawMeshEditPartMsaa(cmd, _halMeshEditSolidPipelineMsaa, GetMeshEditOverlaySelectSolidMesh?.Invoke(), mvp, depthSet);
+            DrawMeshEditPartMsaa(cmd, _halMeshEditLinePipelineMsaa, GetMeshEditOverlaySelectLineMesh?.Invoke(), mvp, depthSet);
+            DrawMeshEditPartMsaa(cmd, _halMeshEditPointPipelineMsaa, GetMeshEditOverlaySelectPointMesh?.Invoke(), mvp, depthSet);
+        }
+
+        private void DrawMeshEditPartMsaa(
+            CommandBuffer cmd,
+            Virtual3D.Graphics.PipelineState? pipeline,
+            Mesh? mesh,
+            Matrix4 mvp,
+            DescriptorSet depthSet)
+        {
+            if (pipeline == null || !OverlayHasGeometry(mesh))
+                return;
+            Hal(cmd).BindPipeline(pipeline);
+            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, &depthSet);
+            Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
+            DrawCachedUnlitMesh(cmd, mesh);
         }
 
         private void RenderGizmoMsaa(CommandBuffer cmd, Matrix4 proj, Matrix4 view)

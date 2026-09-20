@@ -1,4 +1,8 @@
+09/2026 - Mesh Edit Mode: lock picking to the selected node subtree; Mesh Editor (Vertex/Lines/Triangles); LMB/Shift+LMB; wire overlay; Render menu Wireframe/Shaded/Textured+Lit
+09/2026 - DigitalGlitchFilter: periodic fullscreen data-link glitches (slice tears, RGB split, scanlines) for menus/logos
+09/2026 - GUI-wide Use Opacity / Opacity (0–1) on .ui documents; off by default; Draw2D multiplies vertex alpha
 09/2026 - IBlurBG GUI control: blurs the backdrop in its rect (Blur Factor); optional Alpha Map limits the effect to alpha > 0.1; gizmo Fill Parent / Fill Screen
+
 09/2026 - Bevel modifier (Modifiers menu): whole-mesh edge bevel with Width, Segments, Angle limit; base mesh snapshot; EdgeMaskKeys ready for future line selection
 09/2026 - Editor Settings (Tools menu): Camera Speed 0.1–10 (1 = default); editorSettings.json; Properties banner spaces CamelCase type names
 09/2026 - Modifiers: base NodeModifier + Array (linear/radial); NodeInstance shares meshes with own transform; Properties Cancel/Apply

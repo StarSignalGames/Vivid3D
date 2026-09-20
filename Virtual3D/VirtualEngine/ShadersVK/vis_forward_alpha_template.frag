@@ -318,6 +318,11 @@ void main() {
     vec2 duv_dx = uv_dx - uv;
     vec2 duv_dy = uv_dy - uv;
 
+    if ((push.uEnableTileSkip & 4u) != 0u) {
+        outColor = vec4(0.82, 0.85, 0.88, 1.0);
+        return;
+    }
+
     if (isOdo && (push.uEnableTileSkip & 2u) != 0u) {
         outColor = vec4(0.10, 1.00, 0.18, 1.0);
         return;

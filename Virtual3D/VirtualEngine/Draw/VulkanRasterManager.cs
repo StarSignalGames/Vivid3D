@@ -155,8 +155,12 @@ namespace Virtual3D.Draw
         private PipelineLayout _visPipelineLayout;
         private Pipeline _visPipeline;
         private Pipeline _visPipelineNoCull; // Same as _visPipeline but CullModeFlags.None for double-sided geometry
+        private Pipeline _visWireframePipeline;
+        private Pipeline _visWireframePipelineNoCull;
         private Virtual3D.Graphics.PipelineState _halVisPipeline = null!;
         private Virtual3D.Graphics.PipelineState _halVisPipelineNoCull = null!;
+        private Virtual3D.Graphics.PipelineState? _halVisWireframePipeline;
+        private Virtual3D.Graphics.PipelineState? _halVisWireframePipelineNoCull;
         private int _appliedSceneMsaaSamples = 1;
         private bool _pendingSceneMsaaPipelineRecreate;
         private Sampler _visMsaaNearestSampler;
@@ -618,6 +622,34 @@ namespace Virtual3D.Draw
         public static Func<Mesh?>? GetCollisionBoxOverlayMesh;
         /// <summary>Rebuild collision overlay on the present thread (before GPU upsert).</summary>
         public static Action? CaptureCollisionBoxOverlay;
+        /// <summary>Mesh Edit Mode GPU overlays. Main thread captures; record thread reads.</summary>
+        public static Func<Mesh?>? GetMeshEditOverlayWireMesh;
+        public static Func<Mesh?>? GetMeshEditOverlayPointMesh;
+        public static Func<Mesh?>? GetMeshEditOverlaySelectLineMesh;
+        public static Func<Mesh?>? GetMeshEditOverlaySelectPointMesh;
+        public static Func<Mesh?>? GetMeshEditOverlaySelectSolidMesh;
+        /// <summary>Rebuild mesh-edit overlay on the present thread (before GPU upsert).</summary>
+        public static Action? CaptureMeshEditOverlay;
+
+        public static void EnumerateMeshEditOverlayMeshes(Action<Mesh> fn)
+        {
+            Emit(GetMeshEditOverlayWireMesh?.Invoke());
+            Emit(GetMeshEditOverlayPointMesh?.Invoke());
+            Emit(GetMeshEditOverlaySelectLineMesh?.Invoke());
+            Emit(GetMeshEditOverlaySelectPointMesh?.Invoke());
+            Emit(GetMeshEditOverlaySelectSolidMesh?.Invoke());
+
+            void Emit(Mesh? mesh)
+            {
+                if (mesh != null && mesh.IndexCount > 0)
+                    fn(mesh);
+            }
+        }
+
+        private Virtual3D.Graphics.PipelineState? _halMeshEditWirePipeline;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditLinePipeline;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditPointPipeline;
+        private Virtual3D.Graphics.PipelineState? _halMeshEditSolidPipeline;
 
         private static bool IsExcludedFromShadowCasting(Mesh? mesh)
         {
@@ -1075,6 +1107,34 @@ namespace Virtual3D.Draw
                 vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None, colorFormats: gridFormats, colorBlends: gridBlends);
             _gridPipeline = ((PipelineStateVK)_halGridPipeline).VkPipeline;
 
+            var editVertCode = VulkanShaderCompiler.LoadShaderBytes("overlay_edit.vert.spv");
+            var editPush = new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex, Offset = 0, Size = 64 } };
+            _halMeshEditWirePipeline = CreateGraphicsPipeline(editVertCode, fragCode, Array.Empty<DescriptorSetLayout>(), 2, true, false,
+                editPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                polygonMode: Virtual3D.Graphics.PolygonMode.Line, colorFormats: gridFormats, colorBlends: gridBlends,
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                depthBiasEnable: true, depthBiasConstant: -0.5f, depthBiasSlope: 0f);
+            _halMeshEditLinePipeline = CreateGraphicsPipeline(editVertCode, fragCode, Array.Empty<DescriptorSetLayout>(), 2, true, false,
+                editPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormats: gridFormats, colorBlends: gridBlends,
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true,
+                topology: Virtual3D.Graphics.PrimitiveTopology.LineList,
+                depthBiasEnable: true, depthBiasConstant: -0.5f, depthBiasSlope: 0f);
+            _halMeshEditPointPipeline = CreateGraphicsPipeline(editVertCode, fragCode, Array.Empty<DescriptorSetLayout>(), 2, true, false,
+                editPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormats: gridFormats, colorBlends: gridBlends,
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true,
+                topology: Virtual3D.Graphics.PrimitiveTopology.PointList,
+                depthBiasEnable: true, depthBiasConstant: -0.5f, depthBiasSlope: 0f);
+            _halMeshEditSolidPipeline = CreateGraphicsPipeline(editVertCode, fragCode, Array.Empty<DescriptorSetLayout>(), 2, true, false,
+                editPush, vertexLayout: gridVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                colorFormats: gridFormats, colorBlends: gridBlends,
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true,
+                depthBiasEnable: true, depthBiasConstant: -0.5f, depthBiasSlope: 0f);
+
             // Create gizmo pipeline: after tonemap on the SceneView present target (SDR or HDR).
             var gizmoVertCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.vert.spv");
             var gizmoFragCode = VulkanShaderCompiler.LoadShaderBytes("gizmo.frag.spv");
@@ -1111,7 +1171,9 @@ namespace Virtual3D.Draw
 
             var gridMesh = GetGridMesh?.Invoke();
             var collisionMesh = GetCollisionBoxOverlayMesh?.Invoke();
-            if (gridMesh == null && (collisionMesh == null || collisionMesh.IndexCount <= 0))
+            if (gridMesh == null
+                && (collisionMesh == null || collisionMesh.IndexCount <= 0)
+                && !AnyMeshEditOverlay())
                 return;
 
             // Skybox leaves MainDepth in ShaderReadOnlyOptimal (sampled coverage). Grid depth-tests
@@ -1170,8 +1232,51 @@ namespace Virtual3D.Draw
             DrawCachedUnlitMesh(cmd, gridMesh);
             // Same depth-tested grid pass — floors/meshes occlude collision wires (HDR, pre-tonemap).
             DrawCachedUnlitMesh(cmd, collisionMesh);
+            DrawMeshEditOverlays(cmd, in mvp);
 
             Hal(cmd).EndRendering();
+        }
+
+        private static bool OverlayHasGeometry(Mesh? mesh) => mesh != null && mesh.IndexCount > 0;
+
+        private static bool AnyMeshEditOverlay()
+            => OverlayHasGeometry(GetMeshEditOverlayWireMesh?.Invoke())
+            || OverlayHasGeometry(GetMeshEditOverlayPointMesh?.Invoke())
+            || OverlayHasGeometry(GetMeshEditOverlaySelectLineMesh?.Invoke())
+            || OverlayHasGeometry(GetMeshEditOverlaySelectPointMesh?.Invoke())
+            || OverlayHasGeometry(GetMeshEditOverlaySelectSolidMesh?.Invoke());
+
+        private void UpsertMeshEditOverlays()
+        {
+            UpsertOverlayMesh(GetMeshEditOverlayWireMesh?.Invoke());
+            UpsertOverlayMesh(GetMeshEditOverlayPointMesh?.Invoke());
+            UpsertOverlayMesh(GetMeshEditOverlaySelectLineMesh?.Invoke());
+            UpsertOverlayMesh(GetMeshEditOverlaySelectPointMesh?.Invoke());
+            UpsertOverlayMesh(GetMeshEditOverlaySelectSolidMesh?.Invoke());
+        }
+
+        private void UpsertOverlayMesh(Mesh? mesh)
+        {
+            if (mesh != null)
+                _rt.UpsertImportedMesh(mesh);
+        }
+
+        private void DrawMeshEditOverlays(CommandBuffer cmd, in Matrix4 mvp)
+        {
+            DrawMeshEditPart(cmd, _halMeshEditWirePipeline, GetMeshEditOverlayWireMesh?.Invoke(), mvp);
+            DrawMeshEditPart(cmd, _halMeshEditPointPipeline, GetMeshEditOverlayPointMesh?.Invoke(), mvp);
+            DrawMeshEditPart(cmd, _halMeshEditSolidPipeline, GetMeshEditOverlaySelectSolidMesh?.Invoke(), mvp);
+            DrawMeshEditPart(cmd, _halMeshEditLinePipeline, GetMeshEditOverlaySelectLineMesh?.Invoke(), mvp);
+            DrawMeshEditPart(cmd, _halMeshEditPointPipeline, GetMeshEditOverlaySelectPointMesh?.Invoke(), mvp);
+        }
+
+        private void DrawMeshEditPart(CommandBuffer cmd, Virtual3D.Graphics.PipelineState? pipeline, Mesh? mesh, Matrix4 mvp)
+        {
+            if (pipeline == null || !OverlayHasGeometry(mesh))
+                return;
+            Hal(cmd).BindPipeline(pipeline);
+            Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex, 0, 64, &mvp);
+            DrawCachedUnlitMesh(cmd, mesh);
         }
 
         private void DrawCachedUnlitMesh(CommandBuffer cmd, Mesh? mesh)
@@ -1448,6 +1553,9 @@ namespace Virtual3D.Draw
             var collisionMesh = GetCollisionBoxOverlayMesh?.Invoke();
             if (collisionMesh != null)
                 _rt.UpsertImportedMesh(collisionMesh);
+
+            CaptureMeshEditOverlay?.Invoke();
+            UpsertMeshEditOverlays();
         }
 
         private static void CaptureGizmoDrawsRecursive(GraphNode node, List<GizmoDrawSnapshot> dst)
@@ -2841,7 +2949,11 @@ namespace Virtual3D.Draw
             Virtual3D.Graphics.CompareOp depthCompare = Virtual3D.Graphics.CompareOp.LessOrEqual,
             bool? hasDepthAttachment = null,
             bool dynamicDepthCull = false,
-            int sampleCount = 1)
+            int sampleCount = 1,
+            Virtual3D.Graphics.PrimitiveTopology topology = Virtual3D.Graphics.PrimitiveTopology.TriangleList,
+            bool depthBiasEnable = false,
+            float depthBiasConstant = 0f,
+            float depthBiasSlope = 0f)
         {
             using var vertModule = Graphics!.CreateShaderModule(vertCode);
             using var fragModule = Graphics.CreateShaderModule(fragCode);
@@ -2908,8 +3020,11 @@ namespace Virtual3D.Draw
                 DepthTest = depthTest,
                 DepthWrite = depthWrite,
                 Dynamic = dynamicFlags,
-                Topology = Virtual3D.Graphics.PrimitiveTopology.TriangleList,
+                Topology = topology,
                 PolygonMode = polygonMode,
+                DepthBiasEnable = depthBiasEnable,
+                DepthBiasConstant = depthBiasConstant,
+                DepthBiasSlope = depthBiasSlope,
                 FrontFace = Virtual3D.Graphics.FrontFace.CounterClockwise,
                 SampleCount = sampleCount > 0 ? sampleCount : 1
             });
@@ -3844,8 +3959,14 @@ namespace Virtual3D.Draw
             _halVisPipeline = null!;
             _halVisPipelineNoCull?.Dispose();
             _halVisPipelineNoCull = null!;
+            _halVisWireframePipeline?.Dispose();
+            _halVisWireframePipeline = null;
+            _halVisWireframePipelineNoCull?.Dispose();
+            _halVisWireframePipelineNoCull = null;
             _visPipeline = default;
             _visPipelineNoCull = default;
+            _visWireframePipeline = default;
+            _visWireframePipelineNoCull = default;
 
             if (_visPipelineLayout.Handle != 0)
             {
@@ -4085,6 +4206,27 @@ namespace Virtual3D.Draw
                 dynamicDepthCull: true,
                 sampleCount: samples);
             _visPipelineNoCull = ((PipelineStateVK)_halVisPipelineNoCull).VkPipeline;
+
+            if (_rt.Context.SupportsFillModeNonSolid)
+            {
+                _halVisWireframePipeline = CreateGraphicsPipeline(vertCode, fragCode, new[] { _resolveDescriptorSetLayout, _rt.TextureDescriptorSetLayout }, 1, true, true,
+                    visPushConstants, writeAlpha: true, additiveBlend: false, vertexLayout: visVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                    polygonMode: Virtual3D.Graphics.PolygonMode.Line,
+                    colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
+                    depthCompare: Virtual3D.Graphics.CompareOp.Less,
+                    dynamicDepthCull: true,
+                    sampleCount: samples);
+                _visWireframePipeline = ((PipelineStateVK)_halVisWireframePipeline).VkPipeline;
+
+                _halVisWireframePipelineNoCull = CreateGraphicsPipeline(vertCode, fragCode, new[] { _resolveDescriptorSetLayout, _rt.TextureDescriptorSetLayout }, 1, true, true,
+                    visPushConstants, writeAlpha: true, additiveBlend: false, vertexLayout: visVertexLayout, cull: Virtual3D.Graphics.CullMode.None,
+                    polygonMode: Virtual3D.Graphics.PolygonMode.Line,
+                    colorFormats: new[] { Virtual3D.Graphics.GPUFormat.R32G32Uint },
+                    depthCompare: Virtual3D.Graphics.CompareOp.Less,
+                    dynamicDepthCull: true,
+                    sampleCount: samples);
+                _visWireframePipelineNoCull = ((PipelineStateVK)_halVisWireframePipelineNoCull).VkPipeline;
+            }
 
             _vk.DestroyShaderModule(_device, vertModule, null);
             _vk.DestroyShaderModule(_device, fragModule, null);
@@ -4709,7 +4851,9 @@ namespace Virtual3D.Draw
                //     // --- PASS 1: VisBuffer ---
                // Console.WriteLine($"[VulkanRaster] RenderECS: {visibleEntities?.Count ?? 0} visible entities.");
 
-                bool visRecordedByRust = !useMsaa && !hasOdoDraws && TryRecordVisBufferRust(cmd, view, vulkanProj);
+                bool visWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
+                    && _halVisWireframePipeline != null;
+                bool visRecordedByRust = !useMsaa && !hasOdoDraws && !visWireframe && TryRecordVisBufferRust(cmd, view, vulkanProj);
 
                 if (!visRecordedByRust)
                 {
@@ -4739,7 +4883,7 @@ namespace Virtual3D.Draw
 
                     if (_lastIndirectDrawCount > 0 && regularCount > 0)
                     {
-                        Hal(cmd).BindPipeline(_halVisPipeline);
+                        Hal(cmd).BindPipeline(visWireframe ? _halVisWireframePipeline! : _halVisPipeline);
                         SetGraphicsDepthCullState(cmd, true, true, CullModeFlags.BackBit);
                         Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment | Virtual3D.Graphics.ShaderStage.Task | Virtual3D.Graphics.ShaderStage.Mesh, 0, (uint)sizeof(VisPushConstants), &push);
 
@@ -4754,7 +4898,9 @@ namespace Virtual3D.Draw
 
                     if (_lastNoCullDrawCount > 0 && _noCullInstanceVertexBuffers[_frameIndex] != null && _noCullIndirectDrawBuffers[_frameIndex] != null)
                     {
-                        Hal(cmd).BindPipeline(_halVisPipelineNoCull);
+                        Hal(cmd).BindPipeline(visWireframe && _halVisWireframePipelineNoCull != null
+                            ? _halVisWireframePipelineNoCull
+                            : _halVisPipelineNoCull);
                         SetGraphicsDepthCullState(cmd, true, true, CullModeFlags.None);
                         Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment | Virtual3D.Graphics.ShaderStage.Task | Virtual3D.Graphics.ShaderStage.Mesh, 0, (uint)sizeof(VisPushConstants), &push);
 
@@ -5264,6 +5410,15 @@ namespace Virtual3D.Draw
         }
 
         private readonly Dictionary<UserMaterial, CachedUserMaterialProps> _userMaterialPropsCache = new Dictionary<UserMaterial, CachedUserMaterialProps>();
+
+        private void ShadePackedResolveMaterial(int index)
+        {
+            if ((uint)index >= (uint)_resolveMaterialList.Count)
+                return;
+            var data = _resolveMaterialList[index];
+            GameRenderer.ApplyViewportShading(ref data);
+            _resolveMaterialList[index] = data;
+        }
 
         public void InvalidateResolveCaches()
         {
@@ -6795,6 +6950,7 @@ namespace Virtual3D.Draw
                             HeightScale = pbr.HeightScale,
                             Flags = pbrFlags
                         });
+                        ShadePackedResolveMaterial((int)matIdx);
                         _materialToIndex[pbr] = matIdx;
                     }
                     lastMat = mat;
@@ -6827,6 +6983,7 @@ namespace Virtual3D.Draw
                             HeightScale = 0.05f,
                             Flags = MaterialFlags.CustomGraph
                         });
+                        ShadePackedResolveMaterial((int)matIdx);
                         _materialToIndex[userMat] = matIdx;
                     }
                     lastMat = mat;
@@ -7204,6 +7361,7 @@ namespace Virtual3D.Draw
 
             uint tileSkip = GameRenderer.ResolveTileSkip ? 1u : 0u;
             bool odoWireframeTint = GameRenderer.OdoDebugWireframe && _odoVisWireframePipeline.Handle != 0;
+            bool viewportWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe;
             // Hoisted so custom-material loop can reuse them.
             var viewport = new Viewport(0, (float)passH, (float)passW, -(float)passH, 0, 1);
             var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)passW, (uint)passH));
@@ -7212,7 +7370,7 @@ namespace Virtual3D.Draw
             // Dynamic state is set on the command buffer here so that both the Rust and C# recording
             // paths satisfy VUID-vkCmdDraw-None-07840 (dynamic cull mode / depth test / depth write).
             SetGraphicsDepthCullState(cmd, false, false, CullModeFlags.None);
-            bool resolveByRust = !HasOdoCandidates && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
+            bool resolveByRust = !HasOdoCandidates && !viewportWireframe && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
             if (!resolveByRust)
             {
                 BeginHalRendering(cmd, &renderingInfo);
@@ -7231,7 +7389,7 @@ namespace Virtual3D.Draw
                     uJitter = Renderer.CurrentJitter,
                     uTargetMaterialIndex = uint.MaxValue,
                     uVisSampleScale = visScale,
-                    uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u),
+                    uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u) | (viewportWireframe ? GameRenderer.ViewportWireframeResolveBit : 0u),
                     uMsaaSamples = (uint)Math.Max(1, _rt.SceneMsaaSamples)
                 };
                 Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ResolvePushConstants), &stdPush);
@@ -7309,7 +7467,7 @@ namespace Virtual3D.Draw
                     uJitter = Renderer.CurrentJitter,
                     uTargetMaterialIndex = batchAllMaterials ? uint.MaxValue : matIdx,
                     uVisSampleScale = visScale,
-                    uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u),
+                    uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u) | (viewportWireframe ? GameRenderer.ViewportWireframeResolveBit : 0u),
                     uMsaaSamples = (uint)Math.Max(1, _rt.SceneMsaaSamples)
                 };
                 Hal(cmd).PushConstants(matPipeline.HalPipeline, Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ResolvePushConstants), &customPush);

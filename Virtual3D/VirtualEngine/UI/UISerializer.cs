@@ -14,6 +14,8 @@ namespace Virtual3D.UI
         public class UIData
         {
             public float[] ReferenceResolution { get; set; } = new float[] { 1920, 1080 };
+            public bool UseOpacity { get; set; }
+            public float Opacity { get; set; } = 1f;
             public List<ControlData> Roots { get; set; } = new List<ControlData>();
         }
 
@@ -30,7 +32,9 @@ namespace Virtual3D.UI
             var data = new UIData
             {
                 ReferenceResolution = new float[] { referenceResolution.X, referenceResolution.Y },
-                Roots = SerializeControlsRecursive(ui.Roots, new HashSet<UIControl>())
+                UseOpacity = ui.UseOpacity,
+                Opacity = ui.Opacity,
+                Roots = SerializeControlsRecursive(ui.Roots, new HashSet<UIControl>(), referenceResolution, true)
             };
 
             var options = new JsonSerializerOptions { WriteIndented = true };
@@ -56,16 +60,15 @@ namespace Virtual3D.UI
                 Vector2 axialScale = Vector2.One;
                 if (targetResolution.HasValue && refRes.X > 0 && refRes.Y > 0)
                 {
-                    // Layout fills the play surface (axial). Control sizes use uniform scale so
-                    // each widget keeps its design aspect ratio (no X/Y stretch).
+                    // Map designer canvas → play surface on both axes so a full-screen layout
+                    // fills Test Project / builds the way it filled the GUI Viewport.
                     float scaleX = targetResolution.Value.X / refRes.X;
                     float scaleY = targetResolution.Value.Y / refRes.Y;
                     axialScale = new Vector2(scaleX, scaleY);
-                    float uniform = Math.Min(scaleX, scaleY);
-                    scale = new Vector2(uniform, uniform);
+                    scale = axialScale;
                     centeringOffset = Vector2.Zero;
 
-                    Console.WriteLine($"[UISerializer] Applying UI scale (Uniform size: {uniform}, Axial layout: {axialScale}) (Ref: {refRes}, Target: {targetResolution})");
+                    Console.WriteLine($"[UISerializer] Applying UI scale (axial {axialScale}) (Ref: {refRes}, Target: {targetResolution})");
                 }
                 else
                 {
@@ -73,7 +76,11 @@ namespace Virtual3D.UI
                 }
 
                 var roots = DeserializeControlsRecursive(data.Roots, scale, axialScale, centeringOffset, refRes, targetResolution, true, targetResolution ?? refRes, refRes);
-                var finalRoots = new UICollection();
+                var finalRoots = new UICollection
+                {
+                    UseOpacity = data.UseOpacity,
+                    Opacity = data.Opacity
+                };
                 foreach (var root in roots)
                 {
                     if (root.GetType().Name == "IDesignerBoard")
@@ -212,14 +219,19 @@ namespace Virtual3D.UI
                     if (targetResolution.HasValue)
                     {
                         Vector2 designPos = control.Position;
-                        // designSize is moved up to higher scope
+                        Vector2 parentLive = currentContextSize;
+                        Vector2 parentDesign = designContextSize.X > 0.5f && designContextSize.Y > 0.5f
+                            ? designContextSize
+                            : refRes;
+                        float parentScaleX = parentLive.X / Math.Max(1f, parentDesign.X);
+                        float parentScaleY = parentLive.Y / Math.Max(1f, parentDesign.Y);
 
-                        // Size: uniform scale preserves each control's design aspect ratio.
-                        // Position: axial scale so layout still spans the full play surface.
-                        float newW = designSize.X * uniformScale.X;
-                        float newH = designSize.Y * uniformScale.Y;
-                        float newX = designPos.X * axialScale.X;
-                        float newY = designPos.Y * axialScale.Y;
+                        // Default Left/Top: scale into the live parent (not a uniform letterbox).
+                        // A canvas-sized title image then fills Test Project / standalone output.
+                        float newW = designSize.X * parentScaleX;
+                        float newH = designSize.Y * parentScaleY;
+                        float newX = designPos.X * parentScaleX;
+                        float newY = designPos.Y * parentScaleY;
 
                         if (isRootContext && centeringOffset != Vector2.Zero)
                         {
@@ -227,40 +239,50 @@ namespace Virtual3D.UI
                             newY += centeringOffset.Y;
                         }
 
-                        // Apply anchoring logic. 
+                        const float coverSnap = 30.0f;
+                        bool coversParent =
+                            designPos.X <= coverSnap && designPos.Y <= coverSnap
+                            && (designPos.X + designSize.X) >= parentDesign.X - coverSnap
+                            && (designPos.Y + designSize.Y) >= parentDesign.Y - coverSnap;
+
+                        if (coversParent)
+                        {
+                            newX = 0f;
+                            newY = 0f;
+                            newW = parentLive.X;
+                            newH = parentLive.Y;
+                        }
+
                         bool hasHorizontalAnchor = control.HorizontalAnchor != UIAnchorX.Left;
                         bool hasVerticalAnchor = control.VerticalAnchor != UIAnchorY.Top;
 
-                        if (isRootContext || hasHorizontalAnchor || hasVerticalAnchor)
+                        if (!coversParent && (isRootContext || hasHorizontalAnchor || hasVerticalAnchor))
                         {
-                            Vector2 anchorTargetSize = currentContextSize;
-                            
-                            // Horizontal Anchor
+                            Vector2 anchorTargetSize = parentLive;
+
                             if (control.HorizontalAnchor == UIAnchorX.Right)
                             {
-                                float distFromRight = designContextSize.X - (designPos.X + designSize.X);
-                                newX = anchorTargetSize.X - distFromRight * axialScale.X - newW;
-                                // Snap to edge if very close (within 5px design margin)
+                                float distFromRight = parentDesign.X - (designPos.X + designSize.X);
+                                newX = anchorTargetSize.X - distFromRight * parentScaleX - newW;
                                 if (distFromRight < 5.0f) newX = anchorTargetSize.X - newW;
                             }
                             else if (control.HorizontalAnchor == UIAnchorX.Center)
                             {
-                                float offsetFromCenter = (designPos.X + designSize.X * 0.5f) - designContextSize.X * 0.5f;
-                                newX = anchorTargetSize.X * 0.5f + (offsetFromCenter * axialScale.X) - newW * 0.5f;
+                                float offsetFromCenter = (designPos.X + designSize.X * 0.5f) - parentDesign.X * 0.5f;
+                                newX = anchorTargetSize.X * 0.5f + (offsetFromCenter * parentScaleX) - newW * 0.5f;
                             }
                             else if (control.HorizontalAnchor == UIAnchorX.Stretch)
                             {
-                                // Stretch intentionally breaks aspect on this axis to fill the parent.
                                 float distFromLeft = designPos.X;
-                                float distFromRight = designContextSize.X - (designPos.X + designSize.X);
-                                
-                                float snapThresholdX = isRootContext ? 30.0f : 5.0f;
+                                float distFromRight = parentDesign.X - (designPos.X + designSize.X);
+
+                                float snapThresholdX = isRootContext ? coverSnap : 5.0f;
                                 if (distFromLeft < snapThresholdX) distFromLeft = 0;
                                 if (distFromRight < snapThresholdX) distFromRight = 0;
 
-                                newX = distFromLeft * axialScale.X;
-                                newW = anchorTargetSize.X - distFromRight * axialScale.X - newX;
-                                
+                                newX = distFromLeft * parentScaleX;
+                                newW = anchorTargetSize.X - distFromRight * parentScaleX - newX;
+
                                 if (isRootContext && distFromRight == 0 && distFromLeft == 0)
                                 {
                                     newX = 0;
@@ -268,29 +290,28 @@ namespace Virtual3D.UI
                                 }
                             }
 
-                            // Vertical Anchor
                             if (control.VerticalAnchor == UIAnchorY.Bottom)
                             {
-                                float distFromBottom = designContextSize.Y - (designPos.Y + designSize.Y);
-                                newY = anchorTargetSize.Y - distFromBottom * axialScale.Y - newH;
+                                float distFromBottom = parentDesign.Y - (designPos.Y + designSize.Y);
+                                newY = anchorTargetSize.Y - distFromBottom * parentScaleY - newH;
                                 if (distFromBottom < 5.0f) newY = anchorTargetSize.Y - newH;
                             }
                             else if (control.VerticalAnchor == UIAnchorY.Middle)
                             {
-                                float offsetFromMiddle = (designPos.Y + designSize.Y * 0.5f) - designContextSize.Y * 0.5f;
-                                newY = anchorTargetSize.Y * 0.5f + (offsetFromMiddle * axialScale.Y) - newH * 0.5f;
+                                float offsetFromMiddle = (designPos.Y + designSize.Y * 0.5f) - parentDesign.Y * 0.5f;
+                                newY = anchorTargetSize.Y * 0.5f + (offsetFromMiddle * parentScaleY) - newH * 0.5f;
                             }
                             else if (control.VerticalAnchor == UIAnchorY.Stretch)
                             {
                                 float distFromTop = designPos.Y;
-                                float distFromBottom = designContextSize.Y - (designPos.Y + designSize.Y);
-                                
-                                float snapThresholdY = isRootContext ? 30.0f : 5.0f;
+                                float distFromBottom = parentDesign.Y - (designPos.Y + designSize.Y);
+
+                                float snapThresholdY = isRootContext ? coverSnap : 5.0f;
                                 if (distFromTop < snapThresholdY) distFromTop = 0;
                                 if (distFromBottom < snapThresholdY) distFromBottom = 0;
 
-                                newY = distFromTop * axialScale.Y;
-                                newH = anchorTargetSize.Y - distFromBottom * axialScale.Y - newY;
+                                newY = distFromTop * parentScaleY;
+                                newH = anchorTargetSize.Y - distFromBottom * parentScaleY - newY;
 
                                 if (isRootContext && distFromBottom == 0 && distFromTop == 0)
                                 {
@@ -302,9 +323,8 @@ namespace Virtual3D.UI
 
                         control.Position = new Vector2(newX, newY);
                         control.Size = new Vector2(newW, newH);
-                        
-                        // Scale specific properties that were already set by the loop above
-                        float avgScale = (uniformScale.X + uniformScale.Y) * 0.5f;
+
+                        float avgScale = (parentScaleX + parentScaleY) * 0.5f;
                         foreach (var prop in type.GetProperties())
                         {
                             if (data.Properties.TryGetValue(prop.Name, out var rawVal))
@@ -312,7 +332,7 @@ namespace Virtual3D.UI
                                 if (prop.Name == "Padding" && rawVal is JsonElement jPad && jPad.ValueKind == JsonValueKind.Array)
                                 {
                                    var pad = (Vector4)ConvertJsonElement(jPad, typeof(Vector4));
-                                   prop.SetValue(control, new Vector4(pad.X * uniformScale.X, pad.Y * uniformScale.Y, pad.Z * uniformScale.X, pad.W * uniformScale.Y));
+                                   prop.SetValue(control, new Vector4(pad.X * parentScaleX, pad.Y * parentScaleY, pad.Z * parentScaleX, pad.W * parentScaleY));
                                 }
                                 else if ((prop.Name == "Interval" || prop.Name == "TextScale" || prop.Name == "FontSize")
                                          && (rawVal is JsonElement jNum && jNum.ValueKind == JsonValueKind.Number))
@@ -389,6 +409,17 @@ namespace Virtual3D.UI
                 var arr = je.EnumerateArray().Select(x => x.GetSingle()).ToArray();
                 return new Vector4(arr[0], arr[1], arr[2], arr[3]);
             }
+            if (innerType == typeof(bool))
+            {
+                if (je.ValueKind == JsonValueKind.True) return true;
+                if (je.ValueKind == JsonValueKind.False) return false;
+                if (je.ValueKind == JsonValueKind.Number) return je.GetInt32() != 0;
+                if (je.ValueKind == JsonValueKind.String
+                    && bool.TryParse(je.GetString(), out bool parsed))
+                    return parsed;
+                return false;
+            }
+
             if (innerType.IsEnum)
             {
                 if (je.ValueKind == JsonValueKind.String)
@@ -405,7 +436,11 @@ namespace Virtual3D.UI
             return null;
         }
 
-        private static List<ControlData> SerializeControlsRecursive(IEnumerable<UIControl> controls, HashSet<UIControl> visited)
+        private static List<ControlData> SerializeControlsRecursive(
+            IEnumerable<UIControl> controls,
+            HashSet<UIControl> visited,
+            Vector2? canvasSize = null,
+            bool isRootContext = true)
         {
             var result = new List<ControlData>();
             foreach (var control in controls)
@@ -417,7 +452,7 @@ namespace Virtual3D.UI
                 // we don't save IT, but we should save its children into this list (flattening).
                 if (control.IsInternal || control.GetType().Name == "IDesignerBoard")
                 {
-                    result.AddRange(SerializeControlsRecursive(control.Children, visited));
+                    result.AddRange(SerializeControlsRecursive(control.Children, visited, canvasSize, isRootContext));
                     continue;
                 }
 
@@ -426,7 +461,7 @@ namespace Virtual3D.UI
                     Type = control.GetType().FullName ?? control.GetType().Name,
                     Name = control.Name,
                     Properties = new Dictionary<string, object>(),
-                    Children = SerializeControlsRecursive(control.Children, visited)
+                    Children = SerializeControlsRecursive(control.Children, visited, canvasSize, false)
                 };
 
                 // Use reflection to get browsable properties
@@ -458,6 +493,23 @@ namespace Virtual3D.UI
                         else data.Properties[prop.Name] = val;
                     }
                     catch { }
+                }
+
+                // Persist fill intent for canvas-covering roots so play/load stretches to the output.
+                if (isRootContext && canvasSize.HasValue
+                    && canvasSize.Value.X > 1f && canvasSize.Value.Y > 1f)
+                {
+                    const float coverSnap = 30f;
+                    Vector2 canvas = canvasSize.Value;
+                    if (control.Position.X <= coverSnap && control.Position.Y <= coverSnap
+                        && control.Position.X + control.Size.X >= canvas.X - coverSnap
+                        && control.Position.Y + control.Size.Y >= canvas.Y - coverSnap)
+                    {
+                        data.Properties["HorizontalAnchor"] = nameof(UIAnchorX.Stretch);
+                        data.Properties["VerticalAnchor"] = nameof(UIAnchorY.Stretch);
+                        data.Properties["Position"] = new float[] { 0f, 0f };
+                        data.Properties["Size"] = new float[] { canvas.X, canvas.Y };
+                    }
                 }
 
                 result.Add(data);

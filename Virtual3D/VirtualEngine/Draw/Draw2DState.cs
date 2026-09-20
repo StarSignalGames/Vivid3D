@@ -18,6 +18,7 @@ namespace Virtual3D.Draw
         public const int PipelineDefault = 0;
         public const int PipelineBlur = 1;
         public const int PipelineRounded = 2;
+        public const int PipelineGlitch = 3;
 
         private int _screenWidth;
         private int _screenHeight;
@@ -40,11 +41,14 @@ namespace Virtual3D.Draw
         private int _batchPipelineId = PipelineDefault;
         private PushConstantsBlur _blurPush;
         private PushConstantsRoundedRect _roundedPush;
+        private PushConstantsGlitch _glitchPush = new() { Decode = 1f };
         private Draw2DVertex* _mappedVertices;
         private ulong _vboCapacityBytes;
         private int _maxVertices = MaxVertices;
         private ulong _whiteTextureId;
         private bool _transformIdentity = true;
+        private readonly List<float> _alphaStack = new();
+        private float _alphaMul = 1f;
 
         private byte* _commandData;
         private int _commandCount;
@@ -108,6 +112,8 @@ namespace Virtual3D.Draw
             CopyMatrix(_identity, _currentTransform);
             _transformIdentity = true;
             _transformStack.Clear();
+            _alphaStack.Clear();
+            _alphaMul = 1f;
             ResetCommands();
         }
 
@@ -146,6 +152,21 @@ namespace Virtual3D.Draw
             }
         }
 
+        public void GetGlitchPushConstants(Span<float> values)
+        {
+            values[0] = _glitchPush.Resolution.X;
+            values[1] = _glitchPush.Resolution.Y;
+            values[2] = _glitchPush.Intensity;
+            values[3] = _glitchPush.Time;
+            if (values.Length >= 8)
+            {
+                values[4] = _glitchPush.RgbSplit;
+                values[5] = _glitchPush.BandCount;
+                values[6] = _glitchPush.BlockPx;
+                values[7] = _glitchPush.Decode;
+            }
+        }
+
         public void GetRoundedPushConstants(Span<float> values10)
         {
             values10[0] = _roundedPush.Size.X;
@@ -155,7 +176,7 @@ namespace Virtual3D.Draw
             values10[4] = _roundedPush.BorderColor.X;
             values10[5] = _roundedPush.BorderColor.Y;
             values10[6] = _roundedPush.BorderColor.Z;
-            values10[7] = _roundedPush.BorderColor.W;
+            values10[7] = _roundedPush.BorderColor.W * _alphaMul;
             values10[8] = _roundedPush.BlurRadius;
             values10[9] = _roundedPush.GlassBrightness;
         }
@@ -309,6 +330,16 @@ namespace Virtual3D.Draw
                         return 1;
                     PopScissor();
                     return 0;
+                case Draw2DCommands.PushAlpha:
+                    if (_vertexCount > 0)
+                        return 1;
+                    PushAlpha(ReadF32(slot, 8));
+                    return 0;
+                case Draw2DCommands.PopAlpha:
+                    if (_vertexCount > 0)
+                        return 1;
+                    PopAlpha();
+                    return 0;
                 case Draw2DCommands.DrawRectGradient:
                     return DrawRectGradient(
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
@@ -360,6 +391,15 @@ namespace Virtual3D.Draw
                         ReadF32(slot, 52), ReadF32(slot, 56), ReadF32(slot, 60), ReadF32(slot, 64),
                         ReadI32(slot, 8),
                         ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76));
+                case Draw2DCommands.DrawGlitchedRect:
+                    return DrawGlitchedRect(
+                        ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
+                        ReadF32x4(slot, 28), ReadU64(slot, 44),
+                        ReadF32(slot, 52), ReadF32(slot, 56),
+                        ReadF32(slot, 60), ReadF32(slot, 64), ReadF32(slot, 68),
+                        ReadF32(slot, 72), ReadF32(slot, 76),
+                        ReadI32(slot, 8),
+                        ReadF32(slot, 80));
                 case Draw2DCommands.DrawRectRotated:
                     return DrawRectRotated(
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
@@ -597,8 +637,33 @@ namespace Virtual3D.Draw
                 vtx->Position = new Vector4(p[0], p[1], p[2], p[3]);
             }
             vtx->TexCoord = new Vector2(u, v);
-            vtx->Color = color;
+            vtx->Color = ApplyAlpha(color);
             _vertexCount++;
+        }
+
+        private Vector4 ApplyAlpha(Vector4 color)
+        {
+            if (_alphaMul >= 0.9999f)
+                return color;
+            color.W *= _alphaMul;
+            return color;
+        }
+
+        private void PushAlpha(float alpha)
+        {
+            _alphaStack.Add(_alphaMul);
+            _alphaMul *= Math.Clamp(alpha, 0f, 1f);
+        }
+
+        private void PopAlpha()
+        {
+            if (_alphaStack.Count > 0)
+            {
+                _alphaMul = _alphaStack[_alphaStack.Count - 1];
+                _alphaStack.RemoveAt(_alphaStack.Count - 1);
+            }
+            else
+                _alphaMul = 1f;
         }
 
         private static void LogVboExhaustionOnce()
@@ -782,6 +847,22 @@ namespace Virtual3D.Draw
             _blurPush.Amount = chromaticAmount;
             _blurPush.QuadSize = new Vector2(quadWidth > 0.5f ? quadWidth : sx, quadHeight > 0.5f ? quadHeight : sy);
             _blurPush.CornerRadius = cornerRadius;
+            return DrawRectGradient(px, py, sx, sy, color, color, textureId, 0, 0, 1, 1, blendMode);
+        }
+
+        private int DrawGlitchedRect(
+            float px, float py, float sx, float sy, Vector4 color, ulong textureId,
+            float texWidth, float texHeight,
+            float intensity, float time, float rgbSplit, float bandCount, float blockPx, int blendMode,
+            float decode)
+        {
+            _glitchPush.Resolution = new Vector2(texWidth, texHeight);
+            _glitchPush.Intensity = intensity;
+            _glitchPush.Time = time;
+            _glitchPush.RgbSplit = rgbSplit;
+            _glitchPush.BandCount = bandCount;
+            _glitchPush.BlockPx = blockPx;
+            _glitchPush.Decode = decode;
             return DrawRectGradient(px, py, sx, sy, color, color, textureId, 0, 0, 1, 1, blendMode);
         }
 
