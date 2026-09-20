@@ -67,7 +67,7 @@ namespace Virtual3D.UI
             set => base.Scale = value;
         }
 
-        [ShowInEditor]
+        [HideInEditor]
         [Category("Transform")]
         [Description("Local direction offset in degrees.")]
         [Range(0.0f, 360.0f)]
@@ -149,6 +149,64 @@ namespace Virtual3D.UI
         [Browsable(false)]
         public bool IgnoresHitTest { get; set; } = false;
 
+        /// <summary>
+        /// Decorative layer (e.g. <c>IBlurBG</c>): never a drop parent, never accepts children,
+        /// stays behind siblings on free-layout parents, and never consumes mouse hits
+        /// (select it from the UI tree, or by clicking empty canvas where nothing else sits).
+        /// </summary>
+        [Browsable(false)]
+        public virtual bool IsCosmeticBackdrop => false;
+
+        /// <summary>
+        /// When true, <see cref="IsCosmeticBackdrop"/> children are rendered after this
+        /// control's <see cref="OnPreRender"/> and before <see cref="OnRender"/>, so they
+        /// can capture the framebuffer without this control's chrome (outline, fill, …).
+        /// </summary>
+        protected virtual bool PreRendersBackdropChildren => false;
+
+        /// <summary>
+        /// Called after the local transform is pushed, before <see cref="OnRender"/>.
+        /// Backdrop controls capture here; most controls leave this empty.
+        /// </summary>
+        public virtual void OnPreRender(Draw2D renderer, Font? font) { }
+
+        /// <summary>
+        /// Corner radius of the visible body (0 = rectangle). Must match what OnRender draws
+        /// so <c>IBlurBG</c> Blur Parent Shape can clip to the real outline.
+        /// </summary>
+        [Browsable(false)]
+        public virtual float VisualCornerRadius => 0f;
+
+        /// <summary>
+        /// Cosmetic backdrops never steal hover/click — the parent (window, etc.) stays the hit target.
+        /// </summary>
+        protected bool ShouldReceiveMouseHits()
+        {
+            if (IgnoresHitTest)
+                return false;
+            if (IsCosmeticBackdrop)
+                return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Keep backdrop layers first in the sibling list so later controls draw and
+        /// receive input on top. Layout boxes own their own child order.
+        /// </summary>
+        private void EnsureCosmeticBackdropBehindSiblings()
+        {
+            if (Parent == null || Parent is IVBox || Parent is IHBox)
+                return;
+
+            var siblings = ((GameObject)Parent).Children;
+            int idx = siblings.IndexOf(this);
+            if (idx <= 0)
+                return;
+
+            siblings.RemoveAt(idx);
+            siblings.Insert(0, this);
+        }
+
         [Browsable(false)]
         public bool CanBeEdited { get; set; } = false;
 
@@ -182,7 +240,7 @@ namespace Virtual3D.UI
         [Browsable(false)]
         public Tex2D? TooltipIcon { get; set; }
 
-        [ShowInEditor]
+        [HideInEditor]
         [Category("Appearance")]
         public string? TooltipShortcut { get; set; }
 
@@ -438,12 +496,20 @@ namespace Virtual3D.UI
         /// </summary>
         public bool HitTestAt(Vector2 mousePos, out Vector2 localHit)
         {
-            if (IgnoresHitTest)
+            if (!ShouldReceiveMouseHits())
             {
                 localHit = new Vector2(-1000, -1000);
                 return false;
             }
 
+            return HitTestGeometryAt(mousePos, out localHit);
+        }
+
+        /// <summary>
+        /// Bounds test that ignores <see cref="ShouldReceiveMouseHits"/> (used to pick cosmetic backdrops from empty canvas).
+        /// </summary>
+        public bool HitTestGeometryAt(Vector2 mousePos, out Vector2 localHit)
+        {
             Matrix4 m = GetWorldMatrix();
 
             float Sx = mousePos.X;
@@ -484,6 +550,7 @@ namespace Virtual3D.UI
             // If no child matched, check if THIS control matches
             // NEW: Skip controls marked as internal for selection/hit-testing if they shouldn't be picked
             if (root.IsInternal) return null;
+            if (root.IsCosmeticBackdrop) return null;
             bool isInside = root.HitTestAt(screenMousePos, out _);
 
             if (isInside && filter(root))
@@ -491,6 +558,70 @@ namespace Virtual3D.UI
                 return root;
             }
 
+            return null;
+        }
+
+        /// <summary>
+        /// Shift+click parent pick: prefer the host <see cref="IWindow"/> (skip cosmetics /
+        /// internal / layout fillers). If there is no window, climb one editable ancestor.
+        /// </summary>
+        public static UIControl? ResolveShiftSelectAncestor(UIControl deepestEditable)
+        {
+            for (UIControl? p = deepestEditable; p != null; p = p.Parent)
+            {
+                if (p.IsInternal || p.IsCosmeticBackdrop)
+                    continue;
+                if (p is IWindow)
+                    return p;
+            }
+
+            UIControl? start = deepestEditable;
+            UIControl? current = deepestEditable.OwnerUI?.EditorSelectedControl;
+            if (current != null && (ReferenceEquals(current, deepestEditable) || IsAncestorOf(current, deepestEditable)))
+                start = current;
+
+            for (UIControl? p = start.Parent; p != null; p = p.Parent)
+            {
+                if (p.IsInternal || p.IsCosmeticBackdrop)
+                    continue;
+                if (!p.CanBeEdited)
+                    continue;
+                if (p.GetType().Name.Contains("Board"))
+                    continue;
+                return p;
+            }
+
+            return deepestEditable;
+        }
+
+        private static bool IsAncestorOf(UIControl ancestor, UIControl node)
+        {
+            for (UIControl? p = node.Parent; p != null; p = p.Parent)
+            {
+                if (ReferenceEquals(p, ancestor))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Deepest cosmetic backdrop under the cursor (IBlurBG, etc.). Used when nothing interactive consumed the click.
+        /// </summary>
+        public static UIControl? FindDeepestCosmeticBackdropAt(UIControl root, Vector2 screenMousePos)
+        {
+            if (!root.IsVisible || !root.IsEnabled) return null;
+
+            for (int i = root.Children.Count - 1; i >= 0; i--)
+            {
+                if (root.Children[i] is not UIControl child)
+                    continue;
+                var found = FindDeepestCosmeticBackdropAt(child, screenMousePos);
+                if (found != null)
+                    return found;
+            }
+
+            if (root.IsCosmeticBackdrop && root.HitTestGeometryAt(screenMousePos, out _))
+                return root;
             return null;
         }
 
@@ -554,6 +685,9 @@ namespace Virtual3D.UI
 
         public virtual void OnUpdate(FrameEventArgs args) 
         {
+            if (IsCosmeticBackdrop)
+                EnsureCosmeticBackdropBehindSiblings();
+
             OnUpdateAction?.Invoke(args);
             // Update children using the base GameObject list
             for (int i = base.Children.Count - 1; i >= 0; i--)
@@ -592,6 +726,9 @@ namespace Virtual3D.UI
                 renderer.PushScissor(Vector2.Zero, Size);
             }
 
+            OnPreRender(renderer, font);
+            if (PreRendersBackdropChildren)
+                RenderBackdropChildren(renderer, font);
             OnRender(renderer, font);
 
             if (ClipsContent)
@@ -613,8 +750,20 @@ namespace Virtual3D.UI
             {
                 if (children[i] is UIControl uiChild)
                 {
+                    if (PreRendersBackdropChildren && uiChild.IsCosmeticBackdrop)
+                        continue;
                     uiChild.Render(renderer, font);
                 }
+            }
+        }
+
+        private void RenderBackdropChildren(Draw2D renderer, Font? font)
+        {
+            var children = base.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is UIControl ui && ui.IsVisible && ui.IsCosmeticBackdrop)
+                    ui.Render(renderer, font);
             }
         }
 
@@ -770,7 +919,7 @@ namespace Virtual3D.UI
             _processInputRecursionGuard++;
             try
             {
-                if (!IsVisible || !IsEnabled || IgnoresHitTest) return false;
+                if (!IsVisible || !IsEnabled || !ShouldReceiveMouseHits()) return false;
 
                 Vector2 mousePos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
                 bool isInside = UpdateLocalMouseHit();
@@ -980,6 +1129,13 @@ namespace Virtual3D.UI
                                         {
                                             targetSelection = targetSelection.Parent;
                                         }
+
+                                        // Shift+click: walk up one interactive ancestor (skip cosmetics /
+                                        // internal). Repeated clicks climb leaf → IVBox → Window.
+                                        bool shiftSelect = GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                                            || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+                                        if (shiftSelect && targetSelection != null)
+                                            targetSelection = ResolveShiftSelectAncestor(targetSelection);
 
                                         if (targetSelection != null && !targetSelection.GetType().Name.Contains("Board"))
                                         {

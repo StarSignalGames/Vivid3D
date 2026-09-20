@@ -302,8 +302,8 @@ namespace Virtual3D.UI
         /// <summary>Theme for a control's owner UI (play HUD prefers scene GUI settings).</summary>
         public static UITheme GetActiveTheme(GameUI? ownerUi = null)
         {
-            if (ownerUi != null && ownerUi.UseGameChrome && PlayTheme != null)
-                return PlayTheme;
+            if (ownerUi != null && ownerUi.UseGameChrome)
+                return PlayTheme ?? CurrentTheme;
             return CurrentTheme;
         }
 
@@ -455,6 +455,9 @@ namespace Virtual3D.UI
         public bool AllowInputDuringPlay { get; set; } = false;
         public OpenTK.Mathematics.Vector2 ScreenOffset { get; set; } = OpenTK.Mathematics.Vector2.Zero;
         public System.Action<UIControl>? OnControlSelected { get; set; }
+
+        /// <summary>Last control selected in an editor-mode canvas (GUI designer). Used by Shift+click parent pick.</summary>
+        public UIControl? EditorSelectedControl { get; set; }
 
         private float _fadeAlpha = 0;
         private float _fadeTarget = 0;
@@ -995,27 +998,29 @@ namespace Virtual3D.UI
         {
             SuppressInCanvasDragVisual = false;
 
+            Font? uiFont = UseGameChrome ? (GetActiveFont(this) ?? CurrentFont) : CurrentFont;
+
             // Render background docking layout first
-            Dock?.Render(renderer, CurrentFont);
+            Dock?.Render(renderer, uiFont);
             // Cine / viewport overlays draw mid-tree; repaint tab strips so no ghost remains in chrome.
             if (Dock != null)
-                EditorTabGroup.RepaintAllTabStrips(Dock, renderer, CurrentFont);
+                EditorTabGroup.RepaintAllTabStrips(Dock, renderer, uiFont);
 
             foreach (var root in Roots.ToList())
             {
                 if (root == Dock) continue;
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
-                root.Render(renderer, CurrentFont);
+                root.Render(renderer, uiFont);
             }
             foreach (var root in EditorRoots.ToList())
             {
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
-                root.Render(renderer, CurrentFont);
+                root.Render(renderer, uiFont);
             }
 
             // Render ToolBar then MainMenu on top of standard roots, but under overlays
-            ToolBar?.Render(renderer, CurrentFont);
-            MainMenu?.Render(renderer, CurrentFont);
+            ToolBar?.Render(renderer, uiFont);
+            MainMenu?.Render(renderer, uiFont);
 
             // Render Overlays on top of everything
             foreach (var root in Overlays.ToList())
@@ -1027,12 +1032,12 @@ namespace Virtual3D.UI
                     // If the overlay has a parent, it's a "3D Contextual Popup"
                     // We must apply the parent's world matrix so it renders in the same 3D space
                     renderer.PushTransform(parentUI.GetWorldMatrix());
-                    root.Render(renderer, CurrentFont);
+                    root.Render(renderer, uiFont);
                     renderer.PopTransform();
                 }
                 else
                 {
-                    root.Render(renderer, CurrentFont);
+                    root.Render(renderer, uiFont);
                 }
             }
 
@@ -1040,7 +1045,7 @@ namespace Virtual3D.UI
             if (Dock != null)
             {
                 renderer.PushTransform(Dock.GetWorldMatrix());
-                Dock.RenderCompassOverlay(renderer, CurrentFont);
+                Dock.RenderCompassOverlay(renderer, uiFont);
                 renderer.PopTransform();
             }
 

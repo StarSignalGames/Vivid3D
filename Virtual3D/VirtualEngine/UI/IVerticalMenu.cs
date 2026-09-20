@@ -183,12 +183,14 @@ namespace Virtual3D.UI
             }
         }
 
+        public override float VisualCornerRadius => 6.0f;
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             if (!IsVisible) return;
 
             // Draw modern flat rounded background
-            float radius = 6.0f;
+            float radius = VisualCornerRadius;
             renderer.DrawRoundedRect(Vector2.Zero, Size, BackgroundColor, radius);
             
             // Draw Border

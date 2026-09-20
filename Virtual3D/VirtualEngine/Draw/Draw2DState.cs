@@ -131,12 +131,19 @@ namespace Virtual3D.Draw
                 projection16[i] = _projection[i];
         }
 
-        public void GetBlurPushConstants(Span<float> values4)
+        public void GetBlurPushConstants(Span<float> values)
         {
-            values4[0] = _blurPush.Resolution.X;
-            values4[1] = _blurPush.Resolution.Y;
-            values4[2] = _blurPush.Radius;
-            values4[3] = _blurPush.Amount;
+            values[0] = _blurPush.Resolution.X;
+            values[1] = _blurPush.Resolution.Y;
+            values[2] = _blurPush.Radius;
+            values[3] = _blurPush.Amount;
+            if (values.Length >= 8)
+            {
+                values[4] = _blurPush.QuadSize.X;
+                values[5] = _blurPush.QuadSize.Y;
+                values[6] = _blurPush.CornerRadius;
+                values[7] = 0f;
+            }
         }
 
         public void GetRoundedPushConstants(Span<float> values10)
@@ -351,7 +358,8 @@ namespace Virtual3D.Draw
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
                         ReadF32x4(slot, 28), ReadU64(slot, 44),
                         ReadF32(slot, 52), ReadF32(slot, 56), ReadF32(slot, 60), ReadF32(slot, 64),
-                        ReadI32(slot, 8));
+                        ReadI32(slot, 8),
+                        ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76));
                 case Draw2DCommands.DrawRectRotated:
                     return DrawRectRotated(
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
@@ -766,11 +774,14 @@ namespace Virtual3D.Draw
 
         private int DrawBlurredRect(
             float px, float py, float sx, float sy, Vector4 color, ulong textureId,
-            float texWidth, float texHeight, float radius, float chromaticAmount, int blendMode)
+            float texWidth, float texHeight, float radius, float chromaticAmount, int blendMode,
+            float quadWidth, float quadHeight, float cornerRadius)
         {
             _blurPush.Resolution = new Vector2(texWidth, texHeight);
             _blurPush.Radius = radius;
             _blurPush.Amount = chromaticAmount;
+            _blurPush.QuadSize = new Vector2(quadWidth > 0.5f ? quadWidth : sx, quadHeight > 0.5f ? quadHeight : sy);
+            _blurPush.CornerRadius = cornerRadius;
             return DrawRectGradient(px, py, sx, sy, color, color, textureId, 0, 0, 1, 1, blendMode);
         }
 

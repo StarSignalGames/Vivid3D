@@ -38,6 +38,9 @@ namespace Virtual3D.Draw
         public Vector2 Resolution;
         public float Radius;
         public float Amount;
+        public Vector2 QuadSize;
+        public float CornerRadius;
+        public float Pad;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -190,6 +193,8 @@ namespace Virtual3D.Draw
 
         public int ScreenWidth => _screenWidth;
         public int ScreenHeight => _screenHeight;
+        public int CurrentWidth => _currentWidth;
+        public int CurrentHeight => _currentHeight;
 
         public Draw2D(int width, int height) : this(width, height, null)
         {
@@ -1023,10 +1028,10 @@ namespace Virtual3D.Draw
 
             if (activePipeline == _halPipelineBlur)
             {
-                Span<float> blur = stackalloc float[4];
+                Span<float> blur = stackalloc float[8];
                 _state.GetBlurPushConstants(blur);
                 fixed (float* pBlur = blur)
-                    cmd.PushConstants(64, 16, pBlur);
+                    cmd.PushConstants(64, 32, pBlur);
             }
             else if (activePipeline == _halPipelineRounded)
             {
@@ -1079,18 +1084,22 @@ namespace Virtual3D.Draw
             _cmdWriter.DrawGlyphs(textureId, glyphOffset, quads.Length, (int)mode);
         }
 
-        public void DrawBlurred(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, float radius, float chromaticAmount = 0.0f, BlendMode mode = BlendMode.Alpha)
+        public void DrawBlurred(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, float radius, float chromaticAmount = 0.0f, BlendMode mode = BlendMode.Alpha, float cornerRadius = 0f)
         {
             if (_halPipelineBlur == null || (radius < 1.0f && chromaticAmount < 0.01f) || tex == null)
             {
-                DrawRect(position, size, color, tex, mode);
+                if (cornerRadius > 0.5f)
+                    DrawRoundedRect(position, size, color, tex, cornerRadius, 0f, 1f, mode);
+                else
+                    DrawRect(position, size, color, tex, mode);
                 return;
             }
 
             ulong textureId = ResolveTextureId(tex, out _);
             RecordDrawWithPipeline(() => _cmdWriter.DrawBlurredRect(
                 position.X, position.Y, size.X, size.Y, color,
-                textureId, tex.Width, tex.Height, radius, chromaticAmount, (int)mode),
+                textureId, tex.Width, tex.Height, radius, chromaticAmount, (int)mode,
+                size.X, size.Y, cornerRadius),
                 _halPipelineBlur);
         }
 

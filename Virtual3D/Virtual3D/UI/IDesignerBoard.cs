@@ -19,6 +19,13 @@ namespace VirtualEditor.UI
         public override void OnMouseDown(OpenTK.Windowing.GraphicsLibraryFramework.MouseButton button)
         {
             Console.WriteLine($"[IDesignerBoard] OnMouseDown: {button}");
+            if (button == OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left
+                && GameUI.DragData == null)
+            {
+                Vector2 mouse = OwnerUI != null ? OwnerUI.LocalMousePosition : Virtual3D.Input.GameInput.MousePosition;
+                UIControl? cosmetic = FindDeepestCosmeticBackdropAt(this, mouse);
+                OwnerUI?.OnControlSelected?.Invoke(cosmetic);
+            }
             base.OnMouseDown(button);
         }
 

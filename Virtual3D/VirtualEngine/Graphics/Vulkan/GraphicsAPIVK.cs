@@ -368,7 +368,7 @@ namespace Virtual3D.Graphics.Vulkan
                 PipelineKind2D.Blur => new[]
                 {
                     new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit, Offset = 0, Size = 64 },
-                    new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 16 }
+                    new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 32 }
                 },
                 PipelineKind2D.RoundedRect => new[]
                 {

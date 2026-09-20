@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using OpenTK.Mathematics;
+using Virtual3D.Core;
+using Virtual3D.Draw;
+
+namespace Virtual3D.UI
+{
+    /// <summary>
+    /// Blurs whatever is already drawn under this control's rectangle.
+    /// An optional alpha map limits the effect to texels whose alpha is greater than 0.1.
+    /// </summary>
+    public class IBlurBG : UIControl
+    {
+        private const byte AlphaCutoffByte = 26; // ceil(0.1 * 255)
+        private const float BackdropChromatic = -1f;
+        private const float MaxBlurRadiusPx = 96f;
+
+        public override Vector2 DefaultSize => new Vector2(128, 128);
+
+        private string _alphaMapTexturePath = "";
+        private Tex2D? _alphaMap;
+        private Tex2D? _capture;
+        private bool _maskDirty = true;
+        private bool _blurParentShape = true;
+        private NRect? _opaqueUv;
+        private List<NRect> _restoreSpans = new();
+        private int _maskCacheW, _maskCacheH;
+        private float _maskCacheRadius;
+        private Vector2 _maskCacheParentSize;
+        private Vector2 _maskCacheLocalPos;
+        private Vector2 _maskCacheLocalSize;
+
+        public override bool IsCosmeticBackdrop => true;
+
+        public IBlurBG()
+        {
+            CanBeEdited = true;
+            AcceptsChildren = false;
+            Size = DefaultSize;
+            IsVisible = true;
+            IsEnabled = true;
+            BackgroundColor = Vector4.Zero;
+        }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [Description("How strongly the backdrop is blurred (0 = none, 1 = strongest).")]
+        [Range(0f, 1f)]
+        public float BlurFactor { get; set; } = 0.45f;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Blur Parent Shape")]
+        [Description("Clip the blur to the parent's visible outline (window rounded corners, etc.), not a raw rectangle.")]
+        public bool BlurParentShape
+        {
+            get => _blurParentShape;
+            set
+            {
+                if (_blurParentShape == value)
+                    return;
+                _blurParentShape = value;
+                _maskDirty = true;
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Alpha Map")]
+        [Description("Optional mask. Only regions with alpha greater than 0.1 are blurred.")]
+        public string AlphaMapTexturePath
+        {
+            get => _alphaMapTexturePath;
+            set
+            {
+                _alphaMapTexturePath = value ?? "";
+                _maskDirty = true;
+                if (string.IsNullOrWhiteSpace(_alphaMapTexturePath))
+                {
+                    _alphaMap = null;
+                    return;
+                }
+
+                try
+                {
+                    _alphaMap = ResourceManager.LoadTexture(_alphaMapTexturePath, forGuiPreview: true);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[IBlurBG] Failed to load Alpha Map '{_alphaMapTexturePath}': {ex.Message}");
+                    _alphaMap = null;
+                }
+            }
+        }
+
+        [Browsable(false)]
+        public Tex2D? AlphaMap => _alphaMap;
+
+        public override void OnPreRender(Draw2D renderer, Font? font)
+        {
+            if (Size.X >= 1f && Size.Y >= 1f && BlurFactor > 0.001f)
+                TryDrawBackdropBlur(renderer);
+        }
+
+        public override void Dispose()
+        {
+            _capture?.Dispose();
+            _capture = null;
+            base.Dispose();
+        }
+
+        private void TryDrawBackdropBlur(Draw2D renderer)
+        {
+            if (!renderer.CanCaptureSwapchainBackdrop)
+                return;
+
+            if (_alphaMap != null)
+                RebuildMaskCacheIfNeeded();
+            else
+            {
+                _opaqueUv = null;
+                _restoreSpans.Clear();
+            }
+
+            NRect effectUv = _opaqueUv ?? new NRect(0f, 0f, 1f, 1f);
+            float fx = effectUv.X0 * Size.X;
+            float fy = effectUv.Y0 * Size.Y;
+            float fw = (effectUv.X1 - effectUv.X0) * Size.X;
+            float fh = (effectUv.Y1 - effectUv.Y0) * Size.Y;
+            if (fw < 1f || fh < 1f)
+                return;
+
+            if (!TryCaptureLocalRect(renderer, new Vector2(fx, fy), new Vector2(fw, fh)))
+                return;
+
+            float radius = Math.Clamp(BlurFactor, 0f, 1f) * MaxBlurRadiusPx;
+            float cornerRadius = 0f;
+            if (_alphaMap == null && BlurParentShape)
+            {
+                UIControl? shape = FindShapeSource();
+                if (shape != null && shape.VisualCornerRadius > 0.5f)
+                    cornerRadius = shape.VisualCornerRadius;
+            }
+
+            renderer.DrawBlurred(
+                new Vector2(fx, fy),
+                new Vector2(fw, fh),
+                Vector4.One,
+                _capture,
+                radius,
+                BackdropChromatic,
+                BlendMode.Solid,
+                cornerRadius);
+
+            if (_restoreSpans.Count == 0 || _capture == null)
+                return;
+
+            for (int i = 0; i < _restoreSpans.Count; i++)
+            {
+                NRect span = _restoreSpans[i];
+                float x = span.X0 * Size.X;
+                float y = span.Y0 * Size.Y;
+                float w = (span.X1 - span.X0) * Size.X;
+                float h = (span.Y1 - span.Y0) * Size.Y;
+                if (w < 0.5f || h < 0.5f)
+                    continue;
+
+                float uvX0 = (span.X0 - effectUv.X0) / (effectUv.X1 - effectUv.X0);
+                float uvY0 = (span.Y0 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0);
+                float uvX1 = (span.X1 - effectUv.X0) / (effectUv.X1 - effectUv.X0);
+                float uvY1 = (span.Y1 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0);
+
+                renderer.DrawRect(
+                    new Vector2(x, y),
+                    new Vector2(w, h),
+                    Vector4.One,
+                    _capture,
+                    new Vector2(uvX0, uvY0),
+                    new Vector2(uvX1, uvY1),
+                    BlendMode.Solid);
+            }
+        }
+
+        private bool TryCaptureLocalRect(Draw2D renderer, Vector2 localPos, Vector2 localSize)
+        {
+            Vector2 p0 = renderer.ProjectToScreen(localPos.X, localPos.Y);
+            Vector2 p1 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y);
+            Vector2 p2 = renderer.ProjectToScreen(localPos.X, localPos.Y + localSize.Y);
+            Vector2 p3 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y + localSize.Y);
+
+            float minX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
+            float minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
+            float maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
+            float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+
+            int x = (int)MathF.Floor(minX);
+            int y = (int)MathF.Floor(minY);
+            int w = Math.Max(1, (int)MathF.Ceiling(maxX - minX));
+            int h = Math.Max(1, (int)MathF.Ceiling(maxY - minY));
+
+            // ProjectToScreen is Y-up (UI y=0 → bottom of the framebuffer). Vulkan copies
+            // with Y=0 at the top, so invert or the capture slides the opposite way.
+            int fbH = renderer.CurrentHeight;
+            if (fbH > 0)
+                y = fbH - y - h;
+
+            _capture ??= new Tex2D();
+            return renderer.TryCaptureSwapchainRegion(x, y, w, h, _capture);
+        }
+
+        private void RebuildMaskCacheIfNeeded()
+        {
+            UIControl? shape = BlurParentShape ? FindShapeSource() : null;
+            float shapeRadius = shape?.VisualCornerRadius ?? 0f;
+            bool useShape = shape != null && shapeRadius > 0.5f;
+            bool useAlpha = _alphaMap != null;
+
+            if (!useShape && !useAlpha)
+            {
+                _opaqueUv = null;
+                _restoreSpans.Clear();
+                _maskDirty = false;
+                return;
+            }
+
+            int mw = useAlpha ? Math.Max(1, _alphaMap!.Width) : Math.Clamp((int)MathF.Ceiling(Size.X), 8, 2048);
+            int mh = useAlpha ? Math.Max(1, _alphaMap!.Height) : Math.Clamp((int)MathF.Ceiling(Size.Y), 8, 2048);
+            Vector2 parentSize = shape?.Size ?? Vector2.Zero;
+
+            if (!_maskDirty
+                && _maskCacheW == mw && _maskCacheH == mh
+                && MathF.Abs(_maskCacheRadius - shapeRadius) < 0.01f
+                && (_maskCacheParentSize - parentSize).LengthSquared < 0.25f
+                && (_maskCacheLocalPos - Position).LengthSquared < 0.25f
+                && (_maskCacheLocalSize - Size).LengthSquared < 0.25f)
+                return;
+
+            _maskDirty = false;
+            _maskCacheW = mw;
+            _maskCacheH = mh;
+            _maskCacheRadius = shapeRadius;
+            _maskCacheParentSize = parentSize;
+            _maskCacheLocalPos = Position;
+            _maskCacheLocalSize = Size;
+            _opaqueUv = null;
+            _restoreSpans.Clear();
+
+            byte[]? alphaPixels = null;
+            int aw = 0, ah = 0;
+            if (useAlpha)
+            {
+                try
+                {
+                    alphaPixels = _alphaMap!.GetPixelData();
+                    aw = Math.Max(1, _alphaMap.Width);
+                    ah = Math.Max(1, _alphaMap.Height);
+                    if (alphaPixels == null || alphaPixels.Length < aw * ah * 4)
+                        alphaPixels = null;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[IBlurBG] Alpha map pixels failed: {ex.Message}");
+                    alphaPixels = null;
+                }
+            }
+
+            Matrix4? toShape = null;
+            if (useShape)
+                toShape = GetWorldMatrix() * shape!.GetWorldMatrix().Inverted();
+
+            int minX = mw, minY = mh, maxX = -1, maxY = -1;
+            var rowClear = new List<(int X0, int X1)>[mh];
+
+            for (int row = 0; row < mh; row++)
+            {
+                var clear = new List<(int, int)>();
+                int x = 0;
+                while (x < mw)
+                {
+                    if (SampleMaskInside(x, row, mw, mh, alphaPixels, aw, ah, useShape, shape, shapeRadius, toShape))
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (row < minY) minY = row;
+                        if (row > maxY) maxY = row;
+                        x++;
+                        continue;
+                    }
+
+                    int x0 = x;
+                    while (x < mw && !SampleMaskInside(x, row, mw, mh, alphaPixels, aw, ah, useShape, shape, shapeRadius, toShape))
+                        x++;
+                    clear.Add((x0, x));
+                }
+
+                rowClear[row] = clear;
+            }
+
+            if (maxX < minX)
+                return;
+
+            _opaqueUv = new NRect(
+                minX / (float)mw,
+                minY / (float)mh,
+                (maxX + 1) / (float)mw,
+                (maxY + 1) / (float)mh);
+
+            for (int row = minY; row <= maxY; row++)
+            {
+                List<(int X0, int X1)> clear = rowClear[row];
+                for (int i = 0; i < clear.Count; i++)
+                {
+                    int x0 = Math.Max(clear[i].X0, minX);
+                    int x1 = Math.Min(clear[i].X1, maxX + 1);
+                    if (x1 <= x0)
+                        continue;
+
+                    _restoreSpans.Add(new NRect(
+                        x0 / (float)mw,
+                        row / (float)mh,
+                        x1 / (float)mw,
+                        (row + 1) / (float)mh));
+                }
+            }
+
+            MergeRestoreSpans();
+        }
+
+        private bool SampleMaskInside(
+            int x, int y, int mw, int mh,
+            byte[]? alphaPixels, int aw, int ah,
+            bool useShape, UIControl? shape, float shapeRadius, Matrix4? toShape)
+        {
+            if (alphaPixels != null)
+            {
+                int ax = Math.Clamp(x * aw / mw, 0, aw - 1);
+                int ay = Math.Clamp(y * ah / mh, 0, ah - 1);
+                if (alphaPixels[(ay * aw + ax) * 4 + 3] <= AlphaCutoffByte)
+                    return false;
+            }
+
+            if (!useShape || shape == null || toShape == null)
+                return alphaPixels != null;
+
+            float lx = (x + 0.5f) / mw * Size.X;
+            float ly = (y + 0.5f) / mh * Size.Y;
+            Vector4 local = new Vector4(lx, ly, 0f, 1f) * toShape.Value;
+            if (MathF.Abs(local.W) > 1e-6f)
+            {
+                local.X /= local.W;
+                local.Y /= local.W;
+            }
+
+            return RoundedRectCoverage(local.X, local.Y, shape.Size.X, shape.Size.Y, shapeRadius) > 0.1f;
+        }
+
+        private UIControl? FindShapeSource()
+        {
+            for (UIControl? p = Parent; p != null; p = p.Parent)
+            {
+                if (p.VisualCornerRadius > 0.5f)
+                    return p;
+            }
+
+            return Parent;
+        }
+
+        private static float RoundedRectCoverage(float x, float y, float w, float h, float radius)
+        {
+            if (w < 1f || h < 1f)
+                return 0f;
+
+            // Same SDF / AA as ShadersVK/rounded_rect.frag
+            Vector2 p = new Vector2(x - w * 0.5f, y - h * 0.5f);
+            Vector2 b = new Vector2(MathF.Max(0f, w * 0.5f - 1f), MathF.Max(0f, h * 0.5f - 1f));
+            float r = MathF.Min(radius, MathF.Min(b.X, b.Y));
+            Vector2 q = new Vector2(MathF.Abs(p.X) - b.X + r, MathF.Abs(p.Y) - b.Y + r);
+            float outside = MathF.Sqrt(MathF.Max(q.X, 0f) * MathF.Max(q.X, 0f) + MathF.Max(q.Y, 0f) * MathF.Max(q.Y, 0f));
+            float d = outside + MathF.Min(MathF.Max(q.X, q.Y), 0f) - r;
+            return Smoothstep(1f, -1f, d);
+        }
+
+        private static float Smoothstep(float edge0, float edge1, float x)
+        {
+            if (MathF.Abs(edge1 - edge0) < 1e-6f)
+                return x < edge0 ? 0f : 1f;
+            float t = Math.Clamp((x - edge0) / (edge1 - edge0), 0f, 1f);
+            return t * t * (3f - 2f * t);
+        }
+
+        private void MergeRestoreSpans()
+        {
+            if (_restoreSpans.Count < 2)
+                return;
+
+            _restoreSpans.Sort((a, b) =>
+            {
+                int c = a.X0.CompareTo(b.X0);
+                if (c != 0) return c;
+                c = a.X1.CompareTo(b.X1);
+                if (c != 0) return c;
+                return a.Y0.CompareTo(b.Y0);
+            });
+
+            var merged = new List<NRect>(_restoreSpans.Count);
+            NRect cur = _restoreSpans[0];
+            for (int i = 1; i < _restoreSpans.Count; i++)
+            {
+                NRect n = _restoreSpans[i];
+                bool sameX = MathF.Abs(n.X0 - cur.X0) < 1e-5f && MathF.Abs(n.X1 - cur.X1) < 1e-5f;
+                if (sameX && MathF.Abs(n.Y0 - cur.Y1) < 1e-5f)
+                {
+                    cur.Y1 = n.Y1;
+                    continue;
+                }
+
+                merged.Add(cur);
+                cur = n;
+            }
+
+            merged.Add(cur);
+            _restoreSpans = merged;
+        }
+
+        private struct NRect
+        {
+            public float X0, Y0, X1, Y1;
+
+            public NRect(float x0, float y0, float x1, float y1)
+            {
+                X0 = x0;
+                Y0 = y0;
+                X1 = x1;
+                Y1 = y1;
+            }
+        }
+    }
+}

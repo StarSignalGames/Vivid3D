@@ -1,3 +1,4 @@
+09/2026 - IBlurBG GUI control: blurs the backdrop in its rect (Blur Factor); optional Alpha Map limits the effect to alpha > 0.1; gizmo Fill Parent / Fill Screen
 09/2026 - Bevel modifier (Modifiers menu): whole-mesh edge bevel with Width, Segments, Angle limit; base mesh snapshot; EdgeMaskKeys ready for future line selection
 09/2026 - Editor Settings (Tools menu): Camera Speed 0.1–10 (1 = default); editorSettings.json; Properties banner spaces CamelCase type names
 09/2026 - Modifiers: base NodeModifier + Array (linear/radial); NodeInstance shares meshes with own transform; Properties Cancel/Apply

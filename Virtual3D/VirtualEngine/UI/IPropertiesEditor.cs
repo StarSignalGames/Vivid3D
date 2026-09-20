@@ -724,10 +724,7 @@ namespace Virtual3D.UI
 
         private void CaptureObjectDefaults(object obj)
         {
-            var props = obj.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .GroupBy(p => p.Name)
-                .Select(g => g.First()) // In .NET, GetProperties returns most-derived properties first.
-                .ToList();
+            var props = SelectMostDerivedProperties(obj.GetType());
 
             foreach (var p in props)
             {
@@ -1445,6 +1442,44 @@ namespace Virtual3D.UI
         private static string GetPropertyVisibilityKey(object owner, string propertyName) =>
             $"{owner.GetType().FullName}:{owner.GetHashCode()}:{propertyName}";
 
+        /// <summary>
+        /// GetProperties can return both a hidden base property and the derived one
+        /// (e.g. IWindow.BackgroundColor vs UIControl.BackgroundColor). Always bind the
+        /// most-derived so the editor edits the color that is actually drawn.
+        /// </summary>
+        private static List<PropertyInfo> SelectMostDerivedProperties(Type type)
+        {
+            return type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .GroupBy(p => p.Name, StringComparer.Ordinal)
+                .Select(g => g.OrderBy(p => InheritanceDistance(type, p.DeclaringType)).First())
+                .ToList();
+        }
+
+        private static int InheritanceDistance(Type owner, Type? declaring)
+        {
+            int d = 0;
+            for (Type? t = owner; t != null; t = t.BaseType, d++)
+            {
+                if (t == declaring)
+                    return d;
+            }
+            return int.MaxValue;
+        }
+
+        private static readonly HashSet<string> GuiDesignerHiddenProperties = new(StringComparer.Ordinal)
+        {
+            "Direction",
+            "IsActive",
+            "TooltipShortcut",
+        };
+
+        private bool ShouldListInspectedProperty(PropertyInfo prop)
+        {
+            if (_target is UIControl && GuiDesignerHiddenProperties.Contains(prop.Name))
+                return false;
+            return true;
+        }
+
         private HashSet<string> GetVisiblePropertyKeys()
         {
             var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -1454,13 +1489,13 @@ namespace Virtual3D.UI
             if (_target != null)
             {
                 var type = _target.GetType();
-                var allProps = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-                var props = allProps.GroupBy(p => p.Name).Select(g => g.First()).ToList();
+                var props = SelectMostDerivedProperties(type);
                 bool typeHasShowInEditor = props.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
 
                 foreach (var prop in props)
                 {
                     if (!prop.CanRead) continue;
+                    if (!ShouldListInspectedProperty(prop)) continue;
                     if (typeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
                     var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
                     if (browsableAttr != null && !browsableAttr.Browsable) continue;
@@ -1605,14 +1640,14 @@ namespace Virtual3D.UI
             if (_target != null)
             {
                 var type = _target.GetType();
-                var allProps = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-                var props = allProps.GroupBy(p => p.Name).Select(g => g.First()).ToList();
+                var props = SelectMostDerivedProperties(type);
 
                 bool typeHasShowInEditor = props.Any(p => Attribute.IsDefined(p, typeof(ShowInEditorAttribute)));
 
                 foreach (var prop in props)
                 {
                     if (!prop.CanRead) continue;
+                    if (!ShouldListInspectedProperty(prop)) continue;
                     if (typeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
                     var browsableAttr = prop.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>();
                     if (browsableAttr != null && !browsableAttr.Browsable) continue;

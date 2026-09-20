@@ -56,19 +56,7 @@ namespace Virtual3D.UI
                 return;
 
             UITheme theme = ThemeFactory.Create(graph.GuiTheme);
-            Font? font = null;
-
-            if (!string.IsNullOrWhiteSpace(graph.GuiFontPath))
-            {
-                try
-                {
-                    font = Core.ResourceManager.LoadFont(graph.GuiFontPath, (int)DefaultGameFontSize);
-                }
-                catch (System.Exception ex)
-                {
-                    System.Console.WriteLine($"[SceneGuiSettings] Failed to load font '{graph.GuiFontPath}': {ex.Message}");
-                }
-            }
+            Font? font = TryLoadGameFont(graph.GuiFontPath);
 
             if (font != null)
             {
@@ -78,6 +66,62 @@ namespace Virtual3D.UI
 
             GameUI.PlayTheme = theme;
             System.Console.WriteLine($"[SceneGuiSettings] Applied GuiTheme={graph.GuiTheme}, GuiFontPath={graph.GuiFontPath ?? "(default)"}");
+        }
+
+        /// <summary>
+        /// GUI designer canvas: play theme/font, never the editor chrome theme (Sky dark text
+        /// would make TextButtons invisible on game menus). Falls back to engine/project fonts
+        /// when the open scene has no <see cref="GameGraph.GuiFontPath"/>.
+        /// </summary>
+        public static void ApplyForDesigner(GameGraph? graph)
+        {
+            if (graph != null)
+                Apply(graph);
+            else
+                Clear();
+
+            GameUI.PlayTheme ??= ThemeFactory.Create(graph?.GuiTheme ?? ThemeKind.Dark);
+
+            if (GameUI.PlayFont != null)
+            {
+                GameUI.PlayTheme.Font = GameUI.PlayFont;
+                return;
+            }
+
+            string[] fallbacks =
+            {
+                graph?.GuiFontPath ?? "",
+                "game/UI/menufont.ttf",
+                "game/UI/gamefont.ttf",
+                "assets/gamefont.ttf"
+            };
+            foreach (string path in fallbacks)
+            {
+                Font? font = TryLoadGameFont(path);
+                if (font == null)
+                    continue;
+                GameUI.PlayFont = font;
+                GameUI.PlayTheme.Font = font;
+                System.Console.WriteLine($"[SceneGuiSettings] Designer font '{path}'");
+                return;
+            }
+
+            System.Console.WriteLine("[SceneGuiSettings] Designer: no game font found. Set Scene GUI Settings → Font, or add game/UI/menufont.ttf to the project.");
+        }
+
+        static Font? TryLoadGameFont(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+            try
+            {
+                return Core.ResourceManager.LoadFont(path, (int)DefaultGameFontSize);
+            }
+            catch (System.Exception ex)
+            {
+                System.Console.WriteLine($"[SceneGuiSettings] Failed to load font '{path}': {ex.Message}");
+                return null;
+            }
         }
 
         public static void Clear()

@@ -22,6 +22,9 @@ namespace VirtualEditor.UI
 
         private float _rowHeight = 24f;
         private float _lastTotalHeight = 0;
+        private UIControl? _dragControl;
+        private Vector2 _dragStart;
+        private bool _dragArmed;
 
         public IUITreeView()
         {
@@ -90,12 +93,18 @@ namespace VirtualEditor.UI
 
                 Vector2 nodeAbsPos = baseAbsPos + new Vector2(0, currentY);
                 Vector2 nodeSize = new Vector2(Size.X, _rowHeight);
+                var theme = GameUI.CurrentTheme;
+                bool isSelected = SelectedControl == control;
+                bool isDropHover = GameUI.DragData is UIControl dragged
+                    && dragged != control
+                    && IsMouseOverRow(currentY);
 
-                // Highlight if selected
-                if (SelectedControl == control)
-                {
-                    renderer.DrawRect(nodeAbsPos, nodeSize, new Vector4(0.3f, 0.4f, 0.6f, 1.0f), null);
-                }
+                if (isDropHover)
+                    renderer.DrawRect(nodeAbsPos, nodeSize, theme?.DropZoneHoverBgColor ?? new Vector4(0.25f, 0.65f, 1.0f, 0.28f), null);
+                else if (isSelected)
+                    renderer.DrawRect(nodeAbsPos, nodeSize, theme?.TabActiveHeaderLineColor ?? new Vector4(0.3f, 0.4f, 0.6f, 1.0f), null);
+                else if ((int)(currentY / _rowHeight) % 2 == 1)
+                    renderer.DrawRect(nodeAbsPos, nodeSize, theme?.TreeDark ?? new Vector4(0, 0, 0, 0.04f), null);
 
                 float indent = depth * 12.0f;
                 float indicatorOffset = 5.0f;
@@ -103,22 +112,23 @@ namespace VirtualEditor.UI
                 float cy = nodeAbsPos.Y + (_rowHeight / 2.0f);
                 float textScale = 0.8f;
                 float textY = cy - (font?.Height ?? 14) * textScale / 2.0f + (font?.Ascent ?? 14) * textScale;
+                Vector4 textCol = isSelected
+                    ? (theme?.SelectedTextColor ?? Vector4.One)
+                    : (theme?.TreeViewTextColor ?? theme?.TextColor ?? Vector4.One);
 
-                // Indicator
                 if (control.Children.Count > 0)
                 {
                     string indicator = GetExpandedState(control) ? "v" : ">";
-                    font?.DrawString(renderer, indicator, new Vector2(nodeAbsPos.X + indent + indicatorOffset, textY), textScale, Vector4.One);
+                    font?.DrawString(renderer, indicator, new Vector2(nodeAbsPos.X + indent + indicatorOffset, textY), textScale, textCol);
                 }
 
-                // [Type] Name
                 string typeName = control.GetType().Name;
                 if (typeName.StartsWith("I") && typeName.Length > 1 && char.IsUpper(typeName[1])) typeName = typeName.Substring(1);
                 
                 string drawName = string.IsNullOrEmpty(control.Name) ? "Object" : control.Name;
                 string label = $"[{typeName}] {drawName}";
                 
-                font?.DrawString(renderer, label, new Vector2(nodeAbsPos.X + indent + nameOffset, textY), textScale, Vector4.One);
+                font?.DrawString(renderer, label, new Vector2(nodeAbsPos.X + indent + nameOffset, textY), textScale, textCol);
 
                 currentY += _rowHeight;
             }
@@ -174,9 +184,18 @@ namespace VirtualEditor.UI
             if (button == MouseButton.Left)
             {
                 if (clickedToggle)
+                {
                     SetExpanded(clickedControl, !GetExpandedState(clickedControl));
+                    _dragArmed = false;
+                    _dragControl = null;
+                }
                 else
+                {
                     OnItemSelected?.Invoke(clickedControl);
+                    _dragArmed = true;
+                    _dragControl = clickedControl;
+                    _dragStart = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                }
                 return;
             }
 
@@ -224,9 +243,116 @@ namespace VirtualEditor.UI
             SelectedControl = control;
         }
 
-        public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+        public override void OnMouseMove(Vector2 position)
         {
-            base.OnUpdate(args);
+            base.OnMouseMove(position);
+            if (!_dragArmed || _dragControl == null || GameUI.DragData != null)
+                return;
+            if (!GameInput.IsButtonDown((int)MouseButton.Left))
+            {
+                _dragArmed = false;
+                _dragControl = null;
+                return;
+            }
+
+            Vector2 mouse = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+            if (Vector2.Distance(mouse, _dragStart) < 8f)
+                return;
+
+            var moving = _dragControl;
+            _dragArmed = false;
+            var theme = GameUI.CurrentTheme;
+            Virtual3D.Draw.Font? font = GameUI.CurrentFont ?? theme?.Font;
+            string label = string.IsNullOrEmpty(moving.Name) ? moving.GetType().Name : moving.Name;
+            Vector2 preview = font != null ? font.MeasureString(label, 0.8f) + new Vector2(28, 18) : new Vector2(140, 28);
+            GameUI.StartDrag(moving, this, (r, origin) =>
+            {
+                Vector4 fill = theme?.DragPreviewBgTopColor ?? new Vector4(0.12f, 0.14f, 0.18f, 0.9f);
+                Vector4 border = theme?.DragPreviewBorderColor ?? new Vector4(0.35f, 0.55f, 0.9f, 0.95f);
+                Vector4 text = theme?.DragPreviewTextColor ?? theme?.TreeViewTextColor ?? Vector4.One;
+                r.DrawRect(origin, preview, fill, null);
+                r.DrawRectOutline(origin, preview, border, 1f);
+                font?.DrawString(r, label, origin + new Vector2(10, 4 + (font.Ascent * 0.8f)), 0.8f, text);
+            }, preview, new Vector2(16, 16));
+        }
+
+        public override void OnMouseUp(MouseButton button)
+        {
+            base.OnMouseUp(button);
+            if (button == MouseButton.Left)
+            {
+                _dragArmed = false;
+                _dragControl = null;
+            }
+        }
+
+        public override void OnDragEnter(object data)
+        {
+            base.OnDragEnter(data);
+            if (data is UIControl)
+                GameUI.DragDropTarget = this;
+        }
+
+        public override void OnDrop(object data)
+        {
+            if (data is UIControl moving)
+            {
+                TryReparentFromTree(moving);
+                return;
+            }
+            base.OnDrop(data);
+        }
+
+        private bool IsMouseOverRow(float rowY)
+        {
+            Vector2 local = (OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition) - GetAbsolutePosition();
+            return local.Y >= rowY && local.Y < rowY + _rowHeight;
+        }
+
+        private void TryReparentFromTree(UIControl moving)
+        {
+            if (moving.IsInternal || moving is IDesignerBoard)
+                return;
+
+            Vector2 localMouse = (OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition) - GetAbsolutePosition();
+            float currentY = 0;
+            UIControl? dest = null;
+            foreach (var root in _roots)
+            {
+                if (FindClickedNode(root, 0, ref currentY, localMouse, out dest, out _))
+                    break;
+            }
+
+            dest = IGUIViewport.ResolveDropParent(dest);
+            if (dest == null || dest == moving)
+                return;
+            if (IsDescendantOf(dest, moving))
+                return;
+            if (dest.Parent == moving)
+                return;
+            if (moving.Parent == dest)
+                return;
+
+            Vector2 abs = moving.GetAbsolutePosition();
+            var oldParent = moving.Parent;
+            GameUI? owner = moving.OwnerUI ?? dest.OwnerUI;
+            if (oldParent != null) oldParent.RemoveChild(moving);
+            else owner?.DetachControl(moving);
+
+            dest.AddChild(moving);
+            moving.Position = abs - dest.GetChildBasePosition(moving);
+            if (owner != null)
+                Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.ReparentCommand(owner, moving, oldParent, dest));
+            Console.WriteLine($"[UITree] Reparented {moving.Name} -> {dest.Name}");
+        }
+
+        private static bool IsDescendantOf(UIControl node, UIControl ancestor)
+        {
+            for (UIControl? p = node.Parent; p != null; p = p.Parent)
+            {
+                if (p == ancestor) return true;
+            }
+            return false;
         }
     }
 

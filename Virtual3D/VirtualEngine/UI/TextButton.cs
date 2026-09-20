@@ -31,17 +31,18 @@ namespace Virtual3D.UI
         [Category("Appearance")]
         public bool IgnoreThemeTextures { get; set; } = false;
 
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Ignore Theme Colors")]
+        [Description("Use Normal Color / Hover Color instead of the active theme text color.")]
+        public bool IgnoreThemeColors { get; set; } = false;
+
         public override void OnRender(Draw2D renderer, Font? font)
         {
             // Vector2 absPos = GetAbsolutePosition(); // Transitioned to local coordinates
             var theme = GameUI.GetActiveTheme(OwnerUI);
-            // Robust font resolution: Priority is theme.Font -> passed font -> active/game font
-            Font? drawFont = font ?? theme?.Font ?? GameUI.GetActiveFont(OwnerUI);
-            if (drawFont == null)
-            {
-                 // Emergency fallback if everything is null (should not happen but protects from invisible text)
-                 drawFont = GameUI.NarrationFont;
-            }
+            // Designer/play: scene PlayFont first so editor chrome CurrentFont does not win.
+            Font? drawFont = GameUI.GetActiveFont(OwnerUI) ?? theme?.Font ?? font ?? GameUI.NarrationFont;
 
             if (ShowBody)
             {
@@ -52,8 +53,8 @@ namespace Virtual3D.UI
                 }
                 else
                 {
-                    Vector4 bodyColor = IgnoreThemeTextures 
-                        ? (_isHovered ? HoverColor : NormalColor) 
+                    Vector4 bodyColor = IgnoreThemeTextures
+                        ? (_isHovered ? HoverColor : NormalColor)
                         : (_isHovered ? HoverColor * 0.8f : NormalColor * 0.5f);
                     renderer.DrawRect(Vector2.Zero, Size, bodyColor, null);
                 }
@@ -63,12 +64,11 @@ namespace Virtual3D.UI
 
             if (drawFont != null && !string.IsNullOrEmpty(Text))
             {
-                // Use the button's HoverColor for hover feedback. Theme.SelectedTextColor is often
-                // identical to TextColor/ButtonTextColor (e.g. menu themes set both to white),
-                // which made hover appear broken even when _isHovered was true.
                 Vector4 color = _isHovered
                     ? HoverColor
-                    : (theme != null ? (ShowBody ? theme.ButtonTextColor : theme.TextColor) : NormalColor);
+                    : (IgnoreThemeColors || theme == null
+                        ? NormalColor
+                        : (ShowBody ? theme.ButtonTextColor : theme.TextColor));
                 
                 Vector2 textSize = drawFont.MeasureString(Text, TextScale);
                 float x = 0;

@@ -167,6 +167,8 @@ namespace VirtualEditor.UI
                     Size = new Vector2(230, 22),
                     TextScale = 0.8f,
                     ShowBody = true,
+                    IgnoreThemeColors = false,
+                    IgnoreThemeTextures = false,
                     OnSelected = (t) => OnControlTypeSelected?.Invoke(t)
                 };
                 

@@ -1,3 +1,22 @@
+20/09/2026 - Shift+LMB selects host IWindow (not IVBox) and drags it while Shift+LMB stay held
+20/09/2026 - GUI designer Shift+click selects next interactive ancestor (skips cosmetics; leaf → IVBox → Window)
+20/09/2026 - GUI designer drops on IVBox/IHBox children still insert into the layout box (not the leaf)
+20/09/2026 - TextButton Ignore Theme Colors is text-only (does not paint editor list buttons white)
+20/09/2026 - GUI designer TextButton: game PlayTheme (not editor Sky), menufont fallback
+20/09/2026 - GUI designer uses scene/game font (PlayFont + menufont fallback), not editor chrome font
+20/09/2026 - TextButton Ignore Theme Colors: idle text uses Normal Color instead of theme TextColor
+20/09/2026 - UIControl OnPreRender: IWindow paints IBlurBG before chrome so the outline is not in the frost
+20/09/2026 - IBlurBG on IWindow: stay a direct child (not the content scroller); Fill Parent sizes to the window; backdrop blur is opaque
+20/09/2026 - IBlurBG captures after the parent draws (image/window) then uses the real blur shader; parent-shape clips in-shader
+20/09/2026 - IBlurBG Blur Factor is 3x stronger (max radius 32→96px)
+20/09/2026 - IBlurBG no longer draws a designer square outline (it was showing through rounded window corners)
+20/09/2026 - GUI Properties: bind most-derived fields (IWindow Background Color works again); hide Direction / IsActive / Tooltip Shortcut
+20/09/2026 - GUI designer: any-on-any reparent (viewport move + UI Tree drag-drop); click empty board clears selection; tree uses theme text colors
+20/09/2026 - IWindow Appearance: Background / Border colors are editable (title-off + alpha 0 = rounded frame like HWScene mainmenu)
+20/09/2026 - IBlurBG capture Y matches the swapchain (moving the control no longer slides the blur the wrong way)
+20/09/2026 - IBlurBG Blur Parent Shape: clip blur to the parent's rounded outline (same SDF as window corners), not a raw square
+20/09/2026 - IBlurBG is a cosmetic backdrop: no mouse hits in-game; not a drop parent; stays behind siblings so window buttons stay usable
+20/09/2026 - IBlurBG: backdrop blur GUI control (Blur Factor + optional Alpha Map where alpha > 0.1); designer gizmo Fill Parent / Fill Screen
 19/09/2026 - Rain under a roof: wrap slides to the nearest lip (streaks in the opening); volume haze stays off while sheltered (no sky-distance fog wall)
 19/09/2026 - Content Browser: last folder path is restored per project after editor restart
 19/09/2026 - Rain under a bridge: hide the whole roof column (no recycle-onto-deck flashes); cull before streaks poke through the slab

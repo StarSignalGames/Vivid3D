@@ -5,6 +5,7 @@ using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
 using Font = Virtual3D.Draw.Font;
+using VirtualEditor;
 using VirtualEditor.Localization;
 
 namespace VirtualEditor.UI
@@ -26,6 +27,8 @@ namespace VirtualEditor.UI
         private bool _paletteDragArmed;
         private bool _pendingGizmoRefresh;
         private bool _pendingGizmoForceRecreate;
+        private object? _designerFontGraph;
+        private bool _designerFontLoadFailed;
 
         public GameUI ViewportUI => _viewportUI;
         public Action<UIControl?>? OnControlSelected { get; set; }
@@ -59,13 +62,18 @@ namespace VirtualEditor.UI
             {
                 RenderDragVisual = false,
                 IsEditorMode = true,
+                UseGameChrome = true,
                 HandleGlobalDragEnd = false,
                 HandleInputInUpdate = false, // Use manual processing in ProcessInput
                 HandleGlobalUndoRedo = false // Host editor GameUI already handles Ctrl+Z/Y
             };
+            SceneGuiSettings.ApplyForDesigner(EditorGlobals.CurrentGraph);
+            _designerFontGraph = EditorGlobals.CurrentGraph;
+            _designerFontLoadFailed = GameUI.PlayFont == null;
             _viewportUI.AddControl(_board); // Add board to internal UI instead of window children
             _viewportUI.OnControlSelected = (control) => {
                 GUIDesignerGlobals.CurrentControl = control;
+                _viewportUI.EditorSelectedControl = control;
                 if (control != null)
                 {
                     Console.WriteLine($"[GUIDesigner] Selection changed to: {control.GetType().Name} ({control.Name})");
@@ -81,6 +89,20 @@ namespace VirtualEditor.UI
             GUIDesignerGlobals.ActiveViewport = this;
             Virtual3D.Core.HistoryManager.OnHistoryChanged += OnDesignerHistoryChanged;
             UpdateGizmo();
+        }
+
+        private void EnsureDesignerGameFont()
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            bool graphChanged = !ReferenceEquals(_designerFontGraph, graph);
+            if (GameUI.PlayFont != null && !graphChanged)
+                return;
+            if (!graphChanged && _designerFontLoadFailed)
+                return;
+
+            SceneGuiSettings.ApplyForDesigner(graph);
+            _designerFontGraph = graph;
+            _designerFontLoadFailed = GameUI.PlayFont == null;
         }
 
         public void AddControlToViewport(Type controlType, Vector2? screenPosition = null, UIControl? preferredParent = null)
@@ -179,7 +201,8 @@ namespace VirtualEditor.UI
         public void SetSelectedControl(UIControl? control)
         {
             GUIDesignerGlobals.CurrentControl = control;
-            _viewportUI.OnControlSelected?.Invoke(control);
+            _viewportUI.EditorSelectedControl = control;
+            _viewportUI.OnControlSelected?.Invoke(control!);
         }
 
         public override void OnDrop(object data)
@@ -194,6 +217,7 @@ namespace VirtualEditor.UI
             // Flush gizmo rebuilds after ProcessInput so we never Dispose the active gizmo
             // while GUIDesignerGizmo.ProcessInput is still on the stack (history / reparent).
             FlushPendingGizmoRefresh();
+            EnsureDesignerGameFont();
 
             if (!GameUI.FocusedControlIsTextInput())
             {
@@ -243,6 +267,11 @@ namespace VirtualEditor.UI
             if (TryCompletePaletteDrop())
                 return true;
 
+            // Shift+LMB on a filled window: select the host window and start moving it
+            // immediately (children would otherwise steal the click).
+            if (TryBeginShiftWindowMove())
+                return true;
+
             bool innerConsumed;
             if (paletteDrag)
             {
@@ -263,6 +292,44 @@ namespace VirtualEditor.UI
                 Console.WriteLine($"[IGUIViewport] WARNING: Consumed input while NOT mouse-over and NO lock! inner:{innerConsumed} base:{consumed}");
             }
             return final;
+        }
+
+        private bool TryBeginShiftWindowMove()
+        {
+            bool shiftHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                          || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+            if (!shiftHeld)
+                return false;
+            if (!Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left))
+                return false;
+            if (GameUI.DragData != null)
+                return false;
+            if (GameUI.MouseLockedControl != null && GameUI.MouseLockedControl.OwnerUI == _viewportUI)
+                return false;
+
+            Vector2 local = _viewportUI.LocalMousePosition;
+            UIControl? hit = null;
+            for (int i = _viewportUI.Roots.Count - 1; i >= 0; i--)
+            {
+                hit = UIControl.FindDeepestControlAt(_viewportUI.Roots[i], local, _ => true);
+                if (hit != null)
+                    break;
+            }
+            if (hit == null)
+                return false;
+
+            IWindow? window = FindHostWindow(hit);
+            if (window == null)
+                return false;
+
+            SetSelectedControl(window);
+            UpdateGizmo(forceRecreate: true);
+            if (_gizmo == null)
+                return true;
+
+            _gizmo.BeginForcedShiftMove(window, local);
+            Console.WriteLine($"[GUIDesigner] Shift+LMB grab window {window.Name}");
+            return true;
         }
 
         private void DuplicateSelectedControl()
@@ -314,29 +381,35 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>
-        /// Layout boxes own drops onto their children. Leaf widgets (buttons, labels, …)
-        /// are never drop targets themselves.
+        /// Designer parenting: layout boxes keep collecting children even after the first
+        /// child fills the box (AutoSize). Cosmetic backdrops and internal chrome are skipped.
+        /// Containers that <see cref="UIControl.AcceptsChildren"/> (window, image, box) win
+        /// over leaf controls like TextButton.
         /// </summary>
-        private static UIControl? ResolveDropParent(UIControl? hit)
+        public static UIControl? ResolveDropParent(UIControl? hit)
         {
             if (hit == null) return null;
 
+            UIControl? layoutBox = null;
+            UIControl? container = null;
+            UIControl? leaf = null;
+
             for (UIControl? p = hit; p != null; p = p.Parent)
             {
+                if (p.IsInternal || p.IsCosmeticBackdrop)
+                    continue;
+
+                leaf ??= p;
                 if (p is IVBox or IHBox)
-                    return p;
+                {
+                    layoutBox = p;
+                    break;
+                }
+                if (container == null && p.AcceptsChildren)
+                    container = p;
             }
 
-            for (UIControl? p = hit; p != null; p = p.Parent)
-            {
-                if (p.IsInternal) continue;
-                if (p is IDesignerBoard) return p;
-                if (p is IWindow) return p;
-                if (p.AcceptsChildren && p is not IImage && p is not IButton)
-                    return p;
-            }
-
-            return null;
+            return layoutBox ?? container ?? leaf;
         }
 
         private static int CountVisibleUiChildren(UIControl parent)
@@ -679,10 +752,14 @@ namespace VirtualEditor.UI
 
         public static IWindow? FindHostWindow(UIControl? control)
         {
-            UIControl? p = control?.Parent;
-            while (p != null && p.IsInternal)
-                p = p.Parent;
-            return p as IWindow;
+            for (UIControl? p = control; p != null; p = p.Parent)
+            {
+                if (p.IsInternal || p.IsCosmeticBackdrop)
+                    continue;
+                if (p is IWindow window)
+                    return window;
+            }
+            return null;
         }
 
         private static bool IsDescendantOf(UIControl node, UIControl ancestor)
@@ -766,6 +843,7 @@ namespace VirtualEditor.UI
             Type gizmoType = typeof(GUIDesignerGizmo);
             if (selected is IToolBar) gizmoType = typeof(IToolBarGizmo);
             else if (selected is IImage) gizmoType = typeof(IImageGizmo);
+            else if (selected is IBlurBG) gizmoType = typeof(IBlurBGGizmo);
             else if (selected is IVBox) gizmoType = typeof(IVBoxGizmo);
 
             bool gizmoDead = _gizmo != null && _gizmo.OwnerUI != _viewportUI;

@@ -271,7 +271,8 @@ namespace Virtual3D.Draw
         public void DrawBlurredRect(
             float px, float py, float sx, float sy, Vector4 color,
             ulong textureId, float texWidth, float texHeight,
-            float radius, float chromaticAmount, int blendMode)
+            float radius, float chromaticAmount, int blendMode,
+            float quadWidth = 0f, float quadHeight = 0f, float cornerRadius = 0f)
         {
             byte* slot = NextSlot();
             WriteU32(slot, 0, Draw2DCommands.DrawBlurredRect);
@@ -286,6 +287,9 @@ namespace Virtual3D.Draw
             WriteF32(slot, 56, texHeight);
             WriteF32(slot, 60, radius);
             WriteF32(slot, 64, chromaticAmount);
+            WriteF32(slot, 68, quadWidth);
+            WriteF32(slot, 72, quadHeight);
+            WriteF32(slot, 76, cornerRadius);
         }
 
         public void DrawRectRotated(

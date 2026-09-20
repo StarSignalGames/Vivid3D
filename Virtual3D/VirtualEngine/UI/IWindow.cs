@@ -31,6 +31,12 @@ namespace Virtual3D.UI
 
         // --- Properties ---
         public override Vector2 DefaultSize => new Vector2(400, 300);
+
+        /// <summary>Matches the rounded body drawn in <see cref="OnRender"/>.</summary>
+        public override float VisualCornerRadius => 8.0f;
+
+        /// <summary>Frost the scene before fill/outline so chrome is not in the capture.</summary>
+        protected override bool PreRendersBackdropChildren => true;
         
         private string _title = "Window";
 
@@ -133,6 +139,8 @@ namespace Virtual3D.UI
         }
         
         private Vector4? _backgroundColorTop;
+        [ShowInEditor]
+        [Category("Appearance")]
         public Vector4 BackgroundColorTop
         {
             get
@@ -160,6 +168,8 @@ namespace Virtual3D.UI
         }
 
         private Vector4? _backgroundColorBottom;
+        [ShowInEditor]
+        [Category("Appearance")]
         public Vector4 BackgroundColorBottom
         {
             get
@@ -187,7 +197,9 @@ namespace Virtual3D.UI
         }
         
         private Vector4? _backgroundColor;
-        public Vector4 BackgroundColor
+        [ShowInEditor]
+        [Category("Appearance")]
+        public new Vector4 BackgroundColor
         {
             get
             {
@@ -230,6 +242,8 @@ namespace Virtual3D.UI
         }
         
         private Vector4? _titleBarColor;
+        [ShowInEditor]
+        [Category("Appearance")]
         public Vector4 TitleBarColor
         {
             get => _titleBarColor ?? new Vector4(0.1f, 0.1f, 0.1f, 1.0f);
@@ -242,6 +256,8 @@ namespace Virtual3D.UI
         }
 
         private Vector4? _borderColor;
+        [ShowInEditor]
+        [Category("Appearance")]
         public Vector4 BorderColor
         {
             get
@@ -504,8 +520,14 @@ namespace Virtual3D.UI
 
         public override void AddChild(Virtual3D.World.GameObject child, bool preserveWorldTransform = false)
         {
-            if (child is UIControl uiChild && !uiChild.IsInternal)
-                _contentRoot.AddChild(uiChild, preserveWorldTransform);
+            if (child is UIControl uiChild && uiChild.IsCosmeticBackdrop)
+            {
+                base.AddChild(child, preserveWorldTransform);
+                return;
+            }
+
+            if (child is UIControl ui && !ui.IsInternal)
+                _contentRoot.AddChild(ui, preserveWorldTransform);
             else
                 base.AddChild(child, preserveWorldTransform);
         }
@@ -563,7 +585,7 @@ namespace Virtual3D.UI
             {
                 if (child is not UIControl ui || !ui.IsVisible)
                     continue;
-                if (ui.ManagesOwnSize)
+                if (ui.ManagesOwnSize || ui.IsCosmeticBackdrop)
                     continue;
 
                 // Auto-size boxes fill the client area and split it among children.
@@ -816,7 +838,7 @@ namespace Virtual3D.UI
         {
             if (!IsVisible) return;
             Vector2 absPos = GetAbsolutePosition();
-            float radius = 8.0f;
+            float radius = VisualCornerRadius;
 
             // 1. Render Shadow
             if (ShowShadow && !IsTabbed && !IsDockedGuest)
@@ -894,7 +916,7 @@ namespace Virtual3D.UI
             var windowChildren = Children;
             for (int i = 0; i < windowChildren.Count; i++)
             {
-                if (windowChildren[i] is UIControl uiChild && uiChild.IsVisible && uiChild != _scrollContainer)
+                if (windowChildren[i] is UIControl uiChild && uiChild.IsVisible && uiChild != _scrollContainer && !uiChild.IsCosmeticBackdrop)
                 {
                     uiChild.Render(renderer, font);
                 }

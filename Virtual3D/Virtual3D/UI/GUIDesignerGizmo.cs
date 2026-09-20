@@ -32,6 +32,8 @@ namespace VirtualEditor.UI
         }
 
         protected ResizeHandle _activeHandle = ResizeHandle.None;
+        /// <summary>Shift+LMB window grab: move stays armed only while Shift and LMB are held.</summary>
+        protected bool _shiftMoveRequiresModifiers;
         protected Vector2 _dragStartPos;
         protected Vector2 _controlStartPos;
         protected Vector2 _controlStartWorldPos;
@@ -318,10 +320,15 @@ namespace VirtualEditor.UI
 
             if (GameUI.MouseLockedControl == this)
                 {
-                if (GameInput.IsButtonReleased((int)MouseButton.Left))
+                bool shiftHeld = GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                    || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+                bool endDrag = GameInput.IsButtonReleased((int)MouseButton.Left)
+                    || (_shiftMoveRequiresModifiers && !shiftHeld);
+
+                if (endDrag)
                 {
                     Console.WriteLine($"[Gizmo] Mouse released, unlocking. ActiveHandle: {_activeHandle}");
-                    if (_activeHandle == ResizeHandle.Move)
+                    if (_activeHandle == ResizeHandle.Move && GameInput.IsButtonReleased((int)MouseButton.Left))
                     {
                         TryReparent(target);
                     }
@@ -352,6 +359,7 @@ namespace VirtualEditor.UI
 
                     GameUI.MouseLockedControl = null;
                     _activeHandle = ResizeHandle.None;
+                    _shiftMoveRequiresModifiers = false;
                     ClearGuideState();
                 }
                 else
@@ -397,37 +405,7 @@ namespace VirtualEditor.UI
                         }
                     }
 
-                    Console.WriteLine($"[Gizmo] Handle {_activeHandle} pressed at {localMousePos}. Locking mouse.");
-                    _dragStartPos = localMousePos;
-                    _controlStartPos = target.Position;
-                    _controlStartWorldPos = target.WorldPosition;
-                    _controlStartSize = target.Size;
-
-                    _controlStartLocalMatrix = target.GetLocalMatrix();
-                    _controlStartRotation = target.Rotation;
-                    _controlStartTdRotation = target.TDRotation;
-
-                    Matrix4 parentWorldM = target.Parent != null ? target.Parent.GetWorldMatrix() : Matrix4.Identity;
-                    _parentDragStartPos = GetLocalMouseHitOnPlane(parentWorldM, localMousePos);
-
-                    if (_activeHandle is ResizeHandle.RotateX or ResizeHandle.RotateY or ResizeHandle.RotateZ)
-                    {
-                        ConsolidateRotationToTd(target);
-                        _controlStartTdRotation = target.TDRotation;
-                        _controlStartRotation = 0f;
-                        Vector2 centerLocal = _controlStartSize * 0.5f;
-                        _rotateCenterParent = LocalPointToParentAtStart(centerLocal);
-                        BeginRotationDrag();
-                    }
-                    else
-                    {
-                        _localAnchor = GetLocalAnchorForHandle(_activeHandle, _controlStartSize);
-                        Vector4 anchorParent4 = new Vector4(_localAnchor.X, _localAnchor.Y, 0, 1) * _controlStartLocalMatrix;
-                        _anchorParent = anchorParent4.W != 0.0f ? anchorParent4.Xy / anchorParent4.W : anchorParent4.Xy;
-                    }
-
-                    GameUI.MouseLockedControl = this;
-                    ClearGuideState();
+                    BeginMoveOrResizeDrag(target, localMousePos, requireShiftHeld: false);
                     return true; // We consumed the click
                 }
             }
@@ -440,6 +418,56 @@ namespace VirtualEditor.UI
             // In selection/editor mode, if we are NOT interacting with gizmo,
             // we should NOT consume input so other controls can be clicked/selected.
             return false;
+        }
+
+        /// <summary>
+        /// Shift+LMB on a filled window: select/move the window even when children cover it.
+        /// Drag continues only while Shift and LMB stay held.
+        /// </summary>
+        public void BeginForcedShiftMove(UIControl target, Vector2 viewportLocalMouse)
+        {
+            if (OwnerUI == null) return;
+            _activeHandle = ResizeHandle.Move;
+            BeginMoveOrResizeDrag(target, viewportLocalMouse, requireShiftHeld: true);
+        }
+
+        private void BeginMoveOrResizeDrag(UIControl target, Vector2 localMousePos, bool requireShiftHeld)
+        {
+            if (_activeHandle == ResizeHandle.None)
+                _activeHandle = ResizeHandle.Move;
+
+            Console.WriteLine($"[Gizmo] Handle {_activeHandle} pressed at {localMousePos}. Locking mouse.");
+            _dragStartPos = localMousePos;
+            _controlStartPos = target.Position;
+            _controlStartWorldPos = target.WorldPosition;
+            _controlStartSize = target.Size;
+
+            _controlStartLocalMatrix = target.GetLocalMatrix();
+            _controlStartRotation = target.Rotation;
+            _controlStartTdRotation = target.TDRotation;
+            _shiftMoveRequiresModifiers = requireShiftHeld;
+
+            Matrix4 parentWorldM = target.Parent != null ? target.Parent.GetWorldMatrix() : Matrix4.Identity;
+            _parentDragStartPos = GetLocalMouseHitOnPlane(parentWorldM, localMousePos);
+
+            if (_activeHandle is ResizeHandle.RotateX or ResizeHandle.RotateY or ResizeHandle.RotateZ)
+            {
+                ConsolidateRotationToTd(target);
+                _controlStartTdRotation = target.TDRotation;
+                _controlStartRotation = 0f;
+                Vector2 centerLocal = _controlStartSize * 0.5f;
+                _rotateCenterParent = LocalPointToParentAtStart(centerLocal);
+                BeginRotationDrag();
+            }
+            else
+            {
+                _localAnchor = GetLocalAnchorForHandle(_activeHandle, _controlStartSize);
+                Vector4 anchorParent4 = new Vector4(_localAnchor.X, _localAnchor.Y, 0, 1) * _controlStartLocalMatrix;
+                _anchorParent = anchorParent4.W != 0.0f ? anchorParent4.Xy / anchorParent4.W : anchorParent4.Xy;
+            }
+
+            GameUI.MouseLockedControl = this;
+            ClearGuideState();
         }
 
         protected virtual ResizeHandle GetHandleAt(Vector2 localMouse, Vector2 size, float hs)
@@ -1326,13 +1354,15 @@ namespace VirtualEditor.UI
             for (int i = OwnerUI.Roots.Count - 1; i >= 0; i--)
             {
                 var root = OwnerUI.Roots[i];
-                var found = UIControl.FindDeepestControlAt(root, localPos, (c) => c.AcceptsChildren, target);
+                var found = UIControl.FindDeepestControlAt(root, localPos, _ => true, target);
                 if (found != null)
                 {
                     potentialParent = found;
                     break;
                 }
             }
+
+            potentialParent = IGUIViewport.ResolveDropParent(potentialParent);
 
             if (potentialParent != null)
             {

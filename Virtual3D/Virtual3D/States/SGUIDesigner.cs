@@ -33,6 +33,7 @@ namespace VirtualEditor.States
         {
             base.InitState();
             GameUI.ClearStatics();
+            EditorUiFonts.Initialize();
             GameManager.ScreenSize = new Vector2(Window.ClientSize.X, Window.ClientSize.Y);
             _renderer = new Draw2D(Window.ClientSize.X, Window.ClientSize.Y);
             GameManager.Renderer = _renderer;

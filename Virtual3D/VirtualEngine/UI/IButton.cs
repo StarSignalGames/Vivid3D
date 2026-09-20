@@ -12,6 +12,7 @@ namespace Virtual3D.UI
     public class IButton : UIControl
     {
         public override Vector2 DefaultSize => new Vector2(128, 30);
+        public override float VisualCornerRadius => GameUI.GetActiveTheme(OwnerUI)?.ButtonCornerRadius ?? 0f;
         public IButton() { CanBeEdited = true; }
 
         [Browsable(false)]

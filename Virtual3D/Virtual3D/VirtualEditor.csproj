@@ -39,6 +39,10 @@
     <Content Include="ModelBase.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="game\UI\menufont.ttf" Condition="Exists('game\UI\menufont.ttf')">
+      <Link>game\UI\menufont.ttf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="game\UI\IBMPlexSans-Regular.ttf">
       <Link>game\UI\IBMPlexSans-Regular.ttf</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
