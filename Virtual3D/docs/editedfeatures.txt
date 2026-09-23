@@ -1,3 +1,5 @@
+23/09/2026 - Cine text keyframe: Color (RGBA) in Properties TEXT section; drives sharp/blur/glitch overlay tint
+23/09/2026 - Water Plane: Normal Map Path; Vulkan water renders dedicated planar reflection (mirrored) and refraction (clipped below) frames, then samples them with ripple UVs
 20/09/2026 - Mesh Edit coincident expand: Parallel.For above 8k verts/tris; line coincident uses endpoint index sets
 20/09/2026 - Mesh Edit pick: ray-hit triangle only (3 corners / 3 edges / that face); coincident is a position scan; enter only EnsureBVH if missing
 20/09/2026 - Mesh Edit overlay vertices/lines/faces depth-test against the scene (LessOrEqual) so they no longer draw through nearer geometry

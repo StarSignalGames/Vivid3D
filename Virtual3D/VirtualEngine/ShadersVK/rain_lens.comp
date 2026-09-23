@@ -340,10 +340,8 @@ vec3 ShadeBlob(vec3 scene, vec2 uv, vec2 pixel, float mask, vec2 origin,
     offsetPx += T.xy * mix(86.0, 34.0, thick);
 
     vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
-    vec3 rC = textureLod(uColor, PadUv(uv + duv * 1.22), 0.0).rgb;
-    vec3 gC = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
-    vec3 bC = textureLod(uColor, PadUv(uv + duv * 0.78), 0.0).rgb;
-    vec3 refr = vec3(rC.r, gC.g, bC.b);
+    // One sample — R/G/B UV splits painted rainbow streaks on the deck.
+    vec3 refr = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
     float rim = (1.0 - smoothstep(0.0, 3.2, abs(sd))) * mix(0.05, 0.10, thick) * (1.0 - dripT);
     return mix(scene, refr, clamp(mask, 0.0, 1.0)) + vec3(0.40, 0.46, 0.54) * rim * mask;
 }
@@ -381,10 +379,7 @@ vec3 ShadeRipple(vec3 scene, vec2 uv, vec2 pixel, float mask, vec2 origin,
     offsetPx *= mix(0.55, 1.0, trailFade);
 
     vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
-    vec3 rC = textureLod(uColor, PadUv(uv + duv * 1.26), 0.0).rgb;
-    vec3 gC = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
-    vec3 bC = textureLod(uColor, PadUv(uv + duv * 0.74), 0.0).rgb;
-    vec3 refr = vec3(rC.r, gC.g, bC.b);
+    vec3 refr = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
     refr = scene + (refr - scene) * mix(1.05, 1.45, trailFade);
 
     float vis = max(clamp(mask, 0.0, 1.0),

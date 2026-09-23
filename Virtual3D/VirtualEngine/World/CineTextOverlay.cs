@@ -34,9 +34,12 @@ namespace Virtual3D.World
             float glitchPhase,
             float posX = 0.5f,
             float posY = 0.5f,
-            float fontSize = 48f)
+            float fontSize = 48f,
+            Vector4 color = default)
         {
             if (string.IsNullOrWhiteSpace(text) || alpha <= 0.001f) return;
+            if (color == default)
+                color = Vector4.One;
 
             const float designHeight = 1080f;
             float uiScale = Math.Max(0.25f, viewportSize.Y / designHeight);
@@ -54,6 +57,10 @@ namespace Virtual3D.World
 
             var lines = LayoutLines(font, text, textScale, maxTextWidth);
             if (lines.Count == 0) return;
+
+            // Indented credit lines ("Negative" / "     Plus") share one left edge.
+            // Without that, each line is centered and the spaces do nothing.
+            bool leftAlign = HasLineIndent(text);
 
             float blockHeight = lines.Count * lineHeight;
             float blockWidth = 0f;
@@ -97,7 +104,7 @@ namespace Virtual3D.World
                 drewEffect = TryDrawCyberGlitch(
                     renderer, font, text, lines, textScale, lineHeight,
                     blockLeft, firstBaseline, blockWidth, blockHeight, pad,
-                    glitchAlpha, glitchAmt, settle, glitchPhase);
+                    glitchAlpha, glitchAmt, settle, glitchPhase, leftAlign, color);
             }
             else if (blurAmt > 0.001f && blurRadiusPx >= 0.5f && sharpMix < 0.995f)
             {
@@ -105,7 +112,7 @@ namespace Virtual3D.World
                 drewEffect = TryDrawBlurred(
                     renderer, font, text, lines, textScale, lineHeight,
                     blockLeft, firstBaseline, blockWidth, blockHeight, pad,
-                    blurAlpha, blurRadiusPx);
+                    blurAlpha, blurRadiusPx, leftAlign, color);
             }
 
             if (!drewEffect || sharpMix > 0.005f)
@@ -115,7 +122,7 @@ namespace Virtual3D.World
                 {
                     DrawSharp(
                         renderer, font, text, lines, textScale, lineHeight,
-                        blockLeft, firstBaseline, blockWidth, sharpAlpha, uiScale);
+                        blockLeft, firstBaseline, blockWidth, sharpAlpha, uiScale, leftAlign, color);
                 }
             }
         }
@@ -137,17 +144,20 @@ namespace Virtual3D.World
             float firstBaseline,
             float blockWidth,
             float alpha,
-            float uiScale)
+            float uiScale,
+            bool leftAlign,
+            Vector4 color)
         {
             float shadowOffset = Math.Max(1f, uiScale);
-            var textColor = new Vector4(1f, 1f, 1f, alpha);
-            var shadowColor = new Vector4(0f, 0f, 0f, 0.65f * alpha);
+            float a = Math.Clamp(alpha * Math.Clamp(color.W, 0f, 1f), 0f, 1f);
+            var textColor = new Vector4(color.X, color.Y, color.Z, a);
+            var shadowColor = new Vector4(0f, 0f, 0f, 0.65f * a);
             for (int lineIdx = 0; lineIdx < lines.Count; lineIdx++)
             {
                 var line = lines[lineIdx];
                 string lineText = text.Substring(line.SourceStart, line.Length);
                 float lineW = font.MeasureString(lineText, textScale).X;
-                float lineX = blockLeft + (blockWidth - lineW) * 0.5f;
+                float lineX = LineOriginX(blockLeft, blockWidth, lineW, leftAlign);
                 float lineY = firstBaseline + lineIdx * lineHeight;
                 var linePos = new Vector2(lineX, lineY);
                 font.DrawString(renderer, lineText, linePos + new Vector2(shadowOffset, shadowOffset), textScale, shadowColor);
@@ -168,10 +178,12 @@ namespace Virtual3D.World
             float blockHeight,
             float pad,
             float alpha,
-            float blurRadiusPx)
+            float blurRadiusPx,
+            bool leftAlign,
+            Vector4 color)
         {
             if (!TryRenderTextToRt(renderer, font, text, lines, textScale, lineHeight,
-                    blockWidth, blockHeight, pad, out int rtW, out int rtH))
+                    blockWidth, blockHeight, pad, leftAlign, out int rtW, out int rtH))
                 return false;
 
             try
@@ -180,7 +192,8 @@ namespace Virtual3D.World
                 float destY = (firstBaseline - font.Ascent * textScale) - pad;
                 var destPos = new Vector2(destX, destY);
                 var destSize = new Vector2(rtW, rtH);
-                var tint = new Vector4(1f, 1f, 1f, Math.Clamp(alpha, 0f, 1f));
+                float a = Math.Clamp(alpha * Math.Clamp(color.W, 0f, 1f), 0f, 1f);
+                var tint = new Vector4(color.X, color.Y, color.Z, a);
                 float drawRadius = Math.Clamp(blurRadiusPx, 0.5f, 40f);
                 renderer.DrawBlurred(destPos, destSize, tint, _blurRt!, drawRadius, chromaticAmount: 0f, BlendMode.Alpha);
                 return true;
@@ -211,10 +224,12 @@ namespace Virtual3D.World
             float alpha,
             float glitch,
             float settle,
-            float glitchPhase)
+            float glitchPhase,
+            bool leftAlign,
+            Vector4 color)
         {
             if (!TryRenderTextToRt(renderer, font, text, lines, textScale, lineHeight,
-                    blockWidth, blockHeight, pad, out int rtW, out int rtH))
+                    blockWidth, blockHeight, pad, leftAlign, out int rtW, out int rtH))
                 return false;
 
             float destX = blockLeft - pad;
@@ -228,7 +243,7 @@ namespace Virtual3D.World
             int glitchFrame = (int)MathF.Floor(glitchPhase * 14f);
             float seed = glitchFrame;
 
-            float baseAlpha = Math.Clamp(alpha, 0f, 1f);
+            float baseAlpha = Math.Clamp(alpha * Math.Clamp(color.W, 0f, 1f), 0f, 1f);
             if (Hash01(seed * 3.17f + 11.4f) > 0.86f && g > 0.3f)
                 baseAlpha *= 0.2f;
 
@@ -242,6 +257,7 @@ namespace Virtual3D.World
             // Saturated digital cyan / red (reference chromatic aberration).
             var cyanTint = new Vector4(0.05f, 0.98f, 1f, 1f);
             var redTint = new Vector4(1f, 0.06f, 0.38f, 1f);
+            var centerTint = new Vector4(color.X, color.Y, color.Z, 1f);
 
             for (int s = 0; s < numSlices; s++)
             {
@@ -249,7 +265,7 @@ namespace Virtual3D.World
                 float v1s = (s + 1) / (float)numSlices;
                 float y = destY + s * sliceH;
 
-                if (!TryGetTextSpanForBand(font, text, lines, textScale, lineHeight, blockWidth, pad, rtH,
+                if (!TryGetTextSpanForBand(font, text, lines, textScale, lineHeight, blockWidth, pad, leftAlign, rtH,
                         v0s, v1s, out float bandX, out float bandW) || bandW < 2f)
                     continue;
 
@@ -267,7 +283,7 @@ namespace Virtual3D.World
                     renderer.DrawRect(
                         new Vector2(bandDestX, y),
                         new Vector2(bandW, sliceH),
-                        new Vector4(1f, 1f, 1f, baseAlpha),
+                        new Vector4(centerTint.X, centerTint.Y, centerTint.Z, baseAlpha),
                         _blurRt, uvMin, uvMax, BlendMode.Alpha);
                     continue;
                 }
@@ -296,11 +312,11 @@ namespace Virtual3D.World
                     renderer, bandDestX, y, tearOffset + splitPx, bandW, sliceH,
                     colorAlpha, uvMin, uvMax, redTint, BlendMode.Additive);
 
-                // White center letterform on top.
+                // Colored center letterform on top.
                 renderer.DrawRect(
                     new Vector2(bandDestX + tearOffset, y),
                     new Vector2(bandW, sliceH),
-                    new Vector4(1f, 1f, 1f, sliceAlpha),
+                    new Vector4(centerTint.X, centerTint.Y, centerTint.Z, sliceAlpha),
                     _blurRt, uvMin, uvMax, BlendMode.Alpha);
             }
 
@@ -343,6 +359,7 @@ namespace Virtual3D.World
             float lineHeight,
             float blockWidth,
             float pad,
+            bool leftAlign,
             int rtH,
             float v0,
             float v1,
@@ -365,7 +382,7 @@ namespace Virtual3D.World
                     continue;
 
                 float lineW = font.MeasureString(lineText, textScale).X;
-                float lineX = pad + (blockWidth - lineW) * 0.5f;
+                float lineX = LineOriginX(pad, blockWidth, lineW, leftAlign);
                 float baselineY = pad + font.Ascent * textScale + lineIdx * lineHeight;
                 float topY = baselineY - font.Ascent * textScale;
                 float bottomY = topY + font.Height * textScale;
@@ -403,6 +420,7 @@ namespace Virtual3D.World
             float blockWidth,
             float blockHeight,
             float pad,
+            bool leftAlign,
             out int rtW,
             out int rtH)
         {
@@ -439,7 +457,7 @@ namespace Virtual3D.World
                         var line = lines[lineIdx];
                         string lineText = text.Substring(line.SourceStart, line.Length);
                         float lineW = font.MeasureString(lineText, textScale).X;
-                        float lineX = pad + (blockWidth - lineW) * 0.5f;
+                        float lineX = LineOriginX(pad, blockWidth, lineW, leftAlign);
                         float lineY = pad + font.Ascent * textScale + lineIdx * lineHeight;
                         font.DrawString(renderer, lineText, new Vector2(lineX, lineY), textScale, Vector4.One);
                     }
@@ -477,7 +495,7 @@ namespace Virtual3D.World
                 else
                 {
                     string para = text.Substring(paraStart, paraEnd - paraStart);
-                    var wrapped = WrapTextByWord(font, para, scale, maxWidth);
+                    var wrapped = WrapTextByWord(font, para, scale, maxWidth, keepLeading: true);
                     foreach (var w in wrapped)
                         result.Add(new TextLine(paraStart + w.SourceStart, w.Length));
                     if (wrapped.Count == 0)
@@ -525,23 +543,65 @@ namespace Virtual3D.World
             }
         }
 
-        private static List<TextLine> WrapTextByWord(Font font, string text, float scale, float maxWidth)
+        /// <summary>
+        /// True when any explicit line starts with spaces or tabs. Credits use that
+        /// indent to line a word up with the end of the line above.
+        /// </summary>
+        private static bool HasLineIndent(string text)
+        {
+            int i = 0;
+            int n = text.Length;
+            while (i < n)
+            {
+                if (text[i] == ' ' || text[i] == '\t')
+                    return true;
+                while (i < n && text[i] != '\n' && text[i] != '\r')
+                    i++;
+                if (i < n && text[i] == '\r') i++;
+                if (i < n && text[i] == '\n') i++;
+            }
+            return false;
+        }
+
+        private static float LineOriginX(float blockLeft, float blockWidth, float lineW, bool leftAlign)
+        {
+            if (leftAlign)
+                return blockLeft;
+            return blockLeft + (blockWidth - lineW) * 0.5f;
+        }
+
+        private static List<TextLine> WrapTextByWord(Font font, string text, float scale, float maxWidth, bool keepLeading)
         {
             var lines = new List<TextLine>();
             int n = text.Length;
             int i = 0;
+            bool firstLine = true;
 
             while (i < n)
             {
-                while (i < n && char.IsWhiteSpace(text[i]))
-                    i++;
+                if (!(firstLine && keepLeading))
+                {
+                    while (i < n && char.IsWhiteSpace(text[i]))
+                        i++;
+                }
+                firstLine = false;
                 if (i >= n)
                     break;
 
                 int lineStart = i;
                 int lineEnd = i;
                 int cursor = i;
+                // Leading spaces stay on this line (credit indent). The next word
+                // starts after them; continuation lines still drop their own lead-in.
+                while (cursor < n && char.IsWhiteSpace(text[cursor]))
+                    cursor++;
+                if (cursor >= n)
+                {
+                    lines.Add(new TextLine(lineStart, n - lineStart));
+                    break;
+                }
 
+                bool acceptedWord = false;
                 while (cursor < n)
                 {
                     int wordStart = cursor;
@@ -550,11 +610,13 @@ namespace Virtual3D.World
                     int wordEnd = cursor;
 
                     float width = MeasureSpan(font, text, lineStart, wordEnd, scale);
-                    if (width <= maxWidth || lineEnd == lineStart)
+                    bool firstWord = !acceptedWord;
+                    if (width <= maxWidth || firstWord)
                     {
                         lineEnd = wordEnd;
+                        acceptedWord = true;
 
-                        if (lineEnd == wordEnd && wordStart == lineStart && width > maxWidth)
+                        if (firstWord && width > maxWidth)
                         {
                             int breakAt = wordStart + 1;
                             while (breakAt < wordEnd

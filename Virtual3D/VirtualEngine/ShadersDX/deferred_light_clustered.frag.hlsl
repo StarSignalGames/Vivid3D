@@ -431,6 +431,93 @@ float SpotAttenuation(float3 L_world, RTLight light)
     return clamp((cosAngle - cosOuter) / max(cosInner - cosOuter, 0.001), 0.0, 1.0);
 }
 
+bool FroxelCellMatchesPixel(float pixelRaw, float cellRaw)
+{
+    bool pixelSky = pixelRaw >= 0.999999;
+    bool cellSky = cellRaw >= 0.999999;
+    if (pixelSky || cellSky)
+        return pixelSky == cellSky;
+    float a = max(1.0 - pixelRaw, 1e-6);
+    float b = max(1.0 - cellRaw, 1e-6);
+    float ratio = a > b ? a / b : b / a;
+    return ratio < 1.8;
+}
+
+float4 SampleFroxelMatched(float2 fragUV, float sliceZ, float pixelRaw)
+{
+    uint gw, gh, gd;
+    uFroxelVolume.GetDimensions(gw, gh, gd);
+    int2 grid = max(int2(gw, gh), int2(1, 1));
+    float2 gridF = float2(grid);
+    float2 tc = fragUV * gridF - 0.5;
+    int2 base = int2(floor(tc));
+    float2 f = tc - float2(base);
+    float z = clamp(sliceZ, 0.0, 1.0);
+
+    float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+    float wsum = 0.0;
+    float4 fallback = float4(0.0, 0.0, 0.0, 0.0);
+    float bestW = -1.0;
+
+    [unroll]
+    for (int j = 0; j < 2; j++)
+    {
+        [unroll]
+        for (int i = 0; i < 2; i++)
+        {
+            int2 c = base + int2(i, j);
+            c = (c % grid + grid) % grid;
+            float2 uv = (float2(c) + 0.5) / gridF;
+            float w = (i == 0 ? (1.0 - f.x) : f.x) * (j == 0 ? (1.0 - f.y) : f.y);
+            float4 s = uFroxelVolume.SampleLevel(uFroxelVolume_s, float3(uv, z), 0.0);
+            if (w > bestW)
+            {
+                bestW = w;
+                fallback = s;
+            }
+            uint dw, dh;
+            uGDepth.GetDimensions(dw, dh);
+            int2 dp = int2(clamp(uv, 0.0, 0.999999) * float2(dw, dh));
+            dp = clamp(dp, int2(0, 0), int2(dw, dh) - 1);
+            float cellRaw = uGDepth.Load(int3(dp, 0)).r;
+            if (!FroxelCellMatchesPixel(pixelRaw, cellRaw))
+                continue;
+            acc += s * w;
+            wsum += w;
+        }
+    }
+    if (wsum > 1e-4)
+        return acc / wsum;
+
+    float4 found = fallback;
+    float bestD = 1e9;
+    [unroll]
+    for (int j = -2; j <= 2; j++)
+    {
+        [unroll]
+        for (int i = -2; i <= 2; i++)
+        {
+            int2 c = int2(round(tc)) + int2(i, j);
+            c = (c % grid + grid) % grid;
+            float2 uv = (float2(c) + 0.5) / gridF;
+            uint dw, dh;
+            uGDepth.GetDimensions(dw, dh);
+            int2 dp = int2(clamp(uv, 0.0, 0.999999) * float2(dw, dh));
+            dp = clamp(dp, int2(0, 0), int2(dw, dh) - 1);
+            float cellRaw = uGDepth.Load(int3(dp, 0)).r;
+            if (!FroxelCellMatchesPixel(pixelRaw, cellRaw))
+                continue;
+            float d = float(i * i + j * j);
+            if (d < bestD)
+            {
+                bestD = d;
+                found = uFroxelVolume.SampleLevel(uFroxelVolume_s, float3(uv, z), 0.0);
+            }
+        }
+    }
+    return found;
+}
+
 struct PSInput
 {
     float4 position : SV_Position;
@@ -660,7 +747,7 @@ float4 main(PSInput input) : SV_Target0
     {
         float2 froxelUV = float2(depthCoord) / float2(fullResX, fullResY);
         float sliceZ = froxelLinearDepthToSliceZ(stableZ, uVolNear, uVolFar);
-        float4 froxelSample = uFroxelVolume.Sample(uFroxelVolume_s, float3(froxelUV, clamp(sliceZ, 0.0, 1.0)));
+        float4 froxelSample = SampleFroxelMatched(froxelUV, sliceZ, depth);
         volumetricLight = froxelSample.rgb;
         transmittance = froxelSample.a;
     }

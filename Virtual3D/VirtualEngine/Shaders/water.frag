@@ -32,10 +32,10 @@ uniform bool      uHasReflectionMap;
 
 in vec4 vScreenPos;
 
-uniform vec2 uTiling1;
-uniform vec2 uTiling2;
 uniform vec2 uSpeed1;
 uniform vec2 uSpeed2;
+uniform vec2 uWorldUvScale1;
+uniform vec2 uWorldUvScale2;
 
 // IBL
 uniform samplerCube uIrradianceMap;
@@ -76,8 +76,9 @@ void main()
     vec3 V = normalize(uCamPos - vWorldPos);
     
     // --- UNIFORM NORMALS (ANIMATED) ---
-    vec2 uv1 = vTexCoord * uTiling1 + uTime * uSpeed1;
-    vec2 uv2 = vTexCoord * uTiling2 + uTime * uSpeed2;
+    // World XZ so a camera-following infinite plane does not jump the ripples.
+    vec2 uv1 = vWorldPos.xz * uWorldUvScale1 + uTime * uSpeed1;
+    vec2 uv2 = vWorldPos.xz * uWorldUvScale2 + uTime * uSpeed2;
     
     vec3 nm1 = texture(uNormalMap, uv1).rgb * 2.0 - 1.0;
     vec3 nm2 = texture(uNormalMap, uv2).rgb * 2.0 - 1.0;

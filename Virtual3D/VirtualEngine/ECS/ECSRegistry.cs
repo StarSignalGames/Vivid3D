@@ -27,6 +27,8 @@ namespace Virtual3D.ECS
         public bool UseODO;
         public bool EnvironmentMapping;
         public bool IsSkeletal;
+        /// <summary>True when the owning node's world pose moved this frame (rain height skips these).</summary>
+        public bool IsMoving;
         public int BoneOffset;
         public SkeletalMeshComponent? SkeletalComp;
     }

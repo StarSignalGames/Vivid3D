@@ -152,7 +152,7 @@
           AfterTargets="Build"
           Condition="'$(Platform)' == 'x64'">
     <PropertyGroup>
-      <EditorTemplateDir>$(ProjectDir)..\Virtual3D\bin\x64\$(Configuration)\net10.0-windows10.0.19041.0\templates\StartPlayer\</EditorTemplateDir>
+      <EditorTemplateDir>$(ProjectDir)..\Virtual3D\bin\x64\$(Configuration)\net11.0-windows10.0.19041.0\templates\StartPlayer\</EditorTemplateDir>
     </PropertyGroup>
     <MakeDir Directories="$(EditorTemplateDir)" />
     <Copy SourceFiles="$(TargetPath)"

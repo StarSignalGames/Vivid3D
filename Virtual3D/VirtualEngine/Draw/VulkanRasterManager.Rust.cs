@@ -484,6 +484,10 @@ namespace Virtual3D.Draw
             CopyMatrix4(view * vulkanProj, passParams.Push.ViewProj);
             CopyMatrix4(view, passParams.Push.View);
             CopyMatrix4(_rt.PrevViewProj, passParams.Push.PrevViewProj);
+            passParams.Push.ClipPlaneX = _waterPlanarPassActive ? _waterPlanarClipPlane.X : 0f;
+            passParams.Push.ClipPlaneY = _waterPlanarPassActive ? _waterPlanarClipPlane.Y : 0f;
+            passParams.Push.ClipPlaneZ = _waterPlanarPassActive ? _waterPlanarClipPlane.Z : 0f;
+            passParams.Push.ClipPlaneW = _waterPlanarPassActive ? _waterPlanarClipPlane.W : 0f;
 
             passParams.ColorViews[0] = (ulong)_rt.MainVisView.Handle;
             passParams.ColorAttachmentCount = 1;

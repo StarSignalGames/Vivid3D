@@ -43,8 +43,12 @@ layout(set = 1, binding = 0) uniform sampler2D uTextures[1024];
 
 layout(location = 0) flat in uint vInstanceID;
 layout(location = 1) in vec2 vUV;
+layout(location = 8) in float vPlaneClip;
 
 void main() {
+    if (vPlaneClip < 0.0)
+        discard;
+
     uint instIdx = vInstanceID & 0xFFFFFu;
     InstanceData instance = instances[instIdx];
     MaterialData mat = materials[instance.materialIndex];

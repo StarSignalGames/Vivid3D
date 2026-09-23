@@ -306,6 +306,8 @@ namespace Virtual3D.UI
 
                 win.Parent = null;
                 win.IsTabbed = false;
+                win.IsVisible = true;
+                win.IsEnabled = true;
                 win.ShowTitleBar = true;
                 win.IsDraggable = true;
                 win.IsResizable = true;
@@ -317,7 +319,9 @@ namespace Virtual3D.UI
                     mouseClient, tabGroupAbs, tabLeftX, win.TitleBarHeight);
 
                 win.Position = mouseClient - grabLocal;
-                OwnerUI?.AddControl(win);
+                if (OwnerUI != null && win.Parent == null
+                    && !OwnerUI.Roots.Contains(win) && !OwnerUI.EditorRoots.Contains(win))
+                    OwnerUI.AddControl(win);
 
                 win.StartDraggingExternal(grabLocal);
                 GameUI.MouseLockedControl = win;

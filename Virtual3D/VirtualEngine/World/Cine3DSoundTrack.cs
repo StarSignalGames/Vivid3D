@@ -32,14 +32,20 @@ namespace Virtual3D.World
         /// Leave false for sounds parented to moving nodes (e.g. engine on aircraft) so they
         /// keep following the hierarchy instead of staying pinned in world space.
         /// </param>
-        public void ApplyTo(SoundNode node, bool applyWorldPosition = false)
+        /// <param name="applyMaxDistance">
+        /// When true, overwrite <see cref="SoundNode.MaxDistance"/> from the key.
+        /// Leave false (default) so the scene node's Max Distance controls attenuation —
+        /// otherwise a recorded key silently clamps range every Apply frame.
+        /// </param>
+        public void ApplyTo(SoundNode node, bool applyWorldPosition = false, bool applyMaxDistance = false)
         {
             if (applyWorldPosition)
                 SetWorldPosition(node, WorldPosition);
             node.Volume = Volume;
             node.Pitch = Math.Max(0.01f, Pitch);
             node.Looping = Looping;
-            node.MaxDistance = Math.Max(0.1f, MaxDistance);
+            if (applyMaxDistance)
+                node.MaxDistance = Math.Max(0.1f, MaxDistance);
             node.SyncSpatialPlayback();
         }
 
@@ -118,7 +124,7 @@ namespace Virtual3D.World
         [ShowInEditor]
         [Category("Keyframe Data")]
         [Range(1f, 500f)]
-        [Description("Distance at which the sound is fully silent (linear falloff from the cinematic/active camera).")]
+        [Description("Only applied when the track's Drive Max Distance is on. Otherwise use Max Distance on the SoundNode.")]
         public float MaxDistance
         {
             get => Value.MaxDistance;
@@ -129,7 +135,8 @@ namespace Virtual3D.World
     /// <summary>
     /// One cinematic track per <see cref="SoundNode"/>: animates volume, pitch, looping, and
     /// max distance. Optionally drives world position (off by default so child sounds follow
-    /// their parent). Starts playback on cine play; honors <see cref="StopAtEndOfCine"/>.
+    /// their parent). Starts OpenAL at the first keyframe time (not at cine t=0). Honors
+    /// <see cref="StopAtEndOfCine"/>.
     /// </summary>
     public class Cine3DSoundTrack : CineTrack<Cine3DSoundPose>
     {
@@ -166,6 +173,17 @@ namespace Virtual3D.World
         [Description("If off, the sound follows its parent node. If on, keyframed WorldPosition overrides the hierarchy each frame.")]
         public bool DriveWorldPosition { get; set; } = false;
 
+        /// <summary>
+        /// When false (default), Max Distance stays on the SoundNode. Turn on to animate
+        /// attenuation range from keyframes (otherwise a recorded key forces the old range
+        /// every Apply and edits on the node appear to do nothing).
+        /// </summary>
+        [ShowInEditor]
+        [Category("3D Sound")]
+        [DisplayName("Drive Max Distance")]
+        [Description("If off, use the SoundNode Max Distance. If on, keyframes overwrite it each frame.")]
+        public bool DriveMaxDistance { get; set; } = false;
+
         public Cine3DSoundTrack()
         {
             Name = "3D Sound Track";
@@ -191,6 +209,17 @@ namespace Virtual3D.World
             return Cine3DSoundPose.Lerp(prev.Value, next.Value, t, prev.Easing);
         }
 
+        /// <summary>Earliest key time — playback must not start OpenAL before this.</summary>
+        private float FirstKeyframeTime()
+        {
+            if (Keyframes.Count == 0)
+                return 0f;
+            float t = Keyframes[0].Time;
+            for (int i = 1; i < Keyframes.Count; i++)
+                t = Math.Min(t, Keyframes[i].Time);
+            return t;
+        }
+
         public override void OnPlaybackStart(object? context)
         {
             _begunByTrack = false;
@@ -204,14 +233,11 @@ namespace Virtual3D.World
             _baseline = Cine3DSoundPose.FromNode(node);
             _hasBaseline = true;
 
-            if (Keyframes.Count > 0 && IsEnabled && !IsMuted)
-            {
-                Evaluate(0f).ApplyTo(node, DriveWorldPosition);
-                node.MixInCineExport = true;
-                if (!node.IsSoundPlaying)
-                    node.Play();
-                _begunByTrack = true;
-            }
+            // Do not Play() here. A lone key at ~8s used to start the clip at cine t=0
+            // because any keyframe list armed OpenAL on playback start.
+            node.MixInCineExport = true;
+            if (node.IsSoundPlaying)
+                node.StopSound();
         }
 
         public override void OnPlaybackStop(object? context)
@@ -219,7 +245,7 @@ namespace Virtual3D.World
             var node = ResolveNode(context);
 
             if (!GameCine.CommittingFinalState && _hasBaseline && node != null)
-                _baseline.ApplyTo(node, DriveWorldPosition);
+                _baseline.ApplyTo(node, DriveWorldPosition, DriveMaxDistance);
 
             if (StopAtEndOfCine || !GameCine.CommittingFinalState)
             {
@@ -248,8 +274,22 @@ namespace Virtual3D.World
                 _hasBaseline = true;
             }
 
+            // Before the first key, leave the node quiet (baseline only).
+            float startAt = FirstKeyframeTime();
+            if (time + 1e-4f < startAt)
+            {
+                if (_begunByTrack)
+                {
+                    node.StopSound();
+                    _begunByTrack = false;
+                }
+                if (_hasBaseline)
+                    _baseline.ApplyTo(node, DriveWorldPosition, DriveMaxDistance);
+                return;
+            }
+
             var pose = Evaluate(time);
-            pose.ApplyTo(node, DriveWorldPosition);
+            pose.ApplyTo(node, DriveWorldPosition, DriveMaxDistance);
             node.MixInCineExport = true;
 
             // Only start OpenAL while the cinematic is actually Playing. Scrub Apply
@@ -257,7 +297,7 @@ namespace Virtual3D.World
             if (!GameCine.IsAnyPlaying)
                 return;
 
-            // Start once per playback session. Non-looping clips that finish stay stopped.
+            // Arm at/after the first keyframe. Non-looping clips that finish stay stopped.
             // Looping clips that drop out are restarted.
             if (!_begunByTrack)
             {

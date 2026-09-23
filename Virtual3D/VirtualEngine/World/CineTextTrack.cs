@@ -34,6 +34,7 @@ namespace Virtual3D.World
         private float _positionX = 0.5f;
         private float _positionY = 0.5f;
         private float _fontSize = 48f;
+        private Vector4 _color = Vector4.One;
         private EasingType _easing = EasingType.Step;
 
         public CineTextKeyframe()
@@ -125,6 +126,16 @@ namespace Virtual3D.World
         {
             get => _positionY;
             set => _positionY = Math.Clamp(value, 0f, 1f);
+        }
+
+        [ShowInEditor]
+        [Category("Text")]
+        [DisplayName("Color")]
+        [Description("Text color (RGB) and opacity (A).")]
+        public Vector4 Color
+        {
+            get => _color;
+            set => _color = value;
         }
 
         [ShowInEditor]
@@ -502,6 +513,7 @@ namespace Virtual3D.World
             GameManager.ActiveCinematicTextPosX = clip.PositionX;
             GameManager.ActiveCinematicTextPosY = clip.PositionY;
             GameManager.ActiveCinematicTextFontSize = clip.FontSize;
+            GameManager.ActiveCinematicTextColor = clip.Color;
         }
 
         public override void Stop()
@@ -538,6 +550,7 @@ namespace Virtual3D.World
             GameManager.ActiveCinematicTextPosX = 0.5f;
             GameManager.ActiveCinematicTextPosY = 0.5f;
             GameManager.ActiveCinematicTextFontSize = 48f;
+            GameManager.ActiveCinematicTextColor = Vector4.One;
         }
 
         public static void StopAllActive()
@@ -565,7 +578,8 @@ namespace Virtual3D.World
                 GameManager.ActiveCinematicTextGlitchPhase,
                 GameManager.ActiveCinematicTextPosX,
                 GameManager.ActiveCinematicTextPosY,
-                GameManager.ActiveCinematicTextFontSize);
+                GameManager.ActiveCinematicTextFontSize,
+                GameManager.ActiveCinematicTextColor);
         }
     }
 }

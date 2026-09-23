@@ -18,7 +18,7 @@ namespace Virtual3D.World
         {
             var gpu = RainWeatherGpu.Current
                 ?? GameRenderer.Current?.RasterManager?.RainGpu;
-            if (gpu == null || !gpu.Ready || !RainWeatherSettings.WantsPuddles)
+            if (gpu == null || !gpu.Ready || !RainWeatherSettings.WantsPuddles || !gpu.PuddlesReady)
             {
                 RainWeatherGpu.CopyColor(rt, cmd, sourceImage, dstImage);
                 return;
@@ -40,7 +40,8 @@ namespace Virtual3D.World
             gpu.RecordPuddle(cmd, sourceImage, sourceView, dstImage, dstView, viewProj, invViewProj, camPos,
                 rt.MainDepthView,
                 new OpenTK.Mathematics.Vector2(rt.RenderWidth, rt.RenderHeight),
-                ssrOn);
+                ssrOn,
+                rt.MainVelocityView);
         }
     }
 }

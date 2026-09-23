@@ -1192,6 +1192,8 @@ namespace Virtual3D.UI
                 
                 win.Parent = null;
                 win.IsTabbed = false;
+                win.IsVisible = true;
+                win.IsEnabled = true;
                 win.ShowTitleBar = true;
                 win.IsDraggable = true;
                 win.IsResizable = true;
@@ -1202,7 +1204,9 @@ namespace Virtual3D.UI
                     mouseClient, hostAbs, tabLeftX, win.TitleBarHeight);
 
                 win.Position = mouseClient - grabLocal;
-                OwnerUI?.AddControl(win);
+                if (OwnerUI != null && win.Parent == null
+                    && !OwnerUI.Roots.Contains(win) && !OwnerUI.EditorRoots.Contains(win))
+                    OwnerUI.AddControl(win);
                 
                 win._isDragging = true;
                 win._dragOffset = grabLocal;
@@ -1233,19 +1237,44 @@ namespace Virtual3D.UI
                 }
             }
 
-            // 2. Try tab-docking to another window
+            // 2. Tab-dock only when the pointer is actually on another visible title bar.
+            // A hidden window keeps a stale LocalMouseHit (often 0,0, which sits in the
+            // title bar) and used to swallow the undocked panel at random.
             foreach (var root in OwnerUI.Roots.Concat(OwnerUI.EditorRoots).ToList())
             {
-                if (root is IWindow win && win != this)
+                if (root is IWindow win && win != this && win.IsVisible && win.IsEnabled && !win.NoDockingAllowed)
                 {
-                    win.UpdateLocalMouseHit();
-                    if (win.LocalMouseHit.X >= 0 && win.LocalMouseHit.X <= win.Size.X && win.LocalMouseHit.Y >= 0 && win.LocalMouseHit.Y <= win.TitleBarHeight)
+                    if (!win.UpdateLocalMouseHit())
+                        continue;
+                    if (win.LocalMouseHit.Y >= 0f && win.LocalMouseHit.Y <= win.TitleBarHeight)
                     {
                         win.Dock(this);
                         return;
                     }
                 }
             }
+
+            KeepFloatingAfterMissedDrop();
+        }
+
+        /// <summary>
+        /// Release was not over a dock compass or title bar. Stay a visible floating window.
+        /// </summary>
+        private void KeepFloatingAfterMissedDrop()
+        {
+            IsVisible = true;
+            IsEnabled = true;
+            IsTabbed = false;
+            ShowTitleBar = true;
+            IsDraggable = true;
+            IsResizable = true;
+            IsInternal = false;
+            if (Parent != null)
+                GameUI.RemoveFromParent(this);
+            if (OwnerUI == null)
+                return;
+            if (!OwnerUI.Roots.Contains(this) && !OwnerUI.EditorRoots.Contains(this))
+                OwnerUI.AddEditorControl(this);
         }
     }
 }

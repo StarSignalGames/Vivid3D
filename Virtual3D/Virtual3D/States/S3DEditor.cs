@@ -918,6 +918,11 @@ namespace VirtualEditor.States
             collisionsMenu.AddItem(new IMenuItem { Text = Loc.T("Box"), OnClick = () => CreateCollisionBoxNode() });
             createMenu.AddItem(new IMenuItem(Loc.T("Collisions"), null) { SubMenu = collisionsMenu });
 
+            // Water Submenu (Water Plane)
+            var waterMenu = new IVerticalMenu();
+            waterMenu.AddItem(new IMenuItem { Text = Loc.T("Water Plane"), OnClick = () => CreateWaterPlaneNode() });
+            createMenu.AddItem(new IMenuItem(Loc.T("Water"), null) { SubMenu = waterMenu });
+
             // Add Terrain Submenu (Flat, Height Map, Noise)
             var terrainMenu = new IVerticalMenu();
             terrainMenu.AddItem(new IMenuItem { Text = Loc.T("Flat Terrain"),  OnClick = () => OpenFlatTerrainDialog() });
@@ -2127,6 +2132,25 @@ namespace VirtualEditor.States
             spawn.Y = box.HalfExtents.Y;
             box.LocalPosition = spawn;
             EditorNodeCommands.AddCreatedNode(box);
+        }
+
+        private void CreateWaterPlaneNode()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            int index = 1;
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+            {
+                if (root.GetComponent<WaterComponent>() != null)
+                    index++;
+            }
+
+            var water = PrefabGen.CreateWaterPlane();
+            water.Name = index == 1 ? "Water Plane" : $"Water Plane {index}";
+            Vector3 spawn = GetSpawnPosition(true);
+            spawn.Y = 0f;
+            water.LocalPosition = spawn;
+            EditorNodeCommands.AddCreatedNode(water);
         }
 
         private Vector3 GetSpawnPosition(bool projectToGround)

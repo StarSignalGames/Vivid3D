@@ -80,13 +80,6 @@ void main() {
     if (froxelCoord.x >= grid.x || froxelCoord.y >= grid.y) return;
 
     vec2 uv = (vec2(froxelCoord.xy) + vec2(0.5)) / vec2(grid);
-    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-
-    float rawDepth = texture(uDepthMap, uv).r;
-    vec4 depthClip = vec4(ndc.x, ndc.y, rawDepth, 1.0);
-    vec4 depthView = push.uInverseProjection * depthClip;
-    float sceneLinearDepth = abs(depthView.z / depthView.w);
-    sceneLinearDepth = max(sceneLinearDepth, push.uNear + 0.01);
 
     float logNear = log(push.uVolNear);
     float logFar  = log(push.uVolFar);
@@ -96,9 +89,12 @@ void main() {
     float accumTransmittance = 1.0;
     float scatterScale = max(push.uFar, 0.05);
 
+    // Do not stop the ray on the cell-center depth. That one sample is a mesh for
+    // some pixels in the cell and sky for others, which is the low-res silhouette.
+    // Each slice stores the integral up to that slice; the pixel samples its own depth.
     for (int z = 0; z < push.uFroxelGridZ; z++) {
         float nextZ = exp(logNear + (float(z + 1) / float(push.uFroxelGridZ)) * (logFar - logNear));
-        float visibleEnd = min(nextZ, sceneLinearDepth);
+        float visibleEnd = nextZ;
         float visibleDs = max(0.0, visibleEnd - lastZ);
 
         vec3 voxelScattering = vec3(0.0);

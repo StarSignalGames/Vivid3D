@@ -79,11 +79,13 @@ void main() {
         ? textureLod(uHistoryMap, historyUV, 0.0).rgb
         : currentColor;
 
-    // Luma-only reject for actual motion / disocclusion, not chroma (avoids black halos).
-    if (weight > 0.0 && !stationary) {
+    // Luma-only reject. A parked camera used to skip this, so one bright SSR/puddle
+    // frame was held at 90% history until the shot started moving.
+    if (weight > 0.0) {
         float curLuma = dot(currentColor, vec3(0.25, 0.5, 0.25));
         float histLuma = dot(historyColor, vec3(0.25, 0.5, 0.25));
-        if (abs(curLuma - histLuma) > 0.18)
+        float lumaCut = stationary ? 0.35 : 0.18;
+        if (abs(curLuma - histLuma) > lumaCut)
             weight = 0.0;
     }
 

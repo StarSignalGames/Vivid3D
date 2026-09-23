@@ -23,11 +23,11 @@ namespace Virtual3D.Draw
     public static class RainWeatherSettings
     {
         public const int HeightMapResolution = 1024;
-        public const int WaveMapResolution = 256;
+        public const int WaveMapResolution = 1024;
         /// <summary>Wet film is smoother than roof silhouettes — half of height res is enough.</summary>
         public const int WetMapResolution = 512;
         /// <summary>World meters the puddle-wetness map covers. Stable across cinematic camera cuts.</summary>
-        public const float WetMapWorldSize = 384f;
+        public const float WetMapWorldSize = 768f;
 
         /// <summary>Linear seconds to dry under a roof, and to re-wet after it leaves.</summary>
         public static float PuddleFadeSeconds { get; set; } = 0.8f;
@@ -65,7 +65,7 @@ namespace Virtual3D.Draw
         public static float PuddleAmount { get; set; } = 0.85f;
 
         /// <summary>Meters around the active camera that receive puddles / rain volume.</summary>
-        public static float PuddleRadius { get; set; } = 44f;
+        public static float PuddleRadius { get; set; } = 176f;
 
         /// <summary>Kill rain and skip puddles under roofs (top-down height map).</summary>
         public static bool IndoorOcclusion { get; set; } = true;
@@ -85,7 +85,7 @@ namespace Virtual3D.Draw
         public static float LensStrength { get; set; } = 1f;
 
         /// <summary>Half-height of the camera-following rain box (meters).</summary>
-        public static float RainBoxHeight { get; set; } = 32f;
+        public static float RainBoxHeight { get; set; } = 64f;
 
         /// <summary>Base downward fall speed (m/s) at intensity 0.</summary>
         public static float FallSpeedBase { get; set; } = 6.6f;
@@ -106,8 +106,8 @@ namespace Virtual3D.Draw
         public static float WetnessLoss { get; set; } = 0.12f;
 
         /// <summary>World-space rain follow volume (half-extents, meters). Keep in sync with particle_simulate.comp.</summary>
-        public const float RainFollowRadius = 26f;
-        public const float RainFollowHalfHeight = 22f;
+        public const float RainFollowRadius = 52f;
+        public const float RainFollowHalfHeight = 44f;
 
         public static float LiveIntensity => Enabled ? Math.Clamp(Intensity, 0f, 1f) : 0f;
 
@@ -252,7 +252,7 @@ namespace Virtual3D.Draw
             intensity = 0.55f;
             wind = new Vector3(1.8f, 0f, 0.4f);
             puddleAmount = 0.85f;
-            puddleRadius = 44f;
+            puddleRadius = 176f;
             puddleFade = 0.8f;
             indoor = true;
             splashes = true;
@@ -260,7 +260,7 @@ namespace Virtual3D.Draw
             volume = true;
             volumeStrength = 1f;
             lensStrength = 1f;
-            rainBoxHeight = 32f;
+            rainBoxHeight = 64f;
             fallBase = 6.6f;
             fallBoost = 3.2f;
             streakDensity = 1f;
@@ -287,13 +287,13 @@ namespace Virtual3D.Draw
                     intensity = 0.18f;
                     wind = new Vector3(0.55f, 0f, 0.15f);
                     puddleAmount = 0.28f;
-                    puddleRadius = 30f;
+                    puddleRadius = 120f;
                     puddleFade = 1.35f;
                     splashes = false;
                     lens = false;
                     volumeStrength = 0.35f;
                     lensStrength = 0.4f;
-                    rainBoxHeight = 28f;
+                    rainBoxHeight = 56f;
                     fallBase = 5.2f;
                     fallBoost = 1.6f;
                     streakDensity = 0.55f;
@@ -305,12 +305,12 @@ namespace Virtual3D.Draw
                     intensity = 0.35f;
                     wind = new Vector3(1.1f, 0f, 0.3f);
                     puddleAmount = 0.55f;
-                    puddleRadius = 38f;
+                    puddleRadius = 152f;
                     puddleFade = 1.05f;
                     lens = false;
                     volumeStrength = 0.55f;
                     lensStrength = 0.55f;
-                    rainBoxHeight = 30f;
+                    rainBoxHeight = 60f;
                     fallBase = 5.8f;
                     fallBoost = 2.2f;
                     streakDensity = 0.75f;
@@ -322,11 +322,11 @@ namespace Virtual3D.Draw
                     intensity = 0.78f;
                     wind = new Vector3(3.6f, 0f, 1.1f);
                     puddleAmount = 0.95f;
-                    puddleRadius = 54f;
+                    puddleRadius = 216f;
                     puddleFade = 0.55f;
                     volumeStrength = 1.25f;
                     lensStrength = 1.2f;
-                    rainBoxHeight = 36f;
+                    rainBoxHeight = 72f;
                     fallBase = 7.4f;
                     fallBoost = 3.8f;
                     streakDensity = 1.15f;
@@ -338,11 +338,11 @@ namespace Virtual3D.Draw
                     intensity = 0.92f;
                     wind = new Vector3(5.2f, 0f, 1.8f);
                     puddleAmount = 1f;
-                    puddleRadius = 62f;
+                    puddleRadius = 248f;
                     puddleFade = 0.42f;
                     volumeStrength = 1.4f;
                     lensStrength = 1.35f;
-                    rainBoxHeight = 40f;
+                    rainBoxHeight = 80f;
                     fallBase = 8.0f;
                     fallBoost = 4.2f;
                     streakDensity = 1.25f;
@@ -354,11 +354,11 @@ namespace Virtual3D.Draw
                     intensity = 1f;
                     wind = new Vector3(8.5f, 0f, 3.2f);
                     puddleAmount = 1f;
-                    puddleRadius = 72f;
+                    puddleRadius = 288f;
                     puddleFade = 0.32f;
                     volumeStrength = 1.55f;
                     lensStrength = 1.5f;
-                    rainBoxHeight = 44f;
+                    rainBoxHeight = 88f;
                     fallBase = 8.8f;
                     fallBoost = 4.8f;
                     streakDensity = 1.35f;

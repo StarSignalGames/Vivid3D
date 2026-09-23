@@ -432,10 +432,15 @@ namespace VirtualEditor.UI
             {
                 if (CurrentCine != null)
                 {
-                    CurrentCine.Seek(time, BuildPlaybackContext(), applyTracks: !_editMode);
-                    // Edit Mode skips full track Apply — still preview text / narration / video overlays.
-                    // Particle one-shots are driven by OnScrubFrame every tick (not rate-limited here).
-                    ApplyOverlayPreviewTracks(time, includeParticleOneShots: false);
+                    var ctx = BuildPlaybackContext();
+                    CurrentCine.Seek(time, ctx, applyTracks: !_editMode);
+                    // Edit Mode skips full Seek Apply — still preview parent overlays,
+                    // and fully evaluate nested cinematic clips (all track kinds).
+                    if (_editMode)
+                    {
+                        ApplyOverlayPreviewTracks(time, includeParticleOneShots: false);
+                        ApplySubCinematicsForScrub(time, ctx);
+                    }
                     if (_previewCamera)
                         PreviewCinematicCamera(time);
                 }
@@ -444,6 +449,9 @@ namespace VirtualEditor.UI
             {
                 if (CurrentCine == null) return;
                 ApplyParticleOneShotScrub(time);
+                // Keep nested particle / continuous state live under seek rate-limiting.
+                if (_editMode)
+                    ApplySubCinematicsForScrub(time);
             };
 
             _timeline.OnAudioScrubBegin = () =>
@@ -470,6 +478,10 @@ namespace VirtualEditor.UI
 
                     track.ScrubAudio(time, ctx);
                 }
+
+                // Nested clips: ScrubAudio runs inside ApplyForEditorScrub when IsAudioScrubbing.
+                if (_editMode)
+                    ApplySubCinematicsForScrub(time, ctx);
             };
             _timeline.OnAudioScrubEnd = () =>
             {
@@ -480,11 +492,19 @@ namespace VirtualEditor.UI
                 // Mouse-up ends the scrub preview — silence every audible track type.
                 // If the cinematic is still Playing, the next per-frame Apply will re-start
                 // whichever clips should be active at the playhead.
-                foreach (var track in CurrentCine.Tracks)
+                void StopAudioTracks(GameCine cine)
                 {
-                    if (track is CineAudioTrack or CineNarrationTrack or Cine3DSoundTrack)
-                        track.Stop();
+                    foreach (var track in cine.Tracks)
+                    {
+                        if (track is CineAudioTrack or CineNarrationTrack or Cine3DSoundTrack)
+                            track.Stop();
+                        else if (track is CineCinematicTrack cinematicTrack
+                                 && cinematicTrack.TryGetNestedAt(cine.CurrentTime, out var nested, out _)
+                                 && nested != null)
+                            StopAudioTracks(nested);
+                    }
                 }
+                StopAudioTracks(CurrentCine);
 
                 // Extra safety: streaming music can outlive track handles via the static registry
                 // or an async Play() that finished after Stop — kill the registry too.
@@ -810,8 +830,27 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>
+        /// Fully evaluate nested cinematic clips at the playhead (poses, skeletal, PP, sprites,
+        /// audio scrub, particle one-shot scrub, and deeper nested clips).
+        /// </summary>
+        private void ApplySubCinematicsForScrub(float time, CinePlaybackContext? ctx = null)
+        {
+            if (CurrentCine == null) return;
+            ctx ??= BuildPlaybackContext();
+            foreach (var track in CurrentCine.Tracks)
+            {
+                if (track is not CineCinematicTrack cinematicTrack)
+                    continue;
+                if (!CurrentCine.IsTrackAudible(track))
+                    continue;
+                cinematicTrack.ApplyForScrub(time, ctx);
+            }
+        }
+
+        /// <summary>
         /// Apply visual overlay tracks while scrubbing. Edit Mode uses applyTracks:false so
         /// scene nodes stay put, but credits / narration / video must still update in Scene View.
+        /// Nested cinematics use <see cref="ApplySubCinematicsForScrub"/> (full track apply).
         /// Particle one-shots are optional — prefer <see cref="ApplyParticleOneShotScrub"/> every
         /// frame while seeking so FX stay live under seek rate-limiting.
         /// </summary>
@@ -819,27 +858,32 @@ namespace VirtualEditor.UI
         {
             if (CurrentCine == null) return;
             var ctx = BuildPlaybackContext();
-            foreach (var track in CurrentCine.Tracks)
+            GameCine.RunWithSuppressedOneShots(() =>
             {
-                if (track is CineParticleOneShotTrack oneShot)
+                foreach (var track in CurrentCine.Tracks)
                 {
-                    if (!includeParticleOneShots)
+                    if (track is CineParticleOneShotTrack oneShot)
+                    {
+                        if (!includeParticleOneShots)
+                            continue;
+                        if (!CurrentCine.IsTrackAudible(track))
+                            continue;
+                        oneShot.ScrubPreview(time, ctx, ApplyPosePreviewTracks);
                         continue;
+                    }
+
+                    if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack
+                        or CineSkeletalAnimTrack or Cine3DNodeTrack or CineCameraShotTrack
+                        or CinePostProcessTrack or CineSpriteTrack or CineCameraTrack
+                        or Cine3DSoundTrack or CineTimeTrack or CineAudioTrack))
+                        continue;
+
                     if (!CurrentCine.IsTrackAudible(track))
                         continue;
-                    oneShot.ScrubPreview(time, ctx, ApplyPosePreviewTracks);
-                    continue;
+
+                    track.Apply(time, ctx);
                 }
-
-                if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack
-                    or CineSkeletalAnimTrack or Cine3DNodeTrack or CineCameraShotTrack))
-                    continue;
-
-                if (!CurrentCine.IsTrackAudible(track))
-                    continue;
-
-                track.Apply(time, ctx);
-            }
+            });
         }
 
         /// <summary>Live particle one-shot scrub preview at the current playhead time.</summary>
@@ -943,6 +987,18 @@ namespace VirtualEditor.UI
 
                 if (!cinematicTrack.TryGetNestedAt(time, out var nested, out float localTime) || nested == null)
                     continue;
+
+                // Nested clip may itself host cinematic tracks — prefer those first.
+                foreach (var nestedTrack in nested.Tracks)
+                {
+                    if (nestedTrack is not CineCinematicTrack nestedCineTrack || !nested.IsTrackAudible(nestedTrack))
+                        continue;
+                    if (!nestedCineTrack.TryGetNestedAt(localTime, out var deep, out float deepLocal) || deep == null)
+                        continue;
+                    ctx.Cinematic = deep;
+                    if (TrySnapPreviewToCine(deep, deepLocal, editorNode, ctx))
+                        return;
+                }
 
                 ctx.Cinematic = nested;
                 if (TrySnapPreviewToCine(nested, localTime, editorNode, ctx))

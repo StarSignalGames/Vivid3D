@@ -113,6 +113,8 @@ namespace Virtual3D.Draw
         private bool _rainHeightMapValid;
         private Vector2 _rainHeightLastOrigin;
         private float _rainHeightLastCamY;
+        /// <summary>Last rain-height capture had a Moving mesh. The next one clears once so a craft roof does not stay in the map.</summary>
+        private bool _rainHadMovingLastCapture;
         private Virtual3D.Graphics.PipelineState _halShadowCubeTranslucentPipeline = null!;
         private readonly int _mainThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
         private Sampler _shadowSampler;
@@ -258,6 +260,11 @@ namespace Virtual3D.Draw
         private Matrix4 _volPrevView = Matrix4.Identity;
         private Matrix4 _volPrevProj = Matrix4.Identity;
         private bool _volHistoryValid;
+        private bool _volLastCamValid;
+        private bool _volCameraCutThisFrame;
+        private bool _volHoldJitter;
+        private Vector3 _volLastCamPos;
+        private Vector3 _volLastCamFwd;
         private bool _volFroxelClearPending = true;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -740,6 +747,22 @@ namespace Virtual3D.Draw
             return swallowsColumn && hugeXz && hugeHeight;
         }
 
+        private static bool RegistryHasMovingRainHeightCandidates(ECSRegistry? registry)
+        {
+            if (registry == null)
+                return false;
+
+            const int maskRenderable = ECSRegistry.MaskRenderable;
+            for (int e = 0; e < registry.EntityCount; e++)
+            {
+                if (!registry.EntityActive[e] || (registry.ComponentMask[e] & maskRenderable) == 0)
+                    continue;
+                if (registry.Renderables[e].IsMoving && registry.Renderables[e].Mesh != null)
+                    return true;
+            }
+            return false;
+        }
+
         private static BoundingBox ResolveShadowCasterWorldAabb(in ERenderable renderable, in ETransform transform)
         {
             var worldAabb = renderable.WorldAABB;
@@ -868,6 +891,8 @@ namespace Virtual3D.Draw
             /// <summary>1 = no scene MSAA; otherwise sample count for depth-MS sky coverage.</summary>
             public float MsaaSamples;
             public float Pad1;
+            public float NearPlane;
+            public float FarPlane;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1740,9 +1765,14 @@ namespace Virtual3D.Draw
             var push = new SkyboxPushConstants
             {
                 Projection = proj,
-                View = view.ClearTranslation(),
+                View = SkyViewBasis(view),
                 Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                FroxelGridZ = colorSky ? 0 : (Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0),
+                // A cut used to force this to 0 so a stale T=0 volume could not black
+                // the sky. That also skipped fog, so an upward HDR look tonemapped white.
+                // History is already dropped; this draw samples the integrate from this view.
+                FroxelGridZ = colorSky
+                    ? 0
+                    : (Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0),
                 EnvironmentMode = envMode,
                 EnvironmentColor = colorSky
                     ? EnvironmentColorUtil.ToHdrForTonemap(Renderer.EnvironmentColor)
@@ -1758,12 +1788,38 @@ namespace Virtual3D.Draw
                 MoonPhase = cel.MoonPhase,
                 NightFactor = cel.NightFactor,
                 StarSeed = PbrSkySettings.StarSeed,
-                MsaaSamples = _rt.HasSceneMsaa ? Math.Max(1, _rt.SceneMsaaSamples) : 1
+                MsaaSamples = _rt.HasSceneMsaa ? Math.Max(1, _rt.SceneMsaaSamples) : 1,
+                // 1 on a camera cut: the sky shader clamps an unsmoothed froxel so the
+                // opening cine cannot tonemap the upward HDR to white for one frame.
+                Pad1 = _volCameraCutThisFrame ? 1f : 0f,
+                NearPlane = Math.Max(GameRenderer.NearPlane, 0.05f),
+                FarPlane = Math.Max(GameRenderer.FarPlane, GameRenderer.NearPlane + 1f)
             };
             Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(SkyboxPushConstants), &push);
 
-            Hal(cmd).Draw(36, 1, 0, 0);
+            Hal(cmd).Draw(3, 1, 0, 0);
             Hal(cmd).EndRendering();
+        }
+
+        /// <summary>
+        /// Rows are the camera right, up, and view-+Z axes. Shaders read the row-major
+        /// blob as columns and do basis * (ndc.x, ndc.y, -1). Using the raw view matrix
+        /// here points that ray into the ground once the camera pitches, and the sky goes black.
+        /// </summary>
+        private static Matrix4 SkyViewBasis(Matrix4 view)
+        {
+            Matrix4 inv = Matrix4.Invert(view.ClearTranslation());
+            Vector3 right = inv.Row0.Xyz;
+            Vector3 up = inv.Row1.Xyz;
+            Vector3 back = inv.Row2.Xyz;
+            right = right.LengthSquared > 1e-8f ? Vector3.Normalize(right) : Vector3.UnitX;
+            up = up.LengthSquared > 1e-8f ? Vector3.Normalize(up) : Vector3.UnitY;
+            back = back.LengthSquared > 1e-8f ? Vector3.Normalize(back) : Vector3.UnitZ;
+            return new Matrix4(
+                right.X, right.Y, right.Z, 0f,
+                up.X, up.Y, up.Z, 0f,
+                back.X, back.Y, back.Z, 0f,
+                0f, 0f, 0f, 1f);
         }
 
         private static OpenTK.Mathematics.Vector3 EffectiveEmissiveColor(MaterialPBR pbr)
@@ -1933,17 +1989,30 @@ namespace Virtual3D.Draw
             var rainView = Matrix4.LookAt(eye, eye - Vector3.UnitY, Vector3.UnitZ);
             var rainProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, orthoNear, orthoFar) * zRemap;
 
-            // Full-scene 2K height raster is the rain system's dominant cost. Rebuild when the
-            // map origin snaps or camera altitude jumps; otherwise refresh every N frames and
-            // reuse the last capture for wet/wave (moving props may lag a few frames).
+            // Height, wet, and wave are shared across ping-pong frame slots. The other
+            // slot's post-process still samples them. Updating without waiting tears the
+            // wave field (broken puddle blobs / RGB) and can blank coverage for a frame.
+            int otherSlot = (_frameIndex + 1) & 1;
+            WaitForFrameGpuComplete(otherSlot);
+            try { VulkanRTManager.Current?.WaitForPostProcessGpuComplete(otherSlot); }
+            catch { /* PP may not be wired in tool previews */ }
+
+            // Refresh periodically; Load keeps coverage when a mesh is missed.
+            // Moving meshes are omitted from the draw only — do not clear the map,
+            // or the bridge puddles blank whenever anything nearby is in motion.
             const int rebuildPeriod = 8;
             float camYDelta = MathF.Abs(camPos.Y - _rainHeightLastCamY);
             bool originChanged = (_rainGpu.MapOriginXz - _rainHeightLastOrigin).LengthSquared > 1e-6f
                 || _rainGpu.OriginSnappedThisUpdate;
+            // One clear when something starts moving, then the same pass redraws the
+            // bridge without that mesh. Do not clear on later frames — that blanked the deck.
+            bool anyMoving = RegistryHasMovingRainHeightCandidates(registry);
+            bool movingStarted = anyMoving && !_rainHadMovingLastCapture;
             bool forceRebuild = !_rainHeightMapValid
                 || originChanged
                 || camYDelta > 6f
-                || GameManager.CineExportInProgress;
+                || GameManager.CineExportInProgress
+                || movingStarted;
             bool rebuild = forceRebuild || (_rainHeightRebuildCounter++ % rebuildPeriod == 0);
 
             if (rebuild)
@@ -1959,12 +2028,20 @@ namespace Virtual3D.Draw
                 _rainGpu.TopDownDepthLayout = ImageLayout.DepthStencilAttachmentOptimal;
 
                 uint res = (uint)RainWeatherSettings.HeightMapResolution;
+                // Only wipe on first capture or a huge move. Ordinary origin snaps used to
+                // Clear→-1999 every play/cine start and the deck flickered until the map filled.
+                // Also wipe when something is Moving so a craft's old roof does not stick.
+                float originJump = (_rainGpu.MapOriginXz - _rainHeightLastOrigin).Length;
+                bool clearHeight = !_rainHeightMapValid
+                    || camYDelta > 6f
+                    || originJump > _rainGpu.MapWorldSize * 0.25f
+                    || movingStarted;
                 var colorAttachment = new RenderingAttachmentInfo
                 {
                     SType = StructureType.RenderingAttachmentInfo,
                     ImageView = _rainGpu.HeightView,
                     ImageLayout = ImageLayout.ColorAttachmentOptimal,
-                    LoadOp = AttachmentLoadOp.Clear,
+                    LoadOp = clearHeight ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
                     StoreOp = AttachmentStoreOp.Store,
                     ClearValue = new ClearValue { Color = new ClearColorValue(-1999f, 0.5f, 1f, 0.5f) }
                 };
@@ -2028,9 +2105,16 @@ namespace Virtual3D.Draw
                     ImageAspectFlags.DepthBit);
                 _rainGpu.TopDownDepthLayout = ImageLayout.ShaderReadOnlyOptimal;
 
+                // A moving-start clear redraws the deck in this same pass. Resetting the
+                // puddle warm-up here skipped the wet pass for several frames — the blink
+                // at the start of a shot. Real empties (first capture, big jump) still wait.
+                bool coldClear = !_rainHeightMapValid
+                    || camYDelta > 6f
+                    || originJump > _rainGpu.MapWorldSize * 0.25f;
                 _rainHeightMapValid = true;
                 _rainHeightLastOrigin = _rainGpu.MapOriginXz;
                 _rainHeightLastCamY = camPos.Y;
+                _rainGpu.NoteHeightCapture(coldClear);
             }
             else if (_rainGpu.HeightLayout != ImageLayout.General)
             {
@@ -2038,7 +2122,14 @@ namespace Virtual3D.Draw
                     cmd, _rainGpu.HeightImage, Format.R16G16B16A16Sfloat,
                     _rainGpu.HeightLayout, ImageLayout.General);
                 _rainGpu.HeightLayout = ImageLayout.General;
+                _rainGpu.NoteHeightCapture(cleared: false);
             }
+            else
+            {
+                _rainGpu.NoteHeightCapture(cleared: false);
+            }
+
+            _rainHadMovingLastCapture = anyMoving;
 
             _rainGpu.RecordHeightAndWaves(
                 cmd,
@@ -2073,6 +2164,8 @@ namespace Virtual3D.Draw
                     _rainGpu.Ensure();
                     if (_rainGpu.Ready)
                     {
+                        var viewProj = view * vulkanProj;
+                        _rainGpu.SetPuddleFrame(viewProj, Matrix4.Invert(viewProj), camPos);
                         _rainGpu.UpdateBox(camPos, camFwd);
                         RecordRainTopDownHeight(cmd, registry, camPos);
                         _particleSystem.ConfigureRainHeightMap(_rainGpu.HeightView, _rainGpu.HeightSampler);
@@ -3043,9 +3136,11 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>Bit0 = skeletal (alpha-test exemption). Bit1 = skip environment mapping.
+        /// Bit2 = moving (rain puddles skip these pixels until the node has settled).
         /// Metallic is no longer overwritten for skeletal — characters receive IBL like static meshes.</summary>
         public const ulong InstanceFlagSkeletal = 1uL;
         public const ulong InstanceFlagSkipEnvMapping = 2uL;
+        public const ulong InstanceFlagMoving = 4uL;
 
         public static ulong PackInstanceFlags(in ERenderable renderable)
         {
@@ -3055,6 +3150,8 @@ namespace Virtual3D.Draw
             // Under PBR sky, never skip env probes — otherwise characters stay black with sun directional off.
             if (!renderable.EnvironmentMapping && !GameRenderer.UsesPbrSky)
                 flags |= InstanceFlagSkipEnvMapping;
+            if (renderable.IsMoving)
+                flags |= InstanceFlagMoving;
             return flags;
         }
 
@@ -3085,6 +3182,8 @@ namespace Virtual3D.Draw
             public Matrix4 ViewProj;
             public Matrix4 View;
             public Matrix4 PrevViewProj;
+            /// <summary>World clip plane (ax+by+cz+d). Keep fragments with dot(P,plane) &gt;= 0. xyz=0 disables.</summary>
+            public Vector4 ClipPlane;
         }
 
         public struct EditorSelectionDepthPushConstants
@@ -3332,6 +3431,7 @@ namespace Virtual3D.Draw
         {
             ResetRenderTargetLayoutTracking();
             _volHistoryValid = false;
+            _volLastCamValid = false;
             _froxelHistoryLayout = ImageLayout.Undefined;
             _clustersGenerated = false;
             _bypassHiZFrames = 2;
@@ -3509,6 +3609,7 @@ namespace Virtual3D.Draw
             }
 
             InitGridPipeline();
+            InitWaterPipeline();
             UpdateResolveDescriptorSet(0);
             TryInitRustRasterVulkan();
             MemDiag.Checkpoint("RasterManager.ctor END");
@@ -4833,7 +4934,7 @@ namespace Virtual3D.Draw
             int noCullCount = _noCullInstanceVertexList.Count;
             bool hasCulledDraws = _lastIndirectDrawCount > 0 && regularCount > 0;
             bool hasNoCullDraws = _lastNoCullDrawCount > 0 && noCullCount > 0;
-            bool hasOdoDraws = HasOdoCandidates;
+            bool hasOdoDraws = HasOdoCandidates && !_waterPlanarPassActive;
             if (visibleEntities != null && (hasCulledDraws || hasNoCullDraws || hasOdoDraws))
             {
                 // GPU cull pass: only operates on regular (culled) instances
@@ -4853,7 +4954,8 @@ namespace Virtual3D.Draw
 
                 bool visWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
                     && _halVisWireframePipeline != null;
-                bool visRecordedByRust = !useMsaa && !hasOdoDraws && !visWireframe && TryRecordVisBufferRust(cmd, view, vulkanProj);
+                bool visRecordedByRust = !_waterPlanarPassActive
+                    && !useMsaa && !hasOdoDraws && !visWireframe && TryRecordVisBufferRust(cmd, view, vulkanProj);
 
                 if (!visRecordedByRust)
                 {
@@ -4872,7 +4974,8 @@ namespace Virtual3D.Draw
                     {
                         ViewProj = view * vulkanProj,
                         View = view,
-                        PrevViewProj = _rt.PrevViewProj
+                        PrevViewProj = _rt.PrevViewProj,
+                        ClipPlane = _waterPlanarPassActive ? _waterPlanarClipPlane : default
                     };
                     Hal(cmd).BindIndexBuffer(_globalIndexBuffer!, 0, Virtual3D.Graphics.IndexType.UInt32);
 
@@ -4884,7 +4987,8 @@ namespace Virtual3D.Draw
                     if (_lastIndirectDrawCount > 0 && regularCount > 0)
                     {
                         Hal(cmd).BindPipeline(visWireframe ? _halVisWireframePipeline! : _halVisPipeline);
-                        SetGraphicsDepthCullState(cmd, true, true, CullModeFlags.BackBit);
+                        SetGraphicsDepthCullState(cmd, true, true,
+                            _waterPlanarPassActive ? CullModeFlags.None : CullModeFlags.BackBit);
                         Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment | Virtual3D.Graphics.ShaderStage.Task | Virtual3D.Graphics.ShaderStage.Mesh, 0, (uint)sizeof(VisPushConstants), &push);
 
                         Hal(cmd).BindVertexBuffer(1, _culledInstanceBuffers[_frameIndex]!, 0);
@@ -4913,7 +5017,7 @@ namespace Virtual3D.Draw
                             (uint)sizeof(DrawIndexedIndirectCommand));
                     }
 
-                    if (hasOdoDraws)
+                    if (hasOdoDraws && !_waterPlanarPassActive)
                     {
                         RecordOdoVisBufferDraws(cmd, view, vulkanProj);
                     }
@@ -5448,7 +5552,47 @@ namespace Virtual3D.Draw
         public void InvalidateVolumetricState()
         {
             _volHistoryValid = false;
+            _volLastCamValid = false;
             _volFroxelClearPending = true;
+        }
+
+        /// <summary>
+        /// Opening-cine cuts reproject the editor volume onto the new view. The far
+        /// slice can come back with transmittance 0 and the skybox goes black for
+        /// that frame. Drop history so this view's integrate is used as-is. Do not
+        /// skip the froxel on the sky draw — that shows the raw HDR and goes white.
+        /// </summary>
+        private void NoteVolumetricCameraCut(Matrix4 view)
+        {
+            Vector3 pos = Matrix4.Invert(view).ExtractTranslation();
+            Vector3 fwd = -view.Row2.Xyz;
+            if (fwd.LengthSquared > 1e-8f)
+                fwd = Vector3.Normalize(fwd);
+            else
+                fwd = -Vector3.UnitZ;
+
+            _volCameraCutThisFrame = false;
+            _volHoldJitter = false;
+            if (_volLastCamValid)
+            {
+                float move = Vector3.Distance(pos, _volLastCamPos);
+                float turn = 1f - Math.Clamp(Vector3.Dot(fwd, _volLastCamFwd), -1f, 1f);
+                // Held shot: keep the froxel Halton sample put. A new jitter every
+                // frame shimmers the bridge even when history reprojection matches.
+                _volHoldJitter = move < 0.03f && turn < 0.0015f;
+                if (move > 8f || turn > 0.25f)
+                {
+                    _volHistoryValid = false;
+                    _volCameraCutThisFrame = true;
+                    // Keep the held-shot jitter. A fresh Halton sample on this one
+                    // frame is an unsmoothed sun spike and the sky goes white.
+                    _volHoldJitter = true;
+                }
+            }
+
+            _volLastCamPos = pos;
+            _volLastCamFwd = fwd;
+            _volLastCamValid = true;
         }
 
         private void ClearVolumetricFroxels(CommandBuffer cmd)
@@ -7306,8 +7450,8 @@ namespace Virtual3D.Draw
             // UpdateResolveBuffers moved to start of frame (RenderECS)
 
             // Phase 4.1b: half-res resolve + bilinear G-buffer upsample to full-res.
-            bool halfResResolve = GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady;
-            if (GameRenderer.HalfResResolve && GameRenderer.HalfResShading && !halfResResolve && !_halfResResolveWarned)
+            bool halfResResolve = !_waterPlanarPassActive && GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady;
+            if (!_waterPlanarPassActive && GameRenderer.HalfResResolve && GameRenderer.HalfResShading && !halfResResolve && !_halfResResolveWarned)
             {
                 _halfResResolveWarned = true;
                 Console.WriteLine("[VulkanRaster] HalfResResolve requested but G-buffer upsample pipelines are not ready — using full-res resolve.");
@@ -7370,7 +7514,7 @@ namespace Virtual3D.Draw
             // Dynamic state is set on the command buffer here so that both the Rust and C# recording
             // paths satisfy VUID-vkCmdDraw-None-07840 (dynamic cull mode / depth test / depth write).
             SetGraphicsDepthCullState(cmd, false, false, CullModeFlags.None);
-            bool resolveByRust = !HasOdoCandidates && !viewportWireframe && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
+            bool resolveByRust = !_waterPlanarPassActive && !HasOdoCandidates && !viewportWireframe && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
             if (!resolveByRust)
             {
                 BeginHalRendering(cmd, &renderingInfo);
@@ -7787,7 +7931,7 @@ namespace Virtual3D.Draw
 
         private void RenderClusteredLightingECSShading(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj, Matrix4 invProj, Matrix4 invView, Vector3 cameraPos)
         {
-            bool halfRes = GameRenderer.HalfResShading && _halfResPipelinesReady;
+            bool halfRes = !_waterPlanarPassActive && GameRenderer.HalfResShading && _halfResPipelinesReady;
 
             // Descriptor sets are updated before binding in RenderECS (G-buffer after resolve, VSM shadow after raster).
 
@@ -7795,7 +7939,7 @@ namespace Virtual3D.Draw
 
             // Rust handles the draw when VRS is not needed (i.e. always in Editor mode).
             bool vrsNeeded = !halfRes && _rt.Context.VRSSupported && ProjectInfo.Mode != EngineMode.Editor;
-            if (!vrsNeeded && TryRecordClusteredLightingRust(cmd, view, invProj, invView, cameraPos))
+            if (!vrsNeeded && _overrideLitColorView.Handle == 0 && TryRecordClusteredLightingRust(cmd, view, invProj, invView, cameraPos))
                 return;
 
             // C# fallback (required for game-mode VRS or when Rust is unavailable).
@@ -7807,11 +7951,11 @@ namespace Virtual3D.Draw
                 InverseProjection = invProj,
                 InverseView = invView,
                 Resolution = new Vector2(passW, passH),
-                Jitter = Renderer.CurrentJitter,
+                Jitter = _waterPlanarPassActive ? Vector2.Zero : Renderer.CurrentJitter,
                 Near = _currentNear,
                 Far = _currentFar,
                 GridSize = _gridSize,
-                FroxelGridZ = Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0,
+                FroxelGridZ = (!_waterPlanarPassActive && Renderer.EnableVolumetricFog) ? VulkanRTManager.FroxelDepth : 0,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
                 EnvironmentIntensity = Renderer.EffectiveEnvironmentIntensity,
@@ -7819,13 +7963,21 @@ namespace Virtual3D.Draw
                 View = view
             };
 
+            ImageView litView = _overrideLitColorView.Handle != 0
+                ? _overrideLitColorView
+                : (halfRes ? _rt.HalfLitView : _rt.RenderColorView);
+            bool clearLit = halfRes || _overrideLitColorView.Handle != 0;
+
             var colorAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
-                ImageView = halfRes ? _rt.HalfLitView : _rt.RenderColorView,
+                ImageView = litView,
                 ImageLayout = ImageLayout.General,
-                LoadOp = halfRes ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
-                StoreOp = AttachmentStoreOp.Store
+                LoadOp = clearLit ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = clearLit
+                    ? new ClearValue { Color = new ClearColorValue(0f, 0f, 0f, 1f) }
+                    : default
             };
 
             var shadingRateAttachment = new RenderingFragmentShadingRateAttachmentInfoKHR
@@ -7907,14 +8059,18 @@ namespace Virtual3D.Draw
                 Profiler.EndSample("ODO: Readback + Profile");
             }
 
-            // Wait for the OTHER frame's post-processing fence to be absolutely sure that the previous frame's post-processing is fully complete.
-            // Tool previews never submit PP — waiting here can stall on a foreign/idle fence pattern.
+            // Wait for both slots' post-process. Waiting only for the other slot lets this
+            // slot be recorded again while its own puddle/tonemap pass still reads the
+            // shared HDR, rain images, and instance buffers. Fullscreen play hits that
+            // window; editor play usually does not, so the flash is much worse there.
             if (!_minimalToolPreview)
             {
-                var otherIdx = (_frameIndex + 1) % 2;
-                var ppFence = _renderContext.GetPostProcessFence(otherIdx);
-                if (ppFence != null)
-                    Graphics.WaitFence(ppFence);
+                for (int slot = 0; slot < 2; slot++)
+                {
+                    var ppFence = _renderContext.GetPostProcessFence(slot);
+                    if (ppFence != null)
+                        Graphics.WaitFence(ppFence);
+                }
             }
             Profiler.EndSample("VK: Wait For GPU");
 
@@ -8011,6 +8167,7 @@ namespace Virtual3D.Draw
             GatherForwardEntities(registry, visibleEntities);
             GatherTransparentUserEntities(registry, visibleEntities);
             GatherRefractionUserEntities(registry, visibleEntities);
+            RefreshWaterSurfacesActive();
             _rasterVisibleEntitiesScratch.Clear();
             if (visibleEntities != null)
             {
@@ -8198,6 +8355,7 @@ namespace Virtual3D.Draw
                 EnsureTerrainMsaaResources();
                 EnsureForwardMsaaResources();
                 EnsureRefractionGrabResources();
+                EnsureWaterPlanarResources();
             }
 
             _graphicsCbRecording = true;
@@ -8246,6 +8404,27 @@ namespace Virtual3D.Draw
             UpdateShadowDescriptors(_frameIndex);
             _rt.UpdateLightBuffer(registry);
             Profiler.EndSample("VK: Shadow Pass");
+
+            // Planar water frames reuse vis/resolve/clustered lighting (same lit look as the scene).
+            // Must run before the main visibility pass — they overwrite the G-buffer.
+            if (!minimalPreview && hasSceneGeo && _waterSurfacesActive)
+            {
+                Profiler.BeginSample("VK: Water Planar");
+                try
+                {
+                    RecordWaterPlanarFrames(
+                        cmd, registry, visibleEntities,
+                        view, proj, vulkanProj, vulkanProjBase, near, far);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRaster] Water planar frames skipped: {ex.Message}");
+                    _waterPlanarFramesValid = false;
+                    _waterPlanarPassActive = false;
+                    _overrideLitColorView = default;
+                }
+                Profiler.EndSample("VK: Water Planar");
+            }
 
             if (hasSceneGeo)
             {
@@ -8307,6 +8486,8 @@ namespace Virtual3D.Draw
             {
                 RenderVolumetricFogECS(cmd, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
             }
+            else
+                _volCameraCutThisFrame = false;
 
             if (!minimalPreview && ShouldRunEmissiveBloom())
             {
@@ -8411,6 +8592,10 @@ namespace Virtual3D.Draw
             if (hasSceneGeo)
                 RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
             Profiler.EndSample("VK: Transparent User Materials");
+
+            Profiler.BeginSample("VK: Water");
+            RenderWaterSurfaces(cmd, registry, view, vulkanProj);
+            Profiler.EndSample("VK: Water");
 
             // Selection outline on HDR, then ACES, then gizmos on SDR.
             // When a Vulkan post-process (motion blur, SSR, DoF, …) will rebuild SDR on the
@@ -9265,6 +9450,11 @@ namespace Virtual3D.Draw
                     && IsRainHeightSkyProxy(worldAABB, _rainHeightYTop, _rainHeightYBottom, _rainGpu?.MapWorldSize ?? 48f))
                     continue;
                 // Debris / tiny props do not form rain roofs; skip them in the height map.
+                // Moving entities (craft, characters, tumbling props) must not stamp — that
+                // dried the deck under them and smeared puddles. Stationary meshes, including
+                // stopped skeletal craft, still contribute.
+                if (_rainHeightCaptureAllOpaque && renderable.IsMoving)
+                    continue;
                 if (_rainHeightCaptureAllOpaque && renderable.Material is not MaterialTerrain)
                 {
                     float dx = worldAABB.Max.X - worldAABB.Min.X;
@@ -10699,7 +10889,7 @@ namespace Virtual3D.Draw
                     EffectiveVolFar(),
                     blend,
                     _volHistoryValid && GameRenderer.EnableVolumetricTemporal ? 1f : 0f),
-                ResolutionFrame = new Vector4(_rt.RenderWidth, _rt.RenderHeight, _volumetricFrameIndex, 0f)
+                ResolutionFrame = new Vector4(_rt.RenderWidth, _rt.RenderHeight, _volHoldJitter ? 0f : _volumetricFrameIndex, 0f)
             };
             paramsBuffer.Write(0, &ubo, (ulong)sizeof(VolumetricTemporalUBO));
 
@@ -10724,6 +10914,7 @@ namespace Virtual3D.Draw
         private void RenderVolumetricFogECS(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj, Matrix4 invProj, Matrix4 invView, Vector3 cameraPos)
         {
             Profiler.BeginSample("VK: Volumetric Fog");
+            NoteVolumetricCameraCut(view);
 
             // Depth from visibility pass must be visible to integrate compute
             var depthReadBarrier = new ImageMemoryBarrier
@@ -10751,6 +10942,7 @@ namespace Virtual3D.Draw
             }
 
             int volFrame = unchecked(_volumetricFrameIndex++) & 0xFFFF;
+            int jitterFrame = _volHoldJitter ? 0 : volFrame;
             float contrast = Math.Clamp(GameRenderer.VolumetricShadowContrast, 0.5f, 4f);
             var push = new ClusterPushConstants
             {
@@ -10768,7 +10960,7 @@ namespace Virtual3D.Draw
                 VolFar = EffectiveVolFar(),
                 // .x=frame .y=contrast*100 (authoritative) .z=floor*1000
                 GridSize = new Vector3i(
-                    volFrame,
+                    jitterFrame,
                     (int)(contrast * 100f + 0.5f),
                     (int)Math.Clamp(GameRenderer.VolumetricShadowFloor * 1000f, 0f, 150f))
             };
@@ -11814,6 +12006,7 @@ namespace Virtual3D.Draw
                 DestroyTerrainMsaaResources();
                 DestroyForwardMsaaResources();
                 DestroyRefractionGrabResources();
+                DestroyWaterPipeline();
 
                 if (_gridPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gridPipeline, null);
                 if (_gizmoPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gizmoPipeline, null);

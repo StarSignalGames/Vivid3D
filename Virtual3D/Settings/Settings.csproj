@@ -11,10 +11,10 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-    <OutputPath>..\Virtual3D\bin\x64\Debug\net10.0-windows10.0.19041.0\templates\Settings\</OutputPath>
+    <OutputPath>..\Virtual3D\bin\x64\Debug\net11.0-windows10.0.19041.0\templates\Settings\</OutputPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <OutputPath>..\Virtual3D\bin\x64\Release\net10.0-windows10.0.19041.0\templates\Settings\</OutputPath>
+    <OutputPath>..\Virtual3D\bin\x64\Release\net11.0-windows10.0.19041.0\templates\Settings\</OutputPath>
   </PropertyGroup>
 
 </Project>

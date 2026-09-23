@@ -432,7 +432,10 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
     // Keep authored metallic for skeletal — -1 sentinel skipped IBL (hemi@1 vs IBL@envIntensity).
     normalMetallic = vec4(vec3(N) * 0.5 + 0.5, float(metallic));
     float skipEnv = ((instanceFlags & 2u) != 0u) ? 1.0 : 0.0;
-    velocityAO = vec4(vel, skipEnv, float(ao));
+    // AO stays in 0..1. Moving meshes add 2 so the puddle pass can ignore them
+    // without touching bridge pixels (those stay <= 1).
+    float moving = ((instanceFlags & 4u) != 0u) ? 1.0 : 0.0;
+    velocityAO = vec4(vel, skipEnv, float(ao) + moving * 2.0);
     return true;
 }
 

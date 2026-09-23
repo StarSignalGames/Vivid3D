@@ -445,8 +445,11 @@ namespace Virtual3D.Core
             }
             else if (comp is WaterComponent water)
             {
-                att.Summary = $"{water.Width:0.###} x {water.Depth:0.###}  subdiv={water.Subdivisions}";
-                att.Properties.Add(("Size", att.Summary));
+                att.Summary = $"{water.Width:0.###} x {water.Depth:0.###}  subdiv={water.Subdivisions}"
+                    + (water.Infinite ? "  infinite" : "");
+                att.Properties.Add(("Size", $"{water.Width:0.###} x {water.Depth:0.###}"));
+                att.Properties.Add(("Subdivisions", water.Subdivisions.ToString()));
+                att.Properties.Add(("Infinite", water.Infinite.ToString()));
             }
             else if (comp is AnimatorComponent anim)
             {

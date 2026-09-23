@@ -8,6 +8,8 @@ layout(set = 0, binding = 3) uniform sampler2D uPuddle; // R wetness 0-1, G pers
 layout(set = 0, binding = 4) uniform sampler2D uWave;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uOut;
 layout(set = 0, binding = 6) uniform sampler2D uReflect; // HDR before particles (rain must not appear in the mirror)
+layout(set = 0, binding = 7) uniform sampler2D uHist; // previous half-res wet, held-camera only
+layout(set = 0, binding = 8) uniform sampler2D uVelocityAO; // A > 1.5 = moving surface
 
 layout(push_constant) uniform PC
 {
@@ -22,8 +24,15 @@ layout(push_constant) uniform PC
     float uWetness;
     float uHasSsr;
     float uSplashes;
-    vec4 uWetOriginSize; // xy wet origin XZ, z wet worldSize, w unused
+    vec4 uWetOriginSize; // xy wet origin XZ, z wet worldSize, w held-camera history blend
 } pc;
+
+void StorePuddle(ivec2 sp, vec3 rgb, float amt)
+{
+    // No screen-space history. A held blend kept bright dropouts on screen and
+    // left a wet trail on the deck under craft that had already moved.
+    imageStore(uOut, sp, vec4(rgb, amt));
+}
 
 float Hash11(vec2 p)
 {
@@ -119,6 +128,10 @@ vec3 CompositeWetKeepFx(vec2 suv, vec3 sceneCol, vec3 wetCol, float wetAmt)
 {
     vec3 grab = clamp(textureLod(uReflect, suv, 0.0).rgb, vec3(0.0), vec3(16.0));
     vec3 fx = max(sceneCol - grab, vec3(0.0));
+    float sceneL = dot(sceneCol, vec3(0.2126, 0.7152, 0.0722));
+    float grabL = dot(grab, vec3(0.2126, 0.7152, 0.0722));
+    if (grabL < 0.003 && sceneL > 0.04)
+        fx = vec3(0.0);
     return mix(sceneCol, wetCol, wetAmt) + fx * wetAmt;
 }
 
@@ -398,7 +411,9 @@ vec4 SampleReflectedColor(vec3 world, vec3 n, vec3 V, vec2 uv, float waterY)
         float sampledDepth = textureLod(uDepth, ss.xy, 0.0).r;
         if (sampledDepth >= pc.uDepthSky)
             continue;
-        if (ss.z <= sampledDepth)
+        // A depth that merely kisses the surface flips the whole deck between a
+        // bright hit and the dark wet albedo. Require the ray clearly past it.
+        if (ss.z <= sampledDepth + 0.0008)
             continue;
         if (!IsStandingGeo(ss.xy, waterY))
             continue;
@@ -451,7 +466,7 @@ vec4 SampleReflectedColorFree(vec3 world, vec3 n, vec3 V, vec2 uv)
         float dt = pix > 0.05 ? (0.22 * 1.6 / max(pix, 0.4)) : 0.50;
         dt = clamp(dt, 0.10, 0.90);
         t += dt;
-        if (t > 48.0)
+        if (t > 192.0)
             break;
 
         vec3 p = world + R * t;
@@ -470,7 +485,7 @@ vec4 SampleReflectedColorFree(vec3 world, vec3 n, vec3 V, vec2 uv)
         float sampledDepth = textureLod(uDepth, ss.xy, 0.0).r;
         if (sampledDepth >= pc.uDepthSky)
             continue;
-        if (ss.z <= sampledDepth)
+        if (ss.z <= sampledDepth + 0.0008)
             continue;
 
         vec3 hitW = ReconstructWorld(ss.xy, sampledDepth);
@@ -624,6 +639,13 @@ void main()
     vec2 uv = (vec2(sp) + 0.5) / pc.uScreenSize;
     vec3 scene = textureLod(uColor, uv, 0.0).rgb;
     float depth = textureLod(uDepth, uv, 0.0).r;
+    // Nearest tap. A linear sample blends a craft's AO+2 into the deck, and a cine
+    // camera turn makes that halo jump — the wet pass blinked off for a frame or two
+    // at the start and stop of the rotation.
+    ivec2 velSize = textureSize(uVelocityAO, 0);
+    ivec2 velPx = ivec2(clamp(uv * vec2(velSize), vec2(0.0), vec2(velSize) - 1.0));
+    float velA = texelFetch(uVelocityAO, velPx, 0).a;
+    bool movingPx = velA > 1.5 && velA < 4.0;
     // Shape uses Puddle Amount immediately - wetness must not grow puddles after load.
     float cover = clamp(pc.uPuddleAmount, 0.0, 1.0);
     float intensityEarly = clamp(pc.uOriginSize.w, 0.0, 1.0);
@@ -638,21 +660,20 @@ void main()
     float mapSize = max(1.0, pc.uOriginSize.z);
     vec2 hUv = (world.xz - pc.uOriginSize.xy) / mapSize + 0.5;
     hUv.x = 1.0 - hUv.x;
-    if (hUv.x < 0.0 || hUv.x > 1.0 || hUv.y < 0.0 || hUv.y > 1.0)
-    {
-        imageStore(uOut, sp, vec4(0.0));
-        return;
-    }
+    // Do not hard-reject outside the rain map — that wiped every puddle for a frame
+    // when the origin snapped. Clamp for height/wave taps; coverage still runs.
+    bool inMap = hUv.x >= 0.0 && hUv.x <= 1.0 && hUv.y >= 0.0 && hUv.y <= 1.0;
+    vec2 hUvClamped = clamp(hUv, vec2(0.001), vec2(0.999));
 
     ivec2 hSize = textureSize(uHeight, 0);
-    ivec2 hPx = ivec2(clamp(hUv * vec2(hSize), vec2(0.0), vec2(hSize) - 1.0));
+    ivec2 hPx = ivec2(clamp(hUvClamped * vec2(hSize), vec2(0.0), vec2(hSize) - 1.0));
     vec4 hn = texelFetch(uHeight, hPx, 0);
     float coverY = hn.r;
-    bool validH = coverY > -500.0 && coverY < 4000.0;
+    bool validH = inMap && coverY > -500.0 && coverY < 4000.0;
     ivec2 wSize = textureSize(uPuddle, 0);
     ivec2 wPx = (wSize == hSize)
         ? hPx
-        : ivec2(clamp(hUv * vec2(wSize), vec2(0.0), vec2(wSize) - 1.0));
+        : ivec2(clamp(hUvClamped * vec2(wSize), vec2(0.0), vec2(wSize) - 1.0));
     vec2 wetHist = texelFetch(uPuddle, wPx, 0).rg;
     float colWet = clamp(wetHist.r, 0.0, 1.0);
     float persistY = wetHist.g;
@@ -665,21 +686,37 @@ void main()
     float radiusFade = 1.0 - smoothstep(rad * 0.78, rad, distXz);
 
     vec3 geoN = GeoNormal(uv, V);
-    // Live height is the rain roof (player). Shape must match that silhouette
-    // (it was correct before wet ease). colWet only fades 0.8s on that mask —
-    // it must not dry floor pixels the live height map does not cover.
-    bool storedIsLiveRoof = persistOk && validH && abs(persistY - coverY) < 0.12;
-    bool onPersist = persistOk && abs(world.y - persistY) < 1.20;
-    bool underActor = validH && world.y < coverY - 0.08 && geoN.y > 0.28 && !storedIsLiveRoof;
-    bool rainHitFloor = radiusFade > 0.04 && geoN.y > 0.28
-        && (onPersist || underActor || (!persistOk && geoN.y > 0.50));
-    // Outside the live roof, stay wet even if the wet-sim mask is shifted.
-    float visWet = underActor ? colWet : 1.0;
-    if (rainHitFloor && (cover > 0.02 || intensity > 0.02) && visWet > 0.01)
+    float hNy = validH ? hn.b * 2.0 - 1.0 : 0.0;
+    float yGap = validH ? abs(world.y - coverY) : 1000.0;
+    float yBelow = validH ? (coverY - world.y) : 0.0;
+    // Soft coverage only — a hard geoN/height gate missed the floor for a frame,
+    // then the wall path zeroed flat surfaces (vert≈0) and every puddle vanished.
+    // The 0.85m gap caught a one-frame reconstruct miss when a cine camera started
+    // or stopped turning and dropped the deck. A moving craft roof sits well above
+    // that, so it still fails this test.
+    // Deck only. A moving craft is not in the height map, so a wide gap still
+    // matches its roof to the puddle underneath — that painted water on the hull.
+    // Nearest moving mark: the deck is not flagged, so a camera turn can keep
+    // this wide test without blinking the bridge.
+    float heightFloor = (!movingPx && validH) ? (smoothstep(0.40, 0.70, hNy) * (1.0 - smoothstep(2.5, 5.0, yGap))) : 0.0;
+    float geoFloor = movingPx ? 0.0 : smoothstep(0.28, 0.58, geoN.y);
+    float floorW = max(heightFloor, geoFloor);
+    // A 1–2m gap is a camera-turn miss, not a roof. Real ceilings (and a settled
+    // craft stamped into the height map) sit several metres up.
+    float shelterW = (validH && hNy > 0.35) ? smoothstep(4.0, 8.0, yBelow) : 0.0;
+    floorW *= 1.0 - shelterW;
+    // No wet film on a moving hull either. After it has been still for a second
+    // the mark clears and it can take puddles like any other static mesh.
+    if (movingPx)
+    {
+        imageStore(uOut, sp, vec4(0.0));
+        return;
+    }
+    if (radiusFade > 0.04 && floorW > 0.02 && (cover > 0.02 || intensity > 0.02))
     {
         float thresh = mix(0.60, 0.44, cover);
         float blob = 0.0;
-        if (cover > 0.02 && geoN.y > 0.40)
+        if (cover > 0.02)
             blob = smoothstep(thresh - 0.06, thresh + 0.14, PuddleNoise(world.xz));
         // 100% = puddle basins. 50% = wet film (more ground shows through).
         float deep = smoothstep(0.12, 0.48, blob);
@@ -689,19 +726,17 @@ void main()
 
         float facing = clamp(V.y, 0.0, 1.0);
         float graze = 1.0 - smoothstep(0.06, 0.32, facing);
-        float distRip = 1.0 - smoothstep(8.0, 20.0, dist);
-        float waveFade = 1.0 - smoothstep(8.0, 22.0, dist);
+        float distRip = 1.0 - smoothstep(32.0, 80.0, dist);
 
         vec3 rip = RippleGrad(world.xz, pc.uCamPos.w, intensity, dist);
         // Close-range film only — mid/far water still has ripples + reflections.
-        vec4 drop = dist > 16.0
+        vec4 drop = dist > 64.0
             ? vec4(0.0)
             : RaindropFilm(world.xz, pc.uCamPos.w, intensity);
-        vec2 wTexel = 1.0 / vec2(max(textureSize(uWave, 0), ivec2(1)));
-        float wh = clamp(textureLod(uWave, hUv, 0.0).r, -0.18, 0.18);
-        float whx = clamp(textureLod(uWave, hUv + vec2(wTexel.x, 0.0), 0.0).r, -0.18, 0.18);
-        float whz = clamp(textureLod(uWave, hUv + vec2(0.0, wTexel.y), 0.0).r, -0.18, 0.18);
-        vec2 waveG = clamp(vec2(wh - whx, wh - whz) * 18.0, vec2(-0.45), vec2(0.45)) * waveFade;
+        // Procedural ripples only. The shared wave ping-pong was rewritten while the
+        // other frame's puddle still sampled it — that tore basins into dark tiles
+        // and RGB streaks.
+        vec2 waveG = vec2(0.0);
         vec3 n = normalize(vec3(
             -rip.x * 0.28 - waveG.x - drop.x * 0.50,
             1.0,
@@ -710,7 +745,7 @@ void main()
         float fres = pow(1.0 - ndv, 3.2);
 
         float localRip = clamp(length(rip.xy) * 3.2 + abs(rip.z) * 3.6 + length(drop.xy) * 2.2 + length(waveG) * 1.4, 0.0, 1.0);
-        float floorAmt = smoothstep(0.20, 0.55, geoN.y);
+        float floorAmt = floorW;
         float refrStr = 0.11 * localRip * floorAmt;
         vec2 refrUv = uv;
         if (refrStr > 0.002)
@@ -735,9 +770,14 @@ void main()
             }
         }
         vec3 under = clamp(textureLod(uReflect, refrUv, 0.0).rgb, vec3(0.0), vec3(16.0));
+        float underL = dot(under, vec3(0.2126, 0.7152, 0.0722));
+        float sceneL = dot(scene, vec3(0.2126, 0.7152, 0.0722));
+        // A ripple offset that lands on sky or the barrier reads as the puddle vanishing.
+        if (underL > sceneL * 1.15 + 0.04)
+            under = scene;
         float ringVis = (1.0 - graze * 0.45) * mix(0.55, 1.0, distRip);
 
-        vec3 wetAlbedo = under * vec3(0.16, 0.20, 0.24);
+        vec3 wetAlbedo = under * vec3(0.28, 0.32, 0.36);
         float ring = (abs(rip.z) * 0.70 + length(rip.xy) * 0.06 + drop.w * 0.18) * ringVis;
         wetAlbedo *= 1.0 - ring * 0.50;
         wetAlbedo += vec3(0.05, 0.055, 0.06) * ring;
@@ -752,18 +792,26 @@ void main()
         else
         {
             vec4 traced = vec4(0.0);
+            // Geometric normal: ripple/wave tilt retargets the ray every frame and
+            // the flat deck flashes together. Ripples still shade fresnel and rings.
             if (fres > 0.12 || localRip > 0.08)
-                traced = SampleReflectedColor(world, n, V, uv, world.y);
-            float reflAmt = mix(0.16, 0.84, fres) * traced.a * reflScale;
+                traced = SampleReflectedColor(world, geoN, V, uv, world.y);
+            float hitL = dot(traced.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float baseL = dot(wetAlbedo, vec3(0.2126, 0.7152, 0.0722));
+            // Stay darker than the dry road. A full mirror of the concrete is the flicker.
+            float cap = max(baseL * 2.0 + 0.05, 0.12);
+            if (traced.a > 0.0 && hitL > cap)
+                traced.rgb *= cap / max(hitL, 1e-3);
+            float reflAmt = mix(0.08, 0.28, fres) * traced.a * reflScale;
             waterCol = mix(wetAlbedo, traced.rgb, reflAmt);
         }
         float sheen = fres * 0.55 * (1.0 - graze * 0.55) * reflScale;
         waterCol += vec3(0.13, 0.15, 0.16) * sheen;
         waterCol += vec3(0.10, 0.11, 0.12) * mix(0.55, 1.0, fres) * ring * reflScale;
 
-        float mixAmt = clamp(wetMix * radiusFade * visWet, 0.0, 1.0);
+        float mixAmt = clamp(wetMix * radiusFade * floorW, 0.0, 1.0);
         // RGB = wet color, A = mix — full-res resolve composites against scene (half-res path).
-        imageStore(uOut, sp, vec4(waterCol, mixAmt));
+        StorePuddle(sp, waterCol, mixAmt);
         return;
     }
 
@@ -771,29 +819,36 @@ void main()
     // the camera fills the height map and looks like a ceiling.
     if (radiusFade < 0.04)
     {
-        imageStore(uOut, sp, vec4(0.0));
+        StorePuddle(sp, vec3(0.0), 0.0);
         return;
     }
 
     if (geoN.y < -0.50)
     {
-        imageStore(uOut, sp, vec4(0.0));
+        StorePuddle(sp, vec3(0.0), 0.0);
         return;
     }
-    // Keep streaks through shallow tops and crease bevels. Only skip true floors.
+    // Safety: a missed floor gate must not zero the deck. Flat surfaces get a film.
+    if (geoN.y > 0.45)
+    {
+        float film = smoothstep(0.45, 0.70, geoN.y) * radiusFade * 0.55;
+        StorePuddle(sp, scene * vec3(0.18, 0.22, 0.26), film);
+        return;
+    }
+    // Keep streaks through shallow tops and crease bevels.
     float vert = 1.0 - smoothstep(0.70, 0.96, abs(geoN.y));
     if (vert < 0.04)
     {
-        imageStore(uOut, sp, vec4(0.0));
+        StorePuddle(sp, vec3(0.0), 0.0);
         return;
     }
 
     // Far walls / cinematic SSR: cheap wet darken (streaks+SSR dominate the rain GPU cost).
-    if (dist > 22.0 || intensity < 0.04 || pc.uHasSsr > 0.5)
+    if (dist > 88.0 || intensity < 0.04 || pc.uHasSsr > 0.5)
     {
         float farAmt = smoothstep(0.08, 0.38, vert * radiusFade) * (pc.uHasSsr > 0.5 ? 0.42 : 0.35);
         vec3 farCol = scene * vec3(0.46, 0.50, 0.54);
-        imageStore(uOut, sp, vec4(farCol, farAmt));
+        StorePuddle(sp, farCol, farAmt);
         return;
     }
 
@@ -811,7 +866,7 @@ void main()
     vec3 nW = geoN;
     vec2 gn = vec2(0.0);
     // Finite-difference normals only when beads are visible (3× SampleWallDrops).
-    if (dropMask > 0.06 && dist < 18.0)
+    if (dropMask > 0.06 && dist < 72.0)
     {
         float e = 0.0035;
         float cx = SampleWallDrops(world + across * e, geoN, tWall, intensity).x;
@@ -845,5 +900,5 @@ void main()
     }
 
     float wallAmt = smoothstep(0.08, 0.38, wetAmt);
-    imageStore(uOut, sp, vec4(wetCol, wallAmt));
+    StorePuddle(sp, wetCol, wallAmt);
 }

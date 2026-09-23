@@ -2,6 +2,7 @@
 <Project>
   <PropertyGroup>
     <StartPlayerProject>$(MSBuildThisFileDirectory)..\StartPlayer\StartPlayer.vcxproj</StartPlayerProject>
+    <NativeMsBuildExe Condition="'$(NativeMsBuildExe)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\18\Insiders\MSBuild\Current\Bin\MSBuild.exe')">C:\Program Files\Microsoft Visual Studio\18\Insiders\MSBuild\Current\Bin\MSBuild.exe</NativeMsBuildExe>
     <NativeMsBuildExe Condition="'$(NativeMsBuildExe)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe')">C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe</NativeMsBuildExe>
     <NativeMsBuildExe Condition="'$(NativeMsBuildExe)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe')">C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe</NativeMsBuildExe>
     <NativeMsBuildExe Condition="'$(NativeMsBuildExe)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe')">C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe</NativeMsBuildExe>

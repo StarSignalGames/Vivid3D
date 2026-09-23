@@ -306,7 +306,9 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Nested cine currently being applied at <paramref name="parentTime"/>, if any.
+        /// Nested cine under the playhead at <paramref name="parentTime"/>, if any.
+        /// Loads from disk when the clip is not already active (Edit Mode scrub skips
+        /// <see cref="Apply"/>, so Preview Camera still needs the nested tracks).
         /// </summary>
         public bool TryGetNestedAt(float parentTime, out GameCine? nested, out float localTime)
         {
@@ -323,10 +325,41 @@ namespace Virtual3D.World
                 return true;
             }
 
-            return false;
+            if (string.IsNullOrWhiteSpace(clip.CinematicPath))
+                return false;
+
+            string path = ResourceManager.NormalizePath(clip.CinematicPath);
+            if (string.IsNullOrEmpty(path))
+                return false;
+
+            try
+            {
+                nested = ResourceManager.LoadCinematic(path);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CineCinematicTrack] Preview load '{path}' failed: {ex.Message}");
+                nested = null;
+            }
+
+            return nested != null;
         }
 
         public override void Apply(float time, object? context = null)
+        {
+            ApplyClipAt(time, context, scrubPreview: false);
+        }
+
+        /// <summary>
+        /// Parent Edit Mode scrub: start/stop nested clips and fully evaluate every nested
+        /// track (poses, audio scrub, particle scrub, nested-nested clips).
+        /// </summary>
+        public void ApplyForScrub(float time, object? context = null)
+        {
+            ApplyClipAt(time, context, scrubPreview: true);
+        }
+
+        private void ApplyClipAt(float time, object? context, bool scrubPreview)
         {
             if (!IsEnabled || IsMuted)
             {
@@ -356,7 +389,10 @@ namespace Virtual3D.World
                 float local = Math.Min(
                     _activeClip.LocalTimeSeconds(time),
                     Math.Max(0.01f, _activeClip.Duration));
-                _activeCine.ApplyNested(local, context);
+                if (scrubPreview)
+                    _activeCine.ApplyForEditorScrub(local, context);
+                else
+                    _activeCine.ApplyNested(local, context);
             }
 
             _lastApplyTime = time;

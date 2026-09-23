@@ -366,5 +366,20 @@ namespace Virtual3D.World
                 HalfExtents = new Vector3(half)
             };
         }
+
+        /// <summary>
+        /// Infinite water surface (<see cref="WaterComponent"/>) that follows the camera in XZ.
+        /// </summary>
+        public static GraphNode CreateWaterPlane()
+        {
+            var node = new GraphNode { Name = "Water Plane" };
+            var water = node.AddComponent<WaterComponent>();
+            water.Infinite = true;
+            water.Width = 2000f;
+            water.Depth = 2000f;
+            water.Subdivisions = 128;
+            water.RegenerateMesh();
+            return node;
+        }
     }
 }

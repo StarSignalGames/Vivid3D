@@ -404,8 +404,8 @@ void main()
         float layer = p.Extra.y;
         bool nearLayer = layer > 0.5 && layer < 1.5;
         bool farLayer = layer > 1.5;
-        vec3 wrapH = nearLayer ? vec3(7.0, 8.0, 7.0)
-            : (farLayer ? vec3(42.0, 26.0, 42.0) : vec3(22.0, 18.0, 22.0));
+        vec3 wrapH = nearLayer ? vec3(14.0, 16.0, 14.0)
+            : (farLayer ? vec3(84.0, 52.0, 84.0) : vec3(44.0, 36.0, 44.0));
         vec3 wrapC = nearLayer
             ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 1.6, uSim.uCameraPosition.z)
             : (farLayer
@@ -450,7 +450,7 @@ void main()
                 else if (validH && indoor && p.Position.y < groundY + 0.85
                     && uSim.uCameraPosition.y < groundY - 0.08)
                     underRoof = true;
-                if (validH && ny > 0.42 && p.Position.y < groundY + 0.08)
+                if (validH && ny > 0.55 && p.Position.y < groundY - 0.15)
                     hitGround = true;
             }
         }
@@ -673,8 +673,8 @@ void main()
             float layer = p.Extra.y;
             bool nearLayer = layer > 0.5 && layer < 1.5;
             bool farLayer = layer > 1.5;
-            vec3 wrapH = nearLayer ? vec3(7.0, 8.0, 7.0)
-                : (farLayer ? vec3(42.0, 26.0, 42.0) : vec3(22.0, 18.0, 22.0));
+            vec3 wrapH = nearLayer ? vec3(14.0, 16.0, 14.0)
+                : (farLayer ? vec3(84.0, 52.0, 84.0) : vec3(44.0, 36.0, 44.0));
             vec3 wrapC = nearLayer
                 ? vec3(uSim.uCameraPosition.x, uSim.uCameraPosition.y + 1.6, uSim.uCameraPosition.z)
                 : (farLayer
@@ -704,7 +704,7 @@ void main()
                     float ny = hn.b * 2.0 - 1.0;
                     // GPU Rainfall: stored Y is the highest surface in this XZ column.
                     // Ignore steep/noisy hits (foliage cards) so drops still reach the floor.
-                    if (validH && ny > 0.42 && p.Position.y < groundY + 0.08)
+                    if (validH && ny > 0.55 && p.Position.y < groundY - 0.15)
                         hitGround = true;
                 }
             }

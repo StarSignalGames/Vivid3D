@@ -428,7 +428,7 @@ namespace Virtual3D.UI
                             break;
                     }
                 }
-                else if (_hoveredZone.Splitter != null)
+                else if (_hoveredZone.Splitter != null && _hoveredCompassTarget != CompassTarget.None)
                 {
                     bool slotEmpty = (_hoveredZone.SlotIndex == 1 && _hoveredZone.Splitter.Control1 == null)
                         || (_hoveredZone.SlotIndex == 2 && _hoveredZone.Splitter.Control2 == null);
@@ -447,9 +447,7 @@ namespace Virtual3D.UI
                     }
                     else
                     {
-                        CompassTarget target = _hoveredCompassTarget == CompassTarget.None
-                            ? CompassTarget.Center
-                            : _hoveredCompassTarget;
+                        CompassTarget target = _hoveredCompassTarget;
                         UIControl? existing = _hoveredZone.SlotIndex == 1
                             ? _hoveredZone.Splitter.Control1
                             : _hoveredZone.Splitter.Control2;
@@ -732,6 +730,7 @@ namespace Virtual3D.UI
             {
                 RootNode = null;
                 RemoveChild(node);
+                RescueWindowsFrom(node);
                 node.Dispose();
                 FlagLayoutDirty();
                 return;
@@ -762,11 +761,56 @@ namespace Virtual3D.UI
                     parentSplitter.RemoveChild(splitter);
                 }
 
+                RescueWindowsFrom(node);
                 node.Dispose();
+                RescueWindowsFrom(splitter);
                 splitter.Dispose();
                 FlagLayoutDirty();
                 NormalizeDockTree();
             }
+        }
+
+        /// <summary>
+        /// Empty dock nodes are disposed. Any window still parented to them must stay
+        /// floating — disposing the node used to destroy the panel the user just undocked.
+        /// </summary>
+        private void RescueWindowsFrom(UIControl node)
+        {
+            if (node is EditorTabGroup group)
+            {
+                foreach (var win in group.Windows.ToList())
+                {
+                    group.RemoveWindow(win);
+                    KeepRescuedFloating(win);
+                }
+            }
+
+            foreach (var child in node.Children.ToList())
+            {
+                if (child is IWindow win)
+                {
+                    node.RemoveChild(win);
+                    KeepRescuedFloating(win);
+                }
+                else if (child is UIControl ui)
+                    RescueWindowsFrom(ui);
+            }
+        }
+
+        private void KeepRescuedFloating(IWindow win)
+        {
+            win.IsTabbed = false;
+            win.IsVisible = true;
+            win.IsEnabled = true;
+            win.ShowTitleBar = true;
+            win.IsDraggable = true;
+            win.IsResizable = true;
+            win.IsInternal = false;
+            win.Parent = null;
+            if (OwnerUI == null)
+                return;
+            if (!OwnerUI.Roots.Contains(win) && !OwnerUI.EditorRoots.Contains(win))
+                OwnerUI.AddEditorControl(win);
         }
 
         private EditorTabGroup? FindGroupContainingWindow(UIControl? node, IWindow window)

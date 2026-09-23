@@ -99,6 +99,8 @@ namespace Virtual3D.Core
         public static float ActiveCinematicTextPosY { get; set; } = 0.5f;
         /// <summary>Text font size in pixels (re-baked).</summary>
         public static float ActiveCinematicTextFontSize { get; set; } = 48f;
+        /// <summary>Text RGBA color (default white).</summary>
+        public static Vector4 ActiveCinematicTextColor { get; set; } = Vector4.One;
         public static string? ProjectPath { get; set; }
         /// <summary>
         /// Initializes the engine systems for the game.

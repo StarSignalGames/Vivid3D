@@ -855,6 +855,10 @@ namespace Virtual3D.UI
                 return false;
             if (GameUI.DragData is Type dragType && dragType.IsSubclassOf(typeof(UIControl)))
                 return false;
+            // Window undock is completed by IWindow.TryDropOnTarget. A generic OnDrop here
+            // docks into whatever was last hovered and can swallow the panel.
+            if (GameUI.DragData is IWindow)
+                return false;
 
             if (GameUI.DragData is DragContent)
             {

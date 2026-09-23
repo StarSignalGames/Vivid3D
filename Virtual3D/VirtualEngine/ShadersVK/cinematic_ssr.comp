@@ -51,7 +51,10 @@ float FresnelSchlick(float cosTheta, float F0) {
 }
 
 vec3 ViewToWorldDir(vec3 v) {
-    return normalize(transpose(mat3(push.uView)) * v);
+    // transpose(view) is not the world basis once the camera pitches (column 2
+    // diverges). A held opening shot then flips the reflected sky between the
+    // sun and the ground, and the glossy mesh flashes bright.
+    return normalize(inverse(mat3(push.uView)) * v);
 }
 
 vec3 SampleSky(vec3 viewReflect) {
@@ -147,7 +150,7 @@ void main() {
     // AAA Self-Intersection Defense #1: Advance ray start by 5cm along reflectDir
     // This completely clears normal map micro-bumps, roughness perturbations, and grazing floor depth undulations
     vec3 vsRayStart   = viewPos + reflectDir * 0.05;
-    float maxDistance = 100.0;
+    float maxDistance = 200.0;
     vec3 vsRayEnd     = viewPos + reflectDir * maxDistance;
 
     // Clip ray to near plane (z = -0.1 in OpenGL view space)

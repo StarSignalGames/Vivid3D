@@ -42,7 +42,10 @@ void main()
     fade = clamp(fade, 0.15, 2.0);
     float dt = clamp(pc.uPrevOriginDt.w, 0.0, fade);
     float raining = step(0.02, pc.uIntensityTau.x);
-    float block = 0.08;
+    // Local curb / prop = roof. A multi-metre drop (bridge over water) is another
+    // level — keep the deck wet so the wet mask cannot empty the whole road.
+    float block = 0.35;
+    float levelBreak = 6.0;
 
     vec2 origin = pc.uOriginSize.xy;
     float mapSize = max(pc.uOriginSize.z, 1.0);
@@ -97,12 +100,12 @@ void main()
             if (hU > -500.0) nMin = min(nMin, hU);
         }
         ground = nMin;
-        roof = h > nMin + block;
+        roof = h > nMin + block && h < nMin + levelBreak;
     }
     else
     {
         ground = hist.g;
-        roof = h > ground + block;
+        roof = h > ground + block && h < ground + levelBreak;
         if (!roof)
             ground = h;
     }

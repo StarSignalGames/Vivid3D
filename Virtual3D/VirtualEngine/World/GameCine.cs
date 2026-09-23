@@ -141,6 +141,17 @@ namespace Virtual3D.World
         [JsonIgnore]
         public static bool SuppressOneShotEvents { get; private set; }
 
+        /// <summary>Run <paramref name="action"/> without one-shot tracks firing (editor scrub preview).</summary>
+        public static void RunWithSuppressedOneShots(Action action)
+        {
+            if (action == null)
+                return;
+            bool prev = SuppressOneShotEvents;
+            SuppressOneShotEvents = true;
+            try { action(); }
+            finally { SuppressOneShotEvents = prev; }
+        }
+
         /// <summary>
         /// True while <see cref="FinishPlayback"/> is tearing down after applying the end time.
         /// Continuous tracks (3D nodes, etc.) should keep their final evaluated state instead of
@@ -826,6 +837,65 @@ namespace Virtual3D.World
         {
             CurrentTime = Math.Max(0f, localTime);
             ApplyAllTracks(CurrentTime, context);
+        }
+
+        /// <summary>
+        /// Full editor scrub of this cinematic: every audible track (poses, PP, sprites,
+        /// audio scrub, particle one-shot scrub, and nested cinematic clips).
+        /// Game-event tracks are skipped so scrubbing does not fire gameplay.
+        /// Used when a parent timeline scrub applies sub-cines under Edit Mode.
+        /// </summary>
+        public void ApplyForEditorScrub(float time, object? context = null)
+        {
+            CurrentTime = Math.Max(0f, time);
+            object? effectiveContext = context ?? this;
+            if (effectiveContext is CinePlaybackContext playbackCtx)
+                playbackCtx.Cinematic = this;
+
+            GameManager.ActiveCinematic = this;
+            if (effectiveContext is CinePlaybackContext playbackCtx2)
+                GameManager.ActiveCinematicContext = playbackCtx2;
+
+            // Poses / visuals / audio first so one-shot scrub can sample world matrices.
+            foreach (var track in Tracks)
+            {
+                if (track is CineCinematicTrack or CineParticleOneShotTrack or CineGameEventTrack)
+                    continue;
+                if (!IsTrackAudible(track))
+                    continue;
+
+                track.Apply(CurrentTime, effectiveContext);
+
+                if (IsAudioScrubbing && track is CineAudioTrack or CineNarrationTrack)
+                    track.ScrubAudio(CurrentTime, effectiveContext);
+            }
+
+            void ApplyPosesAt(float poseTime)
+            {
+                foreach (var track in Tracks)
+                {
+                    if (track is not (Cine3DNodeTrack or CineSkeletalAnimTrack
+                        or CineCameraTrack or CineCameraShotTrack))
+                        continue;
+                    if (!IsTrackAudible(track))
+                        continue;
+                    track.Apply(poseTime, effectiveContext);
+                }
+            }
+
+            foreach (var track in Tracks)
+            {
+                if (track is CineParticleOneShotTrack oneShot && IsTrackAudible(track))
+                    oneShot.ScrubPreview(CurrentTime, effectiveContext, ApplyPosesAt);
+            }
+
+            foreach (var track in Tracks)
+            {
+                if (track is CineCinematicTrack cinematicTrack && IsTrackAudible(track))
+                    cinematicTrack.ApplyForScrub(CurrentTime, effectiveContext);
+            }
+
+            Virtual3D.Audio.GameAudio.SyncListenerForFrame();
         }
 
         /// <summary>

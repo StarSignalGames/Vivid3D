@@ -35,6 +35,7 @@ layout(push_constant) uniform Constants {
     mat4 uViewProj;
     mat4 uView;
     mat4 uPrevViewProj;
+    vec4 uClipPlane; // xyz=0 disables
 } push;
 
 layout(location = 0) flat out uint vInstanceID;
@@ -45,6 +46,7 @@ layout(location = 4) out vec3 vViewPos;
 layout(location = 5) out vec4 vCurrClip;
 layout(location = 6) out vec4 vPrevClip;
 layout(location = 7) out vec2 vLightmapUV;
+layout(location = 8) out float vPlaneClip;
 
 vec3 DecodePackedVec(uint packed) {
     return vec3(float(packed & 1023u), float((packed >> 10u) & 1023u), float((packed >> 20u) & 1023u)) / 1023.0 * 2.0 - 1.0;
@@ -66,6 +68,9 @@ void main() {
     vViewPos = (push.uView * worldPos).xyz;
     vCurrClip = push.uViewProj * worldPos;
     vPrevClip = push.uPrevViewProj * (instance.prevModel * vec4(pos, 1.0));
+    vPlaneClip = dot(push.uClipPlane.xyz, push.uClipPlane.xyz) > 1e-8
+        ? dot(worldPos, push.uClipPlane)
+        : 1.0;
 
     vec3 modelNormal = DecodePackedVec(vBuf[gl_VertexIndex].packedNormal);
     vec3 modelTangent = DecodePackedVec(vBuf[gl_VertexIndex].packedTangent);

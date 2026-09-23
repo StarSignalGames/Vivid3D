@@ -33,17 +33,23 @@ cbuffer PushConstants : register(b0)
     float  uMoonPhase;
     float  uNightFactor;
     float  uStarSeed;
-    float  uPad0;
-    float  uPad1;
+    float  uNearPlane;
+    float  uFarPlane;
 };
 
 struct PSInput
 {
     float4 position : SV_Position;
-    float3 vRayDir : TEXCOORD0;
+    noperspective float3 vRayDir : TEXCOORD0;
 };
 
-float4 main(PSInput input) : SV_Target0
+struct PSOutput
+{
+    float4 color : SV_Target0;
+    float depth : SV_Depth;
+};
+
+PSOutput main(PSInput input)
 {
     float3 ray = normalize(input.vRayDir);
     float3 skyColor;
@@ -91,9 +97,16 @@ float4 main(PSInput input) : SV_Target0
     {
         float2 froxelUV = input.position.xy / uResolution;
         float4 froxelSample = uFroxelVolume.Sample(uFroxelVolume_s, float3(froxelUV, 1.0));
-        volumetricLight = froxelSample.rgb;
-        transmittance = froxelSample.a;
+        bool empty = froxelSample.a < 1e-4 && dot(froxelSample.rgb, froxelSample.rgb) < 1e-8;
+        if (!empty) {
+            volumetricLight = froxelSample.rgb;
+            transmittance = max(froxelSample.a, 0.0);
+        }
     }
 
-    return float4(volumetricLight + skyColor * transmittance, 1.0);
+    PSOutput o;
+    o.color = float4(volumetricLight + skyColor * transmittance, 1.0);
+    // Far plane after the [0,1] z remap so the cube does not cover distant geometry.
+    o.depth = 1.0;
+    return o;
 }

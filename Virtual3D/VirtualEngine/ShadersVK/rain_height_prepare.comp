@@ -59,8 +59,15 @@ void main()
     float cliff = 0.0;
     if (valid)
     {
-        float dx = ((hR > -500.0 ? hR : h) - (hL > -500.0 ? hL : h)) / max(texelWorld * 2.0, 1e-3);
-        float dz = ((hU > -500.0 ? hU : h) - (hD > -500.0 ? hD : h)) / max(texelWorld * 2.0, 1e-3);
+        // Ignore neighbors that are another level (river under a bridge). Using them
+        // tilted the deck normal and the puddle floor gate rejected the whole road.
+        float maxStep = 1.25;
+        float hLm = (hL > -500.0 && abs(hL - h) < maxStep) ? hL : h;
+        float hRm = (hR > -500.0 && abs(hR - h) < maxStep) ? hR : h;
+        float hDm = (hD > -500.0 && abs(hD - h) < maxStep) ? hD : h;
+        float hUm = (hU > -500.0 && abs(hU - h) < maxStep) ? hU : h;
+        float dx = (hRm - hLm) / max(texelWorld * 2.0, 1e-3);
+        float dz = (hUm - hDm) / max(texelWorld * 2.0, 1e-3);
         n = normalize(vec3(-dx, 1.0, -dz));
         float jump = 0.0;
         if (hL > -500.0) jump = max(jump, abs(hL - h));

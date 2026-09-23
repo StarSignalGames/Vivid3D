@@ -142,8 +142,8 @@ namespace Virtual3D.Graphics.DX12
             public float MoonPhase;
             public float NightFactor;
             public float StarSeed;
-            public float Pad0;
-            public float Pad1;
+            public float NearPlane;
+            public float FarPlane;
         }
 
         private readonly struct MeshGpu
@@ -781,10 +781,10 @@ namespace Virtual3D.Graphics.DX12
                     DepthFormat = GPUFormat.D32Sfloat,
                     HasDepth = true,
                     DepthTest = true,
-                    DepthWrite = false,
+                    DepthWrite = true,
                     DepthCompare = CompareOp.LessOrEqual,
-                    // Cube verts sit outside the near plane; clip would kill the sky fill.
-                    DisableDepthClip = true,
+                    // Fullscreen triangle sits at z = 1. Depth clip is unused.
+                    DisableDepthClip = false,
                     Topology = PrimitiveTopology.TriangleList,
                     Cull = CullMode.None,
                     Blend = BlendState.Opaque,
@@ -1942,7 +1942,7 @@ namespace Virtual3D.Graphics.DX12
             var push = new SkyboxPush
             {
                 Projection = vulkanProj,
-                View = view.ClearTranslation(),
+                View = SkyViewBasis(view),
                 Resolution = new Vector2(gb.Width, gb.Height),
                 FroxelGridZ = 0,
                 EnvironmentMode = envMode,
@@ -1962,15 +1962,35 @@ namespace Virtual3D.Graphics.DX12
                 MoonPhase = cel.MoonPhase,
                 NightFactor = cel.NightFactor,
                 StarSeed = PbrSkySettings.StarSeed,
-                Pad0 = 0f,
-                Pad1 = 0f
+                NearPlane = Math.Max(GameRenderer.NearPlane, 0.05f),
+                FarPlane = Math.Max(GameRenderer.FarPlane, GameRenderer.NearPlane + 1f)
             };
             cmd.PushConstants(_skyboxPipeline, ShaderStage.Vertex | ShaderStage.Fragment, 0, (uint)sizeof(SkyboxPush), &push);
-            cmd.Draw(36);
+            cmd.Draw(3);
             cmd.EndRendering();
             cmd.TransitionTexture(gb.Color, ResourceState.ColorAttachment, ResourceState.ShaderRead);
             cmd.TransitionTexture(gb.Depth, ResourceState.DepthRead, ResourceState.ShaderRead);
             _skyboxFilledHdr = true;
+        }
+
+        /// <summary>
+        /// Rows are the camera right, up, and view-+Z axes. The sky vertex shader reads
+        /// them as columns. The raw view matrix points that ray into the ground once pitched.
+        /// </summary>
+        private static Matrix4 SkyViewBasis(Matrix4 view)
+        {
+            Matrix4 inv = Matrix4.Invert(view.ClearTranslation());
+            Vector3 right = inv.Row0.Xyz;
+            Vector3 up = inv.Row1.Xyz;
+            Vector3 back = inv.Row2.Xyz;
+            right = right.LengthSquared > 1e-8f ? Vector3.Normalize(right) : Vector3.UnitX;
+            up = up.LengthSquared > 1e-8f ? Vector3.Normalize(up) : Vector3.UnitY;
+            back = back.LengthSquared > 1e-8f ? Vector3.Normalize(back) : Vector3.UnitZ;
+            return new Matrix4(
+                right.X, right.Y, right.Z, 0f,
+                up.X, up.Y, up.Z, 0f,
+                back.X, back.Y, back.Z, 0f,
+                0f, 0f, 0f, 1f);
         }
 
         /// <summary>

@@ -1347,11 +1347,11 @@ namespace Virtual3D.Draw
             _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
 
             // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
-            // not fully ping-ponged. Waiting only the last submit left the other slot's
-            // async compute / instance buffers live — gizmo drags then memcpy'd over
-            // them and aborted with 0xC0000409. UI already presented; this stalls 3D kick.
-            // Shared GPU slots: skip during offline export capture (uses an isolated offscreen RT).
-            if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass && !GameManager.CineExportInProgress)
+            // not fully ping-ponged. Fullscreen play used to skip this wait, so the next
+            // frame's memcpy landed on buffers the previous frame was still drawing —
+            // the bridge and rain popped. Editor play already waited, which is why it
+            // flickered less.
+            if (!SkipRaytracePass && !GameManager.CineExportInProgress)
             {
                 Profiler.BeginSample("CPU: Wait GPU Slot Before Bake");
                 try

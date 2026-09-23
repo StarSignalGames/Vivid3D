@@ -78,9 +78,29 @@ float FresnelSchlick(float cosTheta, float F0)
     return F0 + (1.0 - F0) * pow(max(1.0 - cosTheta, 0.0), 5.0);
 }
 
+float3x3 InverseViewBasis(float3x3 m)
+{
+    // _mn is row m, column n. transpose(view) is wrong once the camera pitches.
+    float d = m._11 * (m._22 * m._33 - m._23 * m._32)
+            - m._12 * (m._21 * m._33 - m._23 * m._31)
+            + m._13 * (m._21 * m._32 - m._22 * m._31);
+    float invd = abs(d) > 1e-8 ? 1.0 / d : 0.0;
+    float3x3 r;
+    r._11 =  (m._22 * m._33 - m._23 * m._32) * invd;
+    r._12 = -(m._12 * m._33 - m._13 * m._32) * invd;
+    r._13 =  (m._12 * m._23 - m._13 * m._22) * invd;
+    r._21 = -(m._21 * m._33 - m._23 * m._31) * invd;
+    r._22 =  (m._11 * m._33 - m._13 * m._31) * invd;
+    r._23 = -(m._11 * m._23 - m._13 * m._21) * invd;
+    r._31 =  (m._21 * m._32 - m._22 * m._31) * invd;
+    r._32 = -(m._11 * m._32 - m._12 * m._31) * invd;
+    r._33 =  (m._11 * m._22 - m._12 * m._21) * invd;
+    return r;
+}
+
 float3 ViewToWorldDir(float3 v)
 {
-    return normalize(mul((float3x3)transpose(uView), v));
+    return normalize(mul(InverseViewBasis((float3x3)uView), v));
 }
 
 float3 SampleSky(float3 viewReflect)
@@ -196,7 +216,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     // AAA Self-Intersection Defense #1: Advance ray start by 5cm along reflectDir
     // This completely clears normal map micro-bumps, roughness perturbations, and grazing floor depth undulations
     float3 vsRayStart = viewPos + reflectDir * 0.05;
-    float maxDistance = 100.0;
+    float maxDistance = 200.0;
     float3 vsRayEnd = viewPos + reflectDir * maxDistance;
 
     // Clip ray to near plane (z = -0.1 in OpenGL view space)

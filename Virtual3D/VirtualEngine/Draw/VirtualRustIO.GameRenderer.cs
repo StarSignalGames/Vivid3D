@@ -487,13 +487,14 @@ namespace Virtual3D.Draw
 
         // ── Vis buffer pass structs (mirror rust/vulkan/raster/vis_buffer.rs) ───────
 
-        /// Mirrors Rust `VisPushConstants` (3 × mat4 = 192 bytes).
+        /// Mirrors Rust `VisPushConstants` (3 × mat4 + clip vec4 = 208 bytes).
         [StructLayout(LayoutKind.Sequential)]
         public unsafe struct VisPushConstantsRust
         {
             public fixed float ViewProj[16];
             public fixed float View[16];
             public fixed float PrevViewProj[16];
+            public float ClipPlaneX, ClipPlaneY, ClipPlaneZ, ClipPlaneW;
         }
 
         /// Mirrors Rust `VisSubPass`.

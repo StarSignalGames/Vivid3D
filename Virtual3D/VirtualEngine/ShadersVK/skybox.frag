@@ -2,8 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "atmosphere_common.glsl"
+#include "volumetric_common.glsl"
 
-layout (location = 0) in vec3 vRayDir;
+layout (location = 0) noperspective in vec3 vRayDir;
 layout (location = 0) out vec4 outColor;
 
 layout (set = 0, binding = 0) uniform samplerCube uSkybox;
@@ -33,6 +34,8 @@ layout(push_constant) uniform Constants {
     float uStarSeed;
     float uMsaaSamples; // 1 = off; 2/4/8 = scene MSAA
     float uPad1;
+    float uNearPlane;
+    float uFarPlane;
 } push;
 
 float SkyCoverage()
@@ -93,10 +96,39 @@ void main()
     float transmittance = 1.0;
     if (push.uFroxelGridZ > 0) {
         vec2 froxelUV = gl_FragCoord.xy / push.uResolution;
-        // Far integrated slice = full ray contribution through the froxel volume
-        vec4 froxelSample = texture(uFroxelVolume, vec3(froxelUV, 1.0));
-        volumetricLight = froxelSample.rgb;
-        transmittance = froxelSample.a;
+        // This pixel is sky. A mesh-centered froxel stops its ray early and leaves
+        // a low-res halo; only sky-centered cells may tint this pixel. z=1 keeps
+        // the same far-edge sample as before (do not switch to the slice center).
+        float skyDepth = 1.0;
+        int msaa = int(push.uMsaaSamples + 0.5);
+        if (msaa <= 1) {
+            ivec2 p = ivec2(gl_FragCoord.xy);
+            skyDepth = texelFetch(uDepth1x, p, 0).r;
+        }
+        vec4 froxelSample = sampleFroxelMatched(uFroxelVolume, uDepth1x, froxelUV, 1.0, skyDepth);
+        // Cleared volume is (0,0,0,0). Treating that as T=1 shows the raw HDR,
+        // which tonemaps white for one frame when the opening shot looks up.
+        // T=0 was the black frame. A mid transmittance stays in the fogged range.
+        bool empty = froxelSample.a < 1e-4 && dot(froxelSample.rgb, froxelSample.rgb) < 1e-8;
+        if (empty) {
+            transmittance = mix(0.62, 0.34, clamp(ray.y, 0.0, 1.0));
+        } else {
+            volumetricLight = froxelSample.rgb;
+            transmittance = max(froxelSample.a, 0.0);
+        }
+        // Cut frame: history was dropped, so this integrate is unsmoothed. An
+        // un-extinguished sample (T near 1) or a raw sun spike whites the sky.
+        if (push.uPad1 > 0.5) {
+            float capT = mix(0.62, 0.34, clamp(ray.y, 0.0, 1.0));
+            if (transmittance > 0.82) {
+                volumetricLight *= capT / max(transmittance, 1e-3);
+                transmittance = capT;
+            }
+            float skyL = max(dot(skyColor, vec3(0.2126, 0.7152, 0.0722)), 0.05);
+            float volL = dot(volumetricLight, vec3(0.2126, 0.7152, 0.0722));
+            if (volL > skyL)
+                volumetricLight *= skyL / volL;
+        }
     }
 
     float skyW = SkyCoverage();

@@ -1,3 +1,5 @@
+09/2026 - Create > Water > Water Plane: WaterComponent with Infinite camera follow, drawn by a Vulkan water pass (refraction grab + IBL)
+09/2026 - GraphNode.Moving: world-pose motion flag that stays true for 1s after the node stops; rain height skips Moving meshes so a flying craft does not stamp the deck
 09/2026 - Mesh Edit Mode: lock picking to the selected node subtree; Mesh Editor (Vertex/Lines/Triangles); LMB/Shift+LMB; wire overlay; Render menu Wireframe/Shaded/Textured+Lit
 09/2026 - DigitalGlitchFilter: periodic fullscreen data-link glitches (slice tears, RGB split, scanlines) for menus/logos
 09/2026 - GUI-wide Use Opacity / Opacity (0–1) on .ui documents; off by default; Draw2D multiplies vertex alpha

@@ -1606,7 +1606,7 @@ namespace Virtual3D.Core
                     if (scene.RenderSettings.RainWind != null)
                         RainWeatherSettings.Wind = scene.RenderSettings.RainWind.ToVector3();
                     RainWeatherSettings.PuddleAmount = Math.Clamp(scene.RenderSettings.RainPuddleAmount, 0f, 1f);
-                    RainWeatherSettings.PuddleRadius = Math.Clamp(scene.RenderSettings.RainPuddleRadius, 4f, 160f);
+                    RainWeatherSettings.PuddleRadius = Math.Clamp(scene.RenderSettings.RainPuddleRadius, 4f, 400f);
                     RainWeatherSettings.PuddleFadeSeconds = Math.Clamp(scene.RenderSettings.RainPuddleFadeSeconds, 0.15f, 8f);
                     RainWeatherSettings.IndoorOcclusion = scene.RenderSettings.RainIndoorOcclusion;
                     RainWeatherSettings.Splashes = scene.RenderSettings.RainSplashes;
@@ -2409,6 +2409,8 @@ namespace Virtual3D.Core
                 data.Properties["Width"] = water.Width;
                 data.Properties["Depth"] = water.Depth;
                 data.Properties["Subdivisions"] = water.Subdivisions;
+                data.Properties["Infinite"] = water.Infinite;
+                data.Properties["NormalMapPath"] = water.NormalMapPath ?? "";
             }
             else if (comp is AnimatorComponent animator)
             {
@@ -3409,9 +3411,13 @@ namespace Virtual3D.Core
                         {
                             var comp = new WaterComponent();
                             comp.IsEnabled = data.IsEnabled;
-                            comp.Width = GetPropFloat(data.Properties, "Width", 100.0f);
-                            comp.Depth = GetPropFloat(data.Properties, "Depth", 100.0f);
-                            comp.Subdivisions = GetPropInt(data.Properties, "Subdivisions", 150);
+                            comp.Infinite = GetPropBool(data.Properties, "Infinite", false);
+                            comp.Width = GetPropFloat(data.Properties, "Width", 2000.0f);
+                            comp.Depth = GetPropFloat(data.Properties, "Depth", 2000.0f);
+                            comp.Subdivisions = GetPropInt(data.Properties, "Subdivisions", 128);
+                            string nrm = GetPropString(data.Properties, "NormalMapPath");
+                            if (!string.IsNullOrWhiteSpace(nrm))
+                                comp.NormalMapPath = nrm;
                             return comp;
                         }
 

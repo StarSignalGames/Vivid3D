@@ -451,6 +451,15 @@ namespace Virtual3D.World
             {
                 if (base.IsActive == value) return;
                 base.IsActive = value;
+                if (value)
+                {
+                    // Becoming active is not travel. A fresh baseline keeps the bridge
+                    // in the rain height map instead of flickering out for a second.
+                    _movingPoseInitialized = false;
+                    _movingInitFrame = -1;
+                    _movingHoldSeconds = 0f;
+                    Moving = false;
+                }
                 NotifySceneGraphStateChanged(this);
             }
         }
@@ -760,13 +769,35 @@ namespace Virtual3D.World
         [Browsable(false)]
         public bool HasMoved { get; set; } = true;
 
+        /// <summary>
+        /// True while this node's world pose is changing, and for one second after it stops.
+        /// Rain height / puddles treat <see cref="Moving"/> meshes as absent so a craft does not
+        /// stamp a roof or pick up the deck puddles until it has actually settled.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Transform")]
+        [Description("True while this node's world pose is changing, and for one second after it stops.")]
+        public bool Moving { get; private set; }
+
+        /// <summary>Seconds of stillness required before <see cref="Moving"/> clears.</summary>
+        private const float MovingSettleSeconds = 1f;
+        private float _movingHoldSeconds;
+        private bool _movingPoseInitialized;
+        private long _movingInitFrame = -1;
+
         public void UpdateWorldTransform(Matrix4 parentMatrix)
         {
             // Only update PrevWorldMatrix once per frame to prevent corruption from multiple passes
-            if (_lastSyncFrame != Renderer.FrameCount)
+            bool newFrame = _lastSyncFrame != Renderer.FrameCount;
+            if (newFrame)
             {
                 PrevWorldMatrix = _worldMatrix;
                 _lastSyncFrame = Renderer.FrameCount;
+                float dt = GameManager.DeltaTime;
+                if (dt <= 0f || dt > 0.25f)
+                    dt = 1f / 60f;
+                if (_movingHoldSeconds > 0f)
+                    _movingHoldSeconds = Math.Max(0f, _movingHoldSeconds - dt);
             }
 
             Matrix4 oldMatrix = _worldMatrix;
@@ -778,6 +809,21 @@ namespace Virtual3D.World
                 HasMoved = true;
                 if (_renderableCount > 0) BVHDirty = true;
             }
+
+            // First sync (and the rest of that frame) only stores a baseline so
+            // activation does not look like travel. After that, any world-pose change
+            // counts — including a cinematic write later in the same frame. Those used
+            // to be ignored, so a flying craft stayed "still" and kept stamping rain.
+            bool pastBaseline = _movingPoseInitialized && Renderer.FrameCount != _movingInitFrame;
+            if (!_movingPoseInitialized)
+            {
+                _movingPoseInitialized = true;
+                _movingInitFrame = Renderer.FrameCount;
+            }
+            else if (pastBaseline && (PrevWorldMatrix != _worldMatrix || (!newFrame && matrixChanged)))
+                _movingHoldSeconds = MovingSettleSeconds;
+
+            Moving = _movingHoldSeconds > 0f;
 
             foreach (var child in Children)
             {

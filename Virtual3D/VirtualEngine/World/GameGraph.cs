@@ -2198,6 +2198,11 @@ namespace Virtual3D.World
                 Mesh? mesh = null;
                 if (comp is StaticMeshComponent sm) mesh = sm.Mesh;
                 else if (comp is SkeletalMeshComponent sk) mesh = sk.Mesh;
+                else if (comp is WaterComponent water)
+                {
+                    water.RefreshWorldAABB();
+                    continue;
+                }
 
                 if (mesh == null)
                     continue;
@@ -2220,7 +2225,7 @@ namespace Virtual3D.World
 
             foreach (var component in node.Components)
             {
-                if (component.IsEnabled && (component is StaticMeshComponent || component is SkeletalMeshComponent))
+                if (component.IsEnabled && (component is StaticMeshComponent || component is SkeletalMeshComponent || component is WaterComponent))
                 {
                     components.Add(component);
                 }
@@ -2300,6 +2305,7 @@ namespace Virtual3D.World
                         ecs.Renderables[component.EntityID].UseODO = smc.Owner.UseODO;
                         ecs.Renderables[component.EntityID].EnvironmentMapping = smc.Owner.EnvironmentMapping;
                         ecs.Renderables[component.EntityID].IsSkeletal = false;
+                        ecs.Renderables[component.EntityID].IsMoving = smc.Owner.Moving;
                         ecs.Renderables[component.EntityID].CastShadows =
                             smc.CastShadows && smc.Owner.CastShadows;
                     }
@@ -2319,6 +2325,7 @@ namespace Virtual3D.World
                         ecs.Renderables[component.EntityID].UseODO = smc.Owner.UseODO;
                         ecs.Renderables[component.EntityID].EnvironmentMapping = smc.Owner.EnvironmentMapping;
                         ecs.Renderables[component.EntityID].IsSkeletal = false;
+                        ecs.Renderables[component.EntityID].IsMoving = smc.Owner.Moving;
                         ecs.Renderables[component.EntityID].SkeletalComp = null;
                         ecs.Renderables[component.EntityID].CastShadows =
                             smc.CastShadows && smc.Owner.CastShadows;
@@ -2345,6 +2352,7 @@ namespace Virtual3D.World
                         ecs.Renderables[component.EntityID].UseODO = skRoot.UseODO;
                         ecs.Renderables[component.EntityID].EnvironmentMapping = skRoot.EnvironmentMapping;
                         ecs.Renderables[component.EntityID].IsSkeletal = true;
+                        ecs.Renderables[component.EntityID].IsMoving = skRoot.Moving;
                         ecs.Renderables[component.EntityID].BoneOffset = sk.BoneOffset;
                         ecs.Renderables[component.EntityID].SkeletalComp = sk;
                         ecs.Renderables[component.EntityID].CastShadows = skRoot.CastShadows;
@@ -2371,6 +2379,7 @@ namespace Virtual3D.World
                         ecs.Renderables[component.EntityID].UseODO = skRoot.UseODO;
                         ecs.Renderables[component.EntityID].EnvironmentMapping = skRoot.EnvironmentMapping;
                         ecs.Renderables[component.EntityID].IsSkeletal = true;
+                        ecs.Renderables[component.EntityID].IsMoving = skRoot.Moving;
                         ecs.Renderables[component.EntityID].BoneOffset = sk.BoneOffset;
                         ecs.Renderables[component.EntityID].SkeletalComp = sk;
                         ecs.Renderables[component.EntityID].CastShadows = skRoot.CastShadows;

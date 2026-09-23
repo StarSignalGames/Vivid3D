@@ -485,7 +485,7 @@ void main()
     // Material AO preserves authored cavity detail. GTAO adds dynamic, screen-space
     // contact occlusion and is intentionally applied to ambient/IBL only.
     float gtao = texture(uGtao, (vec2(gbufCoord) + 0.5) / vec2(textureSize(uGAlbedoRough, 0))).r;
-    float ao = velAO.a * gtao;
+    float ao = min(velAO.a, 1.0) * gtao;
     metallic = clamp(metallic, 0.0, 1.0);
     roughness = clamp(roughness, 0.04, 1.0);
 
@@ -535,7 +535,10 @@ void main()
     if (push.uFroxelGridZ > 0) {
         vec2 froxelUV = vec2(depthCoord) / vec2(fullResX, fullResY);
         float sliceZ  = froxelLinearDepthToSliceZ(stableZ, push.uVolNear, push.uVolFar);
-        vec4 froxelSample = texture(uFroxelVolume, vec3(froxelUV, clamp(sliceZ, 0.0, 1.0)));
+        // Cell-center occlusion is one depth for the whole froxel. At a silhouette
+        // that depth is the other side, which draws a low-res outline. Matching
+        // taps leave interior fog and lighting on the same bilinear sample.
+        vec4 froxelSample = sampleFroxelMatched(uFroxelVolume, uGDepth, froxelUV, sliceZ, depth);
         volumetricLight = froxelSample.rgb;
         transmittance   = froxelSample.a;
     }

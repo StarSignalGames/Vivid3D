@@ -70,6 +70,82 @@ float spotDistanceAttenuation(float dist, float range) {
     return t * t;
 }
 
+// Same surface, or both sky. A large inverse-depth jump is a silhouette:
+// that froxel was integrated against the other side and must not bleed.
+bool froxelCellMatchesPixel(float pixelRaw, float cellRaw) {
+    bool pixelSky = pixelRaw >= 0.999999;
+    bool cellSky = cellRaw >= 0.999999;
+    if (pixelSky || cellSky)
+        return pixelSky == cellSky;
+    float a = max(1.0 - pixelRaw, 1e-6);
+    float b = max(1.0 - cellRaw, 1e-6);
+    float ratio = a > b ? a / b : b / a;
+    return ratio < 1.8;
+}
+
+// Bilinear froxel sample that drops taps whose cell-center depth is a different
+// surface. Interior pixels (all four taps match) stay the hardware bilinear.
+// Silhouette pixels use only the matching cell, then a 5×5 search.
+vec4 sampleFroxelMatched(sampler3D froxel, sampler2D depthTex, vec2 fragUV, float sliceZ, float pixelRaw) {
+    ivec2 grid = max(textureSize(froxel, 0).xy, ivec2(1));
+    vec2 gridF = vec2(grid);
+    vec2 tc = fragUV * gridF - 0.5;
+    ivec2 base = ivec2(floor(tc));
+    vec2 f = tc - vec2(base);
+    float z = clamp(sliceZ, 0.0, 1.0);
+
+    vec4 acc = vec4(0.0);
+    float wsum = 0.0;
+    vec4 fallback = vec4(0.0);
+    float bestW = -1.0;
+
+    for (int j = 0; j < 2; j++) {
+        for (int i = 0; i < 2; i++) {
+            ivec2 c = base + ivec2(i, j);
+            c = (c % grid + grid) % grid;
+            vec2 uv = (vec2(c) + 0.5) / gridF;
+            float w = (i == 0 ? (1.0 - f.x) : f.x) * (j == 0 ? (1.0 - f.y) : f.y);
+            vec4 s = textureLod(froxel, vec3(uv, z), 0.0);
+            if (w > bestW) {
+                bestW = w;
+                fallback = s;
+            }
+            ivec2 depthSize = textureSize(depthTex, 0);
+            ivec2 dp = ivec2(clamp(uv, vec2(0.0), vec2(0.999999)) * vec2(depthSize));
+            dp = clamp(dp, ivec2(0), depthSize - ivec2(1));
+            float cellRaw = texelFetch(depthTex, dp, 0).r;
+            if (!froxelCellMatchesPixel(pixelRaw, cellRaw))
+                continue;
+            acc += s * w;
+            wsum += w;
+        }
+    }
+    if (wsum > 1e-4)
+        return acc / wsum;
+
+    vec4 found = fallback;
+    float bestD = 1e9;
+    for (int j = -2; j <= 2; j++) {
+        for (int i = -2; i <= 2; i++) {
+            ivec2 c = ivec2(round(tc)) + ivec2(i, j);
+            c = (c % grid + grid) % grid;
+            vec2 uv = (vec2(c) + 0.5) / gridF;
+            ivec2 depthSize = textureSize(depthTex, 0);
+            ivec2 dp = ivec2(clamp(uv, vec2(0.0), vec2(0.999999)) * vec2(depthSize));
+            dp = clamp(dp, ivec2(0), depthSize - ivec2(1));
+            float cellRaw = texelFetch(depthTex, dp, 0).r;
+            if (!froxelCellMatchesPixel(pixelRaw, cellRaw))
+                continue;
+            float d = float(i * i + j * j);
+            if (d < bestD) {
+                bestD = d;
+                found = textureLod(froxel, vec3(uv, z), 0.0);
+            }
+        }
+    }
+    return found;
+}
+
 // L_world: unit vector from sample position toward the light.
 float spotConeAttenuation(vec3 L_world, vec3 lightDirection, float innerAngleDeg, float outerAngleDeg) {
     float cosOuter = cos(outerAngleDeg * (PI / 180.0));

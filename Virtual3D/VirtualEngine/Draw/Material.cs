@@ -457,6 +457,9 @@ namespace Virtual3D.Draw
         public Vector2 Tiling2 { get; set; } = new Vector2(4.0f, 4.0f);
         public Vector2 Speed1 { get; set; } = new Vector2(0.05f, 0.04f);
         public Vector2 Speed2 { get; set; } = new Vector2(-0.03f, -0.02f);
+        /// <summary>World-XZ UV density (repeats per metre). Set by <see cref="World.WaterComponent"/>.</summary>
+        public Vector2 WorldUvScale1 { get; set; } = new Vector2(0.06f, 0.06f);
+        public Vector2 WorldUvScale2 { get; set; } = new Vector2(0.04f, 0.04f);
 
         // Refraction / Appearance
         public float RefractionStrength { get; set; } = 0.02f;
@@ -487,10 +490,10 @@ namespace Virtual3D.Draw
             Shader.SetFloat("uRoughness", Roughness);
             Shader.SetFloat("uTime", Time);
 
-            Shader.SetVector2("uTiling1", Tiling1);
-            Shader.SetVector2("uTiling2", Tiling2);
             Shader.SetVector2("uSpeed1", Speed1);
             Shader.SetVector2("uSpeed2", Speed2);
+            Shader.SetVector2("uWorldUvScale1", WorldUvScale1);
+            Shader.SetVector2("uWorldUvScale2", WorldUvScale2);
             
             Shader.SetFloat("uRefractionStrength", RefractionStrength);
             Shader.SetFloat("uDepthFade", DepthFade);

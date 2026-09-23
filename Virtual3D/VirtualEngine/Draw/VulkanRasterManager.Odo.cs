@@ -1264,7 +1264,8 @@ namespace Virtual3D.Draw
             {
                 ViewProj = view * vulkanProj,
                 View = view,
-                PrevViewProj = _rt.PrevViewProj
+                PrevViewProj = _rt.PrevViewProj,
+                ClipPlane = _waterPlanarPassActive ? _waterPlanarClipPlane : default
             };
 
             Virtual3D.Graphics.PipelineState selectedPipeline = _halOdoVisPipeline;

@@ -53,7 +53,7 @@ namespace Virtual3D.Draw
         {
             if (_graphicsCbRecording)
                 return;
-            if (_refractionUserEntities.Count == 0)
+            if (_refractionUserEntities.Count == 0 && !_waterSurfacesActive)
                 return;
 
             int w = Math.Max(1, _rt.RenderWidth);

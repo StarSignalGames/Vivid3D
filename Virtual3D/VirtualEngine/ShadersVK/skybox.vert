@@ -1,36 +1,46 @@
 #version 450
- 
-layout (location = 0) out vec3 vRayDir;
- 
+
+layout (location = 0) noperspective out vec3 vRayDir;
+
 layout(push_constant) uniform Constants {
     mat4 uProjection;
     mat4 uView;
+    vec2 uResolution;
+    int uFroxelGridZ;
+    int uEnvironmentMode;
+    vec3 uEnvironmentColor;
+    float uEnvironmentColorPad;
+    vec3 uSunDir;
+    float uSunDiscIntensity;
+    vec3 uMoonDir;
+    float uMoonDiscIntensity;
+    vec3 uMoonTint;
+    float uMoonPhase;
+    float uNightFactor;
+    float uStarSeed;
+    float uMsaaSamples;
+    float uPad1;
+    float uNearPlane;
+    float uFarPlane;
 } push;
- 
-void main() 
+
+void main()
 {
-    vec3 cubeCoords[36] = vec3[](
-        vec3(-1.0,  1.0, -1.0), vec3(-1.0, -1.0, -1.0), vec3( 1.0, -1.0, -1.0),
-        vec3( 1.0, -1.0, -1.0), vec3( 1.0,  1.0, -1.0), vec3(-1.0,  1.0, -1.0),
-        vec3(-1.0, -1.0,  1.0), vec3(-1.0, -1.0, -1.0), vec3(-1.0,  1.0, -1.0),
-        vec3(-1.0,  1.0, -1.0), vec3(-1.0,  1.0,  1.0), vec3(-1.0, -1.0,  1.0),
-        vec3( 1.0, -1.0, -1.0), vec3( 1.0, -1.0,  1.0), vec3( 1.0,  1.0,  1.0),
-        vec3( 1.0,  1.0,  1.0), vec3( 1.0,  1.0, -1.0), vec3( 1.0, -1.0, -1.0),
-        vec3(-1.0, -1.0,  1.0), vec3( 1.0, -1.0,  1.0), vec3( 1.0,  1.0,  1.0),
-        vec3( 1.0,  1.0,  1.0), vec3(-1.0,  1.0,  1.0), vec3(-1.0, -1.0,  1.0),
-        vec3(-1.0,  1.0, -1.0), vec3( 1.0,  1.0, -1.0), vec3( 1.0,  1.0,  1.0),
-        vec3( 1.0,  1.0,  1.0), vec3(-1.0,  1.0,  1.0), vec3(-1.0,  1.0, -1.0),
-        vec3(-1.0, -1.0, -1.0), vec3(-1.0, -1.0,  1.0), vec3( 1.0, -1.0, -1.0),
-        vec3( 1.0, -1.0, -1.0), vec3(-1.0, -1.0,  1.0), vec3( 1.0, -1.0,  1.0)
-    );
- 
-    vec3 pos = cubeCoords[gl_VertexIndex];
-    vRayDir = pos;
-    
-    // w=0 = direction at infinity — a finite unit cube (w=1) fails to cover the
-    // frame at steep pitch (near-clip / NDC holes → black sky until you pitch away).
-    gl_Position = push.uProjection * push.uView * vec4(pos, 0.0);
-    // Viewport is Y-flipped to match the rest of the scene (vis/terrain), so do NOT
-    // negate clip.y here — that would invert TAA jitter relative to the geometry.
-    gl_Position.z = gl_Position.w; // Force to far plane
+    // One triangle covering clip space. A projected cube still goes fully black when a
+    // vertex lands on the camera plane (clip w ≈ 0) and the clipper drops the face.
+    // All three verts have w = 1 and z/w = 1 (far, matches the depth clear).
+    vec2 ndc = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
+    ndc = ndc * 2.0 - 1.0;
+    gl_Position = vec4(ndc, 1.0, 1.0);
+
+    // uProjection diagonal is the fov scale (same element either matrix layout).
+    // uView is a camera basis uploaded so GLSL columns are right, up, view-+Z.
+    // transpose(view) is not that basis once the camera pitches — the ray hits the
+    // ground and the atmosphere returns black for the whole sky.
+    float sx = push.uProjection[0][0];
+    float sy = push.uProjection[1][1];
+    float invX = abs(sx) > 1e-8 ? 1.0 / sx : 0.0;
+    float invY = abs(sy) > 1e-8 ? 1.0 / sy : 0.0;
+    vec3 dirView = vec3(ndc.x * invX, ndc.y * invY, -1.0);
+    vRayDir = mat3(push.uView) * dirView;
 }

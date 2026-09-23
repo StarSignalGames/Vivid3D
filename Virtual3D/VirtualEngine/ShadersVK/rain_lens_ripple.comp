@@ -226,10 +226,7 @@ void main()
     offsetPx += T.xy * mix(26.0, 10.0, thick);
 
     vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
-    vec3 rC = textureLod(uColor, PadUv(uv + duv * 1.14), 0.0).rgb;
-    vec3 gC = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
-    vec3 bC = textureLod(uColor, PadUv(uv + duv * 0.86), 0.0).rgb;
-    vec3 refr = vec3(rC.r, gC.g, bC.b);
+    vec3 refr = textureLod(uColor, PadUv(uv + duv), 0.0).rgb;
 
     vec3 outC = mix(scene, refr, clamp(bestMask, 0.0, 1.0));
     imageStore(uOut, sp, vec4(outC, 1.0));
