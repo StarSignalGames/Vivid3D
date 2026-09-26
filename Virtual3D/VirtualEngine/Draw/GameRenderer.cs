@@ -287,6 +287,14 @@ namespace Virtual3D.Draw
         public static int DirectionalCsmAtlasResolution { get; set; } = 8192;
 
         /// <summary>
+        /// Max view-space distance covered by directional CSM cascades.
+        /// Camera far is often 1000m+; PSSM over that range packs density into ~80m and leaves
+        /// an unstable last cascade (shadows pop with distance/angle on long bridges).
+        /// Bridge-scale default keeps distant spans covered; tune per scene if needed.
+        /// </summary>
+        public static float DirectionalCsmMaxDistance { get; set; } = 500f;
+
+        /// <summary>
         /// Applies renderer defaults for standalone game builds.
         /// Keep this aligned with Test Project / editor play: scene RenderSettings own
         /// ResolveTileSkip and related flags after SetScene — do not force Game-only values

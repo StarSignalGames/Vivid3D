@@ -207,43 +207,37 @@ float ShadowDirectionalCsm(float3 fragWorldPos, float3 N, float3 L_world, RTLigh
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
-    float2 cascadeTexel = float2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 2.0;
-    // Atlas UV texel ≠ world metres — flat decks need a real world normal offset.
-    float normalOffset = max(0.06 * (1.0 + tanTheta * 0.5), max(cascadeTexel.x, cascadeTexel.y) * 2.5);
+    float2 texelUV = float2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
+    // Modern receiver-side bias (world units) — see Vulkan path. Legacy 0.45m lift and
+    // 0.008–0.045 NDC floors erased thin shadows over hundred-meter depth ranges.
+    float flatness = smoothstep(0.55, 0.92, clamp(N.y, 0.0, 1.0));
+    float normalOffset = min(0.15 + 0.10 * tanTheta + flatness * 0.10, 0.5);
     float3 samplePos = fragWorldPos + N * normalOffset;
 
     float viewDepth = -mul(viewMat, float4(samplePos, 1.0)).z;
     int cascade = csmSelectCascade(viewDepth, entry);
 
-    float slopeFactor = 1.0 - cosTheta;
-    float bias = max(0.0012 * slopeFactor + 0.00035 * tanTheta, max(cascadeTexel.x, cascadeTexel.y) * 1.5);
-    bias = max(bias, lerp(0.0045, 0.0018, cosTheta));
+    float bias = max(texelUV.x, texelUV.y) * 2.0 + 0.0004 * tanTheta + 5e-5;
 
-            // Cross-cascade: compare depth within each cascade's own light-space (depth ranges differ).
-            // A nearer cascade may hold the mountain occluder even when the receiver uses a farther cascade.
-            float shadow = 0.0;
+    // Single-cascade sampling: no cross-cascade OR (that blackened whole decks).
+
+    float shadow = 0.0;
     for (int x = -1; x <= 1; ++x)
     {
         for (int y = -1; y <= 1; ++y)
         {
-            float2 texelOffset = float2(float(x), float(y)) * cascadeTexel;
-            float tapShadow = 0.0;
-            for (int ci = 0; ci <= cascade; ++ci)
-            {
-                if (ci >= cascadeCount) break;
-                bool valid;
-                float recvZ;
-                float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
-                if (valid && (recvZ - bias > blockerDepth))
-                    tapShadow = 1.0;
-            }
-            shadow += tapShadow;
+            float2 texelOffset = float2(float(x), float(y)) * texelUV;
+            bool valid;
+            float recvZ;
+            float blockerDepth = csmFetchBlockerDepth(cascade, entry, light, samplePos, texelOffset, recvZ, valid);
+            if (cascade < cascadeCount && valid && (recvZ - bias > blockerDepth))
+                shadow += 1.0;
         }
     }
 
     float result = 1.0 - (shadow / 9.0);
 
-    // Soft blend at cascade boundaries to reduce popping when moving toward shadows.
+    // Soft blend with the previous cascade across the split boundary.
     if (cascade > 0)
     {
         float prevSplit = (cascade == 1) ? entry.splits.x : ((cascade == 2) ? entry.splits.y : entry.splits.z);
@@ -252,28 +246,28 @@ float ShadowDirectionalCsm(float3 fragWorldPos, float3 N, float3 L_world, RTLigh
         float t = clamp((viewDepth - blendStart) / max(blendEnd - blendStart, 1e-3), 0.0, 1.0);
         if (t > 0.0 && t < 1.0)
         {
+            float blendBias = bias * 4.0 + 0.001;
             float prevShadow = 0.0;
             for (int x = -1; x <= 1; ++x)
             {
                 for (int y = -1; y <= 1; ++y)
                 {
-                    float2 texelOffset = float2(float(x), float(y)) * cascadeTexel;
-                    float tapShadow = 0.0;
-                    for (int ci = 0; ci <= cascade - 1; ++ci)
-                    {
-                        if (ci >= cascadeCount) break;
-                        bool valid;
-                        float recvZ;
-                        float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
-                        if (valid && (recvZ - bias > blockerDepth))
-                            tapShadow = 1.0;
-                    }
-                    prevShadow += tapShadow;
+                    float2 texelOffset = float2(float(x), float(y)) * texelUV;
+                    bool valid;
+                    float recvZ;
+                    float blockerDepth = csmFetchBlockerDepth(cascade - 1, entry, light, samplePos, texelOffset, recvZ, valid);
+                    if (valid && (recvZ - blendBias > blockerDepth))
+                        prevShadow += 1.0;
                 }
             }
             result = lerp(1.0 - (prevShadow / 9.0), result, t);
         }
     }
+
+    // Far-distance fade to lit past the shadow range.
+    float shadowDist = max(entry.splits.w, 1.0);
+    float fadeT = clamp((viewDepth - shadowDist * 0.9) / max(shadowDist * 0.1, 1e-3), 0.0, 1.0);
+    result = lerp(result, 1.0, fadeT * fadeT * (3.0 - 2.0 * fadeT));
 
     return result;
 }

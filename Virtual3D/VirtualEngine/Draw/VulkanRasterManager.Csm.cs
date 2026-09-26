@@ -12,7 +12,7 @@ namespace Virtual3D.Draw
 {
     public unsafe partial class VulkanRasterManager
     {
-        private const float CascadeSplitLambda = 0.93f;
+        private const float CascadeSplitLambda = 0.8f;
         /// <summary>Cap cascade-0 far distance so close-up contact shadows stay dense.</summary>
         private const float Cascade0MaxDistance = 28f;
         private const int DirectionalCsmEntryBytes = 288; // 4×mat4 + 2×vec4
@@ -33,6 +33,7 @@ namespace Virtual3D.Draw
         }
 
         private readonly List<Vector3> _cascadeBoundsScratch = new(128);
+        private static int _csmDebugCounter;
         private Virtual3D.Graphics.GPUBuffer? _directionalCsmBuffer;
         private readonly DirectionalCsmEntry[] _directionalCsmCpu = new DirectionalCsmEntry[MaxShadowSlots];
         private bool _directionalCsmDirty = true;
@@ -256,20 +257,22 @@ namespace Virtual3D.Draw
             Vector3 right = Vector3.Normalize(Vector3.Cross(up, lightDir));
             Vector3 shadowUp = Vector3.Normalize(Vector3.Cross(lightDir, right));
 
+            // Stable sphere fit: XY locked to the snapped slice sphere, Z extended to casters.
             ShadowCascadeFit.FitCascadeOrtho(
-                boundPoints, lightDir, right, shadowUp, padScale: 1.12f,
+                boundPoints, lightDir, right, shadowUp, cascadeTexelRes,
                 out float centerR, out float centerU, out float half, out float minD, out float maxD);
 
             Vector3 focus = right * centerR + shadowUp * centerU + lightDir * ((minD + maxD) * 0.5f);
             focus = SnapDirectionalShadowFocus(focus, lightDir, up, half, cascadeTexelRes);
 
-            // Pull the light far enough back that [minD, maxD] stays in front of the near plane
-            // (XY half alone is too short at grazing sun angles).
+            // Tight depth placement: keep [minD, maxD] in front of the near plane without
+            // inflating the depth range (huge ranges turn tiny NDC biases into meters and
+            // erase thin shadows).
             float depthSpan = Math.Max(maxD - minD, 1f);
-            float pullBack = Math.Max(half, depthSpan * 0.5f + half * 0.5f);
+            float pullBack = Math.Max(half * 0.5f + 10f, depthSpan * 0.25f + 10f);
             Vector3 shadowOrigin = focus - lightDir * pullBack;
             shadowView = Matrix4.LookAt(shadowOrigin, focus, up);
-            float depthRange = depthSpan + pullBack * 2f + half;
+            float depthRange = depthSpan + pullBack * 2f;
             shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, Math.Max(depthRange, 1f)) * zRemap;
         }
 
@@ -300,15 +303,35 @@ namespace Virtual3D.Draw
             _shadow2DLayouts[slot] = ImageLayout.DepthStencilAttachmentOptimal;
 
             float nearPlane = Math.Max(_currentNear, 0.1f);
-            float farPlane = Math.Max(_currentFar, nearPlane + 1f);
+            float cameraFar = Math.Max(_currentFar, nearPlane + 1f);
+            // Cap CSM coverage — PSSM to camera-far (~1000m) starves mid cascades and makes
+            // the last tile huge/unstable (shadows vanish with distance/angle on long bridges).
+            float csmFar = Math.Min(cameraFar, Math.Max(GameRenderer.DirectionalCsmMaxDistance, nearPlane + 50f));
 
             Span<float> splits = stackalloc float[cascadeCount];
-            ComputeCascadeSplitDistances(nearPlane, farPlane, cascadeCount, CascadeSplitLambda, splits);
+            // PSSM from a 0.1m near collapses the first splits; use a 1m shadow-near for
+            // split distribution while cascade 0 still covers from the true near plane.
+            float splitNearPlane = Math.Max(nearPlane, 1.0f);
+            ComputeCascadeSplitDistances(splitNearPlane, csmFar, cascadeCount, CascadeSplitLambda, splits);
             // Pull the nearest cascade in so feet/character contact shadows get more texels/meter.
             if (cascadeCount > 0)
                 splits[0] = Math.Min(splits[0], nearPlane + Cascade0MaxDistance);
             for (int i = 1; i < cascadeCount; i++)
                 splits[i] = Math.Max(splits[i], splits[i - 1] + 1f);
+
+            _csmDebugCounter++;
+            if (_csmDebugCounter % 600 == 0)
+            {
+                var splitStr = new System.Text.StringBuilder();
+                for (int si = 0; si < cascadeCount; si++)
+                {
+                    if (si > 0) splitStr.Append(',');
+                    splitStr.Append(splits[si].ToString("F1"));
+                }
+                Console.WriteLine(
+                    $"[CSM] far={csmFar:F0} splits=[{splitStr}] " +
+                    $"atlas={shadowRes} maxDist={GameRenderer.DirectionalCsmMaxDistance:F0}");
+            }
 
             Span<Vector3> frustumCorners = stackalloc Vector3[8];
             var cascadeViewProj = new Matrix4[cascadeCount];
@@ -322,7 +345,7 @@ namespace Virtual3D.Draw
                 float splitFar = splits[c];
                 ComputeSplitFrustumCornersWorld(_currentView, _currentProj, splitNear, splitFar, frustumCorners);
                 bool isLastCascade = c == cascadeCount - 1;
-                AppendCascadeSceneBounds(registry, _currentView, _currentProj, splitNear, splitFar, farPlane, isLastCascade, frustumCorners, _cascadeBoundsScratch);
+                AppendCascadeSceneBounds(registry, _currentView, _currentProj, splitNear, splitFar, csmFar, isLastCascade, frustumCorners, _cascadeBoundsScratch);
                 ComputeCascadeViewProj(
                     CollectionsMarshal.AsSpan(_cascadeBoundsScratch),
                     lightDir, up, zRemap, cascadeSize,
@@ -368,10 +391,10 @@ namespace Virtual3D.Draw
                     View = cascadeViews[c],
                     Proj = cascadeProjs[c],
                     LightPos = _rt.CurrentCamPos,
-                    FarPlane = farPlane,
+                    FarPlane = csmFar,
                     LightType = 1
                 };
-                DrawShadowCastersECS(cmd, push, registry, _rt.CurrentCamPos, farPlane);
+                DrawShadowCastersECS(cmd, push, registry, _rt.CurrentCamPos, csmFar);
             }
 
             Hal(cmd).EndRendering();
@@ -382,10 +405,10 @@ namespace Virtual3D.Draw
             csmEntry.CascadeViewProj2 = cascadeViewProj[Math.Min(2, cascadeCount - 1)];
             csmEntry.CascadeViewProj3 = cascadeViewProj[Math.Min(3, cascadeCount - 1)];
             csmEntry.Splits = new Vector4(
-                cascadeCount > 0 ? splits[0] : farPlane,
-                cascadeCount > 1 ? splits[1] : farPlane,
-                cascadeCount > 2 ? splits[2] : farPlane,
-                farPlane);
+                cascadeCount > 0 ? splits[0] : csmFar,
+                cascadeCount > 1 ? splits[1] : csmFar,
+                cascadeCount > 2 ? splits[2] : csmFar,
+                csmFar);
             csmEntry.Info = new Vector4(0.5f, 0.5f, cascadeCount, 1f);
             _directionalCsmDirty = true;
 

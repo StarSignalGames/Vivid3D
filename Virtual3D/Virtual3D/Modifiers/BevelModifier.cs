@@ -195,7 +195,7 @@ namespace VirtualEditor.Modifiers
 
         public override void Apply()
         {
-            // Ensure final geometry is written.
+            // Ensure final geometry is written, then detach — bevel is baked into the mesh.
             if (!IsApplied)
                 RebuildPreview();
 
@@ -203,7 +203,17 @@ namespace VirtualEditor.Modifiers
             if (Source != null)
                 Source.ProceduralPrimitive = ProceduralPrimitiveType.None;
 
-            OnApplied();
+            // Base capture is only needed while editing; free it when finalizing.
+            BasePositions = new List<float>();
+            BaseUVs = new List<float>();
+            BaseColors = new List<uint>();
+            BaseIndices = new List<uint>();
+            EdgeMaskKeys = null;
+            _baseVertices = Array.Empty<Vertex>();
+            _baseIndices = Array.Empty<uint>();
+            _hasBase = false;
+
+            CommitAndDetachFromSource();
         }
 
         public override void DiscardOutputs()
@@ -214,14 +224,15 @@ namespace VirtualEditor.Modifiers
         public override void OnAfterSceneLoad()
         {
             SuspendRebuild = false;
-            EnsureBaseLoaded();
 
             if (IsApplied)
             {
-                // Mesh on the component is already beveled; keep base for re-edit.
+                // Legacy: applied bevels stayed on the node. Mesh is already baked — strip.
+                CommitAndDetachFromSource();
                 return;
             }
 
+            EnsureBaseLoaded();
             RebuildPreview();
         }
 

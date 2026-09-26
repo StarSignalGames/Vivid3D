@@ -45,6 +45,15 @@ namespace VirtualEditor.UI
             _editor.MultiSelectSuffixFormat = Loc.T(" (+{0})");
             _editor.CancelModifierCaption = Loc.T("Cancel");
             _editor.ApplyModifierCaption = Loc.T("Apply");
+            _editor.ModifierApplyOverride = () =>
+                VirtualEditor.Modifiers.ModifierSession.ApplyActiveOrTarget(_editor.TargetObject);
+            _editor.ModifierCancelOverride = () =>
+            {
+                var mod = VirtualEditor.Modifiers.ModifierSession.Active
+                    ?? _editor.TargetObject as Virtual3D.World.Modifiers.NodeModifier
+                    ?? EditorGlobals.PropertyTarget as Virtual3D.World.Modifiers.NodeModifier;
+                mod?.Cancel();
+            };
             IPropertiesEditor.OnMeshMaterialAssigned = (_) =>
             {
                 EditorGlobals.PropertyTargetPinned = true;

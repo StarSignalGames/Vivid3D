@@ -5,15 +5,28 @@ using Virtual3D.Core;
 namespace Virtual3D.Draw
 {
     /// <summary>
-    /// Fits directional CSM ortho frustums without letting a single huge AABB
-    /// (terrain / ground plane) inflate every cascade to map scale.
+    /// Modern stable CSM fit (rotation-invariant bounding sphere + texel snapping).
+    ///
+    /// Research basis (2024-2026 practice: bgfx stabilize, awsm/gizmo stable-fit, openQ4
+    /// ladder quantization, MS CSM blend bands):
+    /// - XY extent comes ONLY from a bounding sphere of the cascade slice frustum corners.
+    ///   A sphere radius is rotation-invariant, so camera rotation cannot resize the ortho
+    ///   ("swimming"). Casters must never expand XY — that was blowing tiles up to map
+    ///   scale and erasing thin shadows.
+    /// - Radius is quantized to a 1.25x geometric ladder so the texel grid changes only
+    ///   across ladder steps instead of breathing every frame.
+    /// - The XY center is snapped to the cascade's own texel grid so translation moves
+    ///   the crop by whole texels.
+    /// - Radius is extended ~8% + 2 texels so the shader blend band / PCF kernel never
+    ///   samples outside the tile.
+    /// - Depth (Z) range still extends to scene casters so tall occluders stay in range.
     /// </summary>
     internal static class ShadowCascadeFit
     {
         /// <summary>
         /// Clip a caster AABB to the cascade camera frustum (padded). Huge meshes
-        /// contribute only the overlapping patch, so texel density stays tied to
-        /// the cascade — not the whole terrain.
+        /// contribute only the overlapping patch, so depth bounds stay sane.
+        /// (XY is ignored by the stable fit — this only feeds the depth range.)
         /// </summary>
         public static bool TryGetCascadeCasterCorners(
             in BoundingBox worldAabb,
@@ -74,53 +87,15 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Soft-cap light-space ortho half-extent so a leftover terrain-sized point
-        /// cannot flatten cascade 0. Uses the camera frustum (first 8 bound points)
-        /// as a baseline, but allows generous expansion for out-of-view blockers.
+        /// Fit cascade ortho: XY from the texel-snapped, ladder-quantized bounding sphere
+        /// of the slice frustum (first 8 bound points); Z from frustum + casters.
         /// </summary>
-        public static float ClampOrthoHalfExtent(float half, ReadOnlySpan<Vector3> boundPoints, Vector3 lightRight, Vector3 lightUp)
-        {
-            if (boundPoints.Length < 8)
-                return half;
-
-            float minR = float.MaxValue, maxR = float.MinValue;
-            float minU = float.MaxValue, maxU = float.MinValue;
-            // First 8 points are always the cascade camera frustum corners.
-            int n = Math.Min(8, boundPoints.Length);
-            for (int i = 0; i < n; i++)
-            {
-                float r = Vector3.Dot(boundPoints[i], lightRight);
-                float u = Vector3.Dot(boundPoints[i], lightUp);
-                minR = Math.Min(minR, r); maxR = Math.Max(maxR, r);
-                minU = Math.Min(minU, u); maxU = Math.Max(maxU, u);
-            }
-
-            float frustumHalf = Math.Max((maxR - minR) * 0.5f, (maxU - minU) * 0.5f);
-            if (frustumHalf < 1f)
-                return half;
-
-            // Allow casters well outside the view frustum (was 2.4 — truncated craft/tower shadows).
-            const float maxExpand = 8f;
-            float cap = frustumHalf * maxExpand;
-            // Absolute floor so tiny near cascades still accept nearby large props.
-            cap = Math.Max(cap, frustumHalf + 40f);
-            return Math.Min(half, cap);
-        }
-
-        /// <summary>
-        /// Fit cascade ortho: frustum-centered XY, caster-expanded extent, then soft clamp
-        /// that never leaves the camera frustum outside the atlas tile.
-        /// </summary>
-        /// <remarks>
-        /// Centering on frustum+casters then clamping half from frustum-only size left
-        /// receivers outside the tile (fully lit) when the camera rotated slightly.
-        /// </remarks>
         public static void FitCascadeOrtho(
             ReadOnlySpan<Vector3> boundPoints,
             Vector3 lightDir,
             Vector3 lightRight,
             Vector3 lightUp,
-            float padScale,
+            uint cascadeTexelRes,
             out float centerR,
             out float centerU,
             out float half,
@@ -130,65 +105,70 @@ namespace Virtual3D.Draw
             centerR = 0f;
             centerU = 0f;
             half = 1f;
-            minD = float.MaxValue;
-            maxD = float.MinValue;
+            minD = 0f;
+            maxD = 1f;
 
             if (boundPoints.Length == 0)
-            {
-                minD = 0f;
-                maxD = 1f;
                 return;
-            }
 
             int frustumCount = Math.Min(8, boundPoints.Length);
+            uint res = Math.Max(cascadeTexelRes, 64u);
 
-            float fMinR = float.MaxValue, fMaxR = float.MinValue;
-            float fMinU = float.MaxValue, fMaxU = float.MinValue;
-
+            // Bounding sphere of the slice frustum — rotation invariant.
+            Vector3 centroid = Vector3.Zero;
             for (int i = 0; i < frustumCount; i++)
-            {
-                Vector3 p = boundPoints[i];
-                float r = Vector3.Dot(p, lightRight);
-                float u = Vector3.Dot(p, lightUp);
-                float d = Vector3.Dot(p, lightDir);
-                fMinR = Math.Min(fMinR, r); fMaxR = Math.Max(fMaxR, r);
-                fMinU = Math.Min(fMinU, u); fMaxU = Math.Max(fMaxU, u);
-                minD = Math.Min(minD, d); maxD = Math.Max(maxD, d);
-            }
+                centroid += boundPoints[i];
+            centroid /= Math.Max(frustumCount, 1);
 
-            // Lock XY center to the cascade camera frustum — never let casters drag it.
-            centerR = (fMinR + fMaxR) * 0.5f;
-            centerU = (fMinU + fMaxU) * 0.5f;
-            float frustumHalf = Math.Max((fMaxR - fMinR) * 0.5f, (fMaxU - fMinU) * 0.5f);
-            half = Math.Max(frustumHalf * padScale, 1f);
+            float radius = 0f;
+            for (int i = 0; i < frustumCount; i++)
+                radius = Math.Max(radius, (boundPoints[i] - centroid).Length);
+            radius = Math.Max(radius, 4f);
 
-            // Casters / extra receivers only expand extent (and depth range).
+            // Quantize to a 1.25x geometric ladder so the texel grid only changes
+            // across ladder steps (no per-frame breathing / shimmer).
+            const float ladderBase = 4f;
+            const float ladderStep = 1.25f;
+            double steps = Math.Ceiling(Math.Log(radius / ladderBase) / Math.Log(ladderStep));
+            steps = Math.Max(steps, 0.0);
+            radius = (float)(ladderBase * Math.Pow(ladderStep, steps));
+
+            // Extend across the shader blend band + PCF kernel so sampling never
+            // falls outside the tile.
+            float texel = 2f * radius / res;
+            radius += radius * 0.08f + texel * 2f;
+            texel = 2f * radius / res;
+            if (texel < 1e-6f)
+                texel = 1e-6f;
+
+            // Snap the sphere center to this cascade's own texel grid — camera
+            // translation then moves the crop by whole texels (no crawling).
+            float cR = Vector3.Dot(centroid, lightRight);
+            float cU = Vector3.Dot(centroid, lightUp);
+            centerR = MathF.Round(cR / texel) * texel;
+            centerU = MathF.Round(cU / texel) * texel;
+            half = Math.Max(radius, 1f);
+
+            // Depth range: frustum slice + any caster points (tall occluders).
+            minD = float.MaxValue;
+            maxD = float.MinValue;
             for (int i = 0; i < boundPoints.Length; i++)
             {
-                Vector3 p = boundPoints[i];
-                float r = Vector3.Dot(p, lightRight);
-                float u = Vector3.Dot(p, lightUp);
-                float d = Vector3.Dot(p, lightDir);
-                half = Math.Max(half, Math.Abs(r - centerR));
-                half = Math.Max(half, Math.Abs(u - centerU));
+                float d = Vector3.Dot(boundPoints[i], lightDir);
                 minD = Math.Min(minD, d);
                 maxD = Math.Max(maxD, d);
             }
-
-            half = ClampOrthoHalfExtent(half, boundPoints, lightRight, lightUp);
-
-            // After clamp, guarantee every frustum corner still fits.
-            for (int i = 0; i < frustumCount; i++)
+            if (minD > maxD)
             {
-                Vector3 p = boundPoints[i];
-                float r = Vector3.Dot(p, lightRight);
-                float u = Vector3.Dot(p, lightUp);
-                half = Math.Max(half, Math.Abs(r - centerR));
-                half = Math.Max(half, Math.Abs(u - centerU));
+                float cD = Vector3.Dot(centroid, lightDir);
+                minD = cD - half;
+                maxD = cD + half;
             }
 
-            half *= 1.02f;
-            half = Math.Max(half, 1f);
+            // Small margin so boundary casters are not clipped.
+            float depthMargin = Math.Max((maxD - minD) * 0.02f, 2f);
+            minD -= depthMargin;
+            maxD += depthMargin;
         }
 
         public static float ViewDepth(Matrix4 view, Vector3 worldPos)

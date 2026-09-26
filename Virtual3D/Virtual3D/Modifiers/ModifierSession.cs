@@ -47,16 +47,10 @@ namespace VirtualEditor.Modifiers
 
         public static void ClearIfEditing(NodeModifier modifier, bool restoreSource)
         {
+            // Only clear/restore when this modifier is the active Properties target.
+            // (Do not poke PropertyTarget during scene-load finalize of non-active modifiers.)
             if (Active == null || !ReferenceEquals(Active, modifier))
-            {
-                if (restoreSource && modifier?.Source != null)
-                {
-                    EditorGlobals.PropertyTargetPinned = false;
-                    EditorGlobals.PropertyTarget = modifier.Source;
-                    GlobalWindows.Properties?.ForceRefresh();
-                }
                 return;
-            }
 
             var src = modifier.Source;
             Active = null;
@@ -68,6 +62,23 @@ namespace VirtualEditor.Modifiers
                 EditorGlobals.SelectedObject = src;
             }
             GlobalWindows.Properties?.ForceRefresh();
+        }
+
+        /// <summary>Finalize the modifier currently pinned in Properties (Apply button).</summary>
+        public static bool ApplyActiveOrTarget(object? propertyTarget)
+        {
+            var mod = Active
+                ?? propertyTarget as NodeModifier
+                ?? EditorGlobals.PropertyTarget as NodeModifier;
+            if (mod == null)
+            {
+                Console.WriteLine("[Modifier] Apply: no active modifier.");
+                return false;
+            }
+
+            Console.WriteLine($"[Modifier] Apply '{mod.DisplayName}' on '{mod.Source?.Name ?? "?"}' (IsApplied={mod.IsApplied}).");
+            mod.Apply();
+            return true;
         }
 
         public static bool IsActiveModifier(object? target) =>

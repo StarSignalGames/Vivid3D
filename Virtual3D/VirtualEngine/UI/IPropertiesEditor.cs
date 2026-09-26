@@ -260,7 +260,13 @@ namespace Virtual3D.UI
 
         /// <summary>Localized captions for modifier Cancel/Apply (set by the editor shell).</summary>
         public string CancelModifierCaption { get; set; } = "Cancel";
+        /// <summary>Finalize modifier outputs into the scene and remove the modifier from the node.</summary>
         public string ApplyModifierCaption { get; set; } = "Apply";
+
+        /// <summary>Optional editor-shell override for the modifier Apply button.</summary>
+        public Action? ModifierApplyOverride { get; set; }
+        /// <summary>Optional editor-shell override for the modifier Cancel button.</summary>
+        public Action? ModifierCancelOverride { get; set; }
 
         public object? TargetObject
         {
@@ -1012,6 +1018,11 @@ namespace Virtual3D.UI
             };
             _btnCancelModifier.OnClick = () =>
             {
+                if (ModifierCancelOverride != null)
+                {
+                    ModifierCancelOverride.Invoke();
+                    return;
+                }
                 if (_target is NodeModifier mod)
                     mod.Cancel();
             };
@@ -1025,6 +1036,11 @@ namespace Virtual3D.UI
             };
             _btnApplyModifier.OnClick = () =>
             {
+                if (ModifierApplyOverride != null)
+                {
+                    ModifierApplyOverride.Invoke();
+                    return;
+                }
                 if (_target is NodeModifier mod)
                     mod.Apply();
             };

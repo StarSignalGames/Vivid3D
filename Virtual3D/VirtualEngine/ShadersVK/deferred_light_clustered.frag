@@ -135,76 +135,64 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
-            vec2 cascadeTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 2.0;
-    // Flat upward receivers (roads) self-shadow under CSM: large orthos + cross-cascade OR
-    // of nearer tiles marks the whole deck shadowed while vertical walls stay lit — Spot with
-    // CastShadows off still shows albedo. Create Build sees this clearly; editor cine can look
-    // fine when cascades differ slightly.
-    float flatDeck = smoothstep(0.55, 0.92, clamp(N.y, 0.0, 1.0));
-    float normalOffset = max(0.18 * (1.0 + tanTheta * 0.5), max(cascadeTexel.x, cascadeTexel.y) * 4.0);
-    normalOffset = mix(normalOffset, max(normalOffset, 0.45), flatDeck);
+            vec2 texelUV = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
+    // Modern receiver-side bias (world units): modest normal offset + slope share.
+    // Legacy code used a 0.45m flat lift and 0.008–0.045 NDC bias floors — over depth
+    // ranges of hundreds of meters those mapped to meters and erased thin cables.
+    // Acne is handled by the offset below; the NDC bias stays texel-scale.
+    float flatness = smoothstep(0.55, 0.92, clamp(N.y, 0.0, 1.0));
+    float normalOffset = min(0.15 + 0.10 * tanTheta + flatness * 0.10, 0.5);
     vec3 samplePos = fragWorldPos + N * normalOffset;
 
     float viewDepth = -(viewMat * vec4(samplePos, 1.0)).z;
     int cascade = csmSelectCascade(viewDepth, entry);
 
-    float slopeFactor = 1.0 - cosTheta;
-    float bias = max(0.0025 * slopeFactor + 0.0008 * tanTheta, max(cascadeTexel.x, cascadeTexel.y) * 3.0);
-    bias = max(bias, mix(0.02, 0.008, cosTheta));
-    bias = mix(bias, max(bias, 0.045), flatDeck);
+    float bias = max(texelUV.x, texelUV.y) * 2.0 + 0.0004 * tanTheta + 5e-5;
 
-    // Cross-cascade: nearer tiles can hold real occluders — but the same flat deck also lives
-    // in those tiles with quantized depth, so OR-ing them blackens roads. Floors only test the
-    // selected cascade; walls/props keep the multi-cascade OR.
-    int ciBegin = flatDeck > 0.5 ? cascade : 0;
+    // Single-cascade sampling: no cross-cascade OR (that blackened whole decks).
+    // The stable sphere fit guarantees occluders for this slice are in this tile.
 
     float shadow = 0.0;
     for (int x = -1; x <= 1; ++x) {
         for (int y = -1; y <= 1; ++y) {
-            vec2 texelOffset = vec2(float(x), float(y)) * cascadeTexel;
-            float tapShadow = 0.0;
-            for (int ci = ciBegin; ci <= cascade; ++ci) {
-                if (ci >= cascadeCount) break;
-                bool valid;
-                float recvZ;
-                float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
-                float tapBias = (ci < cascade) ? max(bias * 12.0, 0.035) : bias;
-                if (valid && (recvZ - tapBias > blockerDepth))
-                    tapShadow = 1.0;
-            }
-            shadow += tapShadow;
+            vec2 texelOffset = vec2(float(x), float(y)) * texelUV;
+            bool valid;
+            float recvZ;
+            float blockerDepth = csmFetchBlockerDepth(cascade, entry, light, samplePos, texelOffset, recvZ, valid);
+            if (cascade < cascadeCount && valid && (recvZ - bias > blockerDepth))
+                shadow += 1.0;
         }
     }
 
     float result = 1.0 - (shadow / 9.0);
 
-    // Soft blend at cascade boundaries to reduce popping when moving toward shadows.
+    // Soft blend with the previous cascade across the split boundary.
     if (cascade > 0) {
         float prevSplit = (cascade == 1) ? entry.splits.x : ((cascade == 2) ? entry.splits.y : entry.splits.z);
         float blendStart = prevSplit * 0.92;
         float blendEnd = prevSplit * 1.04;
         float t = clamp((viewDepth - blendStart) / max(blendEnd - blendStart, 1e-3), 0.0, 1.0);
         if (t > 0.0 && t < 1.0) {
+            float blendBias = bias * 4.0 + 0.001;
             float prevShadow = 0.0;
             for (int x = -1; x <= 1; ++x) {
                 for (int y = -1; y <= 1; ++y) {
-                    vec2 texelOffset = vec2(float(x), float(y)) * cascadeTexel;
-                    float tapShadow = 0.0;
-                    for (int ci = 0; ci <= cascade - 1; ++ci) {
-                        if (ci >= cascadeCount) break;
-                        bool valid;
-                        float recvZ;
-                        float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
-                        float tapBias = max(bias * 12.0, 0.035);
-                        if (valid && (recvZ - tapBias > blockerDepth))
-                            tapShadow = 1.0;
-                    }
-                    prevShadow += tapShadow;
+                    vec2 texelOffset = vec2(float(x), float(y)) * texelUV;
+                    bool valid;
+                    float recvZ;
+                    float blockerDepth = csmFetchBlockerDepth(cascade - 1, entry, light, samplePos, texelOffset, recvZ, valid);
+                    if (valid && (recvZ - blendBias > blockerDepth))
+                        prevShadow += 1.0;
                 }
             }
             result = mix(1.0 - (prevShadow / 9.0), result, t);
         }
     }
+
+    // Far-distance fade: past the shadow range there is no data — fade to lit
+    // instead of popping at the last cascade edge.
+    float shadowDist = max(entry.splits.w, 1.0);
+    result = mix(result, 1.0, smoothstep(shadowDist * 0.9, shadowDist, viewDepth));
 
     return result;
 }

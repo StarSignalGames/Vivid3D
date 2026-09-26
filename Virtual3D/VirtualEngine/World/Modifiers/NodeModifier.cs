@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 
 namespace Virtual3D.World.Modifiers
 {
@@ -24,7 +25,8 @@ namespace Virtual3D.World.Modifiers
 
         public abstract string DisplayName { get; }
 
-        /// <summary>True after Apply — outputs are committed scene objects.</summary>
+        /// <summary>True while the modifier is still in preview/edit. Hidden — use Apply to finalize.</summary>
+        [Browsable(false)]
         public bool IsApplied { get; set; }
 
         /// <summary>When true, <see cref="RebuildPreview"/> is a no-op (used during scene load).</summary>
@@ -48,10 +50,38 @@ namespace Virtual3D.World.Modifiers
                 RebuildPreview();
         }
 
-        /// <summary>Commit outputs as permanent scene objects; remain on the stack.</summary>
+        /// <summary>
+        /// Finalize outputs as permanent scene objects, then remove this modifier from the
+        /// source node (effect is done — it must not keep regenerating on reload).
+        /// </summary>
         public virtual void Apply()
         {
             IsApplied = true;
+            CommitAndDetachFromSource();
+        }
+
+        /// <summary>
+        /// Keep committed outputs in the scene and remove this modifier from the source stack
+        /// without calling <see cref="DiscardOutputs"/>.
+        /// </summary>
+        protected void CommitAndDetachFromSource()
+        {
+            var source = Source;
+            if (source != null)
+            {
+                int index = source.IndexOfModifier(this);
+                if (index >= 0)
+                {
+                    // Remove before OnApplied/UI refresh so the stack is already clean.
+                    source.RemoveModifierAt(index, rebuildFrom: index);
+                    Console.WriteLine($"[Modifier] Detached {DisplayName} from '{source.Name}' (finalized).");
+                }
+                else
+                {
+                    Console.WriteLine($"[Modifier] Warning: {DisplayName} was not on '{source.Name}' stack when finalizing.");
+                }
+            }
+
             OnApplied();
         }
 

@@ -43,6 +43,7 @@ namespace VirtualEditor.States
         private SceneView? _sceneViewWindow;
         private ILightmapperDialog? _lightmapperDialog;
         private ICSGToolsDialog? _csgToolsDialog;
+        private ISceneOptimizerDialog? _sceneOptimizerDialog;
         private IBlendSpaceEditor? _blendSpaceEditor;
         private IConversationEditor? _conversationEditor;
         private IEventEditor? _eventEditor;
@@ -876,6 +877,7 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Lightmapper"), Icon = ProceduralIcons.Lightmapper, OnClick = () => OpenLightmapper() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("CSG Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenCsgTools() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Optimizer"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneOptimizer() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Blend Space Editor"), Icon = ProceduralIcons.Cinematic, OnClick = () => OpenBlendSpaceEditor() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Navigation"), Icon = ProceduralIcons.Physics, OnClick = () => OpenNavigation() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -2600,6 +2602,8 @@ namespace VirtualEditor.States
             if (_propertiesWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_propertiesWindow); _propertiesWindow = null; }
             if (_sceneViewWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneViewWindow); _sceneViewWindow = null; }
             if (_lightmapperDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_lightmapperDialog); _lightmapperDialog = null; }
+            if (_csgToolsDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_csgToolsDialog); _csgToolsDialog = null; }
+            if (_sceneOptimizerDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneOptimizerDialog); _sceneOptimizerDialog = null; }
             if (_blendSpaceEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_blendSpaceEditor); _blendSpaceEditor = null; }
             if (_conversationEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_conversationEditor); _conversationEditor = null; }
             if (_eventEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_eventEditor); _eventEditor = null; }
@@ -2652,6 +2656,28 @@ namespace VirtualEditor.States
             {
                 _csgToolsDialog.IsVisible = !_csgToolsDialog.IsVisible;
                 _csgToolsDialog.IsEnabled = _csgToolsDialog.IsVisible;
+            }
+        }
+
+        private void OpenSceneOptimizer()
+        {
+            if (_sceneOptimizerDialog == null)
+            {
+                _sceneOptimizerDialog = new ISceneOptimizerDialog();
+                _sceneOptimizerDialog.Position = new Vector2(
+                    Window.ClientSize.X / 2 - _sceneOptimizerDialog.Size.X / 2,
+                    Window.ClientSize.Y / 2 - _sceneOptimizerDialog.Size.Y / 2);
+                _sceneOptimizerDialog.OnSceneOptimized = () =>
+                {
+                    _sceneViewWindow?.GameRenderer?.InvalidateCache();
+                    _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+                };
+                UI.AddControl(_sceneOptimizerDialog);
+            }
+            else
+            {
+                _sceneOptimizerDialog.IsVisible = !_sceneOptimizerDialog.IsVisible;
+                _sceneOptimizerDialog.IsEnabled = _sceneOptimizerDialog.IsVisible;
             }
         }
 

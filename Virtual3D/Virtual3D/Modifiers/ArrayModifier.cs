@@ -234,20 +234,8 @@ namespace VirtualEditor.Modifiers
 
         public override void RebuildPreview()
         {
-            if (_rebuilding || SuspendRebuild || Source == null)
+            if (_rebuilding || SuspendRebuild || Source == null || IsApplied)
                 return;
-
-            // Applied modifiers keep existing scene instances on load — do not recreate.
-            if (IsApplied && _ownedInstances.Count == 0 && OwnedInstanceIds.Count > 0)
-            {
-                RebindOwnedFromIds();
-                if (_ownedInstances.Count > 0)
-                {
-                    UpdateOwnedTransforms();
-                    SyncOwnedIds();
-                    return;
-                }
-            }
 
             _rebuilding = true;
             try
@@ -289,10 +277,43 @@ namespace VirtualEditor.Modifiers
 
         public override void Apply()
         {
+            if (Source == null)
+            {
+                Console.WriteLine("[Array] Apply ignored — no Source node.");
+                return;
+            }
+
+            // Bake current preview instances into the scene as normal nodes.
+            // Allow rebuild even if a legacy IsApplied flag was stuck on.
+            bool wasApplied = IsApplied;
+            IsApplied = false;
+            if (_ownedInstances.Count == 0)
+            {
+                if (OwnedInstanceIds.Count > 0)
+                    RebindOwnedFromIds();
+                if (_ownedInstances.Count == 0 && !wasApplied)
+                    RebuildPreview();
+            }
+            else
+            {
+                UpdateOwnedTransforms();
+            }
+
+            // Drop ownership — instances remain as ordinary siblings/roots.
+            _ownedInstances.Clear();
+            OwnedInstanceIds.Clear();
             IsApplied = true;
-            SyncOwnedIds();
-            // Stop treating as disposable preview — instances stay in the graph.
-            OnApplied();
+
+            var graph = Source.Graph ?? EditorGlobals.CurrentGraph;
+            if (graph != null)
+            {
+                graph.IsDirty = true;
+                graph.StructureDirty = true;
+            }
+
+            CommitAndDetachFromSource();
+            EditorNodeCommands.RefreshScene(graph);
+            Console.WriteLine($"[Array] Applied and removed modifier from source.");
         }
 
         public override void DiscardOutputs()
@@ -304,17 +325,23 @@ namespace VirtualEditor.Modifiers
         public override void OnAfterSceneLoad()
         {
             SuspendRebuild = false;
-            if (IsApplied)
+
+            // If instance nodes already exist in the saved scene, the array is done —
+            // keep those nodes and strip the modifier so it cannot regenerate on the next load.
+            RebindOwnedFromIds();
+            if (IsApplied || _ownedInstances.Count > 0)
             {
-                RebindOwnedFromIds();
-                UpdateOwnedTransforms();
-                SyncOwnedIds();
+                Console.WriteLine(
+                    $"[Array] Scene load: finalizing '{Source?.Name}' " +
+                    $"(IsApplied={IsApplied}, liveInstances={_ownedInstances.Count}).");
+                _ownedInstances.Clear();
+                OwnedInstanceIds.Clear();
+                IsApplied = true;
+                CommitAndDetachFromSource();
                 return;
             }
 
-            // Unapplied: drop any leftover preview instances from the save, then rebuild live.
-            RebindOwnedFromIds();
-            ClearOwnedInstances(refresh: false);
+            // Truly unapplied with no saved instances: build a live preview.
             OwnedInstanceIds.Clear();
             RebuildPreview();
         }
