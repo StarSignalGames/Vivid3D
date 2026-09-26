@@ -6,7 +6,7 @@ namespace Virtual3D.Graphics
 {
     /// <summary>
     /// Persists the editor's preferred graphics backend to disk.
-    /// Default is <see cref="GraphicsBackend.DX12"/> when the file does not exist yet.
+    /// Vulkan-only for now — DX12 remains in the enum for a future return but is not selectable.
     /// </summary>
     public static class GraphicsBackendPreferences
     {
@@ -15,17 +15,20 @@ namespace Virtual3D.Graphics
 
         public static GraphicsBackend Load()
         {
+            // Hard lock: all products (S3DEditor, Test Project, GamePlayer) use Vulkan.
             try
             {
-                if (!File.Exists(FilePath))
-                    return GraphicsBackend.DX12;
-
-                string json = File.ReadAllText(FilePath);
-                var config = JsonSerializer.Deserialize<GraphicsBackendConfig>(json);
-                if (config != null
-                    && Enum.TryParse(config.Backend, ignoreCase: true, out GraphicsBackend backend))
+                if (File.Exists(FilePath))
                 {
-                    return backend;
+                    string json = File.ReadAllText(FilePath);
+                    var config = JsonSerializer.Deserialize<GraphicsBackendConfig>(json);
+                    if (config != null
+                        && Enum.TryParse(config.Backend, ignoreCase: true, out GraphicsBackend backend)
+                        && backend != GraphicsBackend.Vulkan)
+                    {
+                        Console.WriteLine(
+                            $"[GraphicsBackendPreferences] Ignoring saved backend {backend} — Vulkan-only.");
+                    }
                 }
             }
             catch (Exception ex)
@@ -33,11 +36,18 @@ namespace Virtual3D.Graphics
                 Console.WriteLine($"[GraphicsBackendPreferences] Failed to read {FilePath}: {ex.Message}");
             }
 
-            return GraphicsBackend.DX12;
+            return GraphicsBackend.Vulkan;
         }
 
         public static void Save(GraphicsBackend backend)
         {
+            if (backend != GraphicsBackend.Vulkan)
+            {
+                Console.WriteLine(
+                    $"[GraphicsBackendPreferences] Refusing to save {backend} — Vulkan-only; writing Vulkan.");
+                backend = GraphicsBackend.Vulkan;
+            }
+
             try
             {
                 var config = new GraphicsBackendConfig { Backend = backend.ToString() };
@@ -52,7 +62,7 @@ namespace Virtual3D.Graphics
 
         private sealed class GraphicsBackendConfig
         {
-            public string Backend { get; set; } = nameof(GraphicsBackend.DX12);
+            public string Backend { get; set; } = nameof(GraphicsBackend.Vulkan);
         }
     }
 }

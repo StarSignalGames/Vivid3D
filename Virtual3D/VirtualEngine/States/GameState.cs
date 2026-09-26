@@ -92,6 +92,7 @@ namespace Virtual3D.States
 
         private bool _sceneRenderPrepared;
         private int _physicsWarmupFrames;
+        private readonly EnvironmentIblHost _iblHost = new();
         private bool IsDx12 => Virtual3D.Graphics.Graphics.IsInitialized
             && Virtual3D.Graphics.Graphics.Backend == GraphicsBackend.DX12;
 
@@ -125,14 +126,57 @@ namespace Virtual3D.States
 
             UIRenderer = new Draw2D(fbW, fbH);
             Renderer = new GameRenderer();
+            // Same 3D post stack as SceneView so SetScene can apply authored .scene PP
+            // settings. An empty InstancePostProcesses list makes ApplyPostProcesses defer
+            // to "pending" (editor-only), leaving Test Project / GamePlayer with no effects.
             if (IsDx12)
             {
-                GameRenderer.EnableGtao = true;
-                GameRenderer.EnableCinematicSSR = true;
-                Renderer.InstancePostProcesses.Add(new CinematicSSR { Enabled = true });
+                Renderer.InstancePostProcesses.Add(new CinematicSSR { Enabled = false, DebugMode = 0 });
+                Renderer.InstancePostProcesses.Add(new RainPuddlePostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new RainVolumePostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new RainLensPostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new AcesTonemapPostProcess { Enabled = false });
+            }
+            else
+            {
+                Renderer.InstancePostProcesses.Add(new CinematicSSR { Enabled = false, DebugMode = 0 });
+                Renderer.InstancePostProcesses.Add(new RainPuddlePostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new RainVolumePostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new RainLensPostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new CinematicMotionBlur
+                {
+                    Enabled = false,
+                    ShutterAngle = 0.5f,
+                    SampleCount = 64,
+                    Strength = 1.0f,
+                    DebugMode = CinematicMotionBlur.CMBlurDebugMode.Off
+                });
+                Renderer.InstancePostProcesses.Add(new BloomPostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new LensFlarePostProcess { Enabled = false });
+                Renderer.InstancePostProcesses.Add(new AcesTonemapPostProcess { Enabled = false });
+            }
+            SceneSerializer.EnsureStandardPostProcesses(Renderer.InstancePostProcesses);
+            SceneSerializer.ApplyPendingPostProcesses(Renderer.InstancePostProcesses);
+            // Match SceneView lighting defaults so Create Build is not darker than Test Project
+            // when no editor SceneView has seeded AmbientColor.
+            GameRenderer.AmbientColor = new Vector3(0.12f, 0.13f, 0.16f);
+            if (GameRenderer.EnvironmentIntensity <= 1e-8f)
+                GameRenderer.EnvironmentIntensity = GameRenderer.DefaultEnvironmentIntensity;
+
+            _iblHost.SetRenderContext(RTManager);
+            GameRenderer.OnSceneRenderSettingsApplied -= OnSceneEnvironmentSettingsApplied;
+            GameRenderer.OnSceneRenderSettingsApplied += OnSceneEnvironmentSettingsApplied;
+            _iblHost.EnsureProcessorInited();
+            if (IsDx12)
+            {
+                GameRenderer.EnableGtao = false;
+                GameRenderer.EnableCinematicSSR = false;
                 DxRenderContext = Renderer.EnsureDx12Context((uint)fbW, (uint)fbH);
             }
         }
+
+        private void OnSceneEnvironmentSettingsApplied()
+            => _iblHost.NotifySceneEnvironmentChanged();
 
         public void SetScene(string path)
         {
@@ -240,6 +284,13 @@ namespace Virtual3D.States
             _loadingSceneDisplayName = ResourceManager.ResolveSceneDisplayName(scenePath);
             string? sceneImagePath = ResourceManager.PeekSceneImagePath(scenePath);
             string? sceneScenario = ResourceManager.PeekSceneScenario(scenePath);
+
+            // Popping the menu clears interaction statics but PlayFont must stay available for
+            // LoadText / progress % (GamePlayer has no editor CurrentFont fallback).
+            ui.UseOpacity = false;
+            ui.Opacity = 1f;
+            if (GameUI.PlayFont == null)
+                SceneGuiSettings.ApplyForDesigner(SceneGraph);
 
             if (!string.IsNullOrEmpty(_loadingUiPath))
             {
@@ -392,6 +443,17 @@ namespace Virtual3D.States
             SceneGraph.Play();
             // Skip/stabilize physics for a couple frames after a heavy SetScene hitch.
             _physicsWarmupFrames = 2;
+            // OnSceneRenderSettingsApplied may have fired during load (before we subscribed
+            // or with no GameState IBL host). Ensure cubemap bake starts for Game Preview.
+            _iblHost.SetRenderContext(RTManager);
+            _iblHost.NotifySceneEnvironmentChanged();
+            // Re-apply in case load deferred PP while Current pointed elsewhere.
+            if (Renderer != null)
+            {
+                SceneSerializer.ApplyPendingPostProcesses(Renderer.InstancePostProcesses);
+                // LoadScene SyncPostProcesses no-ops when Current is null (Create Build / Test Project).
+                RainWeatherSystem.SyncPostProcesses(Renderer.InstancePostProcesses);
+            }
             Console.WriteLine($"[GameState] Scene ready: {path}");
         }
 
@@ -436,23 +498,32 @@ namespace Virtual3D.States
                 viewCam.AspectRatio = (float)Math.Max(1, fbW) / Math.Max(1, fbH);
 
             // While async SetScene is running the graph may be mid-replace — skip 3D.
+            bool recorded = false;
             if (!_sceneLoadBusy && viewCam != null && Renderer != null)
             {
                 if (IsDx12 && DxRenderContext != null)
+                {
                     Renderer.Render(DxRenderContext, viewCam, SceneGraph);
+                    recorded = true;
+                }
                 else if (RTManager != null)
                 {
-                    // Preview must not permanently steal GameRenderer.Current / VulkanRTManager.Current
-                    // from the editor SceneView (that broke editor lighting after Test Project).
+                    // Same sync path as Test Project (Wait inside RenderIsolated).
                     bool previewHost = Window != null && Window.GetType().Name == "GameRunner";
-                    if (previewHost)
-                        Renderer.RenderIsolated(RTManager, viewCam, SceneGraph);
+                    if (previewHost || ProjectInfo.IsStandaloneGamePlayer)
+                        recorded = Renderer.RenderIsolated(RTManager, viewCam, SceneGraph);
                     else
+                    {
                         Renderer.Render(RTManager, viewCam, SceneGraph);
+                        recorded = true;
+                    }
                 }
             }
 
-            _sceneRenderPrepared = true;
+            // Only mark prepared when a record actually ran — otherwise RenderScene would blit
+            // a prior/empty frame (Create Build early-prepare used to hit this with Mode=Editor).
+            if (recorded)
+                _sceneRenderPrepared = true;
         }
 
         public void BlitSceneToSwapchain()
@@ -472,7 +543,9 @@ namespace Virtual3D.States
                 ? null
                 : (IsDx12
                     ? DxRenderContext?.SdrOutputTex
-                    : RTManager?.SdrOutputTex);
+                    : (ProjectInfo.IsStandaloneGamePlayer
+                        ? (RTManager?.UiStableSdrTex ?? RTManager?.SdrOutputTex)
+                        : RTManager?.SdrOutputTex));
 
             var viewCam = GetViewCamera();
             var fbSize = new Vector2(Window.FramebufferSize.X, Window.FramebufferSize.Y);
@@ -498,6 +571,7 @@ namespace Virtual3D.States
                     _activeHud?.DrawFrame(UIRenderer);
                     UI.RenderPlayOverlays(UIRenderer);
                     CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
+                    CineScreenColorTrack.RenderActiveOverlay(UIRenderer, fbSize);
                     CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
                     GameMap.RenderNarration(UIRenderer, fbSize);
                 }
@@ -532,6 +606,7 @@ namespace Virtual3D.States
                 _activeHud?.DrawFrame(UIRenderer);
                 UI.RenderPlayOverlays(UIRenderer);
                 CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
+                CineScreenColorTrack.RenderActiveOverlay(UIRenderer, fbSize);
                 CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
                 GameMap.RenderNarration(UIRenderer, fbSize);
             }
@@ -581,6 +656,9 @@ namespace Virtual3D.States
                 SyncCustomLoadProgressUi();
                 return;
             }
+
+            _iblHost.SetRenderContext(RTManager);
+            _iblHost.Tick();
 
             // Keep CurrentScene on the play camera except while a cinematic owns the view
             // (ApplyCinematicCameraOverride writes CurrentScene.ActiveCamera).
@@ -635,6 +713,10 @@ namespace Virtual3D.States
             HideSceneLoadOverlay();
             _sceneLoadBusy = false;
             _sceneLoadTask = null;
+
+            GameRenderer.OnSceneRenderSettingsApplied -= OnSceneEnvironmentSettingsApplied;
+            try { _iblHost.Dispose(); }
+            catch (Exception ex) { Console.WriteLine($"[GameState] IBL host dispose: {ex.Message}"); }
 
             if (ReferenceEquals(GameManager.PlayUI, UI))
                 GameManager.PlayUI = null;

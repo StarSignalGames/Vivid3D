@@ -934,6 +934,14 @@ namespace VirtualEditor.UI
                 renderer.PopScissor();
             }
 
+            if (CineScreenColorTrack.HasActiveOverlay)
+            {
+                float titleH = ShowTitleBar && !IsTabbed && !IsDockedGuest ? TitleBarHeight : 0f;
+                Vector2 washPos = new Vector2(0, titleH);
+                Vector2 washSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                CineScreenColorTrack.RenderActiveOverlay(renderer, washPos, washSize);
+            }
+
             if (CineTextTrack.HasActiveOverlay)
             {
                 float titleH = ShowTitleBar && !IsTabbed && !IsDockedGuest ? TitleBarHeight : 0f;

@@ -45,6 +45,13 @@ namespace Virtual3D.Core
         public static EngineMode Mode { get; set; } = EngineMode.Game;
 
         /// <summary>
+        /// True for Create Build / GamePlayer.exe. Keeps swapchain present + UI chaining on the
+        /// standalone path while <see cref="Mode"/> can stay <see cref="EngineMode.Editor"/> so
+        /// lighting matches Test Project (GameRunner never sets Mode=Game).
+        /// </summary>
+        public static bool IsStandaloneGamePlayer { get; set; }
+
+        /// <summary>
         /// The current run mode of the game logic.
         /// </summary>
         public static RunMode CurrentRunMode { get; set; } = RunMode.Stopped;

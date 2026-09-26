@@ -143,6 +143,7 @@ namespace Virtual3D.Video
             SoundNode.PrepareForCineExport(context.Graph ?? CurrentScene.Graph);
 
             CineVideoTrack.StopAllActive();
+            CineScreenColorTrack.StopAllActive();
             CineTextTrack.StopAllActive();
 
             _captureIndex = 0;
@@ -611,6 +612,7 @@ namespace Virtual3D.Video
                 _cine.Stop();
 
             CineVideoTrack.StopAllActive();
+            CineScreenColorTrack.StopAllActive();
             CineTextTrack.StopAllActive();
 
             DisposeEncoder();
@@ -626,7 +628,7 @@ namespace Virtual3D.Video
                 if (track == null || !track.IsEnabled || track.IsMuted)
                     continue;
 
-                if (track is CineTextTrack or CineVideoTrack or CineAudioTrack or CineNarrationTrack)
+                if (track is CineTextTrack or CineScreenColorTrack or CineVideoTrack or CineAudioTrack or CineNarrationTrack)
                     continue;
 
                 return false;

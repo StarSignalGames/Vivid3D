@@ -123,7 +123,12 @@ namespace Virtual3D.Draw
         private unsafe void RenderGtao(CommandBuffer cmd, Matrix4 invProjection)
         {
             if (!GameRenderer.EnableGtao)
+            {
+                // Deferred always multiplies ambient by GTAO. Skipping the pass without a
+                // neutral clear leaves 0 after resize/recreate and kills hemi/IBL fill.
+                ClearGtaoNeutral(cmd);
                 return;
+            }
             if (_gtaoPipeline.Handle == 0)
                 return;
 

@@ -187,6 +187,9 @@ namespace Virtual3D.World
 
                 ActivePlaybackCount++;
                 CurrentTime = UsePlayRange ? GetResolvedPlayRangeIn() : 0f;
+                CineCinematicTrack.ClearApplyStack();
+                if (PlaybackContext is CinePlaybackContext playCtx)
+                    playCtx.CinematicNestLevel = 0;
                 ResetEventTracks();
                 foreach (var track in Tracks) track.OnPlaybackStart(PlaybackContext);
             }
@@ -240,6 +243,7 @@ namespace Virtual3D.World
             if (!CommittingFinalState)
                 CineAudioTrack.StopAllActive();
             CineVideoTrack.StopAllActive();
+            CineScreenColorTrack.StopAllActive();
             CineTextTrack.StopAllActive();
 
             // Narration VO always ends with the cinematic; music tracks honor StopAtEndOfCine
@@ -743,8 +747,17 @@ namespace Virtual3D.World
 
         private void ApplyAllTracks(float time, object? context = null)
         {
-            // Always provide the cinematic as a fallback context so tracks can check the State
-            object? effectiveContext = context ?? this;
+            // Prefer a real playback context so nested NestLevel / camera stash work.
+            // Falling back to `this` (GameCine) skips NestLevel++ and breaks overlapping nests.
+            object? effectiveContext = context ?? PlaybackContext;
+            if (effectiveContext == null)
+                effectiveContext = GameManager.ActiveCinematicContext;
+            if (effectiveContext == null)
+                effectiveContext = this;
+            if (effectiveContext is not CinePlaybackContext
+                && PlaybackContext is CinePlaybackContext storedCtx)
+                effectiveContext = storedCtx;
+
             if (effectiveContext is CinePlaybackContext playbackCtx)
                 playbackCtx.Cinematic = this;
 
@@ -784,12 +797,36 @@ namespace Virtual3D.World
                     track.Apply(time, effectiveContext);
             }
 
-            // Nested cinematic clips apply last so they own camera / scene state for this time.
+            // Nested clips: earlier start first, then re-apply the latest-starting active
+            // nest so overlapping sibling tracks (OpeningFull BirdFlyBy → NyBridge_Opening)
+            // cannot leave shared Camera 1 on the ending clip's last/restored pose.
+            var nested = new List<(CineCinematicTrack Track, float Start)>();
             foreach (var track in Tracks)
             {
-                if (track is CineCinematicTrack cinematicTrack && IsTrackAudible(track))
-                    cinematicTrack.Apply(time, effectiveContext);
+                if (track is not CineCinematicTrack cinematicTrack || !IsTrackAudible(track))
+                    continue;
+                var clip = cinematicTrack.FindClipAt(time) ?? cinematicTrack.ActiveClip;
+                float start = clip?.Time ?? float.MaxValue;
+                nested.Add((cinematicTrack, start));
             }
+            nested.Sort((a, b) => a.Start.CompareTo(b.Start));
+            foreach (var (cinematicTrack, _) in nested)
+                cinematicTrack.Apply(time, effectiveContext);
+
+            CineCinematicTrack? winner = null;
+            float winnerStart = float.NegativeInfinity;
+            foreach (var (cinematicTrack, _) in nested)
+            {
+                var active = cinematicTrack.ActiveClip;
+                if (active == null || cinematicTrack.ActiveNestedCine == null)
+                    continue;
+                if (active.Time >= winnerStart)
+                {
+                    winnerStart = active.Time;
+                    winner = cinematicTrack;
+                }
+            }
+            winner?.ReapplyActiveNested(time, effectiveContext);
 
             // Listener is synced once per frame after EventRunner (GameAudio.SyncListenerForFrame).
             // Still refresh here so scrubbing / Apply without a full graph tick hears the new pose.
@@ -810,7 +847,10 @@ namespace Virtual3D.World
             State = CinePlaybackState.Playing;
             CurrentTime = 0f;
 
-            if (context is CinePlaybackContext playback)
+            var playback = context as CinePlaybackContext
+                ?? GameManager.ActiveCinematicContext
+                ?? PlaybackContext as CinePlaybackContext;
+            if (playback != null)
             {
                 playback.Cinematic = this;
                 playback.CinematicNestLevel++;
@@ -822,7 +862,7 @@ namespace Virtual3D.World
             foreach (var track in Tracks)
             {
                 if (IsTrackAudible(track))
-                    track.OnPlaybackStart(context);
+                    track.OnPlaybackStart(playback ?? context);
             }
         }
 
@@ -899,25 +939,48 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Stop nested playback and restore nested track poses (scene reset for the next clip).
+        /// Stop nested playback. When another nested clip is still live (overlapping sibling
+        /// cinematic tracks), skip scene pose restore so shared nodes (Camera 1) keep the
+        /// remaining nest's animation.
         /// </summary>
         public void EndNestedPlayback(object? context)
         {
+            var playback = context as CinePlaybackContext
+                ?? GameManager.ActiveCinematicContext
+                ?? PlaybackContext as CinePlaybackContext;
+
+            // NestLevel not decremented yet: >1 ⇒ a sibling nest still owns shared nodes.
+            bool siblingsRemain = playback != null && playback.CinematicNestLevel > 1;
+            if (siblingsRemain && playback != null)
+                playback.SuppressNestedPoseRestore = true;
+
             State = CinePlaybackState.Stopped;
             CurrentTime = 0f;
-            foreach (var track in Tracks)
-                track.OnPlaybackStop(context);
-            foreach (var track in Tracks)
-                track.Stop();
-            ResetEventTracks();
+            try
+            {
+                object? stopCtx = playback ?? context;
+                foreach (var track in Tracks)
+                    track.OnPlaybackStop(stopCtx);
+                foreach (var track in Tracks)
+                    track.Stop();
+                ResetEventTracks();
+            }
+            finally
+            {
+                if (playback != null)
+                    playback.SuppressNestedPoseRestore = false;
+            }
 
             if (ReferenceEquals(GameManager.ActiveCinematic, this))
             {
                 GameManager.ActiveCinematic = null;
-                GameManager.ActiveCinematicContext = null;
+                // Keep the shared playback context so SceneView does not fall through to FPS
+                // while another nested clip is still applying this frame / next frames.
+                if (playback == null || playback.CinematicNestLevel <= 1)
+                    GameManager.ActiveCinematicContext = null;
             }
 
-            if (context is CinePlaybackContext playback)
+            if (playback != null)
                 playback.CinematicNestLevel = Math.Max(0, playback.CinematicNestLevel - 1);
         }
 

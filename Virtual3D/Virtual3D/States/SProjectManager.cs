@@ -9,7 +9,9 @@ using OpenTK.Mathematics;
 using System.IO;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Text;
 using Virtual3D.Scripting;
 using VirtualEditor.UI;
 using VirtualEditor.Localization;
@@ -571,16 +573,18 @@ namespace VirtualEditor.States
                         File.Copy(sourceGameInfo, targetGameInfo, true);
                     }
 
-                    // Step 3: Copy prebuilt GamePlayer binaries from the install folder
-                    UI.Post(() => progressWindow?.UpdateProgress(65, 100, $"Copying GamePlayer ({playerConfiguration})..."));
+                    // Step 3: Ensure GamePlayer binaries are up to date, then copy into the build
+                    UI.Post(() => progressWindow?.UpdateProgress(60, 100, Loc.Tf("Building GamePlayer ({0})...", playerConfiguration)));
                     string targetBinDir = Path.Combine(targetFolder, "game", "bin");
                     if (Directory.Exists(targetBinDir))
                         Directory.Delete(targetBinDir, true);
                     Directory.CreateDirectory(targetBinDir);
 
-                    string gamePlayerBin = VirtualInstall.ResolveGamePlayerBinPath(editorBaseDir);
+                    string gamePlayerBin = EnsureGamePlayerTemplateBuilt(editorBaseDir, debugBuild);
+                    UI.Post(() => progressWindow?.UpdateProgress(68, 100, Loc.Tf("Copying GamePlayer ({0})...", playerConfiguration)));
                     CopyDirectory(gamePlayerBin, targetBinDir);
                     Console.WriteLine($"[CreateBuild] Copied GamePlayer from {gamePlayerBin}");
+                    EnsureCanonicalEngineDllInGameBin(gamePlayerBin, editorBaseDir, targetBinDir);
 
                     CopyPlayerNativeDependencies(editorBaseDir, targetBinDir);
                     // Real builds are Vulkan-only; ignore any editor DX12 preference copied with the template.
@@ -591,6 +595,8 @@ namespace VirtualEditor.States
                     // Recompile + repack from the editor tree, then overwrite the game bin pack.
                     UI.Post(() => progressWindow?.UpdateProgress(78, 100, "Refreshing engine shaders (engine.content)..."));
                     RefreshGamePlayerEngineContent(editorBaseDir, targetBinDir);
+                    // Same ShadersVK tree Test Project / editor use — GamePlayer prefers this over pack.
+                    CopyFreshShadersVkToGameBin(editorBaseDir, targetBinDir);
 
                     // Step 4: Copy StartPlayer launcher to targetFolder/
                     UI.Post(() => progressWindow?.UpdateProgress(85, 100, "Copying Launch Wrapper..."));
@@ -656,9 +662,24 @@ namespace VirtualEditor.States
             var missing = new List<string>();
 
             string gamePlayerBin = Path.Combine(editorBaseDir, "templates", "GamePlayer");
-            if (!Directory.Exists(gamePlayerBin))
+            if (!Directory.Exists(gamePlayerBin)
+                || !File.Exists(Path.Combine(gamePlayerBin, "GamePlayer.exe")))
             {
-                missing.Add(gamePlayerBin);
+                // Create Build can rebuild GamePlayer from source when the template is stale/missing.
+                if (FindGamePlayerCsproj(editorBaseDir) == null)
+                {
+                    if (!Directory.Exists(gamePlayerBin))
+                        missing.Add(gamePlayerBin);
+                    else
+                    {
+                        RequireInstallFiles(gamePlayerBin, missing,
+                            "GamePlayer.exe",
+                            "GamePlayer.dll",
+                            "Virtual3D.dll",
+                            Path.Combine("data", "engine.content"),
+                            Path.Combine("data", "engine.index"));
+                    }
+                }
             }
             else
             {
@@ -794,20 +815,210 @@ namespace VirtualEditor.States
         }
 
         /// <summary>
-        /// Rebuilds <c>data/engine.content</c> from current ShadersVK sources and copies it into the
-        /// GamePlayer bin. Prevents shipping stale SPIR-V that can AV inside vkCreateComputePipelines.
+        /// Dev builds: <c>dotnet build</c> GamePlayer for Debug/Release when the template is missing
+        /// or older than the editor's Virtual3D.dll / GamePlayer sources. Installed runtimes copy as-is.
         /// </summary>
-        private static void RefreshGamePlayerEngineContent(string editorBaseDir, string targetBinDir)
+        private static string EnsureGamePlayerTemplateBuilt(string editorBaseDir, bool debugBuild)
         {
+            string configuration = debugBuild ? "Debug" : "Release";
+            string templateBin = ResolveGamePlayerTemplateBinPath(editorBaseDir, debugBuild);
+
+            if (VirtualInstall.IsInstalledRuntime)
+            {
+                if (!Directory.Exists(templateBin))
+                {
+                    throw new DirectoryNotFoundException(
+                        Loc.Tf("Create Build failed: GamePlayer install folder not found at {0}", templateBin));
+                }
+                return templateBin;
+            }
+
+            string? csproj = FindGamePlayerCsproj(editorBaseDir);
+            if (string.IsNullOrEmpty(csproj))
+            {
+                if (Directory.Exists(templateBin) && File.Exists(Path.Combine(templateBin, "GamePlayer.exe")))
+                {
+                    Console.WriteLine("[CreateBuild] GamePlayer.csproj not found — using existing template.");
+                    return templateBin;
+                }
+
+                throw new FileNotFoundException(
+                    Loc.T("Create Build failed: could not find GamePlayer.csproj to rebuild the player."));
+            }
+
+            if (IsGamePlayerTemplateCurrent(templateBin, editorBaseDir, csproj))
+            {
+                Console.WriteLine($"[CreateBuild] GamePlayer template is up to date ({configuration}): {templateBin}");
+                return templateBin;
+            }
+
+            Console.WriteLine($"[CreateBuild] Building GamePlayer ({configuration}|x64) from {csproj}...");
+            var psi = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                Arguments = $"build \"{csproj}\" -c {configuration} -p:Platform=x64 --nologo -v:minimal",
+                WorkingDirectory = Path.GetDirectoryName(csproj) ?? editorBaseDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var process = Process.Start(psi)
+                ?? throw new InvalidOperationException(Loc.T("Create Build failed: could not start dotnet build for GamePlayer."));
+
+            string stdout = process.StandardOutput.ReadToEnd();
+            string stderr = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+
+            if (!string.IsNullOrWhiteSpace(stdout))
+                Console.WriteLine(stdout.TrimEnd());
+            if (!string.IsNullOrWhiteSpace(stderr))
+                Console.WriteLine(stderr.TrimEnd());
+
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    Loc.Tf("Create Build failed: GamePlayer {0} build exited with code {1}.", configuration, process.ExitCode));
+            }
+
+            // csproj OutputPath is templates/GamePlayer under the matching config bin.
+            string builtBin = ResolveGamePlayerTemplateBinPath(editorBaseDir, debugBuild);
+            if (!File.Exists(Path.Combine(builtBin, "GamePlayer.exe")))
+            {
+                throw new FileNotFoundException(
+                    Loc.Tf("Create Build failed: GamePlayer.exe missing after build at {0}", builtBin));
+            }
+
+            Console.WriteLine($"[CreateBuild] GamePlayer {configuration} ready at {builtBin}");
+            return builtBin;
+        }
+
+        private static string ResolveGamePlayerTemplateBinPath(string editorBaseDir, bool debugBuild)
+        {
+            if (VirtualInstall.IsInstalledRuntime)
+                return VirtualInstall.ResolveGamePlayerBinPath(editorBaseDir);
+
+            // editorBaseDir = .../bin/{platform}/{config}/{tfm}/
+            // Prefer the local templates folder when the editor config already matches the
+            // requested build (avoids .../Release/Release/... when shipping from a Release editor).
+            string desiredConfig = debugBuild ? "Debug" : "Release";
+            string localTemplate = Path.Combine(editorBaseDir, "templates", "GamePlayer");
+
+            var tfmDir = new DirectoryInfo(editorBaseDir);
+            DirectoryInfo? configDir = tfmDir.Parent;
+            DirectoryInfo? platformDir = configDir?.Parent;
+            if (configDir == null || platformDir == null)
+                return localTemplate;
+
+            if (configDir.Name.Equals(desiredConfig, StringComparison.OrdinalIgnoreCase))
+                return localTemplate;
+
+            return Path.Combine(platformDir.FullName, desiredConfig, tfmDir.Name, "templates", "GamePlayer");
+        }
+
+        private static string? FindGamePlayerCsproj(string editorBaseDir)
+        {
+            // editorBaseDir = <repo>/Virtual3D/bin/<platform>/<config>/<tfm>/
+            string? dir = editorBaseDir;
+            for (int i = 0; i < 8 && !string.IsNullOrEmpty(dir); i++)
+            {
+                string candidate = Path.Combine(dir, "GamePlayer", "GamePlayer.csproj");
+                if (File.Exists(candidate))
+                    return candidate;
+
+                // Also accept repo root when walking from Virtual3D project folder.
+                string sibling = Path.Combine(dir, "..", "GamePlayer", "GamePlayer.csproj");
+                try
+                {
+                    sibling = Path.GetFullPath(sibling);
+                    if (File.Exists(sibling))
+                        return sibling;
+                }
+                catch { /* ignore */ }
+
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            return null;
+        }
+
+        private static bool IsGamePlayerTemplateCurrent(string templateBin, string editorBaseDir, string gamePlayerCsproj)
+        {
+            string exe = Path.Combine(templateBin, "GamePlayer.exe");
+            string playerDll = Path.Combine(templateBin, "GamePlayer.dll");
+            string engineDll = Path.Combine(templateBin, "Virtual3D.dll");
+            if (!File.Exists(exe) || !File.Exists(playerDll) || !File.Exists(engineDll))
+                return false;
+
+            DateTime templateTime = File.GetLastWriteTimeUtc(engineDll);
+            if (File.GetLastWriteTimeUtc(playerDll) > templateTime)
+                templateTime = File.GetLastWriteTimeUtc(playerDll);
+
+            // Editor engine beside us — if newer, player must rebuild to pick up fixes.
+            string editorEngine = Path.Combine(editorBaseDir, "Virtual3D.dll");
+            if (File.Exists(editorEngine) && File.GetLastWriteTimeUtc(editorEngine) > templateTime.AddSeconds(2))
+            {
+                Console.WriteLine("[CreateBuild] GamePlayer template older than editor Virtual3D.dll — rebuild required.");
+                return false;
+            }
+
+            string? gamePlayerDir = Path.GetDirectoryName(gamePlayerCsproj);
+            string? repoRoot = Directory.GetParent(gamePlayerDir ?? "")?.FullName;
+            string engineProjDir = !string.IsNullOrEmpty(repoRoot)
+                ? Path.Combine(repoRoot, "VirtualEngine")
+                : "";
+            string shadersDir = !string.IsNullOrEmpty(engineProjDir)
+                ? Path.Combine(engineProjDir, "ShadersVK")
+                : "";
+
+            if (HasNewerSourceThan(gamePlayerDir, templateTime, "*.cs", "*.csproj")
+                || HasNewerSourceThan(engineProjDir, templateTime, "*.cs", "*.csproj")
+                || HasNewerSourceThan(shadersDir, templateTime, "*.frag", "*.vert", "*.comp", "*.glsl", "*.spv"))
+            {
+                Console.WriteLine("[CreateBuild] GamePlayer/VirtualEngine/ShadersVK newer than template — rebuild required.");
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool HasNewerSourceThan(string? directory, DateTime utcCutoff, params string[] patterns)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return false;
+
             try
             {
-                Console.WriteLine("[CreateBuild] Rebuilding engine.content for game pack...");
-                ContentSystem.RebuildEngineContent(editorBaseDir);
+                foreach (string pattern in patterns)
+                {
+                    foreach (string file in Directory.EnumerateFiles(directory, pattern, SearchOption.AllDirectories))
+                    {
+                        // Skip obj/bin noise.
+                        if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                            || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (File.GetLastWriteTimeUtc(file) > utcCutoff.AddSeconds(2))
+                            return true;
+                    }
+                }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[CreateBuild] WARNING: engine.content rebuild failed: {ex.Message}");
+                Console.WriteLine($"[CreateBuild] Source stamp check failed ({directory}): {ex.Message}");
             }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Rebuilds <c>data/engine.content</c> from current ShadersVK sources (recompiling stale SPIR-V)
+        /// and copies it into the GamePlayer bin and the local templates folder.
+        /// </summary>
+        private static void RefreshGamePlayerEngineContent(string editorBaseDir, string targetBinDir)
+        {
+            Console.WriteLine("[CreateBuild] Rebuilding engine.content for game pack...");
+            ContentSystem.RebuildEngineContent(editorBaseDir);
 
             string srcDir = Path.Combine(editorBaseDir, "data");
             string destDir = Path.Combine(targetBinDir, "data");
@@ -818,13 +1029,25 @@ namespace VirtualEditor.States
                 string src = Path.Combine(srcDir, name);
                 if (!File.Exists(src))
                 {
-                    Console.WriteLine($"[CreateBuild] WARNING: missing {src} after rebuild — game may use stale template pack.");
-                    continue;
+                    throw new FileNotFoundException(
+                        Loc.Tf("Create Build failed: missing {0} after engine.content rebuild.", src));
                 }
 
                 string dest = Path.Combine(destDir, name);
                 File.Copy(src, dest, true);
                 Console.WriteLine($"[CreateBuild] Wrote fresh {name} ({new FileInfo(src).Length} bytes) -> {dest}");
+
+                // Keep templates/GamePlayer/data in sync so the next copy is not a months-old pack.
+                string templateData = Path.Combine(editorBaseDir, "templates", "GamePlayer", "data");
+                try
+                {
+                    Directory.CreateDirectory(templateData);
+                    File.Copy(src, Path.Combine(templateData, name), true);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[CreateBuild] WARNING: could not refresh template {name}: {ex.Message}");
+                }
             }
         }
 
@@ -868,14 +1091,14 @@ namespace VirtualEditor.States
 
         private static void RemoveLoosePlayerOutputArtifacts(string targetBinDir, string targetGameDir)
         {
-            foreach (string shaderFolder in new[] { "ShadersVK", "Shaders" })
+            // Keep ShadersVK — GamePlayer must resolve SPIR-V the same way as Test Project
+            // (output/ShadersVK with source recompile). Only strip the legacy GL Shaders folder
+            // and stale shader_cache so they cannot shadow the Vulkan set.
+            string legacyGlShaders = Path.Combine(targetBinDir, "Shaders");
+            if (Directory.Exists(legacyGlShaders))
             {
-                string looseDir = Path.Combine(targetBinDir, shaderFolder);
-                if (Directory.Exists(looseDir))
-                {
-                    Directory.Delete(looseDir, true);
-                    Console.WriteLine($"[CreateBuild] Removed loose shader folder: {looseDir}");
-                }
+                Directory.Delete(legacyGlShaders, true);
+                Console.WriteLine($"[CreateBuild] Removed loose legacy shader folder: {legacyGlShaders}");
             }
 
             string shaderCacheDir = Path.Combine(targetBinDir, "shader_cache");
@@ -895,6 +1118,66 @@ namespace VirtualEditor.States
             RemoveLegacyEngineAssemblies(targetBinDir);
         }
 
+        /// <summary>
+        /// Copies the live VirtualEngine ShadersVK tree into the game bin so GamePlayer
+        /// loads the same SPIR-V/sources as Test Project (not a stale editor-bin copy).
+        /// </summary>
+        private static void CopyFreshShadersVkToGameBin(string editorBaseDir, string targetBinDir)
+        {
+            // Prefer live VirtualEngine/ShadersVK (what Test Project compiles from).
+            // Editor-bin ShadersVK can lag (Debug Create Builds were missing CSM road bias).
+            string? src = null;
+            if (Directory.Exists(Virtual3D.Draw.VulkanShaderCompiler.SHADER_DIR))
+                src = Virtual3D.Draw.VulkanShaderCompiler.SHADER_DIR;
+            else
+            {
+                string editorLocal = Path.Combine(editorBaseDir, "ShadersVK");
+                if (Directory.Exists(editorLocal))
+                    src = editorLocal;
+            }
+
+            if (string.IsNullOrEmpty(src) || !Directory.Exists(src))
+            {
+                Console.WriteLine("[CreateBuild] WARNING: no ShadersVK to copy into game bin.");
+                return;
+            }
+
+            string dest = Path.Combine(targetBinDir, "ShadersVK");
+            if (Directory.Exists(dest))
+                Directory.Delete(dest, true);
+            CopyDirectory(src, dest);
+            Console.WriteLine($"[CreateBuild] Copied ShadersVK ({src}) -> {dest}");
+
+            // Keep the GamePlayer template tree current so the next Create Build copy
+            // is not months-old shader SPIR-V if RefreshEngineContent is skipped.
+            string templateShaders = Path.Combine(editorBaseDir, "templates", "GamePlayer", "ShadersVK");
+            try
+            {
+                if (Directory.Exists(templateShaders))
+                    Directory.Delete(templateShaders, true);
+                CopyDirectory(src, templateShaders);
+                Console.WriteLine($"[CreateBuild] Synced ShadersVK -> {templateShaders}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CreateBuild] WARNING: could not refresh template ShadersVK: {ex.Message}");
+            }
+
+            // Editor output ShadersVK (Test Project / SceneView) should match the same tree.
+            string editorShaders = Path.Combine(editorBaseDir, "ShadersVK");
+            try
+            {
+                if (Directory.Exists(editorShaders))
+                    Directory.Delete(editorShaders, true);
+                CopyDirectory(src, editorShaders);
+                Console.WriteLine($"[CreateBuild] Synced ShadersVK -> {editorShaders}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CreateBuild] WARNING: could not refresh editor ShadersVK: {ex.Message}");
+            }
+        }
+
         private static void RemoveLegacyEngineAssemblies(string targetBinDir)
         {
             string canonicalEngineDll = Path.Combine(targetBinDir, "Virtual3D.dll");
@@ -910,6 +1193,51 @@ namespace VirtualEditor.States
                 File.Delete(legacyPath);
                 Console.WriteLine($"[CreateBuild] Removed legacy duplicate engine assembly: {legacyPath}");
             }
+        }
+
+        /// <summary>
+        /// VirtualEngine ships as <c>Virtual3D.dll</c> (<c>AssemblyName</c>). After copying the
+        /// GamePlayer template, ensure the game bin has that assembly — prefer the template's
+        /// (just rebuilt) copy, fall back to the editor bin, and hard-fail if still missing.
+        /// </summary>
+        private static void EnsureCanonicalEngineDllInGameBin(string templateBin, string editorBaseDir, string targetBinDir)
+        {
+            const string engineDllName = "Virtual3D.dll";
+            string dest = Path.Combine(targetBinDir, engineDllName);
+            string fromTemplate = Path.Combine(templateBin, engineDllName);
+            string fromEditor = Path.Combine(editorBaseDir, engineDllName);
+
+            string? bestSrc = null;
+            DateTime bestTime = DateTime.MinValue;
+            if (File.Exists(fromTemplate))
+            {
+                bestSrc = fromTemplate;
+                bestTime = File.GetLastWriteTimeUtc(fromTemplate);
+            }
+            if (File.Exists(fromEditor))
+            {
+                DateTime editorTime = File.GetLastWriteTimeUtc(fromEditor);
+                if (bestSrc == null || editorTime > bestTime.AddSeconds(2))
+                {
+                    bestSrc = fromEditor;
+                    bestTime = editorTime;
+                }
+            }
+
+            if (bestSrc == null)
+            {
+                throw new FileNotFoundException(
+                    Loc.Tf(
+                        "Create Build failed: {0} missing after GamePlayer copy (expected beside template or editor; VirtualEngine AssemblyName).",
+                        engineDllName));
+            }
+
+            File.Copy(bestSrc, dest, true);
+            Console.WriteLine(
+                $"[CreateBuild] Ensured {engineDllName} in game bin from {bestSrc} ({new FileInfo(dest).Length} bytes, utc {bestTime:o})");
+
+            // Stale/alternate assembly names must not shadow the canonical engine.
+            RemoveLegacyEngineAssemblies(targetBinDir);
         }
 
         private static void CopyDirectory(string sourceDir, string targetDir)

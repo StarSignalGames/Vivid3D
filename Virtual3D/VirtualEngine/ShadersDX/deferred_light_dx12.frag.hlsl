@@ -246,8 +246,8 @@ float4 main(PSInput input) : SV_Target0
     float hemiT = saturate(N.y * 0.5 + 0.5);
     float3 hemiAmb = lerp(albedo, F0, metallic) * lerp(hemiGnd, hemiSky, hemiT) * ao;
 
-    float envIntensity = max(uEnvironmentIntensity, 0.0);
-    // Intensity 0 (EnableIBL off) → no ambient fill. Non-zero scales hemi until IBL replaces it.
+    // Ambient gated by uEnvironmentIntensity (0 when EnableIBL off).
+    float envIntensity = abs(uEnvironmentIntensity);
     float3 ambient = hemiAmb * envIntensity;
     if (!skipEnv && envIntensity > 1e-4)
     {
@@ -259,7 +259,9 @@ float4 main(PSInput input) : SV_Target0
         float3 prefiltered = uPrefilterMap.SampleLevel(uPrefilterMap_s, R, roughness * 7.0).rgb;
         float2 envBRDF = uBrdfLUT.Sample(uBrdfLUT_s, float2(NdotV, roughness)).rg;
         float3 specularIBL = prefiltered * (F_ibl * envBRDF.x + envBRDF.y);
-        ambient = (diffuseIBL + specularIBL) * ao * envIntensity;
+        float3 iblAmb = (diffuseIBL + specularIBL) * ao * envIntensity;
+        if (dot(iblAmb, iblAmb) > 1e-8)
+            ambient = max(iblAmb, hemiAmb * envIntensity * 0.25);
     }
 
     float3 fog = uFroxelVolume.Sample(uFroxelVolume_s, float3(uv, saturate((-vViewPos.z - uVolNear) / max(uVolFar - uVolNear, 0.01)))).rgb;

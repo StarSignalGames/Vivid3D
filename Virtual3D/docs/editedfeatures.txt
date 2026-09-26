@@ -1,3 +1,15 @@
+25/09/2026 - GamePlayer: Mode=Editor + IsStandaloneGamePlayer so Create Build lighting matches Test Project; standalone swapchain present uses the new flag
+25/09/2026 - Create Build: prefer live VirtualEngine/ShadersVK over editor-bin copy when shipping GamePlayer
+25/09/2026 - Create Build: ship ShadersVK beside GamePlayer (no longer delete loose Vulkan shaders); GamePlayer shader load matches Test Project when not installer
+25/09/2026 - Graphics: Vulkan-only for S3DEditor, Test Project, and Create Build (hub API selector removed; DX12 deferred)
+24/09/2026 - EnableIBL off: no deferred ambient/hemi fill (intensity push is 0; DummyCube probes) — lights-off + IBL-off stays dark until ambient is an authored feature
+24/09/2026 - Create Build: rebuild GamePlayer (Debug/Release) when the template is missing or older than editor/engine sources, then copy that template into the game pack
+24/09/2026 - Bloom PP: white rect flashes — sky-reject sampled single MainLinearDepth stomped by overlapped raster; dual-buffer mip0 snapshot + NaN/Inf clamp in prefilter/composite
+24/09/2026 - Bloom/LensFlare/MotionBlur: use PostProcessFrameIndex (not raced static FrameIndex) so overlapped PP no longer binds the wrong mip slot → white flashes; clear bloom mips on create
+24/09/2026 - Rain over water: draw water before GPU particles and depth-write the plane so streaks/haze are not overwritten / treated as sky
+24/09/2026 - Rain volume haze: pin SetPuddleFrame matrices, dual-buffer MainDepth snapshot, CPU roof shelter (live cam/height raced → screen-wide flicker)
+24/09/2026 - Rain haze/lens: dual-buffer volume+lens descriptor sets (FrameIndex&1) so overlapped PP frames no longer stomp haze sampling
+24/09/2026 - Cine text keyframe: Image slot in Properties; when set, draws the image instead of text (Font Size = height, Color/position/fades unchanged)
 23/09/2026 - Cine text keyframe: Color (RGBA) in Properties TEXT section; drives sharp/blur/glitch overlay tint
 23/09/2026 - Water Plane: Normal Map Path; Vulkan water renders dedicated planar reflection (mirrored) and refraction (clipped below) frames, then samples them with ripple UVs
 20/09/2026 - Mesh Edit coincident expand: Parallel.For above 8k verts/tris; line coincident uses endpoint index sets

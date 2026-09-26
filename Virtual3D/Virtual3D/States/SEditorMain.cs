@@ -66,7 +66,7 @@ namespace VirtualEditor.States
                 Position = Vector2.Zero
             };
             _hubView.AttachThemeSelector(CreateThemeSelector());
-            _hubView.AttachBackendSelector(CreateBackendSelector());
+            // Graphics backend selector removed — Vulkan-only until DX12 returns.
             _hubView.AttachLanguageSelector(CreateLanguageSelector());
             _hubView.SetProjectPath(ProjectInfo.CurrentProjectPath);
             _editorWindow.AddChild(_hubView);
@@ -211,36 +211,6 @@ namespace VirtualEditor.States
             };
 
             return themeSelector;
-        }
-
-        private EnumSelector CreateBackendSelector()
-        {
-            var backendSelector = new EnumSelector(typeof(Virtual3D.Graphics.GraphicsBackend))
-            {
-                TextScale = 0.7f,
-                ShowTypePrefix = false,
-                SelectedValue = Virtual3D.Graphics.Graphics.IsInitialized
-                    ? Virtual3D.Graphics.Graphics.Backend
-                    : Virtual3D.Graphics.GraphicsBackendPreferences.Load()
-            };
-
-            backendSelector.OnValueChanged = val =>
-            {
-                if (val is not Virtual3D.Graphics.GraphicsBackend chosen)
-                    return;
-
-                var active = Virtual3D.Graphics.Graphics.IsInitialized
-                    ? Virtual3D.Graphics.Graphics.Backend
-                    : Virtual3D.Graphics.GraphicsBackendPreferences.Load();
-                if (chosen == active)
-                    return;
-
-                Virtual3D.Graphics.GraphicsBackendPreferences.Save(chosen);
-                Console.WriteLine($"[SEditorMain] Graphics backend changed to {chosen}; restarting...");
-                AppRestart.RestartOrExit();
-            };
-
-            return backendSelector;
         }
 
         private EnumSelector CreateLanguageSelector()

@@ -216,26 +216,12 @@ namespace Virtual3D.Core
                 }
             }
 
-            // Standalone game builds always use Vulkan. DX12 remains editor-only for now.
-            var backend = Virtual3D.Graphics.Graphics.DetectPreferredBackend();
-            if (ProjectInfo.Mode == EngineMode.Game && backend != Virtual3D.Graphics.GraphicsBackend.Vulkan)
-            {
-                Console.WriteLine($"[LightWindow] Game mode: overriding {backend} → Vulkan (DX12 disabled for real builds).");
-                backend = Virtual3D.Graphics.GraphicsBackend.Vulkan;
-            }
-
-            var hwnd = new Virtual3D.Graphics.NativeWindowHandle(GetWin32Window(WindowPtr));
-            if (backend == Virtual3D.Graphics.GraphicsBackend.DX12)
-            {
-                Virtual3D.Graphics.Graphics.Initialize(backend, hwnd, (uint)FramebufferSize.X, (uint)FramebufferSize.Y);
-                Console.WriteLine("[LightWindow] Graphics backend: DX12");
-            }
-            else
-            {
-                Vulkan.VulkanEngine.Initialize(WindowPtr, (uint)FramebufferSize.X, (uint)FramebufferSize.Y);
-                Virtual3D.Graphics.Graphics.Attach(Virtual3D.Graphics.GraphicsBackend.Vulkan);
-                Console.WriteLine("[LightWindow] Graphics backend: Vulkan");
-            }
+            // Vulkan-only (editor, Test Project, GamePlayer). DX12 path kept for a later return.
+            _ = Virtual3D.Graphics.Graphics.DetectPreferredBackend();
+            Vulkan.VulkanEngine.Initialize(WindowPtr, (uint)FramebufferSize.X, (uint)FramebufferSize.Y);
+            Virtual3D.Graphics.Graphics.Attach(Virtual3D.Graphics.GraphicsBackend.Vulkan);
+            Console.WriteLine("[LightWindow] Graphics backend: Vulkan");
+            Virtual3D.Graphics.GraphicsBackendPreferences.Save(Virtual3D.Graphics.GraphicsBackend.Vulkan);
         }
 
         public void StartSplash()
@@ -523,7 +509,7 @@ namespace Virtual3D.Core
             Profiler.EndSample("Window: State Update");
 
 
-            if (ProjectInfo.Mode == EngineMode.Game)
+            if (ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game)
                 UpdateGamePerfOverlayToggle();
 
             // FPS Calculation
@@ -650,7 +636,7 @@ namespace Virtual3D.Core
             }
 
             var swapchain = Vulkan.VulkanEngine.Swapchain;
-            bool asyncGamePresent = ProjectInfo.Mode == EngineMode.Game;
+            bool asyncGamePresent = ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game;
             // Editor must not CPU-wait swapchain layout CBs: those submits sit on the same
             // graphics queue as SceneView 3D, so WaitForFences becomes a ~60 Hz lock whenever
             // 3D is still in flight (and a high-FPS spike when it is not).
@@ -680,8 +666,9 @@ namespace Virtual3D.Core
                 return;
             }
 
-            if (!_isSplashActive && asyncGamePresent && GetCurrentState() is Virtual3D.States.GameState earlyGameState)
-                earlyGameState.PrepareSceneRender();
+            // Do NOT early-prepare GameState here. Test Project (GameRunner) only prepares inside
+            // RenderScene during RenderState. Early prepare + Mode=Editor "skip if task in flight"
+            // can mark a frame prepared without recording CSM/lighting, then blit a dead directional.
 
             Profiler.BeginSample("Window: Clear/Transition");
             Vulkan.VulkanEngine.TransitionSwapchainImage(
@@ -735,10 +722,11 @@ namespace Virtual3D.Core
                     if (asyncGamePresent && Draw.Draw2D.TakeDefaultEndSignalUsed())
                         swapchainUiSignaled = true;
 
-                    if (ProjectInfo.Mode != EngineMode.Game)
+                    if (!ProjectInfo.IsStandaloneGamePlayer && ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
 
-                    bool showGamePerfOverlay = ProjectInfo.Mode == EngineMode.Game && _gamePerfOverlayVisible;
+                    bool showGamePerfOverlay = (ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game)
+                        && _gamePerfOverlayVisible;
                     if (Virtual3D.UI.GameUI.CurrentFont != null || showGamePerfOverlay)
                     {
                         if (_cursorRenderer == null)
@@ -750,7 +738,9 @@ namespace Virtual3D.Core
                         if (showGamePerfOverlay)
                             RenderGamePerfOverlay(_cursorRenderer);
 
-                        if (ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor && Virtual3D.UI.GameUI.CurrentFont != null)
+                        if (ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor
+                            && !ProjectInfo.IsStandaloneGamePlayer
+                            && Virtual3D.UI.GameUI.CurrentFont != null)
                         {
                             Profiler.BeginSample("Window: UI/FPS");
                             DrawEditorFpsOverlay(_cursorRenderer);
@@ -835,8 +825,7 @@ namespace Virtual3D.Core
             if (!api.BeginFrame())
                 return;
 
-            if (!_isSplashActive && ProjectInfo.Mode == EngineMode.Game && GetCurrentState() is Virtual3D.States.GameState earlyGameState)
-                earlyGameState.PrepareSceneRender();
+            // Match Test Project: prepare only inside GameState.RenderScene (see VK path comment).
 
             if (_isSplashActive)
             {
@@ -867,10 +856,11 @@ namespace Virtual3D.Core
                 try
                 {
                     GetCurrentState()?.RenderState(args);
-                    if (ProjectInfo.Mode != EngineMode.Game)
+                    if (!ProjectInfo.IsStandaloneGamePlayer && ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
 
-                    bool showGamePerfOverlay = ProjectInfo.Mode == EngineMode.Game && _gamePerfOverlayVisible;
+                    bool showGamePerfOverlay = (ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game)
+                        && _gamePerfOverlayVisible;
                     if (Virtual3D.UI.GameUI.CurrentFont != null || showGamePerfOverlay)
                     {
                         if (_cursorRenderer == null)

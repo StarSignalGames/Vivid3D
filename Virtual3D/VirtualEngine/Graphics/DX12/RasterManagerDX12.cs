@@ -340,6 +340,56 @@ namespace Virtual3D.Graphics.DX12
             }
         }
 
+        /// <summary>
+        /// Drop borrowed GameRenderer irradiance/prefilter and bind 1×1 stubs.
+        /// Kept for explicit teardown; lighting no longer calls this on EnableIBL=false
+        /// (prefer real probes / env fallback so asphalt ambient matches SceneView).
+        /// </summary>
+        private void DetachProbesToMinimalStubs()
+        {
+            Texture? dropIrr = null;
+            Texture? dropPref = null;
+
+            if (_irradiance != null && !IsDisposedTexture(_irradiance))
+            {
+                bool borrowed = !_ownsIblTextures
+                    || ReferenceEquals(_irradiance, GameRenderer.IrradianceMap?.HalTexture);
+                bool oversizedStub = _ownsIblTextures && (_irradiance.Width > 1 || _irradiance.Height > 1);
+                if (borrowed)
+                    _irradiance = null;
+                else if (oversizedStub)
+                {
+                    dropIrr = _irradiance;
+                    _irradiance = null;
+                }
+            }
+
+            if (_prefilter != null && !IsDisposedTexture(_prefilter)
+                && !ReferenceEquals(_prefilter, _pbrSkyEnvTex)
+                && !ReferenceEquals(_prefilter, _pbrSkyPrefTex))
+            {
+                bool borrowed = !_ownsIblTextures
+                    || ReferenceEquals(_prefilter, GameRenderer.PrefilterMap?.HalTexture);
+                bool realProbe = _prefilter.Width > 1 || _prefilter.MipLevels >= 2;
+                if (borrowed)
+                {
+                    _prefilter = null;
+                    DisposePrefMipViews();
+                }
+                else if (realProbe)
+                {
+                    dropPref = _prefilter;
+                    _prefilter = null;
+                    DisposePrefMipViews();
+                }
+            }
+
+            dropIrr?.Dispose();
+            dropPref?.Dispose();
+            _ownsIblTextures = false;
+            EnsureMinimalIblBinders();
+        }
+
         /// <summary>Adopt real HDR IBL maps from <see cref="GameRenderer"/> when available.
         /// Never fall back to the raw env cube for irr/pref (sharp HDR sun). Soft stubs stay until probes exist.</summary>
         private void SyncIblFromRenderer()
@@ -369,6 +419,9 @@ namespace Virtual3D.Graphics.DX12
             Texture? newIrr = (irr != null && !IsDisposedTexture(irr)) ? irr : null;
             Texture? newPref = (pref != null && !IsDisposedTexture(pref) && pref.MipLevels >= 2) ? pref : null;
             Texture? newLut = (lut != null && !IsDisposedTexture(lut)) ? lut : null;
+
+            // EnableIBL gates probe lighting via LightingEnvironmentIntensityPush + DetachProbes.
+            // Skybox continues to use env separately.
 
             if (GameRenderer.UsesPbrSky)
             {
@@ -1630,21 +1683,16 @@ namespace Virtual3D.Graphics.DX12
             if (_lightingPipeline == null || _lightBuffer == null || _clusterLightList == null) return;
             var gb = _ctx.Deferred;
 
-            // Wait for real bake (512×8 pref). Until then: hemi-only via intensity;
-            // black 1×1 stubs won't replace hemi (iblAmb length check in the shader).
-            float envIntensity = GameRenderer.EffectiveEnvironmentIntensity;
-            if (GameRenderer.EnableIBL && envIntensity <= 0f)
-                envIntensity = 0.35f;
-            if (!GameRenderer.EnableIBL)
-                envIntensity = 0f;
+            // Ambient/IBL intensity is 0 when EnableIBL is off — detach probes so stubs cannot leak.
+            float envIntensity = GameRenderer.LightingEnvironmentIntensityPush;
 
             SyncIblFromRenderer();
             if (GameRenderer.UsesPbrSky)
                 StripHdrIblUnderPbrSky();
+            if (!GameRenderer.EnableIBL)
+                DetachProbesToMinimalStubs();
             if (!HasRealPrefilter)
-            {
                 EnsureMinimalIblBinders(); // 1×1×1-mip legal descriptors only — not soft stubs
-            }
             if (_irradiance == null || _prefilter == null || _brdfLut == null || _froxel == null)
                 return;
 

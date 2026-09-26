@@ -591,6 +591,7 @@ namespace VirtualEditor.UI
 
             CineAudioTrack.StopAllActive();
             CineVideoTrack.StopAllActive();
+            CineScreenColorTrack.StopAllActive();
             CineTextTrack.StopAllActive();
             StopPlayHud();
             GameInput.MouseMode = MouseMode.GUI;
@@ -1593,6 +1594,17 @@ namespace VirtualEditor.UI
                     renderer.PopScissor();
                 }
 
+                if (CineScreenColorTrack.HasActiveOverlay)
+                {
+                    float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
+                    Vector2 localPos = new Vector2(0, titleH);
+                    Vector2 localSize = new Vector2(Size.X, Math.Max(1f, Size.Y - titleH));
+                    renderer.Flush();
+                    renderer.PushScissor(localPos, localSize);
+                    CineScreenColorTrack.RenderActiveOverlay(renderer, localPos, localSize);
+                    renderer.PopScissor();
+                }
+
                 if (CineTextTrack.HasActiveOverlay)
                 {
                     float titleH = (ShowTitleBar && !IsTabbed && !IsDockedGuest) ? TitleBarHeight : 0f;
@@ -1661,6 +1673,10 @@ namespace VirtualEditor.UI
                 return false;
 
             GraphNode node = cam.Owner;
+            // Inactive / hidden FPS (or any node) must not win the play camera.
+            if (!GraphNode.IsEffectivelyVisible(node))
+                return false;
+
             while (node.Parent is GraphNode parent)
                 node = parent;
 
@@ -1685,16 +1701,20 @@ namespace VirtualEditor.UI
             {
                 if (GameCine.IsAnyPlaying)
                 {
-                    if (GameManager.ActiveCinematicContext?.ActiveCamera3DOverride is CameraComponent ctxOverride &&
-                        IsLiveSceneCamera(ctxOverride))
+                    // Cine override always wins — do not require IsLiveSceneCamera (inactive
+                    // FPS / visibility gates must not reject Camera 1 mid-OpeningFull).
+                    if (GameManager.ActiveCinematicContext?.ActiveCamera3DOverride is CameraComponent ctxOverride)
                         return ctxOverride;
 
-                    if (GameManager.ActiveCinematic?.PlaybackContext is CinePlaybackContext ctx &&
-                        IsLiveSceneCamera(ctx.ActiveCamera3DOverride))
+                    if (GameManager.ActiveCinematic?.PlaybackContext is CinePlaybackContext ctx
+                        && ctx.ActiveCamera3DOverride != null)
                         return ctx.ActiveCamera3DOverride;
 
-                    if (IsLiveSceneCamera(CurrentScene.ActiveCamera))
+                    if (CurrentScene.ActiveCamera != null)
                         return CurrentScene.ActiveCamera;
+
+                    // Still in a cinematic — never fall through to host FPS / ActiveGameCamera.
+                    return EditorCamera;
                 }
 
                 if (IsLiveSceneCamera(EditorGlobals.ActiveGameCamera))

@@ -68,24 +68,20 @@ namespace Virtual3D.Graphics
         };
 
         /// <summary>
-        /// Heuristic backend selection for the editor. DX12 is the default on Windows when no
-        /// preference file exists; override with VIRTUAL3D_GRAPHICS_BACKEND=vulkan|dx12.
-        /// Standalone <see cref="EngineMode.Game"/> builds always force Vulkan in LightWindow.
+        /// Backend selection. Vulkan-only — DX12 is deferred; env overrides requesting DX12 are ignored.
         /// </summary>
         public static GraphicsBackend DetectPreferredBackend()
         {
             string? overrideBackend = Environment.GetEnvironmentVariable("VIRTUAL3D_GRAPHICS_BACKEND");
-            if (!string.IsNullOrEmpty(overrideBackend))
+            if (!string.IsNullOrEmpty(overrideBackend)
+                && (overrideBackend.Equals("dx12", StringComparison.OrdinalIgnoreCase)
+                    || overrideBackend.Equals("d3d12", StringComparison.OrdinalIgnoreCase)))
             {
-                if (overrideBackend.Equals("dx12", StringComparison.OrdinalIgnoreCase) ||
-                    overrideBackend.Equals("d3d12", StringComparison.OrdinalIgnoreCase))
-                    return GraphicsBackend.DX12;
-                if (overrideBackend.Equals("vulkan", StringComparison.OrdinalIgnoreCase) ||
-                    overrideBackend.Equals("vk", StringComparison.OrdinalIgnoreCase))
-                    return GraphicsBackend.Vulkan;
+                Console.WriteLine(
+                    "[Graphics] VIRTUAL3D_GRAPHICS_BACKEND=dx12 ignored — Vulkan-only until DX12 returns.");
             }
 
-            return GraphicsBackendPreferences.Load();
+            return GraphicsBackend.Vulkan;
         }
 
         public static void Resize(uint width, uint height)

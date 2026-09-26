@@ -333,6 +333,12 @@ namespace Virtual3D.Input
                     case "Jump": return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space);
                     case "Fire": return IsButtonDown((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
                     case "Interact": return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.E);
+                    case "Sprint":
+                        return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                            || IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+                    case "Crouch":
+                        return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.C)
+                            || IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftAlt);
                 }
             }
             return false;
@@ -347,6 +353,12 @@ namespace Virtual3D.Input
                     case "Jump": return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space);
                     case "Fire": return IsButtonPressed((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
                     case "Interact": return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.E);
+                    case "Sprint":
+                        return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                            || IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+                    case "Crouch":
+                        return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.C)
+                            || IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftAlt);
                 }
             }
             return false;
@@ -361,6 +373,12 @@ namespace Virtual3D.Input
                     case "Jump": return !IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space];
                     case "Fire": return IsButtonReleased((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
                     case "Interact": return !IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.E) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.E];
+                    case "Sprint":
+                        return (!IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift])
+                            || (!IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift]);
+                    case "Crouch":
+                        return (!IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.C) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.C])
+                            || (!IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftAlt) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftAlt]);
                 }
             }
             return false;

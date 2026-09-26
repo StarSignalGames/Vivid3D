@@ -206,9 +206,15 @@ namespace Virtual3D.Draw
             _postProcessOrderDirty = true;
         }
 
-        public static void SyncPostProcesses()
+        /// <param name="list">
+        /// Explicit post stack (e.g. GameState.InstancePostProcesses). When null, uses
+        /// <see cref="GameRenderer.PostProcesses"/> (<see cref="GameRenderer.Current"/>).
+        /// Create Build / Test Project SetScene often runs while Current is null — without an
+        /// explicit list, RainPuddle stayed Enabled=false until a later render happened to sync.
+        /// </param>
+        public static void SyncPostProcesses(System.Collections.Generic.List<PostProcess>? list = null)
         {
-            var list = GameRenderer.PostProcesses;
+            list ??= GameRenderer.PostProcesses;
             if (list == null)
                 return;
 

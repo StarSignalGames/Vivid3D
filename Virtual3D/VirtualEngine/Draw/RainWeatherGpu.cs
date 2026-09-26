@@ -99,6 +99,16 @@ namespace Virtual3D.Draw
         private readonly bool[] _puddleHalfNeedsInit = new bool[PuddleSlots];
         private readonly bool[] _puddleHalfValid = new bool[PuddleSlots];
 
+        // Dual-buffered MainDepth snapshot for volume haze. Overlapped frames clear the
+        // single MainDepth while the previous PP CB still reconstructs world positions.
+        private readonly Image[] _volumeDepth = new Image[PuddleSlots];
+        private readonly DeviceMemory[] _volumeDepthMem = new DeviceMemory[PuddleSlots];
+        private readonly ImageView[] _volumeDepthView = new ImageView[PuddleSlots];
+        private readonly bool[] _volumeDepthValid = new bool[PuddleSlots];
+        private readonly bool[] _volumeDepthNeedsInit = new bool[PuddleSlots];
+        private int _volumeDepthW, _volumeDepthH;
+        private bool _volumeDepthReady;
+
         private bool _waveOriginReady;
         private bool _imagesInitialized;
         private int _puddleWarmFrames;
@@ -127,7 +137,11 @@ namespace Virtual3D.Draw
         private Pipeline _clearPipe, _splatPipe, _preparePipe, _wetPipe, _wavePipe, _puddlePipe, _puddleResolvePipe, _lensPipe, _volumePipe;
         private PipelineLayout _clearLayout, _splatLayout, _prepareLayout, _wetLayout, _waveLayout, _puddleLayout, _puddleResolveLayout, _lensLayout, _volumeLayout;
         private DescriptorSetLayout _clearSetLayout, _splatSetLayout, _prepareSetLayout, _wetSetLayout, _waveSetLayout, _puddleSetLayout, _puddleResolveSetLayout, _lensSetLayout, _volumeSetLayout;
-        private DescriptorSet _clearSet, _splatSet, _prepareSet, _wetSet, _waveSet, _lensSet, _volumeSet;
+        private DescriptorSet _clearSet, _splatSet, _prepareSet, _wetSet, _waveSet;
+        // Dual-buffered like puddle sets — a single shared set was updated while the previous
+        // overlapped PP frame still sampled it (haze/lens flickers during cinematics).
+        private readonly DescriptorSet[] _lensSet = new DescriptorSet[PuddleSlots];
+        private readonly DescriptorSet[] _volumeSet = new DescriptorSet[PuddleSlots];
         private readonly DescriptorSet[] _puddleSet = new DescriptorSet[PuddleSlots];
         private readonly DescriptorSet[] _puddleResolveSet = new DescriptorSet[PuddleSlots];
         private DescriptorPool _pool;
@@ -439,6 +453,62 @@ namespace Virtual3D.Draw
         public static bool PuddleReflectionsNeedSnapshot =>
             RainWeatherSettings.WantsPuddles;
 
+        public static bool VolumeNeedsDepthSnapshot =>
+            RainWeatherSettings.WantsVolumeHaze;
+
+        /// <summary>
+        /// Snapshot MainDepth into this frame's slot before the next overlapped frame clears it.
+        /// Volume haze reconstructs world from this copy (not the live MainDepth).
+        /// </summary>
+        public void CaptureVolumeDepth(CommandBuffer cmd, Image depthSrc, VulkanRTManager renderRt, ImageLayout srcLayout)
+        {
+            if (!_ready || depthSrc.Handle == 0 || !VolumeNeedsDepthSnapshot)
+                return;
+            int w = renderRt.RenderWidth;
+            int h = renderRt.RenderHeight;
+            if (w <= 0 || h <= 0)
+                return;
+            int slot = PuddleSlot();
+            EnsureVolumeDepth(w, h);
+            if (!_volumeDepthReady || _volumeDepth[slot].Handle == 0)
+                return;
+            if (_volumeDepthNeedsInit[slot])
+            {
+                TransitionDepth(cmd, _volumeDepth[slot], ImageLayout.Undefined, ImageLayout.TransferDstOptimal,
+                    AccessFlags.None, AccessFlags.TransferWriteBit);
+                _volumeDepthNeedsInit[slot] = false;
+            }
+            CopyDepth(renderRt, cmd, depthSrc, _volumeDepth[slot], w, h, srcLayout);
+            _volumeDepthValid[slot] = true;
+        }
+
+        public ImageView VolumeDepthViewForCurrentSlot()
+        {
+            int slot = PuddleSlot();
+            if ((uint)slot >= (uint)PuddleSlots || !_volumeDepthValid[slot])
+                return default;
+            return _volumeDepthView[slot];
+        }
+
+        private void EnsureVolumeDepth(int w, int h)
+        {
+            if (w <= 0 || h <= 0)
+                return;
+            if (_volumeDepthReady && _volumeDepthW == w && _volumeDepthH == h
+                && _volumeDepth[0].Handle != 0 && _volumeDepth[1].Handle != 0)
+                return;
+            for (int i = 0; i < PuddleSlots; i++)
+            {
+                DestroyImage(ref _volumeDepth[i], ref _volumeDepthMem[i], ref _volumeDepthView[i]);
+                CreateDepthImage(w, h, out _volumeDepth[i], out _volumeDepthMem[i], out _volumeDepthView[i]);
+                _volumeDepthValid[i] = false;
+                _volumeDepthNeedsInit[i] = true;
+            }
+            _volumeDepthW = w;
+            _volumeDepthH = h;
+            _volumeDepthReady = true;
+        }
+
         /// <summary>Copy scene HDR before particles are drawn into it. Puddle reflections sample this.</summary>
         public void CaptureReflectColor(CommandBuffer cmd, Image src, VulkanRTManager renderRt)
         {
@@ -662,16 +732,18 @@ namespace Virtual3D.Draw
         {
             if (!_ready)
                 return;
+            int lensSlot = PuddleSlot();
+            ref DescriptorSet lensSet = ref _lensSet[lensSlot];
             var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
             var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
             var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
             var writes = stackalloc WriteDescriptorSet[3];
-            writes[0] = SampledWrite(_lensSet, 0, &color);
-            writes[1] = StorageWrite(_lensSet, 1, &output);
-            writes[2] = SampledWrite(_lensSet, 2, &height);
+            writes[0] = SampledWrite(lensSet, 0, &color);
+            writes[1] = StorageWrite(lensSet, 1, &output);
+            writes[2] = SampledWrite(lensSet, 2, &height);
             _vk.UpdateDescriptorSets(_device, 3, writes, 0, null);
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _lensPipe);
-            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _lensLayout, 0, 1, in _lensSet, 0, null);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _lensLayout, 0, 1, in lensSet, 0, null);
             float aspect = screenSize.Y > 1f ? screenSize.X / screenSize.Y : 1f;
             float facing = Math.Clamp(lookUp, 0f, 1f);
             float wall = (float)DateTime.UtcNow.TimeOfDay.TotalSeconds;
@@ -722,12 +794,37 @@ namespace Virtual3D.Draw
             Vector2 screenSize,
             Vector3 camPos,
             Vector3 rainDir,
-            Vector3 lightDir)
+            Vector3 lightDir,
+            bool cameraSheltered)
         {
             if (!_ready)
                 return;
+            // Same matrices the depth was drawn with (SetPuddleFrame). Live GetViewMatrix
+            // during cine/overlapped PP no longer matches MainDepth → screen-wide haze flash.
+            if (_puddleFrameValid)
+            {
+                invViewProj = _puddleFrameInvViewProj;
+                camPos = _puddleFrameCam;
+            }
+            // Shelter from the depth-matched camera — live cam during cine disagrees with the G-buffer.
+            if (RainWeatherSettings.IndoorOcclusion)
+                cameraSheltered = Virtual3D.Audio.RainWeatherAudio.IsShelteredAt(camPos);
+            else
+                cameraSheltered = false;
+            int volSlot = PuddleSlot();
+            ref DescriptorSet volumeSet = ref _volumeSet[volSlot];
+            ImageView depthForVolume = (_volumeDepthValid[volSlot] && _volumeDepthView[volSlot].Handle != 0)
+                ? _volumeDepthView[volSlot]
+                : depthView;
+            bool snappedDepth = depthForVolume.Handle == _volumeDepthView[volSlot].Handle
+                && _volumeDepthView[volSlot].Handle != 0;
             var color = new DescriptorImageInfo { Sampler = _sampler, ImageView = sourceView, ImageLayout = ImageLayout.General };
-            var depth = new DescriptorImageInfo { Sampler = _depthSampler, ImageView = depthView, ImageLayout = ImageLayout.DepthStencilReadOnlyOptimal };
+            var depth = new DescriptorImageInfo
+            {
+                Sampler = _depthSampler,
+                ImageView = depthForVolume,
+                ImageLayout = snappedDepth ? ImageLayout.ShaderReadOnlyOptimal : ImageLayout.DepthStencilReadOnlyOptimal
+            };
             var height = new DescriptorImageInfo { Sampler = _sampler, ImageView = _heightView, ImageLayout = ImageLayout.General };
             var output = new DescriptorImageInfo { ImageView = dstView, ImageLayout = ImageLayout.General };
 
@@ -743,18 +840,19 @@ namespace Virtual3D.Draw
             };
 
             var writes = stackalloc WriteDescriptorSet[5];
-            writes[0] = SampledWrite(_volumeSet, 0, &color);
-            writes[1] = SampledWrite(_volumeSet, 1, &depth);
-            writes[2] = SampledWrite(_volumeSet, 2, &height);
-            writes[3] = StorageWrite(_volumeSet, 3, &output);
-            writes[4] = SampledWrite(_volumeSet, 4, &splash);
+            writes[0] = SampledWrite(volumeSet, 0, &color);
+            writes[1] = SampledWrite(volumeSet, 1, &depth);
+            writes[2] = SampledWrite(volumeSet, 2, &height);
+            writes[3] = StorageWrite(volumeSet, 3, &output);
+            writes[4] = SampledWrite(volumeSet, 4, &splash);
             _vk.UpdateDescriptorSets(_device, 5, writes, 0, null);
             _vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _volumePipe);
-            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _volumeLayout, 0, 1, in _volumeSet, 0, null);
+            _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _volumeLayout, 0, 1, in volumeSet, 0, null);
             if (rainDir.LengthSquared < 1e-8f)
                 rainDir = new Vector3(0f, -1f, 0f);
             else
                 rainDir.Normalize();
+            // LightHaze.w = CPU shelter (stable). GPU height-map shelter raced overlapped height clears.
             var pc = new VolumePush
             {
                 InvViewProj = invViewProj,
@@ -769,7 +867,7 @@ namespace Virtual3D.Draw
                     rainDir.Y,
                     rainDir.Z,
                     (float)(DateTime.UtcNow.TimeOfDay.TotalSeconds % 1000.0)),
-                LightHaze = new Vector4(lightDir, (RainWeatherSettings.Splashes && haveAtlas) ? 1f : 0f)
+                LightHaze = new Vector4(lightDir, cameraSheltered ? 1f : 0f)
             };
             _vk.CmdPushConstants(cmd, _volumeLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(VolumePush), &pc);
             _ = dstImage;
@@ -851,6 +949,81 @@ namespace Virtual3D.Draw
             var restore = ColorBarrier(dstImage, AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit);
             VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &restore);
         }
+
+        private static unsafe void CopyDepth(
+            VulkanRTManager rt,
+            CommandBuffer cmd,
+            Image sourceImage,
+            Image dstImage,
+            int width,
+            int height,
+            ImageLayout srcLayout)
+        {
+            if (sourceImage.Handle == 0 || dstImage.Handle == 0 || sourceImage.Handle == dstImage.Handle)
+                return;
+            if (width <= 0 || height <= 0)
+                return;
+
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = DepthBarrier(sourceImage, srcLayout, ImageLayout.TransferSrcOptimal,
+                AccessFlags.DepthStencilAttachmentWriteBit | AccessFlags.ShaderReadBit,
+                AccessFlags.TransferReadBit);
+            barriers[1] = DepthBarrier(dstImage, ImageLayout.TransferDstOptimal, ImageLayout.TransferDstOptimal,
+                AccessFlags.ShaderReadBit, AccessFlags.TransferWriteBit);
+            // Destination may be ShaderReadOnly from a prior frame — force TransferDst.
+            barriers[1].OldLayout = ImageLayout.Undefined;
+            barriers[1].SrcAccessMask = AccessFlags.None;
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+            var subresource = new ImageSubresourceLayers(ImageAspectFlags.DepthBit, 0, 0, 1);
+            var region = new ImageCopy
+            {
+                SrcSubresource = subresource,
+                DstSubresource = subresource,
+                Extent = new Extent3D((uint)width, (uint)height, 1)
+            };
+            rt.Context.Vk.CmdCopyImage(cmd, sourceImage, ImageLayout.TransferSrcOptimal, dstImage, ImageLayout.TransferDstOptimal, 1, &region);
+
+            barriers[0] = DepthBarrier(sourceImage, ImageLayout.TransferSrcOptimal, ImageLayout.ShaderReadOnlyOptimal,
+                AccessFlags.TransferReadBit, AccessFlags.ShaderReadBit);
+            barriers[1] = DepthBarrier(dstImage, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal,
+                AccessFlags.TransferWriteBit, AccessFlags.ShaderReadBit);
+            VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+        }
+
+        private void TransitionDepth(
+            CommandBuffer cmd,
+            Image image,
+            ImageLayout oldLayout,
+            ImageLayout newLayout,
+            AccessFlags srcAccess,
+            AccessFlags dstAccess)
+        {
+            var barrier = DepthBarrier(image, oldLayout, newLayout, srcAccess, dstAccess);
+            _vk.CmdPipelineBarrier(cmd,
+                PipelineStageFlags.AllCommandsBit,
+                PipelineStageFlags.AllCommandsBit,
+                0, 0, null, 0, null, 1, &barrier);
+        }
+
+        private static ImageMemoryBarrier DepthBarrier(
+            Image image,
+            ImageLayout oldLayout,
+            ImageLayout newLayout,
+            AccessFlags src,
+            AccessFlags dst) =>
+            new()
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = oldLayout,
+                NewLayout = newLayout,
+                SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
+                Image = image,
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1),
+                SrcAccessMask = src,
+                DstAccessMask = dst,
+            };
 
         /// <summary>Linear or nearest downscale blit for the puddle reflection snapshot.</summary>
         public static unsafe void BlitColor(
@@ -1052,7 +1225,7 @@ namespace Virtual3D.Draw
                 SType = StructureType.DescriptorPoolCreateInfo,
                 PoolSizeCount = 2,
                 PPoolSizes = sizes,
-                MaxSets = 24,
+                MaxSets = 32,
                 Flags = DescriptorPoolCreateFlags.FreeDescriptorSetBit
             };
             _vk.CreateDescriptorPool(_device, &info, null, out _pool);
@@ -1147,7 +1320,8 @@ namespace Virtual3D.Draw
                 Bind(1, DescriptorType.StorageImage),
                 Bind(2, DescriptorType.CombinedImageSampler));
             _lensLayout = MakePipeLayout(_lensSetLayout, (uint)sizeof(LensPush));
-            _lensSet = AllocSet(_lensSetLayout);
+            for (int i = 0; i < PuddleSlots; i++)
+                _lensSet[i] = AllocSet(_lensSetLayout);
             _lensPipe = MakePipe("rain_lens.comp.spv", _lensLayout);
         }
 
@@ -1160,7 +1334,8 @@ namespace Virtual3D.Draw
                 Bind(3, DescriptorType.StorageImage),
                 Bind(4, DescriptorType.CombinedImageSampler));
             _volumeLayout = MakePipeLayout(_volumeSetLayout, (uint)sizeof(VolumePush));
-            _volumeSet = AllocSet(_volumeSetLayout);
+            for (int i = 0; i < PuddleSlots; i++)
+                _volumeSet[i] = AllocSet(_volumeSetLayout);
             _volumePipe = MakePipe("rain_volume.comp.spv", _volumeLayout);
         }
 
@@ -1301,6 +1476,12 @@ namespace Virtual3D.Draw
             DestroyImage(ref _puddle, ref _puddleMem, ref _puddleView);
             for (int i = 0; i < PuddleSlots; i++)
                 DestroyImage(ref _puddleHalf[i], ref _puddleHalfMem[i], ref _puddleHalfView[i]);
+            for (int i = 0; i < PuddleSlots; i++)
+            {
+                DestroyImage(ref _volumeDepth[i], ref _volumeDepthMem[i], ref _volumeDepthView[i]);
+                _volumeDepthValid[i] = false;
+            }
+            _volumeDepthReady = false;
             for (int i = 0; i < ReflectSlots; i++)
             {
                 DestroyImage(ref _reflectColor[i], ref _reflectColorMem[i], ref _reflectColorView[i]);

@@ -290,7 +290,7 @@ namespace Virtual3D.Draw
                     CamPos            = cameraPos,
                     Near              = _currentNear,
                     Far               = _currentFar,
-                    EnvironmentIntensity = Renderer.EffectiveEnvironmentIntensity,
+                    EnvironmentIntensity = Renderer.LightingEnvironmentIntensityPush,
                     Resolution        = new Vector2(passW, passH),
                     Jitter            = Renderer.CurrentJitter,
                     VolNear           = VulkanRTManager.VolNear,

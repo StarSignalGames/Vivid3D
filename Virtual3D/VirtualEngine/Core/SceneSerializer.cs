@@ -2342,18 +2342,20 @@ namespace Virtual3D.Core
             {
                 if (n.Modifiers.Count > 0)
                 {
-                    foreach (var mod in n.Modifiers)
+                    // Snapshot: OnAfterSceneLoad (e.g. ArrayModifier rebuild) may Add/Remove
+                    // siblings under the parent while we are still walking that parent's Children.
+                    foreach (var mod in n.Modifiers.ToList())
                     {
                         if (!ReferenceEquals(mod.Source, n))
                             mod.AttachTo(n);
                         mod.OnAfterSceneLoad();
                     }
                 }
-                foreach (var c in n.Children.OfType<GraphNode>())
+                foreach (var c in n.Children.OfType<GraphNode>().ToList())
                     Walk(c);
             }
 
-            foreach (var r in graph.Roots)
+            foreach (var r in graph.Roots.ToList())
                 Walk(r);
         }
 

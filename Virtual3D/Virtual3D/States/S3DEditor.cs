@@ -2107,12 +2107,9 @@ namespace VirtualEditor.States
             fps.LocalPosition = spawn;
             EditorNodeCommands.AddCreatedNode(fps);
 
-            var cam = fps.GetCamera();
-            if (cam != null)
-            {
-                EditorGlobals.ActiveGameCamera = cam;
-                UpdateCameraSelector();
-            }
+            // Do not steal ActiveGameCamera from the scene cine camera (Camera 1, etc.).
+            // Pick the FPS camera in the toolbar when gameplay should own the view.
+            UpdateCameraSelector();
         }
 
         private void CreateCollisionBoxNode()

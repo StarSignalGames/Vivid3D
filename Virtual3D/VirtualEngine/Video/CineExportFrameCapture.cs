@@ -57,6 +57,9 @@ namespace Virtual3D.Video
             if (CineVideoTrack.HasActiveOverlay)
                 CineVideoTrack.RenderActiveOverlay(draw, Vector2.Zero, size);
 
+            if (CineScreenColorTrack.HasActiveOverlay)
+                CineScreenColorTrack.RenderActiveOverlay(draw, size);
+
             if (CineTextTrack.HasActiveOverlay)
                 CineTextTrack.RenderActiveOverlay(draw, size);
 

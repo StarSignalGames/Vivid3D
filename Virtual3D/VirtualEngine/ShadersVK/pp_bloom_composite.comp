@@ -38,6 +38,9 @@ void main()
     vec3 streaks = (s0 * 0.25 + s1 * 0.5 + s2 * 0.25)
                  * push.uStreakTint * push.uAnamorphic * 5.0;
 
+    if (any(isnan(bloom)) || any(isinf(bloom))) bloom = vec3(0.0);
+    if (any(isnan(streaks)) || any(isinf(streaks))) streaks = vec3(0.0);
+
     if (push.uClampMax > 1e-4)
     {
         bloom = min(bloom, vec3(push.uClampMax));

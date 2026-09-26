@@ -737,7 +737,7 @@ namespace Virtual3D.World
                 return;
             }
 
-            int fIdx = GameRenderer.FrameIndex & 1;
+            int fIdx = rt.PostProcessFrameIndex & 1;
             int otherIdx = fIdx ^ 1;
 
             if (!EnsureVulkanPipelines(rt, otherIdx))

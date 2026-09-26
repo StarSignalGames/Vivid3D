@@ -2265,6 +2265,17 @@ namespace VirtualEditor.UI
                     OnKeyframeSelected?.Invoke(kf);
                     RequestRebuild();
                 }
+                else if (track is CineScreenColorTrack screenColorTrack)
+                {
+                    float time = (localMousePos.X - HorizontalPadding) / ZoomScale + TimeOffset;
+                    var kf = screenColorTrack.AddColorKey(Math.Max(0, time), new Vector4(0f, 0f, 0f, 1f));
+                    EditorGlobals.SelectedNode = null;
+                    EditorGlobals.SelectedObject = kf;
+                    EditorGlobals.PropertyTarget = kf;
+                    EditorGlobals.PropertyTargetPinned = true;
+                    OnKeyframeSelected?.Invoke(kf);
+                    RequestRebuild();
+                }
             }
             base.OnDoubleClick(button);
         }

@@ -135,7 +135,7 @@ namespace Virtual3D.Draw
             EnvironmentColor = new Vector3(0.12f, 0.13f, 0.16f);
             EnvironmentHdrPath = "";
             EnvironmentHdrBrightness = 1f;
-            EnvironmentIntensity = 0.35f;
+            EnvironmentIntensity = DefaultEnvironmentIntensity;
             PbrSkySettings.ResetToDefaults();
             CloudSettings.ResetToDefaults();
             RainWeatherSettings.ResetToDefaults();
@@ -288,16 +288,16 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Applies renderer defaults for standalone game builds.
-        /// Safe to call every launch; does not affect editor-only toggles mid-session.
-        /// Atlas VSM is forced off — CSM / 2D / cube maps remain the shadow path.
+        /// Keep this aligned with Test Project / editor play: scene RenderSettings own
+        /// ResolveTileSkip and related flags after SetScene — do not force Game-only values
+        /// that diverge from GameRunner (Mode stays Editor there and never calls this).
+        /// Atlas VSM pref stays off; CSM remains the directional shadow path.
         /// </summary>
         public static void ApplyGameBuildDefaults()
         {
-            // EnableVirtualShadowMaps = true;
-            // VsmPointLightsOnly = true;
             EnableVirtualShadowMapsPref = false;
             EnableDirectionalCSM = true;
-            ResolveTileSkip = true;
+            // Do NOT set ResolveTileSkip here — Test Project never forces it; the scene does.
         }
 
         /// <summary>When true, deferred shading exaggerates VSM shadow factor (hard 0/1) for debugging.</summary>
@@ -763,7 +763,7 @@ namespace Virtual3D.Draw
         public static Tex2D? BrdfLUT { get; set; }
         public static Vector3 AmbientColor { get; set; } = Vector3.One;
         /// <summary>Editor/scene default matches historical SceneView exposure (was 1.0 and blew out IBL).</summary>
-        public static float EnvironmentIntensity { get; set; } = 0.35f;
+        public static float EnvironmentIntensity { get; set; } = DefaultEnvironmentIntensity;
         /// <summary>
         /// Extra gain on env/irr/pref when <see cref="UsesPbrSky"/> — procedural sky probes are dimmer
         /// than studio HDRs at the same EnvironmentIntensity.
@@ -797,15 +797,27 @@ namespace Virtual3D.Draw
             set => _environmentHdrBrightness = Math.Clamp(value, 0.05f, 8f);
         }
         private static float _environmentHdrBrightness = 1f;
-        /// <summary>IBL strength applied to lighting; zero when IBL is disabled.
-        /// Independent of environment type — PBR sky probes still respect <see cref="EnableIBL"/>.</summary>
+        /// <summary>
+        /// Authored ambient / sky strength (EnvironmentIntensity × HDR/PBR scale).
+        /// Used by the skybox pass always. Deferred geometry lighting uses
+        /// <see cref="LightingEnvironmentIntensityPush"/> instead (0 when IBL off).
+        /// </summary>
         public static float EffectiveEnvironmentIntensity =>
-            EnableIBL
-                ? EnvironmentIntensity
-                    * (UsesPbrSky
-                        ? PbrSkyIblIntensityScale
-                        : EnvironmentHdrBrightness)
-                : 0f;
+            Math.Max(0f, EnvironmentIntensity)
+                * (UsesPbrSky
+                    ? PbrSkyIblIntensityScale
+                    : EnvironmentHdrBrightness);
+
+        /// <summary>Default EnvironmentIntensity when unset (editor SceneView also forces this).</summary>
+        public const float DefaultEnvironmentIntensity = 0.35f;
+
+        /// <summary>
+        /// Deferred lighting push for hemi + probe IBL. Positive when <see cref="EnableIBL"/>
+        /// is on; zero when off so geometry is black without lights. The CubeMap/PBR skybox
+        /// pass is independent and stays bright (does not use this push).
+        /// </summary>
+        public static float LightingEnvironmentIntensityPush =>
+            EnableIBL ? EffectiveEnvironmentIntensity : 0f;
         /// <summary>True when the skybox should sample the environment cubemap.</summary>
         public static bool UsesCubeMapSky => ActiveEnvironmentType == EnvironmentType.CubeMap;
         /// <summary>True when procedural Bruneton / Hillaire PBR sky is active.</summary>
@@ -919,6 +931,8 @@ namespace Virtual3D.Draw
                 rt.WaitForTexturesECS(_ecsWorld);
                 rt.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
                 rt.ProcessPendingTextureImports();
+                if (rt.ConsumeMaterialTexturesBecameReady())
+                    RasterManager?.InvalidateResolveCaches();
                 if (rt.DescriptorDirty)
                     rt.UpdateDescriptors();
             }
@@ -1182,12 +1196,12 @@ namespace Virtual3D.Draw
         /// Use this for secondary/preview renderers (e.g. blend space editor, material preview)
         /// so the main scene renderer is not displaced as the active Current renderer.
         /// </summary>
-        public void RenderIsolated(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
+        public bool RenderIsolated(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
         {
             // Never stack isolated frames. Tool previews kick async and return immediately so the
             // AfterSwapchainPresent callback cannot GPU-stall the editor.
             if (IsRenderTaskInFlight)
-                return;
+                return false;
 
             var prevRenderer = Current;
             var prevRT       = VulkanRTManager.Current;
@@ -1201,6 +1215,7 @@ namespace Virtual3D.Draw
                 // (SkipRaytracePass) own Current inside their worker task — do not Wait here.
                 if (!SkipRaytracePass)
                     Wait();
+                return true;
             }
             finally
             {
@@ -1413,6 +1428,10 @@ namespace Virtual3D.Draw
                 rt?.WaitForTexturesECS(_ecsWorld);
                 rt?.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
                 rt?.ProcessPendingTextureImports();
+                // Maps that finished VFS→GPU upload must rebuild resolve materials so
+                // Normal/Metallic leave the -1 (scalar) path and bind real indices.
+                if (rt != null && rt.ConsumeMaterialTexturesBecameReady())
+                    Rm?.InvalidateResolveCaches();
                 if (rt != null && rt.DescriptorDirty)
                     rt.UpdateDescriptors();
             }
@@ -1610,10 +1629,7 @@ namespace Virtual3D.Draw
             Profiler.SetContext("VsmDebug", GameRenderer.VsmDebugVisualize ? "on" : "off");
             Profiler.SetContext("Entities", reg.EntityCount);
             Profiler.SetContext("VisibleEntities", _ecsWorld.VisibleEntities.Count);
-            Profiler.SetContext("VRS",
-                Rm != null && rt?.Context.VRSSupported == true
-                    ? (ProjectInfo.Mode == EngineMode.Editor ? "supported-off-in-editor" : "active")
-                    : "unsupported");
+            Profiler.SetContext("VRS", "off (parity with Test Project)");
 
             // Previews always use slot 0 so a single fence gates in-flight work (no ping-pong stalls).
             int submitFrameIdx = SkipRaytracePass

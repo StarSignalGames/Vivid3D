@@ -383,7 +383,13 @@ namespace Virtual3D.World
 
         public override void OnPlaybackStop(object? context)
         {
-            if (!GameCine.CommittingFinalState)
+            // NestLevel is not decremented until after all nested OnPlaybackStop calls.
+            // NestLevel > 1 / SuppressNestedPoseRestore ⇒ overlapping sibling nest still live.
+            bool siblingNestStillPlaying =
+                context is CinePlaybackContext nestCtx
+                && (nestCtx.SuppressNestedPoseRestore || nestCtx.CinematicNestLevel > 1);
+
+            if (!GameCine.CommittingFinalState && !siblingNestStillPlaying)
             {
                 GraphNode? node = ResolveNode(context);
                 if (_hasInitialPose && node != null)

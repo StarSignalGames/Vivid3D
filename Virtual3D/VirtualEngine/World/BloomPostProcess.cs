@@ -335,7 +335,7 @@ namespace Virtual3D.World
                 return;
             }
 
-            int fIdx = GameRenderer.FrameIndex & 1;
+            int fIdx = rt.PostProcessFrameIndex & 1;
             int otherIdx = fIdx ^ 1;
 
             if (!EnsureVulkanPipelines(rt, otherIdx))
@@ -387,16 +387,23 @@ namespace Virtual3D.World
                 }
             }
 
-            // Depth for sky rejection (linear view depth; cleared sky ≈ 10000)
-            ImageView depthView = rt.MainLinearDepthView.Handle != 0 ? rt.MainLinearDepthView : sourceView;
+            // Depth for sky rejection — use the per-slot snapshot so overlapped raster
+            // cannot clear MainLinearDepth under this PP CB (white rect flashes).
+            ImageView depthView = rt.PostProcessLinearDepthView.Handle != 0
+                ? rt.PostProcessLinearDepthView
+                : (rt.MainLinearDepthView.Handle != 0 ? rt.MainLinearDepthView : sourceView);
             float skyDepthMax = 5000f;
             if (camera != null)
                 skyDepthMax = Math.Max(camera.FarPlane * 0.95f, 100f);
 
-            if (rt.MainLinearDepthImage.Handle != 0)
+            if (depthView.Handle != 0 && depthView.Handle != sourceView.Handle)
             {
-                var depthBar = Barrier(rt.MainLinearDepthImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit);
-                VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &depthBar);
+                // Snapshot stays General; live MainLinearDepth may still need a barrier if used as fallback.
+                if (depthView.Handle == rt.MainLinearDepthView.Handle && rt.MainLinearDepthImage.Handle != 0)
+                {
+                    var depthBar = Barrier(rt.MainLinearDepthImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit);
+                    VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &depthBar);
+                }
             }
 
             // 1) Bloom prefilter: scene → mipDown[0] (sky excluded)
@@ -689,10 +696,12 @@ namespace Virtual3D.World
                     (_mipDown[f, i], _mipDownMem[f, i], _) = rt.CreatePublicInternalImage(lw, lh, fmt, usage);
                     _mipDownView[f, i] = rt.CreatePublicView(_mipDown[f, i], fmt);
                     rt.TransitionPublicImageLayout(cmd, _mipDown[f, i], fmt, ImageLayout.Undefined, ImageLayout.General);
+                    rt.Context.Vk.CmdClearColorImage(cmd, _mipDown[f, i], ImageLayout.General, &clearBlack, 1, &clearRange);
 
                     (_mipUp[f, i], _mipUpMem[f, i], _) = rt.CreatePublicInternalImage(lw, lh, fmt, usage);
                     _mipUpView[f, i] = rt.CreatePublicView(_mipUp[f, i], fmt);
                     rt.TransitionPublicImageLayout(cmd, _mipUp[f, i], fmt, ImageLayout.Undefined, ImageLayout.General);
+                    rt.Context.Vk.CmdClearColorImage(cmd, _mipUp[f, i], ImageLayout.General, &clearBlack, 1, &clearRange);
                 }
 
                 for (int i = 0; i < _streakLevels; i++)

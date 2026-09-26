@@ -101,6 +101,12 @@ namespace Virtual3D.Core
         public static float ActiveCinematicTextFontSize { get; set; } = 48f;
         /// <summary>Text RGBA color (default white).</summary>
         public static Vector4 ActiveCinematicTextColor { get; set; } = Vector4.One;
+        /// <summary>Optional image for the active cine text clip (renders instead of text when set).</summary>
+        public static Tex2D? ActiveCinematicTextImage { get; set; }
+        /// <summary>Fullscreen cine Screen Color wash (RGBA). Drawn under text overlays.</summary>
+        public static Vector4 ActiveCinematicScreenColor { get; set; }
+        /// <summary>True while a Screen Color track owns the wash this frame.</summary>
+        public static bool ActiveCinematicScreenColorActive { get; set; }
         public static string? ProjectPath { get; set; }
         /// <summary>
         /// Initializes the engine systems for the game.

@@ -2193,6 +2193,16 @@ namespace Virtual3D.Draw
             if (!simulated && !scrubOverlay)
                 return;
 
+            // Snapshot MainDepth for volume haze before the next overlapped frame clears it.
+            // Must run for hybrid too (that path returns before CaptureReflectColor below).
+            if (RainWeatherGpu.VolumeNeedsDepthSnapshot && _rainGpu != null)
+            {
+                TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                    ImageLayout.DepthStencilReadOnlyOptimal, ImageAspectFlags.DepthBit);
+                _rainGpu.CaptureVolumeDepth(cmd, _rt.MainDepthImage, _rt, ImageLayout.DepthStencilReadOnlyOptimal);
+                _mainDepthLayout = ImageLayout.ShaderReadOnlyOptimal;
+            }
+
             if (ShouldDeferParticleDrawForHybrid)
             {
                 if (_rt.ParticleOverlayView.Handle != 0 && _rt.ParticleOverlayLinearDepthView.Handle != 0)
@@ -3605,6 +3615,10 @@ namespace Virtual3D.Draw
                 _particleSystem = new ParticleSystemManager(rt.Context, maxParticles: 262_144, maxSpawnRequests: 2048, maxAliveIndices: 262_144);
                 MemDiag.Checkpoint("RasterManager after ParticleSystemManager");
                 _rainGpu = new RainWeatherGpu(rt);
+                // Create Build / GamePlayer never hit ShareRainGpu or SceneView Activate — without
+                // this, RainWeatherGpu.Current stays null and puddle height/wet state can bind the
+                // wrong (or no) GPU while RecordPuddle still runs via Current?.RasterManager fallback.
+                RainWeatherGpu.Activate(_rainGpu);
                 _rainSystem = new RainWeatherSystem();
             }
 
@@ -7080,14 +7094,16 @@ namespace Virtual3D.Draw
                         {
                             AlbedoColor = pbr.AlbedoColor,
                             EmissiveColor = EffectiveEmissiveColor(pbr),
-                            AlbedoMapIdx = _rt.GetOrImportTexture(pbr.AlbedoMap),
-                            NormalMapIdx = _rt.GetOrImportTexture(pbr.NormalMap),
-                            MetallicMapIdx = _rt.GetOrImportTexture(pbr.MetallicMap),
-                            RoughnessMapIdx = _rt.GetOrImportTexture(pbr.RoughnessMap),
-                            AOMapIdx = _rt.GetOrImportTexture(pbr.AOMap),
-                            EmissiveMapIdx = _rt.GetOrImportTexture(pbr.EmissiveMap),
-                            HeightMapIdx = _rt.GetOrImportTexture(pbr.HeightMap),
-                            LightmapMapIdx = _rt.GetOrImportTexture(pbr.LightmapMap),
+                            // IfReady: match DX12 / Test Project — never sample Dummy2D as
+                            // Normal/Metallic while encrypted VFS textures are still loading.
+                            AlbedoMapIdx = _rt.GetOrImportTextureIfReady(pbr.AlbedoMap),
+                            NormalMapIdx = _rt.GetOrImportTextureIfReady(pbr.NormalMap),
+                            MetallicMapIdx = _rt.GetOrImportTextureIfReady(pbr.MetallicMap),
+                            RoughnessMapIdx = _rt.GetOrImportTextureIfReady(pbr.RoughnessMap),
+                            AOMapIdx = _rt.GetOrImportTextureIfReady(pbr.AOMap),
+                            EmissiveMapIdx = _rt.GetOrImportTextureIfReady(pbr.EmissiveMap),
+                            HeightMapIdx = _rt.GetOrImportTextureIfReady(pbr.HeightMap),
+                            LightmapMapIdx = _rt.GetOrImportTextureIfReady(pbr.LightmapMap),
                             Metallic = pbr.Metallic,
                             Roughness = pbr.Roughness,
                             AO = pbr.AO,
@@ -7639,6 +7655,23 @@ namespace Virtual3D.Draw
             Profiler.BeginSample("VK: Hi-Z Pyramid");
             GenerateHiZPyramid(cmd);
             Profiler.EndSample("VK: Hi-Z Pyramid");
+
+            // Freeze mip0 linear depth for Bloom PP before the next overlapped frame clears it.
+            if (BloomPostProcessNeedsLinearDepthSnapshot())
+                _rt.CapturePostProcessLinearDepth(cmd, _frameIndex);
+        }
+
+        private static bool BloomPostProcessNeedsLinearDepthSnapshot()
+        {
+            var list = GameRenderer.PostProcesses;
+            if (list == null)
+                return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] is Virtual3D.World.BloomPostProcess { Enabled: true })
+                    return true;
+            }
+            return false;
         }
 
         private unsafe void GenerateHiZPyramid(CommandBuffer cmd)
@@ -7784,94 +7817,9 @@ namespace Virtual3D.Draw
 
         private void DispatchVRS(CommandBuffer cmd)
         {
-            if (!_rt.Context.VRSSupported) return;
-            if (ProjectInfo.Mode == EngineMode.Editor) return;
-
-            Profiler.BeginSample("VK: Dispatch VRS");
-
-            Span<ImageMemoryBarrier> vrsInputBarriers = stackalloc ImageMemoryBarrier[4];
-            
-            // Velocity
-            vrsInputBarriers[0] = new ImageMemoryBarrier
-            {
-                SType = StructureType.ImageMemoryBarrier,
-                SrcAccessMask = AccessFlags.ColorAttachmentWriteBit,
-                DstAccessMask = AccessFlags.ShaderReadBit,
-                OldLayout = ImageLayout.General,
-                NewLayout = ImageLayout.General,
-                Image = _rt.MainVelocityImage,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-            };
-            // Normal
-            vrsInputBarriers[1] = new ImageMemoryBarrier
-            {
-                SType = StructureType.ImageMemoryBarrier,
-                SrcAccessMask = AccessFlags.ColorAttachmentWriteBit,
-                DstAccessMask = AccessFlags.ShaderReadBit,
-                OldLayout = ImageLayout.General,
-                NewLayout = ImageLayout.General,
-                Image = _rt.MainNormalImage,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-            };
-            // Linear Depth
-            vrsInputBarriers[2] = new ImageMemoryBarrier
-            {
-                SType = StructureType.ImageMemoryBarrier,
-                SrcAccessMask = AccessFlags.ColorAttachmentWriteBit,
-                DstAccessMask = AccessFlags.ShaderReadBit,
-                OldLayout = ImageLayout.General,
-                NewLayout = ImageLayout.General,
-                Image = _rt.MainLinearDepthImage,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-            };
-            // Albedo
-            vrsInputBarriers[3] = new ImageMemoryBarrier
-            {
-                SType = StructureType.ImageMemoryBarrier,
-                SrcAccessMask = AccessFlags.ColorAttachmentWriteBit,
-                DstAccessMask = AccessFlags.ShaderReadBit,
-                OldLayout = ImageLayout.General,
-                NewLayout = ImageLayout.General,
-                Image = _rt.MainAlbedoImage,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-            };
-
-            VulkanSync.ImageBarriers(_vk, cmd, vrsInputBarriers,
-                srcStageOverride: PipelineStageFlags2.ColorAttachmentOutputBit,
-                dstStageOverride: PipelineStageFlags2.ComputeShaderBit);
-
-            // 2. Bind pipeline and descriptor set
-            Hal(cmd).BindComputePipeline(_halVrsPipeline);
-            var vrsDS = _vrsDescriptorSets[_frameIndex];
-            BindHalDescriptorSets(cmd, PipelineBindPoint.Compute, _halVrsPipeline, 0, 1, &vrsDS);
-
-            // 3. Dispatch
-            uint texelSize = _rt.Context.VRSTexelSize.Width;
-            uint vrsWidth = ((uint)_rt.RenderWidth + texelSize - 1) / texelSize;
-            uint vrsHeight = ((uint)_rt.RenderHeight + texelSize - 1) / texelSize;
-
-            uint groupX = (vrsWidth + 7) / 8;
-            uint groupY = (vrsHeight + 7) / 8;
-
-            Hal(cmd).Dispatch(groupX, groupY, 1);
-
-            // 4. Barrier: Compute writes to shading rate attachment read
-            var vrsBarrier = new ImageMemoryBarrier
-            {
-                SType = StructureType.ImageMemoryBarrier,
-                SrcAccessMask = AccessFlags.ShaderWriteBit,
-                DstAccessMask = AccessFlags.FragmentShadingRateAttachmentReadBitKhr,
-                OldLayout = ImageLayout.General,
-                NewLayout = ImageLayout.General,
-                Image = _rt.VRSImage,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1)
-            };
-
-            VulkanSync.ImageBarrier(_vk, cmd, vrsBarrier,
-                srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
-                dstStageOverride: PipelineStageFlags2.FragmentShadingRateAttachmentBitKhr);
-
-            Profiler.EndSample("VK: Dispatch VRS");
+            // Intentionally empty: Test Project (Mode=Editor) never dispatched VRS; GamePlayer
+            // (Mode=Game) did. Keep both on the same no-VRS path as S3DEditor play.
+            _ = cmd;
         }
 
         private void BarrierVsmResourcesForDeferred(CommandBuffer cmd)
@@ -7937,8 +7885,11 @@ namespace Virtual3D.Draw
 
             EnsureClusterLightPipelineUpToDate();
 
-            // Rust handles the draw when VRS is not needed (i.e. always in Editor mode).
-            bool vrsNeeded = !halfRes && _rt.Context.VRSSupported && ProjectInfo.Mode != EngineMode.Editor;
+            // Match Test Project (Mode=Editor): never attach VRS / never skip Rust for Mode.Game.
+            // GamePlayer used to set vrsNeeded when VRSSupported, forcing the C# clustered path
+            // with an unwritten shading-rate attachment — sunlit decks looked featureless while
+            // close Spot still showed albedo.
+            bool vrsNeeded = false;
             if (!vrsNeeded && _overrideLitColorView.Handle == 0 && TryRecordClusteredLightingRust(cmd, view, invProj, invView, cameraPos))
                 return;
 
@@ -7958,7 +7909,7 @@ namespace Virtual3D.Draw
                 FroxelGridZ = (!_waterPlanarPassActive && Renderer.EnableVolumetricFog) ? VulkanRTManager.FroxelDepth : 0,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
-                EnvironmentIntensity = Renderer.EffectiveEnvironmentIntensity,
+                EnvironmentIntensity = Renderer.LightingEnvironmentIntensityPush,
                 CamPos = cameraPos,
                 View = view
             };
@@ -8564,7 +8515,25 @@ namespace Virtual3D.Draw
                 RecordCloudShadowApply(cmd, invView, invProj, near, far);
             Profiler.EndSample("VK: Cloud Terrain Shadow");
 
-            // After sky + clouds: draw particles into raster HDR, or defer draws to the RT
+            // Refraction writes the distorted pre-transparency HDR (no alpha overlay).
+            // Transparent Path without refraction still alpha-blends last.
+            Profiler.BeginSample("VK: User Material Refraction");
+            if (hasSceneGeo)
+                RenderRefractionUserMaterials(cmd, registry, view, vulkanProj);
+            Profiler.EndSample("VK: User Material Refraction");
+
+            Profiler.BeginSample("VK: Transparent User Materials");
+            if (hasSceneGeo)
+                RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
+            Profiler.EndSample("VK: Transparent User Materials");
+
+            // Water before particles: plane depth-writes and rain streaks composite over it.
+            // Drawing water after particles overwrote rain on the open water background.
+            Profiler.BeginSample("VK: Water");
+            RenderWaterSurfaces(cmd, registry, view, vulkanProj);
+            Profiler.EndSample("VK: Water");
+
+            // After sky + clouds + water: draw particles into raster HDR, or defer draws to the RT
             // hybrid pass when RT nodes are active (compose would otherwise erase them).
             Profiler.BeginSample("VK: GPU Particles");
             if ((!minimalPreview || _enableParticles) && _particleSystem != null)
@@ -8580,22 +8549,6 @@ namespace Virtual3D.Draw
                 }
             }
             Profiler.EndSample("VK: GPU Particles");
-
-            // Refraction writes the distorted pre-transparency HDR (no alpha overlay).
-            // Transparent Path without refraction still alpha-blends last.
-            Profiler.BeginSample("VK: User Material Refraction");
-            if (hasSceneGeo)
-                RenderRefractionUserMaterials(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: User Material Refraction");
-
-            Profiler.BeginSample("VK: Transparent User Materials");
-            if (hasSceneGeo)
-                RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: Transparent User Materials");
-
-            Profiler.BeginSample("VK: Water");
-            RenderWaterSurfaces(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: Water");
 
             // Selection outline on HDR, then ACES, then gizmos on SDR.
             // When a Vulkan post-process (motion blur, SSR, DoF, …) will rebuild SDR on the
@@ -9448,6 +9401,10 @@ namespace Virtual3D.Draw
                 if (_rainHeightCaptureAllOpaque
                     && renderable.Material is not MaterialTerrain
                     && IsRainHeightSkyProxy(worldAABB, _rainHeightYTop, _rainHeightYBottom, _rainGpu?.MapWorldSize ?? 48f))
+                    continue;
+                // Water planes are drawn in the water pass (depth only) — never stamp them
+                // into the rain height map or puddles treat the river as ground.
+                if (_rainHeightCaptureAllOpaque && renderable.Material is MaterialWater)
                     continue;
                 // Debris / tiny props do not form rain roofs; skip them in the height map.
                 // Moving entities (craft, characters, tumbling props) must not stamp — that
@@ -10482,15 +10439,27 @@ namespace Virtual3D.Draw
             // Split-sum IBL: irradiance (4), prefilter (5), BRDF LUT (6).
             // Fall back to the raw environment cube while probes bake so metals aren't black.
             // NOTE: ImageView is a value type — never use `?.ImageView ?? fallback` alone.
+            // When EnableIBL is off, bind DummyCube so deferred ambient stays zero (push is 0);
+            // CubeMap sky still uses the real EnvironmentMap on the skybox pass.
             var envFallback = SampledCubeView(
                 Renderer.EnvironmentMap?.VulkanTexture?.ImageView ?? default,
                 _rt.DummyCubeView);
-            var irrView = SampledCubeView(
-                Renderer.IrradianceMap?.VulkanTexture?.ImageView ?? default,
-                envFallback);
-            var prefView = SampledCubeView(
-                Renderer.PrefilterMap?.VulkanTexture?.ImageView ?? default,
-                envFallback);
+            ImageView irrView;
+            ImageView prefView;
+            if (GameRenderer.EnableIBL)
+            {
+                irrView = SampledCubeView(
+                    Renderer.IrradianceMap?.VulkanTexture?.ImageView ?? default,
+                    envFallback);
+                prefView = SampledCubeView(
+                    Renderer.PrefilterMap?.VulkanTexture?.ImageView ?? default,
+                    envFallback);
+            }
+            else
+            {
+                irrView = _rt.DummyCubeView;
+                prefView = _rt.DummyCubeView;
+            }
             var brdfView = Sampled2DView(
                 Renderer.BrdfLUT?.VulkanTexture?.ImageView ?? default,
                 _rt.Dummy2DView);
@@ -10510,9 +10479,9 @@ namespace Virtual3D.Draw
 
             Silk.NET.Vulkan.Buffer shBuf = _dummySkyShBuffer;
             ulong shRange = VulkanAtmosphereLuts.SkyShBufferBytesConst;
-            // Only bind live clear-sky SH while PBR sky is active; otherwise useSkySh stays 0
-            // and deferred samples the HDR irradiance cubemap.
-            var atm = Renderer.UsesPbrSky ? GameRenderer.Atmosphere : null;
+            // Only bind live clear-sky SH while PBR sky + IBL are active; otherwise useSkySh stays 0
+            // and deferred uses hemisphere (and HDR irradiance when EnableIBL).
+            var atm = (Renderer.UsesPbrSky && GameRenderer.EnableIBL) ? GameRenderer.Atmosphere : null;
             if (atm != null && atm.SkyShNativeHandle != 0)
             {
                 shBuf = new Silk.NET.Vulkan.Buffer { Handle = (ulong)(long)atm.SkyShNativeHandle };

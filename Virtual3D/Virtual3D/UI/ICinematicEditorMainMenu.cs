@@ -39,6 +39,7 @@ namespace VirtualEditor.UI
         public Action? OnAddVideoTrack { get; set; }
         public Action? OnAddCinematicTrack { get; set; }
         public Action? OnAddTextTrack { get; set; }
+        public Action? OnAddScreenColorTrack { get; set; }
         public Action? OnExportCineToVideo { get; set; }
 
         public ICinematicEditorMainMenu()
@@ -64,6 +65,7 @@ namespace VirtualEditor.UI
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Video Track"), Tooltip = Loc.T("Add a fullscreen video clip track (drop mp4/mov from Content Browser)"), OnClick = () => OnAddVideoTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Cinematic Track"), Tooltip = Loc.T("Add a cinematic sequence track (drop .cine from Content Browser)"), OnClick = () => OnAddCinematicTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Text Track"), Tooltip = Loc.T("Add a credits / title text track (double-click to add 3s text keys)"), OnClick = () => OnAddTextTrack?.Invoke() });
+            addMenu.AddItem(new IMenuItem { Text = Loc.T("Screen Color Track"), Tooltip = Loc.T("Add a fullscreen RGBA color wash (Hold holds, Linear/Ease fades between keys)"), OnClick = () => OnAddScreenColorTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("3D Sound Track"), Tooltip = Loc.T("Add a track to animate a SoundNode (drop from Scene Graph)"), OnClick = () => OnAdd3DSoundTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("Map Camera"), Tooltip = Loc.T("Add a track to animate the viewport camera"), OnClick = () => OnAddCameraTrack?.Invoke() });
             addMenu.AddItem(new IMenuItem { Text = Loc.T("3D Node Track"), Tooltip = Loc.T("Add a track to animate a 3D scene node (drop from Scene Graph)"), OnClick = () => OnAdd3DNodeTrack?.Invoke() });

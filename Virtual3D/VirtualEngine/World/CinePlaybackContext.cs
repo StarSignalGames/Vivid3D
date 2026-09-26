@@ -36,6 +36,12 @@ namespace Virtual3D.World
         /// <summary>Offline MP4 export — tracks update visuals/subtitles but skip OpenAL playback.</summary>
         public bool OfflineExport { get; set; }
 
+        /// <summary>
+        /// When true, nested <see cref="Cine3DNodeTrack.OnPlaybackStop"/> must not rewind
+        /// shared nodes — another overlapping nested clip still owns them.
+        /// </summary>
+        public bool SuppressNestedPoseRestore { get; set; }
+
         /// <summary>Camera that was active before a 3D cinematic camera override.</summary>
         public CameraComponent? SavedActiveCamera3D { get; set; }
 
@@ -72,9 +78,24 @@ namespace Virtual3D.World
 
         public CameraComponent? CaptureActiveCamera3D()
         {
-            return GetHostActiveCamera3D?.Invoke()
+            CameraComponent? host = GetHostActiveCamera3D?.Invoke()
                 ?? HostGetActiveCamera3D?.Invoke()
                 ?? CurrentScene.ActiveCamera;
+
+            // Inactive / hidden FPS (or any inactive host) must not become the cinematic
+            // restore target — OpeningFull would snap to it when an earlier nested clip ends.
+            if (host?.Owner != null && !GraphNode.IsEffectivelyVisible(host.Owner))
+            {
+                var sceneCam = CurrentScene.ActiveCamera;
+                if (sceneCam != null
+                    && !ReferenceEquals(sceneCam, host)
+                    && sceneCam.Owner != null
+                    && GraphNode.IsEffectivelyVisible(sceneCam.Owner))
+                    return sceneCam;
+                return null;
+            }
+
+            return host;
         }
 
         public void ApplyActiveCamera3D(CameraComponent? camera)

@@ -246,6 +246,8 @@ namespace VirtualEditor.UI
                     renderer.DrawRect(iconPos - new Vector2(5, 5), new Vector2(10, 10), new Vector4(1.0f, 0.7f, 0.2f, 1.0f), null);
                 else if (Track is CineTextTrack)
                     renderer.DrawRect(iconPos - new Vector2(5, 5), new Vector2(10, 10), new Vector4(0.95f, 0.85f, 0.35f, 1.0f), null);
+                else if (Track is CineScreenColorTrack)
+                    renderer.DrawRect(iconPos - new Vector2(5, 5), new Vector2(10, 10), new Vector4(0.75f, 0.78f, 0.85f, 1.0f), null);
                 else if (Track is CinePostProcessTrack)
                 {
                     renderer.DrawCircle(iconPos, 6, new Vector4(0.6f, 0.4f, 0.9f, 1.0f));

@@ -48,6 +48,7 @@ namespace Virtual3D.World
     [JsonDerivedType(typeof(CineCameraShotKeyframe), "camerashot")]
     [JsonDerivedType(typeof(CineVideoKeyframe), "video")]
     [JsonDerivedType(typeof(CineTextKeyframe), "text")]
+    [JsonDerivedType(typeof(CineScreenColorKeyframe), "screencolor")]
     [JsonDerivedType(typeof(CineCinematicKeyframe), "cinematic")]
     public abstract class CineKeyframe : GameObject
     {

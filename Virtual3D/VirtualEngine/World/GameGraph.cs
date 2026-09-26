@@ -1189,6 +1189,7 @@ namespace Virtual3D.World
             ConversationRuntime.Stop(invokeFinished: false);
             CineAudioTrack.StopAllActive();
             CineVideoTrack.StopAllActive();
+            CineScreenColorTrack.StopAllActive();
             CineTextTrack.StopAllActive();
             GameManager.ResetTimeScale();
             GameManager.ActiveNarrationText = null;
@@ -1784,6 +1785,15 @@ namespace Virtual3D.World
 
         private void UpdatePhysicsTransformsRecursive(GraphNode node)
         {
+            // Deactivated / hidden characters must not write LocalPosition from Jolt while
+            // cinematics drive shared cameras / scene state.
+            if (!GraphNode.IsEffectivelyVisible(node))
+            {
+                foreach (var child in node.Children.OfType<GraphNode>())
+                    UpdatePhysicsTransformsRecursive(child);
+                return;
+            }
+
             if (node.PhysicsEnabled && node.PhysicsType != PhysicsType.None && node.PhysicsBodyID.HasValue && !node.IsStatic && node.PhysicsType != PhysicsType.TriMesh && node.PhysicsType != PhysicsType.Terrain)
             {
                 if (!BodyInterface.IsNull)
@@ -2462,7 +2472,9 @@ namespace Virtual3D.World
                     ecs.Lights[light.EntityID].ShadowMap = light.ShadowMap;
                     ecs.Lights[light.EntityID].EnableVolumetric = light.EnableVolumetric;
                     ecs.Lights[light.EntityID].HasSpecular = light.HasSpecular;
-                    ecs.Lights[light.EntityID].Direction = light.Direction;
+                    // Use the light node's world forward (not light.Direction → Owner?.Forward),
+                    // so a missing Owner cannot fall back to -Z and leave decks unlit while walls catch the sun.
+                    ecs.Lights[light.EntityID].Direction = node.Forward;
                     ecs.Lights[light.EntityID].InnerAngle = light.InnerAngle;
                     ecs.Lights[light.EntityID].OuterAngle = light.OuterAngle;
                     ecs.Lights[light.EntityID].ShadowResolution = light.ShadowResolution;

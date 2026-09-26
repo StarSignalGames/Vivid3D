@@ -71,6 +71,10 @@ void main()
     float wc = 1.0 / (1.0 + Luma(c));
     float wd = 1.0 / (1.0 + Luma(d));
     vec3 outRgb = (a * wa + b * wb + c * wc + d * wd) / max(wa + wb + wc + wd, 1e-4);
+    // Overlapped depth garbage used to poison Karis weights into Inf → white mip tiles.
+    if (any(isnan(outRgb)) || any(isinf(outRgb)))
+        outRgb = vec3(0.0);
+    outRgb = min(outRgb, vec3(64.0));
 
     imageStore(uDst, dstPx, vec4(outRgb, 1.0));
 }

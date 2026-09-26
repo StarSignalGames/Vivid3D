@@ -208,7 +208,8 @@ float ShadowDirectionalCsm(float3 fragWorldPos, float3 N, float3 L_world, RTLigh
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
     float2 cascadeTexel = float2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 2.0;
-    float normalOffset = max(cascadeTexel.x, cascadeTexel.y) * 2.5 * (1.0 + tanTheta * 0.5);
+    // Atlas UV texel ≠ world metres — flat decks need a real world normal offset.
+    float normalOffset = max(0.06 * (1.0 + tanTheta * 0.5), max(cascadeTexel.x, cascadeTexel.y) * 2.5);
     float3 samplePos = fragWorldPos + N * normalOffset;
 
     float viewDepth = -mul(viewMat, float4(samplePos, 1.0)).z;
@@ -216,10 +217,11 @@ float ShadowDirectionalCsm(float3 fragWorldPos, float3 N, float3 L_world, RTLigh
 
     float slopeFactor = 1.0 - cosTheta;
     float bias = max(0.0012 * slopeFactor + 0.00035 * tanTheta, max(cascadeTexel.x, cascadeTexel.y) * 1.5);
+    bias = max(bias, lerp(0.0045, 0.0018, cosTheta));
 
-    // Cross-cascade: compare depth within each cascade's own light-space (depth ranges differ).
-    // A nearer cascade may hold the mountain occluder even when the receiver uses a farther cascade.
-    float shadow = 0.0;
+            // Cross-cascade: compare depth within each cascade's own light-space (depth ranges differ).
+            // A nearer cascade may hold the mountain occluder even when the receiver uses a farther cascade.
+            float shadow = 0.0;
     for (int x = -1; x <= 1; ++x)
     {
         for (int y = -1; y <= 1; ++y)
@@ -577,9 +579,9 @@ float4 main(PSInput input) : SV_Target0
     // (epoch 37 force r=1/m=1 litmus removed — viewing real GBuffer below)
 
     float4 velAO = uGVelocityAO.Load(int3(gbufCoord, 0));
-    // DX packs skipEnv as sign(ao); Vulkan uses velAO.z > 0.5.
-    bool skipEnv = velAO.a < 0.0;
-    float aoMat = abs(velAO.a);
+    // vis_resolve.frag.hlsl packs float4(vel.xy, skipEnv 0/1, ao).
+    bool skipEnv = velAO.z > 0.5;
+    float aoMat = saturate(velAO.a);
 
     // Epoch 26: roughness→LOD = roughness*7 (Vulkan). Bindless pref via VolNear/VolFar
     // (indices must live inside the 256-byte push — past-256 fields were zero → heap[0]).
@@ -699,9 +701,8 @@ float4 main(PSInput input) : SV_Target0
     metallic = clamp(metallic, 0.0, 1.0);
     roughness = clamp(roughness, 0.04, 1.0);
 
-    // Hemisphere skylight fallback when IBL is off / empty. Scale by envIntensity so
-    // hemi-only paths (historically skeletal) match SceneView's 0.35 IBL exposure —
-    // unscaled hemi left characters ~2× brighter than the IBL-lit floor.
+    // Hemisphere + probe IBL both gated by uEnvironmentIntensity (0 when EnableIBL off).
+    // Skybox samples the env cube on its own pass and stays bright without this fill.
     float3 hemiSky = float3(0.42, 0.52, 0.72);
     float3 hemiGnd = float3(0.10, 0.09, 0.08);
     float hemiT = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
@@ -709,12 +710,11 @@ float4 main(PSInput input) : SV_Target0
     float3 hemiAmb = lerp(albedo, F0, metallic) * hemiLight * ao;
 
     // Split-sum IBL (Epic Karis / Filament): irradiance + prefilter x DFG LUT.
-    // Pref softness via SamplePrefilterVK (lod = roughness*10).
-    float envIntensity = max(uEnvironmentIntensity, 0.0);
-    // Intensity 0 (EnableIBL off) → no ambient fill. Non-zero scales hemi until IBL replaces it.
+    float envIntensity = abs(uEnvironmentIntensity);
+    bool enableIblProbes = uEnvironmentIntensity > 0.0;
     float3 ambient = hemiAmb * envIntensity;
 
-    if (!skipLighting && !skipEnv && envIntensity > 1e-4)
+    if (!skipLighting && !skipEnv && enableIblProbes && envIntensity > 1e-4)
     {
         float NdotV = max(dot(N, V), 0.0);
         float3 F_ibl = fresnelSchlickRoughness(NdotV, F0, roughness);
@@ -734,8 +734,6 @@ float4 main(PSInput input) : SV_Target0
         specularIBL *= clamp(ec, 1.0, 4.0);
 
         float3 iblAmb = (diffuseIBL + specularIBL) * ao * envIntensity;
-        // Prefer IBL when the probe has content; otherwise keep hemisphere fill.
-        // Also keep a hemi floor so dark/metal materials aren't pure black under dim probes.
         if (dot(iblAmb, iblAmb) > 1e-8)
             ambient = max(iblAmb, hemiAmb * envIntensity * 0.25);
     }
@@ -768,7 +766,16 @@ float4 main(PSInput input) : SV_Target0
             if (skySh[0].useSkySh >= 0.5)
                 skyInscatter = max(skyShIrradiance(skyDir), float3(0.0, 0.0, 0.0)) * envIntensity;
             else
-                skyInscatter = uIrradianceMap.SampleLevel(uIrradianceMap_s, skyDir, 0.0).rgb * envIntensity;
+            {
+                float3 probe = uIrradianceMap.SampleLevel(uIrradianceMap_s, skyDir, 0.0).rgb;
+                if (dot(probe, probe) > 1e-8)
+                    skyInscatter = probe * envIntensity;
+                else
+                {
+                    float skyHemiT = clamp(skyDir.y * 0.5 + 0.5, 0.0, 1.0);
+                    skyInscatter = lerp(hemiGnd, hemiSky, skyHemiT) * envIntensity;
+                }
+            }
         }
         finalColor += totalLo
             + ambient * transmittance

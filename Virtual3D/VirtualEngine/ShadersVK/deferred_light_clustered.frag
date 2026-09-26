@@ -136,28 +136,40 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
             vec2 cascadeTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 2.0;
-    float normalOffset = max(cascadeTexel.x, cascadeTexel.y) * 2.5 * (1.0 + tanTheta * 0.5);
+    // Flat upward receivers (roads) self-shadow under CSM: large orthos + cross-cascade OR
+    // of nearer tiles marks the whole deck shadowed while vertical walls stay lit — Spot with
+    // CastShadows off still shows albedo. Create Build sees this clearly; editor cine can look
+    // fine when cascades differ slightly.
+    float flatDeck = smoothstep(0.55, 0.92, clamp(N.y, 0.0, 1.0));
+    float normalOffset = max(0.18 * (1.0 + tanTheta * 0.5), max(cascadeTexel.x, cascadeTexel.y) * 4.0);
+    normalOffset = mix(normalOffset, max(normalOffset, 0.45), flatDeck);
     vec3 samplePos = fragWorldPos + N * normalOffset;
 
     float viewDepth = -(viewMat * vec4(samplePos, 1.0)).z;
     int cascade = csmSelectCascade(viewDepth, entry);
 
     float slopeFactor = 1.0 - cosTheta;
-    float bias = max(0.0012 * slopeFactor + 0.00035 * tanTheta, max(cascadeTexel.x, cascadeTexel.y) * 1.5);
+    float bias = max(0.0025 * slopeFactor + 0.0008 * tanTheta, max(cascadeTexel.x, cascadeTexel.y) * 3.0);
+    bias = max(bias, mix(0.02, 0.008, cosTheta));
+    bias = mix(bias, max(bias, 0.045), flatDeck);
 
-    // Cross-cascade: compare depth within each cascade's own light-space (depth ranges differ).
-    // A nearer cascade may hold the mountain occluder even when the receiver uses a farther cascade.
+    // Cross-cascade: nearer tiles can hold real occluders — but the same flat deck also lives
+    // in those tiles with quantized depth, so OR-ing them blackens roads. Floors only test the
+    // selected cascade; walls/props keep the multi-cascade OR.
+    int ciBegin = flatDeck > 0.5 ? cascade : 0;
+
     float shadow = 0.0;
     for (int x = -1; x <= 1; ++x) {
         for (int y = -1; y <= 1; ++y) {
             vec2 texelOffset = vec2(float(x), float(y)) * cascadeTexel;
             float tapShadow = 0.0;
-            for (int ci = 0; ci <= cascade; ++ci) {
+            for (int ci = ciBegin; ci <= cascade; ++ci) {
                 if (ci >= cascadeCount) break;
                 bool valid;
                 float recvZ;
                 float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
-                if (valid && (recvZ - bias > blockerDepth))
+                float tapBias = (ci < cascade) ? max(bias * 12.0, 0.035) : bias;
+                if (valid && (recvZ - tapBias > blockerDepth))
                     tapShadow = 1.0;
             }
             shadow += tapShadow;
@@ -183,7 +195,8 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
                         bool valid;
                         float recvZ;
                         float blockerDepth = csmFetchBlockerDepth(ci, entry, light, samplePos, texelOffset, recvZ, valid);
-                        if (valid && (recvZ - bias > blockerDepth))
+                        float tapBias = max(bias * 12.0, 0.035);
+                        if (valid && (recvZ - tapBias > blockerDepth))
                             tapShadow = 1.0;
                     }
                     prevShadow += tapShadow;
@@ -384,6 +397,10 @@ void main()
     if (isSkeletal || skipLighting) metallic = 0.0;
 
     vec4 velAO = texelFetch(uGVelocityAO, gbufCoord, 0);
+    // EncodeSkipEnvCoverage stores sign(coverage): negative = skip IBL, positive = sample.
+    // (A prior change used z > 0.5 assuming raw 0/1 packing — that skipped IBL on every
+    // normal pixel after encode, leaving GamePlayer hemi-only while DX12 SceneView still
+    // sampled baked probes.)
     bool skipEnv = velAO.z < 0.0;
 
     vec4 clip     = vec4(snc.x, snc.y, depth, 1.0);
@@ -489,8 +506,8 @@ void main()
     metallic = clamp(metallic, 0.0, 1.0);
     roughness = clamp(roughness, 0.04, 1.0);
 
-    // Hemisphere skylight fallback when IBL is off / empty. Scale by envIntensity so
-    // hemi-only paths match SceneView's 0.35 IBL exposure (unscaled hemi was ~2× on characters).
+    // Hemisphere + probe IBL both gated by uEnvironmentIntensity (0 when EnableIBL off).
+    // Skybox samples the env cube on its own pass and stays bright without this fill.
     vec3 hemiSky = vec3(0.42, 0.52, 0.72);
     vec3 hemiGnd = vec3(0.10, 0.09, 0.08);
     float hemiT = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
@@ -498,14 +515,12 @@ void main()
     vec3 hemiAmb = mix(albedo, F0, metallic) * hemiLight * ao;
 
     // Split-sum IBL (Epic Karis / Filament): irradiance + prefilter × DFG LUT
-    // All 8 prefiltered roughness levels are now valid. Use the physically appropriate
-    // lobe width instead of forcing rough materials to mirror the HDR sun.
     const float kPrefilterMaxLod = 7.0;
-    float envIntensity = max(push.uEnvironmentIntensity, 0.0);
-    // Intensity 0 (EnableIBL off) → no ambient fill. Non-zero scales hemi until IBL replaces it.
+    float envIntensity = abs(push.uEnvironmentIntensity);
+    bool enableIblProbes = push.uEnvironmentIntensity > 0.0;
     vec3 ambient = hemiAmb * envIntensity;
 
-    if (!skipLighting && !skipEnv && envIntensity > 1e-4) {
+    if (!skipLighting && !skipEnv && enableIblProbes && envIntensity > 1e-4) {
         float NdotV = max(dot(N, V), 0.0);
         vec3 F_ibl = fresnelSchlickRoughness(NdotV, F0, roughness);
 
@@ -523,8 +538,6 @@ void main()
         specularIBL *= clamp(ec, 1.0, 4.0);
 
         vec3 iblAmb = (diffuseIBL + specularIBL) * ao * envIntensity;
-        // Prefer IBL when the probe has content; otherwise keep hemisphere fill.
-        // Also keep a hemi floor so dark/metal materials aren't pure black under dim probes.
         if (dot(iblAmb, iblAmb) > 1e-8)
             ambient = max(iblAmb, hemiAmb * envIntensity * 0.25);
     }
@@ -557,8 +570,15 @@ void main()
             vec3 skyDir = normalize(-V);
             if (skySh.useSkySh >= 0.5)
                 skyInscatter = max(skyShIrradiance(skyDir), vec3(0.0)) * envIntensity;
-            else
-                skyInscatter = texture(uIrradianceMap, skyDir).rgb * envIntensity;
+            else {
+                vec3 probe = texture(uIrradianceMap, skyDir).rgb;
+                if (dot(probe, probe) > 1e-8)
+                    skyInscatter = probe * envIntensity;
+                else {
+                    float skyHemiT = clamp(skyDir.y * 0.5 + 0.5, 0.0, 1.0);
+                    skyInscatter = mix(hemiGnd, hemiSky, skyHemiT) * envIntensity;
+                }
+            }
         }
         finalColor += totalLo
             + ambient * transmittance

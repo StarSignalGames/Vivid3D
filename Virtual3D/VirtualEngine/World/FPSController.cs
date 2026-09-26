@@ -9,7 +9,8 @@ namespace Virtual3D.World
 {
     /// <summary>
     /// First-person player: Jolt capsule body + head camera.
-    /// WASD moves on XZ; mouse yaw turns the body; mouse pitch tilts the camera only.
+    /// WASD moves on XZ; Shift runs; C / Left Alt crawls; mouse yaw turns the body;
+    /// mouse pitch tilts the camera only. Horizontal velocity eases in/out (inertia).
     /// Editor preview is a DebugDraw capsule outline only (no solid mesh).
     /// </summary>
     public class FPSController : GameNode
@@ -32,12 +33,38 @@ namespace Virtual3D.World
         private bool _yawInitialized;
         /// <summary>True after a jump until apex / landing so anti-launch clamp does not cancel it.</summary>
         private bool _jumping;
+        /// <summary>Smoothed eye height (lerps between stand and crawl).</summary>
+        private float _eyeHeightCurrent = -1f;
 
         [ShowInEditor]
         [Category("FPS")]
         [Description("Walking speed in meters per second.")]
         [Range(0.5f, 20f)]
         public float MoveSpeed { get; set; } = 6.0f;
+
+        [ShowInEditor]
+        [Category("FPS")]
+        [Description("Sprint speed (Left/Right Shift) in meters per second.")]
+        [Range(1f, 30f)]
+        public float RunSpeed { get; set; } = 10.0f;
+
+        [ShowInEditor]
+        [Category("FPS")]
+        [Description("Crawl speed (C or Left Alt) in meters per second.")]
+        [Range(0.2f, 10f)]
+        public float CrawlSpeed { get; set; } = 2.0f;
+
+        [ShowInEditor]
+        [Category("FPS")]
+        [Description("How quickly horizontal speed reaches the wish velocity while grounded (m/s²).")]
+        [Range(5f, 120f)]
+        public float Acceleration { get; set; } = 35f;
+
+        [ShowInEditor]
+        [Category("FPS")]
+        [Description("How quickly horizontal speed bleeds off when WASD is released (m/s²).")]
+        [Range(5f, 120f)]
+        public float Deceleration { get; set; } = 22f;
 
         [ShowInEditor]
         [Category("FPS")]
@@ -53,9 +80,21 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("FPS")]
-        [Description("Camera height above the feet (world up).")]
+        [Description("Standing camera height above the feet (world up).")]
         [Range(0.5f, 2.5f)]
         public float EyeHeight { get; set; } = 1.65f;
+
+        [ShowInEditor]
+        [Category("FPS")]
+        [Description("Crawl camera height above the feet.")]
+        [Range(0.2f, 1.5f)]
+        public float CrawlEyeHeight { get; set; } = 0.75f;
+
+        [ShowInEditor]
+        [Category("FPS")]
+        [Description("How fast the camera height eases between stand and crawl.")]
+        [Range(1f, 30f)]
+        public float StanceTransitionSpeed { get; set; } = 12f;
 
         [ShowInEditor]
         [Category("FPS")]
@@ -72,6 +111,14 @@ namespace Virtual3D.World
         /// <summary>Half-height of the full capsule (cylinder + caps), used for grounding spawn.</summary>
         [Browsable(false)]
         public float CapsuleHalfHeight => CapsuleCylinderHeight * 0.5f + CapsuleRadius;
+
+        /// <summary>True while crawl input is held (C / Left Alt).</summary>
+        [Browsable(false)]
+        public bool IsCrawling { get; private set; }
+
+        /// <summary>True while sprint input is held and crawl is not.</summary>
+        [Browsable(false)]
+        public bool IsSprinting { get; private set; }
 
         public FPSController()
         {
@@ -100,6 +147,8 @@ namespace Virtual3D.World
         {
             StripLegacyCapsuleMesh();
             EnsureHeadCamera();
+            if (_eyeHeightCurrent < 0f)
+                _eyeHeightCurrent = EyeHeight;
             SyncEyeHeight();
         }
 
@@ -117,6 +166,7 @@ namespace Virtual3D.World
             }
             _pitch = 0f;
             _jumping = false;
+            _eyeHeightCurrent = EyeHeight;
             ApplyLookTransforms();
         }
 
@@ -124,8 +174,21 @@ namespace Virtual3D.World
         {
             base.Update(dt);
 
+            // GraphNode.Update returns early when inactive/hidden, but subclass code after
+            // base.Update would still run — stay fully inert so deactivated FPS cannot
+            // touch cameras, physics yaw, or eye height during cinematic sequences.
+            if (!IsActive || !IsEffectivelyVisible(this) || !UpdateEnabled)
+                return;
+
+            // Cinematic owns the view — no setup/look/move (body stays put for restore).
+            if (GameCine.IsAnyPlaying)
+            {
+                LinearVelocity = Vector3.Zero;
+                AngularVelocity = Vector3.Zero;
+                return;
+            }
+
             EnsureSetup();
-            SyncEyeHeight();
 
             if (!IsPlaying)
             {
@@ -133,14 +196,13 @@ namespace Virtual3D.World
                 return;
             }
 
-            // Cinematic owns the view — freeze FPS look/move so the body stays where it was
-            // and restore returns to the same camera/pose the player had when the cine started.
-            if (GameCine.IsAnyPlaying)
-            {
-                LinearVelocity = Vector3.Zero;
-                AngularVelocity = Vector3.Zero;
-                return;
-            }
+            IsCrawling = CurrentInput.IsActionDown("Crouch");
+            IsSprinting = !IsCrawling && CurrentInput.IsActionDown("Sprint");
+
+            float targetEye = IsCrawling ? CrawlEyeHeight : EyeHeight;
+            float eyeT = 1f - MathF.Exp(-StanceTransitionSpeed * MathF.Max(dt, 0f));
+            _eyeHeightCurrent = MathHelper.Lerp(_eyeHeightCurrent, targetEye, eyeT);
+            SyncEyeHeight();
 
             Vector2 look = CurrentInput.Look;
             _yaw -= look.X * LookSensitivity;
@@ -150,7 +212,7 @@ namespace Virtual3D.World
             _yawInitialized = true;
 
             ApplyLookTransforms();
-            ApplyMovement();
+            ApplyMovement(dt);
         }
 
         private void ApplyLookTransforms()
@@ -184,7 +246,16 @@ namespace Virtual3D.World
             }
         }
 
-        private void ApplyMovement()
+        private float GetTargetMoveSpeed()
+        {
+            if (IsCrawling)
+                return MathF.Max(0.1f, CrawlSpeed);
+            if (IsSprinting)
+                return MathF.Max(MoveSpeed, RunSpeed);
+            return MathF.Max(0.1f, MoveSpeed);
+        }
+
+        private void ApplyMovement(float dt)
         {
             float probe = CapsuleHalfHeight + 0.25f;
             bool grounded = IsGrounded(probe);
@@ -192,7 +263,7 @@ namespace Virtual3D.World
             Vector3 v = LinearVelocity;
             float y = v.Y;
 
-            if (CurrentInput.IsActionPressed("Jump") && grounded && !_jumping)
+            if (CurrentInput.IsActionPressed("Jump") && grounded && !_jumping && !IsCrawling)
             {
                 y = JumpSpeed;
                 _jumping = true;
@@ -206,8 +277,8 @@ namespace Virtual3D.World
             if (!_jumping)
                 y = SuppressGeometryLaunch(y, grounded);
 
-            float x;
-            float z;
+            float x = v.X;
+            float z = v.Z;
             if (grounded && !_jumping)
             {
                 Vector2 move = CurrentInput.Move;
@@ -223,18 +294,23 @@ namespace Virtual3D.World
 
                 // GetMovement: W => Y=-1, so -move.Y aligns with Forward.
                 Vector3 wish = forward * -move.Y + right * move.X;
-                if (wish.LengthSquared > 1e-8f)
+                bool hasWish = wish.LengthSquared > 1e-8f;
+                if (hasWish)
                     wish.Normalize();
 
-                x = wish.X * MoveSpeed;
-                z = wish.Z * MoveSpeed;
+                Vector3 wishVel = hasWish ? wish * GetTargetMoveSpeed() : Vector3.Zero;
+                Vector3 current = new Vector3(v.X, 0f, v.Z);
+                Vector3 delta = wishVel - current;
+                float rate = hasWish ? Acceleration : Deceleration;
+                float maxStep = MathF.Max(0f, rate) * MathF.Max(dt, 0f);
+                if (delta.LengthSquared > maxStep * maxStep && maxStep > 1e-8f)
+                    delta = Vector3.Normalize(delta) * maxStep;
+
+                Vector3 next = current + delta;
+                x = next.X;
+                z = next.Z;
             }
-            else
-            {
-                // No air strafe — keep the horizontal velocity from takeoff.
-                x = v.X;
-                z = v.Z;
-            }
+            // Air: keep horizontal velocity from takeoff / last grounded frame.
 
             LinearVelocity = new Vector3(x, y, z);
         }
@@ -281,7 +357,8 @@ namespace Virtual3D.World
         private void SyncEyeHeight()
         {
             if (_headNode == null) return;
-            float localY = EyeHeight - CapsuleHalfHeight;
+            float eye = _eyeHeightCurrent > 0f ? _eyeHeightCurrent : EyeHeight;
+            float localY = eye - CapsuleHalfHeight;
             if (MathF.Abs(_headNode.LocalPosition.Y - localY) > 1e-4f)
                 _headNode.LocalPosition = new Vector3(0f, localY, 0f);
         }
@@ -296,5 +373,20 @@ namespace Virtual3D.World
 
         /// <summary>Active play camera on this controller, if any.</summary>
         public CameraComponent? GetCamera() => _camera ?? FindComponent<CameraComponent>();
+
+        /// <summary>True when <paramref name="cam"/> belongs to an <see cref="FPSController"/> in the owner chain.</summary>
+        public static bool IsOwnedByFpsController(CameraComponent? cam)
+        {
+            for (GraphNode? n = cam?.Owner; n != null; n = n.Parent as GraphNode)
+            {
+                if (n is FPSController)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>True when this controller should drive gameplay (active, visible, not mid-cine).</summary>
+        public bool CanDriveGameplay =>
+            IsActive && IsEffectivelyVisible(this) && UpdateEnabled && !GameCine.IsAnyPlaying;
     }
 }

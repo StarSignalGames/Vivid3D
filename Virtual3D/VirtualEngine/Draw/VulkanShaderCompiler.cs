@@ -126,10 +126,13 @@ namespace Virtual3D.Draw
             if (VirtualInstall.IsInstallerRuntime)
                 return null;
 
+            string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK");
+
+            // Editor / Test Project: live VirtualEngine/ShadersVK first.
             if (!ProjectInfo.UseShippedEnginePack && Directory.Exists(SHADER_DIR))
                 return SHADER_DIR;
 
-            string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ShadersVK");
+            // Create Build GamePlayer: loose ShadersVK beside the exe (copied at build time).
             if (Directory.Exists(local))
                 return local;
 
@@ -201,7 +204,13 @@ namespace Virtual3D.Draw
 
         private static bool TryLoadShaderFromOrderedSources(string normalized, out byte[]? data, out string? source)
         {
-            if (ProjectInfo.UseShippedEnginePack)
+            // Installer-only: trust engine.content exclusively (no loose tree beside the exe).
+            // Create Build / local GamePlayer must match Test Project: prefer output/dev SPIR-V
+            // (with source recompile) over a possibly stale packed copy.
+            bool installerPackOnly =
+                ProjectInfo.UseShippedEnginePack && VirtualInstall.IsInstallerRuntime;
+
+            if (installerPackOnly)
             {
                 if (TryLoadShaderFromEngineVfs(normalized, out data))
                 {
@@ -213,11 +222,10 @@ namespace Virtual3D.Draw
                     source = "output/ShadersVK";
                     return true;
                 }
-                // Do not fall back to the dev shader tree in standalone builds — it masks stale
-                // engine.content issues and can load different SPIR-V than the packed export.
             }
             else
             {
+                // Same order as Test Project / S3DEditor (UseShippedEnginePack false).
                 if (TryLoadShaderFromDevTree(normalized, out data))
                 {
                     source = "dev tree";

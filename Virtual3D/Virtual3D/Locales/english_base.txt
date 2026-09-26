@@ -269,6 +269,15 @@ Create a new project folder with a starter scene and GameMain state
 Create and tune shaders, textures, and surface properties.
 Create Anim Keyframe
 Create Build
+Building GamePlayer ({0})...
+Copying GamePlayer ({0})...
+Create Build failed: GamePlayer install folder not found at {0}
+Create Build failed: could not find GamePlayer.csproj to rebuild the player.
+Create Build failed: could not start dotnet build for GamePlayer.
+Create Build failed: GamePlayer {0} build exited with code {1}.
+Create Build failed: GamePlayer.exe missing after build at {0}
+Create Build failed: missing {0} after engine.content rebuild.
+Create Build failed: {0} missing after GamePlayer copy (expected beside template or editor; VirtualEngine AssemblyName).
 Create Flat Terrain
 Create Folder
 Create Folder Here
@@ -895,6 +904,7 @@ Scene Name
 Scene Image
 Font Size
 Color
+Image
 Scene View
 Screen Flecks
 Screen-Space Effects
@@ -1035,6 +1045,9 @@ TerrainHeightmapQuality.Low
 TerrainHeightmapQuality.Mid
 TerrainHeightmapQuality.Ultra
 Text Track
+Screen Color Track
+Add a fullscreen RGBA color wash (Hold holds, Linear/Ease fades between keys)
+Screen Color
 TextFadeType
 TextFadeType.Blur
 TextFadeType.CyberGlitch

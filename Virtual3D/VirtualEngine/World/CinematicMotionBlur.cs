@@ -108,7 +108,7 @@ namespace Virtual3D.World
             uint th = (uint)(height / 2);
             if (tw == 0) tw = 1; if (th == 0) th = 1;
 
-            int fIdx = Virtual3D.Draw.GameRenderer.FrameIndex & 1;
+            int fIdx = rt.PostProcessFrameIndex & 1;
             int otherIdx = fIdx ^ 1;
 
             // Keep both frame slots in sync. NEVER destroy dilate images while the
@@ -477,7 +477,7 @@ namespace Virtual3D.World
 
         private unsafe void UpdateVulkanDescriptors(VulkanRTManager rt, ImageView sourceView, ImageView dstView)
         {
-            int fIdx = Virtual3D.Draw.GameRenderer.FrameIndex & 1;
+            int fIdx = rt.PostProcessFrameIndex & 1;
             var sampler = _sampler;
             // Use the pre-linearized R32Sfloat depth image (safe to sample as float)
             // NOT the raw D32Sfloat depth-stencil image which cannot be sampled as sampler2D

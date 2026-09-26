@@ -35,6 +35,8 @@ namespace Virtual3D.World
         private float _positionY = 0.5f;
         private float _fontSize = 48f;
         private Vector4 _color = Vector4.One;
+        private Tex2D? _image;
+        private string? _imagePath;
         private EasingType _easing = EasingType.Step;
 
         public CineTextKeyframe()
@@ -130,8 +132,60 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Text")]
+        [DisplayName("Image")]
+        [Description("Optional image. When set, draws this instead of text; Font Size scales it. Position, fades, and Color still apply.")]
+        [JsonIgnore]
+        public Tex2D? Image
+        {
+            get
+            {
+                if (_image == null && !string.IsNullOrWhiteSpace(_imagePath))
+                    EnsureImageLoaded();
+                return _image;
+            }
+            set
+            {
+                _image = value;
+                _imagePath = string.IsNullOrWhiteSpace(value?.Path) ? null : value!.Path!.Replace('\\', '/');
+            }
+        }
+
+        /// <summary>Serialized relative path for <see cref="Image"/> (null = empty slot).</summary>
+        [Browsable(false)]
+        public string? ImagePath
+        {
+            get => _imagePath;
+            set
+            {
+                string? v = string.IsNullOrWhiteSpace(value) ? null : value.Trim().Replace('\\', '/');
+                if (string.Equals(_imagePath, v, StringComparison.OrdinalIgnoreCase))
+                    return;
+                _imagePath = v;
+                _image = null;
+            }
+        }
+
+        internal void EnsureImageLoaded()
+        {
+            if (_image != null || string.IsNullOrWhiteSpace(_imagePath))
+                return;
+            try
+            {
+                _image = ResourceManager.LoadTexture(_imagePath, forGuiPreview: true);
+                if (_image != null && string.IsNullOrWhiteSpace(_image.Path))
+                    _image.Path = _imagePath;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CineText] Failed to load image '{_imagePath}': {ex.Message}");
+                _image = null;
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Text")]
         [DisplayName("Color")]
-        [Description("Text color (RGB) and opacity (A).")]
+        [Description("Text / image color (RGB) and opacity (A).")]
         public Vector4 Color
         {
             get => _color;
@@ -141,7 +195,7 @@ namespace Virtual3D.World
         [ShowInEditor]
         [Category("Text")]
         [Range(12f, 256f)]
-        [Description("Font size in pixels (re-baked atlas; not a scale of a small font).")]
+        [Description("Font size in pixels. For text: re-baked atlas. For Image: sets the image height (aspect preserved).")]
         public float FontSize
         {
             get => _fontSize;
@@ -306,6 +360,7 @@ namespace Virtual3D.World
                     kf.FontSize = 48f;
                 if (string.IsNullOrWhiteSpace(kf.Name) && !string.IsNullOrWhiteSpace(kf.Text))
                     kf.Name = kf.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                kf.EnsureImageLoaded();
             }
             SortKeyframes();
         }
@@ -491,7 +546,9 @@ namespace Virtual3D.World
             }
 
             var clip = FindClipAt(time);
-            if (clip == null || string.IsNullOrWhiteSpace(clip.Text))
+            clip?.EnsureImageLoaded();
+            bool hasImage = clip?.Image != null && clip.Image.Width > 0 && clip.Image.Height > 0;
+            if (clip == null || (string.IsNullOrWhiteSpace(clip.Text) && !hasImage))
             {
                 ClearIfOwner();
                 _activeClip = null;
@@ -505,6 +562,7 @@ namespace Virtual3D.World
             clip.EvaluateVisual(local, out float alpha, out float blur, out float glitch, out float glitchSettle);
 
             GameManager.ActiveCinematicText = clip.Text;
+            GameManager.ActiveCinematicTextImage = hasImage ? clip.Image : null;
             GameManager.ActiveCinematicTextAlpha = alpha;
             GameManager.ActiveCinematicTextBlur = blur;
             GameManager.ActiveCinematicTextGlitch = glitch;
@@ -542,6 +600,7 @@ namespace Virtual3D.World
         public static void ClearGlobals()
         {
             GameManager.ActiveCinematicText = null;
+            GameManager.ActiveCinematicTextImage = null;
             GameManager.ActiveCinematicTextAlpha = 0f;
             GameManager.ActiveCinematicTextBlur = 0f;
             GameManager.ActiveCinematicTextGlitch = 0f;
@@ -560,17 +619,20 @@ namespace Virtual3D.World
         }
 
         public static bool HasActiveOverlay
-            => !string.IsNullOrEmpty(GameManager.ActiveCinematicText)
-               && GameManager.ActiveCinematicTextAlpha > 0.001f;
+            => GameManager.ActiveCinematicTextAlpha > 0.001f
+               && (!string.IsNullOrEmpty(GameManager.ActiveCinematicText)
+                   || (GameManager.ActiveCinematicTextImage != null
+                       && GameManager.ActiveCinematicTextImage.Width > 0
+                       && GameManager.ActiveCinematicTextImage.Height > 0));
 
-        /// <summary>Draw active credits text into the viewport (game / play font).</summary>
+        /// <summary>Draw active credits text / image into the viewport (game / play font).</summary>
         public static void RenderActiveOverlay(Draw2D renderer, Vector2 viewportSize)
         {
             if (!HasActiveOverlay) return;
             CineTextOverlay.Render(
                 renderer,
                 viewportSize,
-                GameManager.ActiveCinematicText!,
+                GameManager.ActiveCinematicText ?? "",
                 GameManager.ActiveCinematicTextAlpha,
                 GameManager.ActiveCinematicTextBlur,
                 GameManager.ActiveCinematicTextGlitch,
@@ -579,7 +641,8 @@ namespace Virtual3D.World
                 GameManager.ActiveCinematicTextPosX,
                 GameManager.ActiveCinematicTextPosY,
                 GameManager.ActiveCinematicTextFontSize,
-                GameManager.ActiveCinematicTextColor);
+                GameManager.ActiveCinematicTextColor,
+                GameManager.ActiveCinematicTextImage);
         }
     }
 }

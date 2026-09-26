@@ -7,6 +7,7 @@ using Virtual3D.Core;
 using Virtual3D.IO;
 using Virtual3D.States;
 using Virtual3D.Scripting;
+using Virtual3D.UI;
 using OpenTK.Windowing.Desktop;
 using OpenTK.Windowing.Common;
 using OpenTK.Mathematics;
@@ -116,15 +117,37 @@ namespace GamePlayer
                 Console.WriteLine($"[GamePlayer] Failed to load Engine VFS: {ex.Message}");
             }
 
-            // 1. Set mode to Game
-            ProjectInfo.Mode = EngineMode.Game;
+            // Match Test Project lighting: GameRunner keeps Mode=Editor. Standalone present
+            // uses IsStandaloneGamePlayer (swapchain UI chain) — not Mode.Game render forks.
+            ProjectInfo.IsStandaloneGamePlayer = true;
+            ProjectInfo.Mode = EngineMode.Editor;
+            ProjectInfo.CurrentRunMode = RunMode.Playing;
             Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = true;
-            Virtual3D.Draw.GameRenderer.ApplyGameBuildDefaults();
+            // Do not ApplyGameBuildDefaults — Test Project never does (Mode stays Editor).
             MemDiag.Enabled = true;
             MemDiag.ResetSession("GamePlayer.Main");
+            Console.WriteLine("[GamePlayer] Mode=Editor (Test Project parity); IsStandaloneGamePlayer=true");
 
             Console.WriteLine($"[GamePlayer] Setting CurrentProjectPath to: {parentDir}");
             ProjectInfo.CurrentProjectPath = parentDir;
+            GameManager.ProjectPath = parentDir;
+
+            // GamePlayer has no editor chrome fonts — seed CurrentFont from menufont so
+            // loading UI / progress % still draw if PlayFont was cleared between states.
+            try
+            {
+                if (GameUI.CurrentFont == null)
+                {
+                    GameUI.CurrentFont = ResourceManager.LoadFont("game/UI/menufont.ttf", 24)
+                        ?? ResourceManager.LoadFont("game/UI/gamefont.ttf", 24);
+                    if (GameUI.CurrentFont != null)
+                        Console.WriteLine("[GamePlayer] Seeded CurrentFont from game UI font.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GamePlayer] Warning: could not seed CurrentFont: {ex.Message}");
+            }
 
             // Read game.info to find launch states (initial + additional)
             string gameInfoPath = Path.Combine(parentDir, "game.info");

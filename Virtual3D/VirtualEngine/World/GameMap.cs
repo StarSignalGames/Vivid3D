@@ -1329,6 +1329,7 @@ namespace Virtual3D.World
                 Virtual3D.Core.GameManager.StateHost?.ThemeMusic.Stop();
                 CineAudioTrack.StopAllActive();
                 CineVideoTrack.StopAllActive();
+                CineScreenColorTrack.StopAllActive();
                 CineTextTrack.StopAllActive();
                 Virtual3D.Core.GameManager.ActiveNarrationText = null;
                 Virtual3D.Core.GameManager.ActiveNarrationProgress = 0f;

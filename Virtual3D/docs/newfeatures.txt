@@ -1,3 +1,4 @@
+09/2026 - Cinematic Add > Screen Color Track: RGBA keyframes with Hold/Linear/Ease blend; fullscreen wash under Text Track overlays
 09/2026 - Create > Water > Water Plane: WaterComponent with Infinite camera follow, drawn by a Vulkan water pass (refraction grab + IBL)
 09/2026 - GraphNode.Moving: world-pose motion flag that stays true for 1s after the node stops; rain height skips Moving meshes so a flying craft does not stamp the deck
 09/2026 - Mesh Edit Mode: lock picking to the selected node subtree; Mesh Editor (Vertex/Lines/Triangles); LMB/Shift+LMB; wire overlay; Render menu Wireframe/Shaded/Textured+Lit

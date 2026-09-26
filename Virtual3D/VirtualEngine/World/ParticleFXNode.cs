@@ -245,11 +245,11 @@ namespace Virtual3D.World
                     pfx.PrepareForScenePlay();
                     pfx.BindParticleSystem(particles);
                 }
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.Children.OfType<GraphNode>().ToList())
                     Walk(child);
             }
 
-            foreach (var root in graph.Roots)
+            foreach (var root in graph.Roots.ToList())
                 Walk(root);
         }
 
@@ -309,7 +309,7 @@ namespace Virtual3D.World
                     Walk(child);
             }
 
-            foreach (var root in graph.Roots)
+            foreach (var root in graph.Roots.ToList())
                 Walk(root);
         }
 
@@ -333,11 +333,11 @@ namespace Virtual3D.World
                     fx.DetachFromParticleSystem();
                 }
 
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.Children.OfType<GraphNode>().ToList())
                     Walk(child);
             }
 
-            foreach (var root in graph.Roots)
+            foreach (var root in graph.Roots.ToList())
                 Walk(root);
         }
 

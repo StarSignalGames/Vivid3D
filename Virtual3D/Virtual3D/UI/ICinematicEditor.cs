@@ -136,6 +136,7 @@ namespace VirtualEditor.UI
             _menu.OnAddVideoTrack = () => AddTrack(new CineVideoTrack());
             _menu.OnAddCinematicTrack = () => AddTrack(new CineCinematicTrack());
             _menu.OnAddTextTrack = () => AddTrack(new CineTextTrack());
+            _menu.OnAddScreenColorTrack = () => AddTrack(new CineScreenColorTrack());
             _menu.OnAddCameraTrack = () => AddTrack(new CineCameraTrack());
             _menu.OnAddPostProcessTrack = () => AddTrack(new CinePostProcessTrack());
             _menu.OnAddScriptTrack = () => AddTrack(new CineScriptTrack { Name = "New Script Track" });
@@ -872,7 +873,7 @@ namespace VirtualEditor.UI
                         continue;
                     }
 
-                    if (track is not (CineTextTrack or CineNarrationTrack or CineVideoTrack
+                    if (track is not (CineTextTrack or CineScreenColorTrack or CineNarrationTrack or CineVideoTrack
                         or CineSkeletalAnimTrack or Cine3DNodeTrack or CineCameraShotTrack
                         or CinePostProcessTrack or CineSpriteTrack or CineCameraTrack
                         or Cine3DSoundTrack or CineTimeTrack or CineAudioTrack))

@@ -1,4 +1,4 @@
-﻿#version 460
+#version 460
 layout(local_size_x = 16, local_size_y = 16) in;
 
 layout(set = 0, binding = 0) uniform sampler2D uColor;
@@ -256,42 +256,68 @@ float Saw(float b, float t)
     return smoothstep(0.0, b, t) * smoothstep(1.0, b, t);
 }
 
-// Heartfelt-style column drops, gravity only (âˆ’world Y). The original Saw
-// rose then fell inside the cell (up then down); we stick, then slide down,
-// and fade across the wrap so the reset is a new drop, not a climb.
+// Wall runoff beads: random spawn height, variable size, sit then fall.
 vec2 DropLayer(vec2 uvM, float t, float colsPerMeter)
 {
     float cellX = 1.0 / max(colsPerMeter, 1.0);
-    float L = 3.2;
     float col = floor(uvM.x / cellX);
     float stX = uvM.x / cellX - col - 0.5;
+    // Vertical period in world metres — several bands fit on a short barrier.
+    float period = 1.35;
 
     vec2 acc = vec2(0.0);
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < 4; k++)
     {
         vec3 n = N13(col * 35.2 + float(k) * 91.7 + 11.0);
-        float x = (n.x - 0.5) * 0.5;
-        float yg = uvM.y * 8.0;
-        x += sin(yg + sin(yg)) * (0.5 - abs(x)) * (n.z - 0.5) * 0.55;
+        // Skip some slots so density is irregular, not a grid.
+        if (fract(n.x + n.y * 1.7) < 0.22)
+            continue;
 
-        float ti = fract(t * 0.16 + n.z + float(k) * 0.37);
-        float sit = mix(0.32, 0.58, n.y);
-        float slide = clamp((ti - sit) / max(1.0 - sit, 0.08), 0.0, 1.0);
-        slide *= slide;
-        float yH = mix(0.94, 0.04, slide);
-        float alive = smoothstep(0.0, 0.02, ti) * (1.0 - smoothstep(0.96, 1.0, ti));
+        float x = (n.x - 0.5) * 0.55;
+        x += sin(uvM.y * 5.5 + n.z * 9.0) * 0.10 * (0.5 - abs(x));
 
-        float stY = fract(uvM.y / L + n.y * 0.65);
+        // Small needles -> fat beads (max size -20% from prior).
+        float size = mix(0.014, 0.044, pow(fract(n.y * 3.7 + n.z), 1.35));
+        float tall = mix(1.6, 3.2, fract(n.z * 5.1));
+
+        // Per-bead clock + fall rate so some crawl and others zip.
+        float clock = mix(0.055, 0.30, fract(n.z * 8.31 + n.x * 2.7));
+        float fallRate = mix(0.45, 2.10, fract(n.x * 5.17 + n.y * 3.9 + float(k) * 0.13));
+        float ti = fract(t * clock + n.z + float(k) * 0.29);
+        float sit = mix(0.32, 0.62, n.y);
+        float slide = clamp((ti - sit) * fallRate / max(1.0 - sit, 0.06), 0.0, 1.0);
+        float slideEase = slide * slide * (3.0 - 2.0 * slide);
+
+        // Random start height inside the period — mid / low / high equally.
+        float yStick = mix(0.08, period - 0.10, fract(n.x * 7.31 + n.z * 3.17 + float(k) * 0.19));
+        float fallDist = mix(0.45, period * 0.85, fract(n.y * 4.2));
+        float yHead = yStick - slideEase * fallDist;
+
+        float yLocal = fract(uvM.y / period + n.y * 0.37 + n.z * 0.13) * period;
+        float dY = yLocal - yHead;
+        // Also match one period above (trail / wrap).
+        float dYWrap = yLocal - (yHead + period);
+        if (abs(dYWrap) < abs(dY))
+            dY = dYWrap;
+
+        float sitVis = (1.0 - smoothstep(sit - 0.03, sit + 0.01, ti)) * smoothstep(0.015, 0.06, ti);
+        float fallVis = smoothstep(0.0, 0.04, slide) * (1.0 - smoothstep(0.90, 1.0, slide));
+        float alive = max(sitVis * 0.90, fallVis);
+
         float dX = (stX - x) * cellX;
-        float dY = (stY - yH) * L;
-        float d = length(vec2(dX / 0.011, dY / 0.020));
+        float d = length(vec2(dX / size, dY / (size * tall)));
         float mainDrop = smoothstep(1.0, 0.0, d) * alive;
 
-        float above = stY - yH;
-        float trailM = above * L;
-        float trail = smoothstep(0.010, 0.0025, abs(dX)) * step(0.0, above) * alive;
-        trail *= (1.0 - smoothstep(0.04, L * 0.92, trailM));
-        trail *= smoothstep(0.0, 0.025, trailM);
+        // Short wake above the head while falling (not full-height curtains).
+        float trail = 0.0;
+        if (fallVis > 0.01 && dY > 0.0)
+        {
+            float trailM = dY;
+            trail = smoothstep(size * 1.1, size * 0.15, abs(dX)) * fallVis;
+            trail *= (1.0 - smoothstep(0.02, mix(0.18, 0.40, size * 12.0), trailM));
+            trail *= smoothstep(0.0, size * 0.8, trailM);
+            trail *= mix(0.55, 1.0, size * 14.0);
+        }
 
         acc.x = max(acc.x, mainDrop);
         acc.y = max(acc.y, trail);
@@ -301,49 +327,60 @@ vec2 DropLayer(vec2 uvM, float t, float colsPerMeter)
 
 float StaticDrops(vec2 uvM, float t)
 {
-    vec2 uv = uvM * 22.0;
+    // Stuck beads scattered over the whole face (not only the top).
+    vec2 uv = uvM * 14.0;
     vec2 id = floor(uv);
     uv = fract(uv) - 0.5;
     vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
-    vec2 p = (n.xy - 0.5) * 0.7;
-    float d = length(uv - p);
-    float fade = Saw(0.025, fract(t + n.z));
-    return smoothstep(0.18, 0.0, d) * fract(n.z * 10.0) * fade;
+    if (fract(n.z * 4.2) < 0.35)
+        return 0.0;
+    vec2 p = (n.xy - 0.5) * 0.65;
+    float rad = mix(0.12, 0.32, fract(n.z * 9.1));
+    float d = length((uv - p) / rad);
+    float fade = Saw(0.035, fract(t * 0.15 + n.z));
+    return smoothstep(1.0, 0.0, d) * fade;
 }
 
-// Taizyd-style world-Y alpha erosion: a continuous drip line that does not
-// reset at a mesh crease because V is world height, not a face UV.
+// Light filament accent — sparse, mid-face capable.
 float StreakErosion(vec2 uvM, float t, float colsPerMeter)
 {
     float cellX = 1.0 / max(colsPerMeter, 1.0);
     float col = floor(uvM.x / cellX);
     float h = N1(col + 4.2);
+    if (fract(h * 7.13) > 0.22)
+        return 0.0;
     float fx = fract(uvM.x / cellX) - 0.5;
     fx -= (h - 0.5) * 0.18;
-    float line = 1.0 - smoothstep(0.10, 0.38, abs(fx));
-    float g = fract(uvM.y * 0.28 + t * 0.22 + h);
-    float head = smoothstep(0.14, 0.0, abs(g - 0.10));
-    float trail = (1.0 - smoothstep(0.10, 0.78, g)) * step(0.10, g);
-    return line * max(head, trail * 0.62);
+    float line = 1.0 - smoothstep(0.05, 0.26, abs(fx));
+    float g = fract(uvM.y * 0.70 + t * 0.11 + h);
+    float dwell = mix(0.15, 0.60, h);
+    float headY = mix(dwell, 0.95, smoothstep(dwell, 0.98, g));
+    float moving = step(dwell, g) * (1.0 - smoothstep(0.94, 1.0, g));
+    float head = smoothstep(0.09, 0.0, abs(g - headY)) * moving;
+    float trail = moving * (1.0 - smoothstep(0.0, 0.18, headY - g)) * step(0.0, headY - g);
+    return line * max(head, trail * 0.35);
 }
 
 vec2 WallDrops(vec2 uvM, float t, float intensity)
 {
     float rain = clamp(intensity, 0.0, 1.0);
-    float staticAmt = smoothstep(-0.2, 1.0, rain) * 1.2;
-    float layer1 = smoothstep(0.12, 0.70, rain);
-    float layer2 = smoothstep(0.0, 0.45, rain);
-    float spd = mix(0.32, 0.72, rain);
+    float staticAmt = smoothstep(0.02, 0.70, rain) * 0.85;
+    float layer1 = smoothstep(0.05, 0.55, rain);
+    float layer2 = smoothstep(0.15, 0.70, rain);
+    float layer3 = smoothstep(0.30, 0.85, rain);
+    float spd = mix(0.24, 0.48, rain);
     float s = StaticDrops(uvM, t * 0.2) * staticAmt;
-    vec2 m1 = DropLayer(uvM, t * spd, 14.0) * layer1;
-    vec2 m2 = DropLayer(uvM * 1.85, t * spd, 14.0) * layer2;
-    float er = max(StreakErosion(uvM, t * spd, 9.0), StreakErosion(uvM * 1.6 + 2.7, t * spd * 1.1, 13.0));
-    er *= mix(0.45, 1.0, rain);
-    float c = s + m1.x + m2.x + er * 0.85;
-    c = smoothstep(0.16, 0.78, c);
-    return vec2(c, max(m1.y, max(m2.y, er * 0.70)));
+    // Dense irregular columns + staggered layers for mid-face coverage.
+    vec2 m1 = DropLayer(uvM, t * spd, 11.0) * layer1;
+    vec2 m2 = DropLayer(uvM * 1.37 + vec2(2.4, 0.9), t * spd * 0.91, 13.0) * layer2;
+    vec2 m3 = DropLayer(uvM * 0.72 + vec2(5.1, 3.3), t * spd * 0.78, 8.0) * layer3 * 0.85;
+    float er = max(StreakErosion(uvM, t * spd, 5.0), StreakErosion(uvM * 1.4 + 2.7, t * spd * 0.9, 7.0));
+    er *= mix(0.08, 0.25, rain);
+    float c = s * 0.65 + m1.x + m2.x + m3.x + er * 0.20;
+    c = smoothstep(0.12, 0.72, c);
+    float trail = max(m1.y, max(m2.y, max(m3.y, er * 0.30)));
+    return vec2(c, trail);
 }
-
 vec2 SampleWallDrops(vec3 world, vec3 n, float t, float intensity)
 {
     vec2 w = StreakWeights(n);
@@ -698,9 +735,18 @@ void main()
     // matches its roof to the puddle underneath — that painted water on the hull.
     // Nearest moving mark: the deck is not flagged, so a camera turn can keep
     // this wide test without blinking the bridge.
-    float heightFloor = (!movingPx && validH) ? (smoothstep(0.40, 0.70, hNy) * (1.0 - smoothstep(2.5, 5.0, yGap))) : 0.0;
-    float geoFloor = movingPx ? 0.0 : smoothstep(0.28, 0.58, geoN.y);
-    float floorW = max(heightFloor, geoFloor);
+    //
+    // WaterComponent planes write scene depth but never stamp the rain height map.
+    // geoFloor + the flat safety film then painted puddles on the river. Only treat
+    // a pixel as rain ground when the height map agrees (solid mesh under this XZ).
+    bool solidRainGround = validH && yGap < 2.5;
+    float heightFloor = (!movingPx && solidRainGround) ? (smoothstep(0.40, 0.70, hNy) * (1.0 - smoothstep(2.5, 5.0, yGap))) : 0.0;
+    float geoFloor = (movingPx || !solidRainGround) ? 0.0 : smoothstep(0.28, 0.58, geoN.y);
+    // Height map alone matched railings / hull sides to the deck or roof Y and stole
+    // them into the floor path — wall runoff never ran. Only trust heightFloor on
+    // upward faces; screen flatness (geoFloor) still covers a one-frame normal miss.
+    float upright = smoothstep(0.18, 0.45, geoN.y);
+    float floorW = max(heightFloor * upright, geoFloor);
     // A 1–2m gap is a camera-turn miss, not a roof. Real ceilings (and a settled
     // craft stamped into the height map) sit several metres up.
     float shelterW = (validH && hNy > 0.35) ? smoothstep(4.0, 8.0, yBelow) : 0.0;
@@ -714,6 +760,7 @@ void main()
     }
     if (radiusFade > 0.04 && floorW > 0.02 && (cover > 0.02 || intensity > 0.02))
     {
+        // Restored pre-GamePlayer-asphalt values: visible basins + wet film in S3DEditor.
         float thresh = mix(0.60, 0.44, cover);
         float blob = 0.0;
         if (cover > 0.02)
@@ -829,24 +876,32 @@ void main()
         return;
     }
     // Safety: a missed floor gate must not zero the deck. Flat surfaces get a film.
-    if (geoN.y > 0.45)
+    // Keep this above ~0.55 so shallow slopes / bevels can still take wall runoff.
+    // Require solidRainGround — otherwise WaterComponent depth gets a wet rectangle.
+    if (geoN.y > 0.55)
     {
-        float film = smoothstep(0.45, 0.70, geoN.y) * radiusFade * 0.55;
+        if (!solidRainGround)
+        {
+            StorePuddle(sp, vec3(0.0), 0.0);
+            return;
+        }
+        float film = smoothstep(0.55, 0.78, geoN.y) * radiusFade * 0.55;
         StorePuddle(sp, scene * vec3(0.18, 0.22, 0.26), film);
         return;
     }
     // Keep streaks through shallow tops and crease bevels.
-    float vert = 1.0 - smoothstep(0.70, 0.96, abs(geoN.y));
+    float vert = 1.0 - smoothstep(0.55, 0.92, abs(geoN.y));
     if (vert < 0.04)
     {
         StorePuddle(sp, vec3(0.0), 0.0);
         return;
     }
 
-    // Far walls / cinematic SSR: cheap wet darken (streaks+SSR dominate the rain GPU cost).
-    if (dist > 88.0 || intensity < 0.04 || pc.uHasSsr > 0.5)
+    // Far / dry only — do not skip SampleWallDrops when cinematic SSR is on
+    // (that wiped rolling beads on mesh sides in S3DEditor).
+    if (dist > 88.0 || intensity < 0.04)
     {
-        float farAmt = smoothstep(0.08, 0.38, vert * radiusFade) * (pc.uHasSsr > 0.5 ? 0.42 : 0.35);
+        float farAmt = smoothstep(0.08, 0.38, vert * radiusFade) * 0.35;
         vec3 farCol = scene * vec3(0.46, 0.50, 0.54);
         StorePuddle(sp, farCol, farAmt);
         return;
@@ -865,10 +920,10 @@ void main()
 
     vec3 nW = geoN;
     vec2 gn = vec2(0.0);
-    // Finite-difference normals only when beads are visible (3× SampleWallDrops).
-    if (dropMask > 0.06 && dist < 72.0)
+    // Finite-difference normals for bead refraction (same idea as lens flecks).
+    if (dropMask > 0.02 && dist < 88.0)
     {
-        float e = 0.0035;
+        float e = 0.0040;
         float cx = SampleWallDrops(world + across * e, geoN, tWall, intensity).x;
         float cy = SampleWallDrops(world + vec3(0.0, e, 0.0), geoN, tWall, intensity).x;
         gn = vec2(cx - drops.x, cy - drops.x);
@@ -889,16 +944,41 @@ void main()
     wetCol += vec3(0.09, 0.10, 0.115) * fresW * 0.55;
     if (dropMask > 0.02)
     {
-        vec3 sampleW = world + across * gn.x * 0.22 + up * gn.y * 0.22 + geoN * (0.004 * drops.x);
-        vec3 ss = ClipToScreen(pc.uViewProj * vec4(sampleW, 1.0));
-        vec2 suv = clamp(ss.xy, vec2(0.0), vec2(1.0));
-        // No R/G/B split — chromatic offsets pulled fog into cyan beads on silhouettes.
+        // Lens-fleck style refraction of the wall behind the bead/path.
+        vec2 gN = normalize(gn + vec2(1e-5));
+        float thick = clamp(drops.x, 0.0, 1.0);
+        vec3 nrm = normalize(vec3(gN * mix(1.25, 0.22, thick), 0.14 + thick * 0.42));
+        vec3 T = refract(vec3(0.0, 0.0, -1.0), nrm, 0.62);
+        // ScreenSize is the half-res puddle grid — offsets are in those pixels.
+        vec2 offsetPx = gN * mix(6.0, 22.0, thick * thick);
+        offsetPx += T.xy * mix(18.0, 8.0, thick);
+        offsetPx *= mix(0.55, 1.0, thick) * mix(0.65, 1.0, drops.y);
+        vec2 duv = offsetPx / max(pc.uScreenSize, vec2(1.0));
+        vec2 pad = 2.0 / max(pc.uScreenSize, vec2(1.0));
+        vec2 suv = clamp(uv + duv, pad, vec2(1.0) - pad);
+        float dRefr = textureLod(uDepth, suv, 0.0).r;
+        if (dRefr >= pc.uDepthSky)
+            suv = uv;
+        else
+        {
+            vec3 wRefr = ReconstructWorld(suv, dRefr);
+            // Reject sky holes / huge depth jumps (silhouette fringe).
+            if (abs(length(wRefr - pc.uCamPos.xyz) - dist) > mix(0.35, 1.2, thick))
+                suv = uv;
+        }
         vec3 bead = textureLod(uReflect, suv, 0.0).rgb;
-        wetCol = mix(wetCol, bead, drops.x * 0.82);
-        wetCol = mix(wetCol, wetCol * vec3(0.78, 0.82, 0.86), drops.y * 0.45);
-        wetCol += vec3(0.08, 0.09, 0.10) * drops.x * fresW * 0.28;
+        wetCol = mix(wetCol, bead, drops.x * 0.88);
+        // Path/trail: milder warp sample + darken.
+        if (drops.y > 0.02)
+        {
+            vec2 suvT = clamp(uv + duv * 0.45, pad, vec2(1.0) - pad);
+            vec3 path = textureLod(uReflect, suvT, 0.0).rgb;
+            wetCol = mix(wetCol, path * vec3(0.78, 0.82, 0.86), drops.y * 0.55);
+        }
+        wetCol += vec3(0.07, 0.08, 0.09) * drops.x * fresW * 0.30;
     }
 
-    float wallAmt = smoothstep(0.08, 0.38, wetAmt);
-    StorePuddle(sp, wetCol, wallAmt);
+    // Wet film on walls stays soft; beads drive most of the visible runoff.
+    float wallAmt = smoothstep(0.06, 0.34, wetAmt) * mix(0.35, 1.0, sqrt(max(dropMask, 0.0)));
+    StorePuddle(sp, wetCol, clamp(wallAmt, 0.0, 1.0));
 }

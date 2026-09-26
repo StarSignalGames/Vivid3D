@@ -150,7 +150,9 @@ namespace Virtual3D.Draw
         public Tex2D(string path)
         {
             Path = path;
-            ImageLoadException.ThrowIfMissing(path, File.Exists(path));
+            bool onDisk = File.Exists(path);
+            bool inVfs = !onDisk && ResourceManager.VFileExists(path);
+            ImageLoadException.ThrowIfMissing(path, onDisk || inVfs);
 
             _isLoading = true;
             GenerateMipmaps = true;
@@ -159,13 +161,20 @@ namespace Virtual3D.Draw
             System.Threading.Tasks.Task.Run(() => {
                 try
                 {
-                    if (!isHDR && TexDiskCache.TryLoad(path, out int cacheW, out int cacheH, out byte[] cacheRgba))
+                    if (!isHDR && onDisk && TexDiskCache.TryLoad(path, out int cacheW, out int cacheH, out byte[] cacheRgba))
                     {
                         SetLoadingData(cacheW, cacheH, cacheRgba);
                         return;
                     }
 
-                    using (Stream stream = File.OpenRead(path))
+                    if (!TryOpenImageStream(path, out Stream? stream) || stream == null)
+                    {
+                        Console.WriteLine($"[Tex2D] Load failed '{path}': not found on disk or in VFS.");
+                        lock (_lock) { _isLoading = false; }
+                        return;
+                    }
+
+                    using (stream)
                     {
                         if (isHDR)
                         {
@@ -176,7 +185,8 @@ namespace Virtual3D.Draw
                         {
                             var image = ImageResult.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
                             SetLoadingData(image.Width, image.Height, image.Data);
-                            TexDiskCache.SaveAsync(path, image.Width, image.Height, image.Data);
+                            if (onDisk)
+                                TexDiskCache.SaveAsync(path, image.Width, image.Height, image.Data);
                         }
                     }
                 }
@@ -198,14 +208,14 @@ namespace Virtual3D.Draw
             System.Threading.Tasks.Task.Run(() => {
                 try
                 {
-                    if (!File.Exists(path))
+                    if (!TryOpenImageStream(path, out Stream? stream) || stream == null)
                     {
                         Console.WriteLine($"[Tex2D] HDR file not found: {path}");
                         lock (tex._lock) { tex._isLoading = false; }
                         return;
                     }
 
-                    using (Stream stream = File.OpenRead(path))
+                    using (stream)
                     {
                         var image = ImageResultFloat.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
                         tex.SetLoadingData(image.Width, image.Height, image.Data);
@@ -218,6 +228,29 @@ namespace Virtual3D.Draw
                 }
             });
             return tex;
+        }
+
+        /// <summary>
+        /// Opens an image from disk first, then project/engine VFS (packed game builds).
+        /// </summary>
+        private static bool TryOpenImageStream(string path, out Stream? stream)
+        {
+            stream = null;
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            if (File.Exists(path))
+            {
+                stream = File.OpenRead(path);
+                return true;
+            }
+
+            byte[]? data = ResourceManager.LoadVFileData(path);
+            if (data == null || data.Length == 0)
+                return false;
+
+            stream = new MemoryStream(data, writable: false);
+            return true;
         }
 
         public Tex2D(byte[] encodedData)

@@ -266,6 +266,14 @@ namespace Virtual3D.Draw
         private ImageView[] _postProcessViews = new ImageView[2];
         private int _postProcessW, _postProcessH;
 
+        // Dual-buffered mip0 linear-depth copies for PP (Bloom sky reject). MainLinearDepth is
+        // single-buffered and the next overlapped raster clears it while the previous PP still samples.
+        private readonly Image[] _ppLinearDepth = new Image[2];
+        private readonly DeviceMemory[] _ppLinearDepthMem = new DeviceMemory[2];
+        private readonly ImageView[] _ppLinearDepthView = new ImageView[2];
+        private readonly bool[] _ppLinearDepthValid = new bool[2];
+        private int _ppLinearDepthW, _ppLinearDepthH;
+
         // Visibility Image
         private Image _renderVisImage;
         private DeviceMemory _renderVisMemory;
@@ -536,6 +544,22 @@ namespace Virtual3D.Draw
         public ImageView MainColorView => (_hybridHdrView.Handle != 0 && LastOutputIsHybrid) ? _hybridHdrView : _renderColorView;
         public Image MainDepthImage => _renderDepthImage;
         public ImageView MainDepthView => _renderDepthView;
+        /// <summary>
+        /// Dual-buffer slot for the PP command buffer currently being recorded.
+        /// Bloom/LensFlare/MotionBlur must use this — not <see cref="GameRenderer.FrameIndex"/>,
+        /// which overlapped record tasks pin/restore and can flip mid-pass.
+        /// </summary>
+        public int PostProcessFrameIndex { get; private set; }
+
+        /// <summary>Stable linear-depth mip0 for the current PP slot (Bloom sky reject).</summary>
+        public ImageView PostProcessLinearDepthView
+        {
+            get
+            {
+                int i = PostProcessFrameIndex & 1;
+                return _ppLinearDepthValid[i] ? _ppLinearDepthView[i] : _renderLinearDepthView;
+            }
+        }
         public Image MainNormalImage => _renderNormalImage;
         public ImageView MainNormalView => _renderNormalView;
         public Image GtaoImage => _gtaoImage;
@@ -1224,7 +1248,14 @@ namespace Virtual3D.Draw
                 if (_postProcessImages[i].Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _postProcessImages[i], null);
                 if (_postProcessMemories[i].Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _postProcessMemories[i], null);
                 _postProcessViews[i] = default; _postProcessImages[i] = default; _postProcessMemories[i] = default;
+
+                if (_ppLinearDepthView[i].Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _ppLinearDepthView[i], null);
+                if (_ppLinearDepth[i].Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _ppLinearDepth[i], null);
+                if (_ppLinearDepthMem[i].Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _ppLinearDepthMem[i], null);
+                _ppLinearDepthView[i] = default; _ppLinearDepth[i] = default; _ppLinearDepthMem[i] = default;
+                _ppLinearDepthValid[i] = false;
             }
+            _ppLinearDepthW = _ppLinearDepthH = 0;
 
             _colorOutputTex?.Dispose(); _colorOutputTex = null;
             _rasterColorOutputTex?.Dispose(); _rasterColorOutputTex = null;
@@ -2668,7 +2699,7 @@ namespace Virtual3D.Draw
 
         private void CreateMainDepthImage()
         {
-            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)_renderWidth, (uint)_renderHeight, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
             Console.WriteLine($"[VulkanRTManager] MainDepthImage handle: 0x{_renderDepthImage.Handle:x}");
             var viewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderDepthImage, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &viewInfo, null, out _renderDepthView);
@@ -2928,7 +2959,7 @@ namespace Virtual3D.Draw
             });
 
             // Create Depth
-            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)w, (uint)h, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
+            (_renderDepthImage, _renderDepthMemory, _renderDepthSize) = CreateInternalImage((uint)w, (uint)h, Format.D32Sfloat, ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit);
             var depthViewInfo = new ImageViewCreateInfo { SType = StructureType.ImageViewCreateInfo, Image = _renderDepthImage, ViewType = ImageViewType.Type2D, Format = Format.D32Sfloat, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.DepthBit, 0, 1, 0, 1) };
             _ctx.Vk.CreateImageView(_ctx.Device, &depthViewInfo, null, out _renderDepthView);
 
@@ -3107,8 +3138,11 @@ namespace Virtual3D.Draw
 
             using (var staging2D = new VulkanBuffer(_ctx.Vk, _ctx.Device, _ctx.PhysicalDevice, 4, BufferUsageFlags.TransferSrcBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit))
             {
-                byte[] white = { 255, 255, 255, 255 };
-                fixed (byte* pW = white) staging2D.CopyFrom(pW, 4);
+                // Flat tangent normal (not white). White Dummy2D made loading Normal/Metallic maps
+                // shade as metallic≈1 / N=(1,1,1) — Create Build decks went black under directional
+                // while Test Project (DX12 returns -1 while loading) stayed lit.
+                byte[] flatNormal = { 128, 128, 255, 255 };
+                fixed (byte* pW = flatNormal) staging2D.CopyFrom(pW, 4);
                 ExecuteOneTimeCommands(cmd =>
                 {
                     var b1 = new ImageMemoryBarrier { SType = StructureType.ImageMemoryBarrier, OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal, Image = _dummy2DImage, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1), DstAccessMask = AccessFlags.TransferWriteBit };
@@ -5013,9 +5047,106 @@ namespace Virtual3D.Draw
             return status == Result.Success;
         }
 
+        /// <summary>
+        /// Copy MainLinearDepth mip0 into this frame's PP slot. Call from the raster CB after
+        /// opaque linear depth is final (post Hi-Z). Bloom sky-reject samples the copy so the
+        /// next overlapped frame cannot clear MainLinearDepth out from under PP.
+        /// </summary>
+        public unsafe void CapturePostProcessLinearDepth(CommandBuffer cmd, int frameIdx)
+        {
+            int slot = frameIdx & 1;
+            int w = _renderWidth;
+            int h = _renderHeight;
+            if (w <= 0 || h <= 0 || _renderLinearDepthImage.Handle == 0)
+                return;
+
+            if (_ppLinearDepthW != w || _ppLinearDepthH != h
+                || _ppLinearDepth[0].Handle == 0 || _ppLinearDepth[1].Handle == 0)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    if (_ppLinearDepthView[i].Handle != 0)
+                        DestroyPublicImage(_ppLinearDepth[i], _ppLinearDepthMem[i], _ppLinearDepthView[i]);
+                    _ppLinearDepth[i] = default;
+                    _ppLinearDepthMem[i] = default;
+                    _ppLinearDepthView[i] = default;
+                    _ppLinearDepthValid[i] = false;
+                }
+                _ppLinearDepthW = w;
+                _ppLinearDepthH = h;
+                for (int i = 0; i < 2; i++)
+                {
+                    (_ppLinearDepth[i], _ppLinearDepthMem[i], _) = CreateInternalImage(
+                        (uint)w, (uint)h, Format.R32Sfloat,
+                        ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.StorageBit);
+                    _ppLinearDepthView[i] = CreateView(_ppLinearDepth[i], Format.R32Sfloat);
+                }
+            }
+
+            if (_ppLinearDepth[slot].Handle == 0)
+                return;
+
+            var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+            var barriers = stackalloc ImageMemoryBarrier[2];
+            barriers[0] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.General,
+                NewLayout = ImageLayout.TransferSrcOptimal,
+                Image = _renderLinearDepthImage,
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderReadBit,
+                DstAccessMask = AccessFlags.TransferReadBit
+            };
+            barriers[1] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.Undefined,
+                NewLayout = ImageLayout.TransferDstOptimal,
+                Image = _ppLinearDepth[slot],
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.None,
+                DstAccessMask = AccessFlags.TransferWriteBit
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+            var region = new ImageCopy
+            {
+                SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                Extent = new Extent3D((uint)w, (uint)h, 1)
+            };
+            _ctx.Vk.CmdCopyImage(cmd, _renderLinearDepthImage, ImageLayout.TransferSrcOptimal,
+                _ppLinearDepth[slot], ImageLayout.TransferDstOptimal, 1, &region);
+
+            barriers[0] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.TransferSrcOptimal,
+                NewLayout = ImageLayout.General,
+                Image = _renderLinearDepthImage,
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.TransferReadBit,
+                DstAccessMask = AccessFlags.ShaderReadBit | AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit
+            };
+            barriers[1] = new ImageMemoryBarrier
+            {
+                SType = StructureType.ImageMemoryBarrier,
+                OldLayout = ImageLayout.TransferDstOptimal,
+                NewLayout = ImageLayout.General,
+                Image = _ppLinearDepth[slot],
+                SubresourceRange = range,
+                SrcAccessMask = AccessFlags.TransferWriteBit,
+                DstAccessMask = AccessFlags.ShaderReadBit
+            };
+            VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+            _ppLinearDepthValid[slot] = true;
+        }
+
         private unsafe void ApplyPostProcessingChain(List<PostProcess>? postProcesses, CameraComponent? camera, bool hasRTNodes, CommandBuffer _renderCommandBuffer, int frameIdx)
         {
-            int fIdx = frameIdx;
+            int fIdx = frameIdx & 1;
+            PostProcessFrameIndex = fIdx;
             var targetImg = (hasRTNodes && _hybridHdrImage.Handle != 0) ? _hybridHdrImage : _renderColorImage;
             var targetView = (hasRTNodes && _hybridHdrView.Handle != 0) ? _hybridHdrView : _renderColorView;
             if (targetImg.Handle == 0)
@@ -5144,6 +5275,47 @@ namespace Virtual3D.Draw
                 Console.WriteLine($"[VulkanRTManager] Material texture load failed for '{logicalPath}': {ex.Message}");
                 return null;
             }
+        }
+
+        private int _materialTexturesBecameReady;
+
+        /// <summary>
+        /// True after <see cref="ProcessPendingTextureImports"/> uploaded at least one real map
+        /// since the last <see cref="ConsumeMaterialTexturesBecameReady"/> call.
+        /// </summary>
+        public bool ConsumeMaterialTexturesBecameReady()
+        {
+            int n = System.Threading.Interlocked.Exchange(ref _materialTexturesBecameReady, 0);
+            return n > 0;
+        }
+
+        /// <summary>
+        /// Like <see cref="GetOrImportTexture"/> but matches DX12: do not bind a map until pixels
+        /// are on the GPU. Async VFS loads (Create Build) otherwise sample Dummy2D as Normal/Metallic
+        /// and kill floor diffuse; Test Project / DX12 already skipped IsLoading maps.
+        /// Still queues the import so the map binds on a later frame after upload.
+        /// </summary>
+        public int GetOrImportTextureIfReady(Tex2D? tex)
+        {
+            if (tex == null)
+                return -1;
+
+            int idx = GetOrImportTexture(tex);
+            if (tex.IsLoading || tex.Width <= 1 || tex.Height <= 1)
+                return -1;
+
+            lock (_textureLock)
+            {
+                if (idx < 0 || idx >= _vulkanTextures.Count)
+                    return -1;
+                var res = _vulkanTextures[idx];
+                if (res.Width <= 1 || res.Height <= 1
+                    || res.ImageView.Handle == 0
+                    || res.ImageView.Handle == _dummy2DView.Handle)
+                    return -1;
+            }
+
+            return idx;
         }
 
         public int GetOrImportTexture(Tex2D? tex) 
@@ -5311,6 +5483,7 @@ namespace Virtual3D.Draw
                         try
                         {
                             ImportTextureInternal(tex, idx);
+                            System.Threading.Interlocked.Increment(ref _materialTexturesBecameReady);
                         }
                         catch (Exception ex)
                         {

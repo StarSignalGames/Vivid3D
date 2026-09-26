@@ -98,15 +98,17 @@ namespace Virtual3D.UI
             renderer.DrawRectOutline(Vector2.Zero, Size, BorderColor, 1.0f);
 
             // Draw percentage text — same value as fill (not the unsmoothed target).
-            if (ShowPercentage && font != null)
+            // Prefer play/game font when UseGameChrome (GamePlayer has no editor CurrentFont).
+            Font? drawFont = GameUI.GetActiveFont(OwnerUI) ?? font ?? GameUI.CurrentFont;
+            if (ShowPercentage && drawFont != null)
             {
                 int percentage = (int)(display * 100f + 0.5f);
                 string text = $"{percentage}%";
                 float titleScale = TextScale * 0.8f;
-                Vector2 textSize = font.MeasureString(text, titleScale);
+                Vector2 textSize = drawFont.MeasureString(text, titleScale);
                 float textX = (Size.X - textSize.X) / 2;
-                float textY = (Size.Y - font.Height * titleScale) * 0.5f + font.Ascent * titleScale;
-                font.DrawString(renderer, text, new Vector2(textX, textY), titleScale, Vector4.One);
+                float textY = (Size.Y - drawFont.Height * titleScale) * 0.5f + drawFont.Ascent * titleScale;
+                drawFont.DrawString(renderer, text, new Vector2(textX, textY), titleScale, Vector4.One);
             }
         }
     }

@@ -215,7 +215,9 @@ namespace Virtual3D.Draw
                     {
                         SType = StructureType.PipelineDepthStencilStateCreateInfo,
                         DepthTestEnable = true,
-                        DepthWriteEnable = false,
+                        // Write plane depth so rain particles / volume / soft-fade see water
+                        // instead of cleared sky behind the surface.
+                        DepthWriteEnable = true,
                         DepthCompareOp = CompareOp.LessOrEqual
                     };
                     var blendAttach = new PipelineColorBlendAttachmentState
@@ -229,11 +231,12 @@ namespace Virtual3D.Draw
                         AttachmentCount = 1,
                         PAttachments = &blendAttach
                     };
-                    var dynStates = stackalloc DynamicState[2] { DynamicState.Viewport, DynamicState.Scissor };
+                    var dynStates = stackalloc DynamicState[5];
+                    uint dynCount = BuildGraphicsDynamicStateCount(dynStates);
                     var dynamicState = new PipelineDynamicStateCreateInfo
                     {
                         SType = StructureType.PipelineDynamicStateCreateInfo,
-                        DynamicStateCount = 2,
+                        DynamicStateCount = dynCount,
                         PDynamicStates = dynStates
                     };
 
@@ -791,7 +794,7 @@ namespace Virtual3D.Draw
 
                 _vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _waterPipeline);
                 // Dynamic depth/cull after bind — binding resets EDS state on some drivers.
-                SetGraphicsDepthCullState(cmd, true, false, CullModeFlags.None);
+                SetGraphicsDepthCullState(cmd, true, true, CullModeFlags.None);
                 var ds = _waterSets[_frameIndex];
                 _vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _waterLayout, 0, 1, &ds, 0, null);
 

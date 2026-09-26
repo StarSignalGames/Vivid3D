@@ -315,6 +315,7 @@ namespace VirtualEditor.UI
                             }
                             gameState.UI.RenderPlayOverlays(renderer);
                             Virtual3D.World.CineVideoTrack.RenderActiveOverlay(renderer, Vector2.Zero, contentSize);
+                            Virtual3D.World.CineScreenColorTrack.RenderActiveOverlay(renderer, contentSize);
                             Virtual3D.World.CineTextTrack.RenderActiveOverlay(renderer, contentSize);
                             Virtual3D.World.GameMap.RenderNarration(renderer, contentSize);
                         }

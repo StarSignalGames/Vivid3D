@@ -70,9 +70,18 @@ namespace Virtual3D.World
         [Category("Volumetrics")]
         public bool EnableVolumetric { get; set; } = false;
 
-        /// <summary>Returns the world-space direction this light points toward (from owner's Forward).</summary>
+        /// <summary>World-space travel direction (sun → scene). Lighting uses L = -Direction.</summary>
         [Browsable(false)]
-        public new Vector3 Direction => Owner?.Forward ?? -Vector3.UnitZ;
+        public new Vector3 Direction
+        {
+            get
+            {
+                if (Owner != null)
+                    return Owner.Forward;
+                // Prefer downward sun over -Z: -Z leaves upward decks with NdotL≈0 while walls stay lit.
+                return -Vector3.UnitY;
+            }
+        }
 
         [Browsable(false)]
         public Draw.RenderTargetCube? ShadowMap { get; set; }

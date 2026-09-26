@@ -348,7 +348,8 @@ namespace Virtual3D.IO
         }
 
         /// <summary>
-        /// Warn when GLSL sources were updated but SPIR-V beside them was not rebuilt before packing.
+        /// Recompile stale/missing SPIR-V beside GLSL sources before packing engine.content.
+        /// Create Build / GamePlayer only load packed .spv — live editor compile does not help them.
         /// </summary>
         private static void EnsurePackedSpvMatchesSources(string shadersDir)
         {
@@ -360,17 +361,20 @@ namespace Virtual3D.IO
 
                 string spv = Path.Combine(Path.GetDirectoryName(src)!,
                     Path.GetFileNameWithoutExtension(src) + ext + ".spv");
-                if (!File.Exists(spv))
+                bool missing = !File.Exists(spv);
+                bool stale = !missing && File.GetLastWriteTimeUtc(src) > File.GetLastWriteTimeUtc(spv);
+                if (!missing && !stale)
+                    continue;
+
+                string reason = missing ? "missing" : "stale";
+                Console.WriteLine($"[ContentSystem] Recompiling {reason} SPIR-V for {Path.GetFileName(src)}...");
+                if (!Virtual3D.Draw.VulkanShaderCompiler.CompileShader(src, spv, out string errors))
                 {
-                    Console.WriteLine($"[ContentSystem] WARNING: Missing SPIR-V for {src}; shader may be unused or compile failed.");
+                    Console.WriteLine($"[ContentSystem] WARNING: Failed to compile {src}: {errors}");
                     continue;
                 }
 
-                if (File.GetLastWriteTimeUtc(src) > File.GetLastWriteTimeUtc(spv))
-                {
-                    Console.WriteLine(
-                        $"[ContentSystem] WARNING: Stale SPIR-V for {src}; packing existing .spv. Re-run shader compile to refresh.");
-                }
+                Console.WriteLine($"[ContentSystem] Wrote {spv}");
             }
         }
 

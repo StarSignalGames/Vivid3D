@@ -356,6 +356,7 @@ namespace VirtualEditor.Runtime
             ThemeMusic.StopImmediate();
             Virtual3D.World.CineAudioTrack.StopAllActive();
             Virtual3D.World.CineVideoTrack.StopAllActive();
+            Virtual3D.World.CineScreenColorTrack.StopAllActive();
             Virtual3D.World.CineTextTrack.StopAllActive();
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
             Virtual3D.Input.GameInput.SuppressHostCursorGrab = false;

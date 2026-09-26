@@ -112,11 +112,22 @@ namespace Virtual3D.World
 
         public List<CineCinematicKeyframe> Keyframes { get; set; } = new();
 
+        /// <summary>Clip currently being nested, if any.</summary>
+        [JsonIgnore]
+        public CineCinematicKeyframe? ActiveClip => _activeClip;
+
+        /// <summary>Loaded nested cinematic for <see cref="ActiveClip"/>, if any.</summary>
+        [JsonIgnore]
+        public GameCine? ActiveNestedCine => _activeCine;
+
         public CineCinematicTrack()
         {
             Name = "Cinematic Track";
             TrackColor = new Vector4(1.0f, 0.7f, 0.2f, 1.0f);
         }
+
+        /// <summary>Drop leaked recursion-guard entries (e.g. after an aborted Play).</summary>
+        public static void ClearApplyStack() => ApplyStack.Clear();
 
         public static bool IsCineExtension(string? ext)
         {
@@ -398,6 +409,22 @@ namespace Virtual3D.World
             _lastApplyTime = time;
         }
 
+        /// <summary>
+        /// Re-evaluate the active nested cine at <paramref name="parentTime"/> without
+        /// start/stop transitions. Used after sibling nests stop so shared camera nodes
+        /// are rewritten by the remaining (usually later-starting) clip.
+        /// </summary>
+        public void ReapplyActiveNested(float parentTime, object? context)
+        {
+            if (!IsEnabled || IsMuted || _activeCine == null || _activeClip == null)
+                return;
+
+            float local = Math.Min(
+                _activeClip.LocalTimeSeconds(parentTime),
+                Math.Max(0.01f, _activeClip.Duration));
+            _activeCine.ApplyNested(local, context);
+        }
+
         public override void OnPlaybackStart(object? context)
         {
             StopNested(context);
@@ -493,6 +520,12 @@ namespace Virtual3D.World
             cine?.EndNestedPlayback(context);
 
             if (playback == null)
+                return;
+
+            // Overlapping nested clips on sibling cinematic tracks (e.g. OpeningFull:
+            // BirdFlyBy1 then NyBridge_Opening) — leave the override alone. Parent
+            // ApplyAllTracks re-applies the latest-starting active nest afterward.
+            if (playback.CinematicNestLevel > 0)
                 return;
 
             if (cameraToRestore != null)
