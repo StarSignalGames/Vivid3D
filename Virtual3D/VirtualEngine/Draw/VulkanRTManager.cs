@@ -396,6 +396,10 @@ namespace Virtual3D.Draw
 
         private CommandPool _postProcessCommandPool;
         private CommandBuffer[] _postProcessCommandBuffers = new CommandBuffer[2];
+        private QueryPool[] _ppGpuQueryPools = new QueryPool[2];
+        private bool _ppGpuTimestampsReady;
+        private float _ppGpuTimestampPeriodNs;
+        private bool[] _ppGpuQueryPending = new bool[2];
         private Fence[] _postProcessFences = new Fence[2];
         public Fence[] PostProcessFences => _postProcessFences;
         private Fence _oneTimeCommandFence;
@@ -1974,12 +1978,12 @@ namespace Virtual3D.Draw
             _hitRegion = new StridedDeviceAddressRegionKHR { DeviceAddress = baseAddr + alignedSize * 3, Stride = alignedSize, Size = alignedSize * (groupCount - 3) };
         }
 
-        public void UpdateDescriptors()
+        public bool UpdateDescriptors()
         {
             int fIdx = GameRenderer.FrameIndex;
             lock (_descriptorLock)
             {
-                if (!_descriptorsDirty[fIdx] && _textureDescriptorSet.Handle != 0 && _asManager.TLAS.Handle == _lastTlasHandles[fIdx]) return;
+                if (!_descriptorsDirty[fIdx] && _textureDescriptorSet.Handle != 0 && _asManager.TLAS.Handle == _lastTlasHandles[fIdx]) return false;
                 
                 UpdateRTDescriptors(fIdx);
                 UpdateTextureDescriptors();
@@ -1988,6 +1992,7 @@ namespace Virtual3D.Draw
                 UpdateComposeDescriptors(fIdx);
                 _lastTlasHandles[fIdx] = _asManager.TLAS.Handle;
                 _descriptorsDirty[fIdx] = false;
+                return true;
             }
         }
 
@@ -3738,7 +3743,6 @@ namespace Virtual3D.Draw
                         flags |= MaterialFlags.HasLightmap;
                     }
 
-                    MaterialPBR.EnsureEmissiveDefaults(pbr);
                     materials.Add(new RTMaterialData { 
                         AlbedoColor = pbr.AlbedoColor, 
                         EmissiveColor = pbr.EmissiveColor,
@@ -3964,7 +3968,7 @@ namespace Virtual3D.Draw
             int pad2 = ComputeShadowPad2(type, shadowMapIdx);
             if (pad2 == 2)
             {
-                int atlas = Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 8192);
+                int atlas = Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
                 invRes = 1.0f / Math.Max(shadowResolution, atlas);
             }
             return new RTLight
@@ -4671,7 +4675,6 @@ namespace Virtual3D.Draw
                     int flags = 0;
                     if (pbr.LightmapMap != null) flags |= MaterialFlags.HasLightmap;
 
-                    MaterialPBR.EnsureEmissiveDefaults(pbr);
                     materials.Add(new RTMaterialData {
                         AlbedoColor = pbr.AlbedoColor,
                         EmissiveColor = pbr.EmissiveColor,
@@ -4904,6 +4907,69 @@ namespace Virtual3D.Draw
             _lastSubmittedRtFrameIdx = frameIdx;
         }
 
+        private unsafe void EnsurePostProcessGpuTimestamps()
+        {
+            if (_ppGpuTimestampsReady || _ppGpuQueryPools[0].Handle != 0)
+                return;
+
+            _ctx.Vk.GetPhysicalDeviceProperties(_ctx.PhysicalDevice, out PhysicalDeviceProperties props);
+            _ppGpuTimestampPeriodNs = props.Limits.TimestampPeriod;
+            if (_ppGpuTimestampPeriodNs <= 0f)
+                return;
+
+            for (int i = 0; i < _ppGpuQueryPools.Length; i++)
+            {
+                var info = new QueryPoolCreateInfo
+                {
+                    SType = StructureType.QueryPoolCreateInfo,
+                    QueryType = QueryType.Timestamp,
+                    QueryCount = 2
+                };
+                _ctx.Vk.CreateQueryPool(_ctx.Device, &info, null, out _ppGpuQueryPools[i]);
+            }
+            _ppGpuTimestampsReady = _ppGpuQueryPools[0].Handle != 0;
+        }
+
+        private void BeginPostProcessGpuTimestamp(CommandBuffer cmd, int frameIdx)
+        {
+            EnsurePostProcessGpuTimestamps();
+            int slot = frameIdx & 1;
+            if (!_ppGpuTimestampsReady || _ppGpuQueryPools[slot].Handle == 0)
+                return;
+            _ctx.Vk.CmdResetQueryPool(cmd, _ppGpuQueryPools[slot], 0, 2);
+            _ctx.Vk.CmdWriteTimestamp(cmd, PipelineStageFlags.TopOfPipeBit, _ppGpuQueryPools[slot], 0);
+            _ppGpuQueryPending[slot] = true;
+        }
+
+        private void EndPostProcessGpuTimestamp(CommandBuffer cmd, int frameIdx)
+        {
+            int slot = frameIdx & 1;
+            if (!_ppGpuTimestampsReady || !_ppGpuQueryPending[slot] || _ppGpuQueryPools[slot].Handle == 0)
+                return;
+            _ctx.Vk.CmdWriteTimestamp(cmd, PipelineStageFlags.BottomOfPipeBit, _ppGpuQueryPools[slot], 1);
+        }
+
+        private unsafe void CapturePostProcessGpuTimestamp(int frameIdx)
+        {
+            int slot = frameIdx & 1;
+            if (!_ppGpuTimestampsReady || !_ppGpuQueryPending[slot] || _ppGpuQueryPools[slot].Handle == 0)
+                return;
+
+            ulong* timestamps = stackalloc ulong[2];
+            Result result = _ctx.Vk.GetQueryPoolResults(
+                _ctx.Device, _ppGpuQueryPools[slot], 0, 2,
+                (nuint)(sizeof(ulong) * 2), timestamps, (ulong)sizeof(ulong),
+                QueryResultFlags.QueryResult64Bit);
+            _ppGpuQueryPending[slot] = false;
+            if (result != Result.Success)
+                return;
+
+            double ms = timestamps[1] > timestamps[0]
+                ? (timestamps[1] - timestamps[0]) * _ppGpuTimestampPeriodNs / 1_000_000.0
+                : 0.0;
+            Profiler.SetGpuMs("GPU: Post Process", ms);
+        }
+
         public void DispatchPostProcessing(List<PostProcess>? postProcesses, CameraComponent? camera, bool hasRTNodes, Matrix4 viewMatrix, Matrix4 projMatrix, Vector3 camPos, Vector3 camForward, bool submit = true, bool record = true, int frameIdx = -1)
         {
             if (frameIdx < 0)
@@ -4918,6 +4984,7 @@ namespace Virtual3D.Draw
                 _ctx.Vk.WaitForFences(_ctx.Device, 1, pFence, true, ulong.MaxValue); 
                 _ctx.Vk.ResetFences(_ctx.Device, 1, pFence); 
                 Profiler.EndSample("VK: Wait For PP GPU");
+                CapturePostProcessGpuTimestamp(frameIdx);
             }
 
             if (!record)
@@ -4944,8 +5011,10 @@ namespace Virtual3D.Draw
 
             var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = 0 };
             _ctx.Vk.BeginCommandBuffer(_renderCommandBuffer, &beginInfo);
+            BeginPostProcessGpuTimestamp(_renderCommandBuffer, frameIdx);
 
             ApplyPostProcessingChain(postProcesses, camera, hasRTNodes, _renderCommandBuffer, frameIdx);
+            EndPostProcessGpuTimestamp(_renderCommandBuffer, frameIdx);
 
             _ctx.Vk.EndCommandBuffer(_renderCommandBuffer);
 
@@ -6180,6 +6249,11 @@ namespace Virtual3D.Draw
             _ctx.Vk.DestroyCommandPool(_ctx.Device, _renderCommandPool, null);
             fixed (CommandBuffer* pCB = _postProcessCommandBuffers) _ctx.Vk.FreeCommandBuffers(_ctx.Device, _postProcessCommandPool, 2, pCB);
             _ctx.Vk.DestroyCommandPool(_ctx.Device, _postProcessCommandPool, null);
+            for (int i = 0; i < _ppGpuQueryPools.Length; i++)
+            {
+                if (_ppGpuQueryPools[i].Handle != 0)
+                    _ctx.Vk.DestroyQueryPool(_ctx.Device, _ppGpuQueryPools[i], null);
+            }
 
             // Destroy fallback/dummy textures
             if (_dummyView.Handle != 0) _ctx.Vk.DestroyImageView(_ctx.Device, _dummyView, null);

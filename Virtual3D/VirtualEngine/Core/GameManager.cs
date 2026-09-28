@@ -4,6 +4,8 @@ using Virtual3D.Draw;
 using OpenTK.Mathematics;
 using Virtual3D.World;
 using OpenTK.Graphics.OpenGL4;
+using Virtual3D.Input;
+using Virtual3D.UI;
 
 namespace Virtual3D.Core
 {
@@ -23,6 +25,136 @@ namespace Virtual3D.Core
 
         /// <summary>Play UI when available, otherwise the active state UI.</summary>
         public static Virtual3D.UI.GameUI? PlayOrCurrentUI => PlayUI ?? CurrentUI;
+
+        private static UICollection? _activeOverlayUi;
+        private static string? _activeOverlayUiPath;
+        private static MouseMode? _activeOverlaySavedMouseMode;
+
+        /// <summary>
+        /// Overlay currently shown by <see cref="SetActiveUI"/>, if any.
+        /// </summary>
+        public static UICollection? ActiveUI => _activeOverlayUi;
+
+        /// <summary>
+        /// Load a designer <c>.ui</c> onto the play surface and switch the mouse to GUI mode.
+        /// Pass null/empty to clear the overlay and restore the previous mouse mode.
+        /// </summary>
+        public static void SetActiveUI(string? uiPath)
+        {
+            if (string.IsNullOrWhiteSpace(uiPath))
+            {
+                ClearActiveUI();
+                return;
+            }
+
+            string normalized = ResourceManager.NormalizePath(uiPath);
+            if (_activeOverlayUi != null
+                && string.Equals(_activeOverlayUiPath, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureActiveUiMouseGui();
+                return;
+            }
+
+            ClearActiveUI(restoreMouse: false);
+
+            var host = PlayOrCurrentUI;
+            if (host == null)
+            {
+                Console.WriteLine("[GameManager] SetActiveUI: no PlayUI/CurrentUI to mount on.");
+                return;
+            }
+
+            Vector2 target = ResolveActiveUiTargetSize(host);
+            UICollection collection;
+            try
+            {
+                collection = ResourceManager.LoadUI(normalized, target.X > 0f && target.Y > 0f ? target : null);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameManager] SetActiveUI failed to load '{normalized}': {ex.Message}");
+                return;
+            }
+
+            if (collection.Count == 0)
+            {
+                Console.WriteLine($"[GameManager] SetActiveUI: UI '{normalized}' has no roots.");
+                return;
+            }
+
+            host.AddCollection(collection);
+            _activeOverlayUi = collection;
+            _activeOverlayUiPath = normalized;
+            EnsureActiveUiMouseGui();
+            Console.WriteLine($"[GameManager] SetActiveUI '{normalized}' ({collection.Count} root(s)).");
+        }
+
+        /// <summary>Remove the overlay from <see cref="SetActiveUI"/> and restore mouse mode.</summary>
+        public static void ClearActiveUI() => ClearActiveUI(restoreMouse: true);
+
+        private static void ClearActiveUI(bool restoreMouse)
+        {
+            if (_activeOverlayUi != null)
+            {
+                var host = PlayOrCurrentUI;
+                if (host != null)
+                {
+                    foreach (var control in _activeOverlayUi)
+                    {
+                        host.Roots.Remove(control);
+                        host.EditorRoots.Remove(control);
+                        host.Overlays.Remove(control);
+                        control.OwnerUI = null;
+                        try { control.Dispose(); }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine($"[GameManager] ActiveUI dispose failed: {ex.Message}");
+                        }
+                    }
+                }
+
+                _activeOverlayUi = null;
+                _activeOverlayUiPath = null;
+            }
+
+            if (restoreMouse)
+                RestoreActiveUiMouse();
+        }
+
+        private static void EnsureActiveUiMouseGui()
+        {
+            if (_activeOverlaySavedMouseMode == null)
+            {
+                _activeOverlaySavedMouseMode = ProjectInfo.CurrentRunMode == RunMode.Playing
+                    ? MouseMode.Game
+                    : GameInput.MouseMode;
+            }
+
+            GameInput.SetMouseMode(MouseMode.GUI, StateHost);
+        }
+
+        private static void RestoreActiveUiMouse()
+        {
+            if (_activeOverlaySavedMouseMode == null)
+                return;
+
+            MouseMode restore = _activeOverlaySavedMouseMode.Value;
+            _activeOverlaySavedMouseMode = null;
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing && restore == MouseMode.GUI)
+                restore = MouseMode.Game;
+            GameInput.SetMouseMode(restore, StateHost);
+        }
+
+        private static Vector2 ResolveActiveUiTargetSize(GameUI host)
+        {
+            if (GameInput.PlayViewportSize.X > 0f && GameInput.PlayViewportSize.Y > 0f)
+                return GameInput.PlayViewportSize;
+            if (host.Size.X > 0f && host.Size.Y > 0f)
+                return host.Size;
+            if (ScreenSize.X > 0f && ScreenSize.Y > 0f)
+                return ScreenSize;
+            return Vector2.Zero;
+        }
 
         public static Vector2 ScreenSize { get; set; }
         public static float DeltaTime { get; private set; }

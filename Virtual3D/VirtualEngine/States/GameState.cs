@@ -718,6 +718,7 @@ namespace Virtual3D.States
             try { _iblHost.Dispose(); }
             catch (Exception ex) { Console.WriteLine($"[GameState] IBL host dispose: {ex.Message}"); }
 
+            GameManager.ClearActiveUI();
             if (ReferenceEquals(GameManager.PlayUI, UI))
                 GameManager.PlayUI = null;
             UI.ResetFade();

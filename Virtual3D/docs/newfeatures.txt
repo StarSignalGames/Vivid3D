@@ -1,3 +1,9 @@
+09/2026 - VirtualRender.dll: C++ raster shell borrows the Vulkan device (swapchain stays in C#); vis-buffer draws record in the DLL, other passes stay in C#
+09/2026 - Security keypad binder (KEntry / K1–K9 / KCE / KEnter): 4-digit entry, CE reset, optional key/error/success SFX + ExpectedCode with OnSuccess/OnFailure; CrateInteraction binds after SetActiveUI
+09/2026 - GameManager.SetActiveUI: load a .ui overlay onto PlayUI and switch the mouse to GUI mode (ClearActiveUI restores)
+09/2026 - TextPanel GUI control: body fill (color/alpha) plus left/center/right text; available in the UI designer for in-game panels (e.g. keypad readout)
+09/2026 - Material properties: Clear beside each texture map (engine default white/flat normal/unbound); Material PBR Transparent blends albedo alpha after lighting like the material editor Transparent Path
+09/2026 - Space over a docked/floating IWindow solos it to fill the editor dock; Space again restores the prior layout (in-memory snapshot)
 09/2026 - Cinematic Add > Screen Color Track: RGBA keyframes with Hold/Linear/Ease blend; fullscreen wash under Text Track overlays
 09/2026 - Create > Water > Water Plane: WaterComponent with Infinite camera follow, drawn by a Vulkan water pass (refraction grab + IBL)
 09/2026 - GraphNode.Moving: world-pose motion flag that stays true for 1s after the node stops; rain height skips Moving meshes so a flying craft does not stamp the deck

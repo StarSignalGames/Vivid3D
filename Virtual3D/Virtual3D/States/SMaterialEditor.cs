@@ -978,7 +978,8 @@ namespace VirtualEditor.States
                     GraphClipboard.Paste(_materialGraph?.Editor);
             }
 
-            if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space))
+            if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space)
+                && !GameUI.ShortcutHandled)
             {
                 bool canOpen = GameUI.FocusedControl == null 
                             || GameUI.FocusedControl is IGraphEditor 

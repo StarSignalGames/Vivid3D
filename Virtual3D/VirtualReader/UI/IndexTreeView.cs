@@ -215,7 +215,13 @@ namespace VirtualReader.UI
                 Vector4 hoverCol = theme.DocIndexHoverBgColor;
                 Vector4 accent = theme.DocIndexAccentColor;
 
-                for (int i = 0; i < _owner._rows.Count; i++)
+                float scrollTop = -Position.Y;
+                float viewH = _owner._scroller.Size.Y;
+                float pad = ItemHeight * 2f;
+                int first = Math.Max(0, (int)((scrollTop - pad) / ItemHeight));
+                int last = Math.Min(_owner._rows.Count - 1, (int)((scrollTop + viewH + pad) / ItemHeight));
+
+                for (int i = first; i <= last; i++)
                 {
                     var row = _owner._rows[i];
                     var pos = new Vector2(0, i * ItemHeight);

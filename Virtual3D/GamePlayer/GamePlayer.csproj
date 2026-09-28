@@ -41,6 +41,7 @@
     </PropertyGroup>
     <ItemGroup>
       <_NativeRuntimeDll Include="$(_EditorBinDir)\LFCAccelerator.dll" Condition="Exists('$(_EditorBinDir)\LFCAccelerator.dll')" />
+      <_NativeRuntimeDll Include="$(_EditorBinDir)\VirtualRender.dll" Condition="Exists('$(_EditorBinDir)\VirtualRender.dll')" />
       <_NativeRuntimeDll Include="$(_EditorBinDir)\amd_fidelityfx_vk.dll" Condition="Exists('$(_EditorBinDir)\amd_fidelityfx_vk.dll')" />
       <_NativeRuntimeDll Include="$(_EditorBinDir)\avcodec-*.dll" />
       <_NativeRuntimeDll Include="$(_EditorBinDir)\avformat-*.dll" />

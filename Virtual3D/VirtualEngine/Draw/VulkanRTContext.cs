@@ -125,6 +125,8 @@ namespace Virtual3D.Draw
         public bool SupportsExtendedDynamicState2 { get; private set; }
         public bool SupportsMeshShaders { get; private set; }
         public bool SupportsTaskShaders { get; private set; }
+        public bool SupportsDepthClipEnable { get; private set; }
+        public bool SupportsDepthClamp { get; private set; }
 
         public unsafe void SubmitBarriers(
             CommandBuffer cmd,
@@ -335,7 +337,9 @@ namespace Virtual3D.Draw
                 && Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack > 0;
             SupportsMeshShaders = _optionalFeatures.SupportsMeshShaderPipeline;
             SupportsTaskShaders = _optionalFeatures.SupportsTaskMeshShaderPipeline;
+            SupportsDepthClipEnable = _optionalFeatures.DepthClipEnable;
             SupportsFillModeNonSolid = supportedFeatures.FillModeNonSolid;
+            SupportsDepthClamp = supportedFeatures.DepthClamp;
 
             // Find queue family
             uint queueFamilyCount = 0;
@@ -470,6 +474,14 @@ namespace Virtual3D.Draw
             }
             if (SupportsMeshShaders)
                 extensions.Add(Vulkan.VulkanDeviceCapabilities.MeshShaderExt);
+            if (SupportsDepthClipEnable)
+                extensions.Add(Vulkan.VulkanDeviceCapabilities.DepthClipEnable);
+
+            var depthClipEnableFeatures = new PhysicalDeviceDepthClipEnableFeaturesEXT
+            {
+                SType = StructureType.PhysicalDeviceDepthClipEnableFeaturesExt,
+                DepthClipEnable = SupportsDepthClipEnable,
+            };
 
             var unifiedLayoutsFeatures = new PhysicalDeviceUnifiedImageLayoutsFeaturesKHR
             {
@@ -521,6 +533,11 @@ namespace Virtual3D.Draw
 
             // Features
             void* optionalFeatureChain = dynamicStateChain;
+            if (SupportsDepthClipEnable)
+            {
+                depthClipEnableFeatures.PNext = optionalFeatureChain;
+                optionalFeatureChain = &depthClipEnableFeatures;
+            }
             if (SupportsUnifiedImageLayouts)
             {
                 unifiedLayoutsFeatures.PNext = optionalFeatureChain;
@@ -611,7 +628,10 @@ namespace Virtual3D.Draw
                 MultiDrawIndirect  = true,  // Required for vkCmdDrawIndexedIndirect with drawCount > 1
                 DrawIndirectFirstInstance = true,  // Required for firstInstance > 0 in indirect draws
                 IndependentBlend   = true,  // Required for different blend states per color attachment
-                FillModeNonSolid   = SupportsFillModeNonSolid
+                FillModeNonSolid   = SupportsFillModeNonSolid,
+                // Point-light cube faces: clamp depth when near/far clip is disabled so large
+                // floor triangles that pass the light still rasterize instead of cutting rectangles.
+                DepthClamp         = SupportsDepthClamp,
             };
 
             var presentIdFeatures = new PhysicalDevicePresentIdFeaturesKHR
@@ -674,6 +694,11 @@ namespace Virtual3D.Draw
                 meshShaderFeatures.TaskShader = false;
                 meshShaderFeatures.PNext = null;
                 optionalFeatureChain = dynamicStateChain;
+                if (SupportsDepthClipEnable)
+                {
+                    depthClipEnableFeatures.PNext = optionalFeatureChain;
+                    optionalFeatureChain = &depthClipEnableFeatures;
+                }
                 if (SupportsUnifiedImageLayouts)
                 {
                     unifiedLayoutsFeatures.PNext = optionalFeatureChain;

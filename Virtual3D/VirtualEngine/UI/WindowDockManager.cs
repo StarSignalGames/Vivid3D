@@ -76,7 +76,17 @@ namespace Virtual3D.UI
         }
 
         private bool _isLayoutDirty = false;
-        public void FlagLayoutDirty() { _isLayoutDirty = true; }
+        public void FlagLayoutDirty()
+        {
+            if (SuspendLayoutAutosave)
+                return;
+            _isLayoutDirty = true;
+        }
+
+        /// <summary>
+        /// When true, dirty layout flags and autosave are ignored (panel Space-solo mode).
+        /// </summary>
+        public bool SuspendLayoutAutosave { get; set; }
 
         private UIControl? _rootNode;
         public UIControl? RootNode
@@ -84,10 +94,36 @@ namespace Virtual3D.UI
             get => _rootNode;
             set
             {
-                if (_rootNode == value) return;
-                if (_rootNode != null) base.RemoveChild(_rootNode);
+                if (ReferenceEquals(_rootNode, value)) return;
+
+                var previous = _rootNode;
                 _rootNode = value;
-                if (_rootNode != null) base.AddChild(_rootNode);
+
+                var childList = ((Virtual3D.World.GameObject)this).Children;
+                if (previous != null && !ReferenceEquals(previous, _rootNode))
+                {
+                    if (previous.Parent == this)
+                        base.RemoveChild(previous);
+                    else
+                        childList.Remove(previous);
+                }
+
+                // A replaced solo root can stay in Children when its Parent pointer was
+                // already cleared. That draws the fullscreen panel and the restored dock.
+                for (int i = childList.Count - 1; i >= 0; i--)
+                {
+                    var child = childList[i];
+                    if (ReferenceEquals(child, _rootNode))
+                        continue;
+                    if (child.Parent == this)
+                        base.RemoveChild(child);
+                    else
+                        childList.RemoveAt(i);
+                }
+
+                if (_rootNode != null && !childList.Contains(_rootNode))
+                    base.AddChild(_rootNode, false);
+
                 RecalculateLayout();
             }
         }
@@ -839,6 +875,37 @@ namespace Virtual3D.UI
             }
         }
 
+        /// <summary>In-memory dock + floating layout snapshot (same DTO as layout_*.json).</summary>
+        public SavedLayoutDto CaptureLayoutSnapshot() => SerializeCurrentLayout();
+
+        private IReadOnlyList<IWindow>? _restoreWindows;
+
+        /// <summary>
+        /// Restore a snapshot without marking the disk layout dirty.
+        /// <paramref name="knownWindows"/> are the instances that were undocked for a temporary solo
+        /// (they are no longer in the UI tree, so a fresh collect would construct duplicates).
+        /// </summary>
+        public void RestoreLayoutSnapshot(SavedLayoutDto snapshot, IReadOnlyList<IWindow>? knownWindows = null)
+        {
+            if (snapshot == null) return;
+            _restoreWindows = knownWindows;
+            try
+            {
+                ApplySavedLayout(snapshot, markDirty: false, sourceJson: null);
+            }
+            finally
+            {
+                _restoreWindows = null;
+            }
+        }
+
+        /// <summary>All persistable <see cref="IWindow"/>s known to this dock / host UI.</summary>
+        public void CollectAllLayoutWindows(List<IWindow> list)
+        {
+            if (OwnerUI == null) return;
+            CollectIWindowsFromUI(OwnerUI, list);
+        }
+
         public override void OnUpdate(FrameEventArgs args)
         {
             VerifyDockedReferences();
@@ -852,7 +919,7 @@ namespace Virtual3D.UI
 
             if (_isLayoutDirty)
             {
-                if (GameUI.DragData == null)
+                if (GameUI.DragData == null && !SuspendLayoutAutosave)
                 {
                     CheckAndSaveLayout();
                     _isLayoutDirty = false;
@@ -1487,7 +1554,18 @@ namespace Virtual3D.UI
             if (OwnerUI == null) return;
 
             var allWindows = new List<IWindow>();
-            CollectIWindowsFromUI(OwnerUI, allWindows);
+            if (_restoreWindows != null)
+            {
+                foreach (var win in _restoreWindows)
+                {
+                    if (win != null && !allWindows.Contains(win))
+                        allWindows.Add(win);
+                }
+            }
+            else
+            {
+                CollectIWindowsFromUI(OwnerUI, allWindows);
+            }
 
             foreach (var win in allWindows)
                 GameUI.EnsureFullyUndocked(win);
@@ -1551,10 +1629,24 @@ namespace Virtual3D.UI
                 _lastSavedJson = sourceJson;
 
             NormalizeDockTree();
+            UnrootDockedWindows();
 
             if (savedLayout.Editor != null)
                 ApplyEditorLayoutState?.Invoke(savedLayout.Editor);
             AfterLayoutApplied?.Invoke();
+        }
+
+        /// <summary>
+        /// Docked panels must not also sit on <see cref="GameUI.Roots"/> / EditorRoots.
+        /// GameUI draws both lists, so a restored window was recorded twice and overflowed Draw2D.
+        /// </summary>
+        private void UnrootDockedWindows()
+        {
+            if (OwnerUI == null || RootNode == null) return;
+            var docked = new List<IWindow>();
+            CollectIWindows(RootNode, docked);
+            foreach (var win in docked)
+                OwnerUI.NotifyControlReparented(win);
         }
 
         private UIControl? RestoreNode(LayoutNodeDto? dto, List<IWindow> availableWindows, HashSet<IWindow> restoredWindows)
@@ -1644,7 +1736,8 @@ namespace Virtual3D.UI
         {
             if (!string.IsNullOrEmpty(title))
             {
-                var byTitle = availableWindows.FirstOrDefault(w => w.Title == title);
+                var byTitle = availableWindows.FirstOrDefault(w =>
+                    !restoredWindows.Contains(w) && w.Title == title);
                 if (byTitle != null)
                     return byTitle;
             }
@@ -1652,6 +1745,7 @@ namespace Virtual3D.UI
             if (!string.IsNullOrEmpty(filePath))
             {
                 var byPath = availableWindows.FirstOrDefault(w =>
+                    !restoredWindows.Contains(w) &&
                     string.Equals(w.LayoutRestorePath, filePath, StringComparison.OrdinalIgnoreCase));
                 if (byPath != null)
                     return byPath;
@@ -1661,9 +1755,15 @@ namespace Virtual3D.UI
                 return null;
 
             var byType = availableWindows.FirstOrDefault(w =>
+                !restoredWindows.Contains(w) &&
                 string.Equals(w.GetType().FullName, contentType, StringComparison.Ordinal));
             if (byType != null)
                 return byType;
+
+            // Solo restore already has every live panel. Constructing another Scene Graph
+            // (or any other window) draws a second copy into the same command buffer.
+            if (_restoreWindows != null)
+                return null;
 
             Type? type = ResolveWindowType(contentType);
             if (type == null || !typeof(IWindow).IsAssignableFrom(type))
@@ -1732,6 +1832,7 @@ namespace Virtual3D.UI
         private void CheckAndSaveLayout()
         {
             if (OwnerUI == null) return;
+            if (SuspendLayoutAutosave) return;
             if (GameUI.DragData != null) return; // Do not save while dragging
 
             string? stateName = GetActiveStateName();

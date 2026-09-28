@@ -294,8 +294,8 @@ namespace Virtual3D.Draw
             }
 
             int cascadeCount = GameRenderer.DirectionalCascadeCount;
-            uint atlasTarget = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 8192);
-            shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlasTarget), 4096, 8192);
+            uint atlasTarget = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
+            shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlasTarget), 2048, 8192);
 
             var map2D = EnsureShadow2DMap(slot, shadowRes);
             var shadowOldLayout = _shadow2DLayouts[slot];
@@ -394,7 +394,8 @@ namespace Virtual3D.Draw
                     FarPlane = csmFar,
                     LightType = 1
                 };
-                DrawShadowCastersECS(cmd, push, registry, _rt.CurrentCamPos, csmFar);
+                if (!DrawShadowMapIndirect(cmd, push))
+                    DrawShadowCastersECS(cmd, push, registry, _rt.CurrentCamPos, csmFar);
             }
 
             Hal(cmd).EndRendering();

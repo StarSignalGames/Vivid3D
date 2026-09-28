@@ -10,6 +10,7 @@ namespace Virtual3D.Vulkan
     /// </summary>
     public static unsafe class VulkanDeviceCapabilities
     {
+        public const string DepthClipEnable = "VK_EXT_depth_clip_enable";
         public const string UnifiedImageLayouts = "VK_KHR_unified_image_layouts";
         public const string ExtendedDynamicState = "VK_EXT_extended_dynamic_state";
         public const string ExtendedDynamicState2 = "VK_EXT_extended_dynamic_state2";
@@ -37,6 +38,7 @@ namespace Virtual3D.Vulkan
             public bool HasPresentWait { get; init; }
             public bool HasPresentId { get; init; }
             public bool HasMeshShader { get; init; }
+            public bool HasDepthClipEnable { get; init; }
 
             public bool MeetsMinimumRequirements =>
                 HasRayTracing && HasAccelerationStructure && HasDynamicRendering && HasMemoryRequirements2;
@@ -66,6 +68,7 @@ namespace Virtual3D.Vulkan
             public bool ExtendedDynamicState3ColorBlendEquation { get; init; }
             public bool ExtendedDynamicState3ColorWriteMask { get; init; }
             public bool ExtendedDynamicState3DepthClipEnable { get; init; }
+            public bool DepthClipEnable { get; init; }
 
             public bool SupportsPresentWait => PresentWait && PresentId;
             public bool SupportsMeshShaderPipeline => MeshShader && Maintenance4;
@@ -108,6 +111,7 @@ namespace Virtual3D.Vulkan
                 HasPresentWait = names.Contains(PresentWait),
                 HasPresentId = names.Contains(PresentId),
                 HasMeshShader = names.Contains(MeshShaderExt),
+                HasDepthClipEnable = names.Contains(DepthClipEnable),
             };
         }
 
@@ -141,6 +145,10 @@ namespace Virtual3D.Vulkan
             {
                 SType = StructureType.PhysicalDeviceMeshShaderFeaturesExt,
             };
+            var depthClipEnable = new PhysicalDeviceDepthClipEnableFeaturesEXT
+            {
+                SType = StructureType.PhysicalDeviceDepthClipEnableFeaturesExt,
+            };
             var vulkan13 = new PhysicalDeviceVulkan13Features
             {
                 SType = StructureType.PhysicalDeviceVulkan13Features,
@@ -150,6 +158,12 @@ namespace Virtual3D.Vulkan
 
             vulkan13.PNext = chainTail;
             chainTail = &vulkan13;
+
+            if (extensions.HasDepthClipEnable)
+            {
+                depthClipEnable.PNext = chainTail;
+                chainTail = &depthClipEnable;
+            }
 
             if (extensions.HasMeshShader)
             {
@@ -211,6 +225,7 @@ namespace Virtual3D.Vulkan
                 ExtendedDynamicState3ColorBlendEquation = extensions.HasExtendedDynamicState3 && eds3.ExtendedDynamicState3ColorBlendEquation,
                 ExtendedDynamicState3ColorWriteMask = extensions.HasExtendedDynamicState3 && eds3.ExtendedDynamicState3ColorWriteMask,
                 ExtendedDynamicState3DepthClipEnable = extensions.HasExtendedDynamicState3 && eds3.ExtendedDynamicState3DepthClipEnable,
+                DepthClipEnable = extensions.HasDepthClipEnable && depthClipEnable.DepthClipEnable,
             };
         }
     }

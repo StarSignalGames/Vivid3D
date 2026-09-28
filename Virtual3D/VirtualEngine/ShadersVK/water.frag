@@ -62,7 +62,6 @@ void main()
     vec3 camPos = push.uCamPosTime.xyz;
     float time = push.uCamPosTime.w;
     float roughness = clamp(push.uParams.y, 0.04, 1.0);
-    float refractStr = max(push.uParams.z, 0.04);
     float depthFade = max(push.uParams.w, 0.2);
     vec3 absorption = push.uAbsorptionEnv.xyz;
     bool hasEnv = push.uAbsorptionEnv.w > 0.5;
@@ -74,14 +73,16 @@ void main()
     float uvScale = max(push.uAlbedo.w, 0.02);
     vec2 uv1 = vWorldPos.xz * vec2(uvScale) + time * vec2(0.05, 0.04);
     vec2 uv2 = vWorldPos.xz * vec2(uvScale * 0.67) + time * vec2(-0.03, -0.02);
-    vec3 nm1s = texture(uNormalMap, uv1).rgb;
+    // LOD from distance only. Screen derivatives stretch the waves into streaks
+    // as soon as the view gets a little lower over the water.
+    float normalLod = clamp(log2(max(dist, 1.0) * uvScale) - 1.0, 0.0, 5.0);
+    vec3 nm1s = textureLod(uNormalMap, uv1, normalLod).rgb;
     vec3 N;
     if (HasUsableNormalMap(nm1s))
     {
         vec3 nm1 = nm1s * 2.0 - 1.0;
-        vec3 nm2 = texture(uNormalMap, uv2).rgb * 2.0 - 1.0;
-        float distFactor = clamp(1.0 - (dist / 120.0), 0.25, 1.0);
-        float normalStrength = 0.45 * distFactor;
+        vec3 nm2 = textureLod(uNormalMap, uv2, normalLod).rgb * 2.0 - 1.0;
+        float normalStrength = 0.45;
         nm1.xy *= normalStrength;
         nm2.xy *= normalStrength;
         N = normalize(vTBN * blendRnm(nm1, nm2));
@@ -99,44 +100,30 @@ void main()
     vec3 F0 = vec3(0.02);
     vec3 F = fresnelSchlick(NdotV, F0);
 
+    // Standard projective water lookup: divide the unperturbed clip coordinate
+    // by w once, then perturb that UV. Scale smoothly by eye depth so nearby
+    // ripples are larger without a content- or pixel-dependent branch.
     vec2 screenUV = clamp(ClipToUv(vClip), vec2(0.002), vec2(0.998));
-
-    // --- REFRACTION: lit HDR grab; depth-reject warps that hit foreground ---
-    float warp = refractStr * 0.5;
-    vec2 refractUV = clamp(screenUV + N.xz * warp, vec2(0.002), vec2(0.998));
-    vec3 refrCenter = textureLod(uRefractionMap, screenUV, 0.0).rgb;
-    vec3 refrWarped = textureLod(uRefractionMap, refractUV, 0.0).rgb;
-
-    // Scene linear depth is abs(view-space Z). Camera distance is a close stand-in for
-    // rejection (extra view matrix would blow the 256B push limit).
-    float waterZ = dist;
-    float dCenter = textureLod(uSceneDepth, screenUV, 0.0).r;
-    float dWarp = textureLod(uSceneDepth, refractUV, 0.0).r;
-
-    vec3 refractionColor = refrWarped;
-    // Warp hit geometry in front of the water plane (pillar edge) — do not refract it in.
-    if (dWarp < waterZ - 0.2)
-        refractionColor = refrCenter;
-    else if (dWarp + 0.15 < dCenter && dWarp < waterZ + 2.0)
-        refractionColor = refrCenter;
-    else if (Luma(refrWarped) + 0.05 < Luma(refrCenter) * 0.4)
-        refractionColor = refrCenter;
-    else if (Luma(refrWarped) > Luma(refrCenter) + 0.4 && dWarp < waterZ + 3.0)
-        refractionColor = mix(refrCenter, refrWarped, 0.12);
+    float eyeDepth = max(abs(vClip.w), 1.0);
+    float perspectiveScale = clamp(10.0 / eyeDepth, 0.18, 1.0);
+    vec2 waveOffset = N.xz * (0.018 * perspectiveScale);
+    vec2 refractUV = clamp(screenUV + waveOffset, vec2(0.002), vec2(0.998));
+    vec4 refractedSample = textureLod(uRefractionMap, refractUV, 0.0);
 
     float absorbW = clamp(exp(-max(dist * 0.007, (1.0 - NdotV) * 0.35) * depthFade), 0.25, 1.0);
     vec3 deepColor = absorption;
+    // Direct refraction clears alpha to zero and writes one only where below-water
+    // geometry was actually drawn. No main-scene depth reconstruction is involved.
+    vec3 refractionColor = mix(deepColor, refractedSample.rgb, clamp(refractedSample.a, 0.0, 1.0));
     vec3 refractedFinal = mix(deepColor, refractionColor * mix(vec3(1.0), waterTint * 1.1, 0.25), absorbW);
 
-    // --- REFLECTION: projective UVs from the mirrored camera that rendered the RT ---
-    vec2 reflectCenter = clamp(ClipToUv(vReflectClip), vec2(0.002), vec2(0.998));
-    vec2 reflectUV = clamp(reflectCenter + N.xz * (warp * 0.28), vec2(0.002), vec2(0.998));
-    vec3 reflCenter = textureLod(uReflectionMap, reflectCenter, 0.0).rgb;
-    vec3 reflWarped = textureLod(uReflectionMap, reflectUV, 0.0).rgb;
-    vec3 planarReflection = reflWarped;
-    if (Luma(reflWarped) > Luma(reflCenter) + 0.12 && Luma(reflCenter) < 0.4)
-        planarReflection = reflCenter;
+    // A point on the mirror plane occupies the same screen pixel in the real and
+    // reflected cameras. The same wave offset distorts the planar image.
+    vec2 reflectUV = clamp(screenUV + waveOffset, vec2(0.002), vec2(0.998));
+    vec4 planarSample = textureLod(uReflectionMap, reflectUV, 0.0);
 
+    // Same environment reflection as the backup: the wave normal bends the sky,
+    // which is the blue ripple. A flat tint is not.
     vec3 ibl = deepColor * 0.45;
     if (hasEnv)
     {
@@ -147,10 +134,13 @@ void main()
         ibl = ibl / (ibl + vec3(1.0)) * 0.65;
     }
 
-    float reflectionWeight = clamp(F.x * 2.1, 0.12, 0.92);
-    vec3 reflectionFinal = mix(ibl, planarReflection, reflectionWeight);
+    // Direct planar geometry carries an explicit coverage mask in alpha. Empty
+    // pixels use the stable environment reflection; geometry uses the planar map.
+    float planarCoverage = clamp(planarSample.a, 0.0, 1.0);
+    float reflectionWeight = planarCoverage * clamp(0.82 + F.x * 0.14, 0.82, 0.96);
+    vec3 reflectionFinal = mix(ibl, planarSample.rgb, reflectionWeight);
 
-    float fresnel = clamp(F.x * 1.5, 0.06, 0.68);
+    float fresnel = clamp(F.x * 1.8, 0.42, 0.82);
     fresnel *= mix(1.0, 0.4, smoothstep(100.0, 320.0, dist));
 
     vec3 finalColor = mix(refractedFinal, reflectionFinal, fresnel);

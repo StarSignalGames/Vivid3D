@@ -1,3 +1,37 @@
+28/09/2026 - Water reflection/refraction rewritten as direct forward multipass: each mesh gets an ambient/base draw plus additive light draws into dedicated color/depth targets; no visibility, resolve, G-buffer, or clusters
+28/09/2026 - Water planar resolve now uses the exact unjittered projection from visibility; main-camera TAA jitter no longer warps reflected geometry while the sky stays fixed
+28/09/2026 - Water reflection target now includes the mirrored sky; wave UV is screen projection plus a smooth depth-scaled normal offset, with no brightness-based source switching
+28/09/2026 - Water matches the backup mix: sky reflection along the wave normal, refraction body underneath. The planar mirror is used more where it actually caught the bridge
+28/09/2026 - Water waves: normal strength no longer scales with camera distance; reflection/refraction offset is a fixed world shift. Planar mirror renders at half res (was quarter)
+28/09/2026 - Water reflection stays on the waved planar image (no dark IBL mix); fresnel floor 0.62 so the bridge reads bright in the water
+28/09/2026 - Water reflection uses a plane mirror on the real camera (eye at 2*waterY - cameraY). The rebuilt LookAt was looking down onto the road from under the bridge
+28/09/2026 - Point shadow PCF disk tightened to about one cube texel (was several texels, so small shadows looked soft)
+28/09/2026 - Point shadows: cube faces clip at the near plane again. Parking behind-face verts was drawing the ceiling onto the side faces, so the floor outside the down-face cone stayed in shadow
+28/09/2026 - Point shadows: verts behind a cube face stay outside that face instead of snapping to the near-plane center (that fanned a black triangle across walls and ceiling)
+28/09/2026 - Water planar quarter-res: resolve samples vis 1:1 in the top-left (reflections were reading the previous full-frame vis)
+28/09/2026 - GPU timestamps: 5s pass report also prints last-frame GPU ms for CSM, water reflect, water refract, deferred, and post-process
+28/09/2026 - Water planar reflect/refract render at quarter resolution (full frustum, so screen UVs still cover the image)
+28/09/2026 - Directional CSM: two cascades, 4096 atlas (2048 per tile) instead of four cascades at 8192
+28/09/2026 - VirtualRender: Hi-Z pyramid (linear-depth mip downsample) records in C++
+28/09/2026 - Point shadows: skip empty cube faces (no opaque draws); skip translucent color passes when none (one white clear) or per-face when no glass casters hit the frustum
+28/09/2026 - VirtualRender: cluster compute and water surface draws record in C++; Water Planar tags (C++) when vis/resolve/deferred/cluster all use the DLL
+28/09/2026 - Deferred shadows: nonuniformEXT on cube/2D/color shadow arrays so two nearby point lights no longer sample the wrong map
+28/09/2026 - Point shadows: verts inside the cube near plane are pulled onto it for rasterization (true distance still stored), so a light on the floor no longer cuts rectangles; closer lights get stronger sample bias
+28/09/2026 - Point shadows: cube faces keep C++ indirect draws; depth clamp + no near/far clip so floor triangles through the light no longer leave rectangles; 5-tap cube PCF
+28/09/2026 - Spot shadows: each indirect caster uses its own mesh (draw id); slope bias on the shadow depth plus a normal lift so grazing pools stop flickering when the camera moves
+28/09/2026 - VirtualRender: shadow/point-light descriptor arrays update one element at a time (no stale skip); shadow caster list is copied to both frame slots; translucent cube draws no longer hide the shadow (C++) tag
+28/09/2026 - VirtualRender: deferred shading records in C++; descriptor writes go through the DLL; shadow caster list is reused while meshes and transforms stay put
+28/09/2026 - VirtualRender: shadow maps draw the caster list once per map (indirect); translucent color cubes stay on the per-mesh C# path
+28/09/2026 - VirtualRender: standard resolve (5-target fullscreen draw) records in C++; custom-material resolve draws stay in C#
+28/09/2026 - VirtualRender: every 5s, console prints average CPU time of each VK pass with (C++) or (C#)
+28/09/2026 - VirtualRender: vis-buffer clear and indirect draws record in C++; MSAA, wireframe, and ODO stay on the C# path
+28/09/2026 - Content browser: folder tree caches directory listings and row height; tree rows draw chevrons, icons, and labels in texture passes; image thumbnails pack into one atlas
+28/09/2026 - Draw2D UI path: no per-control/per-vertex allocations; translation controls skip the matrix; unchanged clips and alpha no longer split batches; rects outside the clip are dropped
+28/09/2026 - CrateInteraction Keypad: Key Code + Error/Success sounds; 4th digit auto-checks, unlocks crate on match (further RMB toggles lid), wrong code plays error and clears entry
+28/09/2026 - CrateInteraction Keypad: Key Sound slot passed into SecurityKeypadRuntime; plays on each accepted digit, silent when entry is already full
+28/09/2026 - CrateInteraction: RequireKeypad + Keypad UI (.ui); RMB opens via SetActiveUI then binds SecurityKeypadRuntime (KEntry / K1–K9 / KCE)
+28/09/2026 - Active UI mode (GameManager.SetActiveUI): play HUD chrome is hidden and HudBase OnUpdate/OnDrawHud are skipped until the overlay is cleared (same path as cinematic HUD suppress)
+27/09/2026 - Space solos the IWindow under the mouse to fill the dock (in-memory layout snapshot; Space again restores; disk layout untouched; graph Space node-pickers preserved)
 25/09/2026 - GamePlayer: Mode=Editor + IsStandaloneGamePlayer so Create Build lighting matches Test Project; standalone swapchain present uses the new flag
 25/09/2026 - Create Build: prefer live VirtualEngine/ShadersVK over editor-bin copy when shipping GamePlayer
 25/09/2026 - Create Build: ship ShadersVK beside GamePlayer (no longer delete loose Vulkan shaders); GamePlayer shader load matches Test Project when not installer

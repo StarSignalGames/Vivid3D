@@ -278,13 +278,13 @@ namespace Virtual3D.Draw
         /// </summary>
         public static bool EnableDirectionalCSM { get; set; } = true;
 
-        public const int DirectionalCascadeCount = 4;
+        public const int DirectionalCascadeCount = 2;
 
         /// <summary>
         /// Full atlas size for directional CSM (2×2 cascade tiles). Each cascade is atlas/2.
-        /// 8192 → 4096 per cascade (~2× the old 4096/2048 default).
+        /// Gameplay default is 4096 with two cascades (2048 per tile).
         /// </summary>
-        public static int DirectionalCsmAtlasResolution { get; set; } = 8192;
+        public static int DirectionalCsmAtlasResolution { get; set; } = 4096;
 
         /// <summary>
         /// Max view-space distance covered by directional CSM cascades.
@@ -1368,6 +1368,7 @@ namespace Virtual3D.Draw
             int fbH = rt.Height;
             EnsureResources(rt, fbW, fbH);
             _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
+            VirtualRenderNative.NotifyFrame(rt.Context);
 
             // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
             // not fully ping-ponged. Fullscreen play used to skip this wait, so the next

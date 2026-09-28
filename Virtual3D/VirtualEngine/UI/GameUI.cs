@@ -435,6 +435,13 @@ namespace Virtual3D.UI
         /// True when keyboard focus is on a text/number field that consumes typing
         /// (including <see cref="NumberInput"/> via <see cref="TextInput"/>).
         /// </summary>
+        /// <summary>
+        /// Set when a GameUI global shortcut consumes a key this frame (e.g. Space panel solo).
+        /// Cleared at the start of <see cref="ProcessInput"/>. Editor states should skip
+        /// competing hotkeys when this is true.
+        /// </summary>
+        public static bool ShortcutHandled { get; set; }
+
         public static bool FocusedControlIsTextInput()
         {
             return FocusedControl is TextInput or ITextEditor;
@@ -838,6 +845,7 @@ namespace Virtual3D.UI
             }
 
             UIControl.MouseWheelConsumed = false;
+            ShortcutHandled = false;
             // Global Shortcuts (Tab navigation has priority)
             if (!inputConsumed)
             {
@@ -852,6 +860,7 @@ namespace Virtual3D.UI
                             FocusPrevious();
                         else
                             FocusNext();
+                        ShortcutHandled = true;
                         return true; // Shortcut handled
                     }
                     // else: fall through so the focused control can process Tab in its own input handling
@@ -866,6 +875,7 @@ namespace Virtual3D.UI
                         var palette = new ICommandPalette();
                         AddOverlay(palette);
                         FocusedControl = palette;
+                        ShortcutHandled = true;
                         return true;
                     }
                 }
@@ -877,11 +887,29 @@ namespace Virtual3D.UI
                     if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Z))
                     {
                         Core.HistoryManager.Undo();
+                        ShortcutHandled = true;
                         return true;
                     }
                     if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Y))
                     {
                         Core.HistoryManager.Redo();
+                        ShortcutHandled = true;
+                        return true;
+                    }
+                }
+
+                // Space: solo the IWindow under the mouse to fill the dock (again to restore).
+                // Skips typing, overlays, and graph editors (they keep Space for node pickers).
+                if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Space)
+                    && !Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl)
+                    && !Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl)
+                    && !Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftAlt)
+                    && !Virtual3D.Input.GameInput.IsKeyDown(Keys.RightAlt)
+                    && !Overlays.Any(o => o is ICommandPalette))
+                {
+                    if (PanelSoloController.TryToggleFromHover(this))
+                    {
+                        ShortcutHandled = true;
                         return true;
                     }
                 }
@@ -1041,6 +1069,19 @@ namespace Virtual3D.UI
         }
 
         public void Render(Draw2D renderer, bool includePlayOverlays = true)
+        {
+            UIControl.BeginRenderPass();
+            try
+            {
+            RenderContents(renderer, includePlayOverlays);
+            }
+            finally
+            {
+                UIControl.EndRenderPass();
+            }
+        }
+
+        private void RenderContents(Draw2D renderer, bool includePlayOverlays)
         {
             SuppressInCanvasDragVisual = false;
 
@@ -1271,6 +1312,10 @@ namespace Virtual3D.UI
 
             // Update Mouse Local Position
             LocalMousePosition = Virtual3D.Input.GameInput.MousePosition - ScreenOffset;
+
+            // Space-solo layout changes are queued during input and applied here,
+            // before dock update/render, so the tree is not mutated mid-ProcessInput.
+            PanelSoloController.ApplyPending(this);
 
             // Update background docking layout first
             Dock?.OnUpdate(args);

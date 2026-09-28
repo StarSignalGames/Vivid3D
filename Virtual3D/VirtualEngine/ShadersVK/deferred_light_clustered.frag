@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
 #include "volumetric_common.glsl"
 #include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
@@ -121,7 +122,7 @@ float csmFetchBlockerDepth(int ci, DirectionalCsmEntry entry, RTLight light, vec
     vec2 tileMin = csmAtlasOffset(ci);
     vec2 tileMax = tileMin + entry.info.xy;
     vec2 sampleUv = clamp(atlasUv + texelOffset, tileMin, tileMax);
-    return texture(uShadowMaps2D[light.ShadowMapIdx], sampleUv).r;
+    return texture(uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)], sampleUv).r;
 }
 
 float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, mat4 viewMat) {
@@ -270,20 +271,32 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
 
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     float bias_world = max(0.18 * (1.0 - cosTheta), 0.05);
-    float bias = max(bias_world / max(light.Range, 1.0), 0.0002);
 
     vec3 fragToLight = fragWorldPos - light.Position;
-    float currentDepth = length(fragToLight) / max(light.Range, 0.01);
-    vec3 dir = normalize(fragToLight);
+    float rayDist = length(fragToLight);
+    // Lights parked on the floor: receiver depth ≈ stored depth. Extra pull kills the
+    // contact acne that reads as hard blocks when the light is almost coplanar.
+    float close = 1.0 - smoothstep(0.02, 0.45, rayDist);
+    float pull = mix(0.04, 0.18, 1.0 - cosTheta) + close * 0.22;
+    float bias = max(bias_world / max(light.Range, 1.0), 0.0002) + close * 0.02;
+    float currentDepth = max(rayDist - pull, 0.0) / max(light.Range, 0.01);
+    vec3 dir = rayDist > 1e-5 ? fragToLight / rayDist : vec3(0.0, 1.0, 0.0);
 
-    // Dual maps: opaque depth cube × translucent RGB transmittance.
-    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], dir).r;
-    float opaqueVis = (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
+    int sm = light.ShadowMapIdx;
+    // About one 2048-face texel. The old 0.004–0.016 disk was several texels
+    // wide, so a small prop's shadow read as a soft block.
+    float diskRadius = 0.0008 + 0.0008 * (1.0 - cosTheta);
+    float shadow = 0.0;
+    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], dir).r) ? 1.0 : 0.0;
+    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3( diskRadius,  diskRadius, 0.0))).r) ? 1.0 : 0.0;
+    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3(-diskRadius,  diskRadius, 0.0))).r) ? 1.0 : 0.0;
+    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3( diskRadius, -diskRadius, 0.0))).r) ? 1.0 : 0.0;
+    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3(-diskRadius, -diskRadius, 0.0))).r) ? 1.0 : 0.0;
+    float opaqueVis = 1.0 - (shadow / 5.0);
     if (opaqueVis <= 0.0)
         return vec3(0.0);
 
-    vec3 T = texture(uShadowColorMaps[light.ShadowMapIdx], dir).rgb;
-    // Clear color is white (no glass). Lift midtones so caster hue stays readable.
+    vec3 T = texture(uShadowColorMaps[nonuniformEXT(sm)], dir).rgb;
     float lum = max(dot(T, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
     vec3 chroma = T / lum;
     float lifted = pow(lum, 0.55);
@@ -295,13 +308,20 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
 
     // Match shadow_bf_2d.vert / VSM: proj * view (matrices uploaded separately).
-    vec4 lightSpace = light.ShadowProj * light.ShadowView * vec4(fragWorldPos, 1.0);
+    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
+    vec3 samplePos = fragWorldPos;
+    if (light.Type == 2) {
+        // Grazing spots: depth error along the road is larger than the old
+        // viewDepth^2 bias, so the whole pool flips when the camera nudges.
+        float lift = mix(0.012, 0.08, 1.0 - cosTheta);
+        samplePos += N * lift;
+    }
+    vec4 lightSpace = light.ShadowProj * light.ShadowView * vec4(samplePos, 1.0);
     vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
     projCoords.xy = projCoords.xy * 0.5 + 0.5;
     projCoords.z = clamp(projCoords.z, 0.0, 1.0);
     if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0) return 1.0;
 
-    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     float bias;
     if (light.Type == 2) {
         // Perspective depth is non-linear — fixed depth bias opens a growing contact gap.
@@ -317,7 +337,7 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     vec2 texelSize = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
     for (int x = -1; x <= 1; ++x) {
         for (int y = -1; y <= 1; ++y) {
-            float pcfDepth = texture(uShadowMaps2D[light.ShadowMapIdx], projCoords.xy + vec2(x, y) * texelSize).r;
+            float pcfDepth = texture(uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)], projCoords.xy + vec2(x, y) * texelSize).r;
             shadow += (projCoords.z - bias > pcfDepth) ? 1.0 : 0.0;
         }
     }

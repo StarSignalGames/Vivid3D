@@ -96,6 +96,10 @@ namespace Virtual3D.UI
                 {
                     mod.Source.Graph.IsDirty = true;
                 }
+                else if (actualTarget is Virtual3D.Draw.Material editedMat)
+                {
+                    MaterialEditNotify.Notify(editedMat);
+                }
             }
 
             private static object? CoerceForProperty(object? value, Type targetType)
@@ -458,6 +462,10 @@ namespace Virtual3D.UI
                 {
                     gn.Graph.IsDirty = true;
                     GameRenderer.InvalidateAllCaches();
+                }
+                else if (t is Virtual3D.Draw.Material editedMat)
+                {
+                    MaterialEditNotify.Notify(editedMat);
                 }
             }
         }
@@ -2747,6 +2755,15 @@ namespace Virtual3D.UI
                 !Virtual3D.World.SoundNode.IsAudioPath(path))
                 return;
 
+            if (prop.Name.Equals("KeypadKeySound", StringComparison.OrdinalIgnoreCase) &&
+                !Virtual3D.World.SoundNode.IsAudioPath(path))
+                return;
+
+            if ((prop.Name.Equals("KeypadErrorSound", StringComparison.OrdinalIgnoreCase)
+                    || prop.Name.Equals("KeypadSuccessSound", StringComparison.OrdinalIgnoreCase)) &&
+                !Virtual3D.World.SoundNode.IsAudioPath(path))
+                return;
+
             object? oldVal = prop.GetValue(_target);
             string normalized = Virtual3D.Core.ResourceManager.NormalizePath(path);
             CaptureMultiEditBaselines(prop);
@@ -2797,7 +2814,8 @@ namespace Virtual3D.UI
                 return new[] { ".event" };
 
             if (name.Equals("ConversationUI", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("ConversationPath", StringComparison.OrdinalIgnoreCase))
+                name.Equals("ConversationPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("KeypadUI", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".ui", ".conv" };
 
             if (name.Equals("MusicPath", StringComparison.OrdinalIgnoreCase) ||
@@ -2817,7 +2835,10 @@ namespace Virtual3D.UI
                 name.Equals("CollisionFxPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".particlefx.json", ".pfx", ".json" };
 
-            if (name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase))
+            if (name.Equals("CollisionSoundPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("KeypadKeySound", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("KeypadErrorSound", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("KeypadSuccessSound", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".wav", ".mp3" };
 
             if (name.Equals("CinematicPath", StringComparison.OrdinalIgnoreCase))
@@ -2918,6 +2939,9 @@ namespace Virtual3D.UI
                 || prop.Name == "PFXPath"
                 || prop.Name == "CollisionFxPath"
                 || prop.Name == "CollisionSoundPath"
+                || prop.Name == "KeypadKeySound"
+                || prop.Name == "KeypadErrorSound"
+                || prop.Name == "KeypadSuccessSound"
                 || prop.Name.EndsWith("EventPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Name == "StartEvent"
                 || prop.Name == "MusicPath"
@@ -2925,6 +2949,7 @@ namespace Virtual3D.UI
                 || prop.Name == "PrefabPath"
                 || prop.Name == "ConversationUI"
                 || prop.Name == "ConversationPath"
+                || prop.Name == "KeypadUI"
                 || prop.Name == "GuiFontPath"
                 || prop.Name == "FileName"
                 || prop.Name == "AudioPath"
@@ -3223,6 +3248,30 @@ namespace Virtual3D.UI
                 VerticalAlignment = isMultiline ? VAlignment.Top : VAlignment.Center
             };
             row.AddChild(valArea);
+
+            if (propType == typeof(Tex2D))
+            {
+                var clearBtn = new TextButton
+                {
+                    Text = "Clear",
+                    Size = new Vector2(56, 22),
+                    TextScale = 0.65f,
+                    ShowBody = true
+                };
+                clearBtn.OnClick = () =>
+                {
+                    object? oldVal = prop.GetValue(_target);
+                    if (oldVal == null)
+                        return;
+                    var targetObjLocal = prop.TargetObject ?? _target;
+                    CaptureMultiEditBaselines(prop);
+                    WritePropertyToAllTargets(prop, null);
+                    if (prop.Info != null)
+                        PushPropertyChange(prop, targetObjLocal, oldVal, null);
+                    RebuildUI();
+                };
+                valArea.AddChild(clearBtn);
+            }
 
             // Sync background and value area size if row is resized by IVBox
             row.OnUpdateAction = (args) => {

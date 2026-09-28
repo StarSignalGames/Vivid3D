@@ -31,6 +31,8 @@ namespace Virtual3D.Draw
             if (a.EmissiveColor != b.EmissiveColor) return false;
             if (a.UsePOM != b.UsePOM) return false;
             if (a.UseSelfShadows != b.UseSelfShadows) return false;
+            if (a.Transparent != b.Transparent) return false;
+            if (a.Opacity != b.Opacity) return false;
 
             if (a.AlbedoMap != b.AlbedoMap) return false;
             if (a.NormalMap != b.NormalMap) return false;

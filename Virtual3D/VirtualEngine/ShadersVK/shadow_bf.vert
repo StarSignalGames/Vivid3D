@@ -43,7 +43,20 @@ void main() {
     vec4 worldPos = push.model * vec4(pos, 1.0);
     vWorldPos = worldPos.xyz;
 
-    vec4 clip = push.proj * push.view * worldPos;
+    vec4 clip;
+    if (push.lightType == 0) {
+        // Must match VulkanRasterManager.PointShadowNearPlane.
+        // In-front verts inside the near plane sit just past it. Behind-face verts
+        // stay on their real clip position so the near plane clips the edge.
+        const float nearPlane = 0.05;
+        vec4 viewPos = push.view * worldPos;
+        float eyeDist = -viewPos.z;
+        if (eyeDist > 1e-4 && eyeDist < nearPlane)
+            viewPos.xyz *= (nearPlane * 1.001) / eyeDist;
+        clip = push.proj * viewPos;
+    } else {
+        clip = push.proj * push.view * worldPos;
+    }
     if (push.vsmTilePass != 0 && (push.vsmVirtualParams >> 16u) > 1u) {
         uvec2 virtTile = uvec2(push.vsmVirtTileXY & 0xFFFFu, push.vsmVirtTileXY >> 16u);
         uint virtualRes = push.vsmVirtualParams & 0xFFFFu;

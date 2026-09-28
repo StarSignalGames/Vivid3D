@@ -198,5 +198,6 @@ void main() {
         outColor = vec4(0.0);
         return;
     }
-    outColor = vec4(EvaluateLight(light, vWorldPos, N, rgb), 1.0);
+    // Additive light pass must not increase the geometry coverage mask in alpha.
+    outColor = vec4(EvaluateLight(light, vWorldPos, N, rgb), 0.0);
 }

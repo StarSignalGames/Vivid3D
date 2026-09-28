@@ -545,11 +545,24 @@ namespace Virtual3D.Graphics.Vulkan
                         CullMode = VulkanConversions.ToVk(desc.Cull),
                         FrontFace = VulkanConversions.ToVk(desc.FrontFace),
                         LineWidth = 1,
+                        DepthClampEnable = desc.DisableDepthClip && Context.SupportsDepthClamp,
                         DepthBiasEnable = desc.DepthBiasEnable,
                         DepthBiasConstantFactor = desc.DepthBiasConstant,
                         DepthBiasSlopeFactor = desc.DepthBiasSlope,
                         DepthBiasClamp = desc.DepthBiasClamp
                     };
+                    // OpenGL GL_DEPTH_CLAMP = clamp + no near/far clip. Vulkan splits them;
+                    // both are required so cube-face floor triangles do not cut rectangles.
+                    var depthClip = new PipelineRasterizationDepthClipStateCreateInfoEXT
+                    {
+                        SType = StructureType.PipelineRasterizationDepthClipStateCreateInfoExt,
+                        DepthClipEnable = !desc.DisableDepthClip
+                    };
+                    if (desc.DisableDepthClip && Context.SupportsDepthClipEnable)
+                    {
+                        depthClip.PNext = null;
+                        raster.PNext = &depthClip;
+                    }
                     var multisample = new PipelineMultisampleStateCreateInfo
                     {
                         SType = StructureType.PipelineMultisampleStateCreateInfo,

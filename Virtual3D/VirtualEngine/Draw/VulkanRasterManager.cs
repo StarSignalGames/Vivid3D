@@ -106,6 +106,31 @@ namespace Virtual3D.Draw
             TranslucentOnly = 2,
         }
         private PointShadowCasterFilter _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
+        private bool _shadowIndirectReady;
+        private int _shadowIndirectDrawCount;
+        private int _shadowTranslucentCasterCount;
+        private int _shadowCpuCasterDraws;
+        private bool _shadowIndirectUsed;
+        private Virtual3D.Graphics.PipelineState _halShadowIndirectPipeline = null!;
+        private Pipeline _shadowIndirectPipeline;
+        private PipelineLayout _shadowIndirectLayout;
+        private DescriptorSetLayout _shadowIndirectSetLayout;
+        private readonly DescriptorSet[] _shadowIndirectSets = new DescriptorSet[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _shadowIndirectInstanceBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private readonly Virtual3D.Graphics.GPUBuffer?[] _shadowIndirectCmdBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
+        private readonly List<ShadowIndirectInstance> _shadowIndirectInstances = new();
+        private readonly List<DrawIndexedIndirectCommand> _shadowIndirectCmds = new();
+        private readonly List<BoundingBox> _shadowIndirectAabbs = new();
+        private readonly List<BoundingBox> _shadowTranslucentAabbs = new();
+        private readonly List<DrawIndexedIndirectCommand> _shadowFaceCmds = new();
+        private Virtual3D.Graphics.GPUBuffer? _shadowFaceCmdBuffer;
+        private int _shadowFaceCmdCursor;
+        private int _shadowFaceCmdCapacity;
+        private readonly ulong[] _shadowIndirectSig = new ulong[2];
+        private readonly bool[] _shadowIndirectSlotValid = new bool[2];
+        private readonly int[] _shadowIndirectCachedDraws = new int[2];
+        private readonly int[] _shadowIndirectCachedTranslucent = new int[2];
+        private bool _deferredShadedNative;
         private bool _rainHeightCaptureAllOpaque;
         private float _rainHeightYTop;
         private float _rainHeightYBottom;
@@ -123,6 +148,8 @@ namespace Virtual3D.Draw
         private bool[] _shadowsDirty = new bool[2] { true, true };
         // Indexed by ShadowMapIdx; must cover VSM MaxLights (64), not the old hard-coded 16.
         private const int MaxShadowSlots = (int)VsmSettings.MaxLights;
+        /// <summary>Perspective near for point-light cube faces. Keep in sync with shadow_*.vert.</summary>
+        private const float PointShadowNearPlane = 0.05f;
         private Vector3[] _lastShadowLightPos = new Vector3[MaxShadowSlots];
         private float[] _lastShadowLightRange = new float[MaxShadowSlots];
         private uint[] _lastShadowLightRes = new uint[MaxShadowSlots];
@@ -145,6 +172,120 @@ namespace Virtual3D.Draw
         private int _shadowCasterListFrame = -1;
         private Matrix4 _shadowFrustumKey = Matrix4.Zero;
         private Frustum _shadowFrustum = new();
+
+        private enum SceneGpuStamp : uint
+        {
+            CsmStart = 0,
+            CsmEnd = 1,
+            WaterReflectStart = 2,
+            WaterReflectEnd = 3,
+            WaterRefractStart = 4,
+            WaterRefractEnd = 5,
+            DeferredStart = 6,
+            DeferredEnd = 7,
+            Count = 8
+        }
+
+        private QueryPool[] _sceneGpuQueryPools = new QueryPool[2];
+        private bool _sceneGpuTimestampsReady;
+        private float _sceneGpuTimestampPeriodNs;
+        private bool[] _sceneGpuQueryPending = new bool[2];
+
+        private void EnsureSceneGpuTimestamps()
+        {
+            if (_sceneGpuTimestampsReady || _sceneGpuQueryPools[0].Handle != 0)
+                return;
+
+            _vk.GetPhysicalDeviceProperties(_rt.Context.PhysicalDevice, out PhysicalDeviceProperties props);
+            _sceneGpuTimestampPeriodNs = props.Limits.TimestampPeriod;
+            uint familyCount = 0;
+            _vk.GetPhysicalDeviceQueueFamilyProperties(_rt.Context.PhysicalDevice, &familyCount, null);
+            if (familyCount == 0 || _rt.Context.QueueFamilyIndex >= familyCount || _sceneGpuTimestampPeriodNs <= 0f)
+                return;
+
+            var families = new QueueFamilyProperties[familyCount];
+            fixed (QueueFamilyProperties* pFamilies = families)
+                _vk.GetPhysicalDeviceQueueFamilyProperties(_rt.Context.PhysicalDevice, &familyCount, pFamilies);
+            if (families[_rt.Context.QueueFamilyIndex].TimestampValidBits == 0)
+                return;
+
+            for (int i = 0; i < _sceneGpuQueryPools.Length; i++)
+            {
+                var info = new QueryPoolCreateInfo
+                {
+                    SType = StructureType.QueryPoolCreateInfo,
+                    QueryType = QueryType.Timestamp,
+                    QueryCount = (uint)SceneGpuStamp.Count
+                };
+                _vk.CreateQueryPool(_device, &info, null, out _sceneGpuQueryPools[i]);
+            }
+            _sceneGpuTimestampsReady = _sceneGpuQueryPools[0].Handle != 0;
+        }
+
+        private void ResetSceneGpuQueries(CommandBuffer cmd)
+        {
+            EnsureSceneGpuTimestamps();
+            if (!_sceneGpuTimestampsReady)
+                return;
+            var pool = _sceneGpuQueryPools[_frameIndex];
+            if (pool.Handle == 0)
+                return;
+            Hal(cmd).ResetQueryPool((nint)(long)pool.Handle, 0, (uint)SceneGpuStamp.Count);
+            _sceneGpuQueryPending[_frameIndex] = true;
+        }
+
+        private void WriteSceneGpuStamp(CommandBuffer cmd, SceneGpuStamp stamp)
+        {
+            if (!_sceneGpuTimestampsReady || !_sceneGpuQueryPending[_frameIndex])
+                return;
+            var pool = _sceneGpuQueryPools[_frameIndex];
+            if (pool.Handle == 0)
+                return;
+            var stage = stamp is SceneGpuStamp.CsmEnd or SceneGpuStamp.WaterReflectEnd
+                or SceneGpuStamp.WaterRefractEnd or SceneGpuStamp.DeferredEnd
+                ? Virtual3D.Graphics.PipelineStageMask.AllCommands
+                : Virtual3D.Graphics.PipelineStageMask.TopOfPipe;
+            Hal(cmd).WriteTimestamp(stage, (nint)(long)pool.Handle, (uint)stamp);
+        }
+
+        private void WriteSceneGpuSpan(CommandBuffer cmd, SceneGpuStamp start, SceneGpuStamp end)
+        {
+            WriteSceneGpuStamp(cmd, start);
+            WriteSceneGpuStamp(cmd, end);
+        }
+
+        private unsafe void CaptureSceneGpuTimestamps(int frameIdx)
+        {
+            if (!_sceneGpuTimestampsReady || !_sceneGpuQueryPending[frameIdx])
+                return;
+            var pool = _sceneGpuQueryPools[frameIdx];
+            if (pool.Handle == 0)
+                return;
+
+            ulong* timestamps = stackalloc ulong[(int)SceneGpuStamp.Count];
+            Result result = _vk.GetQueryPoolResults(
+                _device, pool, 0, (uint)SceneGpuStamp.Count,
+                (nuint)(sizeof(ulong) * (int)SceneGpuStamp.Count),
+                timestamps, (ulong)sizeof(ulong),
+                QueryResultFlags.QueryResult64Bit);
+            _sceneGpuQueryPending[frameIdx] = false;
+            if (result != Result.Success)
+                return;
+
+            double Ms(SceneGpuStamp a, SceneGpuStamp b)
+            {
+                ulong start = timestamps[(int)a];
+                ulong end = timestamps[(int)b];
+                if (end <= start || _sceneGpuTimestampPeriodNs <= 0f)
+                    return 0.0;
+                return (end - start) * _sceneGpuTimestampPeriodNs / 1_000_000.0;
+            }
+
+            Profiler.SetGpuMs("GPU: CSM", Ms(SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd));
+            Profiler.SetGpuMs("GPU: Water Reflect", Ms(SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd));
+            Profiler.SetGpuMs("GPU: Water Refract", Ms(SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd));
+            Profiler.SetGpuMs("GPU: Deferred", Ms(SceneGpuStamp.DeferredStart, SceneGpuStamp.DeferredEnd));
+        }
 
         private Matrix4 _lastClusterView = Matrix4.Identity;
         private Matrix4 _lastClusterProj = Matrix4.Identity;
@@ -1717,8 +1858,17 @@ namespace Virtual3D.Draw
             ClearVolumetricFroxels(cmd);
         }
 
-        private void RenderSkybox(CommandBuffer cmd, Matrix4 proj, Matrix4 view)
+        private void RenderSkybox(
+            CommandBuffer cmd, Matrix4 proj, Matrix4 view,
+            ImageView targetView = default, int targetWidth = 0, int targetHeight = 0,
+            bool disableVolumetricFog = false)
         {
+            int renderWidth = targetWidth > 0 ? targetWidth : _rt.RenderWidth;
+            int renderHeight = targetHeight > 0 ? targetHeight : _rt.RenderHeight;
+            ImageView renderView = targetView.Handle != 0
+                ? targetView
+                : HalImageView(GBuffer.ColorView);
+
             // Sky coverage samples depth — make both 1× and MSAA depth readable.
             TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
                 ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
@@ -1731,7 +1881,7 @@ namespace Virtual3D.Draw
             var colorAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
-                ImageView = HalImageView(GBuffer.ColorView),
+                ImageView = renderView,
                 ImageLayout = ImageLayout.General,
                 LoadOp = AttachmentLoadOp.Load,
                 StoreOp = AttachmentStoreOp.Store
@@ -1740,7 +1890,7 @@ namespace Virtual3D.Draw
             var renderingInfo = new RenderingInfo
             {
                 SType = StructureType.RenderingInfo,
-                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)renderWidth, (uint)renderHeight)),
                 LayerCount = 1,
                 ColorAttachmentCount = 1,
                 PColorAttachments = &colorAttachment
@@ -1750,9 +1900,9 @@ namespace Virtual3D.Draw
             Hal(cmd).BindPipeline(_halSkyboxPipeline);
 
             // Same Y-flipped viewport as mesh/terrain so TAA projection jitter matches the scene.
-            var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
+            var viewport = new Viewport(0, renderHeight, renderWidth, -renderHeight, 0, 1);
             SetViewport(cmd, in viewport);
-            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+            var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)renderWidth, (uint)renderHeight));
             SetScissor(cmd, in scissor);
 
             var ds = _skyboxDescriptorSets[_frameIndex];
@@ -1766,11 +1916,11 @@ namespace Virtual3D.Draw
             {
                 Projection = proj,
                 View = SkyViewBasis(view),
-                Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
+                Resolution = new Vector2(renderWidth, renderHeight),
                 // A cut used to force this to 0 so a stale T=0 volume could not black
                 // the sky. That also skipped fog, so an upward HDR look tonemapped white.
                 // History is already dropped; this draw samples the integrate from this view.
-                FroxelGridZ = colorSky
+                FroxelGridZ = disableVolumetricFog || colorSky
                     ? 0
                     : (Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0),
                 EnvironmentMode = envMode,
@@ -1824,15 +1974,11 @@ namespace Virtual3D.Draw
 
         private static OpenTK.Mathematics.Vector3 EffectiveEmissiveColor(MaterialPBR pbr)
         {
-            MaterialPBR.EnsureEmissiveDefaults(pbr);
             return pbr.EmissiveColor;
         }
 
         private static bool MaterialHasEmissive(MaterialPBR pbr)
         {
-            MaterialPBR.EnsureEmissiveDefaults(pbr);
-            if (pbr.EmissiveMap != null)
-                return true;
             var e = pbr.EmissiveColor;
             return e.X > 0.001f || e.Y > 0.001f || e.Z > 0.001f;
         }
@@ -3056,7 +3202,8 @@ namespace Virtual3D.Draw
             Virtual3D.Graphics.PrimitiveTopology topology = Virtual3D.Graphics.PrimitiveTopology.TriangleList,
             bool depthBiasEnable = false,
             float depthBiasConstant = 0f,
-            float depthBiasSlope = 0f)
+            float depthBiasSlope = 0f,
+            bool disableDepthClip = false)
         {
             using var vertModule = Graphics!.CreateShaderModule(vertCode);
             using var fragModule = Graphics.CreateShaderModule(fragCode);
@@ -3128,6 +3275,7 @@ namespace Virtual3D.Draw
                 DepthBiasEnable = depthBiasEnable,
                 DepthBiasConstant = depthBiasConstant,
                 DepthBiasSlope = depthBiasSlope,
+                DisableDepthClip = disableDepthClip,
                 FrontFace = Virtual3D.Graphics.FrontFace.CounterClockwise,
                 SampleCount = sampleCount > 0 ? sampleCount : 1
             });
@@ -3182,6 +3330,29 @@ namespace Virtual3D.Draw
             public uint VsmVirtualParams; // low 16 = virtual res, high 16 = tiles per axis
             /// <summary>0 = opaque (write white T), 1 = transparent tinted transmittance.</summary>
             public int TranslucentCaster;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ShadowIndirectInstance
+        {
+            public Matrix4 Model;
+            public ulong VertexAddress;
+            public int AlbedoMapIdx;
+            public int Pad;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ShadowIndirectPush
+        {
+            public Matrix4 View;
+            public Matrix4 Proj;
+            public Vector3 LightPos;
+            public float FarPlane;
+            public int LightType;
+            // Point-light cube face axis (unit). Zero for spot and directional maps.
+            public float FaceX;
+            public float FaceY;
+            public float FaceZ;
         }
 
         public static uint PackVsmVirtTileXY(uint x, uint y) => x | (y << 16);
@@ -4062,6 +4233,7 @@ namespace Virtual3D.Draw
             };
 
             _vk.CreateDescriptorPool(_device, &poolInfo, null, out _descriptorPool);
+            InitShadowIndirectPipeline();
             InitVRSPipeline();
         }
 
@@ -4637,7 +4809,8 @@ namespace Virtual3D.Draw
 
             _halShadowPipeline = CreateGraphicsPipeline(vertCode, fragCode, new[] { _rt.TextureDescriptorSetLayout }, 0, true, true,
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ShadowPushConstants) } },
-                cull: Virtual3D.Graphics.CullMode.None);
+                cull: Virtual3D.Graphics.CullMode.None,
+                disableDepthClip: false);
             _shadowPipeline = ((PipelineStateVK)_halShadowPipeline).VkPipeline;
 
             // Spot / directional 2D shadows: separate view+proj + flipped viewport
@@ -4938,7 +5111,7 @@ namespace Virtual3D.Draw
             var renderingInfo = new RenderingInfo
             {
                 SType = StructureType.RenderingInfo,
-                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)ActiveRasterWidth, (uint)ActiveRasterHeight)),
                 LayerCount = 1,
                 ColorAttachmentCount = 1,
                 PColorAttachments = basicAttachments,
@@ -4968,10 +5141,13 @@ namespace Virtual3D.Draw
 
                 bool visWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
                     && _halVisWireframePipeline != null;
-                bool visRecordedByRust = !_waterPlanarPassActive
+                bool nativeVis = !useMsaa && !visWireframe && !hasOdoDraws
+                    && VirtualRenderNative.UsesNative(VirtualRenderNative.PassVisBuffer);
+                bool visRecordedByNative = nativeVis && TryRecordVisBufferNative(cmd, view, vulkanProj);
+                bool visRecordedByRust = !visRecordedByNative && !_waterPlanarPassActive
                     && !useMsaa && !hasOdoDraws && !visWireframe && TryRecordVisBufferRust(cmd, view, vulkanProj);
 
-                if (!visRecordedByRust)
+                if (!visRecordedByNative && !visRecordedByRust)
                 {
                     // MSAA vis uses inline SampleZero resolve — HAL BeginRendering drops Resolve* fields.
                     if (useMsaa)
@@ -4979,9 +5155,9 @@ namespace Virtual3D.Draw
                     else
                         BeginHalRendering(cmd, &renderingInfo);
 
-                    var viewport = new Viewport(0, (float)_rt.RenderHeight, (float)_rt.RenderWidth, -(float)_rt.RenderHeight, 0, 1);
+                    var viewport = new Viewport(0, (float)ActiveRasterHeight, (float)ActiveRasterWidth, -(float)ActiveRasterHeight, 0, 1);
                     SetViewport(cmd, in viewport);
-                    var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
+                    var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)ActiveRasterWidth, (uint)ActiveRasterHeight));
                     SetScissor(cmd, in scissor);
 
                     var push = new VisPushConstants
@@ -5046,11 +5222,18 @@ namespace Virtual3D.Draw
             else
             {
                 // Empty pass — still need a valid render pass for transitions / clears.
-                if (useMsaa)
-                    Hal(cmd).BeginRenderingRaw(&renderingInfo);
-                else
-                    BeginHalRendering(cmd, &renderingInfo);
-                Hal(cmd).EndRendering();
+                bool visWireframe = GameRenderer.ViewportRenderMode == ViewportRenderMode.Wireframe
+                    && _halVisWireframePipeline != null;
+                bool nativeVis = !useMsaa && !visWireframe && !hasOdoDraws
+                    && VirtualRenderNative.UsesNative(VirtualRenderNative.PassVisBuffer);
+                if (!(nativeVis && TryRecordVisBufferNative(cmd, view, vulkanProj)))
+                {
+                    if (useMsaa)
+                        Hal(cmd).BeginRenderingRaw(&renderingInfo);
+                    else
+                        BeginHalRendering(cmd, &renderingInfo);
+                    Hal(cmd).EndRendering();
+                }
                 _lastOdoRasterPath = "none";
             }
 
@@ -7473,9 +7656,15 @@ namespace Virtual3D.Draw
                 Console.WriteLine("[VulkanRaster] HalfResResolve requested but G-buffer upsample pipelines are not ready — using full-res resolve.");
             }
             bool halfRes = GameRenderer.HalfResShading && _halfResPipelinesReady;
-            int passW = halfResResolve ? _rt.HalfRenderWidth : _rt.RenderWidth;
-            int passH = halfResResolve ? _rt.HalfRenderHeight : _rt.RenderHeight;
-            uint visScale = halfResResolve ? 2u : 1u;
+            int passW = _waterPlanarPassActive && _waterPlanarW > 0
+                ? _waterPlanarW
+                : (halfResResolve ? _rt.HalfRenderWidth : _rt.RenderWidth);
+            int passH = _waterPlanarPassActive && _waterPlanarH > 0
+                ? _waterPlanarH
+                : (halfResResolve ? _rt.HalfRenderHeight : _rt.RenderHeight);
+            // 0 = vis was written 1:1 into the top-left of the full vis image (planar quarter).
+            // Half-res resolve still scales (2) onto the full vis image.
+            uint visScale = _waterPlanarPassActive ? 0u : (halfResResolve ? 2u : 1u);
             var passScreenSize = new Vector2(passW, passH);
 
             // Resolve writes to these images, they should already be in General layout from the start of
@@ -7503,7 +7692,14 @@ namespace Virtual3D.Draw
                 0,  0, 0.5f,   0,
                 0,  0, 0.5f,   1
             );
-            var vProj = Renderer.ApplyProjectionJitter(proj * zRemap, Renderer.CurrentJitter);
+            // Planar visibility was rasterized with passVulkanProj (no TAA jitter).
+            // Resolve must reconstruct rays with that exact projection. Mixing the
+            // main camera's changing Halton jitter into this pass warped reflected
+            // geometry while the sky (which bypasses resolve) stayed stable.
+            var resolveJitter = _waterPlanarPassActive ? Vector2.Zero : Renderer.CurrentJitter;
+            var vProj = _waterPlanarPassActive
+                ? vulkanProj
+                : Renderer.ApplyProjectionJitter(proj * zRemap, resolveJitter);
 
             var resolveData = new ResolveData
             {
@@ -7530,8 +7726,10 @@ namespace Virtual3D.Draw
             // Dynamic state is set on the command buffer here so that both the Rust and C# recording
             // paths satisfy VUID-vkCmdDraw-None-07840 (dynamic cull mode / depth test / depth write).
             SetGraphicsDepthCullState(cmd, false, false, CullModeFlags.None);
-            bool resolveByRust = !_waterPlanarPassActive && !HasOdoCandidates && !viewportWireframe && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
-            if (!resolveByRust)
+            bool resolveByNative = VirtualRenderNative.UsesNative(VirtualRenderNative.PassResolve)
+                && TryRecordResolveNative(cmd, halfResResolve, passW, passH, visScale, tileSkip, odoWireframeTint, viewportWireframe);
+            bool resolveByRust = !resolveByNative && !_waterPlanarPassActive && !HasOdoCandidates && !viewportWireframe && GameRenderer.ViewportRenderMode != ViewportRenderMode.Shaded && TryRecordResolveRust(cmd, halfResResolve, passW, passH, visScale, tileSkip);
+            if (!resolveByNative && !resolveByRust)
             {
                 BeginHalRendering(cmd, &renderingInfo);
                 Hal(cmd).BindPipeline(_halResolvePipeline);
@@ -7546,7 +7744,7 @@ namespace Virtual3D.Draw
                 var stdPush = new ResolvePushConstants
                 {
                     uScreenSize = passScreenSize,
-                    uJitter = Renderer.CurrentJitter,
+                    uJitter = resolveJitter,
                     uTargetMaterialIndex = uint.MaxValue,
                     uVisSampleScale = visScale,
                     uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u) | (viewportWireframe ? GameRenderer.ViewportWireframeResolveBit : 0u),
@@ -7624,7 +7822,7 @@ namespace Virtual3D.Draw
                 var customPush = new ResolvePushConstants
                 {
                     uScreenSize = passScreenSize,
-                    uJitter = Renderer.CurrentJitter,
+                    uJitter = resolveJitter,
                     uTargetMaterialIndex = batchAllMaterials ? uint.MaxValue : matIdx,
                     uVisSampleScale = visScale,
                     uEnableTileSkip = tileSkip | (odoWireframeTint ? 2u : 0u) | (viewportWireframe ? GameRenderer.ViewportWireframeResolveBit : 0u),
@@ -7653,7 +7851,10 @@ namespace Virtual3D.Draw
             }
 
             Profiler.BeginSample("VK: Hi-Z Pyramid");
-            GenerateHiZPyramid(cmd);
+            if (TryRecordHiZNative(cmd))
+                Profiler.MarkNative("VK: Hi-Z Pyramid");
+            else
+                GenerateHiZPyramid(cmd);
             Profiler.EndSample("VK: Hi-Z Pyramid");
 
             // Freeze mip0 linear depth for Bloom PP before the next overlapped frame clears it.
@@ -7758,12 +7959,12 @@ namespace Virtual3D.Draw
             {
                 InverseProjection = invProj,
                 InverseView = invView,
-                Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                Jitter = Renderer.CurrentJitter,
+                Resolution = new Vector2(ActiveRasterWidth, ActiveRasterHeight),
+                Jitter = _waterPlanarPassActive ? Vector2.Zero : Renderer.CurrentJitter,
                 Near = _currentNear,
                 Far = _currentFar,
-                GridSize = _gridSize,
-                FroxelGridZ = Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0,
+                GridSize = ActiveClusterGrid,
+                FroxelGridZ = (!_waterPlanarPassActive && Renderer.EnableVolumetricFog) ? VulkanRTManager.FroxelDepth : 0,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
                 LightCount = _currentLightCount,
@@ -7771,7 +7972,13 @@ namespace Virtual3D.Draw
                 View = view
             };
 
-            // 1. Generate Clusters every frame â€” AABBs are view-space (camera-dependent)
+            if (TryRecordClusterNative(cmd, frameIdx, in push))
+            {
+                if (!_waterPlanarPassActive)
+                    Profiler.MarkNative("VK: Cluster Compute");
+                return;
+            }
+            // 1. Generate Clusters every frame — AABBs are view-space (camera-dependent)
             {
                 var dsGen = _clusterDescriptorSets[frameIdx];
                 Hal(cmd).BindComputePipeline(_halClusterGenPipeline);
@@ -7879,6 +8086,7 @@ namespace Virtual3D.Draw
 
         private void RenderClusteredLightingECSShading(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj, Matrix4 invProj, Matrix4 invView, Vector3 cameraPos)
         {
+            _deferredShadedNative = false;
             bool halfRes = !_waterPlanarPassActive && GameRenderer.HalfResShading && _halfResPipelinesReady;
 
             // Descriptor sets are updated before binding in RenderECS (G-buffer after resolve, VSM shadow after raster).
@@ -7894,8 +8102,12 @@ namespace Virtual3D.Draw
                 return;
 
             // C# fallback (required for game-mode VRS or when Rust is unavailable).
-            int passW = halfRes ? _rt.HalfRenderWidth : _rt.RenderWidth;
-            int passH = halfRes ? _rt.HalfRenderHeight : _rt.RenderHeight;
+            int passW = _waterPlanarPassActive && _waterPlanarW > 0
+                ? _waterPlanarW
+                : (halfRes ? _rt.HalfRenderWidth : _rt.RenderWidth);
+            int passH = _waterPlanarPassActive && _waterPlanarH > 0
+                ? _waterPlanarH
+                : (halfRes ? _rt.HalfRenderHeight : _rt.RenderHeight);
 
             var push = new ClusterPushConstants
             {
@@ -7905,7 +8117,7 @@ namespace Virtual3D.Draw
                 Jitter = _waterPlanarPassActive ? Vector2.Zero : Renderer.CurrentJitter,
                 Near = _currentNear,
                 Far = _currentFar,
-                GridSize = _gridSize,
+                GridSize = _waterPlanarPassActive ? ActiveClusterGrid : _gridSize,
                 FroxelGridZ = (!_waterPlanarPassActive && Renderer.EnableVolumetricFog) ? VulkanRTManager.FroxelDepth : 0,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
@@ -7918,6 +8130,12 @@ namespace Virtual3D.Draw
                 ? _overrideLitColorView
                 : (halfRes ? _rt.HalfLitView : _rt.RenderColorView);
             bool clearLit = halfRes || _overrideLitColorView.Handle != 0;
+
+            if (!vrsNeeded && TryRecordDeferredNative(cmd, in push, litView, passW, passH, clearLit))
+            {
+                _deferredShadedNative = true;
+                return;
+            }
 
             var colorAttachment = new RenderingAttachmentInfo
             {
@@ -8007,6 +8225,7 @@ namespace Virtual3D.Draw
                 Profiler.BeginSample("ODO: Readback + Profile");
                 CaptureCompletedOdoGpuStats(_frameIndex);
                 CaptureCompletedOdoGpuProfile(_frameIndex);
+                CaptureSceneGpuTimestamps(_frameIndex);
                 Profiler.EndSample("ODO: Readback + Profile");
             }
 
@@ -8117,6 +8336,7 @@ namespace Virtual3D.Draw
 
             GatherForwardEntities(registry, visibleEntities);
             GatherTransparentUserEntities(registry, visibleEntities);
+            GatherTransparentPbrEntities(registry, visibleEntities);
             GatherRefractionUserEntities(registry, visibleEntities);
             RefreshWaterSurfacesActive();
             _rasterVisibleEntitiesScratch.Clear();
@@ -8214,12 +8434,15 @@ namespace Virtual3D.Draw
             Profiler.EndSample("VK: Wait For Compute GPU");
 
             Profiler.BeginSample("VK: Update Descriptors");
+            _descNativeThisSample = false;
+            _descCsharpThisSample = false;
             // 1. Assign shadow indices and upload light data
             PreUpdateShadowsECS(activeLightIndices, registry);
             _rt.UpdateLightBuffer(registry);
 
             // 2. Update GPU resources (descriptors)
-            _rt.UpdateDescriptors();
+            if (_rt.UpdateDescriptors())
+                _descCsharpThisSample = true;
 
             // Light/shadow/volumetric bindings change frequently — refresh every frame.
             UpdateClusterDescriptorSet(_frameIndex);
@@ -8232,6 +8455,8 @@ namespace Virtual3D.Draw
             int staticDescriptorUpdatesSkipped = 0;
             UpdateStaticRasterDescriptors(_frameIndex, ref staticDescriptorUpdatesSkipped);
             Profiler.SetContext("DescriptorUpdatesSkipped", staticDescriptorUpdatesSkipped);
+            if (_descNativeThisSample && !_descCsharpThisSample)
+                Profiler.MarkNative("VK: Update Descriptors");
 
             Profiler.EndSample("VK: Update Descriptors");
 
@@ -8313,6 +8538,7 @@ namespace Virtual3D.Draw
             try
             {
             Hal(cmd).Begin();
+            ResetSceneGpuQueries(cmd);
             // Raster skinning runs on the graphics queue (same CB as visibility + VSM shadows)
             // so skinned SSBO writes are visible without cross-queue sync. Async-compute skinning
             // was introduced during the render-graph work and broke skeletal draws on some paths.
@@ -8356,8 +8582,8 @@ namespace Virtual3D.Draw
             _rt.UpdateLightBuffer(registry);
             Profiler.EndSample("VK: Shadow Pass");
 
-            // Planar water frames reuse vis/resolve/clustered lighting (same lit look as the scene).
-            // Must run before the main visibility pass — they overwrite the G-buffer.
+            // Direct planar water frames: ambient/base geometry plus additive light passes.
+            // They own their color/depth targets and never touch the main G-buffer.
             if (!minimalPreview && hasSceneGeo && _waterSurfacesActive)
             {
                 Profiler.BeginSample("VK: Water Planar");
@@ -8375,6 +8601,11 @@ namespace Virtual3D.Draw
                     _overrideLitColorView = default;
                 }
                 Profiler.EndSample("VK: Water Planar");
+            }
+            else
+            {
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd);
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
             }
 
             if (hasSceneGeo)
@@ -8448,13 +8679,18 @@ namespace Virtual3D.Draw
             }
 
             Profiler.BeginSample("VK: Deferred Shading");
+            WriteSceneGpuStamp(cmd, SceneGpuStamp.DeferredStart);
             RenderClusteredLightingECSShading(cmd, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
-            if (!minimalPreview && GameRenderer.HalfResShading && _halfResPipelinesReady)
+            WriteSceneGpuStamp(cmd, SceneGpuStamp.DeferredEnd);
+            bool lightingUpsample = !minimalPreview && GameRenderer.HalfResShading && _halfResPipelinesReady;
+            if (lightingUpsample)
             {
                 Profiler.BeginSample("VK: Lighting Upsample");
                 RenderHalfResLightingUpsample(cmd);
                 Profiler.EndSample("VK: Lighting Upsample");
             }
+            if (_deferredShadedNative && !lightingUpsample)
+                Profiler.MarkNative("VK: Deferred Shading");
             Profiler.EndSample("VK: Deferred Shading");
 
             Profiler.BeginSample("VK: Material Forward");
@@ -8477,6 +8713,7 @@ namespace Virtual3D.Draw
             {
                 // Empty editor viewport: skip vis/resolve/GTAO/deferred/particles/clouds.
                 // Those full-screen passes were GPU-syncing SceneView (and the whole editor) to ~60 FPS.
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.DeferredStart, SceneGpuStamp.DeferredEnd);
                 ClearEmptyViewportTargets(cmd);
                 TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
             }
@@ -9269,8 +9506,11 @@ namespace Virtual3D.Draw
 
                 TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, _shadowCubemapLayouts[i], ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit, 1, 6);
                 _shadowCubemapLayouts[i] = ImageLayout.DepthStencilAttachmentOptimal;
-                TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, _shadowColorCubemapLayouts[i], ImageLayout.ColorAttachmentOptimal, ImageAspectFlags.ColorBit, 1, 6);
-                _shadowColorCubemapLayouts[i] = ImageLayout.ColorAttachmentOptimal;
+                // Legacy graph path has no Transparent Path casters — one white clear, skip 6 color passes.
+                TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, _shadowColorCubemapLayouts[i], ImageLayout.TransferDstOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                ClearColorImageWhite(cmd, cubemap.ColorImage, 6);
+                TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                _shadowColorCubemapLayouts[i] = ImageLayout.ShaderReadOnlyOptimal;
 
                 var lightPos = light.Owner?.WorldPosition ?? Vector3.Zero;
                 float far = Math.Max(light.Range, 0.11f);
@@ -9280,7 +9520,7 @@ namespace Virtual3D.Draw
                     0, 0, 0.5f, 0,
                     0, 0, 0.5f, 1
                 );
-                var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, 0.1f, far * 1.5f) * zRemap;
+                var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, PointShadowNearPlane, far * 1.5f) * zRemap;
 
                 Vector3[] targets = { 
                     lightPos + Vector3.UnitX, lightPos - Vector3.UnitX, 
@@ -9310,34 +9550,9 @@ namespace Virtual3D.Draw
                     SetScissor(cmd, in scissor);
                     foreach (var root in graph.Roots) RenderNodeShadowRecursive(cmd, root, push);
                     Hal(cmd).EndRendering();
-
-                    var colorAttachment = new RenderingAttachmentInfo
-                    {
-                        SType = StructureType.RenderingAttachmentInfo,
-                        ImageView = cubemap.ColorFaceViews[f],
-                        ImageLayout = ImageLayout.ColorAttachmentOptimal,
-                        LoadOp = AttachmentLoadOp.Clear,
-                        StoreOp = AttachmentStoreOp.Store,
-                        ClearValue = new ClearValue { Color = new ClearColorValue(1f, 1f, 1f, 1f) }
-                    };
-                    var depthLoad = new RenderingAttachmentInfo { SType = StructureType.RenderingAttachmentInfo, ImageView = cubemap.FaceViews[f], ImageLayout = ImageLayout.DepthStencilAttachmentOptimal, LoadOp = AttachmentLoadOp.Load, StoreOp = AttachmentStoreOp.Store, ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) } };
-                    var colorInfo = new RenderingInfo
-                    {
-                        SType = StructureType.RenderingInfo,
-                        RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024)),
-                        LayerCount = 1,
-                        ColorAttachmentCount = 1,
-                        PColorAttachments = &colorAttachment,
-                        PDepthAttachment = &depthLoad
-                    };
-                    BeginHalRendering(cmd, &colorInfo);
-                    // Legacy graph path has no Transparent Path casters — leave color white.
-                    Hal(cmd).EndRendering();
                 }
                 TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
                 _shadowCubemapLayouts[i] = ImageLayout.ShaderReadOnlyOptimal;
-                TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.ColorAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
-                _shadowColorCubemapLayouts[i] = ImageLayout.ShaderReadOnlyOptimal;
                 _shadowsDirty[0] = true;
                 _shadowsDirty[1] = true;
             }
@@ -9378,6 +9593,10 @@ namespace Virtual3D.Draw
 
         private void DrawShadowCastersECS(CommandBuffer cmd, in ShadowPushConstants basePush, ECSRegistry registry, Vector3 lightPos, float shadowRange)
         {
+            // Translucent color cubes are still the C# walker. They must not hide the
+            // opaque indirect draws, which are what the (C++) tag is measuring.
+            if (_pointShadowCasterFilter != PointShadowCasterFilter.TranslucentOnly)
+                _shadowCpuCasterDraws++;
             EnsureShadowCasterEntityList(registry);
 
             var viewProj = basePush.View * basePush.Proj;
@@ -9438,7 +9657,8 @@ namespace Virtual3D.Draw
                 currentPush.Model = entityTransform.WorldMatrix;
 
                 // Dual-map filter: opaque depth vs translucent color vs skip-translucent for CSM/VSM.
-                bool isTranslucent = renderable.Material is UserMaterial umFilter && umFilter.UsesAlphaBlend;
+                bool isTranslucent = (renderable.Material is UserMaterial umFilter && umFilter.UsesAlphaBlend)
+                    || (renderable.Material is MaterialPBR pbrTrans && pbrTrans.Transparent);
                 if (_pointShadowCasterFilter == PointShadowCasterFilter.OpaqueOnly && isTranslucent)
                     continue;
                 if (_pointShadowCasterFilter == PointShadowCasterFilter.TranslucentOnly && !isTranslucent)
@@ -9753,6 +9973,8 @@ namespace Virtual3D.Draw
                 // Transparent Path only casts into translucent color cubes (dual-map pass 2).
                 if (renderable.Material is UserMaterial skipUm && skipUm.UsesAlphaBlend)
                     continue;
+                if (renderable.Material is MaterialPBR skipPbr && skipPbr.Transparent)
+                    continue;
 
                 var currentPush = basePush;
                 currentPush.Model = entityTransform.WorldMatrix;
@@ -9886,6 +10108,9 @@ namespace Virtual3D.Draw
 
         private void RenderShadowsECS(CommandBuffer cmd, List<int> lightIndices, ECSRegistry registry)
         {
+            _shadowCpuCasterDraws = 0;
+            _shadowIndirectUsed = false;
+            _shadowIndirectReady = false;
             if (_appliedShadow2DViewportConvention != Shadow2DViewportConvention)
             {
                 Array.Fill(_shadowMapValid, false);
@@ -9901,6 +10126,7 @@ namespace Virtual3D.Draw
             if (vsmEnabled && !mixedMode && !csmDirectional)
             {
                 Profiler.SetContext("ShadowMapsSkipped", lightIndices.Count);
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
                 return;
             }
 
@@ -9912,10 +10138,15 @@ namespace Virtual3D.Draw
             );
 
             int shadowMapsSkipped = 0;
+            int pointShadowDepthFacesSkipped = 0;
+            int pointShadowColorFacesSkipped = 0;
+            bool csmGpuStamped = false;
 
             // Traditional spot/dir maps cache by light params only. When casters move, force redraw
             // (VSM points already handle this via DemandPagesForDynamicShadowCasters).
             InvalidateTraditionalShadowMapsIfCastersMoved(registry);
+            PrepareShadowIndirect(registry);
+            EnsurePointFaceIndirectCapacity();
 
             for (int i = 0; i < lightIndices.Count; i++)
             {
@@ -9941,8 +10172,8 @@ namespace Virtual3D.Draw
                 uint shadowRes = (uint)Math.Clamp(light.ShadowResolution > 0 ? light.ShadowResolution : 1024, 256, 8192);
                 if (light.Type == Light3DType.Directional && !_minimalToolPreview && GameRenderer.EnableDirectionalCSM)
                 {
-                    uint atlas = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 8192);
-                    shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlas), 4096, 8192);
+                    uint atlas = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
+                    shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlas), 2048, 8192);
                 }
                 int slot = light.ShadowMapIdx;
 
@@ -9969,13 +10200,29 @@ namespace Virtual3D.Draw
                     TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, shadowOldLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit, 1, 6);
                     _shadowCubemapLayouts[slot] = ImageLayout.DepthStencilAttachmentOptimal;
 
-                    var colorOldLayout = _shadowColorCubemapLayouts[slot];
-                    TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, colorOldLayout, ImageLayout.ColorAttachmentOptimal, ImageAspectFlags.ColorBit, 1, 6);
-                    _shadowColorCubemapLayouts[slot] = ImageLayout.ColorAttachmentOptimal;
+                    // No Transparent Path casters: one white clear for the whole cube, skip 6 color passes.
+                    bool needTranslucentFaces = _shadowTranslucentCasterCount > 0;
+                    if (needTranslucentFaces)
+                    {
+                        var colorOldLayout = _shadowColorCubemapLayouts[slot];
+                        TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, colorOldLayout, ImageLayout.ColorAttachmentOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                        _shadowColorCubemapLayouts[slot] = ImageLayout.ColorAttachmentOptimal;
+                    }
+                    else
+                    {
+                        var colorOldLayout = _shadowColorCubemapLayouts[slot];
+                        TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, colorOldLayout, ImageLayout.TransferDstOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                        ClearColorImageWhite(cmd, cubemap.ColorImage, 6);
+                        TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                        _shadowColorCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
+                    }
 
-                    var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, 0.1f, far * 1.5f) * zRemap;
+                    var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, PointShadowNearPlane, far * 1.5f) * zRemap;
                     Vector3[] targets = { lightPos + Vector3.UnitX, lightPos - Vector3.UnitX, lightPos + Vector3.UnitY, lightPos - Vector3.UnitY, lightPos + Vector3.UnitZ, lightPos - Vector3.UnitZ };
                     Vector3[] ups = { -Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitY, -Vector3.UnitY };
+
+                    int facesDepthSkipped = 0;
+                    int facesColorSkipped = 0;
 
                     // Dual maps: (1) opaque-only depth cube (2) translucent-only RGB T cube.
                     // Multiply at shade time so objects behind glass still cast hard umbras.
@@ -9983,8 +10230,11 @@ namespace Virtual3D.Draw
                     {
                         var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
                         var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
+                        Vector3 faceDir = targets[f] - lightPos;
+                        bool hasOpaque = PointCubeFaceHasOpaqueCasters(push2);
+                        bool hasTranslucent = needTranslucentFaces && PointCubeFaceHasTranslucentCasters(push2);
 
-                        // Pass 1 — opaque depth
+                        // Pass 1 — opaque depth (clear-only when this face sees no opaque casters)
                         var depthAttachment = new RenderingAttachmentInfo
                         {
                             SType = StructureType.RenderingAttachmentInfo,
@@ -10002,16 +10252,29 @@ namespace Virtual3D.Draw
                             PDepthAttachment = &depthAttachment
                         };
                         BeginHalRendering(cmd, &depthOnlyInfo);
-                        Hal(cmd).BindPipeline(_halShadowPipeline);
-                        var texDSDepth = _rt.TextureDescriptorSet;
-                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDSDepth);
-                        var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
-                        SetViewport(cmd, in viewport2);
-                        var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
-                        SetScissor(cmd, in scissor2);
-                        _pointShadowCasterFilter = PointShadowCasterFilter.OpaqueOnly;
-                        DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
+                        if (hasOpaque)
+                        {
+                            Hal(cmd).BindPipeline(_halShadowPipeline);
+                            var texDSDepth = _rt.TextureDescriptorSet;
+                            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDSDepth);
+                            var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
+                            SetViewport(cmd, in viewport2);
+                            var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
+                            SetScissor(cmd, in scissor2);
+                            _pointShadowCasterFilter = PointShadowCasterFilter.OpaqueOnly;
+                            if (!DrawPointFaceIndirect(cmd, push2, faceDir))
+                                DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
+                        }
+                        else
+                            facesDepthSkipped++;
                         Hal(cmd).EndRendering();
+
+                        if (!hasTranslucent)
+                        {
+                            if (needTranslucentFaces)
+                                facesColorSkipped++;
+                            continue;
+                        }
 
                         // Pass 2 — translucent color (preserve opaque depth; no depth writes)
                         var colorAttachment = new RenderingAttachmentInfo
@@ -10045,8 +10308,10 @@ namespace Virtual3D.Draw
                         Hal(cmd).BindPipeline(_halShadowCubeTranslucentPipeline);
                         var texDSColor = _rt.TextureDescriptorSet;
                         BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowCubeTranslucentPipeline, 0, 1, &texDSColor);
-                        SetViewport(cmd, in viewport2);
-                        SetScissor(cmd, in scissor2);
+                        var viewportColor = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
+                        SetViewport(cmd, in viewportColor);
+                        var scissorColor = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
+                        SetScissor(cmd, in scissorColor);
                         _pointShadowCasterFilter = PointShadowCasterFilter.TranslucentOnly;
                         DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
                         _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
@@ -10055,8 +10320,15 @@ namespace Virtual3D.Draw
 
                     TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
                     _shadowCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
-                    TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.ColorAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
-                    _shadowColorCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
+                    if (needTranslucentFaces)
+                    {
+                        TransitionImageLayout(cmd, cubemap.ColorImage, Format.R16G16B16A16Sfloat, ImageLayout.ColorAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit, 1, 6);
+                        _shadowColorCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
+                        pointShadowColorFacesSkipped += facesColorSkipped;
+                    }
+                    else
+                        pointShadowColorFacesSkipped += 6;
+                    pointShadowDepthFacesSkipped += facesDepthSkipped;
                 }
                 else
                 {
@@ -10065,7 +10337,15 @@ namespace Virtual3D.Draw
 
                     if (light.Type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
                     {
-                        RenderDirectionalCsmShadows(cmd, slot, shadowRes, light, entityIdx, registry, lightDir, up, zRemap);
+                        if (!csmGpuStamped)
+                        {
+                            WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmStart);
+                            RenderDirectionalCsmShadows(cmd, slot, shadowRes, light, entityIdx, registry, lightDir, up, zRemap);
+                            WriteSceneGpuStamp(cmd, SceneGpuStamp.CsmEnd);
+                            csmGpuStamped = true;
+                        }
+                        else
+                            RenderDirectionalCsmShadows(cmd, slot, shadowRes, light, entityIdx, registry, lightDir, up, zRemap);
                         if (!_loggedDirectionalCsmOnce)
                         {
                             _loggedDirectionalCsmOnce = true;
@@ -10139,7 +10419,8 @@ namespace Virtual3D.Draw
                         SetScissor(cmd, in scissor);
 
                         var push = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = lightType };
-                        DrawShadowCastersECS(cmd, push, registry, lightPos, far);
+                        if (!DrawShadowMapIndirect(cmd, push))
+                            DrawShadowCastersECS(cmd, push, registry, lightPos, far);
                         Hal(cmd).EndRendering();
                     }
 
@@ -10152,7 +10433,13 @@ namespace Virtual3D.Draw
                 StoreShadowMapCache(slot, light, transform, shadowRes);
             }
 
+            if (!csmGpuStamped)
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
             Profiler.SetContext("ShadowMapsSkipped", shadowMapsSkipped);
+            Profiler.SetContext("PointShadowDepthFacesSkipped", pointShadowDepthFacesSkipped);
+            Profiler.SetContext("PointShadowColorFacesSkipped", pointShadowColorFacesSkipped);
+            if (_shadowIndirectUsed && _shadowCpuCasterDraws == 0)
+                Profiler.MarkNative("VK: Shadow Pass");
         }
 
         private void PreUpdateShadowsECS(List<int> lightIndices, ECSRegistry registry)
@@ -11966,6 +12253,11 @@ namespace Virtual3D.Draw
                 _odoClusterVertexBuffer?.Dispose();
                 _odoIndexBuffer?.Dispose();
                 DisposeOdoGpuProfiling();
+                for (int i = 0; i < _sceneGpuQueryPools.Length; i++)
+                {
+                    if (_sceneGpuQueryPools[i].Handle != 0)
+                        _vk.DestroyQueryPool(_device, _sceneGpuQueryPools[i], null);
+                }
 
                 if (_skyboxPipeline.Handle != 0) _vk.DestroyPipeline(_device, _skyboxPipeline, null);
                 if (_skyboxLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _skyboxLayout, null);
@@ -12761,7 +13053,7 @@ namespace Virtual3D.Draw
             Matrix4 view,
             Matrix4 vulkanProj)
         {
-            if (_transparentUserEntities.Count == 0)
+            if (_transparentUserEntities.Count == 0 && _transparentPbrEntities.Count == 0)
                 return;
 
             if (ForwardMsaaReady)
@@ -12865,6 +13157,8 @@ namespace Virtual3D.Draw
                 Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
             }
 
+            DrawTransparentPbrMaterials(cmd, registry, view, vulkanProj, 1);
+
             Hal(cmd).EndRendering();
 
             TransitionTrackedLayout(
@@ -12938,6 +13232,8 @@ namespace Virtual3D.Draw
                 Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
                 Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
             }
+
+            DrawTransparentPbrMaterials(cmd, registry, view, vulkanProj, samples);
 
             EndForwardMsaaAndComposite(cmd);
         }

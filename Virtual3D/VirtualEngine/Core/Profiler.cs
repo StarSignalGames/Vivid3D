@@ -28,8 +28,20 @@ namespace Virtual3D.Core
             public double TotalMs;
         }
 
+        private struct PassWindow
+        {
+            public double TotalMs;
+            public int Count;
+            public bool SeenNative;
+            public bool SeenManaged;
+        }
+
         private static Stopwatch _systemTimer = new Stopwatch();
         private static double _lastPrintTime = 0;
+        private static double _lastPassReportTime = -1;
+        private static readonly Dictionary<string, PassWindow> _passWindow = new();
+        private static readonly Dictionary<string, double> _gpuLastMs = new();
+        private static readonly HashSet<string> _nativePassMarks = new();
         private static double _lastGameProfileWriteTime = -1.0;
         private static int _gameProfileSnapshotIndex;
         private static bool _printedPhase0Header;
@@ -143,7 +155,27 @@ namespace Virtual3D.Core
                     _activeTimers[name] = new Stopwatch();
                 }
                 _activeTimers[name].Restart();
+                _nativePassMarks.Remove(name);
             }
+        }
+
+        /// <summary>
+        /// Marks the open sample as recorded in C++. The 5-second pass report prints (C#)
+        /// unless this is called before <see cref="EndSample"/>.
+        /// </summary>
+        public static void MarkNative(string sampleName)
+        {
+            lock (_lock)
+                _nativePassMarks.Add(sampleName);
+        }
+
+        /// <summary>Last completed GPU timestamp span, printed with the 5-second pass report.</summary>
+        public static void SetGpuMs(string name, double ms)
+        {
+            if (string.IsNullOrEmpty(name))
+                return;
+            lock (_lock)
+                _gpuLastMs[name] = ms;
         }
 
         public static void EndSample(string name)
@@ -153,7 +185,10 @@ namespace Virtual3D.Core
                 if (_activeTimers.TryGetValue(name, out var sw))
                 {
                     sw.Stop();
-                    AddSample(name, sw.Elapsed.TotalMilliseconds);
+                    double ms = sw.Elapsed.TotalMilliseconds;
+                    AddSample(name, ms);
+                    if (name.StartsWith("VK:", StringComparison.Ordinal))
+                        AccumulatePass(name, ms, _nativePassMarks.Remove(name));
                 }
             }
         }
@@ -317,6 +352,69 @@ namespace Virtual3D.Core
                     }
                     _lastPrintTime = currentTime;
                     ClearData();
+                }
+
+                if (_lastPassReportTime < 0.0)
+                    _lastPassReportTime = currentTime;
+                else if (currentTime - _lastPassReportTime >= 5.0)
+                {
+                    PrintPassReport();
+                    _passWindow.Clear();
+                    _lastPassReportTime = currentTime;
+                }
+            }
+        }
+
+        private static void AccumulatePass(string name, double ms, bool native)
+        {
+            if (!_passWindow.TryGetValue(name, out var window))
+                window = default;
+            window.TotalMs += ms;
+            window.Count++;
+            if (native)
+                window.SeenNative = true;
+            else
+                window.SeenManaged = true;
+            _passWindow[name] = window;
+        }
+
+        private static void PrintPassReport()
+        {
+            if (_passWindow.Count == 0)
+                return;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("[VirtualRender] pass CPU avg, last 5s");
+            foreach (var pair in _passWindow)
+            {
+                var window = pair.Value;
+                if (window.Count <= 0)
+                    continue;
+                double avg = window.TotalMs / window.Count;
+                string lang = window.SeenNative && window.SeenManaged
+                    ? "C++/C#"
+                    : window.SeenNative ? "C++" : "C#";
+                sb.AppendLine($"  {pair.Key,-36} {avg,7:F3} ms  ({lang})");
+            }
+
+            if (_gpuLastMs.Count > 0)
+            {
+                sb.AppendLine("[VirtualRender] pass GPU, last completed frame");
+                foreach (var pair in _gpuLastMs)
+                    sb.AppendLine($"  {pair.Key,-36} {pair.Value,7:F3} ms");
+            }
+
+            string report = sb.ToString().TrimEnd();
+            Console.WriteLine(report);
+
+            var editorConsole = EngineDiagnostics.EditorConsole;
+            if (editorConsole != null)
+            {
+                foreach (string rawLine in report.Split('\n'))
+                {
+                    string line = rawLine.TrimEnd('\r');
+                    if (line.Length > 0)
+                        editorConsole.WriteLine(line, 0.55f, 0.85f, 1f);
                 }
             }
         }

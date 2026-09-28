@@ -7,6 +7,7 @@ using Silk.NET.Core.Native;
 using Virtual3D.World;
 using Virtual3D.Vulkan;
 using Virtual3D.ECS;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
@@ -21,7 +22,7 @@ namespace Virtual3D.Draw
         private bool _waterSurfacesActive;
         private readonly List<WaterComponent> _waterScratch = new(8);
 
-        // Planar reflection / refraction frames — rendered via main vis/resolve/clustered lighting.
+        // Planar reflection / refraction frames — direct forward multipass.
         private bool _waterPlanarPassActive;
         private Vector4 _waterPlanarClipPlane;
         private ImageView _overrideLitColorView;
@@ -38,6 +39,22 @@ namespace Virtual3D.Draw
         private ImageLayout _waterReflectDepthLayout = ImageLayout.Undefined;
         private ImageLayout _waterRefractDepthLayout = ImageLayout.Undefined;
         private int _waterPlanarW, _waterPlanarH;
+        private const int WaterPlanarResolutionDivisor = 2;
+
+        /// <summary>Vis/resolve/lighting extent. Quarter-size while a planar frame is recording.</summary>
+        private int ActiveRasterWidth =>
+            _waterPlanarPassActive && _waterPlanarW > 0 ? _waterPlanarW : _rt.RenderWidth;
+
+        private int ActiveRasterHeight =>
+            _waterPlanarPassActive && _waterPlanarH > 0 ? _waterPlanarH : _rt.RenderHeight;
+
+        private Vector3i ActiveClusterGrid =>
+            !_waterPlanarPassActive || _waterPlanarW <= 0
+                ? _gridSize
+                : new Vector3i(
+                    Math.Max(1, (int)Math.Ceiling(_waterPlanarW / 16.0)),
+                    Math.Max(1, (int)Math.Ceiling(_waterPlanarH / 16.0)),
+                    Math.Max(1, _gridSize.Z));
         private bool _waterPlanarFramesValid;
         private Matrix4 _waterReflectView = Matrix4.Identity;
 
@@ -67,6 +84,20 @@ namespace Virtual3D.Draw
             public int ClipMode;
             public int PassMode;      // 0 ambient, 1 light
         }
+
+        private struct WaterPlanarDraw
+        {
+            public Matrix4 Model;
+            public Vector4 Albedo;
+            public ulong VertexAddress;
+            public uint IndexCount;
+            public uint FirstIndex;
+            public Virtual3D.Graphics.GPUBuffer IndexBuffer;
+            public ulong IndexBufferOffset;
+            public int AlbedoMapIdx;
+        }
+
+        private readonly List<WaterPlanarDraw> _waterPlanarDraws = new(1024);
 
         private void InitWaterPipeline()
         {
@@ -277,6 +308,7 @@ namespace Virtual3D.Draw
                     SilkMarshal.Free(entryPoint);
                 }
 
+                InitWaterPlanarPipeline();
                 _waterReady = true;
                 Console.WriteLine("[VulkanRasterManager] Water pipeline ready (planar reflect/refract frames)");
             }
@@ -338,9 +370,10 @@ namespace Virtual3D.Draw
             if (!_waterSurfacesActive)
                 return;
 
-            // Match main-camera resolution so screen UVs sample cleanly (half-res caused soft holes).
-            int w = Math.Max(1, _rt.RenderWidth);
-            int h = Math.Max(1, _rt.RenderHeight);
+            // Half of the main view. The planar pass still covers the full frustum, so
+            // water UVs sample the whole image. Quarter-res turned thin bridge lines into mush.
+            int w = Math.Max(1, _rt.RenderWidth / WaterPlanarResolutionDivisor);
+            int h = Math.Max(1, _rt.RenderHeight / WaterPlanarResolutionDivisor);
             if (_waterReflectColorView.Handle != 0
                 && _waterRefractColorView.Handle != 0
                 && w == _waterPlanarW
@@ -516,44 +549,33 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>
+        /// Mirror across y = waterY. OpenTK rows are GLSL columns, so this is the
+        /// transpose of the column-vector mirror (x, 2*waterY - y, z).
+        /// </summary>
+        private static Matrix4 CreateWaterReflectionMatrix(float waterY)
+        {
+            return new Matrix4(
+                1f, 0f, 0f, 0f,
+                0f, -1f, 0f, 0f,
+                0f, 0f, 1f, 0f,
+                0f, 2f * waterY, 0f, 1f);
+        }
+
         private static Matrix4 CreateWaterMirroredView(Matrix4 view, float waterY)
         {
-            // Put the camera under the water plane looking the mirrored direction.
-            // Reflecting the *world* (view * ScaleY) shows the TOP of the deck to the
-            // camera; a mirrored eye looking up sees the underside facing the water.
-            Matrix4 inv = view.Inverted();
-            Vector3 eye = inv.ExtractTranslation();
-            Vector3 forward = -inv.Row2.Xyz;
-            if (forward.LengthSquared > 1e-8f)
-                forward = Vector3.Normalize(forward);
-            else
-                forward = -Vector3.UnitZ;
-
-            Vector3 mirEye = new Vector3(eye.X, 2f * waterY - eye.Y, eye.Z);
-            Vector3 mirForward = new Vector3(forward.X, -forward.Y, forward.Z);
-            if (mirForward.LengthSquared < 1e-8f)
-                mirForward = Vector3.UnitY;
-            else
-                mirForward = Vector3.Normalize(mirForward);
-
-            // Orthonormalize against world up so LookAt does not roll 180°.
-            Vector3 mirRight = Vector3.Cross(mirForward, Vector3.UnitY);
-            if (mirRight.LengthSquared < 1e-6f)
-            {
-                Vector3 right = inv.Row0.Xyz;
-                mirRight = right.LengthSquared > 1e-8f ? Vector3.Normalize(right) : Vector3.UnitX;
-            }
-            else
-                mirRight = Vector3.Normalize(mirRight);
-            Vector3 mirUp = Vector3.Normalize(Vector3.Cross(mirRight, mirForward));
-
-            return Matrix4.LookAt(mirEye, mirEye + mirForward, mirUp);
+            // Reflect the world through the real camera (R * view). Rebuilding a LookAt
+            // from a mirrored eye and world up looks down onto the road when the camera
+            // is under the deck. The virtual eye is still at (x, 2*waterY - y, z):
+            // refraction keeps the real camera height, reflection uses the mirrored one.
+            // Clip plane in the vis shader still keeps geometry above the water.
+            return CreateWaterReflectionMatrix(waterY) * view;
         }
 
         /// <summary>
-        /// Planar reflect/refract frames via the main vis → resolve → clustered lighting path
-        /// so mirror lighting matches the lit scene (same BRDF/shadows/IBL).
-        /// Must run after shadows and before the main visibility pass (overwrites G-buffer).
+        /// Direct planar forward frames. Each mesh is drawn once for the ambient/base
+        /// pass and once per active light with additive blending. This path does not
+        /// touch visibility, resolve, G-buffer, clusters, or the main depth image.
         /// </summary>
         private void RecordWaterPlanarFrames(
             CommandBuffer cmd,
@@ -567,12 +589,14 @@ namespace Virtual3D.Draw
             float far)
         {
             _waterPlanarFramesValid = false;
-            if (!_waterSurfacesActive || _waterScratch.Count == 0)
+            if (!_waterSurfacesActive || _waterScratch.Count == 0
+                || _waterReflectColorView.Handle == 0 || _waterRefractColorView.Handle == 0
+                || visibleEntities == null || visibleEntities.Count == 0)
+            {
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd);
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
                 return;
-            if (_waterReflectColorView.Handle == 0 || _waterRefractColorView.Handle == 0)
-                return;
-            if (visibleEntities == null || visibleEntities.Count == 0)
-                return;
+            }
 
             float waterY = _waterScratch[0].Owner?.WorldPosition.Y ?? 0f;
             _waterReflectView = CreateWaterMirroredView(view, waterY);
@@ -582,21 +606,21 @@ namespace Virtual3D.Draw
 
             try
             {
+                WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterReflectStart);
                 RecordOneWaterPlanarDeferredPass(
                     cmd, registry, visibleEntities,
                     _waterReflectColor, ref _waterReflectColorLayout, _waterReflectColorView,
+                    _waterReflectDepth, ref _waterReflectDepthLayout, _waterReflectDepthView,
                     _waterReflectView, proj, planarVulkanProj, waterY, reflect: true, near, far);
+                WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterReflectEnd);
 
+                WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractStart);
                 RecordOneWaterPlanarDeferredPass(
                     cmd, registry, visibleEntities,
                     _waterRefractColor, ref _waterRefractColorLayout, _waterRefractColorView,
+                    _waterRefractDepth, ref _waterRefractDepthLayout, _waterRefractDepthView,
                     view, proj, planarVulkanProj, waterY, reflect: false, near, far);
-
-                // Planar passes overwrote light clusters — rebuild for the main camera.
-                var invView = view.Inverted();
-                var invProj = vulkanProj.Inverted();
-                RenderClusteredLightingECSCompute(
-                    cmd, _frameIndex, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
+                WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractEnd);
 
                 _waterPlanarFramesValid = true;
             }
@@ -604,7 +628,6 @@ namespace Virtual3D.Draw
             {
                 _waterPlanarPassActive = false;
                 _waterPlanarClipPlane = default;
-                _overrideLitColorView = default;
                 Renderer.IsReflectionPass = false;
                 Renderer.GlobalClipPlane = new Vector4(0, 0, 0, 1);
             }
@@ -615,6 +638,7 @@ namespace Virtual3D.Draw
             ECSRegistry registry,
             System.Collections.Generic.IReadOnlyList<int> visibleEntities,
             Image colorImg, ref ImageLayout colorLayout, ImageView colorView,
+            Image depthImg, ref ImageLayout depthLayout, ImageView depthView,
             Matrix4 passView, Matrix4 proj, Matrix4 passVulkanProj,
             float waterY, bool reflect,
             float near, float far)
@@ -628,29 +652,200 @@ namespace Virtual3D.Draw
 
             var passInvView = passView.Inverted();
             Vector3 camPos = passInvView.ExtractTranslation();
-            var passInvProj = passVulkanProj.Inverted();
-            var cullVulkanProj = passView * passVulkanProj;
 
             TransitionTrackedLayout(cmd, colorImg, Format.R16G16B16A16Sfloat, ref colorLayout,
                 ImageLayout.General, ImageAspectFlags.ColorBit);
-            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+            TransitionTrackedLayout(cmd, depthImg, Format.D32Sfloat, ref depthLayout,
                 ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
 
-            RenderVisBufferECS(cmd, registry, visibleEntities, passView, proj, passVulkanProj, cullVulkanProj);
-            RenderResolveECS(cmd, registry, visibleEntities, passView, proj, passVulkanProj);
-            ClearGtaoNeutral(cmd);
-            UpdateClusteredGDescriptors(_frameIndex);
+            BuildWaterPlanarDraws(registry, visibleEntities, passView);
 
-            RenderClusteredLightingECSCompute(
-                cmd, _frameIndex, passView, proj, passVulkanProj, passInvProj, passInvView, camPos);
+            var colorAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = colorView,
+                ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Clear,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = new ClearValue { Color = new ClearColorValue(0f, 0f, 0f, 0f) }
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = depthView,
+                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                LoadOp = AttachmentLoadOp.Clear,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1f, 0) }
+            };
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(
+                    new Offset2D(0, 0),
+                    new Extent2D((uint)_waterPlanarW, (uint)_waterPlanarH)),
+                LayerCount = 1,
+                ColorAttachmentCount = 1,
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment
+            };
 
-            _overrideLitColorView = colorView;
-            RenderClusteredLightingECSShading(
-                cmd, passView, proj, passVulkanProj, passInvProj, passInvView, camPos);
-            _overrideLitColorView = default;
+            BeginHalRendering(cmd, &renderingInfo);
+            var viewport = new Viewport(0, _waterPlanarH, _waterPlanarW, -_waterPlanarH, 0, 1);
+            SetViewport(cmd, in viewport);
+            var scissor = new Rect2D(
+                new Offset2D(0, 0),
+                new Extent2D((uint)_waterPlanarW, (uint)_waterPlanarH));
+            SetScissor(cmd, in scissor);
+
+            var textureSet = _rt.TextureDescriptorSet;
+            var globalSet = GetGlobalDescriptorSet();
+            var shadowSet = _shadowDescriptorSet;
+            var descriptorSets = stackalloc DescriptorSet[3] { textureSet, globalSet, shadowSet };
+
+            Hal(cmd).BindPipeline(_halWaterPlanarAmbient);
+            SetGraphicsDepthCullState(cmd, true, true, CullModeFlags.None);
+            BindHalDescriptorSets(
+                cmd, PipelineBindPoint.Graphics, _halWaterPlanarAmbient,
+                0, 3, descriptorSets);
+            DrawWaterPlanarList(
+                cmd, _halWaterPlanarAmbient, passView, passVulkanProj,
+                camPos, waterY, reflect, lightIndex: -1, passMode: 0);
+
+            if (_currentLightCount > 0)
+            {
+                Hal(cmd).BindPipeline(_halWaterPlanarLight);
+                SetGraphicsDepthCullState(cmd, true, false, CullModeFlags.None);
+                BindHalDescriptorSets(
+                    cmd, PipelineBindPoint.Graphics, _halWaterPlanarLight,
+                    0, 3, descriptorSets);
+                for (int lightIndex = 0; lightIndex < _currentLightCount; lightIndex++)
+                {
+                    DrawWaterPlanarList(
+                        cmd, _halWaterPlanarLight, passView, passVulkanProj,
+                        camPos, waterY, reflect, lightIndex, passMode: 1);
+                }
+            }
+
+            Hal(cmd).EndRendering();
 
             TransitionTrackedLayout(cmd, colorImg, Format.R16G16B16A16Sfloat, ref colorLayout,
                 ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.ColorBit);
+
+            _waterPlanarPassActive = false;
+        }
+
+        private void BuildWaterPlanarDraws(
+            ECSRegistry registry,
+            System.Collections.Generic.IReadOnlyList<int> visibleEntities,
+            Matrix4 passView)
+        {
+            _waterPlanarDraws.Clear();
+            if (visibleEntities == null)
+                return;
+
+            for (int i = 0; i < visibleEntities.Count; i++)
+            {
+                int entity = visibleEntities[i];
+                if ((uint)entity >= (uint)registry.EntityCount
+                    || !registry.EntityActive[entity]
+                    || (registry.ComponentMask[entity] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                var renderable = registry.Renderables[entity];
+                if (!renderable.IsVisible || renderable.Mesh == null)
+                    continue;
+
+                // This direct path is the opaque planar image. Transparent objects
+                // remain in the main transparent pass instead of being blended twice.
+                if ((renderable.Material is MaterialPBR pbrTransparent && pbrTransparent.Transparent)
+                    || (renderable.Material is UserMaterial userTransparent && userTransparent.UsesAlphaBlend))
+                    continue;
+
+                Matrix4 model = registry.Transforms[entity].WorldMatrix;
+                Mesh drawMesh = ResolveShadowLodMesh(renderable.Mesh, model, passView, out _);
+                _rt.GetOrImportMesh(drawMesh);
+                if (!TryResolveShadowDrawBuffers(
+                    renderable, drawMesh,
+                    out ulong vertexAddress, out uint indexCount, out uint firstIndex,
+                    out var indexBuffer, out ulong indexBufferOffset))
+                    continue;
+
+                int albedoMapIdx = -1;
+                Vector4 albedo = Vector4.One;
+                Material? material = renderable.Material;
+                if (material is MaterialPBR pbr)
+                {
+                    albedo = pbr.AlbedoColor;
+                    if (pbr.AlbedoMap != null)
+                        albedoMapIdx = _rt.GetOrImportTexture(pbr.AlbedoMap);
+                }
+                else if (material is MaterialSimple simple)
+                {
+                    albedo = simple.Color;
+                    if (simple.DiffuseTexture != null)
+                        albedoMapIdx = _rt.GetOrImportTexture(simple.DiffuseTexture);
+                }
+                else if (material is MaterialTerrain terrain)
+                {
+                    if (terrain.Terrain?.Layers[0].AlbedoMap != null)
+                        albedoMapIdx = _rt.GetOrImportTexture(terrain.Terrain.Layers[0].AlbedoMap);
+                }
+                else if (material is UserMaterial user)
+                {
+                    ResolveUserMaterialShadowAlbedo(user, out albedoMapIdx, out albedo);
+                }
+
+                _waterPlanarDraws.Add(new WaterPlanarDraw
+                {
+                    Model = model,
+                    Albedo = albedo,
+                    VertexAddress = vertexAddress,
+                    IndexCount = indexCount,
+                    FirstIndex = firstIndex,
+                    IndexBuffer = indexBuffer,
+                    IndexBufferOffset = indexBufferOffset,
+                    AlbedoMapIdx = albedoMapIdx
+                });
+            }
+        }
+
+        private void DrawWaterPlanarList(
+            CommandBuffer cmd,
+            Virtual3D.Graphics.PipelineState pipeline,
+            Matrix4 passView,
+            Matrix4 passProj,
+            Vector3 camPos,
+            float waterY,
+            bool reflect,
+            int lightIndex,
+            int passMode)
+        {
+            for (int i = 0; i < _waterPlanarDraws.Count; i++)
+            {
+                var draw = _waterPlanarDraws[i];
+                var push = new WaterPlanarPushConstants
+                {
+                    Model = draw.Model,
+                    View = passView,
+                    Proj = passProj,
+                    CamWater = new Vector4(camPos, waterY),
+                    Albedo = draw.Albedo,
+                    VertexAddress = draw.VertexAddress,
+                    AlbedoMapIdx = draw.AlbedoMapIdx,
+                    LightIndex = lightIndex,
+                    ClipMode = reflect ? 0 : 1,
+                    PassMode = passMode
+                };
+                Hal(cmd).PushConstants(
+                    pipeline,
+                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    0, (uint)sizeof(WaterPlanarPushConstants), &push);
+                Hal(cmd).BindIndexBuffer(
+                    draw.IndexBuffer, draw.IndexBufferOffset,
+                    Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(draw.IndexCount, 1, draw.FirstIndex, 0, 0);
+            }
         }
 
         private void UpdateWaterDescriptors(int frameIdx)
@@ -759,6 +954,12 @@ namespace Virtual3D.Draw
                     ref _mainDepthLayout,
                     ImageLayout.DepthStencilAttachmentOptimal,
                     ImageAspectFlags.DepthBit);
+
+                if (TryRecordWaterNative(cmd, view, vulkanProj))
+                {
+                    Profiler.MarkNative("VK: Water");
+                    return;
+                }
 
                 var colorAttachment = new RenderingAttachmentInfo
                 {

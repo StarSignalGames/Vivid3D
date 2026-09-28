@@ -709,6 +709,30 @@ namespace Virtual3D.UI
         [Description("When true, children are clipped to this control's bounds.")]
         public bool ClipsContent { get; set; } = false;
 
+        [ThreadStatic] private static HashSet<UIControl>? _renderedThisPass;
+        [ThreadStatic] private static int _renderPassDepth;
+
+        /// <summary>
+        /// One UI pass records each control once. A docked window left on a root list,
+        /// or a parent cycle, used to walk the same tree until the Draw2D command buffer threw.
+        /// Nested <see cref="GameUI.Render"/> calls share the pass.
+        /// </summary>
+        internal static void BeginRenderPass()
+        {
+            if (_renderPassDepth == 0)
+            {
+                _renderedThisPass ??= new HashSet<UIControl>();
+                _renderedThisPass.Clear();
+            }
+            _renderPassDepth++;
+        }
+
+        internal static void EndRenderPass()
+        {
+            if (_renderPassDepth > 0)
+                _renderPassDepth--;
+        }
+
         public void Render(Draw2D renderer, Font? font)
         {
             if (!IsVisible) return;
@@ -718,8 +742,18 @@ namespace Virtual3D.UI
             if (ClipsContent && (Size.X <= 0.5f || Size.Y <= 0.5f))
                 return;
 
-            Matrix4 localMatrix = GetLocalMatrix();
-            renderer.PushTransform(localMatrix);
+            _renderedThisPass ??= new HashSet<UIControl>();
+            if (!_renderedThisPass.Add(this))
+                return;
+
+            Matrix4 localMatrix = Matrix4.Identity;
+            bool identityLocal = Position.X == 0f && Position.Y == 0f
+                && Rotation == 0f && TDRotation == Vector3.Zero;
+            if (!identityLocal)
+            {
+                localMatrix = GetLocalMatrix();
+                renderer.PushTransform(localMatrix);
+            }
 
             if (ClipsContent)
             {
@@ -736,7 +770,8 @@ namespace Virtual3D.UI
                 renderer.PopScissor();
             }
 
-            renderer.PopTransform();
+            if (!identityLocal)
+                renderer.PopTransform();
         }
 
         public virtual void OnRender(Draw2D renderer, Font? font)

@@ -55,6 +55,10 @@ namespace Virtual3D.Core
             {
                 nix.Node.Graph.IsDirty = true;
             }
+            else if (target is Material editedMat)
+            {
+                MaterialEditNotify.Notify(editedMat);
+            }
 
             if (target is GameObject go)
                 go.SaveConfig();

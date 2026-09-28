@@ -449,10 +449,14 @@ vec4 EncodeSkipEnvCoverage(vec4 velocityAO, float coverage)
 void main() {
     ivec2 visSize = imageSize(uVisBuffer);
     vec2 resolveRes = max(push.uScreenSize, vec2(1.0));
-    // Map resolve pixel → full-res vis texel (matches deferred gbuf/depth ratio mapping).
-    ivec2 screenCoord = clamp(
-        ivec2((gl_FragCoord.xy + 0.5) * vec2(visSize) / resolveRes - 0.5),
-        ivec2(0), visSize - ivec2(1));
+    // uVisSampleScale == 0: planar reduced-res wrote vis 1:1 into the top-left of the
+    // full vis image. Scale 1+ maps a smaller resolve target onto a larger vis image
+    // (half-res resolve). View rays still use uScreenSize, which stays the pass size.
+    ivec2 screenCoord = push.uVisSampleScale == 0u
+        ? clamp(ivec2(gl_FragCoord.xy), ivec2(0), visSize - ivec2(1))
+        : clamp(
+            ivec2((gl_FragCoord.xy + 0.5) * vec2(visSize) / resolveRes - 0.5),
+            ivec2(0), visSize - ivec2(1));
 
     uint msaaSamples = push.uMsaaSamples;
     bool useMsaa = msaaSamples > 1u;

@@ -272,6 +272,24 @@ namespace Virtual3D.Draw
         public bool UsePOM { get; set; } = false;
         public bool UseSelfShadows { get; set; } = false;
 
+        /// <summary>
+        /// When true, albedo alpha is blended in a forward pass after deferred lighting,
+        /// the same way the material editor Transparent Path blends a graph material.
+        /// When false, the mesh stays on the opaque deferred path.
+        /// </summary>
+        [System.ComponentModel.DisplayName("Transparent")]
+        [System.ComponentModel.Description("Blend this mesh after lighting, like the material editor Transparent Path. Opacity, Albedo Color alpha, and the albedo map alpha multiply together. Static meshes.")]
+        public bool Transparent { get; set; } = false;
+
+        /// <summary>
+        /// Whole-surface fade used while <see cref="Transparent"/> is on.
+        /// 1 keeps the albedo alpha as authored; lower values show the scene through the tint.
+        /// </summary>
+        [Virtual3D.UI.Range(0f, 1f)]
+        [System.ComponentModel.DisplayName("Opacity")]
+        [System.ComponentModel.Description("Used when Transparent is on. 1 is a solid tint, 0 is invisible. Multiplied by Albedo Color alpha and the albedo map alpha.")]
+        public float Opacity { get; set; } = 0.5f;
+
         public Tex2D? AlbedoMap { get; set; }
         /// <summary>
         /// Original albedo/diffuse path from the source asset (Assimp), even when load failed.
@@ -296,7 +314,9 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// glTF-style: when an emissive map exists but factor was never set, use white so the map is visible.
+        /// glTF-style import helper: when an emissive map exists but factor was never set,
+        /// use white so the map is visible. Call only at import/load — never every frame
+        /// (that would fight intentional black emissive in the properties editor).
         /// </summary>
         public static void EnsureEmissiveDefaults(MaterialPBR mat)
         {

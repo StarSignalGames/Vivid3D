@@ -27,10 +27,20 @@ namespace Virtual3D.Draw
         private readonly float[] _projection = new float[16];
         private readonly float[] _currentTransform = new float[16];
         private readonly float[] _identity = CreateIdentity();
-        private readonly List<float[]> _transformStack = new();
+        private readonly float[] _mulScratch = new float[16];
+        private readonly float[] _orthoScratch = new float[16];
+        private readonly float[] _incomingTransform = new float[16];
+        private float[] _transformStack = new float[64 * 16];
+        private int _transformDepth;
+        private bool _transformTranslate;
+        private float _translateX;
+        private float _translateY;
         private readonly List<(int Width, int Height)> _renderTargetStack = new();
-        private List<float[]> _scissorStack = new();
-        private readonly List<List<float[]>> _scissorBaseStack = new();
+        private Scissor4[] _scissors = new Scissor4[32];
+        private int _scissorCount;
+        private readonly List<int> _scissorArchiveMarks = new();
+        private Scissor4[] _scissorArchive = new Scissor4[32];
+        private int _scissorArchiveCount;
         private readonly List<int> _stencilBaseStack = new();
         private int _stencilLevel;
         private int _vertexCount;
@@ -58,7 +68,7 @@ namespace Virtual3D.Draw
 
         public int VertexCount => _vertexCount;
         public ulong VboOffset => _vboOffset;
-        public bool HasScissor => _scissorStack.Count > 0;
+        public bool HasScissor => _scissorCount > 0;
         public int PipelineId => _batchPipelineId;
         public ulong CurrentTextureId => _currentTextureId;
 
@@ -111,7 +121,11 @@ namespace Virtual3D.Draw
             _stencilLevel = 0;
             CopyMatrix(_identity, _currentTransform);
             _transformIdentity = true;
-            _transformStack.Clear();
+            _transformTranslate = false;
+            _translateX = 0f;
+            _translateY = 0f;
+            _transformDepth = 0;
+            _scissorCount = 0;
             _alphaStack.Clear();
             _alphaMul = 1f;
             ResetCommands();
@@ -183,13 +197,13 @@ namespace Virtual3D.Draw
 
         public void GetScissor(Span<float> scissor4)
         {
-            if (_scissorStack.Count > 0)
+            if (_scissorCount > 0)
             {
-                float[] top = _scissorStack[_scissorStack.Count - 1];
-                scissor4[0] = top[0];
-                scissor4[1] = top[1];
-                scissor4[2] = top[2];
-                scissor4[3] = top[3];
+                Scissor4 top = _scissors[_scissorCount - 1];
+                scissor4[0] = top.X;
+                scissor4[1] = top.Y;
+                scissor4[2] = top.W;
+                scissor4[3] = top.H;
             }
             else
             {
@@ -208,14 +222,14 @@ namespace Virtual3D.Draw
 
         public void PushRenderTarget(int width, int height)
         {
-            _transformStack.Add((float[])_currentTransform.Clone());
+            PushTransformDepth();
             CopyMatrix(_identity, _currentTransform);
-            _transformIdentity = true;
+            RefreshTransformMode();
             _renderTargetStack.Add((width, height));
             _stencilBaseStack.Add(_stencilLevel);
             _stencilLevel = 0;
-            _scissorBaseStack.Add(_scissorStack);
-            _scissorStack = new List<float[]>();
+            ArchiveScissors();
+            _scissorCount = 0;
             UpdateProjection();
         }
 
@@ -231,22 +245,9 @@ namespace Virtual3D.Draw
             if (_stencilBaseStack.Count > 0)
                 _stencilBaseStack.RemoveAt(_stencilBaseStack.Count - 1);
 
-            _scissorStack = _scissorBaseStack.Count > 0
-                ? _scissorBaseStack[_scissorBaseStack.Count - 1]
-                : new List<float[]>();
-            if (_scissorBaseStack.Count > 0)
-                _scissorBaseStack.RemoveAt(_scissorBaseStack.Count - 1);
+            RestoreScissors();
 
-            if (_transformStack.Count > 0)
-            {
-                CopyMatrix(_transformStack[_transformStack.Count - 1], _currentTransform);
-                _transformStack.RemoveAt(_transformStack.Count - 1);
-            }
-            else
-            {
-                CopyMatrix(_identity, _currentTransform);
-            }
-            _transformIdentity = MatricesEqual(_currentTransform, _identity);
+            PopTransformDepth();
             UpdateProjection();
         }
 
@@ -311,33 +312,46 @@ namespace Virtual3D.Draw
                     return SetPipeline(ReadI32(slot, 8));
                 case Draw2DCommands.PushTransform:
                 {
-                    float[] matrix = new float[16];
                     for (int i = 0; i < 16; i++)
-                        matrix[i] = ReadF32(slot, 8 + i * 4);
-                    PushTransform(matrix);
+                        _incomingTransform[i] = ReadF32(slot, 8 + i * 4);
+                    PushTransform(_incomingTransform);
                     return 0;
                 }
                 case Draw2DCommands.PopTransform:
                     PopTransform();
                     return 0;
                 case Draw2DCommands.PushScissor:
+                {
+                    Scissor4 next = ComputeScissor(ReadF32(slot, 8), ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20));
+                    if (_scissorCount > 0)
+                        next = IntersectScissor(next, _scissors[_scissorCount - 1]);
+                    if (ScissorEquals(next, CurrentScissor()))
+                    {
+                        PushScissorValue(next);
+                        return 0;
+                    }
                     if (_vertexCount > 0)
                         return 1;
-                    PushScissor(ReadF32(slot, 8), ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20));
+                    PushScissorValue(next);
                     return 0;
+                }
                 case Draw2DCommands.PopScissor:
+                {
+                    if (_scissorCount >= 2 && ScissorEquals(_scissors[_scissorCount - 1], _scissors[_scissorCount - 2]))
+                    {
+                        _scissorCount--;
+                        return 0;
+                    }
                     if (_vertexCount > 0)
                         return 1;
-                    PopScissor();
+                    if (_scissorCount > 0)
+                        _scissorCount--;
                     return 0;
+                }
                 case Draw2DCommands.PushAlpha:
-                    if (_vertexCount > 0)
-                        return 1;
                     PushAlpha(ReadF32(slot, 8));
                     return 0;
                 case Draw2DCommands.PopAlpha:
-                    if (_vertexCount > 0)
-                        return 1;
                     PopAlpha();
                     return 0;
                 case Draw2DCommands.DrawRectGradient:
@@ -453,38 +467,112 @@ namespace Virtual3D.Draw
 
         private void PushTransform(float[] matrix)
         {
-            _transformStack.Add((float[])_currentTransform.Clone());
-            float[] result = MulMatrix(matrix, _currentTransform);
-            CopyMatrix(result, _currentTransform);
-            _transformIdentity = false;
+            PushTransformDepth();
+            MulMatrix(matrix, _currentTransform, _mulScratch);
+            CopyMatrix(_mulScratch, _currentTransform);
+            RefreshTransformMode();
         }
 
         private void PopTransform()
         {
-            if (_transformStack.Count > 0)
+            PopTransformDepth();
+        }
+
+        private void PushTransformDepth()
+        {
+            int needed = (_transformDepth + 1) * 16;
+            if (needed > _transformStack.Length)
+                Array.Resize(ref _transformStack, Math.Max(needed, _transformStack.Length * 2));
+            int dst = _transformDepth * 16;
+            for (int i = 0; i < 16; i++)
+                _transformStack[dst + i] = _currentTransform[i];
+            _transformDepth++;
+        }
+
+        private void PopTransformDepth()
+        {
+            if (_transformDepth > 0)
             {
-                CopyMatrix(_transformStack[_transformStack.Count - 1], _currentTransform);
-                _transformStack.RemoveAt(_transformStack.Count - 1);
+                _transformDepth--;
+                int src = _transformDepth * 16;
+                for (int i = 0; i < 16; i++)
+                    _currentTransform[i] = _transformStack[src + i];
             }
             else
             {
                 CopyMatrix(_identity, _currentTransform);
             }
+            RefreshTransformMode();
+        }
+
+        private void RefreshTransformMode()
+        {
             _transformIdentity = MatricesEqual(_currentTransform, _identity);
+            _transformTranslate = !_transformIdentity && IsTranslation(_currentTransform);
+            if (_transformIdentity || !_transformTranslate)
+            {
+                _translateX = 0f;
+                _translateY = 0f;
+            }
+            else
+            {
+                _translateX = _currentTransform[12];
+                _translateY = _currentTransform[13];
+            }
         }
 
-        private void PushScissor(float x, float y, float w, float h)
+        private Scissor4 CurrentScissor()
         {
-            float[] screen = TransformScissor(x, y, w, h);
-            if (_scissorStack.Count > 0)
-                screen = IntersectScissor(screen, _scissorStack[_scissorStack.Count - 1]);
-            _scissorStack.Add(screen);
+            if (_scissorCount <= 0)
+                return new Scissor4(0, 0, _currentWidth, _currentHeight);
+            return _scissors[_scissorCount - 1];
         }
 
-        private void PopScissor()
+        private void PushScissorValue(Scissor4 screen)
         {
-            if (_scissorStack.Count > 0)
-                _scissorStack.RemoveAt(_scissorStack.Count - 1);
+            if (_scissorCount >= _scissors.Length)
+                Array.Resize(ref _scissors, _scissors.Length * 2);
+            _scissors[_scissorCount++] = screen;
+        }
+
+        private void ArchiveScissors()
+        {
+            int mark = _scissorArchiveCount;
+            int needed = mark + _scissorCount;
+            if (needed > _scissorArchive.Length)
+                Array.Resize(ref _scissorArchive, Math.Max(needed, _scissorArchive.Length * 2));
+            for (int i = 0; i < _scissorCount; i++)
+                _scissorArchive[mark + i] = _scissors[i];
+            _scissorArchiveCount = needed;
+            _scissorArchiveMarks.Add(mark);
+            _scissorArchiveMarks.Add(_scissorCount);
+        }
+
+        private void RestoreScissors()
+        {
+            if (_scissorArchiveMarks.Count < 2)
+            {
+                _scissorCount = 0;
+                return;
+            }
+            int savedCount = _scissorArchiveMarks[^1];
+            int mark = _scissorArchiveMarks[^2];
+            _scissorArchiveMarks.RemoveAt(_scissorArchiveMarks.Count - 1);
+            _scissorArchiveMarks.RemoveAt(_scissorArchiveMarks.Count - 1);
+            if (savedCount > _scissors.Length)
+                Array.Resize(ref _scissors, savedCount);
+            for (int i = 0; i < savedCount; i++)
+                _scissors[i] = _scissorArchive[mark + i];
+            _scissorCount = savedCount;
+            _scissorArchiveCount = mark;
+        }
+
+        private static bool ScissorEquals(Scissor4 a, Scissor4 b)
+        {
+            return MathF.Abs(a.X - b.X) <= 0.5f
+                && MathF.Abs(a.Y - b.Y) <= 0.5f
+                && MathF.Abs(a.W - b.W) <= 0.5f
+                && MathF.Abs(a.H - b.H) <= 0.5f;
         }
 
         private void UpdateProjection()
@@ -498,18 +586,18 @@ namespace Virtual3D.Draw
                 _currentHeight = target.Height;
             }
 
-            float[] proj = OrthographicOffCenter(0, _currentWidth, 0, _currentHeight, -1000, 1000);
+            OrthographicOffCenter(0, _currentWidth, 0, _currentHeight, -1000, 1000, _orthoScratch);
             float[] zRemap =
-            {
+            [
                 1, 0, 0, 0,
                 0, 1, 0, 0,
                 0, 0, 0.5f, 0,
                 0, 0, 0.5f, 1
-            };
-            CopyMatrix(MulMatrix(proj, zRemap), _projection);
+            ];
+            MulMatrix(_orthoScratch, zRemap, _projection);
         }
 
-        private float[] TransformScissor(float x, float y, float w, float h)
+        private Scissor4 ComputeScissor(float x, float y, float w, float h)
         {
             // GPU scissors are axis-aligned. Bound all four local corners so 3D-rotated
             // (perspective) controls are not clipped to the TL–BR diagonal.
@@ -528,11 +616,11 @@ namespace Virtual3D.Draw
             int valid = 0;
             for (int i = 0; i < corners.Length; i++)
             {
-                float[] v = TransformPoint(_currentTransform, corners[i].lx, corners[i].ly, 0, 1);
-                if (MathF.Abs(v[3]) < 1e-5f)
+                TransformPoint(_currentTransform, corners[i].lx, corners[i].ly, 0, 1, out float vx, out float vy, out _, out float vw);
+                if (MathF.Abs(vw) < 1e-5f)
                     continue;
-                float px = v[0] / v[3];
-                float py = v[1] / v[3];
+                float px = vx / vw;
+                float py = vy / vw;
                 if (!float.IsFinite(px) || !float.IsFinite(py))
                     continue;
                 sx = MathF.Min(sx, px);
@@ -543,9 +631,7 @@ namespace Virtual3D.Draw
             }
 
             if (valid == 0)
-            {
-                return [0, 0, _currentWidth, _currentHeight];
-            }
+                return new Scissor4(0, 0, _currentWidth, _currentHeight);
 
             sx = MathF.Floor(sx);
             sy = MathF.Floor(sy);
@@ -555,13 +641,11 @@ namespace Virtual3D.Draw
             float clampedSy = Math.Clamp(sy, 0, _currentHeight);
             float clampedEx = Math.Clamp(ex, 0, _currentWidth);
             float clampedEy = Math.Clamp(ey, 0, _currentHeight);
-            return
-            [
+            return new Scissor4(
                 clampedSx,
                 clampedSy,
                 MathF.Max(0, clampedEx - clampedSx),
-                MathF.Max(0, clampedEy - clampedSy)
-            ];
+                MathF.Max(0, clampedEy - clampedSy));
         }
 
         private bool NeedsFlushBeforeBatch(ulong textureId, int blendMode, int needed)
@@ -608,6 +692,58 @@ namespace Virtual3D.Draw
             return 0;
         }
 
+        private bool RectOutsideScissor(float px, float py, float sx, float sy)
+        {
+            if (_scissorCount <= 0)
+                return false;
+            Scissor4 s = _scissors[_scissorCount - 1];
+            if (s.W <= 0.5f || s.H <= 0.5f)
+                return true;
+
+            float minX, minY, maxX, maxY;
+            if (_transformIdentity)
+            {
+                minX = px;
+                minY = py;
+                maxX = px + sx;
+                maxY = py + sy;
+            }
+            else if (_transformTranslate)
+            {
+                minX = px + _translateX;
+                minY = py + _translateY;
+                maxX = minX + sx;
+                maxY = minY + sy;
+            }
+            else
+            {
+                minX = float.PositiveInfinity;
+                minY = float.PositiveInfinity;
+                maxX = float.NegativeInfinity;
+                maxY = float.NegativeInfinity;
+                Span<(float x, float y)> corners = [(px, py), (px + sx, py), (px, py + sy), (px + sx, py + sy)];
+                for (int i = 0; i < corners.Length; i++)
+                {
+                    TransformPoint(_currentTransform, corners[i].x, corners[i].y, 0, 1, out float vx, out float vy, out _, out float vw);
+                    if (MathF.Abs(vw) < 1e-5f)
+                        continue;
+                    float x = vx / vw;
+                    float y = vy / vw;
+                    minX = MathF.Min(minX, x);
+                    minY = MathF.Min(minY, y);
+                    maxX = MathF.Max(maxX, x);
+                    maxY = MathF.Max(maxY, y);
+                }
+            }
+
+            if (maxX < minX)
+            {
+                (minX, maxX) = (maxX, minX);
+                (minY, maxY) = (maxY, minY);
+            }
+            return maxX < s.X || maxY < s.Y || minX > s.X + s.W || minY > s.Y + s.H;
+        }
+
         private static bool _loggedVboExhaustion;
 
         private void AddVertex(float x, float y, float z, float u, float v, Vector4 color)
@@ -631,10 +767,12 @@ namespace Virtual3D.Draw
             Draw2DVertex* vtx = _mappedVertices + _vertexCount;
             if (_transformIdentity)
                 vtx->Position = new Vector4(x, y, z, 1);
+            else if (_transformTranslate)
+                vtx->Position = new Vector4(x + _translateX, y + _translateY, z, 1);
             else
             {
-                float[] p = TransformPoint(_currentTransform, x, y, z, 1);
-                vtx->Position = new Vector4(p[0], p[1], p[2], p[3]);
+                TransformPoint(_currentTransform, x, y, z, 1, out float px, out float py, out float pz, out float pw);
+                vtx->Position = new Vector4(px, py, pz, pw);
             }
             vtx->TexCoord = new Vector2(u, v);
             vtx->Color = ApplyAlpha(color);
@@ -717,6 +855,8 @@ namespace Virtual3D.Draw
             Vector4 colorLeft, Vector4 colorRight,
             ulong textureId, float uvMinX, float uvMinY, float uvMaxX, float uvMaxY, int blendMode)
         {
+            if (sx == 0f || sy == 0f || RectOutsideScissor(px, py, sx, sy))
+                return 0;
             if (BeginBatchIfEmpty(textureId, blendMode, 6))
                 return 1;
             PrepareBatch(textureId, blendMode);
@@ -729,6 +869,8 @@ namespace Virtual3D.Draw
             Vector4 colorTop, Vector4 colorBottom,
             ulong textureId, float uvMinX, float uvMinY, float uvMaxX, float uvMaxY, int blendMode)
         {
+            if (sx == 0f || sy == 0f || RectOutsideScissor(px, py, sx, sy))
+                return 0;
             if (BeginBatchIfEmpty(textureId, blendMode, 6))
                 return 1;
             PrepareBatch(textureId, blendMode);
@@ -997,9 +1139,8 @@ namespace Virtual3D.Draw
                 dst[i] = src[i];
         }
 
-        private static float[] MulMatrix(float[] a, float[] b)
+        private static void MulMatrix(float[] a, float[] b, float[] output)
         {
-            float[] output = new float[16];
             for (int row = 0; row < 4; row++)
             {
                 for (int col = 0; col < 4; col++)
@@ -1011,38 +1152,60 @@ namespace Virtual3D.Draw
                         a[row * 4 + 3] * b[3 * 4 + col];
                 }
             }
-            return output;
         }
 
-        private static float[] TransformPoint(float[] m, float x, float y, float z, float w) =>
-        [
-            x * m[0] + y * m[4] + z * m[8] + w * m[12],
-            x * m[1] + y * m[5] + z * m[9] + w * m[13],
-            x * m[2] + y * m[6] + z * m[10] + w * m[14],
-            x * m[3] + y * m[7] + z * m[11] + w * m[15]
-        ];
+        private static void TransformPoint(float[] m, float x, float y, float z, float w, out float ox, out float oy, out float oz, out float ow)
+        {
+            ox = x * m[0] + y * m[4] + z * m[8] + w * m[12];
+            oy = x * m[1] + y * m[5] + z * m[9] + w * m[13];
+            oz = x * m[2] + y * m[6] + z * m[10] + w * m[14];
+            ow = x * m[3] + y * m[7] + z * m[11] + w * m[15];
+        }
 
-        private static float[] OrthographicOffCenter(float left, float right, float bottom, float top, float near, float far)
+        private static void OrthographicOffCenter(float left, float right, float bottom, float top, float near, float far, float[] output)
         {
             float rl = right - left;
             float tb = top - bottom;
             float fn = far - near;
-            return
-            [
-                2f / rl, 0, 0, 0,
-                0, 2f / tb, 0, 0,
-                0, 0, -1f / fn, 0,
-                -(right + left) / rl, -(top + bottom) / tb, -near / fn, 1
-            ];
+            output[0] = 2f / rl; output[1] = 0; output[2] = 0; output[3] = 0;
+            output[4] = 0; output[5] = 2f / tb; output[6] = 0; output[7] = 0;
+            output[8] = 0; output[9] = 0; output[10] = -1f / fn; output[11] = 0;
+            output[12] = -(right + left) / rl; output[13] = -(top + bottom) / tb; output[14] = -near / fn; output[15] = 1;
         }
 
-        private static float[] IntersectScissor(float[] a, float[] b)
+        private static Scissor4 IntersectScissor(Scissor4 a, Scissor4 b)
         {
-            float x1 = MathF.Max(a[0], b[0]);
-            float y1 = MathF.Max(a[1], b[1]);
-            float x2 = MathF.Min(a[0] + a[2], b[0] + b[2]);
-            float y2 = MathF.Min(a[1] + a[3], b[1] + b[3]);
-            return [x1, y1, MathF.Max(0, x2 - x1), MathF.Max(0, y2 - y1)];
+            float x1 = MathF.Max(a.X, b.X);
+            float y1 = MathF.Max(a.Y, b.Y);
+            float x2 = MathF.Min(a.X + a.W, b.X + b.W);
+            float y2 = MathF.Min(a.Y + a.H, b.Y + b.H);
+            return new Scissor4(x1, y1, MathF.Max(0, x2 - x1), MathF.Max(0, y2 - y1));
+        }
+
+        private static bool IsTranslation(float[] m)
+        {
+            const float e = 1e-5f;
+            return MathF.Abs(m[0] - 1f) < e && MathF.Abs(m[5] - 1f) < e
+                && MathF.Abs(m[10] - 1f) < e && MathF.Abs(m[15] - 1f) < e
+                && MathF.Abs(m[1]) < e && MathF.Abs(m[2]) < e && MathF.Abs(m[3]) < e
+                && MathF.Abs(m[4]) < e && MathF.Abs(m[6]) < e && MathF.Abs(m[7]) < e
+                && MathF.Abs(m[8]) < e && MathF.Abs(m[9]) < e && MathF.Abs(m[11]) < e
+                && MathF.Abs(m[14]) < e;
+        }
+
+        private readonly struct Scissor4
+        {
+            public readonly float X;
+            public readonly float Y;
+            public readonly float W;
+            public readonly float H;
+            public Scissor4(float x, float y, float w, float h)
+            {
+                X = x;
+                Y = y;
+                W = w;
+                H = h;
+            }
         }
 
         private static bool MatricesEqual(float[] a, float[] b)

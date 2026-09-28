@@ -143,8 +143,9 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Host update entry: hides play HUD chrome while a cinematic is playing,
-        /// then runs <see cref="OnUpdate"/> when the HUD should be live.
+        /// Host update entry: hides play HUD chrome while a cinematic or
+        /// <see cref="GameManager.ActiveUI"/> overlay is up, then runs
+        /// <see cref="OnUpdate"/> when the HUD should be live.
         /// </summary>
         public void UpdateFrame(float dt)
         {
@@ -251,7 +252,7 @@ namespace Virtual3D.World
         {
             if (renderer == null) return;
             SyncMountedChromeVisibility();
-            // Conversation / cinematic owns the screen — hide crosshair / custom HUD chrome.
+            // Conversation / cinematic / SetActiveUI owns the screen — hide crosshair / custom HUD chrome.
             if (ConversationRuntime.IsActive || _chromeSuppressed)
                 return;
 
@@ -271,12 +272,13 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Hide or restore designer play-HUD roots while a cinematic is playing.
+        /// Hide or restore designer play-HUD roots while a cinematic is playing
+        /// or <see cref="GameManager.SetActiveUI"/> has an overlay up.
         /// Conversation UI is excluded — reply visibility stays under ConversationRuntime.
         /// </summary>
         private void SyncMountedChromeVisibility()
         {
-            bool suppress = GameCine.IsAnyPlaying;
+            bool suppress = GameCine.IsAnyPlaying || GameManager.ActiveUI != null;
             if (suppress == _chromeSuppressed)
                 return;
 

@@ -49,17 +49,21 @@ namespace Virtual3D.UI
 
             if (ShowBody)
             {
-                if (!IgnoreThemeTextures && theme != null && theme.ButtonMid != null)
+                // Editor chrome may use the theme ButtonMid strip. Game/designer chrome
+                // (and Ignore Theme Textures) use Normal/Hover Color so Show Body is visible
+                // and matches the authored tint — ButtonMid alone is a thin 9-slice mid
+                // that often disappears when stretched as a full button fill.
+                bool useThemeTex = !IgnoreThemeTextures
+                    && !gameChrome
+                    && theme?.ButtonMid != null;
+                if (useThemeTex)
                 {
-                    // Render single mid image stretched across the whole button
                     renderer.DrawRect(Vector2.Zero, Size, Vector4.One, theme.ButtonMid);
                 }
                 else
                 {
-                    Vector4 bodyColor = IgnoreThemeTextures
-                        ? (_isHovered ? HoverColor : NormalColor)
-                        : (_isHovered ? HoverColor * 0.8f : NormalColor * 0.5f);
-                    renderer.DrawRect(Vector2.Zero, Size, bodyColor, null);
+                    Vector4 bodyColor = _isHovered ? HoverColor : NormalColor;
+                    renderer.DrawRect(Vector2.Zero, Size, bodyColor, null, BlendMode.Alpha);
                 }
             }
 

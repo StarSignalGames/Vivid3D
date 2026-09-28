@@ -365,7 +365,7 @@ namespace VirtualEditor.States
         {
             base.UpdateState(args);
 
-            if (GameInput.IsKeyPressed(Keys.Space))
+            if (GameInput.IsKeyPressed(Keys.Space) && !GameUI.ShortcutHandled)
             {
                 bool canOpen = GameUI.FocusedControl == null 
                             || GameUI.FocusedControl is IGraphEditor 

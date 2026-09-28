@@ -39,6 +39,8 @@ void main() {
         gl_FragDepth = min(normalized, 1.0);
     } else {
         vec4 clip = push.proj * push.view * vec4(vWorldPos, 1.0);
-        gl_FragDepth = clip.z / max(clip.w, 0.00001);
+        float depth = clip.z / max(clip.w, 0.00001);
+        float slope = max(abs(dFdx(depth)), abs(dFdy(depth)));
+        gl_FragDepth = min(depth + slope + 2e-5, 1.0);
     }
 }

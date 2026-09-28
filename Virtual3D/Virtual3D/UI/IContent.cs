@@ -456,6 +456,7 @@ namespace VirtualEditor.UI
         private void RefreshFolderTree()
         {
             // Force re-query of children (new folders from create/delete).
+            _folderProvider.Invalidate();
             _folderTree.RequestRebuild();
             SyncFolderTreeSelection(_currentPath);
         }
@@ -1114,21 +1115,43 @@ namespace VirtualEditor.UI
             return item.Name;
         }
 
+        private readonly List<DirectoryInfo[]> _childCacheValues = new();
+        private readonly Dictionary<string, int> _childCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, bool> _hasChildCache = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Invalidate()
+        {
+            _childCache.Clear();
+            _childCacheValues.Clear();
+            _hasChildCache.Clear();
+        }
+
         public IEnumerable<DirectoryInfo> GetChildren(DirectoryInfo item)
         {
             if (item == null || !item.Exists)
                 return Enumerable.Empty<DirectoryInfo>();
 
+            string key = NormalizeDir(item.FullName);
+            if (_childCache.TryGetValue(key, out int index))
+                return _childCacheValues[index];
+
+            DirectoryInfo[] list;
             try
             {
-                return item.EnumerateDirectories()
+                list = item.EnumerateDirectories()
                     .Where(d => !SkipFolderNames.Contains(d.Name) && !d.Attributes.HasFlag(FileAttributes.Hidden))
-                    .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase);
+                    .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
             }
             catch
             {
-                return Enumerable.Empty<DirectoryInfo>();
+                list = Array.Empty<DirectoryInfo>();
             }
+
+            _childCache[key] = _childCacheValues.Count;
+            _childCacheValues.Add(list);
+            _hasChildCache[key] = list.Length > 0;
+            return list;
         }
 
         public bool IsExpanded(DirectoryInfo item) =>
@@ -1145,15 +1168,12 @@ namespace VirtualEditor.UI
         public bool HasChildren(DirectoryInfo item)
         {
             if (item == null || !item.Exists) return false;
-            try
-            {
-                return item.EnumerateDirectories()
-                    .Any(d => !SkipFolderNames.Contains(d.Name) && !d.Attributes.HasFlag(FileAttributes.Hidden));
-            }
-            catch
-            {
-                return false;
-            }
+            string key = NormalizeDir(item.FullName);
+            if (_hasChildCache.TryGetValue(key, out bool cached))
+                return cached;
+            bool any = GetChildren(item).Any();
+            _hasChildCache[key] = any;
+            return any;
         }
 
         public Tex2D? GetIcon(DirectoryInfo item) => ProceduralIcons.Folder;

@@ -21,7 +21,12 @@ namespace Virtual3D.World
             set
             {
                 _material = value;
-                HasCustomMaterial = ProceduralMaterialPersistence.IsScriptMaterial(value);
+                // Script .cs materials always count as custom. Do not clear HasCustomMaterial
+                // for inline PBR edits — MaterialEditNotify / scene load own that flag.
+                if (value == null)
+                    HasCustomMaterial = false;
+                else if (ProceduralMaterialPersistence.IsScriptMaterial(value))
+                    HasCustomMaterial = true;
                 ProceduralMaterialPersistence.SyncNodePath(Owner, value);
             }
         }

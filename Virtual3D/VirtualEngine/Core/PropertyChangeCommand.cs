@@ -36,6 +36,10 @@ namespace Virtual3D.Core
                 gnTarget.Graph.IsDirty = true;
                 GameRenderer.InvalidateAllCaches();
             }
+            else if (_target is Material editedMat)
+            {
+                MaterialEditNotify.Notify(editedMat);
+            }
         }
 
         public void Execute()

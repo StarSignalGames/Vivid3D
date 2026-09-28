@@ -71,6 +71,8 @@ namespace Virtual3D.Core
             public string? AOMap { get; set; }
             public string? EmissiveMap { get; set; }
             public string? HeightMap { get; set; }
+            public bool Transparent { get; set; }
+            public float Opacity { get; set; } = 0.5f;
         }
 
         public class CameraComponentData
@@ -2601,6 +2603,8 @@ namespace Virtual3D.Core
             if (mat is MaterialPBR pbr)
             {
                 data.Type = "PBR";
+                // Inline PBR overrides must not reload via FilePath (that would drop map/color edits).
+                data.FilePath = null;
                 data.AlbedoColor = new Vector4Data(pbr.AlbedoColor);
                 data.Metallic = pbr.Metallic;
                 data.Roughness = pbr.Roughness;
@@ -2614,6 +2618,8 @@ namespace Virtual3D.Core
                 data.AOMap = pbr.AOMap?.Path;
                 data.EmissiveMap = pbr.EmissiveMap?.Path;
                 data.HeightMap = pbr.HeightMap?.Path;
+                data.Transparent = pbr.Transparent;
+                data.Opacity = pbr.Opacity;
             }
             else if (mat is MaterialSimple simple)
             {
@@ -3843,8 +3849,9 @@ namespace Virtual3D.Core
             if (material == null)
                 return;
 
-            comp.HasCustomMaterial = true;
+            // Assign first, then set the flag — Material setter must not wipe HasCustomMaterial.
             comp.Material = material;
+            comp.HasCustomMaterial = true;
         }
 
         private static void ApplySerializedCustomMaterial(
@@ -3859,15 +3866,21 @@ namespace Virtual3D.Core
             if (material == null)
                 return;
 
-            comp.HasCustomMaterial = true;
             comp.Material = material;
+            comp.HasCustomMaterial = true;
         }
 
         private static Material? DeserializeMaterial(MaterialData? data)
         {
             if (data == null) return null;
 
-            if (!string.IsNullOrEmpty(data.FilePath))
+            // Script / UserMaterial assets load by path. Inline PBR/Simple/Water use the fields below.
+            bool isInlinePbrOrSimple =
+                string.Equals(data.Type, "PBR", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(data.Type, "Simple", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(data.Type, "Water", StringComparison.OrdinalIgnoreCase);
+
+            if (!isInlinePbrOrSimple && !string.IsNullOrEmpty(data.FilePath))
             {
                 var loaded = ResourceManager.LoadMaterial(data.FilePath);
                 if (loaded != null)
@@ -3894,6 +3907,8 @@ namespace Virtual3D.Core
                 if (!string.IsNullOrEmpty(data.AOMap)) mat.AOMap = ResourceManager.LoadMaterialTexture(data.AOMap);
                 if (!string.IsNullOrEmpty(data.EmissiveMap)) mat.EmissiveMap = ResourceManager.LoadMaterialTexture(data.EmissiveMap);
                 if (!string.IsNullOrEmpty(data.HeightMap)) mat.HeightMap = ResourceManager.LoadMaterialTexture(data.HeightMap);
+                mat.Transparent = data.Transparent;
+                mat.Opacity = data.Opacity;
 
                 return MaterialRegistry.GetOrRegister(mat);
             }

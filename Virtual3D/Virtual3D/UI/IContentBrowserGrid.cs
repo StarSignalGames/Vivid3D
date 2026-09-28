@@ -119,6 +119,8 @@ namespace VirtualEditor.UI
         public float Padding { get; set; } = 5f;
         public float Spacing { get; set; } = 10f;
 
+        private readonly List<(ContentItem item, Vector2 pos, int index)> _visibleItems = new();
+        private readonly List<IconBlit> _iconBlits = new();
         private int _hoveredIndex = -1;
         private int _selectedIndex = -1;
         private bool _isDragging = false;
@@ -171,7 +173,7 @@ namespace VirtualEditor.UI
 
             // Draw in texture-coherent passes so Draw2D does not flush on every tile
             // (each texture switch is a separate GPU batch on the swapchain).
-            var visible = new List<(ContentItem item, Vector2 pos, int index)>(Items.Count);
+            _visibleItems.Clear();
             for (int i = 0; i < Items.Count; i++)
             {
                 int row = i / columns;
@@ -182,12 +184,12 @@ namespace VirtualEditor.UI
                 );
                 if (itemPos.Y + ItemSize.Y < visTop || itemPos.Y > visBottom)
                     continue;
-                visible.Add((Items[i], itemPos, i));
+                _visibleItems.Add((Items[i], itemPos, i));
             }
 
-            for (int v = 0; v < visible.Count; v++)
+            for (int v = 0; v < _visibleItems.Count; v++)
             {
-                var (item, pos, index) = visible[v];
+                var (item, pos, index) = _visibleItems[v];
                 bool isSelected = index == _selectedIndex;
                 bool isHovered = index == _hoveredIndex;
                 if (!isSelected && !isHovered)
@@ -199,9 +201,9 @@ namespace VirtualEditor.UI
                 renderer.DrawRoundedRectOutline(pos, ItemSize, outlineColor, 5.0f, 1.0f, BlendMode.Alpha);
             }
 
-            for (int v = 0; v < visible.Count; v++)
+            for (int v = 0; v < _visibleItems.Count; v++)
             {
-                var (item, pos, _) = visible[v];
+                var (item, pos, _) = _visibleItems[v];
                 if (!item.IsFolder || item.Thumbnail != null)
                     continue;
                 Vector2 iconSize = new Vector2(58, 58);
@@ -209,29 +211,32 @@ namespace VirtualEditor.UI
                 renderer.DrawRect(iconPos, iconSize, Vector4.One, ProceduralIcons.FolderContentBack32);
             }
 
-            for (int v = 0; v < visible.Count; v++)
+            _iconBlits.Clear();
+            for (int v = 0; v < _visibleItems.Count; v++)
             {
-                var (item, pos, _) = visible[v];
+                var (item, pos, _) = _visibleItems[v];
                 Vector2 iconSize = new Vector2(58, 58);
                 Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
                 if (item.Thumbnail != null)
                 {
-                    renderer.DrawRect(iconPos, iconSize, Vector4.One, item.Thumbnail);
+                    QueueIcon(item.Thumbnail, iconPos, iconSize, atlasThumbnails: true);
                     continue;
                 }
                 if (item.IsFolder)
                 {
-                    DrawFolderPeekIcons(renderer, iconPos, iconSize, item);
+                    QueueFolderPeekIcons(item, iconPos, iconSize);
                     continue;
                 }
                 var tex = ContentBrowserIcons.GetIconForExtension(Path.GetExtension(item.Path).ToLowerInvariant());
                 if (tex != null)
-                    renderer.DrawRect(iconPos, iconSize, Vector4.One, tex);
+                    QueueIcon(tex, iconPos, iconSize, atlasThumbnails: false);
             }
 
-            for (int v = 0; v < visible.Count; v++)
+            FlushIconBlits(renderer);
+
+            for (int v = 0; v < _visibleItems.Count; v++)
             {
-                var (item, pos, _) = visible[v];
+                var (item, pos, _) = _visibleItems[v];
                 Vector2 iconSize = new Vector2(58, 58);
                 Vector2 iconPos = pos + new Vector2((ItemSize.X - iconSize.X) / 2, 5);
                 if (item.Thumbnail != null)
@@ -246,8 +251,8 @@ namespace VirtualEditor.UI
                 }
             }
 
-            for (int v = 0; v < visible.Count; v++)
-                RenderItemLabel(renderer, font, visible[v].item, visible[v].pos);
+            for (int v = 0; v < _visibleItems.Count; v++)
+                RenderItemLabel(renderer, font, _visibleItems[v].item, _visibleItems[v].pos);
 
             // Hovered item tooltips
             if (_hoveredIndex >= 0 && _hoveredIndex < Items.Count && font != null)
@@ -353,6 +358,98 @@ namespace VirtualEditor.UI
 
             float yBelow = itemBottom + gap;
             return Math.Min(yBelow, Math.Max(visTop, visBottom - tooltipHeight));
+        }
+
+        private void QueueIcon(Tex2D tex, Vector2 pos, Vector2 size, bool atlasThumbnails, float rotation = 0f, Vector2 origin = default, Vector4? color = null)
+        {
+            Tex2D drawTex = tex;
+            Vector2 uv0 = Vector2.Zero;
+            Vector2 uv1 = Vector2.One;
+            if (atlasThumbnails && ContentThumbnailAtlas.TryPlace(tex, out Tex2D atlas, out Vector2 a0, out Vector2 a1))
+            {
+                drawTex = atlas;
+                uv0 = a0;
+                uv1 = a1;
+            }
+
+            _iconBlits.Add(new IconBlit
+            {
+                Tex = drawTex,
+                Pos = pos,
+                Size = size,
+                Uv0 = uv0,
+                Uv1 = uv1,
+                Color = color ?? Vector4.One,
+                Rotation = rotation,
+                Origin = origin,
+                Rotated = MathF.Abs(rotation) > 0.001f
+            });
+        }
+
+        private void QueueFolderPeekIcons(ContentItem item, Vector2 iconPos, Vector2 iconSize)
+        {
+            var peekIcons = item.FolderTypeIcons;
+            if (peekIcons == null || peekIcons.Count == 0)
+                return;
+
+            const float peekSize = 30f;
+            Vector2 origin = new Vector2(0.5f, 0.5f);
+            Vector2 peekSizeVec = new Vector2(peekSize, peekSize);
+            float s = iconSize.X / 128f;
+            float frontFlapY = iconPos.Y + 54f * s;
+            float clusterCenterX = iconPos.X + 82f * s;
+            float clusterCenterY = frontFlapY - peekSize * 0.46f;
+            ReadOnlySpan<Vector2> fanOffsets = stackalloc Vector2[]
+            {
+                new Vector2(10f, 3f),
+                new Vector2(-14f, -2f),
+                new Vector2(0f, 11f),
+            };
+            ReadOnlySpan<float> fanRotations = stackalloc float[] { 0.30f, 0.18f, 0.24f };
+
+            for (int i = peekIcons.Count - 1; i >= 0; i--)
+            {
+                var tex = peekIcons[i];
+                if (tex == null) continue;
+                int rank = peekIcons.Count - 1 - i;
+                int slot = Math.Min(rank, fanOffsets.Length - 1);
+                Vector2 center = new Vector2(clusterCenterX + fanOffsets[slot].X, clusterCenterY + fanOffsets[slot].Y);
+                float rot = fanRotations[slot];
+                bool isTop = rank == 0;
+                Vector4 tint = isTop ? Vector4.One : new Vector4(0.92f, 0.94f, 0.98f, 0.92f);
+                QueueIcon(tex, center + new Vector2(1.5f, 2f), peekSizeVec, false, rot, origin, new Vector4(0f, 0f, 0f, 0.38f));
+                QueueIcon(tex, center, peekSizeVec, false, rot, origin, tint);
+            }
+        }
+
+        private void FlushIconBlits(Draw2D renderer)
+        {
+            _iconBlits.Sort(static (a, b) =>
+            {
+                int ha = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a.Tex);
+                int hb = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(b.Tex);
+                int cmp = ha.CompareTo(hb);
+                if (cmp != 0) return cmp;
+                return a.Rotated.CompareTo(b.Rotated);
+            });
+
+            for (int i = 0; i < _iconBlits.Count; i++)
+            {
+                IconBlit blit = _iconBlits[i];
+                if (blit.Rotated)
+                    renderer.DrawRectRotated(blit.Pos, blit.Size, blit.Color, blit.Rotation, blit.Origin, blit.Tex);
+                else
+                    renderer.DrawRect(blit.Pos, blit.Size, blit.Color, blit.Tex, blit.Uv0, blit.Uv1);
+            }
+        }
+
+        private struct IconBlit
+        {
+            public Tex2D Tex;
+            public Vector2 Pos, Size, Uv0, Uv1, Origin;
+            public Vector4 Color;
+            public float Rotation;
+            public bool Rotated;
         }
 
         private void RenderItemLabel(Draw2D renderer, Font? font, ContentItem item, Vector2 pos)
@@ -759,6 +856,93 @@ namespace VirtualEditor.UI
             while (File.Exists(Path.Combine(folder, $"{baseName}_{i}{extension}")))
                 i++;
             return Path.Combine(folder, $"{baseName}_{i}{extension}");
+        }
+    }
+
+    /// <summary>
+    /// Packs content-browser image thumbnails into one texture so a folder of photos
+    /// is one draw instead of one draw per file.
+    /// </summary>
+    internal static class ContentThumbnailAtlas
+    {
+        private const int AtlasSize = 2048;
+        private const int Cell = 64;
+        private const int CellsPerAxis = AtlasSize / Cell;
+
+        private static Tex2D? _atlas;
+        private static byte[]? _pixels;
+        private static int _next;
+        private static readonly Dictionary<Tex2D, Vector4> _uv = new();
+
+        public static bool TryPlace(Tex2D src, out Tex2D atlas, out Vector2 uvMin, out Vector2 uvMax)
+        {
+            if (_uv.TryGetValue(src, out Vector4 cached) && _atlas != null)
+            {
+                atlas = _atlas;
+                uvMin = new Vector2(cached.X, cached.Y);
+                uvMax = new Vector2(cached.Z, cached.W);
+                return true;
+            }
+
+            byte[]? rgba = src.CopyRgba(out int w, out int h);
+            if (rgba == null || _next >= CellsPerAxis * CellsPerAxis)
+            {
+                atlas = src;
+                uvMin = Vector2.Zero;
+                uvMax = Vector2.One;
+                return false;
+            }
+
+            EnsureAtlas();
+            int cx = _next % CellsPerAxis;
+            int cy = _next / CellsPerAxis;
+            BlitCell(rgba, w, h, cx * Cell, cy * Cell);
+            _next++;
+            float u0 = cx * Cell / (float)AtlasSize;
+            float v0 = cy * Cell / (float)AtlasSize;
+            float u1 = (cx * Cell + Cell) / (float)AtlasSize;
+            float v1 = (cy * Cell + Cell) / (float)AtlasSize;
+            _uv[src] = new Vector4(u0, v0, u1, v1);
+            _atlas!.UpdateRgba8Pixels(_pixels!);
+            atlas = _atlas;
+            uvMin = new Vector2(u0, v0);
+            uvMax = new Vector2(u1, v1);
+            return true;
+        }
+
+        private static void EnsureAtlas()
+        {
+            if (_atlas != null && _pixels != null)
+                return;
+            _pixels = new byte[AtlasSize * AtlasSize * 4];
+            _atlas = new Tex2D(AtlasSize, AtlasSize, _pixels)
+            {
+                GenerateMipmaps = false,
+                IsGuiPreview = true
+            };
+        }
+
+        private static void BlitCell(byte[] src, int srcW, int srcH, int dstX, int dstY)
+        {
+            if (_pixels == null) return;
+            for (int y = 0; y < Cell; y++)
+            {
+                int sy = srcH <= 1 ? 0 : y * srcH / Cell;
+                if (sy >= srcH) sy = srcH - 1;
+                for (int x = 0; x < Cell; x++)
+                {
+                    int sx = srcW <= 1 ? 0 : x * srcW / Cell;
+                    if (sx >= srcW) sx = srcW - 1;
+                    int si = (sy * srcW + sx) * 4;
+                    int di = ((dstY + y) * AtlasSize + (dstX + x)) * 4;
+                    if (si + 3 >= src.Length || di + 3 >= _pixels.Length)
+                        continue;
+                    _pixels[di] = src[si];
+                    _pixels[di + 1] = src[si + 1];
+                    _pixels[di + 2] = src[si + 2];
+                    _pixels[di + 3] = src[si + 3];
+                }
+            }
         }
     }
 }

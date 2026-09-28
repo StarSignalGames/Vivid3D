@@ -588,10 +588,9 @@ namespace Virtual3D.UI
                 if (ui.ManagesOwnSize || ui.IsCosmeticBackdrop)
                     continue;
 
-                // Auto-size boxes fill the client area and split it among children.
-                // Growing them to GetContentHeight() after a child is added races with
-                // that split (old child still has full height + new child) and the box
-                // stays taller than the window forever.
+                // Only layout boxes fill / stretch to the client area and then
+                // split space among their own children. Free-placed controls
+                // (TextPanel, IImage, TextButton, …) keep designer size/position.
                 if (IsFillLayoutBox(ui))
                 {
                     if (Math.Abs(ui.Size.X - viewportW) > 0.5f || Math.Abs(ui.Size.Y - viewportH) > 0.5f)
@@ -601,9 +600,14 @@ namespace Virtual3D.UI
                     continue;
                 }
 
-                float childH = Math.Max(ui.Size.Y, ui.GetContentHeight());
-                if (Math.Abs(ui.Size.X - viewportW) > 0.5f || childH > ui.Size.Y + 0.5f)
-                    ui.Size = new Vector2(viewportW, childH);
+                if (ui is IVBox or IHBox)
+                {
+                    float childH = Math.Max(ui.Size.Y, ui.GetContentHeight());
+                    if (Math.Abs(ui.Size.X - viewportW) > 0.5f || childH > ui.Size.Y + 0.5f)
+                        ui.Size = new Vector2(viewportW, childH);
+                    if (ui is IVBox vbox) vbox.RecalculateLayout();
+                    else if (ui is IHBox hbox) hbox.RecalculateLayout();
+                }
             }
 
             float contentH = _contentRoot.GetContentHeight();

@@ -15,6 +15,10 @@ namespace VirtualReader.UI
     public sealed class PageView : UIControl
     {
         public const float Pad = 28f;
+        /// <summary>Extra screens above/below the viewport that still draw (glyph budget).</summary>
+        private const float DrawOverscanScreens = 0.35f;
+        /// <summary>Extra screens that keep decoded pixels / GPU textures resident.</summary>
+        private const float MediaKeepScreens = 1.25f;
         public static Vector4 LinkColor => GameUI.CurrentTheme.DocLinkColor;
 
         private readonly ILabel _emptyTitle;
@@ -73,8 +77,8 @@ namespace VirtualReader.UI
 
         public void ShowPage(MX document, MxPage page, string? scrollToBlockId = null)
         {
-            if (!ReferenceEquals(_doc, document))
-                RetireGpuTextures();
+            // Always drop previous page media — only the new page's visible band is loaded.
+            RetireGpuTextures();
             _doc = document;
             _emptyTitle.IsVisible = false;
             _emptyBody.IsVisible = false;
@@ -82,7 +86,7 @@ namespace VirtualReader.UI
             _flow.Build(document, page);
             _pendingScrollId = scrollToBlockId;
             _scroller.Scroller.Value = 0f;
-            BeginPageImageLoads(page);
+            // Visible-band decode/upload happens after the first Layout in OnUpdate.
         }
 
         public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
@@ -108,6 +112,8 @@ namespace VirtualReader.UI
                         _scroller.ScrollToContentY(y, 32f);
                     _pendingScrollId = null;
                 }
+
+                SyncVisibleMediaBand();
             }
             else
             {
@@ -143,6 +149,52 @@ namespace VirtualReader.UI
         {
             lock (_loadGate)
                 return _loading.Contains(mediaId) && !_textures.ContainsKey(mediaId);
+        }
+
+        /// <summary>
+        /// CPU-decoded or uploaded pixel size without starting a new decode (for layout).
+        /// </summary>
+        internal bool TryPeekImageSize(string mediaId, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (string.IsNullOrWhiteSpace(mediaId))
+                return false;
+
+            if (_textures.TryGetValue(mediaId, out var tex) && tex.Width > 0 && tex.Height > 0)
+            {
+                width = tex.Width;
+                height = tex.Height;
+                return true;
+            }
+
+            lock (_loadGate)
+            {
+                if (_decoded.TryGetValue(mediaId, out var decoded))
+                {
+                    width = decoded.Width;
+                    height = decoded.Height;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// CPU-decoded pixel size; queues decode when missing (visible-band path).
+        /// </summary>
+        internal bool TryGetDecodedSize(string mediaId, out int width, out int height)
+        {
+            if (TryPeekImageSize(mediaId, out width, out height))
+                return true;
+            if (_doc == null || string.IsNullOrWhiteSpace(mediaId))
+                return false;
+            lock (_loadGate)
+            {
+                if (!_loading.Contains(mediaId) && !_failed.Contains(mediaId))
+                    QueueImageLoad(mediaId, _loadEpoch);
+            }
+            return false;
         }
 
         internal Tex2D? GetTexture(string mediaId)
@@ -182,12 +234,89 @@ namespace VirtualReader.UI
 
         internal void Navigate(string href) => OnNavigate?.Invoke(href);
 
-        private void BeginPageImageLoads(MxPage page)
+        /// <summary>
+        /// Decode/upload images that intersect the keep band; free GPU + CPU media outside it.
+        /// </summary>
+        private void SyncVisibleMediaBand()
         {
-            foreach (var block in page.Blocks)
+            if (_doc == null)
+                return;
+
+            _flow.GetContentViewport(MediaKeepScreens, out float keepTop, out float keepBottom);
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool relayout = false;
+
+            foreach (var block in _flow.Blocks)
             {
-                if (block is MxImageBlock image && !string.IsNullOrWhiteSpace(image.Media))
-                    QueueImageLoad(image.Media, _loadEpoch);
+                if (block is not ImageView image)
+                    continue;
+                string mediaId = image.MediaId;
+                if (string.IsNullOrWhiteSpace(mediaId))
+                    continue;
+                if (!IntersectsBand(block.Position.Y, block.Size.Y, keepTop, keepBottom))
+                    continue;
+
+                keep.Add(mediaId);
+                if (TryGetDecodedSize(mediaId, out int dw, out int dh) && image.LayoutSizeOutOfDate(dw, dh))
+                    relayout = true;
+                // Upload when decode finished so the next draw has a texture.
+                GetTexture(mediaId);
+            }
+
+            EvictMediaOutside(keep);
+
+            if (relayout)
+            {
+                _flow.InvalidateLayout();
+                _flow.Layout(Math.Max(0, _scroller.ContentViewportWidth));
+                _scroller.UpdateLayout();
+            }
+        }
+
+        private void EvictMediaOutside(HashSet<string> keep)
+        {
+            List<string>? dropTex = null;
+            List<string>? dropDecoded = null;
+
+            foreach (var key in _textures.Keys)
+            {
+                if (keep.Contains(key))
+                    continue;
+                dropTex ??= new List<string>();
+                dropTex.Add(key);
+            }
+
+            lock (_loadGate)
+            {
+                foreach (var key in _decoded.Keys)
+                {
+                    if (keep.Contains(key))
+                        continue;
+                    dropDecoded ??= new List<string>();
+                    dropDecoded.Add(key);
+                }
+                if (dropDecoded != null)
+                {
+                    foreach (var key in dropDecoded)
+                        _decoded.Remove(key);
+                }
+            }
+
+            if (dropTex == null || dropTex.Count == 0)
+                return;
+
+            var dying = new List<Tex2D>(dropTex.Count);
+            foreach (var key in dropTex)
+            {
+                if (_textures.Remove(key, out var tex))
+                    dying.Add(tex);
+            }
+
+            WaitGpuIdle();
+            foreach (var tex in dying)
+            {
+                try { tex.Dispose(); }
+                catch (Exception ex) { Console.WriteLine($"[PageView] Texture dispose: {ex.Message}"); }
             }
         }
 
@@ -261,6 +390,9 @@ namespace VirtualReader.UI
             }
         }
 
+        private static bool IntersectsBand(float y, float height, float bandTop, float bandBottom)
+            => y + height >= bandTop && y <= bandBottom;
+
         private static void WaitGpuIdle()
         {
             try
@@ -294,6 +426,10 @@ namespace VirtualReader.UI
         {
             private readonly PageView _owner;
             private readonly List<BlockView> _blocks = new();
+            private float _laidOutWidth = -1f;
+            private bool _layoutDirty = true;
+
+            public IReadOnlyList<BlockView> Blocks => _blocks;
 
             public DocumentFlow(PageView owner)
             {
@@ -304,12 +440,16 @@ namespace VirtualReader.UI
             public void ClearBlocks()
             {
                 _blocks.Clear();
+                _layoutDirty = true;
+                _laidOutWidth = -1f;
                 var snapshot = new List<UIControl>();
                 foreach (var child in Children)
                     snapshot.Add(child);
                 foreach (var child in snapshot)
                     RemoveChild(child);
             }
+
+            public void InvalidateLayout() => _layoutDirty = true;
 
             public void Build(MX document, MxPage page)
             {
@@ -327,6 +467,9 @@ namespace VirtualReader.UI
 
             public void Layout(float width)
             {
+                if (!_layoutDirty && Math.Abs(width - _laidOutWidth) < 0.5f)
+                    return;
+
                 float inner = Math.Max(0, width - Pad * 2f);
                 float y = Pad;
                 foreach (var block in _blocks)
@@ -337,6 +480,8 @@ namespace VirtualReader.UI
                     y += h + block.GapAfter;
                 }
                 Size = new Vector2(width, Math.Max(y + Pad, 1f));
+                _laidOutWidth = width;
+                _layoutDirty = false;
             }
 
             public float FindBlockY(string? id)
@@ -349,6 +494,50 @@ namespace VirtualReader.UI
                         return block.Position.Y;
                 }
                 return -1f;
+            }
+
+            /// <summary>
+            /// Content-space Y range currently covering the scroll viewport (+ overscan screens).
+            /// </summary>
+            public void GetContentViewport(float overscanScreens, out float viewTop, out float viewBottom)
+            {
+                float viewH = Math.Max(1f, _owner._scroller.Size.Y);
+                float scrollTop = -Position.Y;
+                float pad = viewH * Math.Max(0f, overscanScreens);
+                viewTop = scrollTop - pad;
+                viewBottom = scrollTop + viewH + pad;
+            }
+
+            public override void OnRender(Draw2D renderer, Font? font)
+            {
+                if (BackgroundColor.W > 0)
+                    renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null);
+
+                GetContentViewport(DrawOverscanScreens, out float viewTop, out float viewBottom);
+                for (int i = 0; i < _blocks.Count; i++)
+                {
+                    var block = _blocks[i];
+                    if (!block.IsVisible)
+                        continue;
+                    if (!IntersectsBand(block.Position.Y, block.Size.Y, viewTop, viewBottom))
+                        continue;
+                    block.Render(renderer, font);
+                }
+            }
+
+            public override void OnUpdate(OpenTK.Windowing.Common.FrameEventArgs args)
+            {
+                // Huge pages (Updates Info) have thousands of blocks — only tick the keep band.
+                GetContentViewport(MediaKeepScreens, out float viewTop, out float viewBottom);
+                for (int i = 0; i < _blocks.Count; i++)
+                {
+                    var block = _blocks[i];
+                    if (!block.IsVisible)
+                        continue;
+                    if (!IntersectsBand(block.Position.Y, block.Size.Y, viewTop, viewBottom))
+                        continue;
+                    block.OnUpdate(args);
+                }
             }
 
             private BlockView? CreateView(MX document, MxBlock block) => block switch
@@ -678,6 +867,10 @@ namespace VirtualReader.UI
             private readonly IImage _image;
             private readonly ILabel _caption;
             private readonly PageView _owner;
+            private int _layoutPixelW;
+            private int _layoutPixelH;
+
+            public string MediaId => _block.Media ?? "";
 
             public ImageView(MxImageBlock block, PageView owner)
             {
@@ -695,6 +888,10 @@ namespace VirtualReader.UI
                 AddChild(_caption);
             }
 
+            /// <summary>True when decoded pixels differ from the size used in the last MeasureHeight.</summary>
+            public bool LayoutSizeOutOfDate(int pixelW, int pixelH)
+                => pixelW > 0 && pixelH > 0 && (_layoutPixelW != pixelW || _layoutPixelH != pixelH);
+
             protected override void ApplyDocTheme(UITheme theme)
             {
                 _caption.TextColor = theme.DocMutedTextColor;
@@ -703,21 +900,37 @@ namespace VirtualReader.UI
 
             public override float MeasureHeight(float width)
             {
-                var tex = _owner.GetTexture(_block.Media);
-                _image.Image = tex;
-                _image.IsVisible = tex != null;
+                // Prefer known pixel size for layout; never queue decode or GPU upload here
+                // (full-page layout would otherwise pull every image on open).
                 float maxW = _block.MaxWidth > 0 ? Math.Min(width, _block.MaxWidth) : Math.Min(width, 520f);
                 float imgH = 140f;
-                if (tex != null && tex.Width > 0 && tex.Height > 0)
+
+                if (_owner.TryPeekImageSize(_block.Media ?? "", out int pw, out int ph) && pw > 0 && ph > 0)
                 {
-                    float aspect = tex.Height / (float)tex.Width;
-                    imgH = maxW * aspect;
+                    _layoutPixelW = pw;
+                    _layoutPixelH = ph;
+                    imgH = maxW * (ph / (float)pw);
                     _image.Size = new Vector2(maxW, imgH);
+                    if (_owner._textures.TryGetValue(_block.Media ?? "", out var tex))
+                    {
+                        _image.Image = tex;
+                        _image.IsVisible = true;
+                    }
+                    else
+                    {
+                        _image.Image = null;
+                        _image.IsVisible = false;
+                    }
                 }
                 else
                 {
+                    _layoutPixelW = 0;
+                    _layoutPixelH = 0;
                     _image.Size = new Vector2(maxW, imgH);
+                    _image.Image = null;
+                    _image.IsVisible = false;
                 }
+
                 _image.Position = Vector2.Zero;
                 float capH = string.IsNullOrWhiteSpace(_caption.Text) ? 0f : 22f;
                 _caption.Position = new Vector2(0, imgH + 4);
@@ -727,6 +940,13 @@ namespace VirtualReader.UI
 
             public override void OnRender(Draw2D renderer, Font? font)
             {
+                var tex = _owner.GetTexture(_block.Media ?? "");
+                if (tex != null)
+                {
+                    _image.Image = tex;
+                    _image.IsVisible = true;
+                }
+
                 if (_image.Image == null)
                 {
                     var theme = GameUI.CurrentTheme;
@@ -735,7 +955,7 @@ namespace VirtualReader.UI
                     renderer.DrawRoundedRect(_image.Position, _image.Size, bg, 6f);
                     renderer.DrawRoundedRectOutline(_image.Position, _image.Size, border, 6f, 1f);
                     font ??= GameUI.CurrentFont;
-                    string label = _owner.IsImageLoading(_block.Media) ? "Image Loading" : "Image unavailable";
+                    string label = _owner.IsImageLoading(_block.Media ?? "") ? "Image Loading" : "Image unavailable";
                     if (font != null)
                     {
                         const float scale = 0.82f;

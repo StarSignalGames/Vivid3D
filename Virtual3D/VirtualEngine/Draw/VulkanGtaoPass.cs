@@ -23,6 +23,11 @@ namespace Virtual3D.Draw
         private PipelineLayout _gtaoPipelineLayout;
         private DescriptorSetLayout _gtaoDescriptorSetLayout;
         private DescriptorSet _gtaoDescriptorSet;
+        private VirtualRenderNative.DescImage[] _vrDescImages = new VirtualRenderNative.DescImage[32];
+        private VirtualRenderNative.DescBuffer[] _vrDescBuffers = new VirtualRenderNative.DescBuffer[16];
+        private VirtualRenderNative.DescWrite[] _vrDescWrites = new VirtualRenderNative.DescWrite[8];
+        private bool _descNativeThisSample;
+        private bool _descCsharpThisSample;
 
         /// <summary>
         /// Routes legacy Vulkan descriptor handles through the HAL descriptor writer while the
@@ -30,6 +35,13 @@ namespace Virtual3D.Draw
         /// </summary>
         private unsafe void UpdateDeferredDescriptorSet(DescriptorSet set, ReadOnlySpan<WriteDescriptorSet> writes)
         {
+            if (writes.Length > 0 && TryWriteDescriptorsNative(writes))
+            {
+                _descNativeThisSample = true;
+                return;
+            }
+
+            _descCsharpThisSample = true;
             int writeCount = 0;
             for (int i = 0; i < writes.Length; i++)
                 writeCount += (int)writes[i].DescriptorCount;
@@ -67,6 +79,111 @@ namespace Virtual3D.Draw
             }
 
             Graphics!.UpdateDescriptorSet(DescriptorSetVK.WrapExisting(set), halWrites);
+        }
+
+        private unsafe bool TryWriteDescriptorsNative(ReadOnlySpan<WriteDescriptorSet> writes)
+        {
+            if (!VirtualRenderNative.IsResident)
+                return false;
+
+            int imageCount = 0;
+            int bufferCount = 0;
+            for (int i = 0; i < writes.Length; i++)
+            {
+                var native = writes[i];
+                if (native.DstSet.Handle == 0 || native.DescriptorCount == 0)
+                    return false;
+                bool image = native.DescriptorType == DescriptorType.CombinedImageSampler
+                    || native.DescriptorType == DescriptorType.StorageImage
+                    || native.DescriptorType == DescriptorType.SampledImage
+                    || native.DescriptorType == DescriptorType.Sampler;
+                bool buffer = native.DescriptorType == DescriptorType.StorageBuffer
+                    || native.DescriptorType == DescriptorType.UniformBuffer;
+                if (image == buffer)
+                    return false;
+                if (image)
+                {
+                    if (native.PImageInfo == null)
+                        return false;
+                    imageCount += (int)native.DescriptorCount;
+                }
+                else
+                {
+                    if (native.PBufferInfo == null)
+                        return false;
+                    bufferCount += (int)native.DescriptorCount;
+                }
+            }
+
+            if (_vrDescImages.Length < imageCount)
+                _vrDescImages = new VirtualRenderNative.DescImage[Math.Max(imageCount, _vrDescImages.Length * 2)];
+            if (_vrDescBuffers.Length < bufferCount)
+                _vrDescBuffers = new VirtualRenderNative.DescBuffer[Math.Max(bufferCount, _vrDescBuffers.Length * 2)];
+            if (_vrDescWrites.Length < writes.Length)
+                _vrDescWrites = new VirtualRenderNative.DescWrite[Math.Max(writes.Length, _vrDescWrites.Length * 2)];
+
+            int imageIndex = 0;
+            int bufferIndex = 0;
+            for (int i = 0; i < writes.Length; i++)
+            {
+                var native = writes[i];
+                bool image = native.DescriptorType == DescriptorType.CombinedImageSampler
+                    || native.DescriptorType == DescriptorType.StorageImage
+                    || native.DescriptorType == DescriptorType.SampledImage
+                    || native.DescriptorType == DescriptorType.Sampler;
+                var write = new VirtualRenderNative.DescWrite
+                {
+                    Set = native.DstSet.Handle,
+                    Binding = native.DstBinding,
+                    ArrayElement = native.DstArrayElement,
+                    Type = (uint)native.DescriptorType,
+                    Count = native.DescriptorCount,
+                    ResourceIndex = (uint)(image ? imageIndex : bufferIndex)
+                };
+                if (image)
+                {
+                    for (uint e = 0; e < native.DescriptorCount; e++)
+                    {
+                        DescriptorImageInfo info = native.PImageInfo[e];
+                        _vrDescImages[imageIndex++] = new VirtualRenderNative.DescImage
+                        {
+                            View = info.ImageView.Handle,
+                            Sampler = info.Sampler.Handle,
+                            Layout = (uint)info.ImageLayout
+                        };
+                    }
+                }
+                else
+                {
+                    for (uint e = 0; e < native.DescriptorCount; e++)
+                    {
+                        DescriptorBufferInfo info = native.PBufferInfo[e];
+                        _vrDescBuffers[bufferIndex++] = new VirtualRenderNative.DescBuffer
+                        {
+                            Buffer = info.Buffer.Handle,
+                            Offset = info.Offset,
+                            Range = info.Range
+                        };
+                    }
+                }
+                _vrDescWrites[i] = write;
+            }
+
+            fixed (VirtualRenderNative.DescWrite* pWrites = _vrDescWrites)
+            fixed (VirtualRenderNative.DescImage* pImages = _vrDescImages)
+            fixed (VirtualRenderNative.DescBuffer* pBuffers = _vrDescBuffers)
+            {
+                var batch = new VirtualRenderNative.DescBatch
+                {
+                    WriteCount = (uint)writes.Length,
+                    ImageCount = (uint)imageCount,
+                    BufferCount = (uint)bufferCount,
+                    Writes = pWrites,
+                    Images = imageCount > 0 ? pImages : null,
+                    Buffers = bufferCount > 0 ? pBuffers : null
+                };
+                return VirtualRenderNative.WriteDescriptors(ref batch);
+            }
         }
 
         private static Virtual3D.Graphics.ResourceState FromVkImageLayout(ImageLayout layout) => layout switch

@@ -100,6 +100,22 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>CPU RGBA8 copy of a loaded image, for UI atlases. Null while still loading.</summary>
+        public byte[]? CopyRgba(out int width, out int height)
+        {
+            lock (_lock)
+            {
+                byte[]? src = _pendingData ?? _retainedPixelData;
+                width = Width;
+                height = Height;
+                if (src == null || width <= 0 || height <= 0 || src.Length < width * height * 4)
+                    return null;
+                var copy = new byte[width * height * 4];
+                System.Buffer.BlockCopy(src, 0, copy, 0, copy.Length);
+                return copy;
+            }
+        }
+
         public Tex2D() { }
 
         public static Tex2D CreateLoading()

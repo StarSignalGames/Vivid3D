@@ -57,6 +57,8 @@ namespace VirtualEditor.UI
         public float RowHeight { get; set; } = 24f;
 
         private float _lastTotalHeight = 0;
+        private bool _contentHeightDirty = true;
+        private readonly List<TreeRowPaint> _rowPaint = new();
         private T? _draggedItem;
         private Vector2 _dragStart;
         private bool _isDragging;
@@ -98,13 +100,16 @@ namespace VirtualEditor.UI
 
         public void RequestRebuild()
         {
-            // _needsRebuild = true;
+            _contentHeightDirty = true;
         }
 
         public override float GetContentHeight()
         {
+            if (!_contentHeightDirty && _lastTotalHeight > 0f)
+                return _lastTotalHeight;
             float measured = MeasureContentHeight();
             _lastTotalHeight = Math.Max(measured, MinHeight);
+            _contentHeightDirty = false;
             return _lastTotalHeight;
         }
 
@@ -132,20 +137,30 @@ namespace VirtualEditor.UI
             if (Provider == null) return;
 
             // Prefer measured content height so hit-testing matches scrolled rows.
+            // Only the scroll viewport is recorded — a fullscreen scene graph used to emit
+            // one command per row for the whole tree and overflow Draw2D on layout restore.
             float contentHeight = GetContentHeight();
             float heightToDraw = Math.Max(contentHeight, MinHeight);
+            GetVisibleBand(heightToDraw, out float bandTop, out float bandBottom);
+            float bandHeight = Math.Max(0f, bandBottom - bandTop);
 
             if (SolidBackground)
             {
                 var themeBg = GameUI.CurrentTheme.BackgroundColor;
                 Vector4 solidColor = new Vector4(themeBg.X * 0.5f, themeBg.Y * 0.5f, themeBg.Z * 0.5f, themeBg.W);
-                renderer.DrawRect(Vector2.Zero, new Vector2(Size.X, heightToDraw), solidColor, null);
+                renderer.DrawRect(new Vector2(0, bandTop), new Vector2(Size.X, bandHeight), solidColor, null);
             }
             else
             {
-                // Draw alternating row backgrounds for the entire tree view height
-                int numRows = (int)Math.Ceiling(heightToDraw / RowHeight);
-                for (int i = 0; i < numRows; i++)
+                int firstRow = Math.Max(0, (int)Math.Floor(bandTop / RowHeight));
+                int lastRow = (int)Math.Ceiling(bandBottom / RowHeight);
+                int maxRows = heightToDraw > 0f ? (int)Math.Ceiling(heightToDraw / RowHeight) : 0;
+                if (lastRow > maxRows) lastRow = maxRows;
+                const int maxStripeRows = 512;
+                if (lastRow - firstRow > maxStripeRows)
+                    lastRow = firstRow + maxStripeRows;
+
+                for (int i = firstRow; i < lastRow; i++)
                 {
                     Vector2 rowPos = new Vector2(0, i * RowHeight);
                     Vector2 rowSize = new Vector2(Size.X, RowHeight);
@@ -155,7 +170,7 @@ namespace VirtualEditor.UI
             }
 
             // Draw vertical column backgrounds for the 3 toggles (bright/dark/bright)
-            if (typeof(T) == typeof(GraphNode))
+            if (typeof(T) == typeof(GraphNode) && bandHeight > 0f)
             {
                 bool isLightTheme = ThemeFactory.KindOf(GameUI.CurrentTheme) is ThemeKind.Light or ThemeKind.LightFlat
                     or ThemeKind.Sky or ThemeKind.One or ThemeKind.Metal;
@@ -166,21 +181,21 @@ namespace VirtualEditor.UI
                     ? new Vector4(0.0f, 0.0f, 0.0f, 0.06f)
                     : new Vector4(0.0f, 0.0f, 0.0f, 0.15f);
 
-                renderer.DrawRect(new Vector2(Size.X - 62, 0), new Vector2(20, heightToDraw), brightCol, null);
-                renderer.DrawRect(new Vector2(Size.X - 42, 0), new Vector2(20, heightToDraw), darkCol, null);
-                renderer.DrawRect(new Vector2(Size.X - 22, 0), new Vector2(20, heightToDraw), brightCol, null);
+                renderer.DrawRect(new Vector2(Size.X - 62, bandTop), new Vector2(20, bandHeight), brightCol, null);
+                renderer.DrawRect(new Vector2(Size.X - 42, bandTop), new Vector2(20, bandHeight), darkCol, null);
+                renderer.DrawRect(new Vector2(Size.X - 22, bandTop), new Vector2(20, bandHeight), brightCol, null);
             }
 
             float currentY = 0;
+            _rowPaint.Clear();
             
             foreach (var root in _roots)
             {
-                RenderNodeRecursive(renderer, font, root, 0, ref currentY, Vector2.Zero);
+                if (!RenderNodeRecursive(renderer, font, root, 0, ref currentY, Vector2.Zero, bandTop, bandBottom))
+                    break;
             }
 
-            _lastTotalHeight = Math.Max(currentY, MinHeight);
-            // Do not assign Size here — that fought ISceneGraph's layout and 1px-flickered
-            // SceneView.Resize → DeviceWaitIdle → ~60 FPS whenever the tree panel was open.
+            PaintRows(renderer, font);
         }
 
         private bool AreItemsEqual(T? a, T? b)
@@ -232,105 +247,227 @@ namespace VirtualEditor.UI
             return base.UpdateLocalMouseHit();
         }
 
-        private void RenderNodeRecursive(Draw2D renderer, Virtual3D.Draw.Font? font, T item, int depth, ref float currentY, Vector2 basePos)
+        /// <summary>
+        /// Content-local Y range that intersects the scroll viewport (plus a small overscan).
+        /// Without a scroller, the whole measured tree is the band.
+        /// </summary>
+        private void GetVisibleBand(float contentHeight, out float top, out float bottom)
         {
-            if (Provider == null) return;
+            top = 0f;
+            bottom = contentHeight;
 
+            float originY = 0f;
+            UIControl? node = this;
+            IScrollContainer? scroll = null;
+            while (node?.Parent is UIControl parent)
+            {
+                if (parent is IScrollContainer found)
+                {
+                    scroll = found;
+                    break;
+                }
+                originY += node.Position.Y;
+                node = parent;
+            }
+
+            if (scroll?.Content == null)
+                return;
+
+            float scrollOffset = -scroll.Content.Position.Y;
+            float viewTop = scrollOffset - originY;
+            float viewBottom = viewTop + Math.Max(0f, scroll.Size.Y);
+            const float overscan = 48f;
+            top = Math.Max(0f, viewTop - overscan);
+            bottom = Math.Min(contentHeight, viewBottom + overscan);
+            if (bottom < top)
+                bottom = top;
+        }
+
+        /// <summary>Returns false once rows fall below the visible band so siblings can stop.</summary>
+        private bool RenderNodeRecursive(Draw2D renderer, Virtual3D.Draw.Font? font, T item, int depth, ref float currentY, Vector2 basePos, float visibleTop, float visibleBottom)
+        {
+            if (Provider == null) return false;
+            if (currentY >= visibleBottom)
+                return false;
+
+            bool rowVisible = currentY + RowHeight > visibleTop;
             Vector2 nodePos = basePos + new Vector2(0, currentY);
             Vector2 nodeSize = new Vector2(Size.X, RowHeight);
 
-            bool isDraggedOver = false;
-            if (GameUI.DragData != null && IsHovered)
+            if (rowVisible)
             {
-                var hoveredNode = GetNodeAtPosition(GetHitLocalMouse());
-                if (AreItemsEqual(hoveredNode, item))
+                bool isDraggedOver = false;
+                if (GameUI.DragData != null && IsHovered)
                 {
-                    isDraggedOver = true;
+                    var hoveredNode = GetNodeAtPosition(GetHitLocalMouse());
+                    if (AreItemsEqual(hoveredNode, item))
+                        isDraggedOver = true;
                 }
-            }
 
-            Vector4 textColor = GameUI.CurrentTheme.TreeViewTextColor;
-            if (isDraggedOver)
-            {
-                renderer.DrawRect(nodePos, nodeSize, new Vector4(0.35f, 0.35f, 0.15f, 0.5f), null);
-                renderer.DrawRectOutline(nodePos, nodeSize, new Vector4(1.0f, 0.9f, 0.2f, 0.8f), 1.0f);
-                textColor = new Vector4(1.0f, 0.9f, 0.2f, 1.0f);
-            }
-            else if (AreItemsEqual(SelectedItem, item) || (IsItemSelectedExtra?.Invoke(item) ?? false))
-            {
-                // Highlight the selected node clearly with background rectangle
-                renderer.DrawRect(nodePos, nodeSize, new Vector4(0.18f, 0.35f, 0.55f, 0.9f), null);
-                renderer.DrawRectOutline(nodePos, nodeSize, new Vector4(0.3f, 0.55f, 0.8f, 0.8f), 1.0f);
-            }
+                Vector4 textColor = GameUI.CurrentTheme.TreeViewTextColor;
+                if (isDraggedOver)
+                    textColor = new Vector4(1.0f, 0.9f, 0.2f, 1.0f);
 
-            float indent = depth * 12.0f;
-            float indicatorOffset = 3.0f;
-            float cy = nodePos.Y + (RowHeight / 2.0f);
-            float textScale = 0.8f;
-            float textY = cy - (font?.Height ?? 14) * textScale / 2.0f + (font?.Ascent ?? 14) * textScale;
+                float indent = depth * 12.0f;
+                float cy = nodePos.Y + (RowHeight / 2.0f);
+                float textScale = 0.8f;
+                float textY = cy - (font?.Height ?? 14) * textScale / 2.0f + (font?.Ascent ?? 14) * textScale;
+                Tex2D? icon = Provider.GetIcon(item);
+                float nameOffset = (icon != null) ? 36.0f : 25.0f;
+                bool selected = !isDraggedOver
+                    && (AreItemsEqual(SelectedItem, item) || (IsItemSelectedExtra?.Invoke(item) ?? false));
 
-            // Indicator
-            if (Provider.HasChildren(item))
-            {
-                Tex2D indicatorIcon = Provider.IsExpanded(item) ? ProceduralIcons.ArrowDown : ProceduralIcons.ArrowRight;
-                Vector4 indicatorColor = Vector4.One;
-                if (IsLightTreeTheme())
-                    indicatorColor = GameUI.CurrentTheme.TreeViewTextColor;
-                renderer.DrawRect(new Vector2(nodePos.X + indent + indicatorOffset, cy - 8.0f), new Vector2(16, 16), indicatorColor, indicatorIcon);
-            }
+                var paint = new TreeRowPaint
+                {
+                    X = nodePos.X,
+                    Y = nodePos.Y,
+                    W = nodeSize.X,
+                    H = nodeSize.Y,
+                    Indent = indent,
+                    Cy = cy,
+                    TextY = textY,
+                    TextScale = textScale,
+                    NameOffset = nameOffset,
+                    Selected = selected,
+                    Dragged = isDraggedOver,
+                    HasChildren = Provider.HasChildren(item),
+                    Expanded = Provider.IsExpanded(item),
+                    Icon = icon,
+                    Label = Provider.GetLabel(item),
+                    TextColor = textColor
+                };
 
-            // Draw Icon (if present)
-            Tex2D? icon = Provider.GetIcon(item);
-            float nameOffset = (icon != null) ? 36.0f : 25.0f;
+                if (item is GraphNode node && node is not SceneFolderNode)
+                {
+                    paint.HasToggles = true;
+                    paint.Vis = ProceduralIcons.Eye;
+                    bool effectivelyVisible = GraphNode.IsEffectivelyVisible(node);
+                    paint.VisColor = effectivelyVisible
+                        ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f)
+                        : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                    paint.Phys = ProceduralIcons.Physics;
+                    paint.PhysColor = node.PhysicsEnabled
+                        ? new Vector4(0.2f, 0.85f, 0.4f, 1.0f)
+                        : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                    paint.Upd = ProceduralIcons.Play;
+                    paint.UpdColor = node.UpdateEnabled
+                        ? new Vector4(1.0f, 0.65f, 0.15f, 1.0f)
+                        : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                }
 
-            if (icon != null)
-            {
-                Vector4 iconColor = Vector4.One;
-                if (IsLightTreeTheme())
-                    iconColor = GameUI.CurrentTheme.TreeViewTextColor;
-                renderer.DrawRect(new Vector2(nodePos.X + indent + 16.0f, cy - 8.0f), new Vector2(16, 16), iconColor, icon);
-            }
-
-            // Name
-            string label = Provider.GetLabel(item);
-            font?.DrawString(renderer, label, new Vector2(nodePos.X + indent + nameOffset, textY), textScale, textColor);
-
-            // Draw Node Toggles on the right side of the tree row
-            if (item is GraphNode node && node is not SceneFolderNode)
-            {
-                // Visibility Toggle (Eye icon) — dim when self OR an ancestor is hidden.
-                Tex2D visIcon = ProceduralIcons.Eye;
-                bool effectivelyVisible = GraphNode.IsEffectivelyVisible(node);
-                Vector4 visColor = effectivelyVisible
-                    ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f) // Bright active blue
-                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f); // Dark inactive
-                renderer.DrawRect(new Vector2(nodePos.X + Size.X - 62, cy - 8), new Vector2(16, 16), visColor, visIcon);
-
-                // Physics Toggle (Physics icon)
-                Tex2D physIcon = ProceduralIcons.Physics;
-                Vector4 physColor = node.PhysicsEnabled 
-                    ? new Vector4(0.2f, 0.85f, 0.4f, 1.0f) // Bright active green
-                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f); // Dark inactive
-                renderer.DrawRect(new Vector2(nodePos.X + Size.X - 42, cy - 8), new Vector2(16, 16), physColor, physIcon);
-
-                // Scene Update Toggle (Play icon)
-                Tex2D updIcon = ProceduralIcons.Play;
-                Vector4 updColor = node.UpdateEnabled 
-                    ? new Vector4(1.0f, 0.65f, 0.15f, 1.0f) // Bright active orange/yellow
-                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f); // Dark inactive
-                renderer.DrawRect(new Vector2(nodePos.X + Size.X - 22, cy - 8), new Vector2(16, 16), updColor, updIcon);
+                _rowPaint.Add(paint);
             }
 
             currentY += RowHeight;
 
-            // Recurse
             if (Provider.IsExpanded(item))
             {
                 foreach (var child in Provider.GetChildren(item))
                 {
-                    RenderNodeRecursive(renderer, font, child, depth + 1, ref currentY, basePos);
+                    if (!RenderNodeRecursive(renderer, font, child, depth + 1, ref currentY, basePos, visibleTop, visibleBottom))
+                        return false;
                 }
             }
+
+            return true;
+        }
+
+        private void PaintRows(Draw2D renderer, Virtual3D.Draw.Font? font)
+        {
+            Vector4 indicatorColor = IsLightTreeTheme()
+                ? GameUI.CurrentTheme.TreeViewTextColor
+                : Vector4.One;
+            Tex2D arrowDown = ProceduralIcons.ArrowDown;
+            Tex2D arrowRight = ProceduralIcons.ArrowRight;
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (row.Dragged)
+                {
+                    renderer.DrawRect(new Vector2(row.X, row.Y), new Vector2(row.W, row.H), new Vector4(0.35f, 0.35f, 0.15f, 0.5f), null);
+                    renderer.DrawRectOutline(new Vector2(row.X, row.Y), new Vector2(row.W, row.H), new Vector4(1.0f, 0.9f, 0.2f, 0.8f), 1.0f);
+                }
+                else if (row.Selected)
+                {
+                    renderer.DrawRect(new Vector2(row.X, row.Y), new Vector2(row.W, row.H), new Vector4(0.18f, 0.35f, 0.55f, 0.9f), null);
+                    renderer.DrawRectOutline(new Vector2(row.X, row.Y), new Vector2(row.W, row.H), new Vector4(0.3f, 0.55f, 0.8f, 0.8f), 1.0f);
+                }
+            }
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (!row.HasChildren || !row.Expanded)
+                    continue;
+                renderer.DrawRect(new Vector2(row.X + row.Indent + 3f, row.Cy - 8f), new Vector2(16, 16), indicatorColor, arrowDown);
+            }
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (!row.HasChildren || row.Expanded)
+                    continue;
+                renderer.DrawRect(new Vector2(row.X + row.Indent + 3f, row.Cy - 8f), new Vector2(16, 16), indicatorColor, arrowRight);
+            }
+
+            _rowPaint.Sort(static (a, b) =>
+            {
+                int ha = a.Icon == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a.Icon);
+                int hb = b.Icon == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(b.Icon);
+                return ha.CompareTo(hb);
+            });
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (row.Icon == null)
+                    continue;
+                renderer.DrawRect(new Vector2(row.X + row.Indent + 16f, row.Cy - 8f), new Vector2(16, 16), indicatorColor, row.Icon);
+            }
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (string.IsNullOrEmpty(row.Label))
+                    continue;
+                font?.DrawString(renderer, row.Label, new Vector2(row.X + row.Indent + row.NameOffset, row.TextY), row.TextScale, row.TextColor);
+            }
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (!row.HasToggles || row.Vis == null)
+                    continue;
+                renderer.DrawRect(new Vector2(row.X + row.W - 62, row.Cy - 8), new Vector2(16, 16), row.VisColor, row.Vis);
+            }
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (!row.HasToggles || row.Phys == null)
+                    continue;
+                renderer.DrawRect(new Vector2(row.X + row.W - 42, row.Cy - 8), new Vector2(16, 16), row.PhysColor, row.Phys);
+            }
+
+            for (int i = 0; i < _rowPaint.Count; i++)
+            {
+                TreeRowPaint row = _rowPaint[i];
+                if (!row.HasToggles || row.Upd == null)
+                    continue;
+                renderer.DrawRect(new Vector2(row.X + row.W - 22, row.Cy - 8), new Vector2(16, 16), row.UpdColor, row.Upd);
+            }
+        }
+
+        private struct TreeRowPaint
+        {
+            public float X, Y, W, H, Indent, Cy, TextY, TextScale, NameOffset;
+            public bool Selected, Dragged, HasChildren, Expanded, HasToggles;
+            public Tex2D? Icon;
+            public string Label;
+            public Vector4 TextColor;
+            public Tex2D? Vis, Phys, Upd;
+            public Vector4 VisColor, PhysColor, UpdColor;
         }
 
         public override void OnMouseDown(MouseButton button)

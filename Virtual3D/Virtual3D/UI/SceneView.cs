@@ -651,6 +651,7 @@ namespace VirtualEditor.UI
 
         private void StopPlayHud()
         {
+            GameManager.ClearActiveUI();
             if (ReferenceEquals(GameManager.PlayUI, _playHudUi))
                 GameManager.PlayUI = null;
 
@@ -3113,7 +3114,10 @@ namespace VirtualEditor.UI
                 }
 
                 if (mat != null)
+                {
+                    MaterialEditNotify.HintOwnerNode = hitNode;
                     EditorGlobals.SetSelection(hitNode, mat, pinPropertyTarget: true);
+                }
             }
         }
 

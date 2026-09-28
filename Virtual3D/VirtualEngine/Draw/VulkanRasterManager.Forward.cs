@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 using Silk.NET.Vulkan;
 using Virtual3D.ECS;
+using Virtual3D.Core;
 using Virtual3D.Graphics.Vulkan;
 
 namespace Virtual3D.Draw
@@ -62,11 +64,18 @@ namespace Virtual3D.Draw
             && um.UsesRefraction
             && !string.IsNullOrEmpty(um.VulkanRefractionSpvPath);
 
+        private static bool IsTransparentPbrMaterial(in ERenderable renderable) =>
+            !renderable.IsSkeletal
+            && renderable.Mesh != null
+            && renderable.Material is MaterialPBR pbr
+            && pbr.Transparent;
+
         /// <summary>Excluded from opaque vis / G-buffer — drawn after deferred lighting.</summary>
         private static bool IsDeferredVisExcluded(in ERenderable renderable) =>
             IsForwardRenderable(renderable)
             || IsTransparentUserMaterial(renderable)
-            || IsRefractionUserMaterial(renderable);
+            || IsRefractionUserMaterial(renderable)
+            || IsTransparentPbrMaterial(renderable);
 
         private void GatherForwardEntities(
             ECSRegistry registry,
@@ -381,11 +390,188 @@ namespace Virtual3D.Draw
             ResolveMsaaDepthMinToMain(cmd, _rt.RenderWidth, _rt.RenderHeight);
         }
 
+        private readonly List<int> _transparentPbrEntities = new(32);
+        private readonly Dictionary<int, Virtual3D.Graphics.PipelineState> _pbrForwardAlphaPipelines = new();
+        private bool _pbrForwardAlphaFailed;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PbrForwardAlphaPush
+        {
+            public Matrix4 Model;
+            public Matrix4 View;
+            public Matrix4 Proj;
+            public Vector4 CamPosPad;
+            public Vector4 AlbedoColor;
+            public Vector4 EmissiveAndMap;
+        }
+
+        private void GatherTransparentPbrEntities(
+            ECSRegistry registry,
+            IReadOnlyList<int>? visibleEntities)
+        {
+            _transparentPbrEntities.Clear();
+            if (visibleEntities == null)
+                return;
+
+            for (int i = 0; i < visibleEntities.Count; i++)
+            {
+                int entity = visibleEntities[i];
+                if ((uint)entity >= (uint)registry.EntityCount
+                    || !registry.EntityActive[entity]
+                    || (registry.ComponentMask[entity] & ECSRegistry.MaskRenderable) == 0)
+                    continue;
+
+                ref var renderable = ref registry.Renderables[entity];
+                if (IsRasterVisibleKind(renderable.RenderKind)
+                    && IsTransparentPbrMaterial(renderable))
+                    _transparentPbrEntities.Add(entity);
+            }
+        }
+
+        private unsafe void DrawTransparentPbrMaterials(
+            CommandBuffer cmd,
+            ECSRegistry registry,
+            Matrix4 view,
+            Matrix4 vulkanProj,
+            int sampleCount)
+        {
+            if (_transparentPbrEntities.Count == 0 || _pbrForwardAlphaFailed)
+                return;
+
+            int samples = Math.Max(1, sampleCount);
+            if (!_pbrForwardAlphaPipelines.TryGetValue(samples, out var pipeline))
+            {
+                try
+                {
+                    pipeline = CreatePbrForwardAlphaPipeline(samples);
+                    _pbrForwardAlphaPipelines[samples] = pipeline;
+                }
+                catch (Exception ex)
+                {
+                    _pbrForwardAlphaFailed = true;
+                    Console.WriteLine($"[VulkanRasterManager] PBR transparent pipeline failed: {ex.Message}");
+                    return;
+                }
+            }
+
+            Vector3 camPos = view.Inverted().ExtractTranslation();
+            _transparentPbrEntities.Sort((a, b) =>
+            {
+                float da = (registry.Transforms[a].WorldMatrix.ExtractTranslation() - camPos).LengthSquared;
+                float db = (registry.Transforms[b].WorldMatrix.ExtractTranslation() - camPos).LengthSquared;
+                return db.CompareTo(da);
+            });
+
+            DescriptorSet texSet = _rt.TextureDescriptorSet;
+            for (int i = 0; i < _transparentPbrEntities.Count; i++)
+            {
+                int entity = _transparentPbrEntities[i];
+                ref var renderable = ref registry.Renderables[entity];
+                if (renderable.Material is not MaterialPBR pbr || renderable.Mesh == null)
+                    continue;
+
+                Tex2D? albedoTex = pbr.AlbedoMap ?? GameManager.BlankWhite;
+                int albedoIdx = albedoTex != null ? _rt.GetOrImportTexture(albedoTex) : -1;
+
+                Hal(cmd).BindPipeline(pipeline);
+                DescriptorSet* dsArr = stackalloc DescriptorSet[1] { texSet };
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, dsArr);
+                SetGraphicsDepthCullState(
+                    cmd,
+                    true,
+                    false,
+                    pbr.DisableCulling ? CullModeFlags.None : CullModeFlags.BackBit);
+
+                var push = new PbrForwardAlphaPush
+                {
+                    Model = registry.Transforms[entity].WorldMatrix,
+                    View = view,
+                    Proj = vulkanProj,
+                    CamPosPad = new Vector4(camPos, Math.Clamp(pbr.Opacity, 0f, 1f)),
+                    AlbedoColor = pbr.AlbedoColor,
+                    EmissiveAndMap = new Vector4(pbr.EmissiveColor, albedoIdx)
+                };
+                Hal(cmd).PushConstants(
+                    pipeline,
+                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                    0,
+                    (uint)sizeof(PbrForwardAlphaPush),
+                    &push);
+
+                var meshResource = _rt.GetOrImportMesh(renderable.Mesh);
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+                Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+            }
+        }
+
+        private unsafe Virtual3D.Graphics.PipelineState CreatePbrForwardAlphaPipeline(int sampleCount)
+        {
+            string fragSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "pbr_forward_alpha.frag.spv");
+            string vertSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "pbr_forward_alpha.vert.spv");
+            if (!File.Exists(fragSpv) || !File.Exists(vertSpv))
+                throw new FileNotFoundException("PBR forward alpha shaders are not compiled yet.");
+
+            var vertexLayout = new Virtual3D.Graphics.VertexLayout
+            {
+                Bindings =
+                [
+                    new Virtual3D.Graphics.VertexBindingDesc
+                    {
+                        Binding = 0,
+                        Stride = (uint)sizeof(RTVertex),
+                        PerInstance = false
+                    }
+                ],
+                Attributes =
+                [
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 0, Format = Virtual3D.Graphics.GPUFormat.R32G32B32Sfloat, Offset = 0 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 1, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 12 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 2, Format = Virtual3D.Graphics.GPUFormat.R32G32Sfloat, Offset = 16 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 3, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 24 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 4, Format = Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm, Offset = 28 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 5, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sint, Offset = 32 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 6, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sfloat, Offset = 48 }
+                ]
+            };
+
+            return CreateGraphicsPipeline(
+                File.ReadAllBytes(vertSpv),
+                File.ReadAllBytes(fragSpv),
+                new[] { _rt.TextureDescriptorSetLayout },
+                1,
+                depthTest: true,
+                depthWrite: false,
+                new[]
+                {
+                    new Virtual3D.Graphics.PushConstantRangeDesc
+                    {
+                        Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                        Offset = 0,
+                        Size = (uint)sizeof(PbrForwardAlphaPush)
+                    }
+                },
+                writeAlpha: true,
+                additiveBlend: false,
+                vertexLayout: vertexLayout,
+                cull: Virtual3D.Graphics.CullMode.None,
+                colorBlends: [Virtual3D.Graphics.BlendState.Alpha],
+                colorFormats: [Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat],
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true,
+                dynamicDepthCull: true,
+                sampleCount: sampleCount);
+        }
+
         private void DisposeForwardResources()
         {
             foreach (var pipeline in _forwardPipelines.Values)
                 pipeline.Dispose();
             _forwardPipelines.Clear();
+            foreach (var pipeline in _pbrForwardAlphaPipelines.Values)
+                pipeline.Dispose();
+            _pbrForwardAlphaPipelines.Clear();
+            _pbrForwardAlphaFailed = false;
             for (int i = 0; i < _forwardDataBuffers.Length; i++)
             {
                 _forwardDataBuffers[i]?.Dispose();

@@ -138,7 +138,7 @@ namespace Virtual3D.Draw
                 _pbrSkySunEntity = EnsureCelestialDirectional(
                     registry, _pbrSkySunEntity,
                     cel.SunLightColor, sunIntensity, sunRay,
-                    Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 8192),
+                    Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192),
                     castShadows: true,
                     enableVolumetric: sunVolumetric);
             }
