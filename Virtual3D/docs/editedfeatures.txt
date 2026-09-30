@@ -1,3 +1,14 @@
+30/09/2026 - PlayerMenu panels: 8px shorter (bottom margin 80, top unchanged)
+30/09/2026 - PlayerMenu screens: PMScreen sci-fi panel (gradient + chamfered corners) with PMInventory/PMQuests/PMNotes/PMData; tabs switch screens, Inventory default, selected tab uses TextButton.IsActive
+30/09/2026 - PlayerMenu tabs: 8px gap between Inventory/Quests/Notes/Data
+30/09/2026 - PlayerMenu tabs: 4px gap between Inventory/Quests/Notes/Data
+30/09/2026 - PlayerMenu tabs: 2px gap between Inventory/Quests/Notes/Data
+30/09/2026 - PlayerMenu tabs: larger (200x44), no gap between Inventory/Quests/Notes/Data
+30/09/2026 - TextButton.BackgroundPath: optional image behind the label; PlayerMenu tabs use Content/UI/Misc/Images/PlayerMenu/ButtonBG1.png; Tab toggles the menu (GameUI skips Tab focus while ActiveUI is up)
+30/09/2026 - PlayerMenu: top tab row Inventory / Quests / Notes / Data, centered, 64px down (reference), layout-scaled text; buttons have no actions yet
+30/09/2026 - InGameUI.OnLayoutApplied: called after Place/resize so menus can sync TextScale and similar
+30/09/2026 - PlayerMenu background uses InGameUI.PlaceFill so the image tracks the play view at any resolution
+30/09/2026 - GameManager.SetActiveUI accepts an InGameUI, mounts its controls on the play surface, and restores the mouse when cleared
 30/09/2026 - Ladder mounting aligns the FPS controller with the ladder node; Space dismount uses 33% jump force opposite facing to move gently away, while top auto-dismount keeps full configured force
 30/09/2026 - Ladder interaction: reaching Top with W now dismounts with configurable forward/upward speeds (5/4 m/s defaults); Bottom still dismounts without an impulse
 29/09/2026 - Point-light shadows rebuilt as authoritative six-pass omnidirectional depth cubes with linear radial depth, GPU face clipping, texel-scaled normal bias, and tangent-space 9-tap PCF across deferred, forward, and water paths

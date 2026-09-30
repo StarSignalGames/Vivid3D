@@ -29,11 +29,17 @@ namespace Virtual3D.Core
         private static UICollection? _activeOverlayUi;
         private static string? _activeOverlayUiPath;
         private static MouseMode? _activeOverlaySavedMouseMode;
+        private static InGameUI? _activeInGameUi;
 
         /// <summary>
         /// Overlay currently shown by <see cref="SetActiveUI"/>, if any.
         /// </summary>
         public static UICollection? ActiveUI => _activeOverlayUi;
+
+        /// <summary>
+        /// Code-built overlay currently shown by <see cref="SetActiveUI(InGameUI?)"/>, if any.
+        /// </summary>
+        public static InGameUI? ActiveInGameUI => _activeInGameUi;
 
         /// <summary>
         /// Load a designer <c>.ui</c> onto the play surface and switch the mouse to GUI mode.
@@ -89,17 +95,91 @@ namespace Virtual3D.Core
             Console.WriteLine($"[GameManager] SetActiveUI '{normalized}' ({collection.Count} root(s)).");
         }
 
+        /// <summary>
+        /// Mount a code-built <see cref="InGameUI"/> on the play surface and switch the mouse to GUI mode.
+        /// Pass null to clear the overlay and restore the previous mouse mode.
+        /// </summary>
+        public static void SetActiveUI(InGameUI? ui)
+        {
+            if (ui == null)
+            {
+                ClearActiveUI();
+                return;
+            }
+
+            if (ReferenceEquals(_activeInGameUi, ui))
+            {
+                EnsureActiveUiMouseGui();
+                return;
+            }
+
+            ClearActiveUI(restoreMouse: false);
+
+            var host = PlayOrCurrentUI;
+            if (host == null)
+            {
+                Console.WriteLine("[GameManager] SetActiveUI: no PlayUI/CurrentUI to mount on.");
+                return;
+            }
+
+            Vector2 target = ResolveActiveUiTargetSize(host);
+            UICollection collection;
+            try
+            {
+                collection = ui.CreateControls(target);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GameManager] SetActiveUI {ui.GetType().Name} failed: {ex.Message}");
+                return;
+            }
+
+            if (collection.Count == 0)
+            {
+                Console.WriteLine($"[GameManager] SetActiveUI: {ui.GetType().Name} built no controls.");
+                return;
+            }
+
+            host.AddCollection(collection);
+            _activeOverlayUi = collection;
+            _activeOverlayUiPath = null;
+            _activeInGameUi = ui;
+            ui.MarkShown();
+            EnsureActiveUiMouseGui();
+            ui.ApplyLayout(target);
+            Console.WriteLine($"[GameManager] SetActiveUI {ui.GetType().Name} ({collection.Count} root(s)).");
+        }
+
+        /// <summary>Recompute <see cref="ActiveInGameUI"/> control rects for the current play size.</summary>
+        public static void LayoutActiveInGameUI()
+        {
+            if (_activeInGameUi == null)
+                return;
+            var host = PlayOrCurrentUI;
+            if (host == null)
+                return;
+            _activeInGameUi.ApplyLayout(ResolveActiveUiTargetSize(host));
+        }
+
         /// <summary>Remove the overlay from <see cref="SetActiveUI"/> and restore mouse mode.</summary>
         public static void ClearActiveUI() => ClearActiveUI(restoreMouse: true);
 
         private static void ClearActiveUI(bool restoreMouse)
         {
-            if (_activeOverlayUi != null)
+            var closing = _activeInGameUi;
+            var overlay = _activeOverlayUi;
+            _activeInGameUi = null;
+            _activeOverlayUi = null;
+            _activeOverlayUiPath = null;
+
+            closing?.MarkRemoved();
+
+            if (overlay != null)
             {
                 var host = PlayOrCurrentUI;
                 if (host != null)
                 {
-                    foreach (var control in _activeOverlayUi)
+                    foreach (var control in overlay)
                     {
                         host.Roots.Remove(control);
                         host.EditorRoots.Remove(control);
@@ -112,9 +192,6 @@ namespace Virtual3D.Core
                         }
                     }
                 }
-
-                _activeOverlayUi = null;
-                _activeOverlayUiPath = null;
             }
 
             if (restoreMouse)

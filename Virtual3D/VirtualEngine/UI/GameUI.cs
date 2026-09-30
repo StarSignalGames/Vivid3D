@@ -851,19 +851,26 @@ namespace Virtual3D.UI
             {
                 if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Tab))
                 {
-                    // If the focused control wants Tab (e.g. code editor inserting spaces),
-                    // do NOT cycle focus — let the control handle it in its own OnUpdate/HandleKeys.
-                    bool focusedWantsTab = FocusedControl != null && FocusedControl.ConsumesTab;
-                    if (!focusedWantsTab)
+                    // Play mode / in-play overlays own Tab (e.g. player menu toggle) — do not cycle focus.
+                    bool playOwnsTab = ProjectInfo.CurrentRunMode == RunMode.Playing
+                        || GameManager.ActiveUI != null
+                        || GameManager.ActiveInGameUI != null;
+                    if (!playOwnsTab)
                     {
-                        if (Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftShift) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightShift))
-                            FocusPrevious();
-                        else
-                            FocusNext();
-                        ShortcutHandled = true;
-                        return true; // Shortcut handled
+                        // If the focused control wants Tab (e.g. code editor inserting spaces),
+                        // do NOT cycle focus — let the control handle it in its own OnUpdate/HandleKeys.
+                        bool focusedWantsTab = FocusedControl != null && FocusedControl.ConsumesTab;
+                        if (!focusedWantsTab)
+                        {
+                            if (Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftShift) || Virtual3D.Input.GameInput.IsKeyDown(Keys.RightShift))
+                                FocusPrevious();
+                            else
+                                FocusNext();
+                            ShortcutHandled = true;
+                            return true; // Shortcut handled
+                        }
                     }
-                    // else: fall through so the focused control can process Tab in its own input handling
+                    // else: fall through so game code / focused control can process Tab
                 }
 
                 // Global Command Palette (Ctrl+Shift+P / Ctrl+P)
@@ -1309,6 +1316,9 @@ namespace Virtual3D.UI
             // Play-surface display text lifetime
             if (ReferenceEquals(this, GameManager.PlayUI))
                 GameDisplayText.Update(dt);
+
+            if (GameManager.ActiveInGameUI != null && ReferenceEquals(this, GameManager.PlayOrCurrentUI))
+                GameManager.LayoutActiveInGameUI();
 
             // Update Mouse Local Position
             LocalMousePosition = Virtual3D.Input.GameInput.MousePosition - ScreenOffset;

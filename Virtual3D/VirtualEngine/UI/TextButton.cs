@@ -1,5 +1,6 @@
 using OpenTK.Mathematics;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using System;
 using System.ComponentModel;
@@ -22,6 +23,50 @@ namespace Virtual3D.UI
         [ShowInEditor]
         [Category("Appearance")]
         public bool ShowBody { get; set; } = false;
+
+        private string _backgroundPath = "";
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [Description("Optional image drawn behind the label. Stretches to the button size.")]
+        public string BackgroundPath
+        {
+            get => _backgroundPath;
+            set
+            {
+                _backgroundPath = value ?? "";
+                if (!string.IsNullOrEmpty(_backgroundPath))
+                    BackgroundImage = ResourceManager.LoadTexture(_backgroundPath, forGuiPreview: true);
+                else
+                    BackgroundImage = null;
+            }
+        }
+
+        [Browsable(false)]
+        public Tex2D? BackgroundImage { get; set; }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [Description("Tint applied to Background Path. Defaults to white.")]
+        public Vector4 BackgroundTint { get; set; } = Vector4.One;
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Is Active")]
+        [Description("When true, draws Active Color / Active Background Tint (e.g. selected tab).")]
+        public bool IsActive { get; set; }
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Active Color")]
+        [Description("Text color while Is Active is on.")]
+        public Vector4 ActiveColor { get; set; } = new Vector4(0.85f, 0.98f, 1f, 1f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Active Background Tint")]
+        [Description("Background Path tint while Is Active is on.")]
+        public Vector4 ActiveBackgroundTint { get; set; } = new Vector4(1.25f, 1.35f, 1.45f, 1f);
 
         [ShowInEditor]
         [Category("Appearance")]
@@ -47,7 +92,24 @@ namespace Virtual3D.UI
                 ? (GameUI.GetActiveFont(OwnerUI) ?? theme?.Font ?? font ?? GameUI.NarrationFont)
                 : (font ?? GameUI.CurrentFont ?? theme?.Font ?? GameUI.NarrationFont);
 
-            if (ShowBody)
+            if (BackgroundImage != null)
+            {
+                Vector4 tint = IsActive ? ActiveBackgroundTint : BackgroundTint;
+                if (_isHovered && !IsActive)
+                    tint = new Vector4(
+                        Math.Min(1.35f, tint.X * 1.12f),
+                        Math.Min(1.35f, tint.Y * 1.12f),
+                        Math.Min(1.35f, tint.Z * 1.12f),
+                        tint.W);
+                else if (_isHovered && IsActive)
+                    tint = new Vector4(
+                        Math.Min(1.5f, tint.X * 1.06f),
+                        Math.Min(1.5f, tint.Y * 1.06f),
+                        Math.Min(1.5f, tint.Z * 1.06f),
+                        tint.W);
+                renderer.DrawRect(Vector2.Zero, Size, tint, BackgroundImage);
+            }
+            else if (ShowBody)
             {
                 // Editor chrome may use the theme ButtonMid strip. Game/designer chrome
                 // (and Ignore Theme Textures) use Normal/Hover Color so Show Body is visible
@@ -62,7 +124,9 @@ namespace Virtual3D.UI
                 }
                 else
                 {
-                    Vector4 bodyColor = _isHovered ? HoverColor : NormalColor;
+                    Vector4 bodyColor = IsActive
+                        ? ActiveColor
+                        : (_isHovered ? HoverColor : NormalColor);
                     renderer.DrawRect(Vector2.Zero, Size, bodyColor, null, BlendMode.Alpha);
                 }
             }
@@ -74,13 +138,17 @@ namespace Virtual3D.UI
                 Vector4 color;
                 if (IgnoreThemeColors || theme == null)
                 {
-                    color = _isHovered ? HoverColor : NormalColor;
+                    color = IsActive
+                        ? ActiveColor
+                        : (_isHovered ? HoverColor : NormalColor);
                 }
                 else
                 {
-                    color = _isHovered
-                        ? HoverColor
-                        : (ShowBody ? theme.ButtonTextColor : theme.TextColor);
+                    color = IsActive
+                        ? ActiveColor
+                        : (_isHovered
+                            ? HoverColor
+                            : (ShowBody || BackgroundImage != null ? theme.ButtonTextColor : theme.TextColor));
                 }
                 
                 Vector2 textSize = drawFont.MeasureString(Text, TextScale);

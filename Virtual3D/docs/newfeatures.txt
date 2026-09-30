@@ -1,3 +1,7 @@
+09/2026 - TextButton.IsActive: Active Color / Active Background Tint for selected tabs
+09/2026 - TextButton: Background Path / Background Tint for a custom image behind the label
+09/2026 - InGameUI layout: reference resolution (1920x1080), one uniform scale, anchor min/max with reference-pixel offsets; Place / PlaceFill / PlaceCentered
+09/2026 - InGameUI: code-built play overlay via GameManager.SetActiveUI(InGameUI); PlayerMenu shows a full-screen background image; UIComponent (M) opens and closes it
 09/2026 - Ladder interaction: click mounts the FPS controller on the nearer of Top/Bottom; W/S climbs the segment; bottom or jump exits
 09/2026 - Create > Transform Node: empty transform GraphNode with a pickable viewport node icon
 09/2026 - VirtualRender.dll: C++ raster shell borrows the Vulkan device (swapchain stays in C#); vis-buffer draws record in the DLL, other passes stay in C#
