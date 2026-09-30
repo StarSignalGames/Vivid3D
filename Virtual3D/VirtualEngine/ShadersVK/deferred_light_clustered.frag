@@ -4,6 +4,7 @@
 #include "volumetric_common.glsl"
 #include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
+#include "point_shadow_sample.glsl"
 layout(location = 0) out vec4 outColor;
 
 float interleaved_gradient_noise(vec2 uv) {
@@ -83,6 +84,13 @@ mat4 csmSelectMatrix(DirectionalCsmEntry entry, int cascade) {
     return entry.cascadeViewProj3;
 }
 
+vec4 csmCascadeParams(DirectionalCsmEntry entry, int cascade) {
+    if (cascade == 0) return entry.cascadeParams0;
+    if (cascade == 1) return entry.cascadeParams1;
+    if (cascade == 2) return entry.cascadeParams2;
+    return entry.cascadeParams3;
+}
+
 int csmSelectCascade(float viewDepth, DirectionalCsmEntry entry) {
     int count = int(entry.info.z + 0.5);
     count = clamp(count, 1, 4);
@@ -100,9 +108,11 @@ bool csmProjectToCascade(int ci, DirectionalCsmEntry entry, vec3 worldPos, out v
     mat4 lightSpaceMat = csmSelectMatrix(entry, ci);
     vec4 lightSpace = lightSpaceMat * vec4(worldPos, 1.0);
     vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
+    if (projCoords.z < 0.0 || projCoords.z > 1.0)
+        return false;
     projCoords.xy = projCoords.xy * 0.5 + 0.5;
     projCoords.xy = projCoords.xy * entry.info.xy + csmAtlasOffset(ci);
-    receiverZ = clamp(projCoords.z, 0.0, 1.0);
+    receiverZ = projCoords.z;
 
     vec2 tileMin = csmAtlasOffset(ci);
     vec2 tileMax = tileMin + entry.info.xy;
@@ -121,8 +131,34 @@ float csmFetchBlockerDepth(int ci, DirectionalCsmEntry entry, RTLight light, vec
     // Clamp PCF taps to the cascade tile — never bleed into adjacent atlas tiles.
     vec2 tileMin = csmAtlasOffset(ci);
     vec2 tileMax = tileMin + entry.info.xy;
-    vec2 sampleUv = clamp(atlasUv + texelOffset, tileMin, tileMax);
+    vec2 halfTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 0.5;
+    vec2 sampleUv = clamp(atlasUv + texelOffset, tileMin + halfTexel, tileMax - halfTexel);
     return texture(uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)], sampleUv).r;
+}
+
+float csmSampleCascade(
+    int cascade,
+    DirectionalCsmEntry entry,
+    RTLight light,
+    vec3 samplePos,
+    float depthBias,
+    out bool cascadeValid)
+{
+    vec2 texelUV = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
+    float shadow = 0.0;
+    cascadeValid = false;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            bool valid;
+            float recvZ;
+            float blockerDepth = csmFetchBlockerDepth(
+                cascade, entry, light, samplePos, vec2(x, y) * texelUV, recvZ, valid);
+            cascadeValid = cascadeValid || valid;
+            if (valid && recvZ - depthBias > blockerDepth)
+                shadow += 1.0;
+        }
+    }
+    return cascadeValid ? 1.0 - shadow / 9.0 : 1.0;
 }
 
 float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, mat4 viewMat) {
@@ -133,60 +169,46 @@ float ShadowDirectionalCsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight ligh
 
     int cascadeCount = clamp(int(entry.info.z + 0.5), 1, 4);
 
+    float viewDepth = -(viewMat * vec4(fragWorldPos, 1.0)).z;
+    int cascade = csmSelectCascade(viewDepth, entry);
+    vec4 params = csmCascadeParams(entry, cascade);
+
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 1e-3), 4.0);
-            vec2 texelUV = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
-    // Modern receiver-side bias (world units): modest normal offset + slope share.
-    // Legacy code used a 0.45m flat lift and 0.008–0.045 NDC bias floors — over depth
-    // ranges of hundreds of meters those mapped to meters and erased thin cables.
-    // Acne is handled by the offset below; the NDC bias stays texel-scale.
-    float flatness = smoothstep(0.55, 0.92, clamp(N.y, 0.0, 1.0));
-    float normalOffset = min(0.15 + 0.10 * tanTheta + flatness * 0.10, 0.5);
+    float worldTexel = max(params.x, 1e-4);
+    float invDepthRange = max(params.y, 1e-7);
+    // Bias in world units, converted through this cascade's actual depth range.
+    // This remains proportional at every cascade distance and light angle.
+    float normalOffset = worldTexel * (1.25 + 1.25 * tanTheta);
     vec3 samplePos = fragWorldPos + N * normalOffset;
+    float bias = max(worldTexel * (0.65 + 0.35 * tanTheta) * invDepthRange, 1e-6);
 
-    float viewDepth = -(viewMat * vec4(samplePos, 1.0)).z;
-    int cascade = csmSelectCascade(viewDepth, entry);
+    bool valid;
+    float result = csmSampleCascade(cascade, entry, light, samplePos, bias, valid);
 
-    float bias = max(texelUV.x, texelUV.y) * 2.0 + 0.0004 * tanTheta + 5e-5;
-
-    // Single-cascade sampling: no cross-cascade OR (that blackened whole decks).
-    // The stable sphere fit guarantees occluders for this slice are in this tile.
-
-    float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            vec2 texelOffset = vec2(float(x), float(y)) * texelUV;
-            bool valid;
-            float recvZ;
-            float blockerDepth = csmFetchBlockerDepth(cascade, entry, light, samplePos, texelOffset, recvZ, valid);
-            if (cascade < cascadeCount && valid && (recvZ - bias > blockerDepth))
-                shadow += 1.0;
-        }
-    }
-
-    float result = 1.0 - (shadow / 9.0);
-
-    // Soft blend with the previous cascade across the split boundary.
-    if (cascade > 0) {
-        float prevSplit = (cascade == 1) ? entry.splits.x : ((cascade == 2) ? entry.splits.y : entry.splits.z);
-        float blendStart = prevSplit * 0.92;
-        float blendEnd = prevSplit * 1.04;
-        float t = clamp((viewDepth - blendStart) / max(blendEnd - blendStart, 1e-3), 0.0, 1.0);
-        if (t > 0.0 && t < 1.0) {
-            float blendBias = bias * 4.0 + 0.001;
-            float prevShadow = 0.0;
-            for (int x = -1; x <= 1; ++x) {
-                for (int y = -1; y <= 1; ++y) {
-                    vec2 texelOffset = vec2(float(x), float(y)) * texelUV;
-                    bool valid;
-                    float recvZ;
-                    float blockerDepth = csmFetchBlockerDepth(cascade - 1, entry, light, samplePos, texelOffset, recvZ, valid);
-                    if (valid && (recvZ - blendBias > blockerDepth))
-                        prevShadow += 1.0;
-                }
-            }
-            result = mix(1.0 - (prevShadow / 9.0), result, t);
+    // Blend into the next cascade before the nominal split. Generation includes
+    // the matching 12% receiver overlap, so both samples are valid in this band.
+    if (cascade < cascadeCount - 1) {
+        float nominalNear = cascade == 0 ? 0.0
+            : (cascade == 1 ? entry.splits.x
+            : (cascade == 2 ? entry.splits.y : entry.splits.z));
+        float splitFar = cascade == 0 ? entry.splits.x
+            : (cascade == 1 ? entry.splits.y
+            : (cascade == 2 ? entry.splits.z : entry.splits.w));
+        float blendStart = mix(nominalNear, splitFar, 0.88);
+        float blend = smoothstep(blendStart, splitFar, viewDepth);
+        if (blend > 0.0) {
+            vec4 nextParams = csmCascadeParams(entry, cascade + 1);
+            float nextWorldTexel = max(nextParams.x, 1e-4);
+            float nextBias = max(
+                nextWorldTexel * (0.65 + 0.35 * tanTheta) * max(nextParams.y, 1e-7),
+                1e-6);
+            bool nextValid;
+            float nextResult = csmSampleCascade(
+                cascade + 1, entry, light, samplePos, nextBias, nextValid);
+            if (nextValid)
+                result = mix(result, nextResult, blend);
         }
     }
 
@@ -269,30 +291,37 @@ vec3 skyShIrradiance(vec3 n) {
 vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return vec3(1.0);
 
-    float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
-    float bias_world = max(0.18 * (1.0 - cosTheta), 0.05);
+    float invResolution = max(light.ShadowTexelSizeX, 1.0 / 8192.0);
+    float range = max(light.Range, 0.01);
+    vec3 fromLight = fragWorldPos - light.Position;
+    float receiverDistance = length(fromLight);
+    if (receiverDistance <= 1e-5 || receiverDistance >= range)
+        return vec3(1.0);
+    vec3 dir = PointShadowFaceDir(fromLight / receiverDistance, invResolution);
 
-    vec3 fragToLight = fragWorldPos - light.Position;
-    float rayDist = length(fragToLight);
-    // Lights parked on the floor: receiver depth ≈ stored depth. Extra pull kills the
-    // contact acne that reads as hard blocks when the light is almost coplanar.
-    float close = 1.0 - smoothstep(0.02, 0.45, rayDist);
-    float pull = mix(0.04, 0.18, 1.0 - cosTheta) + close * 0.22;
-    float bias = max(bias_world / max(light.Range, 1.0), 0.0002) + close * 0.02;
-    float currentDepth = max(rayDist - pull, 0.0) / max(light.Range, 0.01);
-    vec3 dir = rayDist > 1e-5 ? fragToLight / rayDist : vec3(0.0, 1.0, 0.0);
+    float biasWorld = PointShadowBias(fromLight, receiverDistance, invResolution);
+    float referenceDepth = max(receiverDistance - biasWorld, 0.0) / range;
 
     int sm = light.ShadowMapIdx;
-    // About one 2048-face texel. The old 0.004–0.016 disk was several texels
-    // wide, so a small prop's shadow read as a soft block.
-    float diskRadius = 0.0008 + 0.0008 * (1.0 - cosTheta);
-    float shadow = 0.0;
-    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], dir).r) ? 1.0 : 0.0;
-    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3( diskRadius,  diskRadius, 0.0))).r) ? 1.0 : 0.0;
-    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3(-diskRadius,  diskRadius, 0.0))).r) ? 1.0 : 0.0;
-    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3( diskRadius, -diskRadius, 0.0))).r) ? 1.0 : 0.0;
-    shadow += (currentDepth - bias > texture(uShadowMaps[nonuniformEXT(sm)], normalize(dir + vec3(-diskRadius, -diskRadius, 0.0))).r) ? 1.0 : 0.0;
-    float opaqueVis = 1.0 - (shadow / 5.0);
+    vec3 helper = abs(dir.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangent = normalize(cross(helper, dir));
+    vec3 bitangent = cross(dir, tangent);
+    const vec2 kernel[9] = vec2[9](
+        vec2(0.0, 0.0),
+        vec2(1.0, 0.0), vec2(0.7071, 0.7071),
+        vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
+        vec2(-1.0, 0.0), vec2(-0.7071, -0.7071),
+        vec2(0.0, -1.0), vec2(0.7071, -0.7071));
+    float angularRadius = 1.25 * invResolution;
+    float visible = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        vec3 tapDir = normalize(dir
+            + tangent * (kernel[i].x * angularRadius)
+            + bitangent * (kernel[i].y * angularRadius));
+        float storedDepth = textureLod(uShadowMaps[nonuniformEXT(sm)], tapDir, 0.0).r;
+        visible += referenceDepth <= storedDepth ? 1.0 : 0.0;
+    }
+    float opaqueVis = visible / 9.0;
     if (opaqueVis <= 0.0)
         return vec3(0.0);
 

@@ -52,19 +52,8 @@ void main() {
     vec4 worldPos = inst.model * vec4(pos, 1.0);
     vWorldPos = worldPos.xyz;
 
-    // Point cubes use a perspective near plane. Verts in front of this face but inside
-    // the near plane sit just past it, on the same view ray, so a floor under the light
-    // still rasterizes. Verts behind the face are left for the clipper. Parking them on
-    // the near plane draws the ceiling across the side faces and shadows a circle on the floor.
-    if (push.lightType == 0) {
-        // Must match VulkanRasterManager.PointShadowNearPlane.
-        const float nearPlane = 0.05;
-        vec4 viewPos = push.view * worldPos;
-        float eyeDist = -viewPos.z;
-        if (eyeDist > 1e-4 && eyeDist < nearPlane)
-            viewPos.xyz *= (nearPlane * 1.001) / eyeDist;
-        gl_Position = push.proj * viewPos;
-    } else {
-        gl_Position = push.proj * push.view * worldPos;
-    }
+    // Preserve the original triangle and let the GPU clip it at the point-face
+    // near plane. Per-vertex near-plane projection produced raster coverage
+    // that no longer matched vWorldPos, causing giant false shadow wedges.
+    gl_Position = push.proj * push.view * worldPos;
 }

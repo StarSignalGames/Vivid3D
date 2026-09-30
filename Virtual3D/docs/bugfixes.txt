@@ -1,3 +1,8 @@
+30/09/2026 - Ladder jump leaves from the current climb point: controller/body sync uses Jolt real-coordinate pose APIs, so Space no longer restores the stale mount pose or loses jump velocity
+29/09/2026 - Point-light phantom shadows removed: cube generation no longer uses near-plane vertex warping, indirect face/AABB skips, or opaque full triangles for alpha-masked materials
+29/09/2026 - Point-light receiver test no longer flickers with camera movement: bias is geometric (distance and ray elevation), and cube samples stay off the face seam
+29/09/2026 - Point-light floor band behind a low light no longer flickers: radial bias is a stable slope term, and cube depth includes the texel footprint
+29/09/2026 - Point-light self-shadow disk no longer flips on camera rotation: receiver bias stays on the original ray, covers screen-space depth error, and cube depth is stored a few millimeters past the caster
 28/09/2026 - S3DEditor startup crash: shadow indirect descriptor sets were allocated before the descriptor pool existed
 28/09/2026 - Material select edits survived until Play/Stop: mesh Material setter cleared HasCustomMaterial on every assign, so the play restore snapshot dropped inline PBR and reloaded model defaults. Setter no longer clears the flag for non-script materials.
 28/09/2026 - Emissive Color 0,0,0 snapped back to 1,1,1 when an Emissive Map was bound: render/RT paths called EnsureEmissiveDefaults every frame. That helper is import-only now; authored black emissive sticks.

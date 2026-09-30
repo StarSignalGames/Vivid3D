@@ -243,7 +243,7 @@ namespace Virtual3D.UI
         /// <summary>Upload scene-graph icons to GPU while VRAM is still available (before heavy 3D assets load).</summary>
         public static void PrewarmSceneGraphIcons()
         {
-            foreach (var icon in new[] { Node, Light, SceneView, Audio, Light128, Camera128, Audio128, Pinned32 })
+            foreach (var icon in new[] { Node, Light, SceneView, Audio, Light128, Camera128, Audio128, Node128, Pinned32 })
                 icon.EnsureGpuUpload();
         }
 
@@ -1938,14 +1938,17 @@ namespace Virtual3D.UI
         private static Tex2D? _light128;
         private static Tex2D? _camera128;
         private static Tex2D? _audio128;
+        private static Tex2D? _node128;
         private static Tex2D? _scene128;
         private static OpaqueContentBounds? _light128Content;
         private static OpaqueContentBounds? _camera128Content;
         private static OpaqueContentBounds? _audio128Content;
+        private static OpaqueContentBounds? _node128Content;
 
         public static Tex2D Light128 => _light128 ??= CreateLightIcon128();
         public static Tex2D Camera128 => _camera128 ??= CreateCameraIcon128();
         public static Tex2D Audio128 => _audio128 ??= CreateAudioViewportIcon128();
+        public static Tex2D Node128 => _node128 ??= CreateNodeIcon128();
 
         /// <summary>Opaque pixel bounds of viewport light/camera/sound icons (excludes transparent padding).</summary>
         public readonly struct OpaqueContentBounds
@@ -1970,6 +1973,8 @@ namespace Virtual3D.UI
             _camera128Content ??= MeasureOpaqueContent(Camera128);
         public static OpaqueContentBounds Audio128Content =>
             _audio128Content ??= MeasureOpaqueContent(Audio128);
+        public static OpaqueContentBounds Node128Content =>
+            _node128Content ??= MeasureOpaqueContent(Node128);
 
         /// <summary>
         /// Screen size for a 128×128 viewport icon when drawn at <paramref name="fullDisplaySize"/>,
@@ -2143,6 +2148,42 @@ namespace Virtual3D.UI
                 if (e2 >= dy) { err += dy; x0 += sx; }
                 if (e2 <= dx) { err += dx; y0 += sy; }
             }
+        }
+
+        private static Tex2D CreateNodeIcon128()
+        {
+            return CreateIcon128(data =>
+            {
+                const int cx = 64;
+                const int cy = 64;
+                DrawAxis128(data, cx, cy, cx + 40, cy, 220, 70, 70);
+                DrawAxis128(data, cx, cy, cx, cy - 40, 70, 200, 80);
+                DrawAxis128(data, cx, cy, cx - 28, cy + 28, 70, 140, 230);
+
+                const int r = 16;
+                for (int y = 0; y < 128; y++)
+                {
+                    for (int x = 0; x < 128; x++)
+                    {
+                        double dist = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                        if (dist <= r - 1.5)
+                            PutPixel128(data, x, y, 90, 90, 96, 255);
+                        else if (dist <= r + 1.5)
+                            PutPixel128(data, x, y, 230, 230, 235, 255);
+                    }
+                }
+
+                for (int y = cy - 2; y <= cy + 2; y++)
+                    for (int x = cx - 2; x <= cx + 2; x++)
+                        PutPixel128(data, x, y, 255, 255, 255, 255);
+            });
+        }
+
+        private static void DrawAxis128(byte[] data, int x0, int y0, int x1, int y1, byte r, byte g, byte b)
+        {
+            for (int oy = -2; oy <= 2; oy++)
+                for (int ox = -2; ox <= 2; ox++)
+                    DrawLine128(data, x0 + ox, y0 + oy, x1 + ox, y1 + oy, r, g, b, 255);
         }
 
         private static Tex2D CreateLightIcon128()

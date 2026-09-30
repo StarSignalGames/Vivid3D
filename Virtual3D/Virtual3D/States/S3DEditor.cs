@@ -894,6 +894,7 @@ namespace VirtualEditor.States
 
             // --- Create Menu ---
             var createMenu = new IVerticalMenu();
+            createMenu.AddItem(new IMenuItem { Text = Loc.T("Transform Node"), Icon = ProceduralIcons.Node, OnClick = () => CreateTransformNode() });
             createMenu.AddItem(new IMenuItem { Text = Loc.T("Camera"), OnClick = () => CreateCameraNode() });
             createMenu.AddItem(new IMenuItem { Text = Loc.T("FPS Controller"), OnClick = () => CreateFPSControllerNode() });
             createMenu.AddItem(new IMenuItem { Text = Loc.T("3D Sound"), OnClick = () => CreateSoundNode() });
@@ -2051,6 +2052,33 @@ namespace VirtualEditor.States
 
             _activeStepPopup = popup;
             UI.AddOverlay(popup);
+        }
+
+        private void CreateTransformNode()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+
+            int index = 1;
+            foreach (var root in EditorGlobals.CurrentGraph.Roots)
+                index += CountTransformNodes(root);
+
+            var node = new TransformNode
+            {
+                Name = index == 1 ? "Transform" : $"Transform {index}",
+                LocalPosition = GetSpawnPosition(false)
+            };
+            EditorNodeCommands.AddCreatedNode(node);
+        }
+
+        private static int CountTransformNodes(GraphNode node)
+        {
+            int count = node is TransformNode ? 1 : 0;
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode graphChild)
+                    count += CountTransformNodes(graphChild);
+            }
+            return count;
         }
 
         private void CreateCameraNode()

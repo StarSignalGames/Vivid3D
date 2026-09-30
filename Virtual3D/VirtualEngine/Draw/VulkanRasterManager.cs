@@ -161,7 +161,8 @@ namespace Virtual3D.Draw
         private Matrix4[] _lastShadowProj = new Matrix4[MaxShadowSlots];
         private bool[] _shadowMapValid = new bool[MaxShadowSlots];
         /// <summary>Bumped when 2D shadow raster Y convention changes; forces remap rebuild.</summary>
-        private const int Shadow2DViewportConvention = 2;
+        // 3: point-cube radial slope is stored in world units. Bump forces a cube rebuild.
+        private const int Shadow2DViewportConvention = 3;
         private int _appliedShadow2DViewportConvention;
         private uint _shadowGeometryEpoch = 0;
         private uint[] _shadowGeometryEpochAtRender = new uint[MaxShadowSlots];
@@ -9643,9 +9644,11 @@ namespace Virtual3D.Draw
                     continue;
 
                 bool isTerrain = renderable.Material is MaterialTerrain;
-                // Directional CSM: never frustum-cull casters — blockers in nearer cascades must
-                // still rasterize into farther cascade maps (e.g. mountain shadowing valley behind).
-                if (basePush.LightType != 1 && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
+                // Point cubemaps submit every in-range caster to every face and let
+                // homogeneous clipping decide coverage. CPU face-frustum rejection
+                // around the 90-degree seams dropped or misclassified large triangles.
+                // Spot maps retain the normal frustum cull.
+                if (basePush.LightType == 2 && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
                     continue;
 
                 Mesh drawMesh = _rainHeightCaptureAllOpaque
@@ -10201,7 +10204,7 @@ namespace Virtual3D.Draw
                     _shadowCubemapLayouts[slot] = ImageLayout.DepthStencilAttachmentOptimal;
 
                     // No Transparent Path casters: one white clear for the whole cube, skip 6 color passes.
-                    bool needTranslucentFaces = _shadowTranslucentCasterCount > 0;
+                    bool needTranslucentFaces = GameRenderer.ForceTraditionalPointShadowCubes;
                     if (needTranslucentFaces)
                     {
                         var colorOldLayout = _shadowColorCubemapLayouts[slot];
@@ -10230,11 +10233,11 @@ namespace Virtual3D.Draw
                     {
                         var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
                         var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
-                        Vector3 faceDir = targets[f] - lightPos;
-                        bool hasOpaque = PointCubeFaceHasOpaqueCasters(push2);
-                        bool hasTranslucent = needTranslucentFaces && PointCubeFaceHasTranslucentCasters(push2);
 
-                        // Pass 1 — opaque depth (clear-only when this face sees no opaque casters)
+                        // Pass 1 — canonical six-pass omnidirectional depth cube.
+                        // Submit every in-range opaque caster; projection clipping owns
+                        // face boundaries. This is intentionally authoritative rather
+                        // than relying on the old indirect/AABB face-skip heuristics.
                         var depthAttachment = new RenderingAttachmentInfo
                         {
                             SType = StructureType.RenderingAttachmentInfo,
@@ -10252,29 +10255,19 @@ namespace Virtual3D.Draw
                             PDepthAttachment = &depthAttachment
                         };
                         BeginHalRendering(cmd, &depthOnlyInfo);
-                        if (hasOpaque)
-                        {
-                            Hal(cmd).BindPipeline(_halShadowPipeline);
-                            var texDSDepth = _rt.TextureDescriptorSet;
-                            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDSDepth);
-                            var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
-                            SetViewport(cmd, in viewport2);
-                            var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
-                            SetScissor(cmd, in scissor2);
-                            _pointShadowCasterFilter = PointShadowCasterFilter.OpaqueOnly;
-                            if (!DrawPointFaceIndirect(cmd, push2, faceDir))
-                                DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
-                        }
-                        else
-                            facesDepthSkipped++;
+                        Hal(cmd).BindPipeline(_halShadowPipeline);
+                        var texDSDepth = _rt.TextureDescriptorSet;
+                        BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halShadowPipeline, 0, 1, &texDSDepth);
+                        var viewport2 = new Viewport(0, 0, shadowRes, shadowRes, 0, 1);
+                        SetViewport(cmd, in viewport2);
+                        var scissor2 = new Rect2D(new Offset2D(0, 0), new Extent2D(shadowRes, shadowRes));
+                        SetScissor(cmd, in scissor2);
+                        _pointShadowCasterFilter = PointShadowCasterFilter.OpaqueOnly;
+                        DrawShadowCastersECS(cmd, push2, registry, lightPos, far);
                         Hal(cmd).EndRendering();
 
-                        if (!hasTranslucent)
-                        {
-                            if (needTranslucentFaces)
-                                facesColorSkipped++;
+                        if (!needTranslucentFaces)
                             continue;
-                        }
 
                         // Pass 2 — translucent color (preserve opaque depth; no depth writes)
                         var colorAttachment = new RenderingAttachmentInfo
@@ -10318,6 +10311,7 @@ namespace Virtual3D.Draw
                         Hal(cmd).EndRendering();
                     }
 
+                    _pointShadowCasterFilter = PointShadowCasterFilter.SkipTranslucent;
                     TransitionImageLayout(cmd, cubemap.Image, Format.D32Sfloat, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit, 1, 6);
                     _shadowCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
                     if (needTranslucentFaces)

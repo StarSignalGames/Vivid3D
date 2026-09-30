@@ -33,6 +33,13 @@ namespace Virtual3D.World
         private bool _yawInitialized;
         /// <summary>True after a jump until apex / landing so anti-launch clamp does not cancel it.</summary>
         private bool _jumping;
+        /// <summary>Interaction that currently owns the climb lock.</summary>
+        private object? _climbOwner;
+        /// <summary>World position of the controller root along the ladder. The camera child follows this node.</summary>
+        private Vector3 _climbWorldPosition;
+        private bool _exitPosePending;
+        private Vector3 _exitWorldPosition;
+        private Vector3 _exitVelocity;
         /// <summary>Smoothed eye height (lerps between stand and crawl).</summary>
         private float _eyeHeightCurrent = -1f;
 
@@ -116,6 +123,134 @@ namespace Virtual3D.World
         [Browsable(false)]
         public bool IsCrawling { get; private set; }
 
+        /// <summary>True while a ladder (or similar) owns movement. Look still applies.</summary>
+        [Browsable(false)]
+        public bool IsClimbing { get; private set; }
+
+        /// <summary>True when <paramref name="owner"/> is the interaction that started the current climb.</summary>
+        public bool IsClimbOwnedBy(object owner) => IsClimbing && ReferenceEquals(_climbOwner, owner);
+
+        /// <summary>
+        /// Turn the controller root toward a world-space horizontal direction.
+        /// The FPS camera remains a child and keeps its local pitch/eye offset.
+        /// </summary>
+        public void FaceDirection(Vector3 worldDirection)
+        {
+            Vector3 localDirection = worldDirection;
+            if (Parent is GraphNode parent)
+                localDirection = Vector3.TransformVector(worldDirection, Matrix4.Invert(parent.WorldMatrix));
+
+            localDirection.Y = 0f;
+            if (localDirection.LengthSquared <= 1e-6f)
+                return;
+
+            localDirection.Normalize();
+            _yaw = MathF.Atan2(localDirection.X, -localDirection.Z);
+            _yawInitialized = true;
+            ApplyLookTransforms();
+        }
+
+        /// <summary>
+        /// Lock walk and jump. The controller root (this node) is moved; the camera child keeps its local offset.
+        /// </summary>
+        public void BeginClimb(object owner)
+        {
+            _climbOwner = owner;
+            IsClimbing = true;
+            _exitPosePending = false;
+            _jumping = false;
+            _climbWorldPosition = WorldPosition;
+            ForceDynamicBody();
+            LinearVelocity = Vector3.Zero;
+            AngularVelocity = Vector3.Zero;
+        }
+
+        /// <summary>
+        /// Place the controller root at <paramref name="worldPosition"/> in world space.
+        /// Child nodes, including the FPS camera, keep their local transforms.
+        /// </summary>
+        public void SetClimbWorldPose(Vector3 worldPosition)
+        {
+            _climbWorldPosition = worldPosition;
+            SetWorldPosition(worldPosition);
+        }
+
+        /// <summary>Leave the climb and stand at <paramref name="worldPosition"/>. Only the owning interaction can release the lock.</summary>
+        public void EndClimb(object owner, Vector3 worldPosition)
+        {
+            if (_climbOwner != null && !ReferenceEquals(_climbOwner, owner))
+                return;
+            CommitExitPose(worldPosition, Vector3.Zero, jump: false);
+        }
+
+        /// <summary>
+        /// Leave the climb at <paramref name="worldPosition"/> and jump along <paramref name="facing"/>
+        /// (horizontal) plus <see cref="JumpSpeed"/> up.
+        /// </summary>
+        public void JumpOffClimb(Vector3 facing, Vector3 worldPosition)
+        {
+            JumpOffClimb(facing, worldPosition, MathF.Max(0.1f, MoveSpeed), JumpSpeed);
+        }
+
+        /// <summary>Leave the climb with an explicitly sized forward/upward impulse.</summary>
+        public void JumpOffClimb(Vector3 facing, Vector3 worldPosition, float forwardSpeed, float upwardSpeed)
+        {
+            Vector3 dir = facing;
+            dir.Y = 0f;
+            if (dir.LengthSquared > 1e-6f)
+                dir = Vector3.Normalize(dir);
+            else
+                dir = Vector3.Zero;
+
+            Vector3 pos = worldPosition;
+            if (dir.LengthSquared > 0f)
+                pos += dir * (CapsuleRadius + 0.05f);
+
+            Vector3 velocity =
+                dir * MathF.Max(0f, forwardSpeed) +
+                Vector3.UnitY * MathF.Max(0f, upwardSpeed);
+            CommitExitPose(pos, velocity, jump: true);
+        }
+
+        /// <summary>
+        /// Called before the physics step. While climbing, the body is teleported to the controller
+        /// root so the next step cannot pull the parent (and its camera child) back to the mount point.
+        /// </summary>
+        internal void PreparePhysicsStep()
+        {
+            if (_exitPosePending)
+            {
+                _exitPosePending = false;
+                IsClimbing = false;
+                _climbOwner = null;
+                SetWorldPosition(_exitWorldPosition);
+                ForceDynamicBody();
+                StampBody(_exitVelocity);
+                return;
+            }
+
+            if (!IsClimbing)
+                return;
+
+            SetWorldPosition(_climbWorldPosition);
+            ForceDynamicBody();
+            StampBody(Vector3.Zero);
+        }
+
+        private void CommitExitPose(Vector3 worldPosition, Vector3 velocity, bool jump)
+        {
+            IsClimbing = false;
+            _climbOwner = null;
+            _climbWorldPosition = worldPosition;
+            _exitWorldPosition = worldPosition;
+            _exitVelocity = velocity;
+            _exitPosePending = true;
+            _jumping = jump;
+            SetWorldPosition(worldPosition);
+            ForceDynamicBody();
+            StampBody(velocity);
+        }
+
         /// <summary>True while sprint input is held and crawl is not.</summary>
         [Browsable(false)]
         public bool IsSprinting { get; private set; }
@@ -170,6 +305,14 @@ namespace Virtual3D.World
             ApplyLookTransforms();
         }
 
+        public override void Stop()
+        {
+            IsClimbing = false;
+            _climbOwner = null;
+            _exitPosePending = false;
+            base.Stop();
+        }
+
         public override void Update(float dt)
         {
             base.Update(dt);
@@ -219,15 +362,15 @@ namespace Virtual3D.World
         {
             var yawRot = Matrix4.CreateRotationY(_yaw);
             LocalRotation = yawRot;
-            SyncPhysicsYaw(yawRot);
 
             if (_headNode != null)
                 _headNode.LocalRotation = Matrix4.CreateRotationX(_pitch);
 
             UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+            SyncPhysicsYaw(WorldRotation);
         }
 
-        private void SyncPhysicsYaw(Matrix4 yawRot)
+        private void SyncPhysicsYaw(Matrix4 worldRotation)
         {
             if (!PhysicsBodyID.HasValue) return;
             var g = Graph ?? CurrentScene.Graph;
@@ -235,7 +378,7 @@ namespace Virtual3D.World
 
             try
             {
-                var q = yawRot.ExtractRotation();
+                var q = worldRotation.ExtractRotation();
                 var jq = new System.Numerics.Quaternion(q.X, q.Y, q.Z, q.W);
                 g.BodyInterface.SetRotation(PhysicsBodyID.Value, jq, Activation.Activate);
                 AngularVelocity = Vector3.Zero;
@@ -257,6 +400,12 @@ namespace Virtual3D.World
 
         private void ApplyMovement(float dt)
         {
+            if (IsClimbing)
+            {
+                LinearVelocity = Vector3.Zero;
+                return;
+            }
+
             float probe = CapsuleHalfHeight + 0.25f;
             bool grounded = IsGrounded(probe);
 
@@ -326,6 +475,31 @@ namespace Virtual3D.World
 
             float maxUp = grounded ? MaxGroundedUpSpeed : MaxGeometryUpSpeed;
             return MathF.Min(verticalSpeed, maxUp);
+        }
+
+        private void StampBody(Vector3 linearVelocity)
+        {
+            var g = Graph ?? CurrentScene.Graph;
+            g?.TeleportPhysicsBody(this, linearVelocity);
+        }
+
+        /// <summary>A kinematic body keeps the pose from the moment climbing started. Stay dynamic and teleport instead.</summary>
+        private void ForceDynamicBody()
+        {
+            if (!PhysicsBodyID.HasValue)
+                return;
+            var g = Graph ?? CurrentScene.Graph;
+            if (g == null || g.BodyInterface.IsNull)
+                return;
+
+            try
+            {
+                g.BodyInterface.SetMotionType(PhysicsBodyID.Value, MotionType.Dynamic, Activation.Activate);
+            }
+            catch
+            {
+                // Binding differences across Jolt versions.
+            }
         }
 
         private void StripLegacyCapsuleMesh()

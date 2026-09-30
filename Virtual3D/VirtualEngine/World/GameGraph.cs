@@ -1044,15 +1044,40 @@ namespace Virtual3D.World
         /// <summary>Pushes the node's current world transform into an existing static/dynamic body.</summary>
         public void SyncPhysicsBodyTransform(GraphNode node)
         {
+            TeleportPhysicsBody(node, System.Numerics.Vector3.Zero, setVelocity: false);
+        }
+
+        /// <summary>
+        /// Writes the node's world pose into its body before the next physics step.
+        /// Position and velocity are set together so a climb exit cannot keep the mount pose.
+        /// </summary>
+        public void TeleportPhysicsBody(GraphNode node, OpenTK.Mathematics.Vector3 linearVelocity)
+        {
+            var v = new System.Numerics.Vector3(linearVelocity.X, linearVelocity.Y, linearVelocity.Z);
+            TeleportPhysicsBody(node, v, setVelocity: true);
+        }
+
+        private void TeleportPhysicsBody(GraphNode node, System.Numerics.Vector3 linearVelocity, bool setVelocity)
+        {
             if (!node.PhysicsBodyID.HasValue || BodyInterface.IsNull)
                 return;
 
             try
             {
-                var pos = new System.Numerics.Vector3(node.WorldPosition.X, node.WorldPosition.Y, node.WorldPosition.Z);
+                var id = node.PhysicsBodyID.Value;
+                // Bodies are created with RVector3. This build uses Jolt's real-coordinate
+                // API, so the Vector3 overload can fail and leave the old body pose intact.
+                var pos = new RVector3(node.WorldPosition.X, node.WorldPosition.Y, node.WorldPosition.Z);
                 var q = node.WorldMatrix.ExtractRotation();
                 var rot = new System.Numerics.Quaternion(q.X, q.Y, q.Z, q.W);
-                BodyInterface.SetPositionAndRotation(node.PhysicsBodyID.Value, pos, rot, Activation.Activate);
+                if (setVelocity)
+                {
+                    BodyInterface.SetRPositionRotationAndVelocity(id, pos, rot, linearVelocity, System.Numerics.Vector3.Zero);
+                }
+                else
+                {
+                    BodyInterface.SetRPositionAndRotation(id, pos, rot, Activation.Activate);
+                }
             }
             catch
             {
@@ -1783,6 +1808,15 @@ namespace Virtual3D.World
             }
         }
 
+        private static void PrepareClimbPhysicsRecursive(GraphNode node)
+        {
+            if (node is FPSController fps)
+                fps.PreparePhysicsStep();
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                PrepareClimbPhysicsRecursive(child);
+        }
+
         private void UpdatePhysicsTransformsRecursive(GraphNode node)
         {
             // Deactivated / hidden characters must not write LocalPosition from Jolt while
@@ -1794,7 +1828,10 @@ namespace Virtual3D.World
                 return;
             }
 
-            if (node.PhysicsEnabled && node.PhysicsType != PhysicsType.None && node.PhysicsBodyID.HasValue && !node.IsStatic && node.PhysicsType != PhysicsType.TriMesh && node.PhysicsType != PhysicsType.Terrain)
+            // Ladder climb owns the node pose. The kinematic body stays at the
+            // mount point, and copying it back would snap the jump to that spot.
+            bool climbOwnsPose = node is FPSController climbing && climbing.IsClimbing;
+            if (!climbOwnsPose && node.PhysicsEnabled && node.PhysicsType != PhysicsType.None && node.PhysicsBodyID.HasValue && !node.IsStatic && node.PhysicsType != PhysicsType.TriMesh && node.PhysicsType != PhysicsType.Terrain)
             {
                 if (!BodyInterface.IsNull)
                 {
@@ -1820,6 +1857,11 @@ namespace Virtual3D.World
                         node.LocalPosition = worldPos;
                         node.LocalRotation = worldRotM;
                     }
+
+                    // The camera is a child of the controller. Refresh it from the parent pose
+                    // that was just taken from the body, so it cannot stay at the mount point.
+                    if (node is FPSController)
+                        node.UpdateWorldTransform(node.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
                 }
             }
 
@@ -1846,6 +1888,8 @@ namespace Virtual3D.World
                     const float stepDt = 1f / 60f;
                     float clamped = MathF.Min(MathF.Max(dt, 0f), maxFrameDt);
                     int collisionSteps = Math.Clamp((int)MathF.Ceiling(clamped / stepDt), 1, 8);
+                    foreach (var root in Roots.ToList())
+                        PrepareClimbPhysicsRecursive(root);
                     CapturePreStepVelocities();
                     PhysicsSystem.Update(clamped, collisionSteps, _jobSystem);
 

@@ -20,6 +20,10 @@ namespace Virtual3D.Graphics.DX12
             public Matrix4 CascadeViewProj3;
             public Vector4 Splits;
             public Vector4 Info; // xy atlas scale, z cascade count, w valid
+            public Vector4 CascadeParams0;
+            public Vector4 CascadeParams1;
+            public Vector4 CascadeParams2;
+            public Vector4 CascadeParams3;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -389,8 +393,12 @@ namespace Virtual3D.Graphics.DX12
             Matrix4 zRemap,
             uint cascadeTexelRes,
             out Matrix4 shadowView,
-            out Matrix4 shadowProj)
+            out Matrix4 shadowProj,
+            out float worldTexel,
+            out float inverseDepthRange)
         {
+            worldTexel = 1f;
+            inverseDepthRange = 1f;
             if (boundPoints.Length == 0)
             {
                 shadowView = Matrix4.Identity;
@@ -405,17 +413,14 @@ namespace Virtual3D.Graphics.DX12
                 boundPoints, lightDir, right, shadowUp, cascadeTexelRes,
                 out float centerR, out float centerU, out float half, out float minD, out float maxD);
 
-            Vector3 focus = right * centerR + shadowUp * centerU + lightDir * ((minD + maxD) * 0.5f);
-            focus = SnapDirectionalShadowFocus(focus, lightDir, up, half, cascadeTexelRes);
-
-            // Tight depth placement (see Vulkan path): huge depth ranges turn tiny NDC
-            // biases into meters and erase thin shadows.
-            float depthSpan = Math.Max(maxD - minD, 1f);
-            float pullBack = Math.Max(half * 0.5f + 10f, depthSpan * 0.25f + 10f);
-            Vector3 shadowOrigin = focus - lightDir * pullBack;
-            shadowView = Matrix4.LookAt(shadowOrigin, focus, up);
-            float depthRange = depthSpan + pullBack * 2f;
-            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, Math.Max(depthRange, 1f)) * zRemap;
+            worldTexel = (2f * half) / Math.Max(cascadeTexelRes, 1u);
+            float nearPad = Math.Max(worldTexel * 6f, 2f);
+            float originD = minD - nearPad;
+            Vector3 shadowOrigin = right * centerR + shadowUp * centerU + lightDir * originD;
+            shadowView = Matrix4.LookAt(shadowOrigin, shadowOrigin + lightDir, shadowUp);
+            float depthRange = Math.Max((maxD - originD) + nearPad, 1f);
+            inverseDepthRange = 1f / depthRange;
+            shadowProj = Matrix4.CreateOrthographicOffCenter(-half, half, -half, half, 0.1f, depthRange) * zRemap;
         }
 
         private void RecordDirectionalCsm(CommandBuffer cmd, ECSRegistry registry, int slot, uint shadowRes, Vector3 lightDir, Vector3 up, Matrix4 zRemap, float near, float far)
@@ -429,7 +434,8 @@ namespace Virtual3D.Graphics.DX12
 
             float nearPlane = Math.Max(near, 0.1f);
             float cameraFar = Math.Max(far, nearPlane + 1f);
-            float csmFar = Math.Min(cameraFar, Math.Max(GameRenderer.DirectionalCsmMaxDistance, nearPlane + 50f));
+            float requestedMax = GameRenderer.DirectionalCsmMaxDistance;
+            float csmFar = requestedMax > nearPlane ? Math.Min(cameraFar, requestedMax) : cameraFar;
 
             Span<float> splits = stackalloc float[cascadeCount];
             float splitNearPlane = Math.Max(nearPlane, 1.0f);
@@ -459,10 +465,16 @@ namespace Virtual3D.Graphics.DX12
 
             Span<Vector3> frustumCorners = stackalloc Vector3[8];
             var cascadeVP = new Matrix4[4];
+            var cascadeTexel = new float[4];
+            var cascadeInvDepth = new float[4];
+            var cascadeNear = new float[4];
 
             for (int c = 0; c < cascadeCount; c++)
             {
-                float splitNear = c == 0 ? nearPlane : splits[c - 1];
+                float nominalNear = c == 0 ? nearPlane : splits[c - 1];
+                float splitNear = c == 0
+                    ? nearPlane
+                    : Math.Max(nearPlane, nominalNear - (nominalNear - (c > 1 ? splits[c - 2] : nearPlane)) * 0.12f);
                 float splitFar = splits[c];
                 ComputeSplitFrustumCornersWorld(_frameView, _frameProj, splitNear, splitFar, frustumCorners);
                 bool isLastCascade = c == cascadeCount - 1;
@@ -472,7 +484,9 @@ namespace Virtual3D.Graphics.DX12
                 ComputeCascadeViewProj(
                     CollectionsMarshal.AsSpan(_cascadeBoundsScratch),
                     lightDir, up, zRemap, tile,
-                    out var cascadeView, out var cascadeProj);
+                    out var cascadeView, out var cascadeProj,
+                    out cascadeTexel[c], out cascadeInvDepth[c]);
+                cascadeNear[c] = splitNear;
                 cascadeVP[c] = cascadeView * cascadeProj;
 
                 int col = c % 2, row = c / 2;
@@ -505,7 +519,11 @@ namespace Virtual3D.Graphics.DX12
                     cascadeCount > 1 ? splits[1] : csmFar,
                     cascadeCount > 2 ? splits[2] : csmFar,
                     csmFar),
-                Info = new Vector4(0.5f, 0.5f, cascadeCount, 1f)
+                Info = new Vector4(0.5f, 0.5f, cascadeCount, 1f),
+                CascadeParams0 = new Vector4(cascadeTexel[0], cascadeInvDepth[0], cascadeNear[0], splits[0]),
+                CascadeParams1 = new Vector4(cascadeTexel[Math.Min(1, cascadeCount - 1)], cascadeInvDepth[Math.Min(1, cascadeCount - 1)], cascadeNear[Math.Min(1, cascadeCount - 1)], splits[Math.Min(1, cascadeCount - 1)]),
+                CascadeParams2 = new Vector4(cascadeTexel[Math.Min(2, cascadeCount - 1)], cascadeInvDepth[Math.Min(2, cascadeCount - 1)], cascadeNear[Math.Min(2, cascadeCount - 1)], splits[Math.Min(2, cascadeCount - 1)]),
+                CascadeParams3 = new Vector4(cascadeTexel[Math.Min(3, cascadeCount - 1)], cascadeInvDepth[Math.Min(3, cascadeCount - 1)], cascadeNear[Math.Min(3, cascadeCount - 1)], splits[Math.Min(3, cascadeCount - 1)])
             };
             EnsureBuffer(ref _csmBuffer, (ulong)(MaxShadowMaps * sizeof(DirectionalCsmEntryDx)), GPUBufferUsage.Vertex);
             fixed (DirectionalCsmEntryDx* p = _csmCpu)

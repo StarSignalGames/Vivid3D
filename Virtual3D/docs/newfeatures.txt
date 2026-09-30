@@ -1,3 +1,5 @@
+09/2026 - Ladder interaction: click mounts the FPS controller on the nearer of Top/Bottom; W/S climbs the segment; bottom or jump exits
+09/2026 - Create > Transform Node: empty transform GraphNode with a pickable viewport node icon
 09/2026 - VirtualRender.dll: C++ raster shell borrows the Vulkan device (swapchain stays in C#); vis-buffer draws record in the DLL, other passes stay in C#
 09/2026 - Security keypad binder (KEntry / K1–K9 / KCE / KEnter): 4-digit entry, CE reset, optional key/error/success SFX + ExpectedCode with OnSuccess/OnFailure; CrateInteraction binds after SetActiveUI
 09/2026 - GameManager.SetActiveUI: load a .ui overlay onto PlayUI and switch the mouse to GUI mode (ClearActiveUI restores)

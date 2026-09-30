@@ -1,3 +1,7 @@
+30/09/2026 - Ladder mounting aligns the FPS controller with the ladder node; Space dismount uses 33% jump force opposite facing to move gently away, while top auto-dismount keeps full configured force
+30/09/2026 - Ladder interaction: reaching Top with W now dismounts with configurable forward/upward speeds (5/4 m/s defaults); Bottom still dismounts without an impulse
+29/09/2026 - Point-light shadows rebuilt as authoritative six-pass omnidirectional depth cubes with linear radial depth, GPU face clipping, texel-scaled normal bias, and tangent-space 9-tap PCF across deferred, forward, and water paths
+29/09/2026 - Directional CSM rebuilt: four stabilized cascades cover camera far, include all light-space-overlapping blockers, use guaranteed near/far placement, overlap/blend splits, scale bias per cascade, and use view depth for volumetric shafts
 28/09/2026 - Water reflection/refraction rewritten as direct forward multipass: each mesh gets an ambient/base draw plus additive light draws into dedicated color/depth targets; no visibility, resolve, G-buffer, or clusters
 28/09/2026 - Water planar resolve now uses the exact unjittered projection from visibility; main-camera TAA jitter no longer warps reflected geometry while the sky stays fixed
 28/09/2026 - Water reflection target now includes the mirrored sky; wave UV is screen projection plus a smooth depth-scaled normal offset, with no brightness-based source switching

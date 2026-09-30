@@ -3,6 +3,7 @@
 
 #include "volumetric_common.glsl"
 #include "directional_csm.glsl"
+#include "point_shadow_sample.glsl"
 
 struct VEForwardData {
     mat4 uModel;
@@ -47,15 +48,32 @@ float VEForwardTraditionalShadow(vec3 worldPos, vec3 normal, vec3 lightDirection
         return 1.0;
     float ndl = clamp(dot(normal, lightDirection), 0.0, 1.0);
     if (light.Type == 0) {
+        float invResolution = max(light.ShadowTexelSizeX, 1.0 / 8192.0);
+        float range = max(light.Range, 0.01);
         vec3 fromLight = worldPos - light.Position;
-        float receiver = length(fromLight) / max(light.Range, 0.01);
-        // Cube depth is stored normalised to the light range, so anything beyond it has no
-        // occluder data. Comparing out there reports a false hit and paints the light's
-        // range sphere onto distant geometry.
-        if (receiver >= 1.0) return 1.0;
-        float stored = texture(veShadowCubes[light.ShadowMapIdx], normalize(fromLight)).r;
-        float bias = max(0.18 * (1.0 - ndl) / max(light.Range, 1.0), 0.0002);
-        return receiver - bias > stored ? 0.0 : 1.0;
+        float receiverDistance = length(fromLight);
+        if (receiverDistance <= 1e-5 || receiverDistance >= range) return 1.0;
+        vec3 dir = PointShadowFaceDir(fromLight / receiverDistance, invResolution);
+        float biasWorld = PointShadowBias(fromLight, receiverDistance, invResolution);
+        float referenceDepth = max(receiverDistance - biasWorld, 0.0) / range;
+        vec3 helper = abs(dir.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 tangent = normalize(cross(helper, dir));
+        vec3 bitangent = cross(dir, tangent);
+        const vec2 kernel[9] = vec2[9](
+            vec2(0.0, 0.0),
+            vec2(1.0, 0.0), vec2(0.7071, 0.7071),
+            vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
+            vec2(-1.0, 0.0), vec2(-0.7071, -0.7071),
+            vec2(0.0, -1.0), vec2(0.7071, -0.7071));
+        float visible = 0.0;
+        float angularRadius = 1.25 * invResolution;
+        for (int i = 0; i < 9; ++i) {
+            vec3 tapDir = normalize(dir
+                + tangent * kernel[i].x * angularRadius
+                + bitangent * kernel[i].y * angularRadius);
+            visible += referenceDepth <= textureLod(veShadowCubes[light.ShadowMapIdx], tapDir, 0.0).r ? 1.0 : 0.0;
+        }
+        return visible / 9.0;
     }
     vec4 clip = light.ShadowProj * light.ShadowView * vec4(worldPos, 1.0);
     vec3 p = clip.xyz / max(clip.w, 0.00001);
@@ -76,6 +94,14 @@ mat4 VEForwardCsmMatrix(DirectionalCsmEntry entry, int cascade)
     if (cascade == 1) return entry.cascadeViewProj1;
     if (cascade == 2) return entry.cascadeViewProj2;
     return entry.cascadeViewProj3;
+}
+
+vec4 VEForwardCsmParams(DirectionalCsmEntry entry, int cascade)
+{
+    if (cascade == 0) return entry.cascadeParams0;
+    if (cascade == 1) return entry.cascadeParams1;
+    if (cascade == 2) return entry.cascadeParams2;
+    return entry.cascadeParams3;
 }
 
 int VEForwardCsmCascade(float viewDepth, DirectionalCsmEntry entry)
@@ -110,14 +136,12 @@ float VEForwardDirectionalCsmShadow(
     float cosTheta = clamp(dot(normal, lightDirection), 0.0, 1.0);
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     float tanTheta = min(sinTheta / max(cosTheta, 0.001), 4.0);
-    vec2 cascadeTexel =
-        vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY) * 2.0;
-    float normalOffset =
-        max(cascadeTexel.x, cascadeTexel.y) * 2.5 * (1.0 + tanTheta * 0.5);
-    vec3 samplePos = worldPos + normal * normalOffset;
-
-    float viewDepth = -(VE_FORWARD_VIEW * vec4(samplePos, 1.0)).z;
+    float viewDepth = -(VE_FORWARD_VIEW * vec4(worldPos, 1.0)).z;
     int cascade = VEForwardCsmCascade(viewDepth, entry);
+    vec4 params = VEForwardCsmParams(entry, cascade);
+    float worldTexel = max(params.x, 1e-4);
+    float normalOffset = worldTexel * (1.25 + 1.25 * tanTheta);
+    vec3 samplePos = worldPos + normal * normalOffset;
     vec4 lightSpace =
         VEForwardCsmMatrix(entry, cascade) * vec4(samplePos, 1.0);
     vec3 projected = lightSpace.xyz / max(lightSpace.w, 0.00001);
@@ -131,10 +155,11 @@ float VEForwardDirectionalCsmShadow(
         || projected.z < 0.0 || projected.z > 1.0)
         return 1.0;
 
-    float slopeFactor = 1.0 - cosTheta;
+    vec2 cascadeTexel = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
     float bias = max(
-        0.0012 * slopeFactor + 0.00035 * tanTheta,
-        max(cascadeTexel.x, cascadeTexel.y) * 1.5);
+        worldTexel * (0.65 + 0.35 * tanTheta) * max(params.y, 1e-7),
+        1e-6);
+    vec2 halfTexel = cascadeTexel * 0.5;
     float blocked = 0.0;
     for (int y = -1; y <= 1; ++y)
     {
@@ -142,8 +167,8 @@ float VEForwardDirectionalCsmShadow(
         {
             vec2 sampleUv = clamp(
                 atlasUv + vec2(float(x), float(y)) * cascadeTexel,
-                tileMin,
-                tileMax);
+                tileMin + halfTexel,
+                tileMax - halfTexel);
             float depth = texture(
                 veShadowMaps2D[light.ShadowMapIdx],
                 sampleUv).r;

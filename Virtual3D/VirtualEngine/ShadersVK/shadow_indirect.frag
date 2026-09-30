@@ -18,7 +18,8 @@ void main() {
     if (push.lightType == 0) {
         vec3 toFrag = vWorldPos - push.lightPos;
         float dist = length(toFrag);
-        float ndist = dist / max(push.farPlane, 0.001);
+        float farPlane = max(push.farPlane, 0.001);
+        float slope = min(max(abs(dFdx(dist)), abs(dFdy(dist))), 0.2);
         // A ceiling corner pulled across a side face writes a near depth over the
         // whole face. Drop fragments whose real position is outside this face;
         // the clipper owns edges that cross the near plane.
@@ -26,7 +27,7 @@ void main() {
         if (clip.w <= 1e-4)
             discard;
         vec2 ndc = clip.xy / clip.w;
-        if (abs(ndc.x) > 1.01 || abs(ndc.y) > 1.01)
+        if (abs(ndc.x) > 1.001 || abs(ndc.y) > 1.001)
             discard;
         vec3 faceDir = vec3(push.faceX, push.faceY, push.faceZ);
         if (dot(faceDir, faceDir) > 0.5 && dist > 1e-4) {
@@ -36,9 +37,7 @@ void main() {
             if (along + 1e-3 < major)
                 discard;
         }
-        // Uncapped slope at a cube edge pushes depth to 1 and punches a bright ring.
-        float slope = min(max(abs(dFdx(ndist)), abs(dFdy(ndist))), 0.01);
-        gl_FragDepth = min(ndist + slope + 1e-4, 1.0);
+        gl_FragDepth = min((dist + slope + 0.01) / farPlane, 1.0);
     } else {
         vec4 clip = push.proj * push.view * vec4(vWorldPos, 1.0);
         float depth = clip.z / max(clip.w, 0.00001);

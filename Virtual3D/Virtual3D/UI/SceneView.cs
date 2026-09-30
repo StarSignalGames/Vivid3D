@@ -1507,6 +1507,17 @@ namespace VirtualEditor.UI
                         DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Light128, ProceduralIcons.Light128Content, tint);
                     }
 
+                    var transforms = new List<TransformNode>();
+                    FindTransformNodesInGraph(EditorGlobals.CurrentGraph, transforms);
+                    foreach (var transform in transforms)
+                    {
+                        Vector2 screenPos = ProjectToScreen(transform.WorldPosition, activeCam, viewportSize);
+                        if (screenPos == Vector2.Zero) continue;
+
+                        Vector4 tint = (EditorGlobals.SelectedNode == transform) ? new Vector4(1, 1, 0, 1) : Vector4.One;
+                        DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Node128, ProceduralIcons.Node128Content, tint);
+                    }
+
                     // Draw sound icons
                     var sounds = new List<SoundNode>();
                     FindSoundNodesInGraph(EditorGlobals.CurrentGraph, sounds);
@@ -3067,6 +3078,7 @@ namespace VirtualEditor.UI
         {
             if (node.Name == "Editor Camera") return true;
             if (node is SoundNode) return true;
+            if (node is TransformNode) return true;
             if (node.GetComponent<GameLight3D>() != null) return true;
             if (node.GetComponent<CameraComponent>() != null) return true;
             return false;
@@ -3165,6 +3177,12 @@ namespace VirtualEditor.UI
             if (node.GetComponent<CameraComponent>() != null && node.Name != "Editor Camera")
             {
                 content = ProceduralIcons.Camera128Content;
+                return true;
+            }
+
+            if (node is TransformNode)
+            {
+                content = ProceduralIcons.Node128Content;
                 return true;
             }
 
@@ -3330,6 +3348,11 @@ namespace VirtualEditor.UI
             FindSoundNodesInGraph(EditorGlobals.CurrentGraph!, sounds);
             foreach (var sound in sounds)
                 Consider(sound, sound.WorldPosition, ProceduralIcons.Audio128Content);
+
+            var transforms = new List<TransformNode>();
+            FindTransformNodesInGraph(EditorGlobals.CurrentGraph!, transforms);
+            foreach (var transform in transforms)
+                Consider(transform, transform.WorldPosition, ProceduralIcons.Node128Content);
 
             return bestNode;
         }
@@ -3706,6 +3729,23 @@ namespace VirtualEditor.UI
             {
                 FindLightsInNode(child, list);
             }
+        }
+
+        private void FindTransformNodesInGraph(GameGraph graph, List<TransformNode> list)
+        {
+            foreach (var root in graph.Roots)
+            {
+                if (root.IsEditorTransient) continue;
+                FindTransformNodesInNode(root, list);
+            }
+        }
+
+        private void FindTransformNodesInNode(GraphNode node, List<TransformNode> list)
+        {
+            if (node is TransformNode transform)
+                list.Add(transform);
+            foreach (var child in node.Children.OfType<GraphNode>())
+                FindTransformNodesInNode(child, list);
         }
 
         private void FindSoundNodesInGraph(GameGraph graph, List<SoundNode> list)

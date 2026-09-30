@@ -28,6 +28,10 @@ struct DirectionalCsmEntry {
     mat4 cascadeViewProj3;
     vec4 splits;
     vec4 info;
+    vec4 cascadeParams0;
+    vec4 cascadeParams1;
+    vec4 cascadeParams2;
+    vec4 cascadeParams3;
 };
 layout(std430, set = 1, binding = 7) readonly buffer DirectionalCsmBuffer {
     DirectionalCsmEntry directionalCsm[];
@@ -69,7 +73,10 @@ float sampleCsmVisibility(vec3 worldPos)
     if (entry.info.w < 0.5)
         return 1.0;
 
-    float viewDepth = length(worldPos - push.uCamNear.xyz);
+    // Cascade splits are camera view-Z, not Euclidean range. For a rigid view,
+    // inverse-view transforms view -Z into the camera's world forward axis.
+    vec3 cameraForward = normalize((push.uInvView * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
+    float viewDepth = dot(worldPos - push.uCamNear.xyz, cameraForward);
     int cascade = 0;
     if (viewDepth > entry.splits.x) cascade = 1;
     if (viewDepth > entry.splits.y) cascade = 2;
@@ -81,19 +88,29 @@ float sampleCsmVisibility(vec3 worldPos)
            : cascade == 1 ? entry.cascadeViewProj1
            : cascade == 2 ? entry.cascadeViewProj2
            : entry.cascadeViewProj3;
+    vec4 cascadeParams = cascade == 0 ? entry.cascadeParams0
+        : cascade == 1 ? entry.cascadeParams1
+        : cascade == 2 ? entry.cascadeParams2
+        : entry.cascadeParams3;
 
     vec4 clip = vp * vec4(worldPos, 1.0);
     vec3 ndc = clip.xyz / max(clip.w, 1e-6);
     vec2 uv = ndc.xy * 0.5 + 0.5;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+    if (any(lessThan(uv, vec2(0.0)))
+        || any(greaterThan(uv, vec2(1.0)))
+        || ndc.z < 0.0 || ndc.z > 1.0)
         return 1.0;
 
     float tile = 0.5;
     vec2 tileMin = vec2(float(cascade % 2), float(cascade / 2)) * tile;
     vec2 atlasUv = tileMin + clamp(uv, vec2(0.001), vec2(0.999)) * tile;
+    vec2 atlasTexel = 1.0 / vec2(textureSize(uShadowMaps2D[idx], 0));
+    vec2 halfTexel = atlasTexel * 0.5;
+    atlasUv = clamp(atlasUv, tileMin + halfTexel, tileMin + vec2(tile) - halfTexel);
     float closest = texture(uShadowMaps2D[idx], atlasUv).r;
-    float recv = clamp(ndc.z, 0.0, 1.0);
-    return (recv - 0.0015 > closest) ? 0.0 : 1.0;
+    float recv = ndc.z;
+    float bias = max(cascadeParams.x * 0.75 * max(cascadeParams.y, 1e-7), 1e-6);
+    return (recv - bias > closest) ? 0.0 : 1.0;
 }
 
 void main()

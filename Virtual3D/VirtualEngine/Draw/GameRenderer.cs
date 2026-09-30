@@ -278,21 +278,20 @@ namespace Virtual3D.Draw
         /// </summary>
         public static bool EnableDirectionalCSM { get; set; } = true;
 
-        public const int DirectionalCascadeCount = 2;
+        public const int DirectionalCascadeCount = 4;
 
         /// <summary>
         /// Full atlas size for directional CSM (2×2 cascade tiles). Each cascade is atlas/2.
-        /// Gameplay default is 4096 with two cascades (2048 per tile).
+        /// Gameplay default is 4096 with four cascades (2048 per tile).
         /// </summary>
         public static int DirectionalCsmAtlasResolution { get; set; } = 4096;
 
         /// <summary>
         /// Max view-space distance covered by directional CSM cascades.
-        /// Camera far is often 1000m+; PSSM over that range packs density into ~80m and leaves
-        /// an unstable last cascade (shadows pop with distance/angle on long bridges).
-        /// Bridge-scale default keeps distant spans covered; tune per scene if needed.
+        /// Zero means use the active camera far plane, so shadows do not silently stop at
+        /// an engine-wide fixed distance. Positive values remain an optional scene cap.
         /// </summary>
-        public static float DirectionalCsmMaxDistance { get; set; } = 500f;
+        public static float DirectionalCsmMaxDistance { get; set; } = 0f;
 
         /// <summary>
         /// Applies renderer defaults for standalone game builds.
