@@ -92,34 +92,44 @@ namespace VirtualEditor.Gizmos
             var comps = new List<NodeComponent>(16);
             CollectGizmoMeshComponents(rootNode, comps);
 
-            for (int i = 0; i < comps.Count; i++)
+            // Gizmo overlays use CPU mesh pick; scene picking keeps AllowCpuMeshPick false (OpenCL).
+            bool prevCpu = MeshPickUtility.AllowCpuMeshPick;
+            MeshPickUtility.AllowCpuMeshPick = true;
+            try
             {
-                NodeComponent comp = comps[i];
-                if (!comp.IsVisible || !comp.IsEnabled || comp.Owner == null)
-                    continue;
+                for (int i = 0; i < comps.Count; i++)
+                {
+                    NodeComponent comp = comps[i];
+                    if (!comp.IsVisible || !comp.IsEnabled || comp.Owner == null)
+                        continue;
 
-                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
-                    : comp is SkeletalMeshComponent sk ? sk.Mesh
-                    : null;
-                if (mesh == null)
-                    continue;
+                    Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
+                        : comp is SkeletalMeshComponent sk ? sk.Mesh
+                        : null;
+                    if (mesh == null)
+                        continue;
 
-                // Skip decorative indicators that must not steal axis activation.
-                string name = comp.Owner.Name;
-                if (name is "Gizmo_Forward")
-                    continue;
+                    // Skip decorative indicators that must not steal axis activation.
+                    string name = comp.Owner.Name;
+                    if (name is "Gizmo_Forward")
+                        continue;
 
-                var worldAABB = mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
-                if (!GameMaths.RayAABBIntersect(rayStart, dir, worldAABB, out float tMin)
-                    || tMin >= bestDist)
-                    continue;
+                    var worldAABB = mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
+                    if (!GameMaths.RayAABBIntersect(rayStart, dir, worldAABB, out float tMin)
+                        || tMin >= bestDist)
+                        continue;
 
-                RayCastHit hit = MeshPickUtility.IntersectComponent(comp, rayStart, dir, bestDist);
-                if (!hit.Hit || hit.Distance >= bestDist)
-                    continue;
+                    RayCastHit hit = MeshPickUtility.IntersectComponent(comp, rayStart, dir, bestDist);
+                    if (!hit.Hit || hit.Distance >= bestDist)
+                        continue;
 
-                bestDist = hit.Distance;
-                bestNode = hit.HitNode ?? comp.Owner;
+                    bestDist = hit.Distance;
+                    bestNode = hit.HitNode ?? comp.Owner;
+                }
+            }
+            finally
+            {
+                MeshPickUtility.AllowCpuMeshPick = prevCpu;
             }
 
             if (bestNode == null)

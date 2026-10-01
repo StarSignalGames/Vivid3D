@@ -1,3 +1,4 @@
+01/10/2026 - Gizmo translate/rotate/scale: CPU mesh pick re-enabled for handle hits (AllowCpuMeshPick was left false after scene pick rewrite)
 01/10/2026 - Scene Graph: context menu opens in UI-local mouse space so Delete Node clicks again; Del works with Properties number fields focused
 01/10/2026 - Play FPS: shadow caster invalidation uses 2cm/2° pose delta (BakeToECS noise no longer forces all lights to redraw); play no longer auto-enables console profiling
 01/10/2026 - Play FPS: shadow/water reuse while standing still (looser light/focus eps + planar cache); eye-height lerp no longer jitters the camera forever
