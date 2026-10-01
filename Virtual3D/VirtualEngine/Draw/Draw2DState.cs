@@ -49,7 +49,7 @@ namespace Virtual3D.Draw
         private int _currentBlendMode = 1;
         private int _currentPipelineId = PipelineDefault;
         private int _batchPipelineId = PipelineDefault;
-        private PushConstantsBlur _blurPush;
+        private PushConstantsBlur _blurPush = new() { UvMin = Vector2.Zero, UvMax = Vector2.One };
         private PushConstantsRoundedRect _roundedPush;
         private PushConstantsGlitch _glitchPush = new() { Decode = 1f };
         private Draw2DVertex* _mappedVertices;
@@ -163,6 +163,13 @@ namespace Virtual3D.Draw
                 values[5] = _blurPush.QuadSize.Y;
                 values[6] = _blurPush.CornerRadius;
                 values[7] = 0f;
+            }
+            if (values.Length >= 12)
+            {
+                values[8] = _blurPush.UvMin.X;
+                values[9] = _blurPush.UvMin.Y;
+                values[10] = _blurPush.UvMax.X;
+                values[11] = _blurPush.UvMax.Y;
             }
         }
 
@@ -404,7 +411,8 @@ namespace Virtual3D.Draw
                         ReadF32x4(slot, 28), ReadU64(slot, 44),
                         ReadF32(slot, 52), ReadF32(slot, 56), ReadF32(slot, 60), ReadF32(slot, 64),
                         ReadI32(slot, 8),
-                        ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76));
+                        ReadF32(slot, 68), ReadF32(slot, 72), ReadF32(slot, 76),
+                        ReadF32(slot, 80), ReadF32(slot, 84), ReadF32(slot, 88), ReadF32(slot, 92));
                 case Draw2DCommands.DrawGlitchedRect:
                     return DrawGlitchedRect(
                         ReadF32(slot, 12), ReadF32(slot, 16), ReadF32(slot, 20), ReadF32(slot, 24),
@@ -982,14 +990,17 @@ namespace Virtual3D.Draw
         private int DrawBlurredRect(
             float px, float py, float sx, float sy, Vector4 color, ulong textureId,
             float texWidth, float texHeight, float radius, float chromaticAmount, int blendMode,
-            float quadWidth, float quadHeight, float cornerRadius)
+            float quadWidth, float quadHeight, float cornerRadius,
+            float uvMinX = 0f, float uvMinY = 0f, float uvMaxX = 1f, float uvMaxY = 1f)
         {
             _blurPush.Resolution = new Vector2(texWidth, texHeight);
             _blurPush.Radius = radius;
             _blurPush.Amount = chromaticAmount;
             _blurPush.QuadSize = new Vector2(quadWidth > 0.5f ? quadWidth : sx, quadHeight > 0.5f ? quadHeight : sy);
             _blurPush.CornerRadius = cornerRadius;
-            return DrawRectGradient(px, py, sx, sy, color, color, textureId, 0, 0, 1, 1, blendMode);
+            _blurPush.UvMin = new Vector2(uvMinX, uvMinY);
+            _blurPush.UvMax = new Vector2(uvMaxX, uvMaxY);
+            return DrawRectGradient(px, py, sx, sy, color, color, textureId, uvMinX, uvMinY, uvMaxX, uvMaxY, blendMode);
         }
 
         private int DrawGlitchedRect(

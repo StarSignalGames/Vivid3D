@@ -174,10 +174,11 @@ namespace VirtualEditor.UI
 
             if (nodeInstance is GameNode gameNode)
             {
-                try
-                {
-                    gameNode.OnInit();
-                }
+            try
+            {
+                gameNode.OnInit();
+                gameNode.OnPlacedInEditor();
+            }
                 catch (Exception ex)
                 {
                     return DropResult.Fail($"OnInit() threw an exception for '{scriptName}':\n{ex.Message}");

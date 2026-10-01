@@ -1,3 +1,42 @@
+01/10/2026 - Interaction convex hull is cached from a mesh signature, so a dense prop is not re-copied every frame
+01/10/2026 - Center-screen node interaction click is Interact (E), not right mouse
+01/10/2026 - FPS controller mass is 80 kg when Weight is 0, so item weight in kilograms can resist a push
+01/10/2026 - GameGraph.PlaySession increments each time play starts, and stays put across pause
+01/10/2026 - FPS Controller: Weapon Mount under the camera, posed so a child at the origin aims at the crosshair
+01/10/2026 - Physics Weight slider (kg). 0 keeps the shape mass; any higher value is used as-is so a small item can be heavy
+01/10/2026 - GameNode.OnPlacedInEditor runs when a script node is dropped into the scene
+01/10/2026 - Physics: an inactive node does not get a body. ReleasePhysicsBody drops one body's collider and keeps the node
+01/10/2026 - Play view: optional preview graph/camera that draws without unloading the scene or GUI
+01/10/2026 - IBlurBG: separable Gaussian (horizontal, then vertical). A tap outside the control is not read and does not add 1.0 to the sample count
+01/10/2026 - Shader compiler: a failed Vulkan compile throws instead of logging. Legacy deferred_geom/light GL sources removed from ShadersVK
+01/10/2026 - IBlurBG: pyramid downsample stays in the blur-target's own pixels (the UI inverse transform was skipping the quad)
+01/10/2026 - IBlurBG: dual-filter pyramid (half-res tent downsample, mip blend). Factor 2 is a soft color field instead of copied ghosts
+01/10/2026 - IBlurBG: average shifted capture samples in the normal UI draw (blur shader was leaving the photo sharp at factor 2)
+01/10/2026 - IBlurBG: factor 2 is a 160px-wide kernel (weight was stuck on the 2–4px rings, so max blur only hazed)
+01/10/2026 - IBlurBG: blur the captured backdrop in one on-screen Kawase pass (offscreen ping-pong never reached the swapchain, so the photo only darkened)
+01/10/2026 - IBlurBG: Kawase multi-pass (sample distance scales with BlurFactor, no discrete steps); factor 2 is a wide color wash
+01/10/2026 - IBlurBG: keep window alpha fill; strong frost via downsample cascade (factor 2 ≈ 1/8 res color wash) instead of weak/sparse kernels
+01/10/2026 - IBlurBG: tighten frost kernel (max ~36px at factor 2, dense 1px taps) — high BlurFactor no longer samples a huge sparse area into a tint wash
+01/10/2026 - IBlurBG frost: padded capture + multi-ring blur; BlurFactor 0–2; window body fill no longer paints over the blur as an opaque tint
+30/09/2026 - PlayerMenu mouse-look: hover uses HitTestGeometryAt (TDRotation-aware) instead of axis-aligned pixel rect
+30/09/2026 - PlayerMenu mouse-look: TDRotation only while cursor is over the active screen; eases back to 0 when not
+30/09/2026 - Inventory drag-drop: stack same-type items with MaxStack>1 (e.g. MedKits); green preview + stack count badge
+30/09/2026 - PlayerMenu UpdateMouseLook: cast screen/tab to UIControl so ScriptManager Roslyn compile succeeds (CS0019)
+30/09/2026 - PlayerMenu: active tab + screen gently TDRotation-tilt toward the mouse cursor
+30/09/2026 - InventoryItemStatsView: stats band at 70% height with smaller fonts; description moved to SciFiMultilineText below
+30/09/2026 - InventoryItemStatsView: single vertical center divider; chamfered panel outline (bottom-right diagonal)
+30/09/2026 - InventoryGridView drop: resolve fit from cursor before clearing drag; OnUpdate release backup so LMB place works
+30/09/2026 - PMInventory test bag: three ItemBlasterRifle instances
+30/09/2026 - InventoryGridView: LMB drag-drop with green/red fit preview; drop places only when the footprint fits, otherwise returns to origin
+30/09/2026 - InventoryGridView: chamfer fill includes the triangle up to the bottom-right diagonal (outline unchanged)
+30/09/2026 - InventoryGridView: item footprints fill the full rect (no bottom-right chamfer gap)
+30/09/2026 - GameItem stats: AmmoType/DamageType/ItemRarity/ArmorSlot + Strength, Range, Weight, mag/fire/accuracy/recoil, Defense, HealAmount, Duration, TagId, UsesLeft
+30/09/2026 - InventoryGridView: hover brightens the cell under the mouse
+30/09/2026 - PMInventory grid: left-aligned, cells at 80% of max-fit size
+30/09/2026 - PlayerMenu panel: another 40px narrower (60px side margins)
+30/09/2026 - PlayerMenu panel: 80px narrower (40px side margins)
+30/09/2026 - PlayerMenu: reverted active-tab width; panel is 280px wider (side margins 0)
+30/09/2026 - PlayerMenu background loads Content/UI/PlayerMenu/BackgroundUI.png
 30/09/2026 - PlayerMenu panels: 8px shorter (bottom margin 80, top unchanged)
 30/09/2026 - PlayerMenu screens: PMScreen sci-fi panel (gradient + chamfered corners) with PMInventory/PMQuests/PMNotes/PMData; tabs switch screens, Inventory default, selected tab uses TextButton.IsActive
 30/09/2026 - PlayerMenu tabs: 8px gap between Inventory/Quests/Notes/Data

@@ -120,6 +120,7 @@ namespace Virtual3D.Core
             public bool IsStatic { get; set; }
             public float Friction { get; set; } = 0.2f;
             public float Restitution { get; set; } = 0.6f;
+            public float Mass { get; set; }
             public bool UseODO { get; set; }
             public bool EnvironmentMapping { get; set; } = true;
             public bool CastShadows { get; set; } = true;
@@ -1883,6 +1884,7 @@ namespace Virtual3D.Core
                 IsStatic = node.IsStatic,
                 Friction = node.Friction,
                 Restitution = node.Restitution,
+                Mass = node.Mass,
                 UseODO = node.UseODO,
                 EnvironmentMapping = node.EnvironmentMapping,
                 CastShadows = node.CastShadows,
@@ -3121,6 +3123,7 @@ namespace Virtual3D.Core
             node.IsStatic = data.IsStatic;
             node.Friction = data.Friction;
             node.Restitution = data.Restitution;
+            node.Mass = data.Mass;
             node.UseODO = data.UseODO;
             // Environment mapping on by default (Sketchfab-style). Migrate legacy scenes that saved false.
             node.EnvironmentMapping = true;

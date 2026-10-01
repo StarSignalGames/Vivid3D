@@ -14,14 +14,15 @@ namespace Virtual3D.UI
     public class IBlurBG : UIControl
     {
         private const byte AlphaCutoffByte = 26; // ceil(0.1 * 255)
-        private const float BackdropChromatic = -1f;
-        private const float MaxBlurRadiusPx = 96f;
 
         public override Vector2 DefaultSize => new Vector2(128, 128);
 
         private string _alphaMapTexturePath = "";
         private Tex2D? _alphaMap;
         private Tex2D? _capture;
+        private Tex2D? _line;
+        private const int PyramidLevels = 8;
+        private readonly Tex2D?[] _mips = new Tex2D?[PyramidLevels];
         private bool _maskDirty = true;
         private bool _blurParentShape = true;
         private NRect? _opaqueUv;
@@ -31,6 +32,8 @@ namespace Virtual3D.UI
         private Vector2 _maskCacheParentSize;
         private Vector2 _maskCacheLocalPos;
         private Vector2 _maskCacheLocalSize;
+        private Vector2 _captureContentUv0 = Vector2.Zero;
+        private Vector2 _captureContentUv1 = Vector2.One;
 
         public override bool IsCosmeticBackdrop => true;
 
@@ -46,8 +49,8 @@ namespace Virtual3D.UI
 
         [ShowInEditor]
         [Category("Appearance")]
-        [Description("How strongly the backdrop is blurred (0 = none, 1 = strongest).")]
-        [Range(0f, 1f)]
+        [Description("How strongly the backdrop is blurred (0 = none, 2 = strongest frosted glass).")]
+        [Range(0f, 2f)]
         public float BlurFactor { get; set; } = 0.45f;
 
         [ShowInEditor]
@@ -108,6 +111,13 @@ namespace Virtual3D.UI
         {
             _capture?.Dispose();
             _capture = null;
+            _line?.Dispose();
+            _line = null;
+            for (int i = 0; i < _mips.Length; i++)
+            {
+                _mips[i]?.Dispose();
+                _mips[i] = null;
+            }
             base.Dispose();
         }
 
@@ -132,27 +142,15 @@ namespace Virtual3D.UI
             if (fw < 1f || fh < 1f)
                 return;
 
-            if (!TryCaptureLocalRect(renderer, new Vector2(fx, fy), new Vector2(fw, fh)))
-                return;
-
-            float radius = Math.Clamp(BlurFactor, 0f, 1f) * MaxBlurRadiusPx;
-            float cornerRadius = 0f;
-            if (_alphaMap == null && BlurParentShape)
-            {
-                UIControl? shape = FindShapeSource();
-                if (shape != null && shape.VisualCornerRadius > 0.5f)
-                    cornerRadius = shape.VisualCornerRadius;
-            }
-
-            renderer.DrawBlurred(
-                new Vector2(fx, fy),
-                new Vector2(fw, fh),
-                Vector4.One,
-                _capture,
-                radius,
-                BackdropChromatic,
-                BlendMode.Solid,
-                cornerRadius);
+            float factor = Math.Clamp(BlurFactor, 0f, 2f);
+            Vector2 screen0 = renderer.ProjectToScreen(fx, fy);
+            Vector2 screen1 = renderer.ProjectToScreen(fx + fw, fy + fh);
+            float screenScale = Math.Max(
+                Math.Abs(screen1.X - screen0.X) / Math.Max(1f, fw),
+                Math.Abs(screen1.Y - screen0.Y) / Math.Max(1f, fh));
+            var localPos = new Vector2(fx, fy);
+            var localSize = new Vector2(fw, fh);
+            DrawGaussian(renderer, localPos, localSize, factor, screenScale);
 
             if (_restoreSpans.Count == 0 || _capture == null)
                 return;
@@ -167,10 +165,14 @@ namespace Virtual3D.UI
                 if (w < 0.5f || h < 0.5f)
                     continue;
 
-                float uvX0 = (span.X0 - effectUv.X0) / (effectUv.X1 - effectUv.X0);
-                float uvY0 = (span.Y0 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0);
-                float uvX1 = (span.X1 - effectUv.X0) / (effectUv.X1 - effectUv.X0);
-                float uvY1 = (span.Y1 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0);
+                float uvX0 = MathHelper.Lerp(_captureContentUv0.X, _captureContentUv1.X,
+                    (span.X0 - effectUv.X0) / (effectUv.X1 - effectUv.X0));
+                float uvY0 = MathHelper.Lerp(_captureContentUv0.Y, _captureContentUv1.Y,
+                    (span.Y0 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0));
+                float uvX1 = MathHelper.Lerp(_captureContentUv0.X, _captureContentUv1.X,
+                    (span.X1 - effectUv.X0) / (effectUv.X1 - effectUv.X0));
+                float uvY1 = MathHelper.Lerp(_captureContentUv0.Y, _captureContentUv1.Y,
+                    (span.Y1 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0));
 
                 renderer.DrawRect(
                     new Vector2(x, y),
@@ -183,8 +185,38 @@ namespace Virtual3D.UI
             }
         }
 
-        private bool TryCaptureLocalRect(Draw2D renderer, Vector2 localPos, Vector2 localSize)
+        /// <summary>
+        /// Separable Gaussian: horizontal over the sharp capture, then vertical over that result.
+        /// Sigma scales with Blur Factor. Taps outside the control are dropped in the shader.
+        /// </summary>
+        private void DrawGaussian(Draw2D renderer, Vector2 pos, Vector2 size, float factor, float screenScale)
         {
+            float minScreen = Math.Max(8f, Math.Min(size.X, size.Y) * Math.Max(screenScale, 0.25f));
+            // Factor 2 puts ±3 sigma across the control, so the photo mixes into a color field.
+            float sigma = Math.Max(0.75f, (factor / 2f) * minScreen * 0.5f);
+            const int pad = 1;
+            if (!TryCaptureLocalRect(renderer, pos, size, pad) || _capture == null)
+                return;
+
+            renderer.DrawBlurred(
+                pos, size, Vector4.One, _capture, sigma, -2f, BlendMode.Solid, 0f,
+                _captureContentUv0, _captureContentUv1);
+
+            _line ??= new Tex2D();
+            if (!TryCaptureLocalRect(renderer, pos, size, pad, ref _line, out Vector2 uv0, out Vector2 uv1))
+                return;
+
+            renderer.DrawBlurred(
+                pos, size, Vector4.One, _line, sigma, -3f, BlendMode.Solid, 0f, uv0, uv1);
+        }
+
+        private bool TryCaptureLocalRect(Draw2D renderer, Vector2 localPos, Vector2 localSize, int padPx)
+            => TryCaptureLocalRect(renderer, localPos, localSize, padPx, ref _capture, out _captureContentUv0, out _captureContentUv1);
+
+        private bool TryCaptureLocalRect(Draw2D renderer, Vector2 localPos, Vector2 localSize, int padPx, ref Tex2D? destination, out Vector2 uv0, out Vector2 uv1)
+        {
+            uv0 = Vector2.Zero;
+            uv1 = Vector2.One;
             Vector2 p0 = renderer.ProjectToScreen(localPos.X, localPos.Y);
             Vector2 p1 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y);
             Vector2 p2 = renderer.ProjectToScreen(localPos.X, localPos.Y + localSize.Y);
@@ -195,19 +227,43 @@ namespace Virtual3D.UI
             float maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
             float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
 
-            int x = (int)MathF.Floor(minX);
-            int y = (int)MathF.Floor(minY);
-            int w = Math.Max(1, (int)MathF.Ceiling(maxX - minX));
-            int h = Math.Max(1, (int)MathF.Ceiling(maxY - minY));
+            int contentX = (int)MathF.Floor(minX);
+            int contentY = (int)MathF.Floor(minY);
+            int contentW = Math.Max(1, (int)MathF.Ceiling(maxX - minX));
+            int contentH = Math.Max(1, (int)MathF.Ceiling(maxY - minY));
 
             // ProjectToScreen is Y-up (UI y=0 → bottom of the framebuffer). Vulkan copies
             // with Y=0 at the top, so invert or the capture slides the opposite way.
+            int fbW = renderer.CurrentWidth;
             int fbH = renderer.CurrentHeight;
             if (fbH > 0)
-                y = fbH - y - h;
+                contentY = fbH - contentY - contentH;
 
-            _capture ??= new Tex2D();
-            return renderer.TryCaptureSwapchainRegion(x, y, w, h, _capture);
+            int x = contentX - padPx;
+            int y = contentY - padPx;
+            int w = contentW + padPx * 2;
+            int h = contentH + padPx * 2;
+
+            if (fbW > 0)
+            {
+                int x1 = Math.Min(fbW, x + w);
+                int y1 = Math.Min(fbH, y + h);
+                x = Math.Max(0, x);
+                y = Math.Max(0, y);
+                w = Math.Max(1, x1 - x);
+                h = Math.Max(1, y1 - y);
+            }
+
+            destination ??= new Tex2D();
+            if (!renderer.TryCaptureSwapchainRegion(x, y, w, h, destination))
+                return false;
+
+            // The texture may be larger than this copy (reused allocation). UVs are in that image.
+            float tw = Math.Max(1f, destination.Width);
+            float th = Math.Max(1f, destination.Height);
+            uv0 = new Vector2((contentX - x) / tw, (contentY - y) / th);
+            uv1 = new Vector2((contentX + contentW - x) / tw, (contentY + contentH - y) / th);
+            return true;
         }
 
         private void RebuildMaskCacheIfNeeded()

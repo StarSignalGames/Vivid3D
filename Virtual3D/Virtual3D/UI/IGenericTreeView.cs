@@ -58,6 +58,8 @@ namespace VirtualEditor.UI
 
         private float _lastTotalHeight = 0;
         private bool _contentHeightDirty = true;
+        private bool _flatDirty = true;
+        private readonly List<FlatRow> _flat = new();
         private readonly List<TreeRowPaint> _rowPaint = new();
         private T? _draggedItem;
         private Vector2 _dragStart;
@@ -101,48 +103,98 @@ namespace VirtualEditor.UI
         public void RequestRebuild()
         {
             _contentHeightDirty = true;
+            _flatDirty = true;
         }
 
         public override float GetContentHeight()
         {
-            if (!_contentHeightDirty && _lastTotalHeight > 0f)
-                return _lastTotalHeight;
-            float measured = MeasureContentHeight();
-            _lastTotalHeight = Math.Max(measured, MinHeight);
-            _contentHeightDirty = false;
+            EnsureFlat();
             return _lastTotalHeight;
         }
 
-        /// <summary>Walk visible rows to get full tree height (does not depend on last render).</summary>
-        private float MeasureContentHeight()
+        /// <summary>
+        /// One row per visible tree entry. Rebuilt when roots or expansion change,
+        /// then drawing and hit-testing index into this list so a row cannot be skipped.
+        /// </summary>
+        private void EnsureFlat()
         {
-            if (Provider == null) return MinHeight;
-            float y = 0f;
-            foreach (var root in _roots)
-                MeasureNodeRecursive(root, ref y);
-            return y;
+            if (!_flatDirty && !_contentHeightDirty)
+                return;
+
+            _flat.Clear();
+            if (Provider != null)
+            {
+                for (int i = 0; i < _roots.Count; i++)
+                    AppendFlat(_roots[i], 0);
+            }
+
+            _flatDirty = false;
+            _lastTotalHeight = Math.Max(_flat.Count * RowHeight, MinHeight);
+            _contentHeightDirty = false;
         }
 
-        private void MeasureNodeRecursive(T item, ref float currentY)
+        private void AppendFlat(T item, int depth)
         {
-            if (Provider == null) return;
-            currentY += RowHeight;
-            if (!Provider.IsExpanded(item)) return;
+            if (Provider == null)
+                return;
+
+            bool hasChildren = Provider.HasChildren(item);
+            bool expanded = hasChildren && Provider.IsExpanded(item);
+            _flat.Add(new FlatRow
+            {
+                Item = item,
+                Depth = depth,
+                HasChildren = hasChildren,
+                Expanded = expanded
+            });
+
+            if (!expanded)
+                return;
+
             foreach (var child in Provider.GetChildren(item))
-                MeasureNodeRecursive(child, ref currentY);
+                AppendFlat(child, depth + 1);
+        }
+
+        private bool TryFlatIndex(float localY, out int index)
+        {
+            EnsureFlat();
+            if (localY < 0f || _flat.Count == 0 || RowHeight <= 0f)
+            {
+                index = -1;
+                return false;
+            }
+
+            index = (int)(localY / RowHeight);
+            if ((uint)index >= (uint)_flat.Count)
+            {
+                index = -1;
+                return false;
+            }
+
+            return true;
         }
 
         public override void OnRender(Draw2D renderer, Virtual3D.Draw.Font? font)
         {
             if (Provider == null) return;
 
-            // Prefer measured content height so hit-testing matches scrolled rows.
-            // Only the scroll viewport is recorded — a fullscreen scene graph used to emit
-            // one command per row for the whole tree and overflow Draw2D on layout restore.
-            float contentHeight = GetContentHeight();
-            float heightToDraw = Math.Max(contentHeight, MinHeight);
-            GetVisibleBand(heightToDraw, out float bandTop, out float bandBottom);
+            EnsureFlat();
+            // Only the scroll viewport is recorded. Walking every row and stopping at the
+            // first one past the band used to drop later siblings, so rows vanished until
+            // a collapse rebuilt the height.
+            float contentHeight = Math.Max(_flat.Count * RowHeight, MinHeight);
+            GetVisibleBand(contentHeight, out float bandTop, out float bandBottom);
             float bandHeight = Math.Max(0f, bandBottom - bandTop);
+            int firstRow = 0;
+            int lastRow = 0;
+            if (_flat.Count > 0 && RowHeight > 0f)
+            {
+                firstRow = Math.Max(0, (int)Math.Floor(bandTop / RowHeight));
+                if (firstRow > _flat.Count) firstRow = _flat.Count;
+                lastRow = (int)Math.Ceiling(bandBottom / RowHeight);
+                if (lastRow > _flat.Count) lastRow = _flat.Count;
+                if (lastRow < firstRow) lastRow = firstRow;
+            }
 
             if (SolidBackground)
             {
@@ -152,14 +204,6 @@ namespace VirtualEditor.UI
             }
             else
             {
-                int firstRow = Math.Max(0, (int)Math.Floor(bandTop / RowHeight));
-                int lastRow = (int)Math.Ceiling(bandBottom / RowHeight);
-                int maxRows = heightToDraw > 0f ? (int)Math.Ceiling(heightToDraw / RowHeight) : 0;
-                if (lastRow > maxRows) lastRow = maxRows;
-                const int maxStripeRows = 512;
-                if (lastRow - firstRow > maxStripeRows)
-                    lastRow = firstRow + maxStripeRows;
-
                 for (int i = firstRow; i < lastRow; i++)
                 {
                     Vector2 rowPos = new Vector2(0, i * RowHeight);
@@ -186,16 +230,72 @@ namespace VirtualEditor.UI
                 renderer.DrawRect(new Vector2(Size.X - 22, bandTop), new Vector2(20, bandHeight), brightCol, null);
             }
 
-            float currentY = 0;
             _rowPaint.Clear();
-            
-            foreach (var root in _roots)
-            {
-                if (!RenderNodeRecursive(renderer, font, root, 0, ref currentY, Vector2.Zero, bandTop, bandBottom))
-                    break;
-            }
+            T? dragHover = null;
+            if (GameUI.DragData != null && IsHovered)
+                dragHover = GetNodeAtPosition(GetHitLocalMouse());
+
+            for (int i = firstRow; i < lastRow; i++)
+                _rowPaint.Add(BuildRowPaint(_flat[i], i * RowHeight, font, dragHover));
 
             PaintRows(renderer, font);
+        }
+
+        private TreeRowPaint BuildRowPaint(FlatRow row, float y, Virtual3D.Draw.Font? font, T? dragHover)
+        {
+            bool isDraggedOver = dragHover != null && AreItemsEqual(dragHover, row.Item);
+            Vector4 textColor = GameUI.CurrentTheme.TreeViewTextColor;
+            if (isDraggedOver)
+                textColor = new Vector4(1.0f, 0.9f, 0.2f, 1.0f);
+
+            float indent = row.Depth * 12.0f;
+            float cy = y + (RowHeight / 2.0f);
+            float textScale = 0.8f;
+            float textY = cy - (font?.Height ?? 14) * textScale / 2.0f + (font?.Ascent ?? 14) * textScale;
+            Tex2D? icon = Provider != null ? Provider.GetIcon(row.Item) : null;
+            float nameOffset = (icon != null) ? 36.0f : 25.0f;
+            bool selected = !isDraggedOver
+                && (AreItemsEqual(SelectedItem, row.Item) || (IsItemSelectedExtra?.Invoke(row.Item) ?? false));
+
+            var paint = new TreeRowPaint
+            {
+                X = 0f,
+                Y = y,
+                W = Size.X,
+                H = RowHeight,
+                Indent = indent,
+                Cy = cy,
+                TextY = textY,
+                TextScale = textScale,
+                NameOffset = nameOffset,
+                Selected = selected,
+                Dragged = isDraggedOver,
+                HasChildren = row.HasChildren,
+                Expanded = row.Expanded,
+                Icon = icon,
+                Label = Provider?.GetLabel(row.Item) ?? "",
+                TextColor = textColor
+            };
+
+            if (row.Item is GraphNode node && node is not SceneFolderNode)
+            {
+                paint.HasToggles = true;
+                paint.Vis = ProceduralIcons.Eye;
+                bool effectivelyVisible = GraphNode.IsEffectivelyVisible(node);
+                paint.VisColor = effectivelyVisible
+                    ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f)
+                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                paint.Phys = ProceduralIcons.Physics;
+                paint.PhysColor = node.PhysicsEnabled
+                    ? new Vector4(0.2f, 0.85f, 0.4f, 1.0f)
+                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                paint.Upd = ProceduralIcons.Play;
+                paint.UpdColor = node.UpdateEnabled
+                    ? new Vector4(1.0f, 0.65f, 0.15f, 1.0f)
+                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+            }
+
+            return paint;
         }
 
         private bool AreItemsEqual(T? a, T? b)
@@ -218,24 +318,25 @@ namespace VirtualEditor.UI
         /// </summary>
         private Vector2 GetHitLocalMouse()
         {
-            if (Parent is IScrollContainer scroll)
+            if (TryGetScrollAncestor(out IScrollContainer? scroll, out float originY) && scroll != null)
             {
                 Vector2 sp = scroll.LocalMouseHit;
-                return new Vector2(sp.X, sp.Y - Position.Y);
+                float scrollOffset = scroll.Content != null ? -scroll.Content.Position.Y : 0f;
+                return new Vector2(sp.X, sp.Y + scrollOffset - originY);
             }
             return LocalMouseHit;
         }
 
         public override bool UpdateLocalMouseHit()
         {
-            if (Parent is IScrollContainer scroll)
+            if (TryGetScrollAncestor(out IScrollContainer? scroll, out float originY) && scroll != null)
             {
                 if (!IsVisible || !IsEnabled)
                     return false;
 
-                // Parent ProcessInput already refreshed scroll.LocalMouseHit.
                 Vector2 sp = scroll.LocalMouseHit;
-                LocalMouseHit = new Vector2(sp.X, sp.Y - Position.Y);
+                float scrollOffset = scroll.Content != null ? -scroll.Content.Position.Y : 0f;
+                LocalMouseHit = new Vector2(sp.X, sp.Y + scrollOffset - originY);
 
                 bool inViewport = sp.X >= 0f && sp.X <= scroll.ContentViewportWidth
                     && sp.Y >= 0f && sp.Y <= scroll.Size.Y;
@@ -256,120 +357,41 @@ namespace VirtualEditor.UI
             top = 0f;
             bottom = contentHeight;
 
-            float originY = 0f;
+            if (!TryGetScrollAncestor(out IScrollContainer? scroll, out float originY) || scroll?.Content == null)
+                return;
+
+            float scrollOffset = -scroll.Content.Position.Y;
+            float viewTop = scrollOffset - originY;
+            float viewH = Math.Max(0f, scroll.Size.Y);
+            const float overscan = 48f;
+            top = Math.Max(0f, viewTop - overscan);
+            bottom = Math.Min(contentHeight, viewTop + viewH + overscan);
+            if (bottom < top)
+                bottom = top;
+        }
+
+        /// <summary>
+        /// Nearest parent scroller, and this control's Y inside that scroller's content.
+        /// The scene graph tree sits under the window content root, not directly on the scroller.
+        /// </summary>
+        private bool TryGetScrollAncestor(out IScrollContainer? scroll, out float originY)
+        {
+            originY = 0f;
+            scroll = null;
             UIControl? node = this;
-            IScrollContainer? scroll = null;
             while (node?.Parent is UIControl parent)
             {
                 if (parent is IScrollContainer found)
                 {
                     scroll = found;
-                    break;
+                    return true;
                 }
+
                 originY += node.Position.Y;
                 node = parent;
             }
 
-            if (scroll?.Content == null)
-                return;
-
-            float scrollOffset = -scroll.Content.Position.Y;
-            float viewTop = scrollOffset - originY;
-            float viewBottom = viewTop + Math.Max(0f, scroll.Size.Y);
-            const float overscan = 48f;
-            top = Math.Max(0f, viewTop - overscan);
-            bottom = Math.Min(contentHeight, viewBottom + overscan);
-            if (bottom < top)
-                bottom = top;
-        }
-
-        /// <summary>Returns false once rows fall below the visible band so siblings can stop.</summary>
-        private bool RenderNodeRecursive(Draw2D renderer, Virtual3D.Draw.Font? font, T item, int depth, ref float currentY, Vector2 basePos, float visibleTop, float visibleBottom)
-        {
-            if (Provider == null) return false;
-            if (currentY >= visibleBottom)
-                return false;
-
-            bool rowVisible = currentY + RowHeight > visibleTop;
-            Vector2 nodePos = basePos + new Vector2(0, currentY);
-            Vector2 nodeSize = new Vector2(Size.X, RowHeight);
-
-            if (rowVisible)
-            {
-                bool isDraggedOver = false;
-                if (GameUI.DragData != null && IsHovered)
-                {
-                    var hoveredNode = GetNodeAtPosition(GetHitLocalMouse());
-                    if (AreItemsEqual(hoveredNode, item))
-                        isDraggedOver = true;
-                }
-
-                Vector4 textColor = GameUI.CurrentTheme.TreeViewTextColor;
-                if (isDraggedOver)
-                    textColor = new Vector4(1.0f, 0.9f, 0.2f, 1.0f);
-
-                float indent = depth * 12.0f;
-                float cy = nodePos.Y + (RowHeight / 2.0f);
-                float textScale = 0.8f;
-                float textY = cy - (font?.Height ?? 14) * textScale / 2.0f + (font?.Ascent ?? 14) * textScale;
-                Tex2D? icon = Provider.GetIcon(item);
-                float nameOffset = (icon != null) ? 36.0f : 25.0f;
-                bool selected = !isDraggedOver
-                    && (AreItemsEqual(SelectedItem, item) || (IsItemSelectedExtra?.Invoke(item) ?? false));
-
-                var paint = new TreeRowPaint
-                {
-                    X = nodePos.X,
-                    Y = nodePos.Y,
-                    W = nodeSize.X,
-                    H = nodeSize.Y,
-                    Indent = indent,
-                    Cy = cy,
-                    TextY = textY,
-                    TextScale = textScale,
-                    NameOffset = nameOffset,
-                    Selected = selected,
-                    Dragged = isDraggedOver,
-                    HasChildren = Provider.HasChildren(item),
-                    Expanded = Provider.IsExpanded(item),
-                    Icon = icon,
-                    Label = Provider.GetLabel(item),
-                    TextColor = textColor
-                };
-
-                if (item is GraphNode node && node is not SceneFolderNode)
-                {
-                    paint.HasToggles = true;
-                    paint.Vis = ProceduralIcons.Eye;
-                    bool effectivelyVisible = GraphNode.IsEffectivelyVisible(node);
-                    paint.VisColor = effectivelyVisible
-                        ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f)
-                        : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
-                    paint.Phys = ProceduralIcons.Physics;
-                    paint.PhysColor = node.PhysicsEnabled
-                        ? new Vector4(0.2f, 0.85f, 0.4f, 1.0f)
-                        : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
-                    paint.Upd = ProceduralIcons.Play;
-                    paint.UpdColor = node.UpdateEnabled
-                        ? new Vector4(1.0f, 0.65f, 0.15f, 1.0f)
-                        : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
-                }
-
-                _rowPaint.Add(paint);
-            }
-
-            currentY += RowHeight;
-
-            if (Provider.IsExpanded(item))
-            {
-                foreach (var child in Provider.GetChildren(item))
-                {
-                    if (!RenderNodeRecursive(renderer, font, child, depth + 1, ref currentY, basePos, visibleTop, visibleBottom))
-                        return false;
-                }
-            }
-
-            return true;
+            return false;
         }
 
         private void PaintRows(Draw2D renderer, Virtual3D.Draw.Font? font)
@@ -459,6 +481,14 @@ namespace VirtualEditor.UI
             }
         }
 
+        private struct FlatRow
+        {
+            public T Item;
+            public int Depth;
+            public bool HasChildren;
+            public bool Expanded;
+        }
+
         private struct TreeRowPaint
         {
             public float X, Y, W, H, Indent, Cy, TextY, TextScale, NameOffset;
@@ -478,15 +508,7 @@ namespace VirtualEditor.UI
             if (button == MouseButton.Left)
             {
                 Vector2 localMouse = GetHitLocalMouse();
-                
-                float currentY = 0;
-                T? clickedItem = null;
-                bool clickedToggle = false;
-
-                foreach (var root in _roots)
-                {
-                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle)) break;
-                }
+                TryHitRow(localMouse, out T? clickedItem, out bool clickedToggle);
 
                 if (clickedItem != null)
                 {
@@ -553,21 +575,8 @@ namespace VirtualEditor.UI
             else if (button == MouseButton.Right)
             {
                 Vector2 localMouse = GetHitLocalMouse();
-                
-                float currentY = 0;
-                T? clickedItem = null;
-                bool clickedToggle = false;
-
-                foreach (var root in _roots)
-                {
-                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle)) break;
-                }
-
-                if (clickedItem != null)
-                {
-                    // For right click we still need screen position for the menu
-                    OnRightClick?.Invoke(clickedItem, GameInput.MousePosition);
-                }
+                if (TryHitRow(localMouse, out T? clickedItem, out _))
+                    OnRightClick?.Invoke(clickedItem!, GameInput.MousePosition);
             }
         }
 
@@ -655,62 +664,32 @@ namespace VirtualEditor.UI
             if (button == MouseButton.Left && Provider != null)
             {
                 Vector2 localMouse = GetHitLocalMouse();
-                float currentY = 0;
-                T? clickedItem = null;
-                bool clickedToggle = false;
-
-                foreach (var root in _roots)
-                {
-                    if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle)) break;
-                }
-
-                if (clickedItem != null && !clickedToggle)
+                if (TryHitRow(localMouse, out T? clickedItem, out bool clickedToggle) && clickedItem != null && !clickedToggle)
                 {
                     OnItemDoubleClicked?.Invoke(clickedItem);
                 }
             }
         }
 
-        private bool FindClickedNode(T item, int depth, ref float currentY, Vector2 localMouse, out T? clicked, out bool toggle)
+        private bool TryHitRow(Vector2 localMouse, out T? clicked, out bool toggle)
         {
             clicked = null;
             toggle = false;
+            if (!TryFlatIndex(localMouse.Y, out int index))
+                return false;
 
-            if (Provider == null) return false;
-
-            if (localMouse.Y >= currentY && localMouse.Y < currentY + RowHeight)
-            {
-                clicked = item;
-                float indent = depth * 12.0f;
-                if (localMouse.X >= indent && localMouse.X < indent + 20) toggle = true;
-                return true;
-            }
-            currentY += RowHeight;
-
-            if (Provider.IsExpanded(item))
-            {
-                foreach (var child in Provider.GetChildren(item))
-                {
-                    if (FindClickedNode(child, depth + 1, ref currentY, localMouse, out clicked, out toggle)) return true;
-                }
-            }
-            return false;
+            FlatRow row = _flat[index];
+            clicked = row.Item;
+            float indent = row.Depth * 12.0f;
+            if (row.HasChildren && localMouse.X >= indent && localMouse.X < indent + 20f)
+                toggle = true;
+            return true;
         }
 
         public T? GetNodeAtPosition(Vector2 localMouse)
         {
             if (Provider == null) return null;
-            float currentY = 0;
-            T? clickedItem = null;
-            bool clickedToggle = false;
-            foreach (var root in _roots)
-            {
-                if (FindClickedNode(root, 0, ref currentY, localMouse, out clickedItem, out clickedToggle))
-                {
-                    return clickedItem;
-                }
-            }
-            return null;
+            return TryHitRow(localMouse, out T? item, out _) ? item : null;
         }
 
         public void SetSelected(T? item)
@@ -730,37 +709,13 @@ namespace VirtualEditor.UI
             if (Provider == null || item == null)
                 return -1f;
 
-            float y = 0f;
-            foreach (var root in _roots)
+            EnsureFlat();
+            for (int i = 0; i < _flat.Count; i++)
             {
-                if (TryGetItemContentY(root, item, ref y, out float itemY))
-                    return itemY;
+                if (AreItemsEqual(_flat[i].Item, item))
+                    return i * RowHeight;
             }
             return -1f;
-        }
-
-        private bool TryGetItemContentY(T node, T target, ref float currentY, out float itemY)
-        {
-            itemY = -1f;
-            if (Provider == null)
-                return false;
-
-            if (AreItemsEqual(node, target))
-            {
-                itemY = currentY;
-                return true;
-            }
-
-            currentY += RowHeight;
-            if (!Provider.IsExpanded(node))
-                return false;
-
-            foreach (var child in Provider.GetChildren(node))
-            {
-                if (TryGetItemContentY(child, target, ref currentY, out itemY))
-                    return true;
-            }
-            return false;
         }
 
         public bool TryReparentDroppedNode(GraphNode dragged, Vector2 localMouse)

@@ -327,7 +327,7 @@ namespace Virtual3D.Graphics.Vulkan
             if (texture is not TextureVK vkTex)
                 throw new ArgumentException("Texture must be TextureVK.", nameof(texture));
             if (_boundPipeline == null)
-                throw new InvalidOperationException("BindPipeline before BindTexture.");
+                throw new InvalidOperationException("BindPipeline before BindTdexture.");
             if (ReferenceEquals(_boundTexture, vkTex))
                 return;
 

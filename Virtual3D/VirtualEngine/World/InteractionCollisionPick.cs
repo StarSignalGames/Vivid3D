@@ -140,26 +140,68 @@ namespace Virtual3D.World
 
         private static void EnsureLocalHull(GraphNode node)
         {
-            var points = new List<Vector3>(64);
-            CollectLocalMeshPoints(node, node.WorldMatrix.Inverted(), points);
-            int vertCount = points.Count;
-            if (vertCount == node.InteractionHullMeshVertexCount && node.InteractionHullLocalFaces != null)
+            // Signature is mesh id + vertex count only. The old check copied every vertex
+            // first, so a 35k-face prop paid that walk on every editor and play frame.
+            int signature = ComputeHullSignature(node, out int vertexTotal);
+            if (signature == node.InteractionHullMeshVertexCount && node.InteractionHullLocalFaces != null)
                 return;
 
-            node.InteractionHullMeshVertexCount = vertCount;
-            if (vertCount < 4)
+            node.InteractionHullMeshVertexCount = signature;
+            if (vertexTotal < 4)
             {
                 node.InteractionHullLocalFaces = null;
                 return;
             }
 
+            int stride = Math.Max(1, vertexTotal / MaxHullSourceVerts);
+            var points = new List<Vector3>(Math.Min(vertexTotal, MaxHullSourceVerts + 8));
+            CollectLocalMeshPoints(node, node.WorldMatrix.Inverted(), points, stride);
             if (points.Count > MaxHullSourceVerts)
                 Subsample(points, MaxHullSourceVerts);
+            if (points.Count < 4)
+            {
+                node.InteractionHullLocalFaces = null;
+                return;
+            }
 
             node.InteractionHullLocalFaces = BuildHullFaces(points);
         }
 
-        private static void CollectLocalMeshPoints(GraphNode node, Matrix4 invRootWorld, List<Vector3> points)
+        private static int ComputeHullSignature(GraphNode node, out int vertexTotal)
+        {
+            vertexTotal = 0;
+            int signature = 17;
+            AccumulateHullSignature(node, ref signature, ref vertexTotal);
+            return signature;
+        }
+
+        private static void AccumulateHullSignature(GraphNode node, ref int signature, ref int vertexTotal)
+        {
+            if (!GraphNode.IsEffectivelyVisible(node))
+                return;
+
+            foreach (var comp in node.Components)
+            {
+                if (!comp.IsEnabled)
+                    continue;
+                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
+                    : comp is SkeletalMeshComponent sk ? sk.Mesh : null;
+                if (mesh?.Vertices == null || mesh.Vertices.Length == 0)
+                    continue;
+
+                signature = unchecked(signature * 31 + mesh.MeshId);
+                signature = unchecked(signature * 31 + mesh.Vertices.Length);
+                vertexTotal += mesh.Vertices.Length;
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    AccumulateHullSignature(gn, ref signature, ref vertexTotal);
+            }
+        }
+
+        private static void CollectLocalMeshPoints(GraphNode node, Matrix4 invRootWorld, List<Vector3> points, int stride)
         {
             if (!GraphNode.IsEffectivelyVisible(node))
                 return;
@@ -175,7 +217,8 @@ namespace Virtual3D.World
 
                 Matrix4 ownerWorld = comp.Owner?.WorldMatrix ?? node.WorldMatrix;
                 Matrix4 ownerToRootLocal = ownerWorld * invRootWorld;
-                for (int i = 0; i < mesh.Vertices.Length; i++)
+                int step = Math.Max(1, stride);
+                for (int i = 0; i < mesh.Vertices.Length; i += step)
                 {
                     Vector3 p = Vector3.TransformPosition(mesh.Vertices[i].Position, ownerToRootLocal);
                     points.Add(p);
@@ -185,7 +228,7 @@ namespace Virtual3D.World
             foreach (var child in node.Children)
             {
                 if (child is GraphNode gn)
-                    CollectLocalMeshPoints(gn, invRootWorld, points);
+                    CollectLocalMeshPoints(gn, invRootWorld, points, stride);
             }
         }
 

@@ -1,3 +1,26 @@
+01/10/2026 - Play FPS: standing still skips directional CSM redraw; grounding uses physics contacts instead of a mesh ray
+01/10/2026 - Play FPS: grounding no longer syncs OpenCL, and a still player no longer refits every mesh AABB
+01/10/2026 - Scene Graph: rows are a flat list drawn for the scroll viewport, so the tree no longer drops nodes or stalls while rebuilding a signature of the whole scene every frame
+01/10/2026 - Item view: editor play viewport draws the preview room instead of the play camera
+01/10/2026 - IVerticalMenu: left-click release now reaches OnMouseUp, so a row click can run and close the menu
+01/10/2026 - IBlurBG: backdrop Gaussian writes alpha 1 so GUI opacity does not leave the sharp photo showing through the blur
+01/10/2026 - IBlurBG: ring taps copied the photo and counted pixels outside the control. Replaced with a separable Gaussian that skips those taps
+01/10/2026 - IBlurBG slider crash: each blur pass freed the capture texture while the GPU was still sampling it. One reused allocation now, freed a few frames later
+01/10/2026 - GUI designer crash on open: backdrop capture ends the color pass, and the next draw called BindTexture without binding the pipeline again
+01/10/2026 - IBlurBG factor 0 and 2 looked identical: offscreen pyramid never touched the photo. Blur is on-screen passes of the capture again, each pass only a few pixels apart so factor 2 is a wide field not copies
+01/10/2026 - Shader compile failures now throw. Removed unused OpenGL deferred_geom/deferred_light sources from ShadersVK (clustered light shader stays)
+01/10/2026 - IBlurBG factor 2 looked like stacked copies of the photo: sparse taps. Replaced with a dual-filter pyramid so factor 2 is a soft pool of light
+01/10/2026 - IBlurBG factor 2 still showed the sharp photo: blur-shader push constants were not affecting the quad. Frost is now a running average of shifted capture samples on the normal UI pipeline
+01/10/2026 - IBlurBG factor 2 barely hazed: kernel weight sat on the inner 2–4px rings. Radius is now pixels (160 at factor 2) with a wide Gaussian
+01/10/2026 - IBlurBG on an IImage: the image is drawn first, then the blur must cover it. Offscreen Kawase targets were discarded, so factor 2 only redrew the sharp capture. Blur now runs in the on-screen pass over that capture
+01/10/2026 - IBlurBG: replace stepped downsample with continuous Kawase passes (GDC 2003) so blur strength tracks BlurFactor
+01/10/2026 - IBlurBG: restore window alpha blend over frost; factor 2 uses downsample cascade for real color-pattern blur
+01/10/2026 - IBlurBG: high BlurFactor uses a tight dense kernel (~36px max) instead of a huge sparse sample that washed into a tint
+01/10/2026 - IBlurBG: padded capture + multi-ring blur (BlurFactor 0–2); window fill no longer covers frost as a flat tint
+01/10/2026 - GUI designer multi-drag: snapshot selection before promote-primary; clicking a selected control no longer collapses multi-select to one
+01/10/2026 - ClearActiveUI restores play-host UseOpacity/Opacity after overlays (Keypad.ui no longer leaves PlayerMenu translucent)
+30/09/2026 - InventoryItemStatsView LayoutDescription: skip/fix Clamp when panel size is 0 so PlayerMenu no longer crashes on Tab open
+30/09/2026 - PlayerMenu UpdateMouseLook: cast screen/tab to UIControl before ?? (CS0019); scripts compile again so Tab toggle + GameHud crosshair load
 30/09/2026 - Ladder jump leaves from the current climb point: controller/body sync uses Jolt real-coordinate pose APIs, so Space no longer restores the stale mount pose or loses jump velocity
 29/09/2026 - Point-light phantom shadows removed: cube generation no longer uses near-plane vertex warping, indirect face/AABB skips, or opaque full triangles for alpha-masked materials
 29/09/2026 - Point-light receiver test no longer flickers with camera movement: bias is geometric (distance and ray elevation), and cube samples stay off the face seam

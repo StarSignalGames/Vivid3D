@@ -1,3 +1,11 @@
+09/2026 - ItemMedKit (Content/Items/Health/MedKit): 1×1 HealthKit with MedKitProfile.png; heals 45, stack 3; test-placed in PMInventory
+09/2026 - SciFiMultilineText: game multiline read-out with sci-fi vertical scrollbar when wrapped text overflows
+09/2026 - InventoryItemStatsView: right-side kind-filtered stats with divider rows (label −10px / value +10px); LMB click selects, drag still moves
+09/2026 - ItemBlasterRifle (Content/Items/Weapons/Blaster): GameItem weapon with BlasterProfile.png; test-placed in PMInventory bag at 2×1
+09/2026 - GameItem + GameItemKind (Code/Systems/Items/Core): InvX/Y/W/H, Name, Description, UI Tex2D icon; Inventory grid uses GameItem
+09/2026 - Player inventory: Inventory / InventorySlot / InventoryGridView; PMInventory shows an 8×5 diagonal-cut slot grid
+10/2026 - GUI designer: drag any control in a multi-selection to move the whole set together (one undo step)
+10/2026 - GUI designer: Ctrl+drag marquee multi-select; only fully encompassed controls (not partial overlaps); Delete removes the whole set
 09/2026 - TextButton.IsActive: Active Color / Active Background Tint for selected tabs
 09/2026 - TextButton: Background Path / Background Tint for a custom image behind the label
 09/2026 - InGameUI layout: reference resolution (1920x1080), one uniform scale, anchor min/max with reference-pixel offsets; Place / PlaceFill / PlaceCentered

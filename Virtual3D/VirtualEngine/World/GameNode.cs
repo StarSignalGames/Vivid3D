@@ -32,9 +32,17 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Virtual initialization method called when the scene starts or when dragged & dropped into the viewport.
+        /// Virtual initialization method called when the scene starts or when dragged and dropped into the viewport.
         /// </summary>
         public virtual void OnInit()
+        {
+        }
+
+        /// <summary>
+        /// Called only when this node is created by dropping its script into the scene.
+        /// Not called for scene load or for objects constructed in gameplay code.
+        /// </summary>
+        public virtual void OnPlacedInEditor()
         {
         }
 

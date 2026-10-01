@@ -288,7 +288,8 @@ namespace Virtual3D.Draw
             float px, float py, float sx, float sy, Vector4 color,
             ulong textureId, float texWidth, float texHeight,
             float radius, float chromaticAmount, int blendMode,
-            float quadWidth = 0f, float quadHeight = 0f, float cornerRadius = 0f)
+            float quadWidth = 0f, float quadHeight = 0f, float cornerRadius = 0f,
+            float uvMinX = 0f, float uvMinY = 0f, float uvMaxX = 1f, float uvMaxY = 1f)
         {
             byte* slot = NextSlot();
             WriteU32(slot, 0, Draw2DCommands.DrawBlurredRect);
@@ -306,6 +307,10 @@ namespace Virtual3D.Draw
             WriteF32(slot, 68, quadWidth);
             WriteF32(slot, 72, quadHeight);
             WriteF32(slot, 76, cornerRadius);
+            WriteF32(slot, 80, uvMinX);
+            WriteF32(slot, 84, uvMinY);
+            WriteF32(slot, 88, uvMaxX);
+            WriteF32(slot, 92, uvMaxY);
         }
 
         public void DrawRectRotated(

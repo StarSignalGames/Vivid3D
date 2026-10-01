@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Silk.NET.Vulkan;
 using StbImageSharp;
@@ -433,21 +434,85 @@ namespace Virtual3D.Draw
         /// <summary>Ensure a GPU texture exists for framebuffer region capture.</summary>
         public void EnsureGpuCopyTarget(uint width, uint height, Silk.NET.Vulkan.Format format)
         {
-            Width = (int)width;
-            Height = (int)height;
+            ReleaseRetiredCopyTargets();
             GenerateMipmaps = false;
-            if (VulkanTexture != null && VulkanTexture.Width == width && VulkanTexture.Height == height && VulkanTexture.Format == format)
+            width = Math.Clamp(width, 1u, 4096u);
+            height = Math.Clamp(height, 1u, 4096u);
+
+            // Reuse a texture that is already large enough. Recreating on every blur-factor
+            // tick frees an image the in-flight command buffer is still sampling.
+            if (VulkanTexture != null
+                && VulkanTexture.Format == format
+                && VulkanTexture.Width >= width
+                && VulkanTexture.Height >= height)
                 return;
+
             if (VulkanEngine.Context == null || VulkanEngine.Transfer == null)
                 return;
 
-            VulkanTexture?.Dispose();
-            VulkanTexture = Vulkan.VulkanTexture.CreateEmptyCopyTarget(
-                VulkanEngine.Context,
-                width,
-                height,
-                format);
+            uint allocW = BucketCopySize(width);
+            uint allocH = BucketCopySize(height);
+            if (VulkanTexture != null
+                && VulkanTexture.Format == format
+                && VulkanTexture.Width >= allocW
+                && VulkanTexture.Height >= allocH)
+                return;
+
+            VulkanTexture? previous = VulkanTexture;
+            try
+            {
+                VulkanTexture = Vulkan.VulkanTexture.CreateEmptyCopyTarget(
+                    VulkanEngine.Context,
+                    allocW,
+                    allocH,
+                    format);
+            }
+            catch
+            {
+                VulkanTexture = previous;
+                return;
+            }
+
+            Width = (int)allocW;
+            Height = (int)allocH;
+            _isColorTarget = false;
             NotifyGpuResident();
+            if (previous != null)
+                RetireCopyTarget(previous);
+        }
+
+        private static uint BucketCopySize(uint value)
+        {
+            uint bucket = 64;
+            while (bucket < value)
+            {
+                if (bucket >= 2048)
+                    return Math.Max(value, bucket);
+                bucket <<= 1;
+            }
+            return bucket;
+        }
+
+        private static readonly List<(Vulkan.VulkanTexture Texture, int FreeAfterFrame)> RetiredCopyTargets = new();
+
+        private static void RetireCopyTarget(Vulkan.VulkanTexture texture)
+        {
+            int frame = Draw2D.Current?.BeginSerial ?? 0;
+            RetiredCopyTargets.Add((texture, frame + 4));
+        }
+
+        private static void ReleaseRetiredCopyTargets()
+        {
+            if (RetiredCopyTargets.Count == 0)
+                return;
+            int frame = Draw2D.Current?.BeginSerial ?? 0;
+            for (int i = RetiredCopyTargets.Count - 1; i >= 0; i--)
+            {
+                if (frame < RetiredCopyTargets[i].FreeAfterFrame)
+                    continue;
+                RetiredCopyTargets[i].Texture.Dispose();
+                RetiredCopyTargets.RemoveAt(i);
+            }
         }
 
         /// <summary>Ensure a GPU texture exists that can be rendered into and sampled (UI blur targets).</summary>

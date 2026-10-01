@@ -536,14 +536,23 @@ namespace Virtual3D.UI
         }
 
         public static UIControl? FindDeepestControlAt(UIControl root, Vector2 screenMousePos, Func<UIControl, bool> filter, UIControl? exclude = null)
+            => FindDeepestControlAt(root, screenMousePos, filter, exclude, excludeSet: null);
+
+        public static UIControl? FindDeepestControlAt(
+            UIControl root,
+            Vector2 screenMousePos,
+            Func<UIControl, bool> filter,
+            UIControl? exclude,
+            System.Collections.Generic.ICollection<UIControl>? excludeSet)
         {
             if (!root.IsVisible || !root.IsEnabled) return null;
             if (root == exclude) return null;
+            if (excludeSet != null && excludeSet.Contains(root)) return null;
 
             // Deepest child first (top-most in Z-order)
             for (int i = root.Children.Count - 1; i >= 0; i--)
             {
-                var result = FindDeepestControlAt(root.Children[i], screenMousePos, filter, exclude);
+                var result = FindDeepestControlAt(root.Children[i], screenMousePos, filter, exclude, excludeSet);
                 if (result != null) return result;
             }
 

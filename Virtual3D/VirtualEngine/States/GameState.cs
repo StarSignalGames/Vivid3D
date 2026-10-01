@@ -497,13 +497,15 @@ namespace Virtual3D.States
             if (viewCam != null && fbW > 0 && fbH > 0)
                 viewCam.AspectRatio = (float)Math.Max(1, fbW) / Math.Max(1, fbH);
 
+            GameGraph drawGraph = CurrentScene.PreviewGraph ?? SceneGraph;
+
             // While async SetScene is running the graph may be mid-replace — skip 3D.
             bool recorded = false;
             if (!_sceneLoadBusy && viewCam != null && Renderer != null)
             {
                 if (IsDx12 && DxRenderContext != null)
                 {
-                    Renderer.Render(DxRenderContext, viewCam, SceneGraph);
+                    Renderer.Render(DxRenderContext, viewCam, drawGraph);
                     recorded = true;
                 }
                 else if (RTManager != null)
@@ -511,10 +513,10 @@ namespace Virtual3D.States
                     // Same sync path as Test Project (Wait inside RenderIsolated).
                     bool previewHost = Window != null && Window.GetType().Name == "GameRunner";
                     if (previewHost || ProjectInfo.IsStandaloneGamePlayer)
-                        recorded = Renderer.RenderIsolated(RTManager, viewCam, SceneGraph);
+                        recorded = Renderer.RenderIsolated(RTManager, viewCam, drawGraph);
                     else
                     {
-                        Renderer.Render(RTManager, viewCam, SceneGraph);
+                        Renderer.Render(RTManager, viewCam, drawGraph);
                         recorded = true;
                     }
                 }
@@ -557,23 +559,26 @@ namespace Virtual3D.States
                     UIRenderer.DrawRect(Vector2.Zero, fbSize, Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
                 else
                     UIRenderer.DrawRect(Vector2.Zero, fbSize, new Vector4(0.04f, 0.04f, 0.06f, 1f), null, BlendMode.Solid);
-                if (!_sceneLoadBusy && viewCam != null)
+                if (!CurrentScene.SuppressPlayUi)
                 {
-                    NodeInteractionSystem.DrawPrompt(
-                        UIRenderer,
-                        GameUI.CurrentFont,
-                        viewCam,
-                        fbSize);
-                }
-                UI.Render(UIRenderer, includePlayOverlays: false);
-                if (!_sceneLoadBusy)
-                {
-                    _activeHud?.DrawFrame(UIRenderer);
-                    UI.RenderPlayOverlays(UIRenderer);
-                    CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
-                    CineScreenColorTrack.RenderActiveOverlay(UIRenderer, fbSize);
-                    CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
-                    GameMap.RenderNarration(UIRenderer, fbSize);
+                    if (!_sceneLoadBusy && viewCam != null)
+                    {
+                        NodeInteractionSystem.DrawPrompt(
+                            UIRenderer,
+                            GameUI.CurrentFont,
+                            viewCam,
+                            fbSize);
+                    }
+                    UI.Render(UIRenderer, includePlayOverlays: false);
+                    if (!_sceneLoadBusy)
+                    {
+                        _activeHud?.DrawFrame(UIRenderer);
+                        UI.RenderPlayOverlays(UIRenderer);
+                        CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
+                        CineScreenColorTrack.RenderActiveOverlay(UIRenderer, fbSize);
+                        CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
+                        GameMap.RenderNarration(UIRenderer, fbSize);
+                    }
                 }
                 UIRenderer.End();
                 return;
@@ -592,23 +597,26 @@ namespace Virtual3D.States
                 UIRenderer.DrawRect(Vector2.Zero, fbSize, Vector4.One, sceneTex, new Vector2(0, 0), new Vector2(1, 1));
             else
                 UIRenderer.DrawRect(Vector2.Zero, fbSize, new Vector4(0.04f, 0.04f, 0.06f, 1f), null, BlendMode.Solid);
-            if (!_sceneLoadBusy && viewCam != null)
+            if (!CurrentScene.SuppressPlayUi)
             {
-                NodeInteractionSystem.DrawPrompt(
-                    UIRenderer,
-                    GameUI.CurrentFont,
-                    viewCam,
-                    fbSize);
-            }
-            UI.Render(UIRenderer, includePlayOverlays: false);
-            if (!_sceneLoadBusy)
-            {
-                _activeHud?.DrawFrame(UIRenderer);
-                UI.RenderPlayOverlays(UIRenderer);
-                CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
-                CineScreenColorTrack.RenderActiveOverlay(UIRenderer, fbSize);
-                CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
-                GameMap.RenderNarration(UIRenderer, fbSize);
+                if (!_sceneLoadBusy && viewCam != null)
+                {
+                    NodeInteractionSystem.DrawPrompt(
+                        UIRenderer,
+                        GameUI.CurrentFont,
+                        viewCam,
+                        fbSize);
+                }
+                UI.Render(UIRenderer, includePlayOverlays: false);
+                if (!_sceneLoadBusy)
+                {
+                    _activeHud?.DrawFrame(UIRenderer);
+                    UI.RenderPlayOverlays(UIRenderer);
+                    CineVideoTrack.RenderActiveOverlay(UIRenderer, Vector2.Zero, fbSize);
+                    CineScreenColorTrack.RenderActiveOverlay(UIRenderer, fbSize);
+                    CineTextTrack.RenderActiveOverlay(UIRenderer, fbSize);
+                    GameMap.RenderNarration(UIRenderer, fbSize);
+                }
             }
             UIRenderer.End(waitSemaphore: renderDoneSem, waitTimelineValue: renderDoneValue, signalSemaphore: uiDoneSem);
             SubmittedSwapchainUi = uiDoneSem.Handle != 0;
@@ -758,6 +766,8 @@ namespace Virtual3D.States
         /// </summary>
         protected CameraComponent? GetViewCamera()
         {
+            if (CurrentScene.PreviewCamera != null)
+                return CurrentScene.PreviewCamera;
             if (GameCine.IsAnyPlaying && CurrentScene.ActiveCamera != null)
                 return CurrentScene.ActiveCamera;
             return ActiveCamera;

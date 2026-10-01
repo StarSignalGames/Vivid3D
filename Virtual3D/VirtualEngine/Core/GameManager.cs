@@ -29,6 +29,8 @@ namespace Virtual3D.Core
         private static UICollection? _activeOverlayUi;
         private static string? _activeOverlayUiPath;
         private static MouseMode? _activeOverlaySavedMouseMode;
+        private static bool? _activeOverlaySavedUseOpacity;
+        private static float _activeOverlaySavedOpacity = 1f;
         private static InGameUI? _activeInGameUi;
 
         /// <summary>
@@ -88,6 +90,7 @@ namespace Virtual3D.Core
                 return;
             }
 
+            CaptureActiveUiHostOpacity(host);
             host.AddCollection(collection);
             _activeOverlayUi = collection;
             _activeOverlayUiPath = normalized;
@@ -140,6 +143,7 @@ namespace Virtual3D.Core
                 return;
             }
 
+            CaptureActiveUiHostOpacity(host);
             host.AddCollection(collection);
             _activeOverlayUi = collection;
             _activeOverlayUiPath = null;
@@ -191,11 +195,36 @@ namespace Virtual3D.Core
                             Console.WriteLine($"[GameManager] ActiveUI dispose failed: {ex.Message}");
                         }
                     }
+
+                    // Keypad.ui (and similar) enable UseOpacity on the play host; restore so later
+                    // overlays like PlayerMenu are not left permanently translucent.
+                    RestoreActiveUiHostOpacity(host);
+                }
+                else
+                {
+                    _activeOverlaySavedUseOpacity = null;
                 }
             }
 
             if (restoreMouse)
                 RestoreActiveUiMouse();
+        }
+
+        private static void CaptureActiveUiHostOpacity(GameUI host)
+        {
+            if (_activeOverlaySavedUseOpacity != null)
+                return;
+            _activeOverlaySavedUseOpacity = host.UseOpacity;
+            _activeOverlaySavedOpacity = host.Opacity;
+        }
+
+        private static void RestoreActiveUiHostOpacity(GameUI host)
+        {
+            if (_activeOverlaySavedUseOpacity == null)
+                return;
+            host.UseOpacity = _activeOverlaySavedUseOpacity.Value;
+            host.Opacity = _activeOverlaySavedOpacity;
+            _activeOverlaySavedUseOpacity = null;
         }
 
         private static void EnsureActiveUiMouseGui()

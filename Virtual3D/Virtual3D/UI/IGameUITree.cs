@@ -94,7 +94,7 @@ namespace VirtualEditor.UI
                 Vector2 nodeAbsPos = baseAbsPos + new Vector2(0, currentY);
                 Vector2 nodeSize = new Vector2(Size.X, _rowHeight);
                 var theme = GameUI.CurrentTheme;
-                bool isSelected = SelectedControl == control;
+                bool isSelected = SelectedControl == control || GUIDesignerGlobals.IsSelected(control);
                 bool isDropHover = GameUI.DragData is UIControl dragged
                     && dragged != control
                     && IsMouseOverRow(currentY);

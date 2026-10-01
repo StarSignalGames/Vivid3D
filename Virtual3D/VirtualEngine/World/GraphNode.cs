@@ -299,6 +299,13 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Physics")]
+        [DisplayName("Weight")]
+        [Description("Kilograms. 0 keeps the mass computed from the shape. The player is 80 kg, so a value near that resists being pushed.")]
+        [Range(0.0f, 200.0f)]
+        public float Mass { get; set; }
+
+        [ShowInEditor]
+        [Category("Physics")]
         [Description("Friction against other surfaces.")]
         [Range(0.0f, 1.0f)]
         public float Friction { get; set; } = 0.2f;
@@ -1075,6 +1082,7 @@ namespace Virtual3D.World
                     propertyName == nameof(IsStatic) ||
                     propertyName == nameof(Friction) ||
                     propertyName == nameof(Restitution) ||
+                    propertyName == nameof(Mass) ||
                     propertyName == nameof(CapsuleRadius) ||
                     propertyName == nameof(CapsuleCylinderHeight))
                     return false;

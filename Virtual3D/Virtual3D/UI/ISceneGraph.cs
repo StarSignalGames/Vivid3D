@@ -279,16 +279,7 @@ namespace VirtualEditor.UI
             // Children with a different FolderName are shown under that folder instead
             // (display-only — Parent is unchanged).
             string parentFolder = NormalizeFolderName(item.FolderName);
-            IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>().Where(c =>
-            {
-                if (c.IsEditorTransient && c is not ModifiersFolderNode and not ModifierProxyNode)
-                    return false;
-                string childFolder = NormalizeFolderName(c.FolderName);
-                if (string.IsNullOrEmpty(childFolder))
-                    return true;
-                // Same folder as parent: keep nesting under the parent row.
-                return string.Equals(childFolder, parentFolder, StringComparison.OrdinalIgnoreCase);
-            });
+            IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>().Where(c => ShowsChildInTree(c, parentFolder));
 
             var list = children.ToList();
             if (item.Modifiers.Count > 0)
@@ -382,7 +373,12 @@ namespace VirtualEditor.UI
             {
                 if (string.IsNullOrEmpty(Filter))
                     return folder.Members.Count > 0;
-                return GetChildren(folder).Any();
+                for (int i = 0; i < folder.Members.Count; i++)
+                {
+                    if (NodeMatchesFilter(folder.Members[i], Filter))
+                        return true;
+                }
+                return false;
             }
 
             if (item is ModifiersFolderNode modsFolder)
@@ -391,9 +387,33 @@ namespace VirtualEditor.UI
             if (item is ModifierProxyNode)
                 return false;
 
-            if (string.IsNullOrEmpty(Filter))
-                return GetChildren(item).Any();
-            return GetChildren(item).Any();
+            if (item.Modifiers.Count > 0)
+                return true;
+
+            string parentFolder = NormalizeFolderName(item.FolderName);
+            foreach (var child in item.Children)
+            {
+                if (child is not GraphNode graphChild)
+                    continue;
+                if (!ShowsChildInTree(graphChild, parentFolder))
+                    continue;
+                if (string.IsNullOrEmpty(Filter) || NodeMatchesFilter(graphChild, Filter))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Display-only: a child with a different folder is listed under that folder, not under this row.
+        /// </summary>
+        private static bool ShowsChildInTree(GraphNode child, string parentFolder)
+        {
+            if (child.IsEditorTransient && child is not ModifiersFolderNode and not ModifierProxyNode)
+                return false;
+            string childFolder = NormalizeFolderName(child.FolderName);
+            if (string.IsNullOrEmpty(childFolder))
+                return true;
+            return string.Equals(childFolder, parentFolder, StringComparison.OrdinalIgnoreCase);
         }
 
         public Tex2D? GetIcon(GraphNode item)
@@ -480,7 +500,9 @@ namespace VirtualEditor.UI
         private TextInput? _searchBar;
         private IVerticalMenu? _contextMenu;
         private GraphNode? _lastRevealedSelection;
-        private string _folderLayoutSignature = "";
+        private int _graphStructureHash;
+        private bool _haveGraphHash;
+        private string _appliedFilter = "";
 
         public ISceneGraph()
         {
@@ -589,6 +611,7 @@ namespace VirtualEditor.UI
             _searchBar.OnTextChanged = (text) =>
             {
                 _provider.Filter = text;
+                _treeView.RequestRebuild();
                 if (!string.IsNullOrEmpty(text) && EditorGlobals.CurrentGraph != null)
                 {
                     var display = _provider.BuildDisplayRoots(EditorGlobals.CurrentGraph.Roots);
@@ -752,10 +775,17 @@ namespace VirtualEditor.UI
         public void ExpandNode(GraphNode node, bool expanded = true)
         {
             _provider.ExpandNode(node, expanded);
+            _treeView.RequestRebuild();
         }
 
         public override void OnUpdate(FrameEventArgs args)
         {
+            if (IsVisibleInHierarchy)
+            {
+                SyncTreeContents();
+                SyncSelection();
+            }
+
             base.OnUpdate(args);
             if (!IsVisibleInHierarchy)
                 return;
@@ -785,27 +815,11 @@ namespace VirtualEditor.UI
             float treeW = GetVisualContentWidth();
             if (Math.Abs(_treeView.Size.X - treeW) > 0.5f || Math.Abs(_treeView.Size.Y - treeH) > 0.5f)
                 _treeView.Size = new Vector2(treeW, treeH);
+        }
 
-            // Sync roots from the active 3D Editor. FolderName edits must regroup the tree
-            // even when the same SceneFolderNode proxy instance stays at the same index.
-            if (EditorGlobals.CurrentGraph != null)
-            {
-                _provider.BindGraph(EditorGlobals.CurrentGraph);
-                var displayRoots = _provider.BuildDisplayRoots(EditorGlobals.CurrentGraph.Roots);
-                string folderSig = BuildFolderLayoutSignature(EditorGlobals.CurrentGraph);
-                bool folderLayoutChanged = folderSig != _folderLayoutSignature;
-                _folderLayoutSignature = folderSig;
-                _treeView.SetRoots(displayRoots, force: folderLayoutChanged);
-            }
-            else
-            {
-                _provider.BindGraph(null);
-                _folderLayoutSignature = "";
-                _treeView.SetRoots(Array.Empty<GraphNode>(), force: true);
-            }
-
-            // Sync selection from EditorGlobals and reveal nested picks in the tree.
-            // When Properties are pinned to a modifier, highlight its proxy row instead.
+        /// <summary>Highlight the properties selection and open ancestor rows before layout measures height.</summary>
+        private void SyncSelection()
+        {
             GraphNode? selected = null;
             if (EditorGlobals.PropertyTarget is Virtual3D.World.Modifiers.NodeModifier activeMod)
             {
@@ -814,7 +828,7 @@ namespace VirtualEditor.UI
                 {
                     var modsFolder = _provider.FindModifiersFolder(activeMod.Source);
                     if (modsFolder != null)
-                        _provider.ExpandNode(modsFolder, expanded: true);
+                        ExpandNode(modsFolder, expanded: true);
                 }
             }
             selected ??= EditorGlobals.SelectedNode
@@ -839,33 +853,72 @@ namespace VirtualEditor.UI
             }
         }
 
-        private static string BuildFolderLayoutSignature(GameGraph graph)
+        /// <summary>
+        /// Rebuild display roots only when the graph shape or the search filter changes.
+        /// A per-frame string of every node was stalling the tree and left row height stale,
+        /// so rows past the old height were not drawn until a node was opened or closed.
+        /// </summary>
+        private void SyncTreeContents()
         {
-            // Any node FolderName change must regroup the tree (not only roots).
-            var parts = new List<string>();
+            GameGraph? graph = EditorGlobals.CurrentGraph;
+            if (graph == null)
+            {
+                _provider.BindGraph(null);
+                _haveGraphHash = false;
+                _appliedFilter = _provider.Filter ?? "";
+                _treeView.SetRoots(Array.Empty<GraphNode>(), force: true);
+                return;
+            }
+
+            _provider.BindGraph(graph);
+            int hash = ComputeGraphStructureHash(graph);
+            string filter = _provider.Filter ?? "";
+            bool changed = !_haveGraphHash || hash != _graphStructureHash || !string.Equals(filter, _appliedFilter, StringComparison.Ordinal);
+            _graphStructureHash = hash;
+            _haveGraphHash = true;
+            _appliedFilter = filter;
+            if (!changed)
+                return;
+
+            var displayRoots = _provider.BuildDisplayRoots(graph.Roots);
+            _treeView.SetRoots(displayRoots, force: true);
+        }
+
+        private static int ComputeGraphStructureHash(GameGraph graph)
+        {
+            int hash = 17;
             void Walk(GraphNode n)
             {
-                if (n is SceneFolderNode) return;
-                if (string.Equals(n.Name, "Translation Gizmo", StringComparison.Ordinal)) return;
-                string modSig = "";
-                if (n.Modifiers.Count > 0)
+                if (n is SceneFolderNode)
+                    return;
+                if (n.IsEditorTransient)
+                    return;
+                if (string.Equals(n.Name, "Translation Gizmo", StringComparison.Ordinal))
+                    return;
+
+                hash = unchecked(hash * 31 + (n.StableId != null ? StringComparer.Ordinal.GetHashCode(n.StableId) : 0));
+                hash = unchecked(hash * 31 + n.Children.Count);
+                hash = unchecked(hash * 31 + n.Modifiers.Count);
+                string folder = SceneGraphProvider.NormalizeFolderName(n.FolderName);
+                hash = unchecked(hash * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(folder));
+                if (n.Parent is GraphNode parent && parent.StableId != null)
+                    hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(parent.StableId));
+
+                foreach (var c in n.Children)
                 {
-                    modSig = string.Join(",", n.Modifiers.Select(m =>
-                        $"{m.GetType().Name}:{m.IsApplied}:{(m.DisplayName ?? "")}"));
+                    if (c is GraphNode child)
+                        Walk(child);
                 }
-                parts.Add($"{n.StableId}\t{SceneGraphProvider.NormalizeFolderName(n.FolderName)}\t{(n.IsVisible ? 1 : 0)}\t{n.Modifiers.Count}\t{modSig}");
-                foreach (var c in n.Children.OfType<GraphNode>())
-                    Walk(c);
             }
+
             foreach (var r in graph.Roots)
                 Walk(r);
             if (graph.SceneFolders != null)
             {
                 foreach (var f in graph.SceneFolders)
-                    parts.Add($"FOLDER\t{SceneGraphProvider.NormalizeFolderName(f)}");
+                    hash = unchecked(hash * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(SceneGraphProvider.NormalizeFolderName(f)));
             }
-            parts.Sort(StringComparer.Ordinal);
-            return string.Join("\n", parts);
+            return hash;
         }
 
         /// <summary>Expand all ancestors of <paramref name="node"/> and scroll it into view.</summary>
@@ -892,6 +945,7 @@ namespace VirtualEditor.UI
             for (int i = chain.Count - 1; i >= 0; i--)
                 _provider.ExpandNode(chain[i], expanded: true);
 
+            _treeView.RequestRebuild();
             _treeView.SetSelected(node);
 
             float y = _treeView.GetItemContentY(node);
@@ -908,6 +962,7 @@ namespace VirtualEditor.UI
             if (modsFolder != null)
                 _provider.ExpandNode(modsFolder, expanded: true);
             _provider.ExpandNode(proxy.OwnerNode, expanded: true);
+            _treeView.RequestRebuild();
             _treeView.SetSelected(proxy);
 
             float y = _treeView.GetItemContentY(proxy);

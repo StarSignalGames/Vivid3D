@@ -4,6 +4,7 @@ using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
+using System.Collections.Generic;
 using Font = Virtual3D.Draw.Font;
 using VirtualEditor;
 using VirtualEditor.Localization;
@@ -14,6 +15,9 @@ namespace VirtualEditor.UI
     {
         private static readonly Vector4 DropTargetFill = new Vector4(0.25f, 0.65f, 1.0f, 0.18f);
         private static readonly Vector4 DropTargetOutline = new Vector4(0.35f, 0.75f, 1.0f, 0.95f);
+        private static readonly Vector4 MarqueeFill = new Vector4(0.35f, 0.55f, 0.95f, 0.18f);
+        private static readonly Vector4 MarqueeBorder = new Vector4(0.45f, 0.70f, 1.0f, 0.95f);
+        private static readonly Vector4 MultiSelectOutline = new Vector4(1f, 0.55f, 0.15f, 0.85f);
 
         private GameUI _viewportUI;
         private Draw2D? _viewportRenderer;
@@ -29,6 +33,11 @@ namespace VirtualEditor.UI
         private bool _pendingGizmoForceRecreate;
         private object? _designerFontGraph;
         private bool _designerFontLoadFailed;
+
+        private bool _marqueeArmed;
+        private bool _marqueeActive;
+        private Vector2 _marqueeStart;
+        private Vector2 _marqueeEnd;
 
         public GameUI ViewportUI => _viewportUI;
         public Action<UIControl?>? OnControlSelected { get; set; }
@@ -74,8 +83,18 @@ namespace VirtualEditor.UI
             EditorUiFonts.ApplyForCurrentLanguage();
             _viewportUI.AddControl(_board); // Add board to internal UI instead of window children
             _viewportUI.OnControlSelected = (control) => {
-                GUIDesignerGlobals.CurrentControl = control;
-                _viewportUI.EditorSelectedControl = control;
+                // Clicking a member of an existing multi-selection must not collapse to one control.
+                if (control != null
+                    && GUIDesignerGlobals.SelectedControls.Count > 1
+                    && GUIDesignerGlobals.IsSelected(control))
+                {
+                    GUIDesignerGlobals.SetSelection(GUIDesignerGlobals.SelectedControls, control);
+                }
+                else
+                {
+                    GUIDesignerGlobals.SetSelection(control);
+                }
+                _viewportUI.EditorSelectedControl = GUIDesignerGlobals.CurrentControl;
                 if (control != null)
                 {
                     Console.WriteLine($"[GUIDesigner] Selection changed to: {control.GetType().Name} ({control.Name})");
@@ -85,7 +104,7 @@ namespace VirtualEditor.UI
                     Console.WriteLine("[GUIDesigner] Selection cleared.");
                 }
                 RequestGizmoRefresh(forceRecreate: false);
-                OnControlSelected?.Invoke(control);
+                OnControlSelected?.Invoke(GUIDesignerGlobals.CurrentControl);
             };
 
             GUIDesignerGlobals.ActiveViewport = this;
@@ -192,7 +211,6 @@ namespace VirtualEditor.UI
 
                     Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.CreateObjectCommand(_viewportUI, control));
 
-                    GUIDesignerGlobals.CurrentControl = control;
                     _viewportUI.OnControlSelected?.Invoke(control);
                 }
             }
@@ -204,9 +222,17 @@ namespace VirtualEditor.UI
 
         public void SetSelectedControl(UIControl? control)
         {
-            GUIDesignerGlobals.CurrentControl = control;
+            GUIDesignerGlobals.SetSelection(control);
             _viewportUI.EditorSelectedControl = control;
             _viewportUI.OnControlSelected?.Invoke(control!);
+        }
+
+        public void SetSelectedControls(IReadOnlyList<UIControl> controls, UIControl? primary = null)
+        {
+            GUIDesignerGlobals.SetSelection(controls, primary);
+            _viewportUI.EditorSelectedControl = GUIDesignerGlobals.CurrentControl;
+            OnControlSelected?.Invoke(GUIDesignerGlobals.CurrentControl);
+            RequestGizmoRefresh(forceRecreate: true);
         }
 
         public override void OnDrop(object data)
@@ -227,7 +253,7 @@ namespace VirtualEditor.UI
             {
                 if (Virtual3D.Input.GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Delete))
                 {
-                    TryDeleteControl(GUIDesignerGlobals.CurrentControl);
+                    TryDeleteSelection();
                 }
 
                 bool shiftHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
@@ -271,9 +297,18 @@ namespace VirtualEditor.UI
             if (TryCompletePaletteDrop())
                 return true;
 
+            if (UpdateCtrlMarquee())
+                return true;
+
             // Shift+LMB on a filled window: select the host window and start moving it
             // immediately (children would otherwise steal the click).
             if (TryBeginShiftWindowMove())
+                return true;
+
+            if (TryBeginMultiSelectDrag())
+                return true;
+
+            if (TryBeginCtrlMarquee())
                 return true;
 
             bool innerConsumed;
@@ -336,6 +371,233 @@ namespace VirtualEditor.UI
             return true;
         }
 
+        /// <summary>
+        /// With 2+ selected controls, LMB on any of them (or their descendants) starts a group move
+        /// instead of collapsing the selection to the clicked control.
+        /// </summary>
+        private bool TryBeginMultiSelectDrag()
+        {
+            if (GUIDesignerGlobals.SelectedControls.Count < 2)
+                return false;
+            if (!Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left))
+                return false;
+            if (GameUI.DragData != null)
+                return false;
+            if (GameUI.MouseLockedControl != null)
+                return false;
+
+            bool ctrlHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl)
+                         || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl);
+            if (ctrlHeld)
+                return false;
+
+            bool shiftHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                          || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
+            if (shiftHeld)
+                return false;
+
+            Vector2 local = _viewportUI.LocalMousePosition;
+
+            UIControl? hit = null;
+            for (int i = _viewportUI.Roots.Count - 1; i >= 0; i--)
+            {
+                hit = UIControl.FindDeepestControlAt(_viewportUI.Roots[i], local, c => c.IsVisible && !c.IsInternal);
+                if (hit != null)
+                    break;
+            }
+            if (hit == null || hit is IDesignerBoard)
+                return false;
+
+            UIControl? dragRoot = null;
+            for (UIControl? p = hit; p != null; p = p.Parent)
+            {
+                if (GUIDesignerGlobals.IsSelected(p))
+                {
+                    dragRoot = p;
+                    break;
+                }
+            }
+            if (dragRoot == null)
+                return false;
+
+            // Snapshot before any selection mutation / gizmo swap.
+            var peers = new List<UIControl>(GUIDesignerGlobals.SelectedControls);
+
+            // Promote clicked selection member to primary so the gizmo follows it.
+            if (!ReferenceEquals(GUIDesignerGlobals.CurrentControl, dragRoot))
+            {
+                SetSelectedControls(peers, dragRoot);
+                UpdateGizmo(forceRecreate: true);
+            }
+            else
+            {
+                UpdateGizmo(forceRecreate: false);
+            }
+
+            if (_gizmo == null)
+                return true;
+
+            // Leave resize/rotate handles to the gizmo.
+            if (_gizmo.IsOverNonMoveHandle(dragRoot, local))
+                return false;
+
+            _gizmo.BeginMultiSelectionMove(dragRoot, local);
+            Console.WriteLine($"[GUIDesigner] Multi-select drag from {dragRoot.Name} ({peers.Count} selected)");
+            return true;
+        }
+
+        private bool TryBeginCtrlMarquee()
+        {
+            bool ctrlHeld = Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftControl)
+                         || Virtual3D.Input.GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightControl);
+            if (!ctrlHeld)
+                return false;
+            if (!Virtual3D.Input.GameInput.IsButtonPressed((int)MouseButton.Left))
+                return false;
+            if (GameUI.DragData != null)
+                return false;
+            if (GameUI.MouseLockedControl != null)
+                return false;
+
+            // Don't steal Ctrl+LMB from gizmo rotation / resize handles.
+            Vector2 local = _viewportUI.LocalMousePosition;
+            for (int i = _viewportUI.EditorRoots.Count - 1; i >= 0; i--)
+            {
+                UIControl root = _viewportUI.EditorRoots[i];
+                if (root.IsVisible && root.HitTestGeometryAt(local, out _))
+                    return false;
+            }
+
+            _marqueeArmed = true;
+            _marqueeActive = false;
+            _marqueeStart = local;
+            _marqueeEnd = local;
+            GameUI.MouseLockedControl = this;
+            Console.WriteLine("[GUIDesigner] Ctrl marquee armed");
+            return true;
+        }
+
+        /// <summary>Drive an in-progress Ctrl marquee. Returns true while the gesture owns input.</summary>
+        private bool UpdateCtrlMarquee()
+        {
+            if (!_marqueeArmed && !_marqueeActive)
+                return false;
+
+            Vector2 local = _viewportUI.LocalMousePosition;
+            bool lmbDown = Virtual3D.Input.GameInput.IsButtonDown((int)MouseButton.Left);
+
+            if (!lmbDown)
+            {
+                if (_marqueeActive)
+                    ApplyMarqueeSelection();
+                EndCtrlMarquee();
+                return true;
+            }
+
+            _marqueeEnd = local;
+            if (!_marqueeActive && Vector2.Distance(_marqueeStart, _marqueeEnd) > 5f)
+                _marqueeActive = true;
+
+            if (GameUI.MouseLockedControl != this)
+                GameUI.MouseLockedControl = this;
+            return true;
+        }
+
+        private void EndCtrlMarquee()
+        {
+            _marqueeArmed = false;
+            _marqueeActive = false;
+            _marqueeStart = Vector2.Zero;
+            _marqueeEnd = Vector2.Zero;
+            if (GameUI.MouseLockedControl == this)
+                GameUI.MouseLockedControl = null;
+        }
+
+        private void ApplyMarqueeSelection()
+        {
+            Vector2 min = new(
+                MathF.Min(_marqueeStart.X, _marqueeEnd.X),
+                MathF.Min(_marqueeStart.Y, _marqueeEnd.Y));
+            Vector2 max = new(
+                MathF.Max(_marqueeStart.X, _marqueeEnd.X),
+                MathF.Max(_marqueeStart.Y, _marqueeEnd.Y));
+
+            var hits = new List<UIControl>();
+            foreach (var root in _viewportUI.Roots)
+                CollectFullyContainedEditable(root, min, max, hits);
+
+            // Prefer a deep leaf as primary so the gizmo targets content, not a host window.
+            hits.Sort((a, b) => GetHierarchyDepth(b).CompareTo(GetHierarchyDepth(a)));
+            UIControl? primary = hits.Count > 0 ? hits[0] : null;
+            SetSelectedControls(hits, primary);
+            Console.WriteLine($"[GUIDesigner] Ctrl marquee selected {hits.Count} control(s)");
+        }
+
+        private static int GetHierarchyDepth(UIControl control)
+        {
+            int depth = 0;
+            for (UIControl? p = control.Parent; p != null; p = p.Parent)
+                depth++;
+            return depth;
+        }
+
+        private static void CollectFullyContainedEditable(
+            UIControl control, Vector2 marqueeMin, Vector2 marqueeMax, List<UIControl> results)
+        {
+            if (!control.IsVisible)
+                return;
+
+            if (control is not IDesignerBoard
+                && !control.IsInternal
+                && control is not GUIDesignerGizmo
+                && control.CanBeEdited
+                && IsControlFullyInsideMarquee(control, marqueeMin, marqueeMax))
+            {
+                results.Add(control);
+            }
+
+            var children = control.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is UIControl child)
+                    CollectFullyContainedEditable(child, marqueeMin, marqueeMax, results);
+            }
+        }
+
+        /// <summary>
+        /// True when every corner of the control's local Size rect (through its world matrix)
+        /// lies inside the axis-aligned marquee in viewport-UI space.
+        /// </summary>
+        private static bool IsControlFullyInsideMarquee(UIControl control, Vector2 marqueeMin, Vector2 marqueeMax)
+        {
+            if (control.Size.X <= 0.5f || control.Size.Y <= 0.5f)
+                return false;
+
+            Matrix4 m = control.GetWorldMatrix();
+            Vector2 c0 = new(0f, 0f);
+            Vector2 c1 = new(control.Size.X, 0f);
+            Vector2 c2 = new(control.Size.X, control.Size.Y);
+            Vector2 c3 = new(0f, control.Size.Y);
+
+            if (!IsWorldCornerInsideMarquee(c0, m, marqueeMin, marqueeMax)
+                || !IsWorldCornerInsideMarquee(c1, m, marqueeMin, marqueeMax)
+                || !IsWorldCornerInsideMarquee(c2, m, marqueeMin, marqueeMax)
+                || !IsWorldCornerInsideMarquee(c3, m, marqueeMin, marqueeMax))
+                return false;
+
+            return true;
+        }
+
+        private static bool IsWorldCornerInsideMarquee(
+            Vector2 localCorner, Matrix4 worldMatrix, Vector2 marqueeMin, Vector2 marqueeMax)
+        {
+            Vector4 transformed = new Vector4(localCorner.X, localCorner.Y, 0f, 1f) * worldMatrix;
+            float w = MathF.Abs(transformed.W) > 1e-5f ? transformed.W : 1f;
+            float x = transformed.X / w;
+            float y = transformed.Y / w;
+            return x >= marqueeMin.X && y >= marqueeMin.Y && x <= marqueeMax.X && y <= marqueeMax.Y;
+        }
+
         private void DuplicateSelectedControl()
         {
             var selected = GUIDesignerGlobals.CurrentControl;
@@ -362,7 +624,6 @@ namespace VirtualEditor.UI
             }
 
             Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.CreateObjectCommand(_viewportUI, clone));
-            GUIDesignerGlobals.CurrentControl = clone;
             _viewportUI.OnControlSelected?.Invoke(clone);
             Console.WriteLine($"[GUIDesigner] Duplicated {selected.Name} -> {clone.Name}");
         }
@@ -659,7 +920,6 @@ namespace VirtualEditor.UI
                 }
 
                 Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.CreateObjectCommand(_viewportUI, image));
-                GUIDesignerGlobals.CurrentControl = image;
                 _viewportUI.OnControlSelected?.Invoke(image);
                 GameUI.EndDrag();
                 _dropTargetHighlight = null;
@@ -720,6 +980,48 @@ namespace VirtualEditor.UI
             _board.Position = Vector2.Zero;
         }
 
+        public bool TryDeleteSelection()
+        {
+            var snapshot = new List<UIControl>(GUIDesignerGlobals.SelectedControls);
+            if (snapshot.Count == 0 && GUIDesignerGlobals.CurrentControl != null)
+                snapshot.Add(GUIDesignerGlobals.CurrentControl);
+
+            // Delete deepest first so parents aren't removed before children in the same batch.
+            snapshot.Sort((a, b) => GetHierarchyDepth(b).CompareTo(GetHierarchyDepth(a)));
+
+            bool any = false;
+            UIControl? nextPrimary = null;
+            foreach (var c in snapshot)
+            {
+                if (c == null || c is IDesignerBoard || c.IsInternal)
+                    continue;
+                if (c.OwnerUI != _viewportUI)
+                    continue;
+                if (!IsInViewportTree(c))
+                    continue;
+
+                UIControl? parent = c.Parent;
+                Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.DeleteObjectCommand(_viewportUI, c));
+                any = true;
+
+                if (nextPrimary == null)
+                {
+                    nextPrimary = parent;
+                    while (nextPrimary != null && (nextPrimary.IsInternal || nextPrimary is IDesignerBoard || snapshot.Contains(nextPrimary)))
+                        nextPrimary = nextPrimary.Parent;
+                }
+            }
+
+            if (!any)
+                return false;
+
+            GUIDesignerGlobals.SetSelection(nextPrimary);
+            _viewportUI.EditorSelectedControl = nextPrimary;
+            OnControlSelected?.Invoke(nextPrimary);
+            RequestGizmoRefresh(forceRecreate: true);
+            return true;
+        }
+
         public bool TryDeleteControl(UIControl? control)
         {
             if (control == null || control is IDesignerBoard || control.IsInternal)
@@ -727,19 +1029,20 @@ namespace VirtualEditor.UI
             if (control.OwnerUI != _viewportUI)
                 return false;
 
-            UIControl? parent = control.Parent;
             Virtual3D.Core.HistoryManager.Push(new Virtual3D.Core.DeleteObjectCommand(_viewportUI, control));
 
+            UIControl? parent = control.Parent;
             UIControl? next = GUIDesignerGlobals.CurrentControl;
-            if (next == control || (next != null && IsDescendantOf(next, control)))
+            if (next == control || (next != null && IsDescendantOf(next, control)) || GUIDesignerGlobals.IsSelected(control))
             {
                 next = parent;
                 while (next != null && (next.IsInternal || next is IDesignerBoard))
                     next = next.Parent;
             }
 
-            GUIDesignerGlobals.CurrentControl = next;
-            _viewportUI.OnControlSelected?.Invoke(next);
+            GUIDesignerGlobals.SetSelection(next);
+            _viewportUI.EditorSelectedControl = next;
+            OnControlSelected?.Invoke(next);
             RequestGizmoRefresh(forceRecreate: true);
             return true;
         }
@@ -789,7 +1092,7 @@ namespace VirtualEditor.UI
                 else if (selected.OwnerUI != _viewportUI)
                 {
                     // Truly orphaned — clear selection without tearing down the gizmo mid-input.
-                    GUIDesignerGlobals.CurrentControl = null;
+                    GUIDesignerGlobals.ClearSelection();
                     OnControlSelected?.Invoke(null);
                 }
             }
@@ -924,10 +1227,54 @@ namespace VirtualEditor.UI
 
             _viewportUI.Render(renderer);
 
+            DrawMultiSelectOutlines(renderer);
+            DrawMarqueeOverlay(renderer);
             DrawDragOverlay(renderer, font);
 
             renderer.PopTransform();
             renderer.PopScissor();
+        }
+
+        private void DrawMarqueeOverlay(Draw2D renderer)
+        {
+            if (!_marqueeActive)
+                return;
+
+            Vector2 min = new(
+                MathF.Min(_marqueeStart.X, _marqueeEnd.X),
+                MathF.Min(_marqueeStart.Y, _marqueeEnd.Y));
+            Vector2 size = new(
+                MathF.Abs(_marqueeEnd.X - _marqueeStart.X),
+                MathF.Abs(_marqueeEnd.Y - _marqueeStart.Y));
+            if (size.X < 1f && size.Y < 1f)
+                return;
+
+            var theme = GameUI.CurrentTheme;
+            Vector4 fill = theme?.TimelineMarqueeFillColor ?? MarqueeFill;
+            Vector4 border = theme?.TimelineMarqueeBorderColor ?? MarqueeBorder;
+            renderer.DrawRect(min, size, fill, null);
+            renderer.DrawRectOutline(min, size, border, 1.5f);
+        }
+
+        private void DrawMultiSelectOutlines(Draw2D renderer)
+        {
+            var selected = GUIDesignerGlobals.SelectedControls;
+            if (selected.Count <= 1)
+                return;
+
+            UIControl? primary = GUIDesignerGlobals.CurrentControl;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                UIControl control = selected[i];
+                if (control == null || ReferenceEquals(control, primary))
+                    continue;
+                if (!control.IsVisible || control.Size.X < 1f || control.Size.Y < 1f)
+                    continue;
+
+                // Axis-aligned outline in viewport space (gizmo already marks the primary).
+                Vector2 pos = control.GetAbsolutePosition();
+                renderer.DrawRectOutline(pos, control.Size, MultiSelectOutline, 1.5f);
+            }
         }
 
         private void DrawDragOverlay(Draw2D renderer, Font? font)

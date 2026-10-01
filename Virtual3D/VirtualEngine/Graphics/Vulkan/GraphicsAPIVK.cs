@@ -369,7 +369,7 @@ namespace Virtual3D.Graphics.Vulkan
                 PipelineKind2D.Blur => new[]
                 {
                     new PushConstantRange { StageFlags = ShaderStageFlags.VertexBit, Offset = 0, Size = 64 },
-                    new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 32 }
+                    new PushConstantRange { StageFlags = ShaderStageFlags.FragmentBit, Offset = 64, Size = 48 }
                 },
                 PipelineKind2D.Glitch => new[]
                 {

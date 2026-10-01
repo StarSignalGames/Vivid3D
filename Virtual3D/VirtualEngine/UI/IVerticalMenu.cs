@@ -242,13 +242,14 @@ namespace Virtual3D.UI
                     anyConsumed = true;
             }
 
-            // 3. Process the menu itself (consume hover events) if not already consumed
+            // 3. Process the menu itself (consume hover events) if not already consumed.
+            // Press and release both have to arrive — row menus act on mouse-up.
             if (!inputConsumed && isInside)
             {
                 if (GameInput.IsButtonPressed((int)MouseButton.Left))
-                {
                     OnMouseDown(MouseButton.Left);
-                }
+                if (GameInput.IsButtonReleased((int)MouseButton.Left))
+                    OnMouseUp(MouseButton.Left);
                 return true;
             }
 

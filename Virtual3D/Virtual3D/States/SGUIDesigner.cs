@@ -63,7 +63,7 @@ namespace VirtualEditor.States
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Undo"), OnClick = () => HistoryManager.Undo(), ShortcutText = "Ctrl+Z" });
             editMenu.AddItem(new IMenuItem { Text = Loc.T("Redo"), OnClick = () => HistoryManager.Redo(), ShortcutText = "Ctrl+Y" });
             editMenu.AddItem(new IMenuItem { IsSeparator = true });
-            editMenu.AddItem(new IMenuItem { Text = Loc.T("Delete"), OnClick = () => _guiViewport?.TryDeleteControl(GUIDesignerGlobals.CurrentControl), ShortcutText = "Del" });
+            editMenu.AddItem(new IMenuItem { Text = Loc.T("Delete"), OnClick = () => _guiViewport?.TryDeleteSelection(), ShortcutText = "Del" });
 
             var windowsMenu = new IVerticalMenu();
             windowsMenu.AddItem(new IMenuItem { Text = Loc.T("UI Controls"), OnClick = () => ShowWindow(_uiControls) });

@@ -41,6 +41,8 @@ namespace Virtual3D.Draw
         public Vector2 QuadSize;
         public float CornerRadius;
         public float Pad;
+        public Vector2 UvMin;
+        public Vector2 UvMax;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -519,6 +521,158 @@ namespace Virtual3D.Draw
             _activeUiColorState = Virtual3D.Graphics.ResourceState.Undefined;
         }
 
+        /// <summary>
+        /// Blit <paramref name="src"/> into <paramref name="dst"/> at <paramref name="width"/>×<paramref name="height"/>
+        /// (bilinear when downsampling). Ignores the current UI transform so it works mid-hierarchy.
+        /// </summary>
+        public bool TryDownsampleUiTexture(Tex2D src, Tex2D dst, int width, int height)
+            => TryDownsampleUiTexture(src, dst, width, height, Vector2.Zero, Vector2.One);
+
+        public bool TryDownsampleUiTexture(Tex2D src, Tex2D dst, int width, int height, Vector2 uvMin, Vector2 uvMax)
+        {
+            if (src?.VulkanTexture == null || dst == null || width < 1 || height < 1)
+                return false;
+
+            Format rtFormat = _swapchain != null ? _swapchain.ImageFormat : Format.B8G8R8A8Unorm;
+            dst.EnsureGpuColorTarget((uint)width, (uint)height, rtFormat);
+            if (dst.VulkanTexture == null)
+                return false;
+
+            Matrix4 inv = Matrix4.Identity;
+            if (_queryTransform != Matrix4.Identity)
+            {
+                try { inv = Matrix4.Invert(_queryTransform); }
+                catch { inv = Matrix4.Identity; }
+            }
+
+            PushTransform(inv);
+            try
+            {
+                if (!TryPushUiColorTarget(dst))
+                    return false;
+                try
+                {
+                    // Parent UI scissors are in screen space — override for the RT pass.
+                    PushScissor(Vector2.Zero, new Vector2(width, height));
+                    try
+                    {
+                        DrawRect(Vector2.Zero, new Vector2(width, height), Vector4.One, src, uvMin, uvMax, BlendMode.Solid);
+                    }
+                    finally
+                    {
+                        PopScissor();
+                    }
+                }
+                finally
+                {
+                    PopUiColorTarget();
+                }
+                return true;
+            }
+            finally
+            {
+                PopTransform();
+            }
+        }
+
+        /// <summary>
+        /// Half-resolution blit. PushRenderTarget already resets the UI transform to identity,
+        /// so this must not push the inverse — that matrix was landing the quad off the target
+        /// and the blur composite came back empty.
+        /// </summary>
+        public bool TryPyramidDownsample(Tex2D src, Tex2D dst, int width, int height)
+        {
+            if (src?.VulkanTexture == null || dst == null || width < 1 || height < 1)
+                return false;
+
+            Format rtFormat = _swapchain != null ? _swapchain.ImageFormat : Format.B8G8R8A8Unorm;
+            dst.EnsureGpuColorTarget((uint)width, (uint)height, rtFormat);
+            if (dst.VulkanTexture == null)
+                return false;
+
+            SetPipeline(null);
+            if (!TryPushUiColorTarget(dst))
+                return false;
+            try
+            {
+                // 3×3 tent in source texels. Taps overlap, so this cannot ghost into copies.
+                ReadOnlySpan<int> ox = [-1, 0, 1, -1, 0, 1, -1, 0, 1];
+                ReadOnlySpan<int> oy = [-1, -1, -1, 0, 0, 0, 1, 1, 1];
+                ReadOnlySpan<float> wt = [1f, 2f, 1f, 2f, 4f, 2f, 1f, 2f, 1f];
+                float tw = Math.Max(1f, src.Width);
+                float th = Math.Max(1f, src.Height);
+                var dstSize = new Vector2(width, height);
+                float sum = 0f;
+                for (int i = 0; i < 9; i++)
+                {
+                    sum += wt[i];
+                    var shift = new Vector2(ox[i] / tw, oy[i] / th);
+                    DrawRect(
+                        Vector2.Zero, dstSize,
+                        new Vector4(1f, 1f, 1f, wt[i] / sum),
+                        src, shift, Vector2.One + shift, BlendMode.Alpha);
+                }
+                return true;
+            }
+            finally
+            {
+                PopUiColorTarget();
+            }
+        }
+
+        /// <summary>
+        /// One Kawase blur iteration (5-tap diagonal) of <paramref name="src"/> into <paramref name="dst"/>.
+        /// <paramref name="offsetPx"/> is the sample distance in source pixels and scales continuously.
+        /// </summary>
+        public bool TryKawasePass(Tex2D src, Tex2D dst, int width, int height, float offsetPx)
+        {
+            if (src?.VulkanTexture == null || dst == null || width < 1 || height < 1)
+                return false;
+
+            Format rtFormat = _swapchain != null ? _swapchain.ImageFormat : Format.B8G8R8A8Unorm;
+            dst.EnsureGpuColorTarget((uint)width, (uint)height, rtFormat);
+            if (dst.VulkanTexture == null)
+                return false;
+
+            Matrix4 inv = Matrix4.Identity;
+            if (_queryTransform != Matrix4.Identity)
+            {
+                try { inv = Matrix4.Invert(_queryTransform); }
+                catch { inv = Matrix4.Identity; }
+            }
+
+            PushTransform(inv);
+            try
+            {
+                if (!TryPushUiColorTarget(dst))
+                    return false;
+                try
+                {
+                    PushScissor(Vector2.Zero, new Vector2(width, height));
+                    try
+                    {
+                        // amount -2 selects the Kawase iteration in blur_chromatic.
+                        DrawBlurred(
+                            Vector2.Zero, new Vector2(width, height), Vector4.One, src,
+                            offsetPx, chromaticAmount: -2f, BlendMode.Solid, cornerRadius: 0f);
+                    }
+                    finally
+                    {
+                        PopScissor();
+                    }
+                }
+                finally
+                {
+                    PopUiColorTarget();
+                }
+                return true;
+            }
+            finally
+            {
+                PopTransform();
+            }
+        }
+
         public void PushTransform(Matrix4 transform)
         {
             _queryTransformStack.Push(_queryTransform);
@@ -834,6 +988,9 @@ namespace Virtual3D.Draw
 
             CurrentHalCommandBuffer.BeginColorPass(in target, clear, clearR, clearG, clearB, clearA);
             _isInsideRenderPass = true;
+            // BeginColorPass clears the command buffer's bound pipeline. The next flush must
+            // bind it again or BindTexture throws. Backdrop capture ends the pass mid-frame.
+            _stateReset = true;
         }
 
         public void EnsureOutsideRenderPass()
@@ -865,7 +1022,9 @@ namespace Virtual3D.Draw
                 return false;
 
             destination.EnsureGpuCopyTarget((uint)w, (uint)h, _swapchain.ImageFormat);
-            if (destination.VulkanTexture == null)
+            if (destination.VulkanTexture == null
+                || destination.VulkanTexture.Width < (uint)w
+                || destination.VulkanTexture.Height < (uint)h)
                 return false;
 
             Flush();
@@ -936,7 +1095,12 @@ namespace Virtual3D.Draw
 
             uint renderWidth = (uint)_currentWidth;
             uint renderHeight = (uint)_currentHeight;
-            if (_swapchain != null)
+            if (_offscreenHalTarget.HasValue)
+            {
+                renderWidth = _offscreenHalTarget.Value.Width;
+                renderHeight = _offscreenHalTarget.Value.Height;
+            }
+            else if (_swapchain != null)
             {
                 renderWidth = Math.Min(renderWidth, _swapchain.Extent.Width);
                 renderHeight = Math.Min(renderHeight, _swapchain.Extent.Height);
@@ -1063,10 +1227,10 @@ namespace Virtual3D.Draw
 
             if (activePipeline == _halPipelineBlur)
             {
-                Span<float> blur = stackalloc float[8];
+                Span<float> blur = stackalloc float[12];
                 _state.GetBlurPushConstants(blur);
                 fixed (float* pBlur = blur)
-                    cmd.PushConstants(64, 32, pBlur);
+                    cmd.PushConstants(64, 48, pBlur);
             }
             else if (activePipeline == _halPipelineGlitch)
             {
@@ -1127,13 +1291,20 @@ namespace Virtual3D.Draw
         }
 
         public void DrawBlurred(Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, float radius, float chromaticAmount = 0.0f, BlendMode mode = BlendMode.Alpha, float cornerRadius = 0f)
+            => DrawBlurred(position, size, color, tex, radius, chromaticAmount, mode, cornerRadius, Vector2.Zero, Vector2.One);
+
+        public void DrawBlurred(
+            Vector2 position, Vector2 size, Vector4 color, Tex2D? tex, float radius, float chromaticAmount,
+            BlendMode mode, float cornerRadius, Vector2 uvMin, Vector2 uvMax)
         {
-            if (_halPipelineBlur == null || (radius < 1.0f && chromaticAmount < 0.01f) || tex == null)
+            bool kawase = chromaticAmount < -1.5f;
+            bool negligible = !kawase && radius < 1.0f && chromaticAmount < 0.01f && chromaticAmount > -0.01f;
+            if (_halPipelineBlur == null || tex == null || negligible)
             {
                 if (cornerRadius > 0.5f)
                     DrawRoundedRect(position, size, color, tex, cornerRadius, 0f, 1f, mode);
                 else
-                    DrawRect(position, size, color, tex, mode);
+                    DrawRect(position, size, color, tex, uvMin, uvMax, mode);
                 return;
             }
 
@@ -1141,7 +1312,8 @@ namespace Virtual3D.Draw
             RecordDrawWithPipeline(() => _cmdWriter.DrawBlurredRect(
                 position.X, position.Y, size.X, size.Y, color,
                 textureId, tex.Width, tex.Height, radius, chromaticAmount, (int)mode,
-                size.X, size.Y, cornerRadius),
+                size.X, size.Y, cornerRadius,
+                uvMin.X, uvMin.Y, uvMax.X, uvMax.Y),
                 _halPipelineBlur);
         }
 

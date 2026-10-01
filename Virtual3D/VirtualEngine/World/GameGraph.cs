@@ -99,14 +99,18 @@ namespace Virtual3D.World
             RebuildAcceleration = false
         };
 
-        /// <summary>Gameplay probes (camera collision, LOS) — static OpenCL only, no animation refresh.</summary>
+        /// <summary>
+        /// Gameplay probes (grounding, camera collision, LOS). Uses the CPU BVH
+        /// already kept for rendering. OpenCL here called cl.Finish on the render
+        /// thread, and rebuilding every static AABB each probe halved play FPS.
+        /// </summary>
         public static RayCastQuery StaticOpenCL => new()
         {
             IncludeSkeletalMeshes = false,
             RefreshAnimation = false,
             RefreshSkeletalPickCache = false,
-            PreferOpenCL = true,
-            RebuildAcceleration = true
+            PreferOpenCL = false,
+            RebuildAcceleration = false
         };
     }
 
@@ -317,6 +321,11 @@ namespace Virtual3D.World
             var on1 = firstOn1;
             var on2 = firstOn2;
             var contactNormal = OrientContactNormal(on1, on2, manifold.WorldSpaceNormal);
+
+            // Floor contact for FPS grounding — runs on added and persisted contacts so we
+            // never need a full-scene mesh ray every play frame.
+            if (_bodyToNode.TryGetValue(id1, out var node1) && _bodyToNode.TryGetValue(id2, out var node2))
+                NotifyPlayerGroundContact(node1, node2, contactNormal);
             float impactStrength = ComputeImpactStrength(
                 in body1,
                 in body2,
@@ -360,6 +369,15 @@ namespace Virtual3D.World
 
         private static (BodyID, BodyID) CanonicalBodyPair(BodyID a, BodyID b) =>
             a.Index <= b.Index ? (a, b) : (b, a);
+
+        private static void NotifyPlayerGroundContact(GraphNode node1, GraphNode node2, Vector3 normalFrom1To2)
+        {
+            const float minUp = 0.45f;
+            if (node1 is FPSController fps1 && Vector3.Dot(normalFrom1To2, Vector3.UnitY) > minUp)
+                fps1.NotifyPhysicsGrounded();
+            if (node2 is FPSController fps2 && Vector3.Dot(-normalFrom1To2, Vector3.UnitY) > minUp)
+                fps2.NotifyPhysicsGrounded();
+        }
 
         private static Vector3 OrientContactNormal(
             RVector3 on1,
@@ -639,6 +657,9 @@ namespace Virtual3D.World
             }
         }
 
+        /// <summary>Increments each time play starts from stopped. Pause and resume leave it unchanged.</summary>
+        public int PlaySession { get; private set; }
+
         public void Play()
         {
             if (State == GraphState.Playing) return;
@@ -648,6 +669,8 @@ namespace Virtual3D.World
                 State = GraphState.Playing;
                 return;
             }
+
+            PlaySession++;
             
             // Save state of all scene graph roots and components before starting play/physics
             // ToList: SaveState may add runtime roots (e.g. InfiniteGround collider).
@@ -784,9 +807,31 @@ namespace Virtual3D.World
             return null;
         }
 
-        private void CollectVerticesRecursive(GraphNode node, Matrix4 invRootTransformWithoutScale, List<System.Numerics.Vector3> points)
+        private static int CountMeshVertices(GraphNode node)
+        {
+            if (!GraphNode.IsEffectivelyVisible(node))
+                return 0;
+
+            int count = 0;
+            foreach (var comp in node.Components)
+            {
+                if (!comp.IsEnabled)
+                    continue;
+                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
+                    : comp is SkeletalMeshComponent sk ? sk.Mesh : null;
+                if (mesh?.Vertices != null)
+                    count += mesh.Vertices.Length;
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                count += CountMeshVertices(child);
+            return count;
+        }
+
+        private void CollectVerticesRecursive(GraphNode node, Matrix4 invRootTransformWithoutScale, List<System.Numerics.Vector3> points, int stride = 1)
         {
             if (!GraphNode.IsEffectivelyVisible(node)) return;
+            int step = Math.Max(1, stride);
             foreach (var comp in node.Components)
             {
                 if (!comp.IsEnabled) continue;
@@ -797,9 +842,10 @@ namespace Virtual3D.World
                 if (m != null && m.Vertices != null)
                 {
                     Matrix4 nodeWorld = node.WorldMatrix;
-                    foreach (var v in m.Vertices)
+                    var verts = m.Vertices;
+                    for (int i = 0; i < verts.Length; i += step)
                     {
-                        var worldV = Vector3.TransformPosition(v.Position, nodeWorld);
+                        var worldV = Vector3.TransformPosition(verts[i].Position, nodeWorld);
                         var localV = Vector3.TransformPosition(worldV, invRootTransformWithoutScale);
                         points.Add(new System.Numerics.Vector3(localV.X, localV.Y, localV.Z));
                     }
@@ -807,7 +853,7 @@ namespace Virtual3D.World
             }
             foreach (var child in node.Children.OfType<GraphNode>())
             {
-                CollectVerticesRecursive(child, invRootTransformWithoutScale, points);
+                CollectVerticesRecursive(child, invRootTransformWithoutScale, points, step);
             }
         }
 
@@ -930,7 +976,11 @@ namespace Virtual3D.World
                 var rootRot = node.WorldMatrix.ExtractRotation();
                 var invRootTransformWithoutScale = Matrix4.Invert(Matrix4.CreateFromQuaternion(rootRot) * Matrix4.CreateTranslation(rootPos));
 
-                CollectVerticesRecursive(node, invRootTransformWithoutScale, points);
+                // Jolt only keeps a small hull. Stride a dense prop instead of copying every vertex.
+                const int maxConvexPoints = 256;
+                int vertexTotal = CountMeshVertices(node);
+                int stride = Math.Max(1, vertexTotal / maxConvexPoints);
+                CollectVerticesRecursive(node, invRootTransformWithoutScale, points, stride);
                 if (points.Count < 4)
                 {
                     points.Clear();
@@ -1087,7 +1137,7 @@ namespace Virtual3D.World
 
         private bool TryCreatePhysicsBody(GraphNode node)
         {
-            if (!node.PhysicsEnabled || node.PhysicsType == PhysicsType.None || BodyInterface.IsNull)
+            if (!node.IsActive || !node.PhysicsEnabled || node.PhysicsType == PhysicsType.None || BodyInterface.IsNull)
                 return false;
             if (node.PhysicsBodyID.HasValue)
                 return true;
@@ -1109,6 +1159,17 @@ namespace Virtual3D.World
             var settings = new BodyCreationSettings(shape, position, rotation, motionType, objLayer);
             settings.Friction = node.Friction;
             settings.Restitution = node.Restitution;
+            // The player velocity is rewritten every frame, so collision response never slows them down.
+            // A 0.35 m capsule at Jolt's default density (1000 kg/m³) is ~600 kg and rams light props.
+            // Weight 0 on the controller uses a person-sized mass instead of that shape mass.
+            float mass = node.Mass;
+            if (mass <= 0f && node is FPSController)
+                mass = FPSController.DefaultMassKg;
+            if (motionType == MotionType.Dynamic && mass > 0f)
+            {
+                settings.OverrideMassProperties = OverrideMassProperties.CalculateInertia;
+                settings.MassPropertiesOverride = new MassProperties { Mass = mass };
+            }
             if (node is FPSController || node.FreezePhysicsRotation)
             {
                 // Force low-bounce character material even if a saved scene still has GraphNode defaults.
@@ -1127,6 +1188,30 @@ namespace Virtual3D.World
             node.PhysicsBodyID = body.ID;
             _bodyToNode[body.ID] = node;
             return true;
+        }
+
+        /// <summary>Destroy this node's Jolt body. The node itself stays.</summary>
+        public void ReleasePhysicsBody(GraphNode node)
+        {
+            if (node == null)
+                return;
+            if (!node.PhysicsBodyID.HasValue)
+                return;
+
+            var bodyID = node.PhysicsBodyID.Value;
+            node.PhysicsBodyID = null;
+            _bodyToNode.Remove(bodyID);
+            if (BodyInterface.IsNull)
+                return;
+            try
+            {
+                BodyInterface.RemoveBody(bodyID);
+                BodyInterface.DestroyBody(bodyID);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Physics] Release body for '{node.Name}' failed: {ex.Message}");
+            }
         }
 
         private void CleanupPhysics()
@@ -1817,6 +1902,21 @@ namespace Virtual3D.World
                 PrepareClimbPhysicsRecursive(child);
         }
 
+        /// <summary>Ignore small solver jitter so a resting body does not dirty the scene every frame.</summary>
+        private const float PhysicsPoseEpsilonSq = 0.005f * 0.005f;
+
+        private static bool RotationMeaningfullyChanged(Matrix4 current, Matrix4 next)
+        {
+            for (int row = 0; row < 3; row++)
+            {
+                Vector4 a = row == 0 ? current.Row0 : row == 1 ? current.Row1 : current.Row2;
+                Vector4 b = row == 0 ? next.Row0 : row == 1 ? next.Row1 : next.Row2;
+                if (MathF.Abs(a.X - b.X) > 1e-4f || MathF.Abs(a.Y - b.Y) > 1e-4f || MathF.Abs(a.Z - b.Z) > 1e-4f)
+                    return true;
+            }
+            return false;
+        }
+
         private void UpdatePhysicsTransformsRecursive(GraphNode node)
         {
             // Deactivated / hidden characters must not write LocalPosition from Jolt while
@@ -1841,6 +1941,10 @@ namespace Virtual3D.World
                     var worldPos = new OpenTK.Mathematics.Vector3((float)pos.X, (float)pos.Y, (float)pos.Z);
                     var worldRotQ = new OpenTK.Mathematics.Quaternion(rot.X, rot.Y, rot.Z, rot.W);
                     var worldRotM = Matrix4.CreateFromQuaternion(worldRotQ);
+                    // The controller owns yaw. Copying Jolt's quaternion back is not
+                    // bitwise-equal to CreateRotationY, so it dirtied the whole scene
+                    // every play frame even while standing still.
+                    bool copyRotation = !node.FreezePhysicsRotation;
 
                     if (node.Parent is GraphNode parentNode)
                     {
@@ -1849,13 +1953,22 @@ namespace Virtual3D.World
                         var newWorld = Matrix4.CreateScale(node.LocalScale) * worldRotM * Matrix4.CreateTranslation(worldPos);
                         var newLocal = newWorld * invParentWorld;
 
-                        node.LocalPosition = newLocal.ExtractTranslation();
-                        node.LocalRotation = Matrix4.CreateFromQuaternion(newLocal.ExtractRotation());
+                        Vector3 localPos = newLocal.ExtractTranslation();
+                        if ((node.LocalPosition - localPos).LengthSquared > PhysicsPoseEpsilonSq)
+                            node.LocalPosition = localPos;
+                        if (copyRotation)
+                        {
+                            Matrix4 localRot = Matrix4.CreateFromQuaternion(newLocal.ExtractRotation());
+                            if (RotationMeaningfullyChanged(node.LocalRotation, localRot))
+                                node.LocalRotation = localRot;
+                        }
                     }
                     else
                     {
-                        node.LocalPosition = worldPos;
-                        node.LocalRotation = worldRotM;
+                        if ((node.LocalPosition - worldPos).LengthSquared > PhysicsPoseEpsilonSq)
+                            node.LocalPosition = worldPos;
+                        if (copyRotation && RotationMeaningfullyChanged(node.LocalRotation, worldRotM))
+                            node.LocalRotation = worldRotM;
                     }
 
                     // The camera is a child of the controller. Refresh it from the parent pose
@@ -2076,7 +2189,10 @@ namespace Virtual3D.World
                         if (root == null)
                             continue;
                         root.UpdateWorldTransform(Matrix4.Identity);
-                        if (root.BVHDirty || root.HasMoved)
+                        // HasMoved without BVHDirty is a node that has no renderable
+                        // (the FPS capsule). Refitting every static mesh AABB for that
+                        // walk is what dropped play from ~230 to ~120.
+                        if (root.BVHDirty)
                         {
                             motionDirty = true;
                             _bvhNeedsRebuild = true;
@@ -2104,13 +2220,23 @@ namespace Virtual3D.World
 
                         Profiler.ProfileCall("UpdateAnimationMatrices.Bones");
                         var boneComps = SnapshotAllRenderables();
-                        Parallel.ForEach(boneComps, component =>
+                        bool anySkeletal = false;
+                        for (int i = 0; i < boneComps.Length; i++)
                         {
-                            if (component is SkeletalMeshComponent skeletalMesh)
+                            if (boneComps[i] is SkeletalMeshComponent)
                             {
-                                skeletalMesh.UpdateBoneMatrices();
+                                anySkeletal = true;
+                                break;
                             }
-                        });
+                        }
+                        if (anySkeletal)
+                        {
+                            Parallel.ForEach(boneComps, component =>
+                            {
+                                if (component is SkeletalMeshComponent skeletalMesh)
+                                    skeletalMesh.UpdateBoneMatrices();
+                            });
+                        }
                         Profiler.EndCall("UpdateAnimationMatrices.Bones");
                     }
 
@@ -2204,7 +2330,7 @@ namespace Virtual3D.World
                     // root.ClearMovedFlag(); // REMOVED: Do not clear HasMoved prematurely before BakeToECS consumes it
                 }
 
-                RefreshRenderableWorldAABBsUnlocked(AllRenderables);
+                RefreshRenderableWorldAABBsUnlocked(AllRenderables, onlyMoved: false);
 
                 BVH.Build(AllRenderables);
 
@@ -2238,15 +2364,17 @@ namespace Virtual3D.World
 
         private void RefreshRenderableWorldAABBs()
         {
-            RefreshRenderableWorldAABBsUnlocked(SnapshotAllRenderables());
+            RefreshRenderableWorldAABBsUnlocked(SnapshotAllRenderables(), onlyMoved: true);
         }
 
-        private static void RefreshRenderableWorldAABBsUnlocked(IReadOnlyList<NodeComponent> comps)
+        private static void RefreshRenderableWorldAABBsUnlocked(IReadOnlyList<NodeComponent> comps, bool onlyMoved)
         {
             for (int i = 0; i < comps.Count; i++)
             {
                 var comp = comps[i];
                 if (comp.Owner == null)
+                    continue;
+                if (onlyMoved && !comp.Owner.HasMoved)
                     continue;
 
                 Mesh? mesh = null;

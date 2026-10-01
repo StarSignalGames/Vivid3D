@@ -159,6 +159,9 @@ namespace Virtual3D.Draw
         private Light3DType[] _lastShadowLightType = new Light3DType[MaxShadowSlots];
         private Matrix4[] _lastShadowView = new Matrix4[MaxShadowSlots];
         private Matrix4[] _lastShadowProj = new Matrix4[MaxShadowSlots];
+        private Matrix4[] _lastCsmCameraView = new Matrix4[MaxShadowSlots];
+        private Matrix4[] _lastCsmCameraProj = new Matrix4[MaxShadowSlots];
+        private bool[] _lastCsmCameraValid = new bool[MaxShadowSlots];
         private bool[] _shadowMapValid = new bool[MaxShadowSlots];
         /// <summary>Bumped when 2D shadow raster Y convention changes; forces remap rebuild.</summary>
         // 3: point-cube radial slope is stored in world units. Bump forces a cube rebuild.
@@ -5856,7 +5859,10 @@ namespace Virtual3D.Draw
         private void InvalidateTraditionalShadowMaps()
         {
             for (int i = 0; i < _shadowMapValid.Length; i++)
+            {
                 _shadowMapValid[i] = false;
+                _lastCsmCameraValid[i] = false;
+            }
         }
 
         /// <summary>
@@ -6141,6 +6147,31 @@ namespace Virtual3D.Draw
             return true;
         }
 
+        /// <summary>
+        /// CSM depends on the camera frustum. Reuse when view/proj are effectively unchanged
+        /// so a standing player (or idle editor camera) does not redraw four cascades every frame.
+        /// </summary>
+        private bool TryReuseDirectionalCsmView(int slot)
+        {
+            if (slot < 0 || slot >= _lastCsmCameraValid.Length || !_lastCsmCameraValid[slot])
+                return false;
+            return MatrixNearlyEqual(_currentView, _lastCsmCameraView[slot], 1e-3f)
+                && MatrixNearlyEqual(_currentProj, _lastCsmCameraProj[slot], 1e-3f);
+        }
+
+        private static bool MatrixNearlyEqual(Matrix4 a, Matrix4 b, float eps)
+        {
+            if (MathF.Abs(a.M11 - b.M11) > eps || MathF.Abs(a.M12 - b.M12) > eps || MathF.Abs(a.M13 - b.M13) > eps || MathF.Abs(a.M14 - b.M14) > eps)
+                return false;
+            if (MathF.Abs(a.M21 - b.M21) > eps || MathF.Abs(a.M22 - b.M22) > eps || MathF.Abs(a.M23 - b.M23) > eps || MathF.Abs(a.M24 - b.M24) > eps)
+                return false;
+            if (MathF.Abs(a.M31 - b.M31) > eps || MathF.Abs(a.M32 - b.M32) > eps || MathF.Abs(a.M33 - b.M33) > eps || MathF.Abs(a.M34 - b.M34) > eps)
+                return false;
+            if (MathF.Abs(a.M41 - b.M41) > eps || MathF.Abs(a.M42 - b.M42) > eps || MathF.Abs(a.M43 - b.M43) > eps || MathF.Abs(a.M44 - b.M44) > eps)
+                return false;
+            return true;
+        }
+
         private void StoreShadowMapCache(int slot, ELight light, ETransform transform, uint shadowRes)
         {
             var lightPos = transform.WorldMatrix.ExtractTranslation();
@@ -6158,10 +6189,18 @@ namespace Virtual3D.Draw
                 Vector3 up = Math.Abs(Vector3.Dot(lightDir, Vector3.UnitY)) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
                 float orthoSize = GetDirectionalShadowOrthoSize(light);
                 _lastShadowCamFocus[slot] = SnapDirectionalShadowFocus(_rt.CurrentCamPos, lightDir, up, orthoSize, shadowRes);
+                if (!_minimalToolPreview && GameRenderer.EnableDirectionalCSM)
+                {
+                    _lastCsmCameraView[slot] = _currentView;
+                    _lastCsmCameraProj[slot] = _currentProj;
+                    _lastCsmCameraValid[slot] = true;
+                }
             }
             else
             {
                 _lastShadowCamFocus[slot] = _rt.CurrentCamPos;
+                if (slot < _lastCsmCameraValid.Length)
+                    _lastCsmCameraValid[slot] = false;
             }
         }
 
@@ -10180,20 +10219,22 @@ namespace Virtual3D.Draw
                 }
                 int slot = light.ShadowMapIdx;
 
-                // CSM matrices depend on the live camera frustum — never reuse stale cascades.
-                if (light.Type != Light3DType.Directional || _minimalToolPreview || !GameRenderer.EnableDirectionalCSM)
+                // CSM reuses when the camera focus + view stay put (standing still in play /
+                // idle editor). Walking or looking still rebuilds cascades.
+                if (TryReuseShadowMap(slot, light, transform, shadowRes)
+                    && (light.Type != Light3DType.Directional
+                        || _minimalToolPreview
+                        || !GameRenderer.EnableDirectionalCSM
+                        || TryReuseDirectionalCsmView(slot)))
                 {
-                    if (TryReuseShadowMap(slot, light, transform, shadowRes))
+                    if (light.Type == Light3DType.Directional || light.Type == Light3DType.Spot)
                     {
-                        if (light.Type == Light3DType.Directional || light.Type == Light3DType.Spot)
-                        {
-                            light.ShadowView = _lastShadowView[slot];
-                            light.ShadowProj = _lastShadowProj[slot];
-                            registry.Lights[entityIdx] = light;
-                        }
-                        shadowMapsSkipped++;
-                        continue;
+                        light.ShadowView = _lastShadowView[slot];
+                        light.ShadowProj = _lastShadowProj[slot];
+                        registry.Lights[entityIdx] = light;
                     }
+                    shadowMapsSkipped++;
+                    continue;
                 }
 
                 if (light.Type == Light3DType.Point)

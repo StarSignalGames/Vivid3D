@@ -670,9 +670,9 @@ namespace Virtual3D.Draw
                 // Skip shaders already handled by the splash screen compiler
                 string name = Path.GetFileName(src);
                 if (name is "default.vert" or "default.frag" or "blur_chromatic.frag" or "rounded_rect.frag" or "video_yuv.frag")
-                {
                     continue;
-                }
+                if (IsLegacyUnusedDeferredShader(src))
+                    continue;
 
                 string ext = Path.GetExtension(src);
                 string targetExt = ext + ".spv";
@@ -699,12 +699,15 @@ namespace Virtual3D.Draw
 
         private static void Compile(string src, string target)
         {
+            if (IsLegacyUnusedDeferredShader(src))
+                return;
+
             Console.WriteLine($"[ShaderCompiler] Compiling {Path.GetFileName(src)} -> {Path.GetFileName(target)}...");
 
             // Use --target-env spirv1.6 for glslang; -I enables #include for shared headers
             string includeDir = Path.GetDirectoryName(src) ?? SHADER_DIR;
             string args = $"--target-env spirv1.6 -I\"{includeDir}\" -V \"{src}\" -o \"{target}\"";
-            
+
             var startInfo = new ProcessStartInfo
             {
                 FileName = CompilerPath!,
@@ -715,28 +718,34 @@ namespace Virtual3D.Draw
                 CreateNoWindow = true
             };
 
-            try {
-                using (var process = Process.Start(startInfo))
-                {
-                    process!.WaitForExit();
-                    string output = process.StandardOutput.ReadToEnd();
-                    string error = process.StandardError.ReadToEnd();
+            using var process = Process.Start(startInfo);
+            process!.WaitForExit();
+            string output = process.StandardOutput.ReadToEnd();
+            string error = process.StandardError.ReadToEnd();
 
-                    if (process.ExitCode != 0)
-                    {
-                        Console.WriteLine($"[ShaderCompiler] FAILED to compile {Path.GetFileName(src)}:");
-                        Console.WriteLine(output);
-                        Console.WriteLine(error);
-                    }
-                }
-            } catch (Exception ex) {
-                Console.WriteLine($"[ShaderCompiler] EXCEPTION: {ex.Message}");
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Shader failed to compile: {Path.GetFileName(src)}\n{output}\n{error}");
             }
+        }
+
+        /// <summary>
+        /// OpenGL 330 leftovers that used to sit in ShadersVK. They are not the Vulkan
+        /// deferred pipeline (that is deferred_light_clustered) and glslang rejects them.
+        /// </summary>
+        private static bool IsLegacyUnusedDeferredShader(string src)
+        {
+            string name = Path.GetFileName(src);
+            return name is "deferred_geom.vert" or "deferred_geom.frag"
+                or "deferred_light.vert" or "deferred_light.frag";
         }
 
         public static bool CompileShader(string src, string target, out string errors, string? additionalIncludeDir = null)
         {
             errors = "";
+            if (IsLegacyUnusedDeferredShader(src))
+                return true;
             if (CompilerPath == null)
             {
                 errors = $"Compiler not found. Set VULKAN_SDK (current: {Environment.GetEnvironmentVariable("VULKAN_SDK") ?? "<unset>"}).";
@@ -780,13 +789,17 @@ namespace Virtual3D.Draw
                     if (process.ExitCode != 0)
                     {
                         errors = output + "\n" + error;
-                        return false;
+                        throw new InvalidOperationException(
+                            $"Shader failed to compile: {Path.GetFileName(src)}\n{errors}");
                     }
                     return true;
                 }
+            } catch (InvalidOperationException) {
+                throw;
             } catch (Exception ex) {
                 errors = ex.Message;
-                return false;
+                throw new InvalidOperationException(
+                    $"Shader failed to compile: {Path.GetFileName(src)}\n{ex.Message}", ex);
             }
         }
 

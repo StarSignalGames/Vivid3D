@@ -16,6 +16,8 @@ namespace Virtual3D.World
     public class FPSController : GameNode
     {
         public const float DefaultRadius = 0.35f;
+        /// <summary>Used when Weight is 0. The capsule's shape mass is about 600 kg, which shoves anything lighter.</summary>
+        public const float DefaultMassKg = 80f;
         /// <summary>Cylinder segment height (excluding hemisphere caps). Total height = this + 2 * radius.</summary>
         public const float DefaultCylinderHeight = 1.1f;
 
@@ -25,6 +27,16 @@ namespace Virtual3D.World
         private const float MaxGroundedUpSpeed = 0.35f;
 
         public const string HeadNodeName = "FPS Camera";
+
+        /// <summary>
+        /// Child of <see cref="HeadNodeName"/>. A weapon parented here at the origin
+        /// sits in view and points at the crosshair. The Blaster mesh, after import,
+        /// is a 1m barrel along X (muzzle toward -X) with the grip rising on +Y.
+        /// </summary>
+        public const string WeaponMountName = "Weapon Mount";
+
+        /// <summary>Camera-local position of <see cref="WeaponMountName"/>. Right, down, and in front of the lens.</summary>
+        private static readonly Vector3 WeaponMountLocalPosition = new(0.22f, -0.14f, -0.78f);
 
         private GraphNode? _headNode;
         private CameraComponent? _camera;
@@ -282,9 +294,17 @@ namespace Virtual3D.World
         {
             StripLegacyCapsuleMesh();
             EnsureHeadCamera();
+            EnsureWeaponMount();
             if (_eyeHeightCurrent < 0f)
                 _eyeHeightCurrent = EyeHeight;
             SyncEyeHeight();
+        }
+
+        /// <summary>Camera-space node a held weapon is parented to. Created with the controller.</summary>
+        public GraphNode? GetWeaponMount()
+        {
+            EnsureWeaponMount();
+            return FindWeaponMount();
         }
 
         public override void OnInit()
@@ -370,6 +390,20 @@ namespace Virtual3D.World
             SyncPhysicsYaw(WorldRotation);
         }
 
+        private System.Numerics.Quaternion _syncedPhysicsRotation;
+        private bool _hasSyncedPhysicsRotation;
+        private int _physicsGroundedFrames;
+
+        /// <summary>Called from the physics contact listener when this capsule rests on a floor.</summary>
+        internal void NotifyPhysicsGrounded() => _physicsGroundedFrames = 2;
+
+        private bool IsGroundedForMovement(float probe)
+        {
+            if (_physicsGroundedFrames > 0)
+                return true;
+            return IsGrounded(probe);
+        }
+
         private void SyncPhysicsYaw(Matrix4 worldRotation)
         {
             if (!PhysicsBodyID.HasValue) return;
@@ -380,6 +414,19 @@ namespace Virtual3D.World
             {
                 var q = worldRotation.ExtractRotation();
                 var jq = new System.Numerics.Quaternion(q.X, q.Y, q.Z, q.W);
+                if (_hasSyncedPhysicsRotation)
+                {
+                    float dot = MathF.Abs(
+                        _syncedPhysicsRotation.X * jq.X +
+                        _syncedPhysicsRotation.Y * jq.Y +
+                        _syncedPhysicsRotation.Z * jq.Z +
+                        _syncedPhysicsRotation.W * jq.W);
+                    if (dot > 0.999999f)
+                        return;
+                }
+
+                _syncedPhysicsRotation = jq;
+                _hasSyncedPhysicsRotation = true;
                 g.BodyInterface.SetRotation(PhysicsBodyID.Value, jq, Activation.Activate);
                 AngularVelocity = Vector3.Zero;
             }
@@ -407,7 +454,9 @@ namespace Virtual3D.World
             }
 
             float probe = CapsuleHalfHeight + 0.25f;
-            bool grounded = IsGrounded(probe);
+            bool grounded = IsGroundedForMovement(probe);
+            if (_physicsGroundedFrames > 0)
+                _physicsGroundedFrames--;
 
             Vector3 v = LinearVelocity;
             float y = v.Y;
@@ -526,6 +575,66 @@ namespace Virtual3D.World
             _camera = _headNode.GetComponent<CameraComponent>();
             if (_camera == null)
                 _camera = _headNode.AddComponent<CameraComponent>();
+        }
+
+        private void EnsureWeaponMount()
+        {
+            if (_headNode == null || FindWeaponMount() != null)
+                return;
+
+            var mount = new GraphNode
+            {
+                Name = WeaponMountName,
+                LocalPosition = WeaponMountLocalPosition,
+                LocalRotation = CreateWeaponMountRotation()
+            };
+            _headNode.AddChild(mount, preserveWorldTransform: false);
+        }
+
+        private GraphNode? FindWeaponMount()
+        {
+            if (_headNode == null)
+                return null;
+
+            foreach (var child in _headNode.Children)
+            {
+                if (child is GraphNode node && node.Name == WeaponMountName)
+                    return node;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Turns a child whose muzzle is local -X and whose grip is local +Y
+        /// so the muzzle meets the view axis and the grip hangs down.
+        /// </summary>
+        private static Matrix4 CreateWeaponMountRotation()
+        {
+            Vector3 aimPoint = new(0f, 0f, -8f);
+            Vector3 muzzle = aimPoint - WeaponMountLocalPosition;
+            if (muzzle.LengthSquared < 1e-8f)
+                muzzle = -Vector3.UnitZ;
+            else
+                muzzle.Normalize();
+
+            // Local +X is the stock end, so it points back along the muzzle.
+            Vector3 imageX = -muzzle;
+            Vector3 gripDown = -Vector3.UnitY;
+            Vector3 imageY = gripDown - imageX * Vector3.Dot(gripDown, imageX);
+            if (imageY.LengthSquared < 1e-8f)
+                imageY = Vector3.UnitY;
+            else
+                imageY.Normalize();
+
+            Vector3 imageZ = Vector3.Cross(imageX, imageY);
+            imageZ.Normalize();
+
+            Matrix4 rotation = Matrix4.Identity;
+            rotation.Row0 = new Vector4(imageX, 0f);
+            rotation.Row1 = new Vector4(imageY, 0f);
+            rotation.Row2 = new Vector4(imageZ, 0f);
+            return rotation;
         }
 
         private void SyncEyeHeight()

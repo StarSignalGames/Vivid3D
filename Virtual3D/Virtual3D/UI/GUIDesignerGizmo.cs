@@ -38,6 +38,8 @@ namespace VirtualEditor.UI
         protected Vector2 _controlStartPos;
         protected Vector2 _controlStartWorldPos;
         protected Vector2 _controlStartSize;
+        private readonly List<(UIControl Control, Vector2 StartPos, Vector2 StartAbs)> _multiMovePeers = new();
+        private bool _multiMoveActive;
         protected Matrix4 _controlStartLocalMatrix;
         protected Vector2 _parentDragStartPos;
         protected Vector2 _localAnchor;
@@ -330,36 +332,16 @@ namespace VirtualEditor.UI
                     Console.WriteLine($"[Gizmo] Mouse released, unlocking. ActiveHandle: {_activeHandle}");
                     if (_activeHandle == ResizeHandle.Move && GameInput.IsButtonReleased((int)MouseButton.Left))
                     {
-                        TryReparent(target);
+                        TryReparentMovedControls(target);
                     }
 
-                    bool changed = target.Position != _controlStartPos
-                        || target.Size != _controlStartSize
-                        || target.Rotation != _controlStartRotation
-                        || target.TDRotation != _controlStartTdRotation;
-
-                    if (changed)
-                    {
-                        string member = _activeHandle switch
-                        {
-                            ResizeHandle.Move => "Move",
-                            ResizeHandle.RotateX => "Rotate X",
-                            ResizeHandle.RotateY => "Rotate Y",
-                            ResizeHandle.RotateZ => "Rotate Z",
-                            _ => "Resize"
-                        };
-                        Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.UIControlTransformCommand(
-                            target,
-                            _controlStartPos, target.Position,
-                            _controlStartSize, target.Size,
-                            _controlStartRotation, target.Rotation,
-                            _controlStartTdRotation, target.TDRotation,
-                            member));
-                    }
+                    CommitTransformHistory(target);
 
                     GameUI.MouseLockedControl = null;
                     _activeHandle = ResizeHandle.None;
                     _shiftMoveRequiresModifiers = false;
+                    _multiMoveActive = false;
+                    _multiMovePeers.Clear();
                     ClearGuideState();
                 }
                 else
@@ -372,6 +354,7 @@ namespace VirtualEditor.UI
                         target.Position = _controlStartPos + parentDelta;
                         ApplyTranslateStep(target);
                         ApplySmartGuides(target, isMove: true);
+                        ApplyMultiMovePeers(target);
                     }
                     else if (_activeHandle is ResizeHandle.RotateX or ResizeHandle.RotateY or ResizeHandle.RotateZ)
                     {
@@ -399,13 +382,19 @@ namespace VirtualEditor.UI
                         var childAtPos = UIControl.FindDeepestControlAt(target, localMousePos, (c) => c != target && c.IsVisible);
                         if (childAtPos != null)
                         {
-                            Console.WriteLine($"[Gizmo] Child {childAtPos.GetType().Name} found under mouse. Passing through 'Move' click.");
-                            _activeHandle = ResizeHandle.None;
-                            return false;
+                            // Multi-select: dragging a selected child (or under a selected peer) still moves the set.
+                            if (GUIDesignerGlobals.SelectedControls.Count < 2
+                                || !IsUnderMultiSelection(childAtPos))
+                            {
+                                Console.WriteLine($"[Gizmo] Child {childAtPos.GetType().Name} found under mouse. Passing through 'Move' click.");
+                                _activeHandle = ResizeHandle.None;
+                                return false;
+                            }
                         }
                     }
 
                     BeginMoveOrResizeDrag(target, localMousePos, requireShiftHeld: false);
+                    CaptureMultiMovePeers(target);
                     return true; // We consumed the click
                 }
             }
@@ -421,6 +410,19 @@ namespace VirtualEditor.UI
         }
 
         /// <summary>
+        /// True when the viewport mouse is over a resize/rotate handle of <paramref name="target"/>
+        /// (not the move body). Used so multi-select drag does not steal handle clicks.
+        /// </summary>
+        public bool IsOverNonMoveHandle(UIControl target, Vector2 viewportLocalMouse)
+        {
+            if (target == null || OwnerUI == null)
+                return false;
+            Vector2 localMouse = GetLocalMouseHitOnPlane(target.GetWorldMatrix(), viewportLocalMouse);
+            ResizeHandle handle = GetHandleAt(localMouse, target.Size, 16f);
+            return handle != ResizeHandle.None && handle != ResizeHandle.Move;
+        }
+
+        /// <summary>
         /// Shift+LMB on a filled window: select/move the window even when children cover it.
         /// Drag continues only while Shift and LMB stay held.
         /// </summary>
@@ -429,6 +431,172 @@ namespace VirtualEditor.UI
             if (OwnerUI == null) return;
             _activeHandle = ResizeHandle.Move;
             BeginMoveOrResizeDrag(target, viewportLocalMouse, requireShiftHeld: true);
+            CaptureMultiMovePeers(target);
+        }
+
+        /// <summary>
+        /// Start a move drag on the primary (and any multi-selected peers) from a viewport click
+        /// on one of the selected controls.
+        /// </summary>
+        public void BeginMultiSelectionMove(UIControl primary, Vector2 viewportLocalMouse)
+        {
+            if (OwnerUI == null || primary == null) return;
+            _activeHandle = ResizeHandle.Move;
+            BeginMoveOrResizeDrag(primary, viewportLocalMouse, requireShiftHeld: false);
+            CaptureMultiMovePeers(primary);
+        }
+
+        private void CaptureMultiMovePeers(UIControl primary)
+        {
+            _multiMovePeers.Clear();
+            _multiMoveActive = false;
+            if (_activeHandle != ResizeHandle.Move)
+                return;
+
+            var selected = GUIDesignerGlobals.SelectedControls;
+            if (selected.Count < 2)
+                return;
+
+            for (int i = 0; i < selected.Count; i++)
+            {
+                UIControl? c = selected[i];
+                if (c == null || ReferenceEquals(c, primary))
+                    continue;
+                if (c is IDesignerBoard || c.IsInternal)
+                    continue;
+                // Skip descendants of primary or of another selected control — they ride along.
+                if (IsDescendantOfControl(c, primary))
+                    continue;
+                if (HasSelectedAncestor(c, primary))
+                    continue;
+                if (IsDescendantOfControl(primary, c))
+                    continue;
+
+                _multiMovePeers.Add((c, c.Position, c.GetAbsolutePosition()));
+            }
+
+            _multiMoveActive = _multiMovePeers.Count > 0;
+            if (_multiMoveActive)
+                Console.WriteLine($"[Gizmo] Multi-move with {_multiMovePeers.Count} peer(s)");
+        }
+
+        private void ApplyMultiMovePeers(UIControl primary)
+        {
+            if (!_multiMoveActive || _multiMovePeers.Count == 0)
+                return;
+
+            Vector2 absDelta = primary.GetAbsolutePosition() - _controlStartWorldPos;
+            for (int i = 0; i < _multiMovePeers.Count; i++)
+            {
+                var (control, _, startAbs) = _multiMovePeers[i];
+                if (control == null)
+                    continue;
+
+                Vector2 desiredAbs = startAbs + absDelta;
+                if (control.Parent is UIControl parent)
+                    control.Position = desiredAbs - parent.GetChildBasePosition(control);
+                else
+                    control.Position = desiredAbs;
+            }
+        }
+
+        private void CommitTransformHistory(UIControl target)
+        {
+            string member = _activeHandle switch
+            {
+                ResizeHandle.Move => "Move",
+                ResizeHandle.RotateX => "Rotate X",
+                ResizeHandle.RotateY => "Rotate Y",
+                ResizeHandle.RotateZ => "Rotate Z",
+                _ => "Resize"
+            };
+
+            if (_multiMoveActive && _multiMovePeers.Count > 0 && _activeHandle == ResizeHandle.Move)
+            {
+                var cmds = new List<Virtual3D.Core.UIControlTransformCommand>();
+                bool primaryChanged = target.Position != _controlStartPos
+                    || target.Size != _controlStartSize
+                    || target.Rotation != _controlStartRotation
+                    || target.TDRotation != _controlStartTdRotation;
+                if (primaryChanged)
+                {
+                    cmds.Add(new Virtual3D.Core.UIControlTransformCommand(
+                        target,
+                        _controlStartPos, target.Position,
+                        _controlStartSize, target.Size,
+                        _controlStartRotation, target.Rotation,
+                        _controlStartTdRotation, target.TDRotation,
+                        member));
+                }
+
+                for (int i = 0; i < _multiMovePeers.Count; i++)
+                {
+                    var (control, startPos, _) = _multiMovePeers[i];
+                    if (control == null || control.Position == startPos)
+                        continue;
+                    cmds.Add(new Virtual3D.Core.UIControlTransformCommand(
+                        control,
+                        startPos, control.Position,
+                        control.Size, control.Size,
+                        control.Rotation, control.Rotation,
+                        control.TDRotation, control.TDRotation,
+                        member));
+                }
+
+                if (cmds.Count == 1)
+                    Virtual3D.Core.HistoryManager.PushExecuted(cmds[0]);
+                else if (cmds.Count > 1)
+                    Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.MultiUIControlTransformCommand(cmds, member));
+                return;
+            }
+
+            bool changed = target.Position != _controlStartPos
+                || target.Size != _controlStartSize
+                || target.Rotation != _controlStartRotation
+                || target.TDRotation != _controlStartTdRotation;
+
+            if (!changed)
+                return;
+
+            Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.UIControlTransformCommand(
+                target,
+                _controlStartPos, target.Position,
+                _controlStartSize, target.Size,
+                _controlStartRotation, target.Rotation,
+                _controlStartTdRotation, target.TDRotation,
+                member));
+        }
+
+        private static bool IsDescendantOfControl(UIControl node, UIControl ancestor)
+        {
+            for (UIControl? p = node.Parent; p != null; p = p.Parent)
+            {
+                if (ReferenceEquals(p, ancestor))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool HasSelectedAncestor(UIControl node, UIControl skip)
+        {
+            for (UIControl? p = node.Parent; p != null; p = p.Parent)
+            {
+                if (ReferenceEquals(p, skip))
+                    continue;
+                if (GUIDesignerGlobals.IsSelected(p))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsUnderMultiSelection(UIControl node)
+        {
+            for (UIControl? p = node; p != null; p = p.Parent)
+            {
+                if (GUIDesignerGlobals.IsSelected(p))
+                    return true;
+            }
+            return false;
         }
 
         private void BeginMoveOrResizeDrag(UIControl target, Vector2 localMousePos, bool requireShiftHeld)
@@ -1340,63 +1508,139 @@ namespace VirtualEditor.UI
 
         protected void TryReparent(UIControl target)
         {
-            if (OwnerUI == null) return;
+            TryReparentMovedControls(target);
+        }
 
-            Vector2 localPos = OwnerUI.LocalMousePosition;
-            Vector2 targetAbsPos = target.GetAbsolutePosition(); // Relative to Viewport Origin
-            Console.WriteLine($"[Gizmo] TryReparent for {target.Name}. LocalMouse: {localPos}, TargetAbs: {targetAbsPos}");
+        /// <summary>
+        /// On move release: reparent the primary (and multi-move peers) to the drop target under the
+        /// cursor, or to the designer board / UI root when dropped on empty canvas space.
+        /// </summary>
+        protected void TryReparentMovedControls(UIControl primary)
+        {
+            if (OwnerUI == null || primary == null) return;
 
-            // Find potential parent (Top-most control that AcceptsChildren at local position)
-            UIControl? potentialParent = null;
-
-            // Search in Roots (usually contains Board, and other root-level controls)
-            // We search in reverse Z-order (top-most first)
-            for (int i = OwnerUI.Roots.Count - 1; i >= 0; i--)
+            var moving = new HashSet<UIControl> { primary };
+            if (_multiMoveActive)
             {
-                var root = OwnerUI.Roots[i];
-                var found = UIControl.FindDeepestControlAt(root, localPos, _ => true, target);
-                if (found != null)
+                for (int i = 0; i < _multiMovePeers.Count; i++)
                 {
-                    potentialParent = found;
-                    break;
+                    UIControl? peer = _multiMovePeers[i].Control;
+                    if (peer != null)
+                        moving.Add(peer);
                 }
             }
 
-            potentialParent = IGUIViewport.ResolveDropParent(potentialParent);
+            Vector2 localPos = OwnerUI.LocalMousePosition;
+            UIControl? hit = null;
+            for (int i = OwnerUI.Roots.Count - 1; i >= 0; i--)
+            {
+                hit = UIControl.FindDeepestControlAt(OwnerUI.Roots[i], localPos, _ => true, exclude: null, excludeSet: moving);
+                if (hit != null)
+                    break;
+            }
+
+            UIControl? potentialParent = SanitizeDropParent(IGUIViewport.ResolveDropParent(hit), moving);
+            Console.WriteLine($"[Gizmo] TryReparentMovedControls ({moving.Count}): drop={(potentialParent?.Name ?? "root/empty")}");
+
+            // Primary first, then peers — preserves relative z among the moved set.
+            ApplyReparentToDrop(primary, potentialParent);
+            if (_multiMoveActive)
+            {
+                for (int i = 0; i < _multiMovePeers.Count; i++)
+                {
+                    UIControl? peer = _multiMovePeers[i].Control;
+                    if (peer != null)
+                        ApplyReparentToDrop(peer, potentialParent);
+                }
+            }
+        }
+
+        private static UIControl? SanitizeDropParent(UIControl? parent, HashSet<UIControl> moving)
+        {
+            while (parent != null)
+            {
+                if (moving.Contains(parent))
+                {
+                    parent = parent.Parent;
+                    continue;
+                }
+
+                bool underMoving = false;
+                for (UIControl? p = parent.Parent; p != null; p = p.Parent)
+                {
+                    if (moving.Contains(p))
+                    {
+                        underMoving = true;
+                        break;
+                    }
+                }
+                if (underMoving)
+                {
+                    parent = parent.Parent;
+                    continue;
+                }
+
+                break;
+            }
+
+            return IGUIViewport.ResolveDropParent(parent);
+        }
+
+        private void ApplyReparentToDrop(UIControl target, UIControl? potentialParent)
+        {
+            if (OwnerUI == null) return;
+
+            Vector2 targetAbsPos = target.GetAbsolutePosition();
 
             if (potentialParent != null)
             {
                 bool isAlreadyChild = target.Parent == potentialParent;
-                
+
                 // Special case: ToolBar assignment to Window
                 if (target is IToolBar toolBar && potentialParent is IWindow window)
                 {
                     if (window.ToolBar != toolBar)
                     {
                         Console.WriteLine($"[Gizmo] Assigning {target.Name} to {window.Name}.ToolBar");
-                        
-                        // Unparent from current parent (could be a regular parent or another window's ToolBar setter)
+
                         if (target.Parent != null) target.Parent.RemoveChild(target);
                         else OwnerUI.DetachControl(target);
-                        
-                        // Assigning to window.ToolBar handles the AddChild internally in IWindow.ToolBar setter
+
                         window.ToolBar = toolBar;
                     }
                     return;
                 }
 
-                if (potentialParent != target && isAlreadyChild == false)
+                // Designer board = top of the GUI tree (empty canvas).
+                if (potentialParent is IDesignerBoard)
                 {
-                    Console.WriteLine($"[Gizmo] Reparenting {target.Name} to {potentialParent.Name}");
-                    
+                    if (target.Parent == potentialParent)
+                        return;
+
+                    Console.WriteLine($"[Gizmo] Moving {target.Name} to DesignerBoard (top of tree)");
                     var oldParent = target.Parent;
-                    if (target.Parent != null) target.Parent.RemoveChild(target);
-                    else OwnerUI.DetachControl(target);
+                    DetachForReparent(target);
+                    potentialParent.AddChild(target);
+                    Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, potentialParent));
+                    Vector2 basePos = potentialParent.GetChildBasePosition(target);
+                    target.Position = targetAbsPos - basePos;
+                    return;
+                }
+
+                if (potentialParent != target && !isAlreadyChild)
+                {
+                    // Don't parent under own descendant.
+                    if (IsDescendantOf(potentialParent, target))
+                        return;
+
+                    Console.WriteLine($"[Gizmo] Reparenting {target.Name} to {potentialParent.Name}");
+
+                    var oldParent = target.Parent;
+                    DetachForReparent(target);
 
                     potentialParent.AddChild(target);
                     Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, potentialParent));
-                    
-                    // Preserve position (All in Viewport-Local space)
+
                     Vector2 basePos = potentialParent.GetChildBasePosition(target);
                     target.Position = targetAbsPos - basePos;
                     Console.WriteLine($"[Gizmo] Reparented {target.Name}. New LocalPos: {target.Position}. New Abs: {target.GetAbsolutePosition()} (should be {targetAbsPos})");
@@ -1404,24 +1648,33 @@ namespace VirtualEditor.UI
             }
             else if (target.Parent != null)
             {
-                // Move back to root level if dropped on nothing/empty space
+                // No hit under cursor: detach to UI root.
                 Console.WriteLine($"[Gizmo] Moving {target.Name} to Root Level");
                 Vector2 targetAbs = target.GetAbsolutePosition();
-                
+
                 var oldParent = target.Parent;
-                if (target is IToolBar tb && target.Parent is IWindow win && win.ToolBar == tb)
-                {
-                    win.ToolBar = null;
-                }
-                else
-                {
-                    target.Parent.RemoveChild(target);
-                }
+                DetachForReparent(target);
 
                 OwnerUI.AddControl(target);
                 Virtual3D.Core.HistoryManager.PushExecuted(new Virtual3D.Core.ReparentCommand(OwnerUI, target, oldParent, null));
-                target.Position = targetAbs; // Remains relative to viewport origin
+                target.Position = targetAbs;
                 Console.WriteLine($"[Gizmo] Moved {target.Name} to Root. New LocalPos: {target.Position}");
+            }
+        }
+
+        private void DetachForReparent(UIControl target)
+        {
+            if (target is IToolBar tb && target.Parent is IWindow win && win.ToolBar == tb)
+            {
+                win.ToolBar = null;
+            }
+            else if (target.Parent != null)
+            {
+                target.Parent.RemoveChild(target);
+            }
+            else if (OwnerUI != null)
+            {
+                OwnerUI.DetachControl(target);
             }
         }
     }

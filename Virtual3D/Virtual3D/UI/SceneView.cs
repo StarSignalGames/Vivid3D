@@ -54,6 +54,7 @@ namespace VirtualEditor.UI
         private bool _defer3dAfterPresent;
         private bool _useDx12Deferred;
         private CameraComponent? _deferred3dCamera;
+        private GameGraph? _deferred3dGraph;
 
         // Infinite mouse while gizmo-dragging / orbiting (screen-edge wrap + virtual cursor)
         private bool _captureMouseActive;
@@ -702,6 +703,8 @@ namespace VirtualEditor.UI
 
         private void RenderPlayHud(Draw2D renderer)
         {
+            if (CurrentScene.SuppressPlayUi)
+                return;
             if (ProjectInfo.CurrentRunMode != RunMode.Playing || _playHudUi == null)
                 return;
 
@@ -1325,6 +1328,7 @@ namespace VirtualEditor.UI
             }
 
             var activeCam = GetActiveCamera();
+            GameGraph? drawGraph = CurrentScene.PreviewGraph ?? EditorGlobals.CurrentGraph;
             if (EditorGlobals.IsSceneLoading)
             {
                 Vector2 origin = new Vector2(0, titleHeight);
@@ -1340,7 +1344,7 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            bool canRender = EditorGlobals.CurrentGraph != null && activeCam != null && GameRenderer != null
+            bool canRender = drawGraph != null && activeCam != null && GameRenderer != null
                 && (useDx12 ? _dxCtx != null : rt != null);
             bool waitingHdr = IsWaitingForAuthoredHdrIbl;
             if (canRender && waitingHdr)
@@ -1443,13 +1447,14 @@ namespace VirtualEditor.UI
                     _defer3dAfterPresent = true;
                     _useDx12Deferred = useDx12;
                     _deferred3dCamera = activeCam;
+                    _deferred3dGraph = drawGraph;
                 }
                 else if (!GameManager.CineExportInProgress)
                 {
                     if (useDx12 && _dxCtx != null)
-                        GameRenderer!.Render(_dxCtx, activeCam, EditorGlobals.CurrentGraph!);
+                        GameRenderer!.Render(_dxCtx, activeCam, drawGraph);
                     else
-                        GameRenderer!.Render(rt!, activeCam, EditorGlobals.CurrentGraph!);
+                        GameRenderer!.Render(rt!, activeCam, drawGraph);
                     GameRenderer.Wait();
                     TryApplySelectionOutline(useDx12, rt, activeCam);
                 }
@@ -1476,7 +1481,8 @@ namespace VirtualEditor.UI
                 }
                 DebugDraw.RenderOverlay(renderer, activeCam, viewportSize);
 
-                NodeInteractionSystem.DrawPrompt(renderer, font, activeCam, viewportSize, titleHeight);
+                if (!CurrentScene.SuppressPlayUi)
+                    NodeInteractionSystem.DrawPrompt(renderer, font, activeCam, viewportSize, titleHeight);
 
                 // Render 2D overlays for Cameras & Lights
                 if (ProjectInfo.CurrentRunMode != RunMode.Playing)
@@ -1592,7 +1598,7 @@ namespace VirtualEditor.UI
             RenderPlayHud(renderer);
 
             // Fullscreen cinematic overlays — hidden during offline export (frames are captured offscreen).
-            if (!GameManager.CineExportInProgress)
+            if (!GameManager.CineExportInProgress && !CurrentScene.SuppressPlayUi)
             {
                 if (CineVideoTrack.HasActiveOverlay)
                 {
@@ -1699,6 +1705,9 @@ namespace VirtualEditor.UI
 
         private CameraComponent? GetActiveCamera()
         {
+            if (CurrentScene.PreviewCamera != null)
+                return CurrentScene.PreviewCamera;
+
             if (GameManager.CineExportInProgress)
             {
                 if (GameManager.ActiveCinematicContext?.ActiveCamera3DOverride is CameraComponent exportOverride)
@@ -4306,13 +4315,14 @@ namespace VirtualEditor.UI
         {
             if (!_defer3dAfterPresent || GameManager.CineExportInProgress)
                 return;
-            if (GameRenderer == null || EditorGlobals.CurrentGraph == null)
+            if (GameRenderer == null || (EditorGlobals.CurrentGraph == null && CurrentScene.PreviewGraph == null))
             {
                 _defer3dAfterPresent = false;
                 return;
             }
             var cam = _deferred3dCamera ?? GetActiveCamera();
-            if (cam == null)
+            GameGraph? graph = _deferred3dGraph ?? CurrentScene.PreviewGraph ?? EditorGlobals.CurrentGraph;
+            if (cam == null || graph == null)
             {
                 _defer3dAfterPresent = false;
                 return;
@@ -4331,9 +4341,9 @@ namespace VirtualEditor.UI
             {
                 TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
                 if (_useDx12Deferred && _dxCtx != null)
-                    GameRenderer.Render(_dxCtx, cam, EditorGlobals.CurrentGraph);
+                    GameRenderer.Render(_dxCtx, cam, graph);
                 else if (_rt != null)
-                    GameRenderer.Render(_rt, cam, EditorGlobals.CurrentGraph);
+                    GameRenderer.Render(_rt, cam, graph);
             }
             catch (Exception ex)
             {

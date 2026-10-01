@@ -17,6 +17,18 @@ namespace Virtual3D.World
         internal static Virtual3D.Draw.Particles.ParticleSystemManager? ParticleSystem { get; private set; }
 
         /// <summary>
+        /// When set, play rendering draws this graph with <see cref="PreviewCamera"/>
+        /// instead of the loaded scene. <see cref="Graph"/> stays bound.
+        /// </summary>
+        public static GameGraph? PreviewGraph { get; set; }
+
+        /// <summary>Camera for <see cref="PreviewGraph"/>. Null uses the play camera.</summary>
+        public static CameraComponent? PreviewCamera { get; set; }
+
+        /// <summary>Skip play HUD and in-game UI drawing. The UI stays loaded.</summary>
+        public static bool SuppressPlayUi { get; set; }
+
+        /// <summary>
         /// Viewport size used by parameterless <see cref="MousePick()"/> when play viewport
         /// metrics are unavailable. Updated by the host (SceneView / GameState).
         /// </summary>
