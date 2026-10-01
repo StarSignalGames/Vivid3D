@@ -672,7 +672,6 @@ namespace Virtual3D.States
             // (ApplyCinematicCameraOverride writes CurrentScene.ActiveCamera).
             if (ActiveCamera != null && !GameCine.IsAnyPlaying)
                 CurrentScene.SetActiveCamera(ActiveCamera);
-            NodeInteractionSystem.UpdateCenterPick();
 
             float simDt = dt;
             if (_physicsWarmupFrames > 0)
@@ -684,6 +683,8 @@ namespace Virtual3D.States
             SceneGraph.BeginSimulationFrame();
             SceneGraph.Update(GameManager.ScaledDeltaTime(simDt));
             SceneGraph.UpdateAnimationMatrices();
+            // After sim + world refresh so lid/camera WorldMatrix match what will draw.
+            NodeInteractionSystem.UpdateCenterPick();
             Renderer?.Update(dt);
         }
 

@@ -140,6 +140,7 @@ namespace VirtualEditor
             }
 
             RefreshScene(graph);
+            GlobalWindows.SceneGraph?.NotifyGraphStructureChanged();
             return true;
         }
 

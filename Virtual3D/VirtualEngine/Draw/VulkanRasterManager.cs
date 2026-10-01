@@ -161,6 +161,8 @@ namespace Virtual3D.Draw
         private Matrix4[] _lastShadowProj = new Matrix4[MaxShadowSlots];
         private Matrix4[] _lastCsmCameraView = new Matrix4[MaxShadowSlots];
         private Matrix4[] _lastCsmCameraProj = new Matrix4[MaxShadowSlots];
+        private Vector3[] _lastCsmCamPos = new Vector3[MaxShadowSlots];
+        private Vector3[] _lastCsmCamForward = new Vector3[MaxShadowSlots];
         private bool[] _lastCsmCameraValid = new bool[MaxShadowSlots];
         private bool[] _shadowMapValid = new bool[MaxShadowSlots];
         /// <summary>Bumped when 2D shadow raster Y convention changes; forces remap rebuild.</summary>
@@ -1710,11 +1712,12 @@ namespace Virtual3D.Draw
 
             var outlineIds = _outlineEntitySnapshots[frameIdx] ?? new List<int>(16);
             outlineIds.Clear();
-            if (ProjectInfo.CurrentRunMode != RunMode.Playing
-                && GameRenderer.Current is GameRenderer { SkipRaytracePass: false })
+            if (GameRenderer.Current is GameRenderer { SkipRaytracePass: false })
             {
+                // Edit: selection outline. Play: Carryable/Pickupable hover outline.
                 CollectSelectionOutlineEntities?.Invoke(outlineIds);
-                CaptureEditorOverlayProbes?.Invoke();
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing)
+                    CaptureEditorOverlayProbes?.Invoke();
             }
             _outlineEntitySnapshots[frameIdx] = outlineIds;
 
@@ -5867,7 +5870,9 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Spot/directional traditional maps are cached by light params only. Invalidate when any
-        /// shadow caster moves or is skeletal so reused maps don't freeze after the first frame.
+        /// shadow caster's world pose moves by a meaningful amount. Exact matrix compares were
+        /// failing every play frame from BakeToECS float noise, so spot/point maps never skipped
+        /// while edit (no physics) could still reuse them — even with the editor camera moving.
         /// </summary>
         private void InvalidateTraditionalShadowMapsIfCastersMoved(ECSRegistry registry)
         {
@@ -5877,16 +5882,18 @@ namespace Virtual3D.Draw
             EnsureShadowCasterEntityList(registry);
 
             bool moved = false;
+            int movedCount = 0;
             for (int i = 0; i < _shadowCasterEntitiesScratch.Count; i++)
             {
                 int e = _shadowCasterEntitiesScratch[i];
-                ref var renderable = ref registry.Renderables[e];
                 var world = registry.Transforms[e].WorldMatrix;
 
-                bool skeletal = renderable.IsSkeletal;
                 bool hasCache = _traditionalShadowCasterTransforms.TryGetValue(e, out var prev);
-                if (skeletal || !hasCache || prev != world)
+                if (!hasCache || ShadowCasterPoseMeaningfullyChanged(prev, world))
+                {
                     moved = true;
+                    movedCount++;
+                }
 
                 _traditionalShadowCasterTransforms[e] = world;
             }
@@ -5902,11 +5909,29 @@ namespace Virtual3D.Draw
                 for (int i = 0; i < _traditionalShadowCasterKeyScratch.Count; i++)
                     _traditionalShadowCasterTransforms.Remove(_traditionalShadowCasterKeyScratch[i]);
                 if (_traditionalShadowCasterKeyScratch.Count > 0)
+                {
                     moved = true;
+                    movedCount += _traditionalShadowCasterKeyScratch.Count;
+                }
             }
 
+            Profiler.SetContext("ShadowCastersMoved", movedCount);
             if (moved)
                 InvalidateTraditionalShadowMaps();
+        }
+
+        /// <summary>True when translation ≥2cm or rotation ~2°+ — ignores BakeToECS noise.</summary>
+        private static bool ShadowCasterPoseMeaningfullyChanged(Matrix4 prev, Matrix4 world)
+        {
+            Vector3 t0 = prev.ExtractTranslation();
+            Vector3 t1 = world.ExtractTranslation();
+            if ((t1 - t0).LengthSquared > 0.02f * 0.02f)
+                return true;
+
+            var q0 = prev.ExtractRotation();
+            var q1 = world.ExtractRotation();
+            float dot = MathF.Abs(q0.X * q1.X + q0.Y * q1.Y + q0.Z * q1.Z + q0.W * q1.W);
+            return dot < 0.9995f;
         }
 
         private static float GetDirectionalShadowOrthoSize(in ELight light)
@@ -6119,15 +6144,16 @@ namespace Virtual3D.Draw
                 return false;
             if (_lastShadowLightRes[slot] != shadowRes)
                 return false;
-            if ((lightPos - _lastShadowLightPos[slot]).LengthSquared > 1e-8f)
+            // BakeToECS rewrites light pose every frame; tiny float noise must not bust the cache.
+            if ((lightPos - _lastShadowLightPos[slot]).LengthSquared > 0.0025f * 0.0025f)
                 return false;
-            if (Math.Abs(_lastShadowLightRange[slot] - Math.Max(light.Range, light.Type == Light3DType.Directional ? 100f : 0.11f)) > 1e-4f)
+            if (Math.Abs(_lastShadowLightRange[slot] - Math.Max(light.Range, light.Type == Light3DType.Directional ? 100f : 0.11f)) > 1e-3f)
                 return false;
 
             if (light.Type == Light3DType.Spot || light.Type == Light3DType.Directional)
             {
                 Vector3 lightDir = light.Direction.LengthSquared > 1e-6f ? Vector3.Normalize(light.Direction) : -Vector3.UnitZ;
-                if ((lightDir - _lastShadowLightDir[slot]).LengthSquared > 1e-8f)
+                if (Vector3.Dot(lightDir, _lastShadowLightDir[slot]) < 0.99999f)
                     return false;
             }
 
@@ -6140,7 +6166,9 @@ namespace Virtual3D.Draw
                 Vector3 up = Math.Abs(Vector3.Dot(lightDir, Vector3.UnitY)) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
                 float orthoSize = GetDirectionalShadowOrthoSize(light);
                 Vector3 snappedFocus = SnapDirectionalShadowFocus(_rt.CurrentCamPos, lightDir, up, orthoSize, shadowRes);
-                if ((snappedFocus - _lastShadowCamFocus[slot]).LengthSquared > 1e-8f)
+                // Same snapped texel ⇒ same map. Exact float equality on focus was failing on
+                // standing FPS micro-jitter and kept ShadowMapsSkipped at 0 in play.
+                if ((snappedFocus - _lastShadowCamFocus[slot]).LengthSquared > 1e-6f)
                     return false;
             }
 
@@ -6148,15 +6176,28 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// CSM depends on the camera frustum. Reuse when view/proj are effectively unchanged
+        /// CSM depends on the camera frustum. Reuse when position and look stay put
         /// so a standing player (or idle editor camera) does not redraw four cascades every frame.
         /// </summary>
         private bool TryReuseDirectionalCsmView(int slot)
         {
             if (slot < 0 || slot >= _lastCsmCameraValid.Length || !_lastCsmCameraValid[slot])
                 return false;
-            return MatrixNearlyEqual(_currentView, _lastCsmCameraView[slot], 1e-3f)
-                && MatrixNearlyEqual(_currentProj, _lastCsmCameraProj[slot], 1e-3f);
+
+            Vector3 camPos = _rt.CurrentCamPos;
+            if ((camPos - _lastCsmCamPos[slot]).LengthSquared > 0.04f * 0.04f)
+                return false;
+
+            // View -Z is camera forward with our row-vector convention.
+            Vector3 forward = new(-_currentView.M13, -_currentView.M23, -_currentView.M33);
+            Vector3 lastForward = _lastCsmCamForward[slot];
+            if (forward.LengthSquared < 1e-8f || lastForward.LengthSquared < 1e-8f)
+                return MatrixNearlyEqual(_currentView, _lastCsmCameraView[slot], 1e-3f);
+
+            forward.Normalize();
+            lastForward.Normalize();
+            // ~2.5° — small look noise must not force a full cascade redraw.
+            return Vector3.Dot(forward, lastForward) > 0.999f;
         }
 
         private static bool MatrixNearlyEqual(Matrix4 a, Matrix4 b, float eps)
@@ -6193,6 +6234,8 @@ namespace Virtual3D.Draw
                 {
                     _lastCsmCameraView[slot] = _currentView;
                     _lastCsmCameraProj[slot] = _currentProj;
+                    _lastCsmCamPos[slot] = _rt.CurrentCamPos;
+                    _lastCsmCamForward[slot] = new Vector3(-_currentView.M13, -_currentView.M23, -_currentView.M33);
                     _lastCsmCameraValid[slot] = true;
                 }
             }

@@ -363,28 +363,47 @@ namespace Virtual3D.World
             IsSprinting = !IsCrawling && CurrentInput.IsActionDown("Sprint");
 
             float targetEye = IsCrawling ? CrawlEyeHeight : EyeHeight;
-            float eyeT = 1f - MathF.Exp(-StanceTransitionSpeed * MathF.Max(dt, 0f));
-            _eyeHeightCurrent = MathHelper.Lerp(_eyeHeightCurrent, targetEye, eyeT);
-            SyncEyeHeight();
+            float eyeDelta = targetEye - _eyeHeightCurrent;
+            if (MathF.Abs(eyeDelta) > 1e-4f)
+            {
+                float eyeT = 1f - MathF.Exp(-StanceTransitionSpeed * MathF.Max(dt, 0f));
+                _eyeHeightCurrent += eyeDelta * eyeT;
+                if (MathF.Abs(targetEye - _eyeHeightCurrent) < 1e-4f)
+                    _eyeHeightCurrent = targetEye;
+                SyncEyeHeight();
+            }
 
             Vector2 look = CurrentInput.Look;
-            _yaw -= look.X * LookSensitivity;
-            _pitch -= look.Y * LookSensitivity;
-            float maxPitch = MathHelper.DegreesToRadians(MaxPitchDegrees);
-            _pitch = MathHelper.Clamp(_pitch, -maxPitch, maxPitch);
-            _yawInitialized = true;
+            bool lookChanged = MathF.Abs(look.X) > 1e-8f || MathF.Abs(look.Y) > 1e-8f;
+            if (lookChanged)
+            {
+                _yaw -= look.X * LookSensitivity;
+                _pitch -= look.Y * LookSensitivity;
+                float maxPitch = MathHelper.DegreesToRadians(MaxPitchDegrees);
+                _pitch = MathHelper.Clamp(_pitch, -maxPitch, maxPitch);
+                _yawInitialized = true;
+                ApplyLookTransforms();
+            }
+            else if (!_yawInitialized)
+            {
+                ApplyLookTransforms();
+            }
 
-            ApplyLookTransforms();
             ApplyMovement(dt);
         }
 
         private void ApplyLookTransforms()
         {
             var yawRot = Matrix4.CreateRotationY(_yaw);
-            LocalRotation = yawRot;
+            if (LocalRotation != yawRot)
+                LocalRotation = yawRot;
 
             if (_headNode != null)
-                _headNode.LocalRotation = Matrix4.CreateRotationX(_pitch);
+            {
+                var pitchRot = Matrix4.CreateRotationX(_pitch);
+                if (_headNode.LocalRotation != pitchRot)
+                    _headNode.LocalRotation = pitchRot;
+            }
 
             UpdateWorldTransform(Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
             SyncPhysicsYaw(WorldRotation);
@@ -393,15 +412,37 @@ namespace Virtual3D.World
         private System.Numerics.Quaternion _syncedPhysicsRotation;
         private bool _hasSyncedPhysicsRotation;
         private int _physicsGroundedFrames;
+        private bool _wasPhysicsGroundedRecently;
 
         /// <summary>Called from the physics contact listener when this capsule rests on a floor.</summary>
-        internal void NotifyPhysicsGrounded() => _physicsGroundedFrames = 2;
+        internal void NotifyPhysicsGrounded() => _physicsGroundedFrames = 6;
+
+        /// <summary>True for a couple of frames after a floor contact — used to suppress pose jitter.</summary>
+        internal bool HasRecentPhysicsGroundContact => _physicsGroundedFrames > 0;
 
         private bool IsGroundedForMovement(float probe)
         {
             if (_physicsGroundedFrames > 0)
                 return true;
-            return IsGrounded(probe);
+
+            // Resting on TriMesh: contacts should refresh the latch. Avoid a full-scene mesh
+            // BVH cast every frame when barely moving — that alone was ~1.5ms on NYBridge.
+            Vector3 v = LinearVelocity;
+            float horizSq = v.X * v.X + v.Z * v.Z;
+            if (_wasPhysicsGroundedRecently && horizSq < 0.25f * 0.25f && MathF.Abs(v.Y) < 1.5f)
+            {
+                _physicsGroundedFrames = 2;
+                return true;
+            }
+
+            bool hit = IsGrounded(probe);
+            if (hit)
+            {
+                // Mesh probe success also latches so we do not cast again next frame.
+                _physicsGroundedFrames = 6;
+                _wasPhysicsGroundedRecently = true;
+            }
+            return hit;
         }
 
         private void SyncPhysicsYaw(Matrix4 worldRotation)
@@ -457,6 +498,10 @@ namespace Virtual3D.World
             bool grounded = IsGroundedForMovement(probe);
             if (_physicsGroundedFrames > 0)
                 _physicsGroundedFrames--;
+            if (grounded)
+                _wasPhysicsGroundedRecently = true;
+            else
+                _wasPhysicsGroundedRecently = false;
 
             Vector3 v = LinearVelocity;
             float y = v.Y;
@@ -652,6 +697,37 @@ namespace Virtual3D.World
             float cylHalf = CapsuleCylinderHeight * 0.5f * LocalScale.Y;
             var color = new Vector4(0.2f, 0.9f, 1f, 1f);
             DebugDraw.Capsule(WorldPosition, WorldMatrix.ExtractRotation(), radius, cylHalf, color);
+        }
+
+        /// <summary>First active <see cref="FPSController"/> under the current scene graph.</summary>
+        public static FPSController? FindPlayer(GameGraph? graph = null)
+        {
+            graph ??= CurrentScene.Graph;
+            if (graph == null)
+                return null;
+            foreach (GraphNode root in graph.Roots)
+            {
+                FPSController? found = FindPlayerRecursive(root);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
+
+        private static FPSController? FindPlayerRecursive(GraphNode node)
+        {
+            if (node is FPSController fps && fps.IsActive)
+                return fps;
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                {
+                    FPSController? found = FindPlayerRecursive(gn);
+                    if (found != null)
+                        return found;
+                }
+            }
+            return null;
         }
 
         /// <summary>Active play camera on this controller, if any.</summary>

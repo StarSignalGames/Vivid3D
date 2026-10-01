@@ -1,6 +1,7 @@
 #version 450
 
-// Editor-only: depth-edge outline from an isolated selected-entity depth buffer.
+// Depth-edge outline from an isolated selected-entity depth buffer.
+// uEdgeRadius: 1 = editor green (~1px), 2 = play yellow (~2x thicker).
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0, rgba16f) uniform image2D uColor;
@@ -11,6 +12,10 @@ layout(push_constant) uniform Push {
     float uDepthThreshold;
     float uDepthClear;
     vec4 uOutlineColor;
+    float uEdgeRadius;
+    float _pad0;
+    float _pad1;
+    float _pad2;
 } push;
 
 float sampleSelectionDepth(ivec2 pix) {
@@ -40,8 +45,9 @@ void main() {
     bool centerHasGeo = hasGeometry(centerDepth);
     bool drawOutline = false;
 
-    for (int y = -1; y <= 1 && !drawOutline; ++y) {
-        for (int x = -1; x <= 1; ++x) {
+    int radius = max(1, int(push.uEdgeRadius + 0.5));
+    for (int y = -radius; y <= radius && !drawOutline; ++y) {
+        for (int x = -radius; x <= radius; ++x) {
             if (x == 0 && y == 0) continue;
             float nDepth = sampleSelectionDepth(pix + ivec2(x, y));
             bool neighborHasGeo = hasGeometry(nDepth);

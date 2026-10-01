@@ -702,18 +702,18 @@ namespace VirtualEditor.UI
 
         private void ShowNodeContextMenu(GraphNode node, Vector2 screenPos)
         {
-            if (!EditorNodeCommands.CanDeleteNode(node))
-                return;
-
             if (_contextMenu == null)
                 _contextMenu = new IVerticalMenu();
 
             _contextMenu.ClearChildren();
-            _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Node"), () =>
+            if (EditorNodeCommands.CanDeleteNode(node))
             {
-                EditorNodeCommands.DeleteNode(node);
-                GameUI.ActiveContextMenu = null;
-            }));
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Node"), () =>
+                {
+                    EditorNodeCommands.DeleteNode(node);
+                    GameUI.ActiveContextMenu = null;
+                }));
+            }
             _contextMenu.AddItem(new IMenuItem(Loc.T("Create Folder Here"), () =>
             {
                 GameUI.ActiveContextMenu = null;
@@ -727,6 +727,9 @@ namespace VirtualEditor.UI
                     _treeView.RequestRebuild();
                 });
             }));
+
+            if (_contextMenu.Children.Count == 0)
+                return;
 
             if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
                 OwnerUI.AddControl(_contextMenu);
@@ -882,6 +885,14 @@ namespace VirtualEditor.UI
 
             var displayRoots = _provider.BuildDisplayRoots(graph.Roots);
             _treeView.SetRoots(displayRoots, force: true);
+        }
+
+        /// <summary>Force the next SyncTreeContents to rebuild rows (create/delete/reparent).</summary>
+        public void NotifyGraphStructureChanged()
+        {
+            _haveGraphHash = false;
+            _treeView.RequestRebuild();
+            SyncTreeContents();
         }
 
         private static int ComputeGraphStructureHash(GameGraph graph)

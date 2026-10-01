@@ -1,3 +1,8 @@
+01/10/2026 - Scene Graph: context menu opens in UI-local mouse space so Delete Node clicks again; Del works with Properties number fields focused
+01/10/2026 - Play FPS: shadow caster invalidation uses 2cm/2° pose delta (BakeToECS noise no longer forces all lights to redraw); play no longer auto-enables console profiling
+01/10/2026 - Play FPS: shadow/water reuse while standing still (looser light/focus eps + planar cache); eye-height lerp no longer jitters the camera forever
+01/10/2026 - Play FPS: floor contacts correctly latch grounding (no mesh RayCast every frame); idle skeletal no longer forces CSM redraw
+01/10/2026 - Play FPS: hold a resting player pose / reuse CSM while standing; skip a second full transform pass in the editor play loop
 01/10/2026 - Play FPS: standing still skips directional CSM redraw; grounding uses physics contacts instead of a mesh ray
 01/10/2026 - Play FPS: grounding no longer syncs OpenCL, and a still player no longer refits every mesh AABB
 01/10/2026 - Scene Graph: rows are a flat list drawn for the scroll viewport, so the tree no longer drops nodes or stalls while rebuilding a signature of the whole scene every frame

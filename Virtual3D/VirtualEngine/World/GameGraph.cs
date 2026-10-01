@@ -28,13 +28,22 @@ namespace Virtual3D.World
         /// <summary>When false, assumes <see cref="UpdateAnimationMatrices"/> already ran this simulation frame.</summary>
         public bool RefreshAnimation { get; init; }
         public bool RefreshSkeletalPickCache { get; init; }
-        /// <summary>Use OpenCL when available even if <see cref="PickingMode"/> is not GPU.</summary>
+        /// <summary>Use GPU pick (Vulkan compute preferred, OpenCL fallback) even if <see cref="PickingMode"/> is not GPU.</summary>
         public bool PreferOpenCL { get; init; }
         /// <summary>
         /// Rebuild/refit the pick BVH and refresh world AABBs. Overlay probes must leave
         /// this false — that walk races overlapped Vulkan (0xC0000409).
         /// </summary>
         public bool RebuildAcceleration { get; init; }
+        /// <summary>
+        /// Skip BVH and gather every pickable static mesh (debug / special probes only).
+        /// </summary>
+        public bool CollectAllStaticMeshes { get; init; }
+        /// <summary>
+        /// Interaction channel: always include static meshes under nearby Interaction nodes
+        /// so BVH broadphase cannot drop Use targets. Occluders still come from the BVH.
+        /// </summary>
+        public bool InjectInteractableMeshes { get; init; }
 
         public static RayCastQuery Default => new()
         {
@@ -42,35 +51,32 @@ namespace Virtual3D.World
             RefreshAnimation = true,
             RefreshSkeletalPickCache = true,
             PreferOpenCL = true,
-            RebuildAcceleration = true
+            RebuildAcceleration = true,
+            CollectAllStaticMeshes = false,
+            InjectInteractableMeshes = false
         };
 
         /// <summary>
-        /// Editor selection / mouse pick. CPU closest-triangle (no OpenCL): editor picks
-        /// used to wait on GPU skinning / run OpenCL while overlapped Vulkan recording,
-        /// which aborted (0xC0000409) and sometimes returned a farther mesh.
-        /// World matrices / AABBs are still refreshed in EnsureSkeletalPickSetup.
+        /// Editor selection / mouse pick. OpenCL GPU pick only (CPU mesh BVH retired).
         /// </summary>
         public static RayCastQuery EditorPick => new()
         {
             IncludeSkeletalMeshes = true,
             RefreshAnimation = false,
             RefreshSkeletalPickCache = false,
-            PreferOpenCL = false,
+            PreferOpenCL = true,
             RebuildAcceleration = true
         };
 
         /// <summary>
-        /// Follow-up probes for one editor framing solve. The first probe must use
-        /// <see cref="EditorPick"/> to refresh transforms and acceleration data; subsequent
-        /// probes reuse that snapshot without repeatedly rebuilding the scene BVH.
+        /// Follow-up probes for one editor framing solve. OpenCL GPU pick only.
         /// </summary>
         public static RayCastQuery EditorFrameProbe => new()
         {
             IncludeSkeletalMeshes = true,
             RefreshAnimation = false,
             RefreshSkeletalPickCache = false,
-            PreferOpenCL = false,
+            PreferOpenCL = true,
             RebuildAcceleration = false
         };
 
@@ -88,29 +94,43 @@ namespace Virtual3D.World
         };
 
         /// <summary>
-        /// CPU fallback for overlay probes if OpenCL is unavailable.
+        /// Overlay probes — OpenCL only (CPU mesh BVH retired).
         /// </summary>
         public static RayCastQuery EditorOverlayProbe => new()
         {
-            IncludeSkeletalMeshes = true,
+            IncludeSkeletalMeshes = false,
             RefreshAnimation = false,
             RefreshSkeletalPickCache = false,
-            PreferOpenCL = false,
+            PreferOpenCL = true,
             RebuildAcceleration = false
         };
 
         /// <summary>
-        /// Gameplay probes (grounding, camera collision, LOS). Uses the CPU BVH
-        /// already kept for rendering. OpenCL here called cl.Finish on the render
-        /// thread, and rebuilding every static AABB each probe halved play FPS.
+        /// Gameplay probes (grounding, camera collision, LOS). OpenCL GPU pick only —
+        /// CPU mesh BVH picking is retired.
         /// </summary>
         public static RayCastQuery StaticOpenCL => new()
         {
             IncludeSkeletalMeshes = false,
             RefreshAnimation = false,
             RefreshSkeletalPickCache = false,
-            PreferOpenCL = false,
+            PreferOpenCL = true,
             RebuildAcceleration = false
+        };
+
+        /// <summary>
+        /// Center-screen interaction aim (Vulkan compute / OpenCL GPU pick).
+        /// BVH occluders + forced interactable meshes; no per-frame AABB rebuild.
+        /// </summary>
+        public static RayCastQuery InteractionAim => new()
+        {
+            IncludeSkeletalMeshes = false,
+            RefreshAnimation = false,
+            RefreshSkeletalPickCache = false,
+            PreferOpenCL = true,
+            RebuildAcceleration = false,
+            CollectAllStaticMeshes = false,
+            InjectInteractableMeshes = true
         };
     }
 
@@ -165,6 +185,8 @@ namespace Virtual3D.World
         public const ushort Moving = 1;
         public const ushort Player = 2;
         public const ushort Projectile = 3;
+        /// <summary>Held Carryable — hits world statics only (not the player capsule).</summary>
+        public const ushort Carried = 4;
 
         public static ObjectLayer Create(ushort val)
         {
@@ -292,11 +314,51 @@ namespace Virtual3D.World
             if (pointCount == 0)
                 return;
 
-            // Average every point, midway between the two bodies' surfaces: for a box landing
-            // flat that is the centre of the contact patch rather than an arbitrary corner.
-            float sumX = 0f, sumY = 0f, sumZ = 0f;
             var firstOn1 = manifold.GetWorldSpaceContactPointOn1(0);
             var firstOn2 = manifold.GetWorldSpaceContactPointOn2(0);
+
+            BodyID id1 = body1.ID;
+            BodyID id2 = body2.ID;
+            var pair = CanonicalBodyPair(id1, id2);
+
+            // Orient normal from body-1 contact toward body-2 contact so closing speed does not
+            // depend on Jolt's body order or manifold normal sign (which caused hard hits to read
+            // as ~0 m/s and resting corner jitter to exceed high thresholds).
+            var contactNormal = OrientContactNormal(firstOn1, firstOn2, manifold.WorldSpaceNormal);
+
+            // Floor contact for FPS grounding — runs on added and persisted contacts so we
+            // never need a full-scene mesh ray every play frame.
+            if (_bodyToNode.TryGetValue(id1, out var node1) && _bodyToNode.TryGetValue(id2, out var node2))
+                NotifyPlayerGroundContact(node1, node2, contactNormal);
+
+            float impactStrength = ComputeImpactStrength(
+                in body1,
+                in body2,
+                id1,
+                id2,
+                contactNormal,
+                manifold.WorldSpaceNormal,
+                manifold.PenetrationDepth,
+                isNewContact);
+            bool approaching = impactStrength > 0.01f;
+
+            bool impact;
+            lock (_collisionQueueLock)
+            {
+                bool wasApproaching = _collisionPairsApproaching.TryGetValue(pair, out bool previous) &&
+                                      previous;
+                _collisionPairsApproaching[pair] = approaching;
+
+                // OnContactAdded is the first impact. If Jolt keeps a speculative manifold
+                // alive through a bounce, OnContactPersisted observes separating -> approaching
+                // again and represents the next impact.
+                impact = approaching && (isNewContact || !wasApproaching);
+                if (!impact || !_collisionPairsQueuedThisFrame.Add(pair))
+                    return;
+            }
+
+            // Average contact points only when we will actually queue impact FX.
+            float sumX = 0f, sumY = 0f, sumZ = 0f;
             for (uint i = 0; i < pointCount; i++)
             {
                 var ptOn1 = manifold.GetWorldSpaceContactPointOn1(i);
@@ -311,31 +373,6 @@ namespace Virtual3D.World
             if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z))
                 return;
 
-            BodyID id1 = body1.ID;
-            BodyID id2 = body2.ID;
-            var pair = CanonicalBodyPair(id1, id2);
-
-            // Orient normal from body-1 contact toward body-2 contact so closing speed does not
-            // depend on Jolt's body order or manifold normal sign (which caused hard hits to read
-            // as ~0 m/s and resting corner jitter to exceed high thresholds).
-            var on1 = firstOn1;
-            var on2 = firstOn2;
-            var contactNormal = OrientContactNormal(on1, on2, manifold.WorldSpaceNormal);
-
-            // Floor contact for FPS grounding — runs on added and persisted contacts so we
-            // never need a full-scene mesh ray every play frame.
-            if (_bodyToNode.TryGetValue(id1, out var node1) && _bodyToNode.TryGetValue(id2, out var node2))
-                NotifyPlayerGroundContact(node1, node2, contactNormal);
-            float impactStrength = ComputeImpactStrength(
-                in body1,
-                in body2,
-                id1,
-                id2,
-                contactNormal,
-                manifold.WorldSpaceNormal,
-                manifold.PenetrationDepth,
-                isNewContact);
-            bool approaching = impactStrength > 0.01f;
             var contact = new CollisionContact
             {
                 Point = point,
@@ -346,16 +383,6 @@ namespace Virtual3D.World
 
             lock (_collisionQueueLock)
             {
-                bool wasApproaching = _collisionPairsApproaching.TryGetValue(pair, out bool previous) &&
-                                      previous;
-                _collisionPairsApproaching[pair] = approaching;
-
-                // OnContactAdded is the first impact. If Jolt keeps a speculative manifold
-                // alive through a bounce, OnContactPersisted observes separating -> approaching
-                // again and represents the next impact.
-                bool impact = approaching && (isNewContact || !wasApproaching);
-                if (!impact || !_collisionPairsQueuedThisFrame.Add(pair))
-                    return;
                 _collisionQueue.Add((id1, id2, contact));
             }
         }
@@ -372,10 +399,13 @@ namespace Virtual3D.World
 
         private static void NotifyPlayerGroundContact(GraphNode node1, GraphNode node2, Vector3 normalFrom1To2)
         {
+            // normalFrom1To2 points from body1's contact toward body2's. The support force on a
+            // body is opposite that direction for body1, and along it for body2. Floor under the
+            // player → upward force on the capsule.
             const float minUp = 0.45f;
-            if (node1 is FPSController fps1 && Vector3.Dot(normalFrom1To2, Vector3.UnitY) > minUp)
+            if (node1 is FPSController fps1 && Vector3.Dot(-normalFrom1To2, Vector3.UnitY) > minUp)
                 fps1.NotifyPhysicsGrounded();
-            if (node2 is FPSController fps2 && Vector3.Dot(-normalFrom1To2, Vector3.UnitY) > minUp)
+            if (node2 is FPSController fps2 && Vector3.Dot(normalFrom1To2, Vector3.UnitY) > minUp)
                 fps2.NotifyPhysicsGrounded();
         }
 
@@ -547,13 +577,18 @@ namespace Virtual3D.World
             set
             {
                 _pickingMode = value;
-                if (_pickingMode == PickingType.GPU && _gpuRaycaster == null)
+                if (_pickingMode == PickingType.GPU)
                 {
-                    _gpuRaycaster = new GPURaycaster();
-                    foreach (var root in Roots) _gpuRaycaster.PreloadNode(root);
+                    EnsureGpuRaycasters();
+                    foreach (var root in Roots)
+                    {
+                        _vkRaycaster?.PreloadNode(root);
+                        _gpuRaycaster?.PreloadNode(root);
+                    }
                 }
             }
         }
+        private VulkanComputeRaycaster? _vkRaycaster;
         private GPURaycaster? _gpuRaycaster;
         private bool _animationMatricesFresh;
         private bool _animationMatricesInProgress;
@@ -607,6 +642,7 @@ namespace Virtual3D.World
             {
                 Roots.Add(node);
                 _bvhNeedsRebuild = true;
+                _vkRaycaster?.PreloadNode(node);
                 _gpuRaycaster?.PreloadNode(node);
                 node.SetGraphInternal(this);
                 StructureDirty = true;
@@ -635,17 +671,66 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Warm OpenCL mesh BVH caches for all scene roots (particle collision, batch pick).
+        /// Warm Vulkan compute (preferred) / OpenCL mesh BVH caches for all scene roots.
         /// Ensures <see cref="PickingMode"/> is GPU and preloads every root.
         /// </summary>
         public void PreloadGpuPickMeshes()
         {
             PickingMode = PickingType.GPU;
-            _gpuRaycaster ??= new GPURaycaster();
-            if (!_gpuRaycaster.IsInitialized)
-                return;
+            EnsureGpuRaycasters();
             foreach (var root in Roots)
-                _gpuRaycaster.PreloadNode(root);
+            {
+                _vkRaycaster?.PreloadNode(root);
+                _gpuRaycaster?.PreloadNode(root);
+            }
+        }
+
+        /// <summary>
+        /// Rebuild world matrices for every root (full parent chain). Call after interactions
+        /// or immediately before interaction aim so pick matches the drawn pose.
+        /// </summary>
+        public void RefreshPickWorldTransforms()
+        {
+            foreach (var root in Roots)
+            {
+                if (root != null)
+                    root.UpdateWorldTransform(Matrix4.Identity);
+            }
+        }
+
+        private void EnsureGpuRaycasters()
+        {
+            _vkRaycaster ??= new VulkanComputeRaycaster();
+            _gpuRaycaster ??= new GPURaycaster();
+        }
+
+        /// <summary>True when Vulkan compute picking is ready and safe to submit.</summary>
+        private bool TryVulkanPick(out VulkanComputeRaycaster raycaster)
+        {
+            EnsureGpuRaycasters();
+            // Always false today — see VulkanComputeRaycaster.IsSafeToSubmit (AMD TDR).
+            if (_vkRaycaster != null
+                && _vkRaycaster.IsInitialized
+                && VulkanComputeRaycaster.IsSafeToSubmit(this))
+            {
+                raycaster = _vkRaycaster;
+                return true;
+            }
+            raycaster = null!;
+            return false;
+        }
+
+        /// <summary>OpenCL fallback when Vulkan compute is unavailable.</summary>
+        private bool TryOpenClPick(out GPURaycaster raycaster)
+        {
+            EnsureGpuRaycasters();
+            if (_gpuRaycaster != null && _gpuRaycaster.IsInitialized)
+            {
+                raycaster = _gpuRaycaster;
+                return true;
+            }
+            raycaster = null!;
+            return false;
         }
 
 
@@ -695,8 +780,9 @@ namespace Virtual3D.World
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(Layers.Moving), new BroadPhaseLayer((byte)BroadPhaseLayers.DynamicVal));
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(Layers.Player), new BroadPhaseLayer((byte)BroadPhaseLayers.DynamicVal));
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(Layers.Projectile), new BroadPhaseLayer((byte)BroadPhaseLayers.DynamicVal));
+                _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(Layers.Carried), new BroadPhaseLayer((byte)BroadPhaseLayers.DynamicVal));
 
-                _objLayerPairFilter = new ObjectLayerPairFilterTable(4);
+                _objLayerPairFilter = new ObjectLayerPairFilterTable(5);
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.NonMoving), new ObjectLayer(Layers.Moving));
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.Moving), new ObjectLayer(Layers.NonMoving));
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.Moving), new ObjectLayer(Layers.Moving));
@@ -708,6 +794,9 @@ namespace Virtual3D.World
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.Projectile), new ObjectLayer(Layers.NonMoving));
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.Projectile), new ObjectLayer(Layers.Moving));
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.Projectile), new ObjectLayer(Layers.Player));
+                // Carried props: collide with world only — not the player (avoids violent shake while held).
+                _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.Carried), new ObjectLayer(Layers.NonMoving));
+                _objLayerPairFilter.EnableCollision(new ObjectLayer(Layers.NonMoving), new ObjectLayer(Layers.Carried));
 
                 _objVsBpFilter = new ObjectVsBroadPhaseLayerFilterTable(_bpLayerInterface, 2, _objLayerPairFilter, 4);
 
@@ -1397,7 +1486,18 @@ namespace Virtual3D.World
                 HashSet<GraphNode>? ignoreSet = ToIgnoreSet(ignoreNodes);
 
                 if (onlyGizmos)
-                    return FinalizeHit(InternalRayCast(start, end, onlyGizmos: true, ignoreSet, ignoreSubtrees, q), start, end);
+                {
+                    bool prevCpu = MeshPickUtility.AllowCpuMeshPick;
+                    MeshPickUtility.AllowCpuMeshPick = true;
+                    try
+                    {
+                        return FinalizeHit(InternalRayCast(start, end, onlyGizmos: true, ignoreSet, ignoreSubtrees, q), start, end);
+                    }
+                    finally
+                    {
+                        MeshPickUtility.AllowCpuMeshPick = prevCpu;
+                    }
+                }
 
                 bool refreshAnim = q.RefreshAnimation;
                 bool refreshSkelCache = q.RefreshSkeletalPickCache;
@@ -1442,30 +1542,31 @@ namespace Virtual3D.World
                         Profiler.EndCall("RayCast.EnsureStaticBounds");
                     }
                 }
+                else if (q.InjectInteractableMeshes)
+                {
+                    // Interaction aim skips full EnsureStaticPickBounds (Vulkan race), but still
+                    // needs a fresh parent-chain WorldMatrix after lid tweens / movers.
+                    Profiler.ProfileCall("RayCast.RefreshPickWorld");
+                    RefreshPickWorldTransforms();
+                    Profiler.EndCall("RayCast.RefreshPickWorld");
+                }
 
                 Vector3 dir = end - start;
                 float maxDist = dir.Length;
                 MeshPickDebug.Section("GameGraph.RayCast");
-                MeshPickDebug.Line($"PickingMode={PickingMode} preferOpenCL={q.PreferOpenCL} skeletal={q.IncludeSkeletalMeshes} ignore={(ignoreSet?.Count ?? 0)}");
+                MeshPickDebug.Line($"PickingMode={PickingMode} preferOpenCL={q.PreferOpenCL} skeletal={q.IncludeSkeletalMeshes} allStatic={q.CollectAllStaticMeshes} injectIx={q.InjectInteractableMeshes} ignore={(ignoreSet?.Count ?? 0)}");
                 MeshPickDebug.Line($"Ray start=({start.X:F3},{start.Y:F3},{start.Z:F3}) end=({end.X:F3},{end.Y:F3},{end.Z:F3}) length={maxDist:F3}");
 
                 RayCastHit hit;
-                if (q.PreferOpenCL)
-                {
-                    Profiler.ProfileCall("RayCast.OpenCL");
-                    if (_gpuRaycaster == null) _gpuRaycaster = new GPURaycaster();
-                    if (_gpuRaycaster.IsInitialized)
-                        hit = _gpuRaycaster.RayCast(this, start, end, ignoreSet, ignoreSubtrees, q.IncludeSkeletalMeshes);
-                    else
-                        hit = InternalRayCast(start, end, onlyGizmos: false, ignoreSet, ignoreSubtrees, q);
-                    Profiler.EndCall("RayCast.OpenCL");
-                }
+                // OpenCL mesh BVH pick. Vulkan compute is gated off (AMD TDR on WaitIdle).
+                Profiler.ProfileCall("RayCast.GPU");
+                if (TryVulkanPick(out var vkPick))
+                    hit = vkPick.RayCast(this, start, end, ignoreSet, ignoreSubtrees, q.IncludeSkeletalMeshes, q.CollectAllStaticMeshes, q.InjectInteractableMeshes);
+                else if (TryOpenClPick(out var clPick))
+                    hit = clPick.RayCast(this, start, end, ignoreSet, ignoreSubtrees, q.IncludeSkeletalMeshes, q.CollectAllStaticMeshes, q.InjectInteractableMeshes);
                 else
-                {
-                    Profiler.ProfileCall("RayCast.CPU");
-                    hit = InternalRayCast(start, end, onlyGizmos: false, ignoreSet, ignoreSubtrees, q);
-                    Profiler.EndCall("RayCast.CPU");
-                }
+                    hit = RayCastHit.Miss;
+                Profiler.EndCall("RayCast.GPU");
 
                 hit = FinalizeHit(hit, start, end);
 
@@ -1521,30 +1622,42 @@ namespace Virtual3D.World
             {
                 if (query.RebuildAcceleration && _bvhNeedsRebuild)
                     RebuildBVH();
-                if (_gpuRaycaster == null) _gpuRaycaster = new GPURaycaster();
-                if (_gpuRaycaster.IsInitialized)
+
+                RayCastHit[] hits;
+                if (TryVulkanPick(out var vkPick))
                 {
-                    var hits = (!query.RebuildAcceleration && !query.IncludeSkeletalMeshes)
-                        ? _gpuRaycaster.RayCastOverlayBatch(this, starts, ends, ignoreSet, ignoreSubtrees)
-                        : _gpuRaycaster.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
-                    for (int i = 0; i < hits.Length; i++)
-                        hits[i] = FinalizeHit(hits[i], starts[i], ends[i]);
-                    return hits;
+                    hits = (!query.RebuildAcceleration && !query.IncludeSkeletalMeshes)
+                        ? vkPick.RayCastOverlayBatch(this, starts, ends, ignoreSet, ignoreSubtrees)
+                        : vkPick.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
                 }
+                else if (TryOpenClPick(out var clPick))
+                {
+                    hits = (!query.RebuildAcceleration && !query.IncludeSkeletalMeshes)
+                        ? clPick.RayCastOverlayBatch(this, starts, ends, ignoreSet, ignoreSubtrees)
+                        : clPick.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
+                }
+                else
+                {
+                    hits = new RayCastHit[starts.Length];
+                    for (int i = 0; i < hits.Length; i++)
+                        hits[i] = RayCastHit.Miss;
+                }
+
+                for (int i = 0; i < hits.Length; i++)
+                    hits[i] = FinalizeHit(hits[i], starts[i], ends[i]);
+                return hits;
             }
 
-            if (query.RebuildAcceleration && _bvhNeedsRebuild)
-                RebuildBVH();
-
-            var results = new RayCastHit[starts.Length];
-            for (int i = 0; i < starts.Length; i++)
-                results[i] = FinalizeHit(InternalRayCast(starts[i], ends[i], onlyGizmos: false, ignoreSet, ignoreSubtrees, query), starts[i], ends[i]);
-            return results;
+            // PreferOpenCL=false is retired for scene batches.
+            var retired = new RayCastHit[starts.Length];
+            for (int i = 0; i < retired.Length; i++)
+                retired[i] = FinalizeHit(RayCastHit.Miss, starts[i], ends[i]);
+            return retired;
         }
 
         /// <summary>
-        /// Batched OpenCL raycasts only. Does not fall back to CPU triangle tests
-        /// (those are extremely expensive against terrain meshes).
+        /// Batched GPU raycasts (Vulkan compute preferred, OpenCL fallback).
+        /// Does not fall back to CPU triangle tests.
         /// </summary>
         public bool TryRayCastBatchGpu(
             Vector3[] starts,
@@ -1557,13 +1670,18 @@ namespace Virtual3D.World
             if (starts == null || ends == null || starts.Length != ends.Length)
                 return false;
 
-            // Never enable OpenCL as a side effect — that contends with the Vulkan renderer.
-            if (_gpuRaycaster == null || !_gpuRaycaster.IsInitialized)
+            // Prefer already-ready GPU backends — do not force-init OpenCL as a side effect.
+            // Never Vulkan-submit while Playing / render-in-flight (AMD DeviceLost).
+            RayCastHit[]? raw = null;
+            if (_vkRaycaster != null && _vkRaycaster.IsInitialized && VulkanComputeRaycaster.IsSafeToSubmit(this))
+                raw = _vkRaycaster.RayCastBatch(this, starts, ends, ToIgnoreSet(ignoreNodes), ignoreSubtrees);
+            else if (_gpuRaycaster != null && _gpuRaycaster.IsInitialized)
+                raw = _gpuRaycaster.RayCastBatch(this, starts, ends, ToIgnoreSet(ignoreNodes), ignoreSubtrees);
+            else
                 return false;
 
             if (_bvhNeedsRebuild) RebuildBVH();
-            HashSet<GraphNode>? ignoreSet = ToIgnoreSet(ignoreNodes);
-            hits = _gpuRaycaster.RayCastBatch(this, starts, ends, ignoreSet, ignoreSubtrees);
+            hits = raw;
             for (int i = 0; i < hits.Length; i++)
                 hits[i] = FinalizeHit(hits[i], starts[i], ends[i]);
             return true;
@@ -1705,8 +1823,9 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Broad-phase pick list. Skeletal meshes are included when requested (posed triangle cast);
-        /// static meshes use the scene BVH.
+        /// Broad-phase pick list. Static meshes use the scene BVH unless
+        /// <paramref name="collectAllStaticMeshes"/> is set. Interaction aim also
+        /// injects meshes under nearby Interaction nodes (dedicated pick channel).
         /// </summary>
         internal void CollectPickCandidates(
             Vector3 start,
@@ -1715,36 +1834,75 @@ namespace Virtual3D.World
             List<NodeComponent> candidates,
             IReadOnlyCollection<GraphNode>? ignoreNodes = null,
             bool ignoreSubtrees = true,
-            bool includeSkeletalMeshes = true)
+            bool includeSkeletalMeshes = true,
+            bool collectAllStaticMeshes = false,
+            bool injectInteractableMeshes = false)
         {
             candidates.Clear();
-            BVH.GetRayCandidates(start, dir, maxDist, candidates);
-            int bvhCount = candidates.Count;
-
+            int bvhCount = 0;
             int skeletalInjected = 0;
-            if (includeSkeletalMeshes)
+            int interactableInjected = 0;
+
+            if (collectAllStaticMeshes)
             {
-                var seen = new HashSet<NodeComponent>(candidates);
                 foreach (var comp in SnapshotAllRenderables())
                 {
-                    if (comp is not SkeletalMeshComponent || !MeshPickUtility.IsPickable(comp))
+                    if (comp is not StaticMeshComponent || !MeshPickUtility.IsPickable(comp))
                         continue;
-
-                    if (seen.Add(comp))
-                    {
-                        candidates.Add(comp);
-                        skeletalInjected++;
-                    }
+                    candidates.Add(comp);
                 }
             }
             else
             {
-                candidates.RemoveAll(c => c is SkeletalMeshComponent);
+                // Structure rebuild only when dirty — never EnsureStaticPickBounds every frame
+                // (that races Vulkan and was flickering Use).
+                if (_bvhNeedsRebuild)
+                    RebuildBVH();
+
+                BVH.GetRayCandidates(start, dir, maxDist, candidates);
+                bvhCount = candidates.Count;
+
+                if (includeSkeletalMeshes)
+                {
+                    var seenSk = new HashSet<NodeComponent>(candidates);
+                    foreach (var comp in SnapshotAllRenderables())
+                    {
+                        if (comp is not SkeletalMeshComponent || !MeshPickUtility.IsPickable(comp))
+                            continue;
+
+                        if (seenSk.Add(comp))
+                        {
+                            candidates.Add(comp);
+                            skeletalInjected++;
+                        }
+                    }
+                }
+                else
+                {
+                    candidates.RemoveAll(c => c is SkeletalMeshComponent);
+                }
+            }
+
+            if (injectInteractableMeshes)
+            {
+                var seen = new HashSet<NodeComponent>(candidates);
+                foreach (var root in Roots)
+                {
+                    if (root == null) continue;
+                    interactableInjected += InjectInteractablePickMeshes(root, start, maxDist, candidates, seen);
+                }
             }
 
             if (ignoreNodes != null && ignoreNodes.Count > 0)
             {
                 candidates.RemoveAll(c => IsIgnoredComponent(c, ignoreNodes, ignoreSubtrees));
+            }
+
+            // Keep broad-phase AABBs in sync with the matrices OpenCL will upload.
+            foreach (var c in candidates)
+            {
+                if (c is StaticMeshComponent sm && sm.Mesh != null && sm.Owner != null)
+                    c.WorldAABB = MeshPickUtility.ComputeStaticWorldBounds(sm);
             }
 
             int skeletal = 0, statik = 0;
@@ -1754,7 +1912,7 @@ namespace Virtual3D.World
                 else if (c is StaticMeshComponent) statik++;
             }
 
-            MeshPickDebug.Line($"CollectPickCandidates: BVH={bvhCount} skeletalInjected={skeletalInjected} total={candidates.Count} (skeletal={skeletal} static={statik}) ignore={ignoreNodes?.Count ?? 0}");
+            MeshPickDebug.Line($"CollectPickCandidates: allStatic={collectAllStaticMeshes} injectIx={injectInteractableMeshes} BVH={bvhCount} skeletalInjected={skeletalInjected} ixInjected={interactableInjected} total={candidates.Count} (skeletal={skeletal} static={statik}) ignore={ignoreNodes?.Count ?? 0}");
             foreach (var c in candidates)
             {
                 string owner = c.Owner?.Name ?? "?";
@@ -1762,6 +1920,65 @@ namespace Virtual3D.World
                 bool aabbHit = GameMaths.RayAABBIntersect(start, dir, c.WorldAABB, out float tAabb);
                 MeshPickDebug.Line($"  candidate [{type}] owner='{owner}' aabbHit={aabbHit} tAabb={tAabb:F3} aabbMin=({c.WorldAABB.Min.X:F2},{c.WorldAABB.Min.Y:F2},{c.WorldAABB.Min.Z:F2}) aabbMax=({c.WorldAABB.Max.X:F2},{c.WorldAABB.Max.Y:F2},{c.WorldAABB.Max.Z:F2})");
             }
+        }
+
+        /// <summary>
+        /// Force-include static meshes under Interaction nodes near the ray origin so the
+        /// OpenCL interaction channel cannot miss a Use target the BVH dropped.
+        /// </summary>
+        private static int InjectInteractablePickMeshes(
+            GraphNode node,
+            Vector3 start,
+            float maxDist,
+            List<NodeComponent> candidates,
+            HashSet<NodeComponent> seen)
+        {
+            int injected = 0;
+            if (node.IsActive && node.IsAimHoverTarget)
+            {
+                float range = node.InteractionRange > 0f ? node.InteractionRange : 3f;
+                float reach = maxDist + range + 2f;
+                float distSq = (node.WorldPosition - start).LengthSquared;
+                if (distSq <= reach * reach)
+                    injected += CollectSubtreeStaticPickMeshes(node, candidates, seen);
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    injected += InjectInteractablePickMeshes(gn, start, maxDist, candidates, seen);
+            }
+
+            return injected;
+        }
+
+        private static int CollectSubtreeStaticPickMeshes(
+            GraphNode node,
+            List<NodeComponent> candidates,
+            HashSet<NodeComponent> seen)
+        {
+            int injected = 0;
+            foreach (var c in node.Components)
+            {
+                if (c is not StaticMeshComponent sm || !MeshPickUtility.IsPickable(sm))
+                    continue;
+
+                // Fresh bounds for broadphase sorting / diagnostics; OpenCL uses the world matrix.
+                sm.WorldAABB = MeshPickUtility.ComputeStaticWorldBounds(sm);
+                if (seen.Add(sm))
+                {
+                    candidates.Add(sm);
+                    injected++;
+                }
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    injected += CollectSubtreeStaticPickMeshes(gn, candidates, seen);
+            }
+
+            return injected;
         }
 
         internal static bool IsIgnoredComponent(
@@ -1945,8 +2162,33 @@ namespace Virtual3D.World
                     // bitwise-equal to CreateRotationY, so it dirtied the whole scene
                     // every play frame even while standing still.
                     bool copyRotation = !node.FreezePhysicsRotation;
+                    bool skipTinyFpsDrift = false;
+                    if (node is FPSController fpsNode
+                        && fpsNode.HasRecentPhysicsGroundContact
+                        && !copyRotation)
+                    {
+                        try
+                        {
+                            var lv = BodyInterface.GetLinearVelocity(node.PhysicsBodyID.Value);
+                            float spdSq = lv.X * lv.X + lv.Y * lv.Y + lv.Z * lv.Z;
+                            if (spdSq < 0.12f * 0.12f)
+                            {
+                                Vector3 cur = node.WorldPosition;
+                                float driftSq = (worldPos - cur).LengthSquared;
+                                // Resting capsule still jitters on TriMesh floors; keep the
+                                // visual/camera pose put so CSM and clusters can reuse.
+                                skipTinyFpsDrift = driftSq < 0.025f * 0.025f;
+                            }
+                        }
+                        catch { /* binding differences */ }
+                    }
 
-                    if (node.Parent is GraphNode parentNode)
+                    if (skipTinyFpsDrift)
+                    {
+                        // leave LocalPosition / LocalRotation alone — do not refresh the
+                        // camera subtree either, or CSM/water cache never settles.
+                    }
+                    else if (node.Parent is GraphNode parentNode)
                     {
                         var parentWorld = parentNode.WorldMatrix;
                         var invParentWorld = Matrix4.Invert(parentWorld);
@@ -1962,6 +2204,11 @@ namespace Virtual3D.World
                             if (RotationMeaningfullyChanged(node.LocalRotation, localRot))
                                 node.LocalRotation = localRot;
                         }
+
+                        // The camera is a child of the controller. Refresh it from the parent pose
+                        // that was just taken from the body, so it cannot stay at the mount point.
+                        if (node is FPSController)
+                            node.UpdateWorldTransform(parentWorld);
                     }
                     else
                     {
@@ -1969,12 +2216,10 @@ namespace Virtual3D.World
                             node.LocalPosition = worldPos;
                         if (copyRotation && RotationMeaningfullyChanged(node.LocalRotation, worldRotM))
                             node.LocalRotation = worldRotM;
-                    }
 
-                    // The camera is a child of the controller. Refresh it from the parent pose
-                    // that was just taken from the body, so it cannot stay at the mount point.
-                    if (node is FPSController)
-                        node.UpdateWorldTransform(node.Parent is GraphNode p ? p.WorldMatrix : Matrix4.Identity);
+                        if (node is FPSController)
+                            node.UpdateWorldTransform(Matrix4.Identity);
+                    }
                 }
             }
 
@@ -2004,7 +2249,9 @@ namespace Virtual3D.World
                     foreach (var root in Roots.ToList())
                         PrepareClimbPhysicsRecursive(root);
                     CapturePreStepVelocities();
+                    Profiler.ProfileCall("GameGraph.Physics.Step");
                     PhysicsSystem.Update(clamped, collisionSteps, _jobSystem);
+                    Profiler.EndCall("GameGraph.Physics.Step");
 
                     List<(BodyID id1, BodyID id2, CollisionContact contact)> pendingContacts;
                     lock (_collisionQueueLock)
@@ -2056,6 +2303,11 @@ namespace Virtual3D.World
                     foreach (var node in Roots.ToList())
                         TickInteractionsRecursive(node, dt);
                     Profiler.EndCall("GameGraph.Interactions");
+
+                    // Interactions (crate lid tween, fans, …) only write Local/Euler.
+                    // Refresh the full parent chain so center-pick / OpenCL match the drawn pose.
+                    foreach (var root in Roots)
+                        root.UpdateWorldTransform(Matrix4.Identity);
                 }
 
                 if (ReferenceEquals(CurrentScene.Graph, this))

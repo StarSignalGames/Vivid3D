@@ -110,7 +110,7 @@ namespace VirtualEditor
             {
                 EditMode = EditMode.ToString(),
                 GizmoSpace = GizmoSpace.ToString(),
-                SelectMode = CurrentSelectMode.ToString(),
+                SelectMode = SelectMode.Node.ToString(),
                 EditorMode = CurrentEditorMode.ToString(),
                 TerrainBrushMode = TerrainBrushMode.ToString(),
                 TerrainBrushRadius = TerrainBrushRadius,
@@ -136,7 +136,8 @@ namespace VirtualEditor
                 GizmoSpace = v;
                 SpaceMode = v;
             });
-            TrySetEnum<SelectMode>(state.SelectMode, v => CurrentSelectMode = v);
+            // Select mode always starts at Node — do not restore Material/Mesh from layout.
+            CurrentSelectMode = SelectMode.Node;
             TrySetEnum<EditorMode>(state.EditorMode, v => CurrentEditorMode = v);
             TrySetEnum<TerrainEditMode>(state.TerrainBrushMode, v => TerrainBrushMode = v);
 

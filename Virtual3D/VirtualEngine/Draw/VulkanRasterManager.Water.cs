@@ -56,6 +56,10 @@ namespace Virtual3D.Draw
                     Math.Max(1, (int)Math.Ceiling(_waterPlanarH / 16.0)),
                     Math.Max(1, _gridSize.Z));
         private bool _waterPlanarFramesValid;
+        private Vector3 _waterPlanarCachedCamPos;
+        private Vector3 _waterPlanarCachedCamForward;
+        private float _waterPlanarCachedWaterY;
+        private bool _waterPlanarCachePoseValid;
         private Matrix4 _waterReflectView = Matrix4.Identity;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -403,6 +407,7 @@ namespace Virtual3D.Draw
             _waterPlanarW = w;
             _waterPlanarH = h;
             _waterPlanarFramesValid = false;
+            _waterPlanarCachePoseValid = false;
         }
 
         private void DestroyWaterPlanarResources()
@@ -423,6 +428,7 @@ namespace Virtual3D.Draw
             _waterPlanarW = 0;
             _waterPlanarH = 0;
             _waterPlanarFramesValid = false;
+            _waterPlanarCachePoseValid = false;
         }
 
         private void CreateWaterPlanarDepth(int w, int h, out Image image, out DeviceMemory memory, out ImageView view)
@@ -588,17 +594,37 @@ namespace Virtual3D.Draw
             float near,
             float far)
         {
-            _waterPlanarFramesValid = false;
             if (!_waterSurfacesActive || _waterScratch.Count == 0
                 || _waterReflectColorView.Handle == 0 || _waterRefractColorView.Handle == 0
                 || visibleEntities == null || visibleEntities.Count == 0)
             {
+                _waterPlanarFramesValid = false;
+                _waterPlanarCachePoseValid = false;
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd);
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
                 return;
             }
 
             float waterY = _waterScratch[0].Owner?.WorldPosition.Y ?? 0f;
+            Vector3 camPos = _rt.CurrentCamPos;
+            Vector3 camForward = new(-view.M13, -view.M23, -view.M33);
+            if (camForward.LengthSquared > 1e-8f)
+                camForward.Normalize();
+
+            // Standing still: reuse last reflect/refract frames. NYBridge water was redrawing
+            // the whole scene twice per play frame and dominated GPU time vs edit.
+            if (_waterPlanarFramesValid
+                && _waterPlanarCachePoseValid
+                && MathF.Abs(waterY - _waterPlanarCachedWaterY) < 0.01f
+                && (camPos - _waterPlanarCachedCamPos).LengthSquared < 0.04f * 0.04f
+                && (_waterPlanarCachedCamForward.LengthSquared < 1e-8f
+                    || Vector3.Dot(camForward, _waterPlanarCachedCamForward) > 0.999f))
+            {
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd);
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
+                return;
+            }
+
             _waterReflectView = CreateWaterMirroredView(view, waterY);
 
             // Stable UVs — no TAA jitter on planar cameras.
@@ -623,6 +649,10 @@ namespace Virtual3D.Draw
                 WriteSceneGpuStamp(cmd, SceneGpuStamp.WaterRefractEnd);
 
                 _waterPlanarFramesValid = true;
+                _waterPlanarCachedCamPos = camPos;
+                _waterPlanarCachedCamForward = camForward;
+                _waterPlanarCachedWaterY = waterY;
+                _waterPlanarCachePoseValid = true;
             }
             finally
             {

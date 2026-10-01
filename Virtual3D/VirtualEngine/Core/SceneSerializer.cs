@@ -129,6 +129,8 @@ namespace Virtual3D.Core
             public string InteractionCollision { get; set; } = "Tris";
             public bool UseOnce { get; set; }
             public bool DisplayInteraction { get; set; } = true;
+            public bool Carryable { get; set; }
+            public bool Pickupable { get; set; }
             public int CollisionLayer { get; set; } = 1;
             /// <summary>Editor Scene Graph folder/layer (empty = ungrouped).</summary>
             public string FolderName { get; set; } = "";
@@ -1893,6 +1895,8 @@ namespace Virtual3D.Core
                 InteractionCollision = node.InteractionCollision.ToString(),
                 UseOnce = node.UseOnce,
                 DisplayInteraction = node.DisplayInteraction,
+                Carryable = node.Carryable,
+                Pickupable = node.Pickupable,
                 CollisionLayer = node.CollisionLayer,
                 FolderName = node.FolderName ?? "",
                 IsVisible = node.IsVisible
@@ -3136,6 +3140,8 @@ namespace Virtual3D.Core
                 node.InteractionCollision = InteractionCollisionType.Tris;
             node.UseOnce = data.UseOnce;
             node.DisplayInteraction = data.DisplayInteraction;
+            node.Carryable = data.Carryable;
+            node.Pickupable = data.Pickupable;
             node.CollisionLayer = (ushort)data.CollisionLayer;
             node.FolderName = data.FolderName ?? "";
             node.IsVisible = data.IsVisible ?? true;

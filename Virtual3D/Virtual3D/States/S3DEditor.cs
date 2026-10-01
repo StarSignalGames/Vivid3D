@@ -1126,7 +1126,7 @@ namespace VirtualEditor.States
             _selectModeSelector = new EnumSelector(typeof(SelectMode))
             {
                 Size = new Vector2(140, 20),
-                SelectedValue = EditorGlobals.CurrentSelectMode,
+                SelectedValue = SelectMode.Node,
                 Tooltip = Loc.T("Selection Mode"),
                 OnValueChanged = (val) =>
                 {
@@ -1139,6 +1139,7 @@ namespace VirtualEditor.States
                     }
                 }
             };
+            EditorGlobals.CurrentSelectMode = SelectMode.Node;
             modeGroup.AddControl(_selectModeSelector);
             _toolBar.AddTool(modeGroup);
 
@@ -1607,6 +1608,8 @@ namespace VirtualEditor.States
             if (GetPlayDisplayMode() == PlayDisplayMode.Full)
                 EnterFullPlayChrome();
 
+            // Profiling is opt-in (Shift+Tab game profile / diagnostics). Auto-enabling it on
+            // Play biased FPS downward vs edit and spammed play_profile.txt.
             _sceneViewWindow?.OnEditorPlayStarted();
             EditorGlobals.CurrentGraph.Play();
             UpdateToolbarHighlights();
@@ -1924,15 +1927,29 @@ namespace VirtualEditor.States
             _sceneViewWindow?.UpdatePlayInputContext();
 
             // Paused: still render, but GameGraph.Update early-outs so simulation freezes.
+            PlayPathProfiler.Begin("Play:Sim");
             Profiler.ProfileCall("Editor:Graph.Update");
             EditorGlobals.CurrentGraph?.BeginSimulationFrame();
             EditorGlobals.CurrentGraph?.Update(GameManager.ScaledDeltaTime(dt));
             Profiler.EndCall("Editor:Graph.Update");
+            PlayPathProfiler.End("Play:Sim");
 
-            Profiler.ProfileCall("Editor:UpdateAnimationMatrices");
-            EditorGlobals.CurrentGraph?.UpdateAnimationMatrices();
-            Profiler.EndCall("Editor:UpdateAnimationMatrices");
-            // ECS bake happens once in GameRenderer.Render — SyncFromGraph here was a duplicate BakeToECS.
+            // Center-pick after sim + post-interaction WorldMatrix refresh (crate lids, etc.).
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+            {
+                PlayPathProfiler.Begin("Play:Ix.Total");
+                NodeInteractionSystem.UpdateCenterPick(allowClickInput: true);
+                PlayPathProfiler.End("Play:Ix.Total");
+            }
+
+            // Play/paused: SceneView Render runs UpdateAnimationMatrices before BakeToECS.
+            // Doing it here too walked the whole graph a second time every play frame.
+            if (!ProjectInfo.IsPlaySession)
+            {
+                Profiler.ProfileCall("Editor:UpdateAnimationMatrices");
+                EditorGlobals.CurrentGraph?.UpdateAnimationMatrices();
+                Profiler.EndCall("Editor:UpdateAnimationMatrices");
+            }
 
             UpdateToolbarHighlights();
 
@@ -1977,14 +1994,20 @@ namespace VirtualEditor.States
 
         private void HandleSceneHotkeys()
         {
-            if (ProjectInfo.IsPlaySession || EditorHotkeys.IsTyping())
+            if (ProjectInfo.IsPlaySession)
                 return;
 
+            // Del: allow with Properties NumberInput focused; block only real text editors.
             if (GameInput.IsKeyPressed(Keys.Delete))
             {
+                if (EditorHotkeys.IsTypingText())
+                    return;
                 EditorNodeCommands.DeleteSelectedNode();
                 return;
             }
+
+            if (EditorHotkeys.IsTyping())
+                return;
 
             if (!EditorHotkeys.ControlDown)
                 return;

@@ -19,5 +19,19 @@ namespace VirtualEditor.Utils
             string name = focused.GetType().Name;
             return name is "ICodeView" or "ICodeEditorWindow";
         }
+
+        /// <summary>
+        /// True only for string/text editors. NumberInput focus must not block Delete on scene nodes.
+        /// </summary>
+        public static bool IsTypingText()
+        {
+            var focused = GameUI.FocusedControl;
+            if (focused == null)
+                return false;
+            if (focused is TextInput or ITextEditor)
+                return true;
+            string name = focused.GetType().Name;
+            return name is "ICodeView" or "ICodeEditorWindow";
+        }
     }
 }

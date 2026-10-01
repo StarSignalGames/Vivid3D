@@ -307,7 +307,7 @@ namespace Virtual3D.Core
             audit.Properties.Add(("Scale", FormatVec3(node.LocalScale)));
             audit.Properties.Add(("RenderKind", node.RenderKind.ToString()));
             audit.Properties.Add(("Physics", $"{node.PhysicsType}  static={node.IsStatic}  friction={node.Friction:0.###}  restitution={node.Restitution:0.###}  layer={node.CollisionLayer}"));
-            audit.Properties.Add(("Interaction", $"enabled={node.Interaction}  range={node.InteractionRange:0.###}  collision={node.InteractionCollision}  useOnce={node.UseOnce}  display={node.DisplayInteraction}"));
+            audit.Properties.Add(("Interaction", $"enabled={node.Interaction}  range={node.InteractionRange:0.###}  collision={node.InteractionCollision}  useOnce={node.UseOnce}  display={node.DisplayInteraction}  carryable={node.Carryable}  pickupable={node.Pickupable}"));
             audit.Properties.Add(("CastShadows / EnvMap / ODO", $"{node.CastShadows} / {node.EnvironmentMapping} / {node.UseODO}"));
 
             if (!string.IsNullOrWhiteSpace(node.FolderName))

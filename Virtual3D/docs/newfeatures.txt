@@ -1,3 +1,8 @@
+10/2026 - Carryable + Use (E): FPSController.TryCarry parents the node under FPS Camera (grab rotation offset, position in front); Carry: prompt
+10/2026 - GraphNode.Carryable / Pickupable: play-mode hover outline (same selection outline pass) when aimed and in range; Use prompt stays Interaction-only
+10/2026 - Vulkan compute scene picking: scene_raycast.comp / scene_raycast_batch.comp + VulkanComputeRaycaster (mesh BVH triangle pick on the Vulkan device)
+10/2026 - PlayPathProfiler: while Playing, 1 Hz subsection timings to Console Output and project/profiler/play_path_latest.log
+10/2026 - Content Browser: favorites bar under the toolbar — RMB folder Add to Favs, click chip to jump, hover expands full name, list saved per project
 09/2026 - ItemMedKit (Content/Items/Health/MedKit): 1×1 HealthKit with MedKitProfile.png; heals 45, stack 3; test-placed in PMInventory
 09/2026 - SciFiMultilineText: game multiline read-out with sci-fi vertical scrollbar when wrapped text overflows
 09/2026 - InventoryItemStatsView: right-side kind-filtered stats with divider rows (label −10px / value +10px); LMB click selects, drag still moves

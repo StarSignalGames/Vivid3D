@@ -1,3 +1,30 @@
+01/10/2026 - Carry/E/hover outline for Carryable+Pickupable moved out of engine FPSController into game NPFpsController
+01/10/2026 - Physics carry: spring-damper forces (not SetVelocity) so hits push other bodies; softer against walls to stop shake
+01/10/2026 - Physics carry: Moving layer again + smooth follow; ray-clamp hold target so walls/floors block without shake
+01/10/2026 - Physics carry: smooth exponential follow + soft rotation; Carried layer ignores player (no shake)
+01/10/2026 - Select mode defaults to Node (layout no longer restores Material/Mesh)
+01/10/2026 - Carryable with physics: keep dynamic body and velocity-steer to hold point (walls/floors block); non-physics still parents to camera
+01/10/2026 - Play hover outline 2× thicker (edge radius 2); editor green selection outline unchanged
+01/10/2026 - Carryable hold distance: +1.5m farther from camera (−2.95 local Z)
+01/10/2026 - Carryable: preserve world scale on pick/drop (FBX scale in LocalRotation was lost); hold point farther from camera
+01/10/2026 - Carryable: press E again to drop in front of the camera; restores PhysicsEnabled and recreates the Jolt body when it was on
+01/10/2026 - GPU pick: Vulkan compute raycaster disabled (ExecuteImmediate+WaitIdle AMD TDR on editor mesh click); OpenCL is the pick path again
+01/10/2026 - Interaction soft pick: ray→local OBB (not world AABB); soft acquire only on GPU miss — open CrateTop no longer Use-picks over crate floor
+01/10/2026 - Interaction pick: after TickInteractions refresh WorldMatrix; center-pick runs after Graph.Update (crate lid / camera pose match draw)
+01/10/2026 - Interaction Use: soft unpadded mesh-AABB acquire+release (rifle easier to aim; prompt clears at same strictness as acquire)
+01/10/2026 - GPURaycaster: Finish+CPU-min per mesh bucket (shared instance buffer was racing — Use flickered crate vs rifle)
+01/10/2026 - Interaction Use focus: keep prompt while crosshair still hits the focused node's AABB/volume (stops OpenCL sibling/miss flicker on crates)
+01/10/2026 - VulkanComputeRaycaster: skip ExecuteImmediate while Playing or render-in-flight (AMD QueueSubmit2 DeviceLost); play picks use OpenCL fallback
+01/10/2026 - GameGraph.RayCast/Batch prefer Vulkan compute pick; OpenCL GPURaycaster is fallback only
+01/10/2026 - Interaction aim: OpenCL interaction channel (BVH occluders + inject nearby Interaction meshes); stable focus (no mid-frame clear, 3-frame lose grace) — Use no longer flickers
+01/10/2026 - Interaction aim: OpenCL over all statics (no BVH cull), no per-frame AABB rebuild, 4-frame sticky hold — Use prompt no longer flickers on/off
+01/10/2026 - Interaction aim: single OpenCL path (RayCastQuery.InteractionAim); removed CPU Cube/Tris/Convex aim; stable GPU instance ids
+01/10/2026 - Interaction aim: mesh targets use OpenCL only (no CPU Convex/Tris) so a transparent crate lid is not pierced by the item hull underneath
+01/10/2026 - Interaction aim: no sibling promote (crate bottom no longer flickers Use:CrateTop); prompt only if the hit mesh/ancestor has Interaction
+01/10/2026 - PlayPathProfiler: 1 Hz play-only subsection dump (console + project/profiler/play_path_latest.log); interaction aim skipped in edit
+01/10/2026 - Interaction aim: OpenCL occlusion + sibling resolve; Tris/Convex CPU tests restored on interactable nodes only (fixes weapon crate Use/E)
+01/10/2026 - Content Browser favorites chips: horizontal icon+label at readable size; hover expands the chip to show the full folder name
+01/10/2026 - Interaction aim + gameplay/editor mesh picks use OpenCL only; CPU mesh BVH / convex hull pick paths retired
 01/10/2026 - Interaction convex hull is cached from a mesh signature, so a dense prop is not re-copied every frame
 01/10/2026 - Center-screen node interaction click is Interact (E), not right mouse
 01/10/2026 - FPS controller mass is 80 kg when Weight is 0, so item weight in kilograms can resist a push

@@ -1,20 +1,22 @@
 using System;
 using System.Collections.Generic;
 using OpenTK.Mathematics;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.Input;
 
 namespace Virtual3D.World
 {
     /// <summary>
-    /// Center-screen interaction targeting: picks the view center each frame and
-    /// tracks interactable nodes within <see cref="GraphNode.InteractionRange"/>
-    /// using each node's <see cref="GraphNode.InteractionCollision"/> shape.
-        /// Also tracks Entered / Left for <see cref="CollisionBoxNode"/> volume overlap
-        /// (not crosshair aim — aim only drives <see cref="CurrentTarget"/> and Clicked/Used).
-        /// </summary>
-        public static class NodeInteractionSystem
-        {
+    /// Center-screen interaction targeting: one Vulkan compute (preferred) / OpenCL
+    /// interaction-channel cast at the view center (BVH occluders + injected interactable
+    /// meshes), then <see cref="GraphNode.Interaction"/> on the hit node or an ancestor within
+    /// <see cref="GraphNode.InteractionRange"/>.
+    /// Also tracks Entered / Left for <see cref="CollisionBoxNode"/> volume overlap
+    /// (not crosshair aim — aim only drives <see cref="CurrentTarget"/> and Clicked/Used).
+    /// </summary>
+    public static class NodeInteractionSystem
+    {
         public static GraphNode? CurrentTarget { get; private set; }
         public static Vector3 HitPoint { get; private set; }
         public static float CurrentDistance { get; private set; }
@@ -51,19 +53,23 @@ namespace Virtual3D.World
 
         /// <summary>
         /// Ray-picks the exact center of the current play/game viewport and updates
-        /// <see cref="CurrentTarget"/> when an Interaction-enabled node is hit by its
-        /// collision type within <see cref="GraphNode.InteractionRange"/>.
+        /// <see cref="CurrentTarget"/> from a single OpenCL interaction-channel cast.
         /// Also handles Interact (E) → <see cref="NodeInteraction.Clicked"/> when
         /// <paramref name="allowClickInput"/> is true, and volume Entered / Left transitions.
         /// </summary>
+        /// <remarks>
+        /// GPU mesh cast is authoritative. Soft assist uses oriented local AABB (ray → local
+        /// space) — never world AABB after rotation (open lid AABB covered the crate floor).
+        /// Soft acquire only when the GPU misses; a solid non-interactable hit blocks soft picks.
+        /// </remarks>
+        private static int _loseFocusFrames;
+        private const int LoseFocusGraceFrames = 4;
+
         public static void UpdateCenterPick(bool allowClickInput = true)
         {
-            CurrentTarget = null;
-            HitPoint = Vector3.Zero;
-            CurrentDistance = float.MaxValue;
-
             if (GameCine.IsAnyPlaying)
             {
+                ClearFocusImmediate();
                 SyncEnteredLeft(null);
                 return;
             }
@@ -72,6 +78,7 @@ namespace Virtual3D.World
             GameGraph? graph = CurrentScene.Graph;
             if (graph == null || camera == null)
             {
+                ClearFocusImmediate();
                 SyncEnteredLeft(null);
                 return;
             }
@@ -79,6 +86,7 @@ namespace Virtual3D.World
             Vector2 viewport = ResolveViewportSize();
             if (viewport.X < 1f || viewport.Y < 1f)
             {
+                ClearFocusImmediate();
                 SyncEnteredLeft(null);
                 return;
             }
@@ -86,6 +94,7 @@ namespace Virtual3D.World
             Vector2 center = viewport * 0.5f;
             if (!CurrentScene.TryScreenToWorldRay(center, out Vector3 rayOrigin, out Vector3 rayEnd))
             {
+                ClearFocusImmediate();
                 SyncEnteredLeft(null);
                 return;
             }
@@ -94,44 +103,269 @@ namespace Virtual3D.World
             float rayLen = rayDir.Length;
             if (rayLen < 1e-6f)
             {
+                ClearFocusImmediate();
                 SyncEnteredLeft(null);
                 return;
             }
             rayDir /= rayLen;
 
+            float maxRange = 3f;
             InteractableScratch.Clear();
             foreach (var root in graph.Roots)
                 CollectInteractables(root, InteractableScratch);
+            for (int i = 0; i < InteractableScratch.Count; i++)
+            {
+                float r = InteractableScratch[i].InteractionRange;
+                if (r > maxRange)
+                    maxRange = r;
+            }
 
-            GraphNode? bestNode = null;
-            float bestDist = float.MaxValue;
-            Vector3 bestHit = Vector3.Zero;
+            PlayerIgnoreScratch.Clear();
+            foreach (var root in graph.Roots)
+                CollectPlayerIgnore(root, PlayerIgnoreScratch);
+
+            PlayPathProfiler.Begin("Play:Ix.OpenCL");
+            RayCastHit sceneHit = graph.RayCast(
+                rayOrigin,
+                rayOrigin + rayDir * maxRange,
+                onlyGizmos: false,
+                PlayerIgnoreScratch,
+                ignoreSubtrees: true,
+                RayCastQuery.InteractionAim);
+            PlayPathProfiler.End("Play:Ix.OpenCL");
+
+            GraphNode? nextTarget = null;
+            Vector3 nextHit = Vector3.Zero;
+            float nextDist = float.MaxValue;
+            bool solidNonInteractable = false;
+
+            if (sceneHit.Hit)
+            {
+                GraphNode? interactable = FindInteractableAncestor(sceneHit.HitNode);
+                if (interactable != null)
+                {
+                    float range = interactable.InteractionRange > 0f ? interactable.InteractionRange : 3f;
+                    if (sceneHit.Distance <= range)
+                    {
+                        nextTarget = interactable;
+                        nextHit = sceneHit.Position;
+                        nextDist = sceneHit.Distance;
+                    }
+                    else
+                    {
+                        solidNonInteractable = true;
+                    }
+                }
+                else
+                {
+                    // Closest surface is not interactable (crate floor) — do not soft-pick the lid.
+                    solidNonInteractable = true;
+                }
+            }
+
+            // Soft acquire only on GPU miss (thin rifle mesh). Oriented local AABB, not world AABB.
+            if (nextTarget == null
+                && !solidNonInteractable
+                && TryBestSoftInteractable(
+                    rayOrigin, rayDir, maxRange,
+                    out GraphNode? softTarget, out Vector3 softHit, out float softDist))
+            {
+                nextTarget = softTarget;
+                nextHit = softHit;
+                nextDist = softDist;
+            }
+
+            if (nextTarget != null)
+            {
+                CommitFocus(nextTarget, nextHit, nextDist, allowClickInput);
+            }
+            else if (!solidNonInteractable
+                     && CurrentTarget != null
+                     && CurrentTarget.IsActive
+                     && CurrentTarget.IsAimHoverTarget
+                     && TrySoftInteractableHit(
+                         CurrentTarget, rayOrigin, rayDir, maxRange,
+                         out float holdDist, out Vector3 holdHit))
+            {
+                _loseFocusFrames = 0;
+                HitPoint = holdHit;
+                CurrentDistance = holdDist;
+                if (allowClickInput && GameInput.IsActionPressed("Interact"))
+                    TryInteract(CurrentTarget);
+            }
+            else if (solidNonInteractable)
+            {
+                ClearFocusImmediate();
+            }
+            else
+            {
+                CommitFocus(null, Vector3.Zero, float.MaxValue, allowClickInput);
+            }
+
+            PlayPathProfiler.Begin("Play:Ix.EnteredLeft");
+            SyncEnteredLeft(graph);
+            PlayPathProfiler.End("Play:Ix.EnteredLeft");
+        }
+
+        /// <summary>
+        /// Closest interactable whose oriented local mesh AABB the ray hits.
+        /// </summary>
+        private static bool TryBestSoftInteractable(
+            Vector3 origin,
+            Vector3 dir,
+            float maxDist,
+            out GraphNode? best,
+            out Vector3 hitPosition,
+            out float distance)
+        {
+            best = null;
+            hitPosition = Vector3.Zero;
+            distance = float.MaxValue;
 
             for (int i = 0; i < InteractableScratch.Count; i++)
             {
                 GraphNode node = InteractableScratch[i];
-                float range = node.InteractionRange > 0f ? node.InteractionRange : 3.0f;
-                if (!InteractionCollisionPick.TryHit(node, rayOrigin, rayDir, range, out float dist, out Vector3 hitPos))
+                if (!node.IsActive || !node.Interaction)
                     continue;
-                if (dist >= bestDist)
+                float range = node.InteractionRange > 0f ? node.InteractionRange : 3f;
+                float lim = MathF.Min(maxDist, range);
+                if (!TrySoftInteractableHit(node, origin, dir, lim, out float t, out Vector3 p))
                     continue;
-
-                bestDist = dist;
-                bestNode = node;
-                bestHit = hitPos;
+                if (t >= distance)
+                    continue;
+                distance = t;
+                hitPosition = p;
+                best = node;
             }
 
-            if (bestNode != null)
+            return best != null;
+        }
+
+        private static bool TrySoftInteractableHit(
+            GraphNode target,
+            Vector3 rayOrigin,
+            Vector3 rayDir,
+            float maxRange,
+            out float distance,
+            out Vector3 hitPosition)
+        {
+            float range = target.InteractionRange > 0f ? target.InteractionRange : 3f;
+            float lim = MathF.Min(maxRange, range);
+            return TrySubtreeOrientedAabbHit(target, rayOrigin, rayDir, lim, out distance, out hitPosition);
+        }
+
+        private static bool TrySubtreeOrientedAabbHit(
+            GraphNode node,
+            Vector3 origin,
+            Vector3 dir,
+            float maxDist,
+            out float distance,
+            out Vector3 hitPosition)
+        {
+            distance = float.MaxValue;
+            hitPosition = Vector3.Zero;
+            bool any = false;
+
+            foreach (var c in node.Components)
             {
-                CurrentTarget = bestNode;
-                HitPoint = bestHit;
-                CurrentDistance = bestDist;
+                if (c is not StaticMeshComponent sm || sm.Mesh == null || !c.IsEnabled || sm.Owner == null)
+                    continue;
+                if (!MeshPickUtility.RayOrientedLocalAabb(
+                        origin, dir, sm.Owner.WorldMatrix, sm.Mesh.LocalAABB, maxDist,
+                        out float t, out Vector3 p))
+                    continue;
+                if (t < distance)
+                {
+                    distance = t;
+                    hitPosition = p;
+                    any = true;
+                }
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is not GraphNode gn) continue;
+                if (!TrySubtreeOrientedAabbHit(gn, origin, dir, maxDist, out float tChild, out Vector3 pChild))
+                    continue;
+                if (tChild < distance)
+                {
+                    distance = tChild;
+                    hitPosition = pChild;
+                    any = true;
+                }
+            }
+
+            return any;
+        }
+
+        private static void CommitFocus(GraphNode? next, Vector3 hitPoint, float distance, bool allowClickInput)
+        {
+            if (next != null)
+            {
+                _loseFocusFrames = 0;
+                CurrentTarget = next;
+                HitPoint = hitPoint;
+                CurrentDistance = distance;
 
                 if (allowClickInput && GameInput.IsActionPressed("Interact"))
-                    InvokeClicked(bestNode);
+                    TryInteract(next);
+                return;
             }
 
-            SyncEnteredLeft(graph);
+            if (CurrentTarget == null)
+                return;
+
+            if (!CurrentTarget.IsActive || !CurrentTarget.IsAimHoverTarget)
+            {
+                ClearFocusImmediate();
+                return;
+            }
+
+            _loseFocusFrames++;
+            if (_loseFocusFrames >= LoseFocusGraceFrames)
+                ClearFocusImmediate();
+        }
+
+        /// <summary>
+        /// Fires Interaction Clicked. Carryable E is owned by the game project (NP FPS controller).
+        /// </summary>
+        private static void TryInteract(GraphNode target)
+        {
+            if (target.Carryable)
+                return;
+            if (target.Interaction)
+                InvokeClicked(target);
+        }
+
+        /// <summary>Clears center-aim focus (used after NP carry/drop).</summary>
+        public static void ClearFocus() => ClearFocusImmediate();
+
+        /// <summary>
+        /// Optional play-mode outline target set by the game (e.g. NP carry/pickup hover).
+        /// When null, play outline uses <see cref="CurrentTarget"/> if it wants hover outline.
+        /// </summary>
+        public static GraphNode? PlayHoverOutlineTarget { get; set; }
+
+        private static void ClearFocusImmediate()
+        {
+            CurrentTarget = null;
+            HitPoint = Vector3.Zero;
+            CurrentDistance = float.MaxValue;
+            _loseFocusFrames = 0;
+        }
+
+        private static readonly List<GraphNode> PlayerIgnoreScratch = new List<GraphNode>(4);
+
+        private static void CollectPlayerIgnore(GraphNode node, List<GraphNode> list)
+        {
+            if (IsPlayerNode(node))
+                list.Add(node);
+
+            foreach (var child in node.Children)
+            {
+                if (child is GraphNode gn)
+                    CollectPlayerIgnore(gn, list);
+            }
         }
 
         private static void SyncEnteredLeft(GameGraph? graph)
@@ -266,7 +500,7 @@ namespace Virtual3D.World
 
         private static void CollectInteractables(GraphNode node, List<GraphNode> list)
         {
-            if (node.IsActive && node.Interaction)
+            if (node.IsActive && node.IsAimHoverTarget)
                 list.Add(node);
 
             foreach (var child in node.Children)
@@ -280,7 +514,7 @@ namespace Virtual3D.World
         {
             for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
             {
-                if (n.Interaction)
+                if (n.IsAimHoverTarget)
                     return n;
             }
             return null;
@@ -409,7 +643,10 @@ namespace Virtual3D.World
         {
             if (!HasTarget || CurrentTarget == null || font == null || renderer == null || camera == null)
                 return;
-            if (!CurrentTarget.DisplayInteraction)
+            bool showUse = CurrentTarget.Interaction && CurrentTarget.DisplayInteraction;
+            GraphNode? hover = PlayHoverOutlineTarget ?? CurrentTarget;
+            bool showCarry = hover != null && hover.Carryable && ReferenceEquals(hover, CurrentTarget);
+            if (!showUse && !showCarry)
                 return;
             if (viewportSize.X < 1f || viewportSize.Y < 1f)
                 return;
@@ -422,7 +659,9 @@ namespace Virtual3D.World
             if (!TryProjectToScreen(HitPoint, camera, viewportSize, out Vector2 screen))
                 return;
 
-            string text = "Use:" + CurrentTarget.Name;
+            string text = showCarry && !showUse
+                ? "Carry:" + CurrentTarget.Name
+                : "Use:" + CurrentTarget.Name;
             float scale = 1.35f;
             Vector2 measured = font.MeasureString(text, scale);
             Vector2 pos = new Vector2(

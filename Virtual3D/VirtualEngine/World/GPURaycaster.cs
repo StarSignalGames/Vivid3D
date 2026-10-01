@@ -37,6 +37,7 @@ namespace Virtual3D.World
         private readonly int[] _resultScratch = new int[2];
         private readonly int[] _diagScratch = new int[32];
         private bool _queueNeedsFinish;
+        private int _nextInstanceId = 1;
 
         private class MeshBuffers
         {
@@ -457,6 +458,8 @@ __kernel void raycast_batch_kernel(
                     {
                         var sub = comps.GetRange(i, Math.Min(comps.Count - i, _maxInsts));
                         RunBatchKernel(buffers, sub, rCount);
+                        // Finish before next instance upload — shared _instBuffer.
+                        _cl.Finish(_queue);
                     }
                 }
 
@@ -600,6 +603,8 @@ __kernel void raycast_batch_kernel(
                 {
                     int count = Math.Min(insts.Length - i, _maxInsts);
                     RunOverlayKernel(group.Buffers, insts, i, count, nRays);
+                    // Finish before next instance upload — shared _instBuffer.
+                    _cl.Finish(_queue);
                 }
             }
 
@@ -826,7 +831,7 @@ __kernel void raycast_batch_kernel(
         }
 
         public RayCastHit RayCast(GameGraph graph, Vector3 start, Vector3 end)
-            => RayCast(graph, start, end, ignoreNodes: null, ignoreSubtrees: true, includeSkeletalMeshes: true);
+            => RayCast(graph, start, end, ignoreNodes: null, ignoreSubtrees: true, includeSkeletalMeshes: true, collectAllStaticMeshes: false, injectInteractableMeshes: false);
 
         public RayCastHit RayCast(
             GameGraph graph,
@@ -834,7 +839,9 @@ __kernel void raycast_batch_kernel(
             Vector3 end,
             IReadOnlyCollection<GraphNode>? ignoreNodes,
             bool ignoreSubtrees = true,
-            bool includeSkeletalMeshes = true)
+            bool includeSkeletalMeshes = true,
+            bool collectAllStaticMeshes = false,
+            bool injectInteractableMeshes = false)
         {
             if (!_isInitialized || _kernel == 0) {
                 MeshPickDebug.Line("GPURaycaster not initialized — abort");
@@ -848,12 +855,17 @@ __kernel void raycast_batch_kernel(
             else return RayCastHit.Miss;
 
             MeshPickDebug.Section("GPURaycaster (OpenCL)");
-            MeshPickDebug.Line(includeSkeletalMeshes
-                ? "Static → OpenCL | Skeletal → CPU posed triangles"
-                : "Static only → OpenCL");
+            MeshPickDebug.Line(collectAllStaticMeshes
+                ? "All statics → OpenCL (no BVH)"
+                : injectInteractableMeshes
+                    ? "BVH + interactable inject → OpenCL"
+                    : includeSkeletalMeshes
+                        ? "Static → OpenCL | Skeletal → CPU posed triangles"
+                        : "Static only → OpenCL");
 
             _componentRegistry.Clear();
-            graph.CollectPickCandidates(start, dir, maxDist, _pickCandidates, ignoreNodes, ignoreSubtrees, includeSkeletalMeshes);
+            _nextInstanceId = 1;
+            graph.CollectPickCandidates(start, dir, maxDist, _pickCandidates, ignoreNodes, ignoreSubtrees, includeSkeletalMeshes, collectAllStaticMeshes, injectInteractableMeshes);
 
             if (_pickCandidates.Count == 0)
             {
@@ -866,16 +878,8 @@ __kernel void raycast_batch_kernel(
 
             if (includeSkeletalMeshes)
             {
-                foreach (var comp in _pickCandidates)
-                {
-                    if (comp is not SkeletalMeshComponent)
-                        continue;
-
-                    MeshPickDebug.Section($"Picking skeletal '{comp.Owner?.Name ?? "?"}'");
-                    var skinnedHit = MeshPickUtility.IntersectComponent(comp, start, dir, maxDist);
-                    if (skinnedHit.Hit && skinnedHit.Distance < best.Distance)
-                        best = skinnedHit;
-                }
+                // Skeletal GPU skin pick is not on the OpenCL path yet. CPU posed-triangle
+                // picking is retired (AllowCpuMeshPick=false) — skeletal aim/pick misses.
             }
 
             _gpuCollidables.Clear();
@@ -896,12 +900,13 @@ __kernel void raycast_batch_kernel(
                 return best.Hit ? best : RayCastHit.Miss;
 
             _gpuCollidables.Sort((a, b) => a.TAABB.CompareTo(b.TAABB));
-
-            ResetResultBuffers();
             GroupCollidablesByMesh(_gpuCollidables);
 
+            // CRITICAL: each mesh bucket must Finish before the next write to the shared
+            // instance buffer. Queuing all buckets then Finish once let later WriteBuffer
+            // overwrite earlier kernels' instance data — wrong NodeId/matrix → Use flickered
+            // between crate and rifle (or any two meshes).
             _cpuFallback.Clear();
-            _queueNeedsFinish = false;
             foreach (var bucket in _meshBuckets)
             {
                 if (bucket.Count == 0) continue;
@@ -909,53 +914,32 @@ __kernel void raycast_batch_kernel(
                 for (int i = 0; i < bucket.Count; i += _maxInsts)
                 {
                     int count = Math.Min(bucket.Count - i, _maxInsts);
-                    QueueRayCastMeshBatch(buffers, bucket, i, count, start, dir);
+                    ResetResultBuffers();
+                    if (!QueueRayCastMeshBatch(buffers, bucket, i, count, start, dir))
+                        continue;
+                    FinishQueue();
+
+                    float t = as_float(_resultScratch[0]);
+                    int nid = _resultScratch[1];
+                    if (nid == -1 || t >= maxDist)
+                        continue;
+                    if (!_componentRegistry.TryGetValue(nid, out var hitComp))
+                        continue;
+                    if (best.Hit && t >= best.Distance)
+                        continue;
+
+                    best = new RayCastHit
+                    {
+                        Hit = true,
+                        Distance = t,
+                        Position = start + dir * t,
+                        HitNode = MeshPickUtility.ResolveSelectionNode(hitComp),
+                        HitComponent = hitComp
+                    };
                 }
             }
 
-            FinishQueue();
-
-            float t = as_float(_resultScratch[0]);
-            int nid = _resultScratch[1];
-
-            if (nid != -1 && t < maxDist && _componentRegistry.TryGetValue(nid, out var hitComp))
-            {
-                var gpuHit = new RayCastHit
-                {
-                    Hit = true,
-                    Distance = t,
-                    Position = start + dir * t,
-                    HitNode = MeshPickUtility.ResolveSelectionNode(hitComp),
-                    HitComponent = hitComp
-                };
-                if (!best.Hit || gpuHit.Distance < best.Distance)
-                    best = gpuHit;
-            }
-
-            // Always CPU-test collidables whose AABB starts closer than the OpenCL hit.
-            // OpenCL can return a farther instance (bad inverse / non-uniform scale T).
-            float acceptT = best.Hit ? best.Distance : maxDist;
-            foreach (var col in _cpuFallback)
-            {
-                var cpuHit = MeshPickUtility.IntersectComponent(col.Comp, start, dir, acceptT);
-                if (cpuHit.Hit && cpuHit.Distance < best.Distance)
-                {
-                    best = cpuHit;
-                    acceptT = best.Distance;
-                }
-            }
-            foreach (var col in _gpuCollidables)
-            {
-                if (col.TAABB >= acceptT)
-                    continue;
-                var cpuHit = MeshPickUtility.IntersectComponent(col.Comp, start, dir, acceptT);
-                if (cpuHit.Hit && cpuHit.Distance < best.Distance)
-                {
-                    best = cpuHit;
-                    acceptT = best.Distance;
-                }
-            }
-
+            // CPU mesh accuracy retests retired — OpenCL result is authoritative.
             return best.Hit ? best : RayCastHit.Miss;
         }
 
@@ -1023,7 +1007,7 @@ __kernel void raycast_batch_kernel(
 
 
 
-        private void QueueRayCastMeshBatch(MeshBuffers mb, List<Collidable> bucket, int offset, int count, Vector3 start, Vector3 dir)
+        private bool QueueRayCastMeshBatch(MeshBuffers mb, List<Collidable> bucket, int offset, int count, Vector3 start, Vector3 dir)
         {
             EnsureInstanceBufferCapacity(count);
 
@@ -1032,7 +1016,9 @@ __kernel void raycast_batch_kernel(
             {
                 var col = bucket[offset + i];
                 var comp = col.Comp;
-                int id = comp.GetHashCode();
+                // Stable per-cast ids — Object.GetHashCode collisions remapped the wrong mesh
+                // and made Interaction Use-prompts flicker between targets / null.
+                int id = _nextInstanceId++;
                 Matrix4 world = MeshPickUtility.GetPickWorldMatrix(comp);
                 if (!MeshPickUtility.TryInvertWorld(world, out Matrix4 inv))
                 {
@@ -1051,10 +1037,11 @@ __kernel void raycast_batch_kernel(
             }
 
             if (gpuCount == 0)
-                return;
+                return false;
 
+            // Blocking write so the kernel cannot race a later bucket's instance upload.
             fixed (GPUInstance* pI = _hostInstBuffer)
-                _cl.EnqueueWriteBuffer(_queue, _instBuffer, false, 0, (nuint)(sizeof(GPUInstance) * gpuCount), pI, 0, null, null);
+                _cl.EnqueueWriteBuffer(_queue, _instBuffer, true, 0, (nuint)(sizeof(GPUInstance) * gpuCount), pI, 0, null, null);
 
             Vector4 rs = new Vector4(start, 1.0f);
             Vector4 rd = new Vector4(dir, 0.0f);
@@ -1088,6 +1075,7 @@ __kernel void raycast_batch_kernel(
 
             _cl.EnqueueNdrangeKernel(_queue, _kernel, 1, null, &gS, &lS, 0, null, null);
             _queueNeedsFinish = true;
+            return true;
         }
 
         private MeshBuffers GetMeshBuffers(Mesh mesh)

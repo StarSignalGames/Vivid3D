@@ -576,7 +576,11 @@ namespace VirtualEditor.UI
             {
                 Vector2 localMouse = GetHitLocalMouse();
                 if (TryHitRow(localMouse, out T? clickedItem, out _))
-                    OnRightClick?.Invoke(clickedItem!, GameInput.MousePosition);
+                {
+                    // Menu Position is in OwnerUI space (same as ContainsScreenPoint dismiss).
+                    Vector2 menuPos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                    OnRightClick?.Invoke(clickedItem!, menuPos);
+                }
             }
         }
 

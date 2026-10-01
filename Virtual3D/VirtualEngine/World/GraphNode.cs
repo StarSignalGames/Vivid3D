@@ -121,6 +121,8 @@ namespace Virtual3D.World
         private bool _environmentMapping = true;
         private bool _castShadows = true;
         private bool _interaction;
+        private bool _carryable;
+        private bool _pickupable;
 
         [ShowInEditor]
         [Category("Rendering")]
@@ -271,6 +273,36 @@ namespace Virtual3D.World
         [Category("Interaction")]
         [Description("Show the Use prompt when this interactable is under the crosshair.")]
         public bool DisplayInteraction { get; set; } = true;
+
+        /// <summary>
+        /// When true, the player can grab/carry this node (play-mode hover outline when aimed).
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("Player can carry this node. In play mode, aiming at it draws a selection outline.")]
+        public bool Carryable
+        {
+            get => _carryable;
+            set => _carryable = value;
+        }
+
+        /// <summary>
+        /// When true, this node is a world pickup (inventory). Play-mode hover outline when aimed.
+        /// </summary>
+        [ShowInEditor]
+        [Category("Interaction")]
+        [Description("World pickup item. In play mode, aiming at it draws a selection outline.")]
+        public bool Pickupable
+        {
+            get => _pickupable;
+            set => _pickupable = value;
+        }
+
+        /// <summary>True when center-aim should track this node for Use and/or hover outline.</summary>
+        public bool IsAimHoverTarget => Interaction || Carryable || Pickupable;
+
+        /// <summary>True when play mode should draw the Deus Ex-style hover outline on this node.</summary>
+        public bool WantsPlayHoverOutline => Carryable || Pickupable;
 
         /// <summary>Cached local-space convex hull faces for <see cref="InteractionCollisionType.Convex"/> picking.</summary>
         internal Vector3[]? InteractionHullLocalFaces;

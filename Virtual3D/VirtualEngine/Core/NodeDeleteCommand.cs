@@ -32,7 +32,8 @@ namespace Virtual3D.Core
 
             if (_parent != null)
                 _parent.RemoveChild(_node);
-            else
+            // Attach can leave a former root still listed in Roots after parenting.
+            if (_graph.Roots.Contains(_node))
                 _graph.RemoveRoot(_node);
 
             _graph.IsDirty = true;

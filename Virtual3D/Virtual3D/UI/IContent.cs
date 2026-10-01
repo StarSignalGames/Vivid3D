@@ -52,6 +52,8 @@ namespace VirtualEditor.UI
         private readonly object _watcherLock = new object();
         private volatile bool _watcherRefreshPending;
         private double _watcherDebounce;
+        private IToolBar _favBar = null!;
+        private const float FavBarHeight = 34f;
 
         public IContent()
         {
@@ -109,6 +111,18 @@ namespace VirtualEditor.UI
             contentToolBar.AddTool(_btnFilter);
 
             ToolBar = contentToolBar;
+
+            _favBar = new IToolBar
+            {
+                Size = new Vector2(100, FavBarHeight),
+                PaddingLeft = 6f,
+                PaddingRight = 6f,
+                PaddingTop = 3f,
+                Interval = 4f,
+                AutoSizeTools = false,
+                Name = "ContentFavoritesBar"
+            };
+            _favBar.IsVisible = false;
 
             _folderProvider = new ContentFolderTreeProvider();
             _folderTree = new IGenericTreeView<DirectoryInfo>
@@ -203,6 +217,7 @@ namespace VirtualEditor.UI
             };
             _splitter.Control1 = _treeScroll;
             _splitter.Control2 = _gridScroll;
+            AddChild(_favBar);
             AddChild(_splitter);
 
             // Installed layouts live under Program Files — keep thumbnail cache in LocalAppData.
@@ -211,6 +226,7 @@ namespace VirtualEditor.UI
             LoadThumbnailIndex();
 
             RebuildFolderTreeRoot();
+            RebuildFavoritesBar();
             Refresh();
             BindPathWatcher(_currentPath);
             ScriptManager.Instance.OnScriptsReloaded += Refresh;
@@ -337,20 +353,32 @@ namespace VirtualEditor.UI
                 _currentPath = ResolveRememberedFolder();
                 _grid.CurrentPath = _currentPath;
                 RebuildFolderTreeRoot();
+                RebuildFavoritesBar();
                 Refresh();
                 BindPathWatcher(_currentPath);
             }
 
-            // Fill the window content area with the folder tree | grid splitter.
+            // Fill the window content area: favorites strip (if any) then folder tree | grid.
             if (_scrollContainer != null)
             {
                 float paneW = Math.Max(1f, _scrollContainer.Size.X);
                 float paneH = Math.Max(1f, _scrollContainer.Size.Y);
-                if (Math.Abs(_splitter.Size.X - paneW) >= 1f || Math.Abs(_splitter.Size.Y - paneH) >= 1f
-                    || _splitter.Position != Vector2.Zero)
+                float favH = _favBar.IsVisible ? FavBarHeight : 0f;
+
+                if (_favBar.IsVisible)
                 {
-                    _splitter.Position = Vector2.Zero;
-                    _splitter.Size = new Vector2(paneW, paneH);
+                    _favBar.Position = Vector2.Zero;
+                    if (Math.Abs(_favBar.Size.X - paneW) >= 1f || Math.Abs(_favBar.Size.Y - favH) >= 1f)
+                        _favBar.Size = new Vector2(paneW, favH);
+                }
+
+                float splitY = favH;
+                float splitH = Math.Max(1f, paneH - favH);
+                if (Math.Abs(_splitter.Size.X - paneW) >= 1f || Math.Abs(_splitter.Size.Y - splitH) >= 1f
+                    || Math.Abs(_splitter.Position.Y - splitY) >= 1f || _splitter.Position.X != 0f)
+                {
+                    _splitter.Position = new Vector2(0f, splitY);
+                    _splitter.Size = new Vector2(paneW, splitH);
                 }
 
                 // Default left pane: previous 28% width, 60px narrower (absolute, stays put on resize).
@@ -466,34 +494,118 @@ namespace VirtualEditor.UI
             if (string.IsNullOrEmpty(path))
                 return;
 
-            // Never offer delete/copy on the project root itself.
-            bool isProjectRoot = string.Equals(NormalizeDir(path), _projectRoot, StringComparison.OrdinalIgnoreCase);
-            if (isProjectRoot)
-                return;
-
             if (!IsUnderProjectRoot(path))
                 return;
+
+            bool isProjectRoot = string.Equals(NormalizeDir(path), _projectRoot, StringComparison.OrdinalIgnoreCase);
 
             if (_contextMenu == null)
                 _contextMenu = new IVerticalMenu();
 
             _contextMenu.ClearChildren();
-            _contextMenu.AddItem(new IMenuItem(Loc.T("Copy"), () =>
+
+            // Folders only — never favorite files.
+            if (isFolder)
             {
-                GameUI.ActiveContextMenu = null;
-                CopyPathEntry(path, isFolder);
-            }));
-            _contextMenu.AddItem(new IMenuItem(Loc.T("Delete"), () =>
+                bool isFav = ContentBrowserFavorites.Contains(_projectRoot, path);
+                if (isFav)
+                {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Remove from Favs"), () =>
+                    {
+                        GameUI.ActiveContextMenu = null;
+                        if (ContentBrowserFavorites.Remove(_projectRoot, path))
+                            RebuildFavoritesBar();
+                    }));
+                }
+                else
+                {
+                    _contextMenu.AddItem(new IMenuItem(Loc.T("Add to Favs"), () =>
+                    {
+                        GameUI.ActiveContextMenu = null;
+                        if (ContentBrowserFavorites.Add(_projectRoot, path))
+                            RebuildFavoritesBar();
+                    }));
+                }
+            }
+
+            // Never offer copy/delete on the project root itself.
+            if (!isProjectRoot)
             {
-                GameUI.ActiveContextMenu = null;
-                DeletePathEntry(path, isFolder);
-            }));
+                if (_contextMenu.Children.Count > 0)
+                    _contextMenu.AddSeparator();
+
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Copy"), () =>
+                {
+                    GameUI.ActiveContextMenu = null;
+                    CopyPathEntry(path, isFolder);
+                }));
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Delete"), () =>
+                {
+                    GameUI.ActiveContextMenu = null;
+                    DeletePathEntry(path, isFolder);
+                }));
+            }
+
+            if (_contextMenu.Children.Count == 0)
+                return;
 
             if (OwnerUI != null && !OwnerUI.Roots.Contains(_contextMenu))
                 OwnerUI.AddControl(_contextMenu);
 
             _contextMenu.Open(screenPos);
             _contextMenu.Focus();
+        }
+
+        private void RebuildFavoritesBar()
+        {
+            _favBar.ClearChildren();
+
+            var relatives = ContentBrowserFavorites.GetRelativeFolders(_projectRoot);
+            if (relatives.Count == 0 || string.IsNullOrEmpty(_projectRoot))
+            {
+                _favBar.IsVisible = false;
+                return;
+            }
+
+            var font = GameUI.CurrentFont;
+            foreach (string rel in relatives)
+            {
+                string? abs = ContentBrowserFavorites.ToAbsolute(_projectRoot, rel);
+                if (string.IsNullOrEmpty(abs) || !Directory.Exists(abs))
+                {
+                    ContentBrowserFavorites.Remove(_projectRoot, rel);
+                    continue;
+                }
+
+                string label = string.Equals(rel, ".", StringComparison.Ordinal)
+                    ? (Path.GetFileName(_projectRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                       ?? Loc.T("Project"))
+                    : Path.GetFileName(rel.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrEmpty(label))
+                    label = rel;
+
+                string captureAbs = abs;
+                string captureRel = rel;
+                var chip = new ContentFavoriteChip
+                {
+                    Label = label,
+                    Icon = ProceduralIcons.Folder32,
+                    Tooltip = Loc.Tf("{0}\nClick to open · Right-click to remove", captureRel)
+                };
+                chip.RecalcWidths(font);
+                chip.OnClick = () => NavigateTo(captureAbs);
+                chip.OnRightClick = () =>
+                {
+                    if (ContentBrowserFavorites.Remove(_projectRoot, captureAbs)
+                        || ContentBrowserFavorites.Remove(_projectRoot, captureRel))
+                        RebuildFavoritesBar();
+                };
+                _favBar.AddTool(chip);
+            }
+
+            _favBar.IsVisible = _favBar.Children.Count > 0;
+            if (_favBar.IsVisible)
+                _favBar.Relayout();
         }
 
         private void CopyPathEntry(string path, bool isFolder)

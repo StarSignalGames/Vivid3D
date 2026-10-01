@@ -1449,6 +1449,8 @@ namespace Virtual3D.Core
                 InteractionCollision = source.InteractionCollision,
                 UseOnce = source.UseOnce,
                 DisplayInteraction = source.DisplayInteraction,
+                Carryable = source.Carryable,
+                Pickupable = source.Pickupable,
                 PhysicsType = source.PhysicsType,
                 IsStatic = source.IsStatic,
                 Friction = source.Friction,

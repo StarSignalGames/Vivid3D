@@ -14,120 +14,150 @@ using VirtualEditor;
 
 namespace VirtualEditor.Rendering
 {
-    /// <summary>
-    /// Editor-only depth-edge outline: renders an isolated depth buffer for the selected node,
-    /// then composites a green edge outline onto the color buffer.
-    /// </summary>
-    public sealed unsafe class EditorSelectionOutline : IDisposable
-    {
-        private const int MaxSelectedEntities = 256;
-        public const int MaxOutlineEntities = MaxSelectedEntities;
-        private const float DefaultDepthThreshold = 0.0525f;
-        private const float SelectionDepthClear = 10000.0f;
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct OutlinePushConstants
-        {
-            public Vector2 InvResolution;
-            public float DepthThreshold;
-            public float DepthClear;
-            public Vector4 OutlineColor;
-        }
-
-        private Pipeline _pipeline;
-        private PipelineLayout _pipelineLayout;
-        private DescriptorSetLayout _descriptorLayout;
-        private DescriptorSet _descriptorSet;
-        private readonly DescriptorSet[] _descriptorSets = new DescriptorSet[2];
-        private Sampler _sampler;
-        private bool _initialized;
-        private readonly int[] _collectScratch = new int[MaxSelectedEntities];
-
-        private VkImage _selectionDepthImage;
-        private DeviceMemory _selectionDepthMemory;
-        private ImageView _selectionDepthView;
-        private VkImage _selectionDepthStencilImage;
-        private DeviceMemory _selectionDepthStencilMemory;
-        private ImageView _selectionDepthStencilView;
-        private int _selectionDepthWidth;
-        private int _selectionDepthHeight;
-        private Silk.NET.Vulkan.ImageLayout _selectionDepthStencilLayout = Silk.NET.Vulkan.ImageLayout.Undefined;
-
-        public Vector4 OutlineColor { get; set; } = new Vector4(0.1f, 1.0f, 0.2f, 1.0f);
-        public float DepthThreshold { get; set; } = DefaultDepthThreshold;
-
-        public void CollectEntityIds(List<int> destination)
-        {
-            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
-                return;
-
-            int count = ResolveOutlineEntityIds(_collectScratch);
-            for (int i = 0; i < count; i++)
-                destination.Add(_collectScratch[i]);
-        }
-
         /// <summary>
-        /// Record selection depth + outline compute into the in-flight command buffer.
-        /// Prefer calling this on HDR after post-process (or on the non-PP path before ACES)
-        /// so bloom/anamorphic streaks do not smear the outline color.
+        /// Depth-edge outline: editor selection in edit mode, or play-mode hover for
+        /// <see cref="GraphNode.Carryable"/> / <see cref="GraphNode.Pickupable"/> aim targets.
         /// </summary>
-        public void RecordInCommandBuffer(CommandBuffer cmd, Matrix4 view, Matrix4 proj, int frameIdx, List<int> selectedEntityIds)
+        public sealed unsafe class EditorSelectionOutline : IDisposable
         {
-            if (selectedEntityIds.Count == 0 || ProjectInfo.CurrentRunMode == RunMode.Playing)
-                return;
+            private const int MaxSelectedEntities = 256;
+            public const int MaxOutlineEntities = MaxSelectedEntities;
+            private const float DefaultDepthThreshold = 0.0525f;
+            private const float SelectionDepthClear = 10000.0f;
 
-            var rt = VulkanRTManager.Current;
-            if (rt == null)
-                return;
-
-            if (!_initialized)
-                InitPipelines(rt);
-
-            int width = rt.RenderWidth;
-            int height = rt.RenderHeight;
-            if (width <= 0 || height <= 0)
-                return;
-
-            EnsureSelectionDepthTargets(rt, width, height, cmd);
-
-            // Same HDR target the raster pass just shaded (R16G16B16A16). Hybrid is composed
-            // later and would wipe an outline written there from this command buffer.
-            VkImage colorImage = rt.RenderColorImage;
-            ImageView colorView = rt.RenderColorView;
-            if (colorImage.Handle == 0 || colorView.Handle == 0 ||
-                _selectionDepthView.Handle == 0 || _sampler.Handle == 0)
-                return;
-
-            int dsIdx = frameIdx & 1;
-            if (_descriptorSets[dsIdx].Handle == 0)
-                return;
-
-            var raster = VulkanRasterManager.Instance;
-            var registry = GameRenderer.Current?.World?.Registry;
-
-            EnsureSelectionDepthStencilAttachmentLayout(cmd, rt);
-
-            raster.RenderEditorSelectionDepth(
-                cmd,
-                CollectionsMarshal.AsSpan(selectedEntityIds),
-                _selectionDepthView,
-                _selectionDepthImage,
-                _selectionDepthStencilImage,
-                _selectionDepthStencilView,
-                view,
-                proj,
-                registry,
-                dsIdx);
-
-            UpdateDescriptors(rt, colorView, dsIdx);
-
-            var push = new OutlinePushConstants
+            [StructLayout(LayoutKind.Sequential)]
+            private struct OutlinePushConstants
             {
-                InvResolution = new Vector2(1.0f / width, 1.0f / height),
-                DepthThreshold = DepthThreshold,
-                DepthClear = SelectionDepthClear,
-                OutlineColor = OutlineColor
-            };
+                public Vector2 InvResolution;
+                public float DepthThreshold;
+                public float DepthClear;
+                public Vector4 OutlineColor;
+                public float EdgeRadius;
+                public float Pad0;
+                public float Pad1;
+                public float Pad2;
+            }
+
+            private Pipeline _pipeline;
+            private PipelineLayout _pipelineLayout;
+            private DescriptorSetLayout _descriptorLayout;
+            private DescriptorSet _descriptorSet;
+            private readonly DescriptorSet[] _descriptorSets = new DescriptorSet[2];
+            private Sampler _sampler;
+            private bool _initialized;
+            private readonly int[] _collectScratch = new int[MaxSelectedEntities];
+
+            private VkImage _selectionDepthImage;
+            private DeviceMemory _selectionDepthMemory;
+            private ImageView _selectionDepthView;
+            private VkImage _selectionDepthStencilImage;
+            private DeviceMemory _selectionDepthStencilMemory;
+            private ImageView _selectionDepthStencilView;
+            private int _selectionDepthWidth;
+            private int _selectionDepthHeight;
+            private Silk.NET.Vulkan.ImageLayout _selectionDepthStencilLayout = Silk.NET.Vulkan.ImageLayout.Undefined;
+
+            public Vector4 OutlineColor { get; set; } = new Vector4(0.1f, 1.0f, 0.2f, 1.0f);
+            public Vector4 PlayHoverOutlineColor { get; set; } = new Vector4(0.95f, 0.9f, 0.35f, 1.0f);
+            public float DepthThreshold { get; set; } = DefaultDepthThreshold;
+            /// <summary>Neighbor sample radius in pixels. Editor stays at 1; play hover uses 2 (~2× thicker).</summary>
+            public float PlayHoverEdgeRadius { get; set; } = 2f;
+
+            public void CollectEntityIds(List<int> destination)
+            {
+                if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                {
+                    CollectPlayHoverEntityIds(destination);
+                    return;
+                }
+
+                int count = ResolveOutlineEntityIds(_collectScratch);
+                for (int i = 0; i < count; i++)
+                    destination.Add(_collectScratch[i]);
+            }
+
+            private void CollectPlayHoverEntityIds(List<int> destination)
+            {
+                GraphNode? target = NodeInteractionSystem.PlayHoverOutlineTarget
+                    ?? NodeInteractionSystem.CurrentTarget;
+                if (target == null || !target.IsActive || !target.WantsPlayHoverOutline)
+                    return;
+
+                int count = CollectRenderableEntityIds(target, _collectScratch);
+                for (int i = 0; i < count; i++)
+                    destination.Add(_collectScratch[i]);
+            }
+
+            /// <summary>
+            /// Record selection depth + outline compute into the in-flight command buffer.
+            /// Prefer calling this on HDR after post-process (or on the non-PP path before ACES)
+            /// so bloom/anamorphic streaks do not smear the outline color.
+            /// </summary>
+            public void RecordInCommandBuffer(CommandBuffer cmd, Matrix4 view, Matrix4 proj, int frameIdx, List<int> selectedEntityIds)
+            {
+                if (selectedEntityIds.Count == 0)
+                    return;
+
+                var rt = VulkanRTManager.Current;
+                if (rt == null)
+                    return;
+
+                if (!_initialized)
+                    InitPipelines(rt);
+
+                int width = rt.RenderWidth;
+                int height = rt.RenderHeight;
+                if (width <= 0 || height <= 0)
+                    return;
+
+                EnsureSelectionDepthTargets(rt, width, height, cmd);
+
+                // Same HDR target the raster pass just shaded (R16G16B16A16). Hybrid is composed
+                // later and would wipe an outline written there from this command buffer.
+                VkImage colorImage = rt.RenderColorImage;
+                ImageView colorView = rt.RenderColorView;
+                if (colorImage.Handle == 0 || colorView.Handle == 0 ||
+                    _selectionDepthView.Handle == 0 || _sampler.Handle == 0)
+                    return;
+
+                int dsIdx = frameIdx & 1;
+                if (_descriptorSets[dsIdx].Handle == 0)
+                    return;
+
+                var raster = VulkanRasterManager.Instance;
+                var registry = GameRenderer.Current?.World?.Registry;
+
+                EnsureSelectionDepthStencilAttachmentLayout(cmd, rt);
+
+                raster.RenderEditorSelectionDepth(
+                    cmd,
+                    CollectionsMarshal.AsSpan(selectedEntityIds),
+                    _selectionDepthView,
+                    _selectionDepthImage,
+                    _selectionDepthStencilImage,
+                    _selectionDepthStencilView,
+                    view,
+                    proj,
+                    registry,
+                    dsIdx);
+
+                UpdateDescriptors(rt, colorView, dsIdx);
+
+                Vector4 color = ProjectInfo.CurrentRunMode == RunMode.Playing
+                    ? PlayHoverOutlineColor
+                    : OutlineColor;
+                float edgeRadius = ProjectInfo.CurrentRunMode == RunMode.Playing
+                    ? PlayHoverEdgeRadius
+                    : 1f;
+
+                var push = new OutlinePushConstants
+                {
+                    InvResolution = new Vector2(1.0f / width, 1.0f / height),
+                    DepthThreshold = DepthThreshold,
+                    DepthClear = SelectionDepthClear,
+                    OutlineColor = color,
+                    EdgeRadius = edgeRadius
+                };
 
             var barriers = stackalloc ImageMemoryBarrier[2];
             barriers[0] = new ImageMemoryBarrier

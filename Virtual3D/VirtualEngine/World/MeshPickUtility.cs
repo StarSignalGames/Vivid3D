@@ -237,6 +237,12 @@ namespace Virtual3D.World
             MeshPickDebug.Line($"Posed world AABB min=({wMin.X:F3},{wMin.Y:F3},{wMin.Z:F3}) max=({wMax.X:F3},{wMax.Y:F3},{wMax.Z:F3})");
         }
 
+        /// <summary>
+        /// When false (default), <see cref="IntersectComponent"/> returns miss — scene mesh
+        /// picking must use OpenCL. Temporarily set true only for editor gizmo overlays.
+        /// </summary>
+        public static bool AllowCpuMeshPick { get; set; }
+
         public static RayCastHit IntersectComponent(
             NodeComponent comp,
             Vector3 worldStart,
@@ -244,6 +250,8 @@ namespace Virtual3D.World
             float maxDist)
         {
             var miss = new RayCastHit { Hit = false, Distance = float.MaxValue };
+            if (!AllowCpuMeshPick)
+                return miss;
             if (comp.Owner == null)
                 return miss;
 
@@ -500,6 +508,45 @@ namespace Virtual3D.World
             aabb.Min -= new Vector3(BroadPhasePad);
             aabb.Max += new Vector3(BroadPhasePad);
             return aabb;
+        }
+
+        /// <summary>
+        /// Ray vs oriented mesh bounds: transform the ray into the node's local space and
+        /// test <paramref name="localAabb"/> (Bevy / OpenGL-tutorial OBB pattern). World-space
+        /// AABB after rotation is too loose (open crate lid still covers the crate floor).
+        /// </summary>
+        public static bool RayOrientedLocalAabb(
+            Vector3 worldOrigin,
+            Vector3 worldDir,
+            Matrix4 worldMatrix,
+            BoundingBox localAabb,
+            float maxDist,
+            out float worldDistance,
+            out Vector3 worldHit)
+        {
+            worldDistance = float.MaxValue;
+            worldHit = Vector3.Zero;
+            if (!TryInvertWorld(worldMatrix, out Matrix4 inv))
+                return false;
+
+            Vector3 localOrigin = Vector3.TransformPosition(worldOrigin, inv);
+            Vector3 localDir = Vector3.TransformVector(worldDir, inv);
+            float scale = localDir.Length;
+            if (scale < 1e-12f)
+                return false;
+            localDir /= scale;
+
+            if (!GameMaths.RayAABBIntersect(localOrigin, localDir, localAabb, out float tLocal)
+                || tLocal < 0f)
+                return false;
+
+            float worldT = tLocal / scale;
+            if (worldT > maxDist)
+                return false;
+
+            worldDistance = worldT;
+            worldHit = worldOrigin + worldDir * worldT;
+            return true;
         }
 
         public static BoundingBox ComputeWorldBounds(SkeletalMeshComponent sk, Mesh mesh)

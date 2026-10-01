@@ -1473,7 +1473,9 @@ namespace Virtual3D.Draw
 
             if (graph != null)
             {
+                PlayPathProfiler.Begin("Play:AnimMatrices");
                 graph.UpdateAnimationMatrices();
+                PlayPathProfiler.End("Play:AnimMatrices");
 
                 bool structureDirty = graph.StructureDirty;
                 bool graphDirty = graph.IsDirty;
@@ -1481,7 +1483,9 @@ namespace Virtual3D.Draw
                     graph.IsDirty = false;
 
                 // Sync animated transforms / skeletal state into ECS every frame (cheap).
+                PlayPathProfiler.Begin("Play:BakeToECS");
                 graph.BakeToECS(_ecsWorld.Registry);
+                PlayPathProfiler.End("Play:BakeToECS");
 
                 if (structureDirty)
                 {
@@ -1513,12 +1517,16 @@ namespace Virtual3D.Draw
 
             // 1. Perform ECS culling and updates synchronously on Gameplay/Main thread
             Profiler.BeginSample("CPU: ECS Cull + Update");
+            PlayPathProfiler.Begin("Play:ECSCull");
             _ecsWorld.Render(camera);
+            PlayPathProfiler.End("Play:ECSCull");
             Profiler.EndSample("CPU: ECS Cull + Update");
 
             Profiler.BeginSample("CPU: Bone Matrix Update");
+            PlayPathProfiler.Begin("Play:BoneMatrices");
             // Update bone matrices (must be done after waiting because bone buffer is shared)
             rt.UpdateBoneMatrices(_ecsWorld.Registry);
+            PlayPathProfiler.End("Play:BoneMatrices");
             Profiler.EndSample("CPU: Bone Matrix Update");
 
             // After raster manager exists: freeze VFX to the same graph pose BakeToECS just

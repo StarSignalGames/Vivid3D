@@ -189,6 +189,11 @@ namespace Virtual3D.Core
                     AddSample(name, ms);
                     if (name.StartsWith("VK:", StringComparison.Ordinal))
                         AccumulatePass(name, ms, _nativePassMarks.Remove(name));
+                    // CPU / wait samples matter for play vs edit — mirror while playing only.
+                    if (name.StartsWith("CPU:", StringComparison.Ordinal)
+                        || name.StartsWith("Window:", StringComparison.Ordinal)
+                        || name.Equals("Frame Time", StringComparison.Ordinal))
+                        PlayPathProfiler.AddSample(name, ms);
                 }
             }
         }
@@ -216,20 +221,27 @@ namespace Virtual3D.Core
         public static void EndCall(string name)
         {
             long end = Stopwatch.GetTimestamp();
+            double ms = 0;
+            bool recorded = false;
             lock (_lock)
             {
                 if (!_callStarts.TryGetValue(name, out var stack) || stack.Count == 0)
                     return;
 
                 long start = stack.Pop();
-                double ms = (end - start) * 1000.0 / Stopwatch.Frequency;
+                ms = (end - start) * 1000.0 / Stopwatch.Frequency;
 
                 if (!_callProfiles.TryGetValue(name, out var accum))
                     accum = default;
                 accum.Calls++;
                 accum.TotalMs += ms;
                 _callProfiles[name] = accum;
+                recorded = true;
             }
+
+            // Mirror into play-path dump (no-op unless CurrentRunMode == Playing).
+            if (recorded)
+                PlayPathProfiler.AddSample(name, ms);
         }
 
         public static void AddCount(string name, int count = 1)
@@ -329,6 +341,9 @@ namespace Virtual3D.Core
 
         public static void Update()
         {
+            // Play-path dump is outside the profiler lock so it can read/write its own state.
+            PlayPathProfiler.Tick();
+
             lock (_lock)
             {
                 double currentTime = _systemTimer.Elapsed.TotalSeconds;

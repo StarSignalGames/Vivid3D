@@ -1074,8 +1074,13 @@ namespace VirtualEditor.UI
             var sceneCam = GetActiveCamera();
             if (sceneCam != null)
                 CurrentScene.SetActiveCamera(sceneCam);
-            NodeInteractionSystem.UpdateCenterPick(
-                allowClickInput: ProjectInfo.CurrentRunMode == RunMode.Playing);
+
+            // Interaction aim runs after Graph.Update (S3DEditor) so WorldMatrix matches
+            // opened lids / moving props. Do not pick here — UI.Update runs before sim.
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing && ProjectInfo.CurrentRunMode != RunMode.Paused)
+            {
+                NodeInteractionSystem.ResetEnteredState();
+            }
 
             // While a scene file is loading, skip IBL GPU work — concurrent HDR bake +
             // mesh/texture import during Bake has caused ErrorDeviceLost.
@@ -4339,14 +4344,17 @@ namespace VirtualEditor.UI
 
             try
             {
+                PlayPathProfiler.Begin("Play:Render3D");
                 TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
                 if (_useDx12Deferred && _dxCtx != null)
                     GameRenderer.Render(_dxCtx, cam, graph);
                 else if (_rt != null)
                     GameRenderer.Render(_rt, cam, graph);
+                PlayPathProfiler.End("Play:Render3D");
             }
             catch (Exception ex)
             {
+                PlayPathProfiler.End("Play:Render3D");
                 Console.WriteLine($"[SceneView] Deferred 3D: {ex.Message}");
             }
         }

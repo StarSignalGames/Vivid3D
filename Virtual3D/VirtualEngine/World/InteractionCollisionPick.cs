@@ -7,7 +7,9 @@ using Virtual3D.Draw;
 namespace Virtual3D.World
 {
     /// <summary>
-    /// Ray tests against an interactable node using <see cref="GraphNode.InteractionCollision"/>.
+    /// Optional CPU ray tests against Cube interaction volumes.
+    /// Center-screen aim uses OpenCL only (<see cref="NodeInteractionSystem"/>);
+    /// this remains for tools that still need an AABB probe.
     /// </summary>
     public static class InteractionCollisionPick
     {
@@ -39,6 +41,28 @@ namespace Virtual3D.World
                 InteractionCollisionType.Convex => TryHitConvex(node, worldOrigin, dir, maxDist, out distance, out hitPosition),
                 _ => TryHitTris(node, worldOrigin, dir, maxDist, out distance, out hitPosition)
             };
+        }
+
+        /// <summary>AABB / collision-box ray only (no mesh triangles).</summary>
+        public static bool TryHitCubeOnly(
+            GraphNode node,
+            Vector3 worldOrigin,
+            Vector3 worldDir,
+            float maxDist,
+            out float distance,
+            out Vector3 hitPosition)
+        {
+            distance = float.MaxValue;
+            hitPosition = Vector3.Zero;
+            if (node == null || maxDist <= 0f)
+                return false;
+
+            Vector3 dir = worldDir;
+            float lenSq = dir.LengthSquared;
+            if (lenSq < 1e-12f)
+                return false;
+            dir *= 1f / MathF.Sqrt(lenSq);
+            return TryHitCube(node, worldOrigin, dir, maxDist, out distance, out hitPosition);
         }
 
         private static bool TryHitCube(
@@ -78,14 +102,24 @@ namespace Virtual3D.World
             hitPosition = Vector3.Zero;
             bool any = false;
 
-            foreach (var comp in EnumerateMeshComponents(node))
+            // Interactable meshes only — temporarily allow CPU BVH for this scoped test.
+            bool prev = MeshPickUtility.AllowCpuMeshPick;
+            MeshPickUtility.AllowCpuMeshPick = true;
+            try
             {
-                RayCastHit hit = MeshPickUtility.IntersectComponent(comp, origin, dir, maxDist);
-                if (!hit.Hit || hit.Distance >= distance)
-                    continue;
-                distance = hit.Distance;
-                hitPosition = hit.Position;
-                any = true;
+                foreach (var comp in EnumerateMeshComponents(node))
+                {
+                    RayCastHit hit = MeshPickUtility.IntersectComponent(comp, origin, dir, maxDist);
+                    if (!hit.Hit || hit.Distance >= distance)
+                        continue;
+                    distance = hit.Distance;
+                    hitPosition = hit.Position;
+                    any = true;
+                }
+            }
+            finally
+            {
+                MeshPickUtility.AllowCpuMeshPick = prev;
             }
 
             return any;
@@ -140,8 +174,7 @@ namespace Virtual3D.World
 
         private static void EnsureLocalHull(GraphNode node)
         {
-            // Signature is mesh id + vertex count only. The old check copied every vertex
-            // first, so a 35k-face prop paid that walk on every editor and play frame.
+            // Signature is mesh id + vertex count only. Avoid copying every vertex each frame.
             int signature = ComputeHullSignature(node, out int vertexTotal);
             if (signature == node.InteractionHullMeshVertexCount && node.InteractionHullLocalFaces != null)
                 return;
@@ -236,7 +269,6 @@ namespace Virtual3D.World
         {
             if (points.Count <= maxCount)
                 return;
-            // Keep extremes of AABB plus evenly spaced samples for a stable hull.
             BoundingBox box = BoundingBox.FromPoints(points.ToArray());
             var kept = new List<Vector3>(maxCount);
             kept.Add(box.Min);
@@ -277,7 +309,7 @@ namespace Virtual3D.World
                     continue;
                 normal *= 1f / MathF.Sqrt(nLenSq);
 
-                int side = 0; // -1 behind, +1 in front, 0 undecided
+                int side = 0;
                 bool valid = true;
                 for (int p = 0; p < n; p++)
                 {
@@ -299,7 +331,6 @@ namespace Virtual3D.World
                 if (!valid)
                     continue;
 
-                // Orient outward (points behind → normal points out).
                 if (side > 0)
                 {
                     faces.Add(a);
@@ -323,7 +354,6 @@ namespace Virtual3D.World
             bool any = false;
             foreach (var comp in EnumerateMeshComponents(node))
             {
-                // Refresh static AABB from current transform (cheap; keeps Cube mode accurate on movers).
                 if (comp is StaticMeshComponent sm && sm.Mesh != null && comp.Owner != null)
                     comp.WorldAABB = sm.Mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
                 else if (comp is SkeletalMeshComponent sk && sk.Mesh != null)

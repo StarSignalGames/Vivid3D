@@ -623,9 +623,11 @@ namespace Virtual3D.Core
             {
                 RenderFrameDx12(args);
                 Profiler.EndSample("Window: Total Render");
+                PlayPathProfiler.EndFrame();
                 Profiler.EndSample("Frame Time");
                 Profiler.Update();
                 Profiler.BeginSample("Frame Time");
+                PlayPathProfiler.BeginFrame();
                 return;
             }
 
@@ -770,9 +772,11 @@ namespace Virtual3D.Core
                     Console.WriteLine($"[Render] Frame skipped due to device loss: {ex.Message}");
                     Draw.Draw2D.SetDefaultEndSignal(default);
                     Profiler.EndSample("Window: Total Render");
+                    PlayPathProfiler.EndFrame();
                     Profiler.EndSample("Frame Time");
                     Profiler.Update();
                     Profiler.BeginSample("Frame Time");
+                    PlayPathProfiler.BeginFrame();
                     return;
                 }
                 finally
@@ -813,9 +817,11 @@ namespace Virtual3D.Core
                 NotificationManager.Render();
 
             Profiler.EndSample("Window: Total Render");
+            PlayPathProfiler.EndFrame();
             Profiler.EndSample("Frame Time");
             Profiler.Update();
             Profiler.BeginSample("Frame Time");
+            PlayPathProfiler.BeginFrame();
         }
 
         /// <summary>DX12 present path: HAL BeginFrame → UI/scene → EndFrame.</summary>
