@@ -182,7 +182,7 @@ namespace Virtual3D.Core
             public uint VirtualResPointFace { get; set; } = 512;
             public bool HalfResShading { get; set; }
             public bool HalfResResolve { get; set; }
-            public bool ResolveTileSkip { get; set; }
+            public bool ResolveTileSkip { get; set; } = true;
             /// <summary><see cref="GameRenderer.MsaaQuality"/> as int (0/2/4/8).</summary>
             public int SceneMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
             /// <summary><see cref="GameRenderer.MsaaQuality"/> as int (0/2/4/8).</summary>
@@ -193,13 +193,13 @@ namespace Virtual3D.Core
             public float GtaoIntensity { get; set; } = 1.0f;
             public int GtaoQuality { get; set; } = 1;
             public bool GpuDrivenInstances { get; set; } = true;
-            public bool EnableEditorGpuCull { get; set; }
+            public bool EnableEditorGpuCull { get; set; } = true;
             public bool MeshLodEnabled { get; set; } = true;
             public bool OdoEnabled { get; set; } = false;
             public float OdoTargetErrorPixels { get; set; } = 0.5f;
             public float OdoRefineHysteresisPixels { get; set; } = 0.125f;
             public bool DisableCommandCache { get; set; }
-            public bool EnableVolumetricFog { get; set; } = true;
+            public bool EnableVolumetricFog { get; set; } = false;
             public float VolumetricShadowContrast { get; set; } = 1.85f;
             public float VolumetricShadowSoftness { get; set; } = 0.72f;
             public float VolumetricShadowFloor { get; set; } = 0.04f;

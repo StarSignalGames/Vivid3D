@@ -14,23 +14,20 @@ void main() {
     ivec2 outSize = imageSize(uOutputMip);
     if (pos.x >= outSize.x || pos.y >= outSize.y) return;
 
-    // We sample the 4 parent texels from the previous mip level using texelFetch
+    // Closest-depth (min) pyramid for occlusion: an object is occluded only if it
+    // sits behind the nearest surface covering its screen AABB.
     ivec2 srcPos = pos * 2;
     float d0 = texelFetch(uInputMip, srcPos + ivec2(0, 0), 0).r;
     float d1 = texelFetch(uInputMip, srcPos + ivec2(1, 0), 0).r;
     float d2 = texelFetch(uInputMip, srcPos + ivec2(0, 1), 0).r;
     float d3 = texelFetch(uInputMip, srcPos + ivec2(1, 1), 0).r;
 
-    // Filter out skybox depth (values >= 9999.0) when calculating the max occluder depth
-    float v0 = (d0 < 9999.0) ? d0 : 0.0;
-    float v1 = (d1 < 9999.0) ? d1 : 0.0;
-    float v2 = (d2 < 9999.0) ? d2 : 0.0;
-    float v3 = (d3 < 9999.0) ? d3 : 0.0;
+    // Filter skybox sentinel (>= 9999) out of the min.
+    float minDepth = 10000.0;
+    if (d0 < 9999.0) minDepth = min(minDepth, d0);
+    if (d1 < 9999.0) minDepth = min(minDepth, d1);
+    if (d2 < 9999.0) minDepth = min(minDepth, d2);
+    if (d3 < 9999.0) minDepth = min(minDepth, d3);
 
-    float maxDepth = max(max(v0, v1), max(v2, v3));
-    if (maxDepth == 0.0) {
-        maxDepth = 10000.0; // All 4 pixels were skybox
-    }
-
-    imageStore(uOutputMip, pos, vec4(maxDepth, 0.0, 0.0, 0.0));
+    imageStore(uOutputMip, pos, vec4(minDepth, 0.0, 0.0, 0.0));
 }

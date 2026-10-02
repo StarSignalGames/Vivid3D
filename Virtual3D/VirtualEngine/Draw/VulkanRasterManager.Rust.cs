@@ -296,7 +296,7 @@ namespace Virtual3D.Draw
                     VolNear           = VulkanRTManager.VolNear,
                     VolFar            = EffectiveVolFar(),
                     GridSize          = _gridSize,
-                    FroxelGridZ       = Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0,
+                    FroxelGridZ       = EffectiveFroxelGridZ(),
                 },
             };
             return VirtualRustIO.Raster_RecordClusteredLighting(&p) != 0;

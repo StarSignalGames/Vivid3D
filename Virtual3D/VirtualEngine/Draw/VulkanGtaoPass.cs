@@ -17,6 +17,7 @@ namespace Virtual3D.Draw
             public float Radius;
             public float Intensity;
             public int Quality;
+            public uint FrameIndex;
         }
 
         private Pipeline _gtaoPipeline;
@@ -281,7 +282,8 @@ namespace Virtual3D.Draw
                 FullResolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
                 Radius = GameRenderer.GtaoRadius,
                 Intensity = GameRenderer.EnableGtao ? GameRenderer.GtaoIntensity : 0.0f,
-                Quality = GameRenderer.GtaoQuality
+                Quality = GameRenderer.GtaoQuality,
+                FrameIndex = (uint)Math.Max(_frameIndex, 0)
             };
             Hal(cmd).PushConstantsRaw(_gtaoPipelineLayout, ShaderStageFlags.ComputeBit, 0, (uint)sizeof(GtaoPushConstants), &constants);
             Hal(cmd).DispatchRaw((uint)((_rt.RenderWidth / 2 + 7) / 8), (uint)((_rt.RenderHeight / 2 + 7) / 8), 1);

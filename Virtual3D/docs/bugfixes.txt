@@ -1,3 +1,7 @@
+02/10/2026 - Gizmo follow selection: bake GizmoRoots WorldMatrix on selection-only moves (was one click behind green outline)
+02/10/2026 - Idle SceneView: selection/gizmo changes re-record 3D (handles no longer wait for camera move)
+02/10/2026 - Jolt: skip Activate re-sync of physics-driven dynamics after pose copy (stops resting props dancing); Carried layer tables sized to 5
+02/10/2026 - Scene View resize / fullscreen play: 3D no longer stays black (froxel ensure no longer frees views mid-GPU; vol blue-noise recreated after every resize)
 02/10/2026 - After interaction pose tweens, sync moved physics bodies (incl. TriMesh) to Jolt so open CrateTop picks match the lid
 02/10/2026 - ScenePickSystem: reuse one descriptor set per cast (Alloc every pick exhausted the Vulkan pool → crash)
 01/10/2026 - Gizmo translate/rotate/scale: CPU mesh pick re-enabled for handle hits (AllowCpuMeshPick was left false after scene pick rewrite)

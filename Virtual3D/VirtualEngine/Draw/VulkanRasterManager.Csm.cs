@@ -39,6 +39,10 @@ namespace Virtual3D.Draw
 
         private readonly List<Vector3> _cascadeBoundsScratch = new(128);
         private static int _csmDebugCounter;
+        /// <summary>Round-robin clock for far-cascade hybrid updates (Crytek/Flax pattern).</summary>
+        private uint _csmHybridClock;
+        /// <summary>Per shadow-slot × cascade primed bits (force first draw of each cascade).</summary>
+        private readonly uint[] _csmCascadePrimedMask = new uint[MaxShadowSlots];
         private Virtual3D.Graphics.GPUBuffer? _directionalCsmBuffer;
         private readonly DirectionalCsmEntry[] _directionalCsmCpu = new DirectionalCsmEntry[MaxShadowSlots];
         private bool _directionalCsmDirty = true;
@@ -354,6 +358,20 @@ namespace Virtual3D.Draw
             uint atlasTarget = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
             shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlasTarget), 2048, 8192);
 
+            // Light-dir change invalidates cached far cascades (hybrid schedule).
+            if (slot < _lastShadowLightDir.Length
+                && _shadowMapValid[slot]
+                && Vector3.Dot(lightDir, _lastShadowLightDir[slot]) < 0.9999f)
+            {
+                _csmCascadePrimedMask[slot] = 0;
+            }
+            if (slot < _lastShadowLightRes.Length
+                && _shadowMapValid[slot]
+                && _lastShadowLightRes[slot] != shadowRes)
+            {
+                _csmCascadePrimedMask[slot] = 0;
+            }
+
             var map2D = EnsureShadow2DMap(slot, shadowRes);
             var shadowOldLayout = _shadow2DLayouts[slot];
             TransitionImageLayout(cmd, map2D.Image, Format.D32Sfloat, shadowOldLayout, ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
@@ -400,8 +418,21 @@ namespace Virtual3D.Draw
             var cascadeCoveredNear = new float[cascadeCount];
             uint cascadeSize = shadowRes / 2;
 
+            // Seed from last frame so skipped far cascades keep stable VPs (hybrid cache).
+            ref var prevCsm = ref _directionalCsmCpu[slot];
+            cascadeViewProj[0] = prevCsm.CascadeViewProj0;
+            if (cascadeCount > 1) cascadeViewProj[1] = prevCsm.CascadeViewProj1;
+            if (cascadeCount > 2) cascadeViewProj[2] = prevCsm.CascadeViewProj2;
+            if (cascadeCount > 3) cascadeViewProj[3] = prevCsm.CascadeViewProj3;
+
+            uint updateMask = SelectHybridCsmCascadeMask(slot, cascadeCount);
+            _csmHybridClock++;
+
             for (int c = 0; c < cascadeCount; c++)
             {
+                if ((updateMask & (1u << c)) == 0)
+                    continue;
+
                 float nominalNear = c == 0 ? nearPlane : splits[c - 1];
                 // Render overlap into the farther cascade so filtering can blend
                 // before the split instead of switching after it.
@@ -419,12 +450,15 @@ namespace Virtual3D.Draw
                 cascadeViewProj[c] = cascadeViews[c] * cascadeProjs[c];
             }
 
+            // Load previous atlas so skipped cascades keep their depth; clear only updated tiles.
+            bool clearWholeAtlas = updateMask == ((1u << cascadeCount) - 1)
+                || (_csmCascadePrimedMask[slot] & ((1u << cascadeCount) - 1)) != ((1u << cascadeCount) - 1);
             var depthAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
                 ImageView = map2D.DepthView,
                 ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
-                LoadOp = AttachmentLoadOp.Clear,
+                LoadOp = clearWholeAtlas ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
                 StoreOp = AttachmentStoreOp.Store,
                 ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
             };
@@ -439,8 +473,29 @@ namespace Virtual3D.Draw
 
             for (int c = 0; c < cascadeCount; c++)
             {
+                if ((updateMask & (1u << c)) == 0)
+                    continue;
+
                 int col = c % 2;
                 int row = c / 2;
+
+                if (!clearWholeAtlas)
+                {
+                    var clearAttach = new ClearAttachment
+                    {
+                        AspectMask = ImageAspectFlags.DepthBit,
+                        ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) }
+                    };
+                    var clearRect = new ClearRect
+                    {
+                        Rect = new Rect2D(
+                            new Offset2D((int)(col * cascadeSize), (int)(row * cascadeSize)),
+                            new Extent2D(cascadeSize, cascadeSize)),
+                        BaseArrayLayer = 0,
+                        LayerCount = 1
+                    };
+                    _vk.CmdClearAttachments(cmd, 1, &clearAttach, 1, &clearRect);
+                }
 
                 Hal(cmd).BindPipeline(_halShadow2DPipeline);
                 var texDS = _rt.TextureDescriptorSet;
@@ -462,9 +517,24 @@ namespace Virtual3D.Draw
                 };
                 if (!DrawShadowMapIndirect(cmd, push))
                     DrawShadowCastersECS(cmd, push, registry, _rt.CurrentCamPos, csmFar);
+
+                _csmCascadePrimedMask[slot] |= 1u << c;
             }
 
             Hal(cmd).EndRendering();
+
+            // Preserve params for skipped cascades from previous CPU entry.
+            float[] prevWorldTexel = { prevCsm.CascadeParams0.X, prevCsm.CascadeParams1.X, prevCsm.CascadeParams2.X, prevCsm.CascadeParams3.X };
+            float[] prevInvDepth = { prevCsm.CascadeParams0.Y, prevCsm.CascadeParams1.Y, prevCsm.CascadeParams2.Y, prevCsm.CascadeParams3.Y };
+            float[] prevCoveredNear = { prevCsm.CascadeParams0.Z, prevCsm.CascadeParams1.Z, prevCsm.CascadeParams2.Z, prevCsm.CascadeParams3.Z };
+            for (int c = 0; c < cascadeCount; c++)
+            {
+                if ((updateMask & (1u << c)) != 0)
+                    continue;
+                cascadeWorldTexel[c] = prevWorldTexel[c];
+                cascadeInvDepthRange[c] = prevInvDepth[c];
+                cascadeCoveredNear[c] = prevCoveredNear[c];
+            }
 
             ref var csmEntry = ref _directionalCsmCpu[slot];
             csmEntry.CascadeViewProj0 = cascadeViewProj[0];
@@ -511,6 +581,28 @@ namespace Virtual3D.Draw
             _shadowsDirty[1] = true;
             var transform = registry.Transforms[entityIdx];
             StoreShadowMapCache(slot, light, transform, shadowRes);
+        }
+
+        /// <summary>
+        /// Hybrid CSM schedule: cascade 0 every frame; one far cascade round-robin.
+        /// Unprimed cascades always update (Concinity/Flax pattern).
+        /// </summary>
+        private uint SelectHybridCsmCascadeMask(int slot, int cascadeCount)
+        {
+            cascadeCount = Math.Clamp(cascadeCount, 1, 4);
+            uint all = (1u << cascadeCount) - 1;
+            uint mask = 1u; // near cascade every frame
+            if (cascadeCount > 1)
+            {
+                uint farCount = (uint)(cascadeCount - 1);
+                int far = 1 + (int)(_csmHybridClock % farCount);
+                mask |= 1u << far;
+            }
+            uint primed = slot >= 0 && slot < _csmCascadePrimedMask.Length
+                ? _csmCascadePrimedMask[slot]
+                : 0u;
+            uint unprimed = all & ~primed;
+            return (mask | unprimed) & all;
         }
     }
 }

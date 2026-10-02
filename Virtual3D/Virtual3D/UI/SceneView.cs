@@ -56,6 +56,17 @@ namespace VirtualEditor.UI
         private CameraComponent? _deferred3dCamera;
         private GameGraph? _deferred3dGraph;
 
+        // Idle dirty rendering (Unity/UE-style): skip re-recording 3D when the editor camera
+        // and scene content are unchanged. Always blit the last UiStable SDR.
+        private long _idleContentEpoch = -1;
+        private Matrix4 _idleCamWorld = Matrix4.Identity;
+        private float _idleCamAspect;
+        private Vector2 _idleViewportSize;
+        private bool _idleHasValidFrame;
+        private GraphNode? _idleSelectedNode;
+        private int _idleGizmoRootsCount;
+        private bool _idleGizmoDragging;
+
         // Infinite mouse while gizmo-dragging / orbiting (screen-edge wrap + virtual cursor)
         private bool _captureMouseActive;
         private Vector2 _captureLastScreenPos;
@@ -1448,10 +1459,13 @@ namespace VirtualEditor.UI
                 // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
                 if (ProjectInfo.Mode == EngineMode.Editor && !GameManager.CineExportInProgress)
                 {
-                    _defer3dAfterPresent = true;
-                    _useDx12Deferred = useDx12;
-                    _deferred3dCamera = activeCam;
-                    _deferred3dGraph = drawGraph;
+                    if (ShouldKickDeferred3d(activeCam, drawGraph, viewportSize))
+                    {
+                        _defer3dAfterPresent = true;
+                        _useDx12Deferred = useDx12;
+                        _deferred3dCamera = activeCam;
+                        _deferred3dGraph = drawGraph;
+                    }
                 }
                 else if (!GameManager.CineExportInProgress)
                 {
@@ -4374,18 +4388,123 @@ namespace VirtualEditor.UI
             if (GameRenderer is GameRendererRust rustBackend)
                 GameRendererRust.BindCurrent(rustBackend);
 
+            GraphNode? selectionAtKick = EditorGlobals.SelectedNode;
             try
             {
                 TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
+                bool kicked;
                 if (_useDx12Deferred && _dxCtx != null)
+                {
                     GameRenderer.Render(_dxCtx, cam, graph);
+                    kicked = true;
+                }
+                else if (_rt != null && GameRenderer is GameRenderer gr)
+                    kicked = gr.TryRender(_rt, cam, graph);
                 else if (_rt != null)
+                {
                     GameRenderer.Render(_rt, cam, graph);
+                    kicked = true;
+                }
+                else
+                    kicked = false;
+
+                if (kicked)
+                {
+                    MarkIdleFrameCaptured(cam);
+                    // Selection may have advanced while this frame was queued — kick again.
+                    if (!ReferenceEquals(EditorGlobals.SelectedNode, selectionAtKick))
+                        _defer3dAfterPresent = true;
+                }
+                else
+                {
+                    // Skipped — keep deferring until a record actually starts.
+                    _defer3dAfterPresent = true;
+                }
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[SceneView] Deferred 3D: {ex.Message}");
+                _defer3dAfterPresent = true;
             }
+        }
+
+        /// <summary>
+        /// Edit-mode dirty check: skip a full 3D re-record when camera, viewport, and content
+        /// are unchanged (Unity Interaction Mode / UE realtime-off pattern). Play, sky time,
+        /// orbit, and content invalidation always refresh.
+        /// </summary>
+        private bool ShouldKickDeferred3d(CameraComponent cam, GameGraph? graph, Vector2 viewportSize)
+        {
+            if (ProjectInfo.CurrentRunMode != RunMode.Stopped)
+                return true;
+            if (EditorGlobals.IsSceneLoading)
+                return true;
+            if (_orbitCamState != OrbitCamState.Idle || _frameAnimActive || _captureMouseActive || _middlePanActive)
+                return true;
+            if (_isBrushPainting || _isSceneDrawing || _gizmoDragPausedOutside)
+                return true;
+            if (MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
+                return true;
+            if (CloudSettings.Enabled && MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
+                return true;
+            if (graph != null && graph.IsDirty)
+                return true;
+            if (!_idleHasValidFrame)
+                return true;
+
+            // Selection / gizmo overlays live in the 3D pass — must re-record when they change
+            // even if the editor camera is idle (otherwise handles appear only after orbit).
+            if (!ReferenceEquals(EditorGlobals.SelectedNode, _idleSelectedNode))
+                return true;
+            int gizmoRoots = graph?.GizmoRoots.Count ?? 0;
+            if (gizmoRoots != _idleGizmoRootsCount)
+                return true;
+            bool gizmoDragging = EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.IsDragging;
+            if (gizmoDragging || gizmoDragging != _idleGizmoDragging)
+                return true;
+
+            long epoch = Virtual3D.Draw.GameRenderer.ContentEpoch;
+            if (epoch != _idleContentEpoch)
+                return true;
+
+            var camNode = cam.Owner;
+            Matrix4 world = camNode != null ? camNode.WorldMatrix : Matrix4.Identity;
+            if (!MatricesNearlyEqual(world, _idleCamWorld, 1e-5f))
+                return true;
+            if (Math.Abs(cam.AspectRatio - _idleCamAspect) > 1e-5f)
+                return true;
+            if (Math.Abs(viewportSize.X - _idleViewportSize.X) > 0.5f
+                || Math.Abs(viewportSize.Y - _idleViewportSize.Y) > 0.5f)
+                return true;
+
+            return false;
+        }
+
+        private void MarkIdleFrameCaptured(CameraComponent cam)
+        {
+            _idleHasValidFrame = true;
+            _idleContentEpoch = Virtual3D.Draw.GameRenderer.ContentEpoch;
+            _idleCamAspect = cam.AspectRatio;
+            _idleViewportSize = Size;
+            if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
+                _idleViewportSize = new Vector2(Size.X, Math.Max(1f, Size.Y - TitleBarHeight));
+            var camNode = cam.Owner;
+            _idleCamWorld = camNode != null ? camNode.WorldMatrix : Matrix4.Identity;
+            _idleSelectedNode = EditorGlobals.SelectedNode;
+            _idleGizmoRootsCount = EditorGlobals.CurrentGraph?.GizmoRoots.Count ?? 0;
+            _idleGizmoDragging = EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.IsDragging;
+        }
+
+        private static bool MatricesNearlyEqual(Matrix4 a, Matrix4 b, float eps)
+        {
+            return Math.Abs(a.M11 - b.M11) <= eps && Math.Abs(a.M12 - b.M12) <= eps
+                && Math.Abs(a.M13 - b.M13) <= eps && Math.Abs(a.M14 - b.M14) <= eps
+                && Math.Abs(a.M21 - b.M21) <= eps && Math.Abs(a.M22 - b.M22) <= eps
+                && Math.Abs(a.M23 - b.M23) <= eps && Math.Abs(a.M24 - b.M24) <= eps
+                && Math.Abs(a.M31 - b.M31) <= eps && Math.Abs(a.M32 - b.M32) <= eps
+                && Math.Abs(a.M33 - b.M33) <= eps && Math.Abs(a.M34 - b.M34) <= eps
+                && Math.Abs(a.M41 - b.M41) <= eps && Math.Abs(a.M42 - b.M42) <= eps
+                && Math.Abs(a.M43 - b.M43) <= eps && Math.Abs(a.M44 - b.M44) <= eps;
         }
 
         private void TryApplySelectionOutline(bool useDx12, VulkanRTManager? rt, CameraComponent activeCam)

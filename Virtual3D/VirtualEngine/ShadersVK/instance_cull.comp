@@ -12,13 +12,15 @@ struct InstanceData {
     uint materialIndex;
     uint64_t vertexAddress;
     uint64_t prevVertexAddress;
-    uint64_t padding0; 
+    uint64_t padding0;
 };
 
 struct MeshBounds {
-    vec4 sphere;       
-    uint groupIndex;   
-    uint pad0, pad1, pad2;
+    vec4 sphere;
+    uint groupIndex;
+    uint meshletCount;
+    uint meshletOffset;
+    uint pad;
 };
 
 struct DrawCommand {
@@ -30,8 +32,8 @@ struct DrawCommand {
 };
 
 struct CulledInstanceData {
-    mat4 model;       
-    uint instanceID;  
+    mat4 model;
+    uint instanceID;
     uint pad0, pad1, pad2;
 };
 
@@ -41,6 +43,9 @@ layout(std430, set = 0, binding = 2) buffer CommandBuffer { DrawCommand commands
 layout(std430, set = 0, binding = 3) writeonly buffer CulledInstanceBuffer { CulledInstanceData culledInstances[]; };
 layout(std430, set = 0, binding = 4) buffer CullCounterBuffer { uint visibleCount; };
 layout(set = 0, binding = 5) uniform sampler2D uHiZPyramid;
+// Soft two-pass: instances visible last frame skip Hi-Z (always draw if in frustum).
+layout(std430, set = 0, binding = 6) buffer VisibilityHistory { uint visHistory[]; };
+layout(std430, set = 0, binding = 7) readonly buffer MeshletSphereBuffer { vec4 meshletSpheres[]; };
 
 layout(push_constant) uniform Constants {
     mat4 uViewProj;
@@ -56,25 +61,81 @@ layout(local_size_x = 64) in;
 bool FrustumCheck(vec3 center, float radius) {
     vec4 planes[6];
     mat4 m = push.uViewProj;
-    
-    // Left/Right
-    planes[0] = vec4(m[0][3] + m[0][0], m[1][3] + m[1][0], m[2][3] + m[2][0], m[3][3] + m[3][0]); 
-    planes[1] = vec4(m[0][3] - m[0][0], m[1][3] - m[1][0], m[2][3] - m[2][0], m[3][3] - m[3][0]); 
-    // Bottom/Top
-    planes[2] = vec4(m[0][3] + m[0][1], m[1][3] + m[1][1], m[2][3] + m[2][1], m[3][3] + m[3][1]); 
-    planes[3] = vec4(m[0][3] - m[0][1], m[1][3] - m[1][1], m[2][3] - m[2][1], m[3][3] - m[3][1]); 
-    // Near/Far
-    planes[4] = vec4(m[0][2], m[1][2], m[2][2], m[3][2]); 
-    planes[5] = vec4(m[0][3] - m[0][2], m[1][3] - m[1][2], m[2][3] - m[2][2], m[3][3] - m[3][2]); 
+
+    planes[0] = vec4(m[0][3] + m[0][0], m[1][3] + m[1][0], m[2][3] + m[2][0], m[3][3] + m[3][0]);
+    planes[1] = vec4(m[0][3] - m[0][0], m[1][3] - m[1][0], m[2][3] - m[2][0], m[3][3] - m[3][0]);
+    planes[2] = vec4(m[0][3] + m[0][1], m[1][3] + m[1][1], m[2][3] + m[2][1], m[3][3] + m[3][1]);
+    planes[3] = vec4(m[0][3] - m[0][1], m[1][3] - m[1][1], m[2][3] - m[2][1], m[3][3] - m[3][1]);
+    planes[4] = vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+    planes[5] = vec4(m[0][3] - m[0][2], m[1][3] - m[1][2], m[2][3] - m[2][2], m[3][3] - m[3][2]);
 
     for (int i = 0; i < 6; i++) {
-        // MUST normalize plane normals for correct radius-based culling
         float len = length(planes[i].xyz);
         planes[i] /= len;
-        
         if (dot(planes[i], vec4(center, 1.0)) < -radius) return false;
     }
     return true;
+}
+
+bool IsSphereOccluded(vec3 localCenter, float localRadius, mat4 prevModel) {
+    bool allInFront = true;
+    vec2 minUV = vec2(1.0);
+    vec2 maxUV = vec2(0.0);
+    float minLinearDepth = 100000.0;
+
+    vec3 offsets[8] = vec3[8](
+        vec3(-1,-1,-1), vec3(1,-1,-1), vec3(-1,1,-1), vec3(1,1,-1),
+        vec3(-1,-1,1), vec3(1,-1,1), vec3(-1,1,1), vec3(1,1,1)
+    );
+
+    vec3 prevWorldCenter = (prevModel * vec4(localCenter, 1.0)).xyz;
+    float prevS = max(length(prevModel[0].xyz), max(length(prevModel[1].xyz), length(prevModel[2].xyz)));
+    float prevWorldRadius = localRadius * prevS;
+
+    for (int i = 0; i < 8; i++) {
+        vec3 corner = prevWorldCenter + offsets[i] * prevWorldRadius;
+        vec4 clip = push.uPrevViewProj * vec4(corner, 1.0);
+        if (clip.w <= 0.1) {
+            allInFront = false;
+            break;
+        }
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        minUV = min(minUV, uv);
+        maxUV = max(maxUV, uv);
+        minLinearDepth = min(minLinearDepth, clip.w);
+    }
+
+    if (!allInFront)
+        return false;
+
+    minUV = clamp(minUV, vec2(0.0), vec2(1.0));
+    maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
+
+    vec2 size = (maxUV - minUV) * push.uScreenSize;
+    float maxDim = max(size.x, size.y);
+    if (maxDim <= 0.0)
+        return false;
+
+    float mip = ceil(log2(maxDim));
+    mip = clamp(mip, 0.0, push.uMaxMip);
+
+    ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
+    ivec2 p00 = ivec2(clamp(minUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p11 = ivec2(clamp(maxUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
+    ivec2 p10 = ivec2(p11.x, p00.y);
+    ivec2 p01 = ivec2(p00.x, p11.y);
+
+    // Min-depth pyramid: each texel is the closest occluder. Take the MAX of
+    // the four samples so we only cull when every corner still occludes.
+    float d00 = texelFetch(uHiZPyramid, p00, int(mip)).r;
+    float d10 = texelFetch(uHiZPyramid, p10, int(mip)).r;
+    float d01 = texelFetch(uHiZPyramid, p01, int(mip)).r;
+    float d11 = texelFetch(uHiZPyramid, p11, int(mip)).r;
+    float conservativeOccluder = max(max(d00, d10), max(d01, d11));
+
+    // Small bias avoids self-occlusion / depth precision pop.
+    return minLinearDepth > conservativeOccluder + 0.05;
 }
 
 void main() {
@@ -84,81 +145,63 @@ void main() {
     InstanceData instance = instances[gIdx];
     MeshBounds b = bounds[gIdx];
 
-    vec3 worldCenter = (instance.model * vec4(b.sphere.xyz, 1.0)).xyz;
     float s = max(length(instance.model[0].xyz), max(length(instance.model[1].xyz), length(instance.model[2].xyz)));
-    float worldRadius = b.sphere.w * s;
+    bool anyInFrustum = false;
 
-    if (FrustumCheck(worldCenter, worldRadius)) {
-        bool isOccluded = false;
-        
-        // Hi-Z Occlusion Culling using the previous frame's depth buffer
-        bool allInFront = true;
-        vec2 minUV = vec2(1.0);
-        vec2 maxUV = vec2(0.0);
-        float minLinearDepth = 100000.0;
-
-        vec3 offsets[8] = vec3[8](
-            vec3(-1,-1,-1), vec3(1,-1,-1), vec3(-1,1,-1), vec3(1,1,-1),
-            vec3(-1,-1,1), vec3(1,-1,1), vec3(-1,1,1), vec3(1,1,1)
-        );
-
-        vec3 prevWorldCenter = (instance.prevModel * vec4(b.sphere.xyz, 1.0)).xyz;
-        float prevS = max(length(instance.prevModel[0].xyz), max(length(instance.prevModel[1].xyz), length(instance.prevModel[2].xyz)));
-        float prevWorldRadius = b.sphere.w * prevS;
-
-        for (int i = 0; i < 8; i++) {
-            vec3 corner = prevWorldCenter + offsets[i] * prevWorldRadius;
-            vec4 clip = push.uPrevViewProj * vec4(corner, 1.0);
-            if (clip.w <= 0.1) {
-                allInFront = false;
+    if (b.meshletCount > 0u) {
+        for (uint i = 0u; i < b.meshletCount; ++i) {
+            vec4 ms = meshletSpheres[b.meshletOffset + i];
+            vec3 worldCenter = (instance.model * vec4(ms.xyz, 1.0)).xyz;
+            float worldRadius = ms.w * s;
+            if (FrustumCheck(worldCenter, worldRadius)) {
+                anyInFrustum = true;
                 break;
             }
-            vec3 ndc = clip.xyz / clip.w;
-            vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-            minUV = min(minUV, uv);
-            maxUV = max(maxUV, uv);
-            minLinearDepth = min(minLinearDepth, clip.w);
         }
+    } else {
+        vec3 worldCenter = (instance.model * vec4(b.sphere.xyz, 1.0)).xyz;
+        float worldRadius = b.sphere.w * s;
+        anyInFrustum = FrustumCheck(worldCenter, worldRadius);
+    }
 
-        if (allInFront && push.uBypassDepthFilter == 0) {
-            minUV = clamp(minUV, vec2(0.0), vec2(1.0));
-            maxUV = clamp(maxUV, vec2(0.0), vec2(1.0));
-            
-            vec2 size = (maxUV - minUV) * push.uScreenSize;
-            float maxDim = max(size.x, size.y);
-            if (maxDim > 0.0) {
-                float mip = ceil(log2(maxDim));
-                mip = clamp(mip, 0.0, push.uMaxMip);
-                
-                ivec2 mipSize = textureSize(uHiZPyramid, int(mip));
-                ivec2 p00 = ivec2(clamp(minUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
-                ivec2 p11 = ivec2(clamp(maxUV * vec2(mipSize), vec2(0.0), vec2(mipSize - 1)));
-                ivec2 p10 = ivec2(p11.x, p00.y);
-                ivec2 p01 = ivec2(p00.x, p11.y);
-                
-                float d00 = texelFetch(uHiZPyramid, p00, int(mip)).r;
-                float d10 = texelFetch(uHiZPyramid, p10, int(mip)).r;
-                float d01 = texelFetch(uHiZPyramid, p01, int(mip)).r;
-                float d11 = texelFetch(uHiZPyramid, p11, int(mip)).r;
-                
-                float maxOccluderDepth = max(max(d00, d10), max(d01, d11));
-                
-                // If our closest point is further away than the furthest occluder depth, it is occluded!
-                if (minLinearDepth > maxOccluderDepth) {
-                    isOccluded = true;
+    if (!anyInFrustum) {
+        visHistory[gIdx] = 0u;
+        return;
+    }
+
+    bool wasVisible = visHistory[gIdx] != 0u;
+    bool isOccluded = false;
+
+    // Soft two-pass (Bevy/Nanite-style): last-frame visibles skip Hi-Z so disocclusions
+    // still draw; only frustum-new candidates test against the previous-frame pyramid.
+    if (!wasVisible && push.uBypassDepthFilter == 0) {
+        if (b.meshletCount > 0u) {
+            // Cull only when every meshlet sphere is occluded (or out of prev frustum).
+            isOccluded = true;
+            for (uint i = 0u; i < b.meshletCount; ++i) {
+                vec4 ms = meshletSpheres[b.meshletOffset + i];
+                if (!IsSphereOccluded(ms.xyz, ms.w, instance.prevModel)) {
+                    isOccluded = false;
+                    break;
                 }
             }
-        }
-
-        if (!isOccluded) {
-            atomicAdd(visibleCount, 1);
-            uint drawIdx = b.groupIndex;
-            uint localIdx = atomicAdd(commands[drawIdx].instanceCount, 1);
-            uint outIdx = commands[drawIdx].firstInstance + localIdx;
-            
-            culledInstances[outIdx].model = instance.model;
-            uint originalID = (drawIdx << 20) | (gIdx & 0xFFFFF);
-            culledInstances[outIdx].instanceID = originalID;
+        } else {
+            isOccluded = IsSphereOccluded(b.sphere.xyz, b.sphere.w, instance.prevModel);
         }
     }
+
+    if (isOccluded) {
+        visHistory[gIdx] = 0u;
+        return;
+    }
+
+    visHistory[gIdx] = 1u;
+    atomicAdd(visibleCount, 1);
+    uint drawIdx = b.groupIndex;
+    uint localIdx = atomicAdd(commands[drawIdx].instanceCount, 1);
+    uint outIdx = commands[drawIdx].firstInstance + localIdx;
+
+    culledInstances[outIdx].model = instance.model;
+    uint originalID = (drawIdx << 20) | (gIdx & 0xFFFFF);
+    culledInstances[outIdx].instanceID = originalID;
 }

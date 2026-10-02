@@ -112,7 +112,11 @@ namespace Virtual3D.Draw
     {
         public Vector4 Sphere;       // xyz = local-space center, w = radius
         public uint    GroupIndex;   // matches draw command index
-        public uint Pad0, Pad1, Pad2;
+        /// <summary>Optional meshlet sphere count in MeshletSphereBuffer (0 = AABB sphere only).</summary>
+        public uint MeshletCount;
+        /// <summary>Start index into MeshletSphereBuffer for this instance.</summary>
+        public uint MeshletOffset;
+        public uint Pad;
     }
 
     /// <summary>

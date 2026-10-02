@@ -1,4 +1,14 @@
-02/10/2026 - Froxel volumes: full ~180 MB alloc only while EnableVolumetricFog; 1×1×1 placeholders when off (toggle safe)
+02/10/2026 - Meshlets: meshopt spheres on large meshes tighten GPU frustum/Hi-Z cull (AABB alone was too loose)
+02/10/2026 - GTAO: 6-frame direction rotation (temporal amortize); froxels cheaper when temporal on (64 Z, ÷8 XY)
+02/10/2026 - Frame ACE: GTAO moved after VSM/clouds/volumetrics/bloom so only deferred waits on it; shadows∥cluster unchanged
+02/10/2026 - Shadow casters: directional CSM frustum cull + skip tiny distant props; spot cull unchanged
+02/10/2026 - Hi-Z occlusion: min-depth pyramid + soft two-pass visibility history; EnableEditorGpuCull default on (real Hi-Z, not frustum-only)
+02/10/2026 - Deferred lighting: 8×8 sky-tile early-out (corner depth); ResolveTileSkip default on for empty vis tiles
+02/10/2026 - SceneView: idle dirty skip (edit-mode camera/content still → keep last SDR); hybrid CSM (near every frame, far round-robin); EnableVolumetricFog default off; early shadow CB overlaps cluster cull on async compute
+02/10/2026 - Frame path: skip dual PP-fence CPU waits when post is idle (drain once after PP was on); skip empty-viewport shadow descriptor churn
+02/10/2026 - SceneView 3D: skip idle post-process CB when ACES/HDR PP/DoF off (raster tonemap + PpComplete=RasterComplete); one-shot empty froxel clear; gate volumetric descriptor updates; PBR SH only when sun moves
+02/10/2026 - SceneView 3D cost (loaded scenes): skip froxel inject/blur/integrate unless a light has EnableVolumetric (Flax-style); skip shadow atlas when no casters; tonemap-only frames skip HDR post ping-pong RT
+02/10/2026 - Froxel volumes: full ~180 MB alloc only while EnableVolumetricFog; 1×1×1 placeholders when off; toggle syncs via EnableVolumetricFog setter
 02/10/2026 - Removed broad Profiler/PlayPathProfiler/MeshPickDebug instrumentation from graph, physics, and GPU paths
 02/10/2026 - Editor viewport clicks always Vulkan mesh pick; gameplay still uses GlobalPhysics.PickBackend (Jolt or Vulkan)
 02/10/2026 - ScenePick: Jolt NarrowPhaseQuery backend (GlobalPhysics.PickBackend A/B vs VulkanCompute)

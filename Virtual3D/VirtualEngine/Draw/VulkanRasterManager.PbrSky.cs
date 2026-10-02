@@ -43,6 +43,9 @@ namespace Virtual3D.Draw
             _pbrSkyIblNeedsExposureRebake = true;
         }
 
+        private Vector3 _lastShSunDir;
+        private float _lastShSunElevation = float.NaN;
+
         private void TickPbrSky(float deltaSeconds)
         {
             if (!Renderer.UsesPbrSky) return;
@@ -55,8 +58,18 @@ namespace Virtual3D.Draw
                 PbrSkySettings.ForceIblRebake = true;
                 _pbrSkyIblNeedsExposureRebake = false;
             }
-            // Diffuse SH is recorded into the async compute CB (no WaitIdle). Specular: rare bake.
-            _pbrSkyShPending = true;
+            // Diffuse SH only when the sun moved enough — every-frame SH was free compute waste
+            // while the editor camera orbits under a static sky.
+            var cel = PbrSkySettings.Current;
+            bool sunMoved = float.IsNaN(_lastShSunElevation)
+                || (cel.SunDir - _lastShSunDir).LengthSquared > 1e-8f
+                || Math.Abs(cel.SunElevation - _lastShSunElevation) > 1e-5f;
+            if (sunMoved || PbrSkySettings.ForceIblRebake)
+            {
+                _pbrSkyShPending = true;
+                _lastShSunDir = cel.SunDir;
+                _lastShSunElevation = cel.SunElevation;
+            }
             MaybeRebakePbrSkyIbl();
             BindPbrSkyIblToRenderer();
         }

@@ -166,6 +166,130 @@ namespace Virtual3D.Draw
             BVH = null;
             FlatBVH = null;
             TriIndices = null;
+            _meshletCullSpheres = null;
+            _meshletCullSpheresBuilt = false;
+        }
+
+        /// <summary>
+        /// Soft cap on meshlet spheres uploaded for GPU instance cull (Hi-Z / frustum).
+        /// </summary>
+        public const int MaxMeshletCullSpheres = 24;
+        public const int MeshletCullMinTriangles = 256;
+
+        private Vector4[]? _meshletCullSpheres;
+        private bool _meshletCullSpheresBuilt;
+
+        /// <summary>
+        /// Local-space meshlet spheres for tighter GPU cull than the mesh AABB.
+        /// Empty when the mesh is small or meshoptimizer is unavailable.
+        /// </summary>
+        public ReadOnlySpan<Vector4> GetMeshletCullSpheres()
+        {
+            EnsureMeshletCullSpheres();
+            return _meshletCullSpheres ?? ReadOnlySpan<Vector4>.Empty;
+        }
+
+        private void EnsureMeshletCullSpheres()
+        {
+            if (_meshletCullSpheresBuilt)
+                return;
+            _meshletCullSpheresBuilt = true;
+            _meshletCullSpheres = null;
+
+            if (TriangleCount < MeshletCullMinTriangles || !MeshOptNative.IsAvailable)
+                return;
+
+            try
+            {
+                uint indexCount = (uint)Indices.Length;
+                uint vertexCount = (uint)Vertices.Length;
+                if (indexCount < 3 || vertexCount == 0)
+                    return;
+
+                var positions = new float[vertexCount * 3];
+                for (int i = 0; i < Vertices.Length; i++)
+                {
+                    var p = Vertices[i].Position;
+                    positions[i * 3 + 0] = p.X;
+                    positions[i * 3 + 1] = p.Y;
+                    positions[i * 3 + 2] = p.Z;
+                }
+
+                const uint maxVerts = 64;
+                const uint maxTris = 64;
+                // meshopt_buildMeshletsFlex expects triangle limits divisible by 4.
+                const uint minTris = 32;
+                uint bound = MeshOptNative.LF_MeshOpt_BuildMeshletsBound(indexCount, maxVerts, maxTris);
+                if (bound == 0)
+                    return;
+
+                var meshlets = new MeshOptNative.Meshlet[Math.Max(bound, 1u)];
+                var meshletVertices = new uint[Math.Max(indexCount, 1u)];
+                var meshletTriangles = new byte[Math.Max(indexCount, 1u)];
+                uint meshletCount = MeshOptNative.LF_MeshOpt_BuildMeshletsFlex(
+                    meshlets,
+                    meshletVertices,
+                    meshletTriangles,
+                    Indices,
+                    indexCount,
+                    positions,
+                    vertexCount,
+                    12,
+                    maxVerts,
+                    minTris,
+                    maxTris,
+                    0.0f,
+                    0.5f);
+
+                if (meshletCount == 0)
+                    return;
+
+                int keep = (int)Math.Min(meshletCount, (uint)MaxMeshletCullSpheres);
+                // When there are more meshlets than the soft cap, keep a uniform subsample
+                // so distant clusters still represent the mesh silhouette.
+                float step = meshletCount > (uint)keep ? (float)meshletCount / keep : 1f;
+                var spheres = new Vector4[keep];
+                int written = 0;
+                for (int s = 0; s < keep; s++)
+                {
+                    int meshletIndex = Math.Min((int)(s * step), (int)meshletCount - 1);
+                    var meshlet = meshlets[meshletIndex];
+                    int triBytes = (int)meshlet.TriangleCount * 3;
+                    if (meshlet.TriangleCount == 0 || meshlet.VertexCount == 0)
+                        continue;
+
+                    var localIndices = new uint[triBytes];
+                    var localPositions = new float[meshlet.VertexCount * 3];
+                    for (int v = 0; v < meshlet.VertexCount; v++)
+                    {
+                        uint src = meshletVertices[(int)meshlet.VertexOffset + v];
+                        localPositions[v * 3 + 0] = positions[src * 3 + 0];
+                        localPositions[v * 3 + 1] = positions[src * 3 + 1];
+                        localPositions[v * 3 + 2] = positions[src * 3 + 2];
+                    }
+                    for (int t = 0; t < triBytes; t++)
+                        localIndices[t] = meshletTriangles[(int)meshlet.TriangleOffset + t];
+
+                    var bounds = MeshOptNative.LF_MeshOpt_ComputeClusterBounds(
+                        localIndices,
+                        (uint)triBytes,
+                        localPositions,
+                        meshlet.VertexCount,
+                        12);
+                    spheres[written++] = new Vector4(bounds.CenterX, bounds.CenterY, bounds.CenterZ, MathF.Max(bounds.Radius, 1e-4f));
+                }
+
+                if (written > 0)
+                {
+                    if (written != spheres.Length)
+                        Array.Resize(ref spheres, written);
+                    _meshletCullSpheres = spheres;
+                }
+            }
+            catch
+            {
+                _meshletCullSpheres = null;
+            }
         }
 
         private static Virtual3D.Core.BoundingBox ComputeAABB(Vertex[] vertices)

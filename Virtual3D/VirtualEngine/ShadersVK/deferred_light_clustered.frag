@@ -412,6 +412,28 @@ void main()
     float fullResY = float(depthSize.y);
     // Precompute cluster Z scale once — avoids a second log() per fragment
     float clusterZScale = float(push.uGridSize.z) / log(push.uFar / push.uNear);
+
+    // 8×8 sky-tile early-out (resolve tile-skip / DOOM-style): if all four corners
+    // are sky, skip PBR+shadows for the whole tile. Rare false-negatives if geo sits
+    // only in the tile interior — same tradeoff as ResolveTileSkip.
+    {
+        const int kTile = 8;
+        ivec2 tileBase = (depthCoord / kTile) * kTile;
+        ivec2 dMax = depthSize - ivec2(1);
+        bool anyGeo = false;
+        for (int i = 0; i < 4 && !anyGeo; ++i) {
+            ivec2 c = clamp(
+                tileBase + ivec2((i & 1) * (kTile - 1), (i >> 1) * (kTile - 1)),
+                ivec2(0), dMax);
+            if (texelFetch(uGDepth, c, 0).r < 1.0)
+                anyGeo = true;
+        }
+        if (!anyGeo) {
+            outColor = vec4(0.0);
+            return;
+        }
+    }
+
     float depth = texelFetch(uGDepth, depthCoord, 0).r;
     if (depth >= 1.0) {
         outColor = vec4(0.0);

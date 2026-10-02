@@ -45,6 +45,16 @@ namespace Virtual3D.Draw
         private DescriptorSet _globalDescriptorSet;
         private int _currentLightCount;
         private int _vsmShadowLightCount;
+        /// <summary>
+        /// True this frame when global volumetric fog is on and at least one active light
+        /// has <see cref="ELight.EnableVolumetric"/>. Inject/blur/integrate are skipped otherwise
+        /// (Flax-style early-out) — fog-on with no volumetric lights used to pay the full froxel grid.
+        /// </summary>
+        private bool _volumetricFogActiveThisFrame;
+        /// <summary>Exposed for profiler labels — true when froxel inject/integrate will run.</summary>
+        public bool VolumetricFogActiveThisFrame => _volumetricFogActiveThisFrame;
+        /// <summary>Previous frame used a separate PP CB — drain its fences once after it turns off.</summary>
+        private bool _ppWasActiveLastFrame;
         private float _currentNear = 0.1f;
         private float _currentFar = 1000.0f;
         private Matrix4 _currentView = Matrix4.Identity;
@@ -436,6 +446,17 @@ namespace Virtual3D.Draw
 
         private Virtual3D.Graphics.CommandPool _halCommandPool;
         private Virtual3D.Graphics.CommandBuffer[] _halCommandBuffers = new Virtual3D.Graphics.CommandBuffer[2];
+        /// <summary>
+        /// Early traditional-shadow CB submitted without waiting on cluster compute so shadows
+        /// (graphics) overlap cluster cull (async compute). Same-queue FIFO orders this before
+        /// the main raster CB; a dedicated fence covers in-flight reuse if main record aborts.
+        /// </summary>
+        private Virtual3D.Graphics.CommandBuffer[] _halShadowCommandBuffers = new Virtual3D.Graphics.CommandBuffer[2];
+        private Virtual3D.Graphics.Fence[] _halShadowFences = new Virtual3D.Graphics.Fence[2];
+        private readonly object[] _shadowFenceHostSync = { new object(), new object() };
+        private readonly bool[] _shadowCbRecorded = new bool[2];
+        private bool _earlyShadowSubmittedThisFrame;
+        private bool _earlySkinDoneThisFrame;
         private Fence[] _renderFences = new Fence[2];
         private Virtual3D.Graphics.Fence[] _halRenderFences = new Virtual3D.Graphics.Fence[2];
         // vkWaitForFences and vkResetFences on the same VkFence must be externally synchronized.
@@ -497,6 +518,9 @@ namespace Virtual3D.Draw
             {
                 if (((CommandBufferVK)_halCommandBuffers[i]).VkHandle.Handle == commandBuffer.Handle)
                     return (CommandBufferVK)_halCommandBuffers[i];
+                if (_halShadowCommandBuffers[i] != null
+                    && ((CommandBufferVK)_halShadowCommandBuffers[i]).VkHandle.Handle == commandBuffer.Handle)
+                    return (CommandBufferVK)_halShadowCommandBuffers[i];
                 if (((CommandBufferVK)_halComputeCommandBuffers[i]).VkHandle.Handle == commandBuffer.Handle)
                     return (CommandBufferVK)_halComputeCommandBuffers[i];
             }
@@ -719,6 +743,7 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.GPUBuffer?[] _culledInstanceBuffers  = new Virtual3D.Graphics.GPUBuffer?[2]; // post-cull output
         private Virtual3D.Graphics.GPUBuffer?[] _indirectDrawBuffers    = new Virtual3D.Graphics.GPUBuffer?[2]; // DrawIndexedIndirectCommand[]
         private Virtual3D.Graphics.GPUBuffer?[] _meshBoundsBuffers      = new Virtual3D.Graphics.GPUBuffer?[2]; // MeshGroupBounds[]
+        private Virtual3D.Graphics.GPUBuffer?[] _meshletSphereBuffers  = new Virtual3D.Graphics.GPUBuffer?[2]; // Vector4 meshlet spheres
         private Virtual3D.Graphics.GPUBuffer?[] _materialDataBuffers    = new Virtual3D.Graphics.GPUBuffer?[2];
         private Virtual3D.Graphics.GPUBuffer?[] _resolveDataBuffers     = new Virtual3D.Graphics.GPUBuffer?[2];
 
@@ -735,6 +760,10 @@ namespace Virtual3D.Draw
         private DescriptorSet[]     _cullDescriptorSets = new DescriptorSet[2];
         private Virtual3D.Graphics.GPUBuffer?[] _cullCounterBuffers = new Virtual3D.Graphics.GPUBuffer?[2];
         private Virtual3D.Graphics.GPUBuffer? _cullCounterBuffer => _cullCounterBuffers[_frameIndex];
+        /// <summary>Per-instance last-frame visibility for soft two-pass Hi-Z (skip occlusion if was visible). Shared across ping-pong slots.</summary>
+        private Virtual3D.Graphics.GPUBuffer? _cullVisibilityHistoryBuffer;
+        private int _cullVisibilityHistoryCapacity;
+        private bool _cullVisibilityHistoryNeedsClear;
         private int _lastIndirectDrawCount = 0;
 
         // Hi-Z Downsample pipeline
@@ -1455,27 +1484,12 @@ namespace Virtual3D.Draw
         private bool _gizmoMatricesValid;
 
         /// <summary>
-        /// True when ACES (or any HDR post) lives on the post-process CB — raster skips
-        /// its own tonemap so SceneView does not blit a stale pre-PP SDR.
+        /// True when ACES is <em>enabled</em>, any other HDR post is on, or camera DoF is on —
+        /// raster then skips its own tonemap so SceneView does not blit pre-PP SDR.
+        /// Disabled ACES on the stack must <em>not</em> defer (that forced an idle PP CB every frame).
         /// </summary>
         private static bool ShouldDeferToneMapToPostProcess()
-        {
-            var gr = GameRenderer.Current;
-            if (gr == null)
-                return false;
-
-            var pps = gr.InstancePostProcesses;
-            for (int i = 0; i < pps.Count; i++)
-            {
-                // ACES is always the presentation tonemap when present in the stack.
-                if (pps[i] is AcesTonemapPostProcess)
-                    return true;
-                if (pps[i].Enabled)
-                    return true;
-            }
-
-            return false;
-        }
+            => GameRenderer.Current?.NeedsSeparatePostProcessPass == true;
 
         private void EnsureGizmoPipelineForPresentFormat()
         {
@@ -1689,6 +1703,11 @@ namespace Virtual3D.Draw
             var roots = GetGizmoRoots?.Invoke();
             if (roots != null && roots.Count > 0)
             {
+                // SyncVisual only writes Local*; bake WorldMatrix here so a selection change
+                // without scene-root motion still snapshots the gizmo at the new pivot.
+                for (int i = 0; i < roots.Count; i++)
+                    roots[i]?.UpdateWorldTransform(Matrix4.Identity);
+
                 for (int i = 0; i < roots.Count; i++)
                     CaptureGizmoDrawsRecursive(roots[i], list);
             }
@@ -1846,8 +1865,9 @@ namespace Virtual3D.Draw
             BeginHalRendering(cmd, &renderingInfo);
             Hal(cmd).EndRendering();
 
-            // Empty scene still composites froxels when fog is enabled — wipe ghost volumes.
-            ClearVolumetricFroxels(cmd);
+            // Empty scene: wipe froxels once when pending/history dirty — not every idle frame.
+            if (_volFroxelClearPending || _volHistoryValid)
+                ClearVolumetricFroxels(cmd);
         }
 
         private void RenderSkybox(
@@ -1914,7 +1934,7 @@ namespace Virtual3D.Draw
                 // History is already dropped; this draw samples the integrate from this view.
                 FroxelGridZ = disableVolumetricFog || colorSky
                     ? 0
-                    : (Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0),
+                    : EffectiveFroxelGridZ(),
                 EnvironmentMode = envMode,
                 EnvironmentColor = colorSky
                     ? EnvironmentColorUtil.ToHdrForTonemap(Renderer.EnvironmentColor)
@@ -3600,6 +3620,29 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>
+        /// Sync froxel residency on every live RT after EnableVolumetricFog changes.
+        /// Must not run mid-frame from inside RenderECS (see EnsureFroxelsMatchVolumetricSetting).
+        /// </summary>
+        public static void SyncFroxelsForVolumetricSetting()
+        {
+            VulkanRasterManager[] snapshot;
+            lock (_instances)
+                snapshot = _instances.ToArray();
+            var seen = new HashSet<VulkanRTManager>();
+            foreach (var rm in snapshot)
+            {
+                var rt = rm._rt;
+                if (rt == null || !seen.Add(rt))
+                    continue;
+                try { rt.EnsureFroxelsMatchVolumetricSetting(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[VulkanRaster] Froxel sync failed: {ex.Message}");
+                }
+            }
+        }
+
         public void OnRenderTargetsRecreated()
         {
             ResetRenderTargetLayoutTracking();
@@ -3709,11 +3752,14 @@ namespace Virtual3D.Draw
             for (int i = 0; i < 2; i++)
             {
                 _halCommandBuffers[i] = _halCommandPool.AllocatePrimary();
+                _halShadowCommandBuffers[i] = _halCommandPool.AllocatePrimary();
                 _halComputeCommandBuffers[i] = _halComputeCommandPool.AllocatePrimary();
                 _halRenderFences[i] = Graphics.CreateFence(new Virtual3D.Graphics.FenceDesc { Signaled = true });
+                _halShadowFences[i] = Graphics.CreateFence(new Virtual3D.Graphics.FenceDesc { Signaled = true });
                 _halComputeFences[i] = Graphics.CreateFence(new Virtual3D.Graphics.FenceDesc { Signaled = true });
                 _renderFences[i] = ((FenceVK)_halRenderFences[i]).Handle;
                 _computeFences[i] = ((FenceVK)_halComputeFences[i]).Handle;
+                _shadowCbRecorded[i] = false;
             }
  
             _lastWidth = _rt.RenderWidth;
@@ -3742,6 +3788,7 @@ namespace Virtual3D.Draw
                 _culledInstanceBuffers[i] = CreateBuffer(1024 * 80,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
                 _indirectDrawBuffers[i]   = CreateBuffer(1024 * 20,  BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _meshBoundsBuffers[i]     = CreateBuffer(1024 * 32,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
+                _meshletSphereBuffers[i]  = CreateBuffer(1024 * 16,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _materialDataBuffers[i]   = CreateBuffer(1024 * 64,  BufferUsageFlags.StorageBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _resolveDataBuffers[i]    = CreateBuffer((uint)sizeof(ResolveData), BufferUsageFlags.UniformBufferBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit);
                 _cullCounterBuffers[i]    = CreateBuffer(4, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit, MemoryPropertyFlags.DeviceLocalBit | MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
@@ -4533,13 +4580,15 @@ namespace Virtual3D.Draw
 
         private unsafe void InitCullPipeline()
         {
-            // 5 SSBOs: input instances, mesh bounds, draw commands, output instances, atomic counter. 1 CombinedImageSampler: uHiZPyramid (binding 5)
-            var bindings = stackalloc DescriptorSetLayoutBinding[6];
+            // 5 SSBOs + Hi-Z sampler + history + meshlet spheres
+            var bindings = stackalloc DescriptorSetLayoutBinding[8];
             for (int i = 0; i < 5; i++)
                 bindings[i] = new DescriptorSetLayoutBinding { Binding = (uint)i, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
             bindings[5] = new DescriptorSetLayoutBinding { Binding = 5, DescriptorType = DescriptorType.CombinedImageSampler, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            bindings[6] = new DescriptorSetLayoutBinding { Binding = 6, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
+            bindings[7] = new DescriptorSetLayoutBinding { Binding = 7, DescriptorType = DescriptorType.StorageBuffer, DescriptorCount = 1, StageFlags = ShaderStageFlags.ComputeBit };
 
-            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 6, PBindings = bindings };
+            var layoutInfo = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 8, PBindings = bindings };
             _vk.CreateDescriptorSetLayout(_device, &layoutInfo, null, out _cullDescriptorSetLayout);
 
             var pushRange = new PushConstantRange { StageFlags = ShaderStageFlags.ComputeBit, Offset = 0, Size = (uint)sizeof(CullPushConstants) };
@@ -4551,10 +4600,18 @@ namespace Virtual3D.Draw
                 new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Compute, Offset = 0, Size = (uint)sizeof(CullPushConstants) } });
             _cullPipeline = ((PipelineStateVK)_halCullPipeline).VkPipeline;
 
+            // Allocate descriptor sets for both frames
             var setLayouts = stackalloc DescriptorSetLayout[2] { _cullDescriptorSetLayout, _cullDescriptorSetLayout };
             var allocInfo = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _descriptorPool, DescriptorSetCount = 2, PSetLayouts = setLayouts };
-            fixed (DescriptorSet* pSets = _cullDescriptorSets)
-                _vk.AllocateDescriptorSets(_device, &allocInfo, pSets);
+            fixed (DescriptorSet* sets = _cullDescriptorSets)
+            {
+                if (_vk.AllocateDescriptorSets(_device, &allocInfo, sets) != Result.Success)
+                    throw new Exception("Failed to allocate cull descriptor sets.");
+            }
+
+            EnsureCullVisibilityHistoryCapacity(1024);
+            UpdateCullDescriptorSet(0);
+            UpdateCullDescriptorSet(1);
 
             InitHiZPipeline();
         }
@@ -4614,29 +4671,70 @@ namespace Virtual3D.Draw
 
         private unsafe void UpdateCullDescriptorSet(int frameIdx)
         {
+            EnsureCullVisibilityHistoryCapacity(Math.Max(_cullVisibilityHistoryCapacity, 1024));
+
             var b0 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_instanceDataBuffers[frameIdx]!).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
             var b1 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_meshBoundsBuffers[frameIdx]!).Inner.Buffer,      Offset = 0, Range = Vk.WholeSize };
             var b2 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_indirectDrawBuffers[frameIdx]!).Inner.Buffer,    Offset = 0, Range = Vk.WholeSize };
             var b3 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_culledInstanceBuffers[frameIdx]!).Inner.Buffer,  Offset = 0, Range = Vk.WholeSize };
             var b4 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_cullCounterBuffers[frameIdx]!).Inner.Buffer,    Offset = 0, Range = 4 };
+            var b6 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_cullVisibilityHistoryBuffer!).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
+            var b7 = new DescriptorBufferInfo { Buffer = ((GPUBufferVK)_meshletSphereBuffers[frameIdx]!).Inner.Buffer, Offset = 0, Range = Vk.WholeSize };
             // Always bind THIS manager's RT — ambient VulkanRTManager.Current can be null/wrong
             // during Bake and crashes UpdateDescriptorSets with a null ImageView.
             var depthView = _rt.MainLinearDepthFullView.Handle != 0 ? _rt.MainLinearDepthFullView : _rt.Dummy2DView;
             var hiZSampler = _rt.HiZSampler.Handle != 0 ? _rt.HiZSampler : _rt.Sampler;
             var imgInfo = new DescriptorImageInfo { Sampler = hiZSampler, ImageView = depthView, ImageLayout = ImageLayout.General };
 
-            var writes = stackalloc WriteDescriptorSet[6];
+            var writes = stackalloc WriteDescriptorSet[8];
             writes[0] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 0, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b0 };
             writes[1] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 1, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b1 };
             writes[2] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 2, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b2 };
             writes[3] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 3, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b3 };
             writes[4] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 4, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b4 };
             writes[5] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 5, DescriptorCount = 1, DescriptorType = DescriptorType.CombinedImageSampler, PImageInfo = &imgInfo };
-            UpdateDeferredDescriptorSet(_cullDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 6));
+            writes[6] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 6, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b6 };
+            writes[7] = new WriteDescriptorSet { SType = StructureType.WriteDescriptorSet, DstSet = _cullDescriptorSets[frameIdx], DstBinding = 7, DescriptorCount = 1, DescriptorType = DescriptorType.StorageBuffer, PBufferInfo = &b7 };
+            UpdateDeferredDescriptorSet(_cullDescriptorSets[frameIdx], new ReadOnlySpan<WriteDescriptorSet>(writes, 8));
+        }
+
+        private void EnsureCullVisibilityHistoryCapacity(int instanceCount)
+        {
+            int needed = Math.Max(instanceCount, 1);
+            if (_cullVisibilityHistoryCapacity >= needed && _cullVisibilityHistoryBuffer != null)
+                return;
+
+            int cap = Math.Max(needed, Math.Max(_cullVisibilityHistoryCapacity * 2, 1024));
+            ulong bytes = (ulong)cap * 4ul;
+            _cullVisibilityHistoryBuffer?.Dispose();
+            _cullVisibilityHistoryBuffer = CreateBuffer(
+                bytes,
+                BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferDstBit,
+                MemoryPropertyFlags.DeviceLocalBit,
+                "cull.VisibilityHistory");
+            _cullVisibilityHistoryCapacity = cap;
+            _cullVisibilityHistoryNeedsClear = true;
+        }
+
+        private void ClearCullVisibilityHistory()
+        {
+            _cullVisibilityHistoryNeedsClear = true;
+        }
+
+        private void FlushCullVisibilityHistoryClear(CommandBuffer cmd)
+        {
+            if (!_cullVisibilityHistoryNeedsClear || _cullVisibilityHistoryBuffer == null)
+                return;
+            Hal(cmd).FillBuffer(_cullVisibilityHistoryBuffer, 0, (ulong)_cullVisibilityHistoryCapacity * 4ul, 0);
+            _cullVisibilityHistoryNeedsClear = false;
         }
 
         private unsafe void DispatchCullPass(CommandBuffer cmd, int frameIdx, uint instanceCount, uint groupCount, Matrix4 viewProj)
         {
+            EnsureCullVisibilityHistoryCapacity((int)instanceCount);
+            UpdateCullDescriptorSet(frameIdx);
+            FlushCullVisibilityHistoryClear(cmd);
+
             // Reset atomic counter
             Hal(cmd).FillBuffer(_cullCounterBuffers[frameIdx]!, 0, 4, 0);
             
@@ -4653,11 +4751,9 @@ namespace Virtual3D.Draw
                 ScreenSize = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
                 MaxMip = _rt.MainLinearDepthMipLevels - 1.0f,
                 InstanceCount = instanceCount,
-                // Hi-Z uses the previous frame's depth; it is unstable on dense scenes (e.g. ECS
-                // stress tests) and causes visible pop-in/out. Editor GPU cull stays frustum-only.
-                BypassDepthFilter = (_bypassHiZFrames > 0
-                    || (ProjectInfo.Mode == EngineMode.Editor && GameRenderer.EnableEditorGpuCull))
-                    ? 1u : 0u
+                // Bypass only while camera is moving (prev-frame Hi-Z unstable). Soft two-pass
+                // history covers mild motion; editor GPU cull no longer forces frustum-only.
+                BypassDepthFilter = _bypassHiZFrames > 0 ? 1u : 0u
             };
 
             Hal(cmd).BindComputePipeline(_halCullPipeline);
@@ -5650,6 +5746,7 @@ namespace Virtual3D.Draw
         private List<InstanceVertexData>         _instanceVertexList = new List<InstanceVertexData>();
         private List<DrawIndexedIndirectCommand>  _indirectCmdList    = new List<DrawIndexedIndirectCommand>();
         private List<MeshGroupBounds>             _meshBoundsList     = new List<MeshGroupBounds>();
+        private List<Vector4>                     _meshletSphereList  = new List<Vector4>();
         private List<Mesh>                        _globalMeshes       = new List<Mesh>();
 
         // No-cull pass CPU lists (for double-sided geometry: BSP, transparent, etc.)
@@ -5730,6 +5827,7 @@ namespace Virtual3D.Draw
             ClearResolveInstancePool();
             ClearOdoCandidates();
             InvalidateVolumetricState();
+            ClearCullVisibilityHistory();
         }
 
         /// <summary>
@@ -5792,6 +5890,35 @@ namespace Virtual3D.Draw
             _volFroxelClearPending = false;
         }
 
+        /// <summary>
+        /// Froxel depth for push constants / sky sample. Zero when fog is off or no light
+        /// contributes volumetrics this frame (avoids sampling a cleared volume).
+        /// </summary>
+        private int EffectiveFroxelGridZ() =>
+            _volumetricFogActiveThisFrame ? VulkanRTManager.FroxelDepth : 0;
+
+        private void RefreshVolumetricFogActive(List<int> activeLightIndices, ECSRegistry registry)
+        {
+            _volumetricFogActiveThisFrame = false;
+            if (!Renderer.EnableVolumetricFog || _minimalToolPreview)
+                return;
+            if (activeLightIndices == null || registry == null)
+                return;
+
+            for (int i = 0; i < activeLightIndices.Count; i++)
+            {
+                int entity = activeLightIndices[i];
+                if (entity < 0 || entity >= registry.EntityCount)
+                    continue;
+                ref var light = ref registry.Lights[entity];
+                if (light.EnableVolumetric && light.Intensity > 1e-5f)
+                {
+                    _volumetricFogActiveThisFrame = true;
+                    return;
+                }
+            }
+        }
+
         private void ClearFroxelVolume(CommandBuffer cmd, Image image, ref ImageLayout layout)
         {
             if (image.Handle == 0) return;
@@ -5818,6 +5945,7 @@ namespace Virtual3D.Draw
             _indirectCmdList.Clear();
             _noCullIndirectCmdList.Clear();
             _meshBoundsList.Clear();
+            _meshletSphereList.Clear();
             _lastIndirectDrawCount = 0;
             _lastNoCullDrawCount = 0;
             LastActiveTriangleCount = 0;
@@ -6481,6 +6609,9 @@ namespace Virtual3D.Draw
             UpdateBuffer(ref _materialDataBuffers[frameIdx], _resolveMaterialList, BufferUsageFlags.StorageBufferBit);
             UpdateBuffer(ref _indirectDrawBuffers[frameIdx], _indirectCmdList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
             UpdateBuffer(ref _meshBoundsBuffers[frameIdx], _meshBoundsList, BufferUsageFlags.StorageBufferBit);
+            if (_meshletSphereList.Count == 0)
+                _meshletSphereList.Add(Vector4.Zero); // keep binding 7 valid
+            UpdateBuffer(ref _meshletSphereBuffers[frameIdx], _meshletSphereList, BufferUsageFlags.StorageBufferBit);
             UpdateBuffer(ref _noCullInstanceVertexBuffers[frameIdx], _noCullInstanceVertexList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit);
             UpdateBuffer(ref _noCullIndirectDrawBuffers[frameIdx], _noCullIndirectCmdList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndirectBufferBit);
         }
@@ -7001,6 +7132,7 @@ namespace Virtual3D.Draw
 
             _indirectCmdList.Clear();
             _meshBoundsList.Clear();
+            _meshletSphereList.Clear();
 
             Mesh? grpMesh = null;
             int grpStart = 0;
@@ -7034,6 +7166,11 @@ namespace Virtual3D.Draw
                         var max = grpMesh.LocalAABB.Max;
                         var center = (min + max) * 0.5f;
                         var radius = (max - min).Length * 0.5f;
+                        var meshletSpheres = grpMesh.GetMeshletCullSpheres();
+                        uint meshletCount = (uint)meshletSpheres.Length;
+                        uint meshletOffset = (uint)_meshletSphereList.Count;
+                        for (int m = 0; m < meshletSpheres.Length; m++)
+                            _meshletSphereList.Add(meshletSpheres[m]);
 
                         for (int k = grpStart; k < j; k++)
                         {
@@ -7045,7 +7182,10 @@ namespace Virtual3D.Draw
                             _meshBoundsList.Add(new MeshGroupBounds
                             {
                                 Sphere = new Vector4(center.X, center.Y, center.Z, radius),
-                                GroupIndex = drawIdx
+                                GroupIndex = drawIdx,
+                                MeshletCount = meshletCount,
+                                MeshletOffset = meshletOffset,
+                                Pad = 0
                             });
                         }
                     }
@@ -7970,7 +8110,7 @@ namespace Virtual3D.Draw
                 Near = _currentNear,
                 Far = _currentFar,
                 GridSize = ActiveClusterGrid,
-                FroxelGridZ = (!_waterPlanarPassActive && Renderer.EnableVolumetricFog) ? VulkanRTManager.FroxelDepth : 0,
+                FroxelGridZ = (!_waterPlanarPassActive) ? EffectiveFroxelGridZ() : 0,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
                 LightCount = _currentLightCount,
@@ -8122,7 +8262,7 @@ namespace Virtual3D.Draw
                 Near = _currentNear,
                 Far = _currentFar,
                 GridSize = _waterPlanarPassActive ? ActiveClusterGrid : _gridSize,
-                FroxelGridZ = (!_waterPlanarPassActive && Renderer.EnableVolumetricFog) ? VulkanRTManager.FroxelDepth : 0,
+                FroxelGridZ = (!_waterPlanarPassActive) ? EffectiveFroxelGridZ() : 0,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
                 EnvironmentIntensity = Renderer.LightingEnvironmentIntensityPush,
@@ -8228,11 +8368,19 @@ namespace Virtual3D.Draw
                 CaptureSceneGpuTimestamps(_frameIndex);
             }
 
-            // Wait for both slots' post-process. Waiting only for the other slot lets this
-            // slot be recorded again while its own puddle/tonemap pass still reads the
-            // shared HDR, rain images, and instance buffers. Fullscreen play hits that
-            // window; editor play usually does not, so the flash is much worse there.
-            if (!_minimalToolPreview)
+            // Early shadow CB may still be in flight if the previous main record aborted after
+            // SubmitEarlyShadowCb — wait before re-Begin on this slot.
+            if (_halShadowFences[_frameIndex] != null)
+            {
+                lock (_shadowFenceHostSync[_frameIndex])
+                    Graphics.WaitFence(_halShadowFences[_frameIndex]);
+            }
+
+            // Wait for post-process fences when a separate PP CB is active, or on the first
+            // frame after PP was active so puddle/tonemap cannot race shared HDR/instance buffers.
+            bool needPpFenceWait = !_minimalToolPreview
+                && (GameRenderer.Current?.NeedsSeparatePostProcessPass == true || _ppWasActiveLastFrame);
+            if (needPpFenceWait)
             {
                 for (int slot = 0; slot < 2; slot++)
                 {
@@ -8241,6 +8389,7 @@ namespace Virtual3D.Draw
                         Graphics.WaitFence(ppFence);
                 }
             }
+            _ppWasActiveLastFrame = GameRenderer.Current?.NeedsSeparatePostProcessPass == true;
 
             // Process any custom pipeline builds or deferred destroys safely here,
             // since the GPU is idle on this frame and we haven't begun recording yet.
@@ -8285,6 +8434,8 @@ namespace Virtual3D.Draw
                     // If we submit the graphics command buffer, we MUST also submit the compute command buffer
                     // because the graphics command buffer waits on the compute semaphore.
                     SubmitComputeWithTimeline(_frameIndex);
+                    // Replay early shadow CB (if recorded) so it still overlaps cluster on cache hits.
+                    SubmitEarlyShadowCb(_frameIndex);
                     // Tool previews submit graphics with Waits=null (no ComputeComplete timeline).
                     // Host-wait the compute fence so cluster/cull writes are visible before raster.
                     EnsureToolPreviewComputeCompleteBeforeGraphics();
@@ -8328,6 +8479,8 @@ namespace Virtual3D.Draw
             }
 
             _currentLightCount = Math.Min(activeLightIndices.Count, 16);
+
+            RefreshVolumetricFogActive(activeLightIndices, registry);
 
             GatherForwardEntities(registry, visibleEntities);
             GatherTransparentUserEntities(registry, visibleEntities);
@@ -8402,13 +8555,20 @@ namespace Virtual3D.Draw
             // 2. Update GPU resources (descriptors)
             _rt.UpdateDescriptors();
 
-            // Light/shadow/volumetric bindings change frequently — refresh every frame.
+            // Light/shadow bindings change frequently — refresh every frame when geo/shadows exist.
+            // Empty viewport: skip the 32-image shadow descriptor write churn (Blender EEVEE empty-pass tip).
             UpdateClusterDescriptorSet(_frameIndex);
-            UpdateShadowDescriptors(_frameIndex);
-            UpdateVolumetricDescriptorSet(_frameIndex);
-            UpdateVolumetricIntegrateDescriptorSet(_frameIndex);
-            UpdateVolumetricBlurDescriptorSet(_frameIndex);
-            UpdateVolumetricLightDescriptorSet(_frameIndex);
+            if (hasSceneGeo || _shadowsDirty[_frameIndex])
+                UpdateShadowDescriptors(_frameIndex);
+            else
+                UpdateCloudShadowDescriptors(_frameIndex);
+            if (_volumetricFogActiveThisFrame || _volFroxelClearPending || _volHistoryValid)
+            {
+                UpdateVolumetricDescriptorSet(_frameIndex);
+                UpdateVolumetricIntegrateDescriptorSet(_frameIndex);
+                UpdateVolumetricBlurDescriptorSet(_frameIndex);
+                UpdateVolumetricLightDescriptorSet(_frameIndex);
+            }
 
             UpdateStaticRasterDescriptors(_frameIndex);
 
@@ -8472,12 +8632,82 @@ namespace Virtual3D.Draw
             // Overlay MSAA: allocate/teardown only while the graphics CB is not recording.
             if (!_graphicsCbRecording)
             {
-                _rt.EnsureFroxelsMatchVolumetricSetting();
                 EnsureOverlayMsaaResources();
                 EnsureTerrainMsaaResources();
                 EnsureForwardMsaaResources();
                 EnsureRefractionGrabResources();
                 EnsureWaterPlanarResources();
+            }
+
+            // Early traditional shadows on a separate graphics CB (no ComputeComplete wait) so
+            // CSM/spot/point maps overlap cluster cull on the async compute queue. Main raster
+            // still waits on compute at SubmitECS; same-queue FIFO keeps shadows before vis.
+            _earlyShadowSubmittedThisFrame = false;
+            _earlySkinDoneThisFrame = false;
+            bool canEarlyShadows = SignalRasterFinishedSemaphore
+                && !_minimalToolPreview
+                && hasSceneGeo
+                && _halShadowCommandBuffers[_frameIndex] != null;
+            if (canEarlyShadows)
+            {
+                var shadowCmd = ((CommandBufferVK)_halShadowCommandBuffers[_frameIndex]).VkHandle;
+                Hal(shadowCmd).Begin();
+                try
+                {
+                    if (RegistryHasSkeletalRenderables(registry))
+                    {
+                        _rt.RecordRasterSkeletalSkinning(shadowCmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
+                        RefreshSkeletalInstanceVertexAddresses(registry);
+                        UploadResolveTransformPatchesForRecording();
+                        VulkanSync.MemoryBarrier(_vk, shadowCmd,
+                            AccessFlags.ShaderWriteBit,
+                            AccessFlags.ShaderReadBit | AccessFlags.VertexAttributeReadBit,
+                            srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                            dstStageOverride: PipelineStageFlags2.VertexAttributeInputBit
+                                | PipelineStageFlags2.VertexShaderBit
+                                | PipelineStageFlags2.FragmentShaderBit
+                                | PipelineStageFlags2.ComputeShaderBit);
+                        _earlySkinDoneThisFrame = true;
+                    }
+
+                    _currentNear = near;
+                    _currentFar = far;
+                    _currentView = view;
+                    _currentProj = proj;
+                    RenderShadowsECS(shadowCmd, activeLightIndices, registry);
+                    UpdateShadowDescriptors(_frameIndex);
+                    _rt.UpdateLightBuffer(registry);
+                    Hal(shadowCmd).End();
+                    _shadowCbRecorded[_frameIndex] = true;
+                    SubmitEarlyShadowCb(_frameIndex);
+                    _earlyShadowSubmittedThisFrame = true;
+                }
+                catch
+                {
+                    try
+                    {
+                        var shadowCb = (CommandBufferVK)_halShadowCommandBuffers[_frameIndex];
+                        if (shadowCb.IsRecording)
+                            shadowCb.End();
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            var handle = ((CommandBufferVK)_halShadowCommandBuffers[_frameIndex]).VkHandle;
+                            _vk.ResetCommandBuffer(handle, CommandBufferResetFlags.None);
+                        }
+                        catch { /* best-effort */ }
+                    }
+                    _shadowCbRecorded[_frameIndex] = false;
+                    _earlyShadowSubmittedThisFrame = false;
+                    _earlySkinDoneThisFrame = false;
+                    throw;
+                }
+            }
+            else
+            {
+                _shadowCbRecorded[_frameIndex] = false;
             }
 
             _graphicsCbRecording = true;
@@ -8488,7 +8718,8 @@ namespace Virtual3D.Draw
             // Raster skinning runs on the graphics queue (same CB as visibility + VSM shadows)
             // so skinned SSBO writes are visible without cross-queue sync. Async-compute skinning
             // was introduced during the render-graph work and broke skeletal draws on some paths.
-            if (RegistryHasSkeletalRenderables(registry))
+            // When early shadow CB already skinned, skip — same-queue FIFO makes writes visible.
+            if (!_earlySkinDoneThisFrame && RegistryHasSkeletalRenderables(registry))
             {
                 _rt.RecordRasterSkeletalSkinning(cmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
 
@@ -8517,10 +8748,12 @@ namespace Virtual3D.Draw
 
             bool minimalPreview = _minimalToolPreview;
 
-            // Render Shadows for ECS — tool previews never pay for traditional cubemap/CSM shadows
-            // (shared queue contention with SceneView). Descriptor sets still get dummy maps.
-            if (!_minimalToolPreview && hasSceneGeo)
+            // Traditional shadows: either already submitted on the early CB (overlap with cluster),
+            // or recorded here for tool previews / sync-disabled paths.
+            if (!_earlyShadowSubmittedThisFrame && !_minimalToolPreview && hasSceneGeo)
                 RenderShadowsECS(cmd, activeLightIndices, registry);
+            else if (_earlyShadowSubmittedThisFrame)
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
             UpdateShadowDescriptors(_frameIndex);
             _rt.UpdateLightBuffer(registry);
 
@@ -8563,17 +8796,11 @@ namespace Virtual3D.Draw
             // Resolve Pass
             RenderResolveECS(cmd, registry, visibleEntities, view, proj, vulkanProj);
 
+            // Terrain can finish before GTAO. GTAO is only sampled by deferred lighting —
+            // keep VSM / clouds / volumetrics / bloom off the GTAO critical path (ACE-style
+            // dependency thinning on the graphics queue).
             bool terrainHalfResResolve = GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady && !_rt.HasSceneMsaa;
             RenderTerrainPass(cmd, registry, view, proj, vulkanProj, terrainHalfResResolve);
-
-            if (!minimalPreview)
-                RenderGtao(cmd, invProj);
-            else
-                ClearGtaoNeutral(cmd);
-            
-            // Dispatch VRS Pass
-            if (!minimalPreview)
-                DispatchVRS(cmd);
 
             if (!Renderer.EnableVolumetricFog || minimalPreview)
             {
@@ -8593,18 +8820,31 @@ namespace Virtual3D.Draw
                 UpdateVsmShadowDescriptors(_frameIndex);
             }
 
-
-            if (!minimalPreview && Renderer.EnableVolumetricFog)
+            if (!minimalPreview && _volumetricFogActiveThisFrame)
             {
                 RenderVolumetricFogECS(cmd, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
             }
             else
+            {
                 _volCameraCutThisFrame = false;
+                if (!minimalPreview && Renderer.EnableVolumetricFog
+                    && (_volFroxelClearPending || _volHistoryValid))
+                    ClearVolumetricFroxels(cmd);
+            }
 
             if (!minimalPreview && ShouldRunEmissiveBloom())
             {
                 RenderBloomPrefilterAndBlurPass(cmd);
             }
+
+            // GTAO last before deferred — only lighting samples it.
+            if (!minimalPreview)
+                RenderGtao(cmd, invProj);
+            else
+                ClearGtaoNeutral(cmd);
+
+            if (!minimalPreview)
+                DispatchVRS(cmd);
 
             WriteSceneGpuStamp(cmd, SceneGpuStamp.DeferredStart);
             RenderClusteredLightingECSShading(cmd, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
@@ -8806,6 +9046,34 @@ namespace Virtual3D.Draw
 
             lock (_computeFenceHostSync[_frameIndex])
                 Graphics.WaitFence(_halComputeFences[_frameIndex]);
+        }
+
+        /// <summary>
+        /// Submit the early traditional-shadow CB with no ComputeComplete wait so it overlaps
+        /// cluster cull on the async compute queue. Same-queue FIFO still orders it before the
+        /// main raster CB; the shadow fence covers abort-before-main-submit reuse.
+        /// </summary>
+        private void SubmitEarlyShadowCb(int frameIdx)
+        {
+            if ((uint)frameIdx >= (uint)_shadowCbRecorded.Length || !_shadowCbRecorded[frameIdx])
+                return;
+            if (Graphics == null || _halShadowCommandBuffers[frameIdx] == null)
+                return;
+
+            if (_halShadowFences[frameIdx] != null)
+            {
+                lock (_shadowFenceHostSync[frameIdx])
+                    Graphics.ResetFence(_halShadowFences[frameIdx]);
+            }
+
+            Graphics.Submit(new Virtual3D.Graphics.SubmitInfo
+            {
+                CommandBuffer = _halShadowCommandBuffers[frameIdx],
+                Queue = Virtual3D.Graphics.QueueKind.Graphics,
+                CpuFence = _halShadowFences[frameIdx],
+                Waits = null,
+                Signals = null
+            });
         }
 
         private void SubmitComputeWithTimeline(int frameIdx)
@@ -9021,6 +9289,11 @@ namespace Virtual3D.Draw
                 lock (_renderFenceHostSync[frameIdx])
                     Graphics!.WaitFence(_halRenderFences[frameIdx]);
             }
+            if ((uint)frameIdx < (uint)_halShadowFences.Length && _halShadowFences[frameIdx] != null)
+            {
+                lock (_shadowFenceHostSync[frameIdx])
+                    Graphics!.WaitFence(_halShadowFences[frameIdx]);
+            }
             WaitForComputeGpuComplete(frameIdx);
         }
 
@@ -9048,6 +9321,14 @@ namespace Virtual3D.Draw
                 lock (_renderFenceHostSync[frameIdx])
                 {
                     if (!Graphics.IsFenceSignaled(_halRenderFences[frameIdx]))
+                        return false;
+                }
+            }
+            if ((uint)frameIdx < (uint)_halShadowFences.Length && _halShadowFences[frameIdx] != null)
+            {
+                lock (_shadowFenceHostSync[frameIdx])
+                {
+                    if (!Graphics.IsFenceSignaled(_halShadowFences[frameIdx]))
                         return false;
                 }
             }
@@ -9535,12 +9816,25 @@ namespace Virtual3D.Draw
                     continue;
 
                 bool isTerrain = renderable.Material is MaterialTerrain;
-                // Point cubemaps submit every in-range caster to every face and let
-                // homogeneous clipping decide coverage. CPU face-frustum rejection
-                // around the 90-degree seams dropped or misclassified large triangles.
-                // Spot maps retain the normal frustum cull.
-                if (basePush.LightType == 2 && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
+                // Spot + directional: cull against the light/cascade view frustum (Silvennoinen
+                // receiver/caster cull lite). Point cubemap faces skip CPU frustum — homogeneous
+                // clipping decides coverage around 90° seams.
+                if ((basePush.LightType == 1 || basePush.LightType == 2) && !isTerrain && !_shadowFrustum.Intersects(worldAABB))
                     continue;
+
+                // Far directional casters that are tiny in world space contribute almost no
+                // visible shadow texels at cascade scale — skip (UE VSM distant-bias spirit).
+                if (basePush.LightType == 1 && !_rainHeightCaptureAllOpaque)
+                {
+                    float dx = worldAABB.Max.X - worldAABB.Min.X;
+                    float dy = worldAABB.Max.Y - worldAABB.Min.Y;
+                    float dz = worldAABB.Max.Z - worldAABB.Min.Z;
+                    float extent = Math.Max(dx, Math.Max(dy, dz));
+                    Vector3 center = (worldAABB.Min + worldAABB.Max) * 0.5f;
+                    float distSq = (center - _rt.CurrentCamPos).LengthSquared;
+                    if (extent < 0.4f && distSq > 80f * 80f)
+                        continue;
+                }
 
                 Mesh drawMesh = _rainHeightCaptureAllOpaque
                     ? ResolveRainHeightMesh(renderable.Mesh!)
@@ -10016,6 +10310,23 @@ namespace Virtual3D.Draw
             // Full VSM without point-only: still render directional CSM when enabled.
             // Otherwise celestial sun gets Pad2=1 / no map and stays fully lit.
             if (vsmEnabled && !mixedMode && !csmDirectional)
+            {
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
+                return;
+            }
+
+            // Flax/Olo-style: no shadow-casting lights → skip atlas setup + caster lists.
+            bool anyShadowLight = false;
+            for (int si = 0; si < lightIndices.Count; si++)
+            {
+                var sl = registry.Lights[lightIndices[si]];
+                if (sl.CastShadows && sl.ShadowMapIdx >= 0)
+                {
+                    anyShadowLight = true;
+                    break;
+                }
+            }
+            if (!anyShadowLight)
             {
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
                 return;
@@ -10714,7 +11025,7 @@ namespace Virtual3D.Draw
         /// </summary>
         private ImageView GetFroxelSampleView()
         {
-            if (Renderer.EnableVolumetricFog && _rt.FroxelBlurredView.Handle != 0)
+            if (_volumetricFogActiveThisFrame && _rt.FroxelBlurredView.Handle != 0)
                 return _rt.FroxelBlurredView;
 
             if (_rt.FroxelView.Handle != 0)
@@ -11318,6 +11629,7 @@ namespace Virtual3D.Draw
             UpdateDeferredDescriptorSet(targetSet, new ReadOnlySpan<WriteDescriptorSet>(&writeColorCube, 1));
 
             _shadowsInitialized = true;
+            _shadowsDirty[frameIdx] = false;
         }
 
         private DescriptorSet GetGlobalDescriptorSet()
@@ -12063,9 +12375,12 @@ namespace Virtual3D.Draw
                 for (int i = 0; i < 2; i++)
                 {
                     _halCommandBuffers[i]?.Dispose();
+                    _halShadowCommandBuffers[i]?.Dispose();
+                    _halShadowFences[i]?.Dispose();
                     _halComputeCommandBuffers[i]?.Dispose();
                     _halRenderFences[i]?.Dispose();
                     _halComputeFences[i]?.Dispose();
+                    _shadowCbRecorded[i] = false;
                 }
                 _halCommandPool?.Dispose();
                 _halComputeCommandPool?.Dispose();
@@ -12103,6 +12418,7 @@ namespace Virtual3D.Draw
                     _culledInstanceBuffers[i]?.Dispose();
                     _indirectDrawBuffers[i]?.Dispose();
                     _meshBoundsBuffers[i]?.Dispose();
+                    _meshletSphereBuffers[i]?.Dispose();
                     _materialDataBuffers[i]?.Dispose();
                     _resolveDataBuffers[i]?.Dispose();
                     _clusterAABBBuffers[i]?.Dispose();
@@ -12118,6 +12434,9 @@ namespace Virtual3D.Draw
                     _odoDrawCountBuffers[i]?.Dispose();
                     _odoMeshTaskDispatchBuffers[i]?.Dispose();
                 }
+                _cullVisibilityHistoryBuffer?.Dispose();
+                _cullVisibilityHistoryBuffer = null;
+                _cullVisibilityHistoryCapacity = 0;
 
                 _globalVertexBuffer?.Dispose();
                 _globalIndexBuffer?.Dispose();

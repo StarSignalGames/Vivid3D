@@ -62,6 +62,13 @@ namespace Virtual3D.Draw
 
         private static readonly List<GameRenderer> _instances = new List<GameRenderer>();
 
+        /// <summary>
+        /// Bumped on <see cref="InvalidateCache"/> / <see cref="InvalidateAllCaches"/>.
+        /// SceneView uses this to know a re-record is required even when the camera is idle.
+        /// </summary>
+        private static long _contentEpoch;
+        public static long ContentEpoch => System.Threading.Volatile.Read(ref _contentEpoch);
+
         public static void InvalidateAllCaches()
         {
             lock (_instances)
@@ -107,12 +114,12 @@ namespace Virtual3D.Draw
             EnableShadowMapCache = true;
             HalfResShading = false;
             HalfResResolve = false;
-            ResolveTileSkip = false;
+            ResolveTileSkip = true;
             SceneMsaaQuality = MsaaQuality.Off;
             OverlayMsaaQuality = MsaaQuality.Off;
             GpuDrivenInstances = true;
-            EnableEditorGpuCull = false;
-            EnableVolumetricFog = true;
+            EnableEditorGpuCull = true;
+            EnableVolumetricFog = false;
             VolumetricShadowContrast = 1.85f;
             VolumetricShadowSoftness = 0.72f;
             VolumetricShadowFloor = 0.04f;
@@ -179,6 +186,34 @@ namespace Virtual3D.Draw
         public static bool IsMinimalToolPreview => Current?.MinimalToolPreview == true;
 
         /// <summary>
+        /// When true, tonemap/gizmos run on the post-process CB (enabled ACES, HDR PP, or DoF).
+        /// When false, raster tonemaps in-place and the idle PP CB is skipped.
+        /// </summary>
+        public bool NeedsSeparatePostProcessPass { get; private set; }
+
+        public static bool ComputeNeedsSeparatePostProcessPass(
+            CameraComponent? camera, IReadOnlyList<PostProcess>? postProcesses)
+        {
+            if (camera != null && camera.EnableDepthOfField && camera.DoFIntensity > 0.001f)
+                return true;
+            if (postProcesses == null)
+                return false;
+            for (int i = 0; i < postProcesses.Count; i++)
+            {
+                var pp = postProcesses[i];
+                if (pp is AcesTonemapPostProcess aces)
+                {
+                    if (aces.Enabled)
+                        return true;
+                    continue;
+                }
+                if (pp.Enabled)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Main-thread hook for embedded previews with GPU particles. Queued bindless imports
         /// must run here — the preview render worker cannot call
         /// <see cref="VulkanRTManager.ProcessPendingTextureImports"/>.
@@ -237,7 +272,7 @@ namespace Virtual3D.Draw
         // --- MIGRATED LEGACY STATIC PROPERTIES (Bridged to GameRenderer) ---
         public static bool DisableCommandCache { get; set; } = false;
         /// <summary>When true, editor Scene View uses GPU instance culling instead of CPU-filled indirect draws.</summary>
-        public static bool EnableEditorGpuCull { get; set; } = false;
+        public static bool EnableEditorGpuCull { get; set; } = true;
         /// <summary>Skip shadow map re-render when light parameters and casters are unchanged.</summary>
         public static bool EnableShadowMapCache { get; set; } = true;
 
@@ -404,7 +439,7 @@ namespace Virtual3D.Draw
         public static bool HalfResResolve { get; set; } = false;
 
         /// <summary>Skip resolve pixels in 8×8 vis tiles with no corner hits (Phase 4.4).</summary>
-        public static bool ResolveTileSkip { get; set; } = false;
+        public static bool ResolveTileSkip { get; set; } = true;
 
         /// <summary>Enable the Vulkan cinematic screen-space-reflection post-process.</summary>
         public static bool EnableCinematicSSR { get; set; } = false;
@@ -643,7 +678,22 @@ namespace Virtual3D.Draw
             return proj;
         }
 
-        public static bool EnableVolumetricFog { get; set; } = true;
+        private static bool _enableVolumetricFog = false;
+        public static bool EnableVolumetricFog
+        {
+            get => _enableVolumetricFog;
+            set
+            {
+                if (_enableVolumetricFog == value) return;
+                _enableVolumetricFog = value;
+                // Resize already sizes froxels; this covers settings UI / scene load toggles.
+                try { VulkanRTManager.SyncFroxelsOnAllRtsForVolumetricSetting(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] Froxel sync after volumetric toggle failed: {ex.Message}");
+                }
+            }
+        }
 
         /// <summary>Darkens mid-occlusion in froxel shafts (&gt;1 = deeper shafts). Typical 1–4.</summary>
         public static float VolumetricShadowContrast { get; set; } = 1.85f;
@@ -661,7 +711,22 @@ namespace Virtual3D.Draw
         public static float VolumetricTemporalBlend { get; set; } = 0.07f;
 
         /// <summary>Enable froxel history reprojection + variance clip.</summary>
-        public static bool EnableVolumetricTemporal { get; set; } = true;
+        private static bool _enableVolumetricTemporal = true;
+        public static bool EnableVolumetricTemporal
+        {
+            get => _enableVolumetricTemporal;
+            set
+            {
+                if (_enableVolumetricTemporal == value) return;
+                _enableVolumetricTemporal = value;
+                // Temporal toggles froxel XY/Z density — rebuild volumes when fog is on.
+                try { VulkanRTManager.SyncFroxelsOnAllRtsForVolumetricSetting(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameRenderer] Froxel sync after volumetric temporal toggle failed: {ex.Message}");
+                }
+            }
+        }
 
         /// <summary>
         /// HDR emissive bloom (dual-filter). Applied after deferred lighting, before skybox/volumetrics composite.
@@ -698,6 +763,15 @@ namespace Virtual3D.Draw
                 return "off";
             if (Current?.RasterManager?.SceneHasEmissive != true)
                 return "skip(no emissive)";
+            return "on";
+        }
+
+        internal static string VolumetricFogProfilerLabel()
+        {
+            if (!EnableVolumetricFog)
+                return "off";
+            if (Current?.RasterManager is VulkanRasterManager rm && !rm.VolumetricFogActiveThisFrame)
+                return "skip(no vol lights)";
             return "on";
         }
 
@@ -1326,53 +1400,68 @@ namespace Virtual3D.Draw
             return _renderContextDx12;
         }
 
-        public void Render(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
-        {
-            // Editor SceneView: never join the GPU fence wait on this thread (60 Hz lock).
-            // Skip the kick if the previous record/submit is still running.
-            // Embedded tool previews (SkipRaytracePass) call Wait()/WaitForPresentationComplete
-            // after Render — skipping here leaves the blit on a black/stale SDR buffer.
-            if (ProjectInfo.Mode == EngineMode.Editor && IsRenderTaskInFlight && !SkipRaytracePass && !GameManager.CineExportInProgress)
-                return;
-
-            if (_activeRenderTask != null)
+            public void Render(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
             {
-                try
-                {
-                    _activeRenderTask.Wait();
-                }
-                catch (Exception ex)
-                {
-                    // A faulted overlapped task must not poison every later Present.
-                    // Wait() rethrows AggregateException forever if we leave it uncleared.
-                    var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
-                    Console.WriteLine($"[GameRenderer] Previous render task failed: {root.GetType().Name}: {root.Message}");
-                }
-                _activeRenderTask = null;
+                TryRender(rt, camera, graph);
             }
 
-            int fbW = rt.Width;
-            int fbH = rt.Height;
-            EnsureResources(rt, fbW, fbH);
-            _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
-            VirtualRenderNative.NotifyFrame(rt.Context);
-
-            // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
-            // not fully ping-ponged. Fullscreen play used to skip this wait, so the next
-            // frame's memcpy landed on buffers the previous frame was still drawing —
-            // the bridge and rain popped. Editor play already waited, which is why it
-            // flickered less.
-            if (!SkipRaytracePass && !GameManager.CineExportInProgress)
+            /// <summary>
+            /// Same as <see cref="Render(VulkanRTManager, CameraComponent, GameGraph)"/> but returns
+            /// false when the editor skip path no-ops because a prior task is still in flight.
+            /// </summary>
+            public bool TryRender(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
             {
-                try
-                {
-                    WaitForAllGpuSlotsComplete();
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[GameRenderer] Editor GPU wait: {ex.Message}");
-                }
+                // Editor SceneView: never join the GPU fence wait on this thread (60 Hz lock).
+                // Skip the kick if the previous record/submit is still running.
+                // Embedded tool previews (SkipRaytracePass) call Wait()/WaitForPresentationComplete
+                // after Render — skipping here leaves the blit on a black/stale SDR buffer.
+                if (ProjectInfo.Mode == EngineMode.Editor && IsRenderTaskInFlight && !SkipRaytracePass && !GameManager.CineExportInProgress)
+                    return false;
+
+                RenderAfterInFlightGate(rt, camera, graph);
+                return true;
             }
+
+            private void RenderAfterInFlightGate(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
+            {
+                if (_activeRenderTask != null)
+                {
+                    try
+                    {
+                        _activeRenderTask.Wait();
+                    }
+                    catch (Exception ex)
+                    {
+                        // A faulted overlapped task must not poison every later Present.
+                        // Wait() rethrows AggregateException forever if we leave it uncleared.
+                        var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
+                        Console.WriteLine($"[GameRenderer] Previous render task failed: {root.GetType().Name}: {root.Message}");
+                    }
+                    _activeRenderTask = null;
+                }
+
+                int fbW = rt.Width;
+                int fbH = rt.Height;
+                EnsureResources(rt, fbW, fbH);
+                _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
+                VirtualRenderNative.NotifyFrame(rt.Context);
+
+                // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
+                // not fully ping-ponged. Fullscreen play used to skip this wait, so the next
+                // frame's memcpy landed on buffers the previous frame was still drawing —
+                // the bridge and rain popped. Editor play already waited, which is why it
+                // flickered less.
+                if (!SkipRaytracePass && !GameManager.CineExportInProgress)
+                {
+                    try
+                    {
+                        WaitForAllGpuSlotsComplete();
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[GameRenderer] Editor GPU wait: {ex.Message}");
+                    }
+                }
 
             // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
             // vkWaitForFences is thread-safe, but vkResetFences is not — RenderECS resets the same
@@ -1733,6 +1822,7 @@ namespace Virtual3D.Draw
             bool needsFullRtPass = snapshot.HasAnyRTNodes && !SkipRaytracePass;
             bool needsRtSubmit = needsFullRtPass;
             rt.LastOutputIsHybrid = needsFullRtPass && rt.HybridHdrImage.Handle != 0;
+            NeedsSeparatePostProcessPass = ComputeNeedsSeparatePostProcessPass(camera, snapshot.PostProcesses);
 
             // Passes read Renderer.CurrentJitter while recording. Pin it to the snapshot so the
             // pushed offsets always describe the projection this frame was actually drawn with.
@@ -1752,8 +1842,16 @@ namespace Virtual3D.Draw
                         rt.RenderECS(null!, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: true, record: false, frameIdx: submitFrameIdx);
                     }
 
-                    // 3. Wait for Post-Processing fence & submit
-                    rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: true, record: false, frameIdx: submitFrameIdx);
+                    // 3. Post-Processing — skip idle CB when raster already tonemapped.
+                    if (NeedsSeparatePostProcessPass)
+                    {
+                        rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: true, record: false, frameIdx: submitFrameIdx);
+                    }
+                    else
+                    {
+                        // Raster already submitted above; alias PpComplete to RasterComplete.
+                        rt.MarkPostProcessSkippedAsRasterComplete(needsFullRtPass, submitFrameIdx);
+                    }
                 }
                 
                 // 4. Upscaling Dispatch (Native Vulkan: TSR3 or FSR3)
@@ -1802,9 +1900,12 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            // Always record post-processing — even when the effect chain is empty, the submit must
-            // wait on the raster timeline value before signaling PP complete.
-            rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: false, record: true, frameIdx: submitFrameIdx);
+            bool runPostProcess = NeedsSeparatePostProcessPass;
+            if (runPostProcess)
+            {
+                // Separate PP CB must wait on the raster timeline before signaling PP complete.
+                rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: false, record: true, frameIdx: submitFrameIdx);
+            }
 
             // Sequentially submit recorded command buffers in strict Vulkan semaphore sequence
             // 1. Submit Rasterizer
@@ -1816,8 +1917,11 @@ namespace Virtual3D.Draw
                 rt.SubmitRenderECS(submitFrameIdx);
             }
 
-            // 3. Submit Post-Processing (waits on raster finished semaphore)
-            rt.SubmitPostProcessing(needsFullRtPass, submitFrameIdx);
+            // 3. Submit Post-Processing, or alias PpComplete → RasterComplete when idle.
+            if (runPostProcess)
+                rt.SubmitPostProcessing(needsFullRtPass, submitFrameIdx);
+            else
+                rt.MarkPostProcessSkippedAsRasterComplete(needsFullRtPass, submitFrameIdx);
 
             // 4. Upscaling Dispatch
             TryDispatchUpscaler(rt, snapshot.Jitter, allowNativeUpscalers: ProjectInfo.Mode != EngineMode.Editor);
@@ -1866,6 +1970,7 @@ namespace Virtual3D.Draw
 
         public void InvalidateCache()
         {
+            System.Threading.Interlocked.Increment(ref _contentEpoch);
             // Property edits (e.g. RenderKind → Raytraced) call InvalidateAllCaches from the UI
             // thread while the previous frame's render task may still be reading ODO / resolve lists.
             // Never join the active task from inside itself — ProcessPendingPipelineBuilds can call

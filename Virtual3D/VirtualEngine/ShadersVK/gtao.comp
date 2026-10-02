@@ -14,6 +14,7 @@ layout(push_constant) uniform GtaoConstants {
     float radius;
     float intensity;
     int quality;
+    uint frameIndex;
 } push;
 
 vec3 reconstructViewPosition(vec2 uv, float depth)
@@ -54,7 +55,10 @@ void main()
     vec3 normal = normalize(textureLod(uNormal, uv, 0.0).xyz * 2.0 - 1.0);
     int directions = push.quality == 0 ? 4 : (push.quality == 1 ? 6 : 8);
     int steps = push.quality == 0 ? 2 : (push.quality == 1 ? 3 : 4);
-    float rotation = interleavedGradientNoise(pixel) * 6.2831853;
+    // Spatio-temporal amortize (Activision GTAO): rotate the direction set each frame
+    // so successive frames fill in the horizon integral without raising sample count.
+    float rotation = interleavedGradientNoise(pixel) * 6.2831853
+        + float(push.frameIndex % 6u) * 1.04719755;
     float occlusion = 0.0;
     float samples = 0.0;
 

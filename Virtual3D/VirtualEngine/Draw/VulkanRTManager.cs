@@ -495,7 +495,15 @@ namespace Virtual3D.Draw
         public const int FroxelMinHeight = 180;
         public const int FroxelMaxWidth = 640;
         public const int FroxelMaxHeight = 360;
-        public const int FroxelDepth = 128;
+        public const int FroxelDepthHigh = 128;
+        public const int FroxelDepthMedium = 64;
+        /// <summary>
+        /// Active froxel Z slices. Temporal on (default) uses the cheaper 64-slice grid;
+        /// temporal off keeps the denser 128-slice single-frame resolve.
+        /// </summary>
+        public static int FroxelDepth =>
+            GameRenderer.EnableVolumetricTemporal ? FroxelDepthMedium : FroxelDepthHigh;
+
         public const float VolNear = 0.5f;
         /// <summary>
         /// Froxel far plane (meters). Was 145 — long outdoor scenes (bridges) lost IBL
@@ -505,6 +513,7 @@ namespace Virtual3D.Draw
 
         private int _froxelWidth = FroxelMinWidth;
         private int _froxelHeight = FroxelMinHeight;
+        private int _froxelAllocatedDepth;
         /// <summary>True when full froxel volumes are allocated (volumetric fog on).</summary>
         private bool _froxelsFullSize;
 
@@ -513,8 +522,10 @@ namespace Virtual3D.Draw
 
         public static void ComputeFroxelDimensions(int renderWidth, int renderHeight, out int width, out int height)
         {
-            width = Math.Clamp(renderWidth / 4, FroxelMinWidth, FroxelMaxWidth);
-            height = Math.Clamp(renderHeight / 4, FroxelMinHeight, FroxelMaxHeight);
+            // Temporal fills history — prefer coarser XY (÷8) vs single-frame ÷4.
+            int div = GameRenderer.EnableVolumetricTemporal ? 8 : 4;
+            width = Math.Clamp((renderWidth + div - 1) / div, FroxelMinWidth, FroxelMaxWidth);
+            height = Math.Clamp((renderHeight + div - 1) / div, FroxelMinHeight, FroxelMaxHeight);
         }
 
         private Image _froxelImage;
@@ -2415,7 +2426,8 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Sync froxel residency to <see cref="GameRenderer.EnableVolumetricFog"/>.
-        /// Call only when no graphics CB is recording (same gate as MSAA ensure).
+        /// Call from the setting toggle or after scene load — not every render frame.
+        /// Resize already allocates the correct size via <see cref="CreateFroxelImage"/>.
         /// </summary>
         public void EnsureFroxelsMatchVolumetricSetting()
         {
@@ -2426,14 +2438,20 @@ namespace Virtual3D.Draw
                     return;
 
                 ComputeFroxelDimensions(_renderWidth, _renderHeight, out int wantW, out int wantH);
-                if (wantW == _froxelWidth && wantH == _froxelHeight)
+                int wantD = FroxelDepth;
+                if (wantW == _froxelWidth && wantH == _froxelHeight && wantD == _froxelAllocatedDepth)
                     return;
             }
 
-            // Destroying ImageViews that are still in deferred/skybox sets blacks the viewport.
+            // Must drain GPU before destroying views that deferred/skybox sets still sample.
+            // WaitForRenderTasksUsingRt alone is not enough when called on the render thread
+            // (it no-ops for the in-flight task) — wait this RT's frame fences explicitly.
             GameRenderer.WaitForRenderTasksUsingRt(this);
             try
             {
+                var rm = VulkanRasterManager.FindForRt(this);
+                rm?.WaitForFrameGpuComplete(0);
+                rm?.WaitForFrameGpuComplete(1);
                 WaitForPostProcessGpuComplete(0);
                 WaitForPostProcessGpuComplete(1);
             }
@@ -2444,6 +2462,12 @@ namespace Virtual3D.Draw
             _descriptorsDirty[1] = true;
             RenderTargetEpoch++;
             VulkanRasterManager.NotifyRenderTargetsRecreated(this);
+        }
+
+        /// <summary>Queue a froxel size sync for all RTs bound to live raster managers.</summary>
+        public static void SyncFroxelsOnAllRtsForVolumetricSetting()
+        {
+            VulkanRasterManager.SyncFroxelsForVolumetricSetting();
         }
 
         private void AllocateFroxelImages(bool fullSize)
@@ -2459,12 +2483,14 @@ namespace Virtual3D.Draw
                 w = (uint)_froxelWidth;
                 h = (uint)_froxelHeight;
                 d = (uint)FroxelDepth;
+                _froxelAllocatedDepth = (int)d;
             }
             else
             {
                 // Tiny valid Type3D images for sampler3D / storage bindings while fog is off.
                 _froxelWidth = 1;
                 _froxelHeight = 1;
+                _froxelAllocatedDepth = 1;
                 w = 1;
                 h = 1;
                 d = 1;
@@ -2488,8 +2514,10 @@ namespace Virtual3D.Draw
             Console.WriteLine(fullSize
                 ? $"[VulkanRTManager] FroxelImages {w}x{h}x{d} (volumetric on)"
                 : "[VulkanRTManager] FroxelImages 1x1x1 placeholders (volumetric off)");
-            if (fullSize)
-                EnsureVolBlueNoise();
+            // Always keep blue noise — DisposeMainResources frees it on every resize, and
+            // UpdateVolumetricIntegrateDescriptorSet writes it every frame. A null ImageView
+            // there permanently blacks the viewport after Scene View resize / fullscreen play.
+            EnsureVolBlueNoise();
         }
 
         private void DisposeFroxelResources()
@@ -5170,6 +5198,37 @@ namespace Virtual3D.Draw
             _ctx.SafeSubmit(_renderCommandBuffer, _renderFence, waitInfos, signalInfos);
         }
 
+        /// <summary>
+        /// When the post-process CB is skipped (no enabled HDR PP / ACES / DoF), alias
+        /// PpComplete (and presentation, when not deferred) to the raster/RT producer value
+        /// so UI blit and FrameSync waiters do not stall on a never-submitted PP signal.
+        /// Call after <see cref="VulkanRasterManager.SubmitECS"/> so RasterComplete is set.
+        /// </summary>
+        public void MarkPostProcessSkippedAsRasterComplete(bool hasRTNodes, int frameIdx = -1)
+        {
+            if (frameIdx < 0)
+                frameIdx = GameRenderer.FrameIndex;
+
+            var halSync = Graphics?.FrameSync;
+            var sync = _ctx.FrameSync;
+            ulong producerValue = hasRTNodes
+                ? (halSync?.RtComplete(frameIdx) ?? sync.RtComplete(frameIdx))
+                : (halSync?.RasterComplete(frameIdx) ?? sync.RasterComplete(frameIdx));
+
+            if (halSync != null)
+            {
+                halSync.SetPpComplete(frameIdx, producerValue);
+                if (!GameRenderer.DeferPresentationSemaphoreSignal())
+                    halSync.SetPresentationReady(frameIdx, producerValue);
+            }
+            else
+            {
+                sync.SetPpComplete(frameIdx, producerValue);
+                if (!GameRenderer.DeferPresentationSemaphoreSignal())
+                    sync.SetPresentationReady(frameIdx, producerValue);
+            }
+        }
+
         public void WaitForPostProcessGpuComplete(int frameIdx)
         {
             var fence = _postProcessFences[frameIdx];
@@ -5294,11 +5353,29 @@ namespace Virtual3D.Draw
                 return;
 
             bool wantsDoF = camera != null && camera.EnableDepthOfField && camera.DoFIntensity > 0.001f;
-            bool wantsPostChain = postProcesses != null && postProcesses.Count > 0;
-            if (!wantsDoF && !wantsPostChain)
+            bool anyEnabledHdr = false;
+            bool hasAcesOnStack = false;
+            if (postProcesses != null)
+            {
+                for (int i = 0; i < postProcesses.Count; i++)
+                {
+                    var pp = postProcesses[i];
+                    if (pp is AcesTonemapPostProcess)
+                    {
+                        hasAcesOnStack = true;
+                        continue;
+                    }
+                    if (pp.Enabled)
+                        anyEnabledHdr = true;
+                }
+            }
+            // HDR ping-pong only when an enabled effect (or DoF) needs it. Tonemap alone
+            // still runs below without allocating the intermediate R16G16B16A16 target.
+            if (!wantsDoF && !anyEnabledHdr && !hasAcesOnStack)
                 return;
 
-            if (_postProcessImages[fIdx].Handle == 0 || _postProcessW != _renderWidth || _postProcessH != _renderHeight)
+            if ((wantsDoF || anyEnabledHdr)
+                && (_postProcessImages[fIdx].Handle == 0 || _postProcessW != _renderWidth || _postProcessH != _renderHeight))
             {
                 if (_postProcessImages[fIdx].Handle != 0) DestroyPublicImage(_postProcessImages[fIdx], _postProcessMemories[fIdx], _postProcessViews[fIdx]);
                 _postProcessW = _renderWidth; _postProcessH = _renderHeight;
@@ -5323,7 +5400,7 @@ namespace Virtual3D.Draw
                 (currentSrcView, currentDstView) = (currentDstView, currentSrcView);
             }
 
-            if (wantsPostChain && postProcesses != null)
+            if (anyEnabledHdr && postProcesses != null)
             {
                 AcesTonemapPostProcess? aces = null;
                 foreach (var pp in postProcesses)
@@ -5361,6 +5438,28 @@ namespace Virtual3D.Draw
 
                 // Presentation tonemap always runs when ACES is on the stack (raster deferred).
                 // Enabled ACES uses its Exposure/Contrast/Saturation; otherwise default present.
+                if (GameRenderer.Current?.RasterManager is VulkanRasterManager raster)
+                {
+                    if (aces != null && aces.Enabled)
+                        aces.ApplyVulkan(this, _renderCommandBuffer, targetImg, targetView, targetImg, targetView, camera!);
+                    else
+                        raster.RenderToneMapAfterPostProcessing(_renderCommandBuffer);
+                }
+            }
+            else if (hasAcesOnStack)
+            {
+                AcesTonemapPostProcess? aces = null;
+                if (postProcesses != null)
+                {
+                    foreach (var pp in postProcesses)
+                    {
+                        if (pp is AcesTonemapPostProcess tonemap)
+                        {
+                            aces = tonemap;
+                            break;
+                        }
+                    }
+                }
                 if (GameRenderer.Current?.RasterManager is VulkanRasterManager raster)
                 {
                     if (aces != null && aces.Enabled)

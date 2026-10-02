@@ -690,7 +690,8 @@ namespace Virtual3D.World
                 try
                 {
                 Foundation.Init(doublePrecision: true);
-                _bpLayerInterface = new BroadPhaseLayerInterfaceTable(4u, 2u);
+                // 5 object layers: NonMoving, Moving, Player, Projectile, Carried.
+                _bpLayerInterface = new BroadPhaseLayerInterfaceTable(5u, 2u);
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(0u), new BroadPhaseLayer(0));
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(1u), new BroadPhaseLayer(1));
                 _bpLayerInterface.MapObjectToBroadPhaseLayer(new ObjectLayer(2u), new BroadPhaseLayer(1));
@@ -710,7 +711,7 @@ namespace Virtual3D.World
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(3u), new ObjectLayer(2u));
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(4u), new ObjectLayer(0u));
                 _objLayerPairFilter.EnableCollision(new ObjectLayer(0u), new ObjectLayer(4u));
-                _objVsBpFilter = new ObjectVsBroadPhaseLayerFilterTable(_bpLayerInterface, 2u, _objLayerPairFilter, 4u);
+                _objVsBpFilter = new ObjectVsBroadPhaseLayerFilterTable(_bpLayerInterface, 2u, _objLayerPairFilter, 5u);
                 PhysicsSystemSettings physicsSystemSettings = new PhysicsSystemSettings();
                 physicsSystemSettings.MaxBodies = 1024;
                 physicsSystemSettings.NumBodyMutexes = 0;
@@ -1998,7 +1999,9 @@ namespace Virtual3D.World
         /// ScenePick (Jolt backend) and collisions match the rendered mesh.
         /// Includes TriMesh (crate lids etc. are often mesh colliders / always-static
         /// in Jolt) — SetPositionAndRotation updates the broadphase for raycasts.
-        /// Skips Terrain heightfields and nodes that did not move this frame.
+        /// Skips Terrain heightfields, nodes that did not move this frame, and
+        /// physics-driven dynamics (already authored by Jolt this frame — re-pushing
+        /// with Activate keeps them awake and causes settle jitter / dancing).
         /// </summary>
         private void SyncMovedPhysicsBodiesRecursive(GraphNode node)
         {
@@ -2008,7 +2011,10 @@ namespace Virtual3D.World
                 && node.PhysicsType != PhysicsType.Terrain
                 && node.HasMoved)
             {
-                SyncPhysicsBodyTransform(node);
+                bool physicsDrivenDynamic = !node.IsStatic
+                    && node.PhysicsType != PhysicsType.TriMesh;
+                if (!physicsDrivenDynamic)
+                    SyncPhysicsBodyTransform(node);
             }
 
             foreach (var child in node.Children.OfType<GraphNode>())
@@ -2086,32 +2092,57 @@ namespace Virtual3D.World
                     }
                 }
             }
+
+            // Selection/gizmo moves only dirty GizmoRoots — scene Roots stay still. Without this,
+            // CaptureGizmoDraws snapshots the previous WorldMatrix (gizmo one click behind outline).
+            bool gizmoOnlyRefresh = false;
             if (!worldRefresh)
-                return;
+            {
+                for (int i = 0; i < GizmoRoots.Count; i++)
+                {
+                    GraphNode? gizmoRoot = GizmoRoots[i];
+                    if (gizmoRoot != null && gizmoRoot.HasMoved)
+                    {
+                        gizmoOnlyRefresh = true;
+                        break;
+                    }
+                }
+                if (!gizmoOnlyRefresh)
+                    return;
+            }
 
             _animationMatricesInProgress = true;
             try
             {
-                // 1. Update all world matrices top-down (single-threaded as they depend on parents)
                 bool motionDirty = false;
-                foreach (var root in Roots)
+                if (worldRefresh)
                 {
-                    if (root == null)
-                        continue;
-                    root.UpdateWorldTransform(Matrix4.Identity);
-                    // HasMoved without BVHDirty is a node that has no renderable
-                    // (the FPS capsule). Refitting every static mesh AABB for that
-                    // walk is what dropped play from ~230 to ~120.
-                    if (root.BVHDirty)
+                    // 1. Update all world matrices top-down (single-threaded as they depend on parents)
+                    foreach (var root in Roots)
                     {
-                        motionDirty = true;
-                        _bvhNeedsRebuild = true;
+                        if (root == null)
+                            continue;
+                        root.UpdateWorldTransform(Matrix4.Identity);
+                        // HasMoved without BVHDirty is a node that has no renderable
+                        // (the FPS capsule). Refitting every static mesh AABB for that
+                        // walk is what dropped play from ~230 to ~120.
+                        if (root.BVHDirty)
+                        {
+                            motionDirty = true;
+                            _bvhNeedsRebuild = true;
+                        }
                     }
                 }
 
                 foreach (var root in GizmoRoots)
                 {
                     root?.UpdateWorldTransform(Matrix4.Identity);
+                }
+
+                if (gizmoOnlyRefresh)
+                {
+                    _animationMatricesFresh = true;
+                    return;
                 }
 
                 // Gizmo drags only need LocalPosition → WorldMatrix for BakeToECS.

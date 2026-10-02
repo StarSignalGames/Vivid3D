@@ -17,9 +17,9 @@ struct MeshBounds
 {
     float4 sphere;
     uint   groupIndex;
-    uint   pad0;
-    uint   pad1;
-    uint   pad2;
+    uint   meshletCount;
+    uint   meshletOffset;
+    uint   pad;
 };
 
 struct DrawCommand

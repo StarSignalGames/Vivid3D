@@ -270,7 +270,7 @@ namespace Virtual3D.Draw
                 GridSizeX = _gridSize.X,
                 GridSizeY = _gridSize.Y,
                 GridSizeZ = _gridSize.Z,
-                FroxelGridZ = Renderer.EnableVolumetricFog ? VulkanRTManager.FroxelDepth : 0,
+                FroxelGridZ = EffectiveFroxelGridZ(),
                 Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
                 Jitter = jitter,
                 Downsample = ds,
