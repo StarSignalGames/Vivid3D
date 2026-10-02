@@ -41,10 +41,6 @@ namespace Virtual3D.Core
         /// </summary>
         public static Action? AfterSwapchainPresent;
 
-        private bool _gamePerfOverlayVisible;
-        private bool _perfOverlayTabWasDown;
-        private Draw.Font? _gamePerfOverlayFont;
-
         private Draw.Tex2D? _splashImage;
         private bool _isSplashActive = false;
         private bool _isSplashInitComplete = false;
@@ -412,10 +408,7 @@ namespace Virtual3D.Core
                 Title = targetTitle;
             }
 
-            Profiler.BeginSample("Window: Total Update");
-            Profiler.BeginSample("Window: Base Update");
             base.OnUpdateFrame(args);
-            Profiler.EndSample("Window: Base Update");
             ThemeMusic.Update((float)args.Time);
 
             if (_isSplashActive)
@@ -440,7 +433,6 @@ namespace Virtual3D.Core
                     _fpsCount = 0;
                     _fpsTimer -= 1.0;
                 }
-                Profiler.EndSample("Window: Total Update");
                 return;
             }
 
@@ -491,7 +483,6 @@ namespace Virtual3D.Core
             if (GameUI.DragData != null)
                 DragPreviewManager.SyncGlobalInputDuringDrag();
 
-            Profiler.BeginSample("Window: State Update");
             _processingStateUpdate = true;
             try
             {
@@ -506,11 +497,6 @@ namespace Virtual3D.Core
             FloatingWindowManager.LateFrame(args);
             NotificationManager.LateFrame(args);
             GameInput.Update((float)args.Time);
-            Profiler.EndSample("Window: State Update");
-
-
-            if (ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game)
-                UpdateGamePerfOverlayToggle();
 
             // FPS Calculation
             _fpsTimer += args.Time;
@@ -522,41 +508,6 @@ namespace Virtual3D.Core
                 _fpsCount = 0;
                 _fpsTimer -= 1.0;
             }
-            Profiler.EndSample("Window: Total Update");
-        }
-
-        private void UpdateGamePerfOverlayToggle()
-        {
-            bool shiftHeld = KeyboardState.IsKeyDown(Keys.LeftShift);
-            bool tabDown = KeyboardState.IsKeyDown(Keys.Tab);
-            if (shiftHeld && tabDown && !_perfOverlayTabWasDown)
-            {
-                _gamePerfOverlayVisible = !_gamePerfOverlayVisible;
-                Profiler.SetGameProfileFileEnabled(_gamePerfOverlayVisible);
-            }
-            _perfOverlayTabWasDown = tabDown;
-        }
-
-        private Draw.Font? EnsureGamePerfOverlayFont()
-        {
-            if (_gamePerfOverlayFont != null)
-                return _gamePerfOverlayFont;
-
-            _gamePerfOverlayFont = ResourceManager.LoadFont("game/UI/menufont.ttf", 24);
-            return _gamePerfOverlayFont;
-        }
-
-        private void RenderGamePerfOverlay(Draw.Draw2D renderer)
-        {
-            var font = EnsureGamePerfOverlayFont();
-            if (font == null)
-                return;
-
-            Profiler.BeginSample("Window: Game Perf Overlay");
-            string fpsText = $"FPS: {_currentFps}  |  PROFILING -> profile.txt";
-            const float textScale = 1.12f;
-            font.DrawString(renderer, fpsText, new Vector2(12f, 12f), textScale, new Vector4(0.25f, 1f, 0.45f, 1f));
-            Profiler.EndSample("Window: Game Perf Overlay");
         }
 
         private void DrawEditorFpsOverlay(Draw.Draw2D renderer)
@@ -610,11 +561,8 @@ namespace Virtual3D.Core
                 return;
             }
 
-            Profiler.BeginSample("Window: Total Render");
             
-            Profiler.BeginSample("Window: Base Render");
             base.OnRenderFrame(args);
-            Profiler.EndSample("Window: Base Render");
 
             bool useDx12 = Virtual3D.Graphics.Graphics.IsInitialized
                 && Virtual3D.Graphics.Graphics.Backend == Virtual3D.Graphics.GraphicsBackend.DX12;
@@ -622,18 +570,11 @@ namespace Virtual3D.Core
             if (useDx12)
             {
                 RenderFrameDx12(args);
-                Profiler.EndSample("Window: Total Render");
-                PlayPathProfiler.EndFrame();
-                Profiler.EndSample("Frame Time");
-                Profiler.Update();
-                Profiler.BeginSample("Frame Time");
-                PlayPathProfiler.BeginFrame();
                 return;
             }
 
             if (Vulkan.VulkanEngine.Swapchain == null) 
             {
-                Profiler.EndSample("Window: Total Render");
                 return;
             }
 
@@ -645,26 +586,20 @@ namespace Virtual3D.Core
             bool asyncSwapchain = !_isSplashActive;
             bool swapchainUiSignaled = false;
 
-            Profiler.BeginSample("Window: Present Pacing");
             swapchain.Pace();
-            Profiler.EndSample("Window: Present Pacing");
 
-            Profiler.BeginSample("Window: Acquire Image");
             bool editorUncapped = ProjectInfo.Mode == EngineMode.Editor && !_isSplashActive;
             var (imageIndex, result) = swapchain.AcquireNextImage(nonBlocking: editorUncapped);
-            Profiler.EndSample("Window: Acquire Image");
             
             if (result == Silk.NET.Vulkan.Result.ErrorOutOfDateKhr || result == Silk.NET.Vulkan.Result.ErrorSurfaceLostKhr)
             {
                 swapchain.Recreate((uint)FramebufferSize.X, (uint)FramebufferSize.Y);
-                Profiler.EndSample("Window: Total Render");
                 return;
             }
             
             if (result != Silk.NET.Vulkan.Result.Success && result != Silk.NET.Vulkan.Result.SuboptimalKhr)
             {
                 // Failed to acquire image, skip this frame
-                Profiler.EndSample("Window: Total Render");
                 return;
             }
 
@@ -672,14 +607,12 @@ namespace Virtual3D.Core
             // RenderScene during RenderState. Early prepare + Mode=Editor "skip if task in flight"
             // can mark a frame prepared without recording CSM/lighting, then blit a dead directional.
 
-            Profiler.BeginSample("Window: Clear/Transition");
             Vulkan.VulkanEngine.TransitionSwapchainImage(
                 imageIndex,
                 Silk.NET.Vulkan.ImageLayout.Undefined,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 asyncSwapchain,
                 new Vector4(0.04f, 0.04f, 0.04f, 1.0f));
-            Profiler.EndSample("Window: Clear/Transition");
             if (_isSplashActive)
             {
                 if (_splashImage != null)
@@ -727,9 +660,10 @@ namespace Virtual3D.Core
                     if (!ProjectInfo.IsStandaloneGamePlayer && ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
 
-                    bool showGamePerfOverlay = (ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game)
-                        && _gamePerfOverlayVisible;
-                    if (Virtual3D.UI.GameUI.CurrentFont != null || showGamePerfOverlay)
+                    bool showEditorFps = ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor
+                        && !ProjectInfo.IsStandaloneGamePlayer
+                        && Virtual3D.UI.GameUI.CurrentFont != null;
+                    if (showEditorFps)
                     {
                         if (_cursorRenderer == null)
                             _cursorRenderer = new Draw.Draw2D(ClientSize.X, ClientSize.Y);
@@ -737,17 +671,7 @@ namespace Virtual3D.Core
                         _cursorRenderer.Resize(ClientSize.X, ClientSize.Y);
                         _cursorRenderer.Begin();
 
-                        if (showGamePerfOverlay)
-                            RenderGamePerfOverlay(_cursorRenderer);
-
-                        if (ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor
-                            && !ProjectInfo.IsStandaloneGamePlayer
-                            && Virtual3D.UI.GameUI.CurrentFont != null)
-                        {
-                            Profiler.BeginSample("Window: UI/FPS");
-                            DrawEditorFpsOverlay(_cursorRenderer);
-                            Profiler.EndSample("Window: UI/FPS");
-                        }
+                        DrawEditorFpsOverlay(_cursorRenderer);
 
                         var uiDoneSem = asyncGamePresent ? swapchain.UiDrawFinishedSemaphore : default;
                         bool waitGameUi = asyncGamePresent
@@ -771,12 +695,6 @@ namespace Virtual3D.Core
                     // an error that we handle above.
                     Console.WriteLine($"[Render] Frame skipped due to device loss: {ex.Message}");
                     Draw.Draw2D.SetDefaultEndSignal(default);
-                    Profiler.EndSample("Window: Total Render");
-                    PlayPathProfiler.EndFrame();
-                    Profiler.EndSample("Frame Time");
-                    Profiler.Update();
-                    Profiler.BeginSample("Frame Time");
-                    PlayPathProfiler.BeginFrame();
                     return;
                 }
                 finally
@@ -794,21 +712,17 @@ namespace Virtual3D.Core
                 presentWaitSem = swapchain.UiDrawFinishedSemaphore;
             }
 
-            Profiler.BeginSample("Window: Final Transition");
             Vulkan.VulkanEngine.TransitionSwapchainImage(
                 imageIndex,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 Silk.NET.Vulkan.ImageLayout.PresentSrcKhr,
                 asyncSwapchain,
                 waitSemaphore: presentWaitSem);
-            Profiler.EndSample("Window: Final Transition");
 
             // Final transition is a sync one-time submit (GPU done, ~0.2ms). Do not
             // pass RenderFinishedSemaphore into QueuePresent — Windows WSI vblank-paces
             // that wait as soon as the frame has real pixels (Content Browser / 3D).
-            Profiler.BeginSample("Swap Buffers");   
             Vulkan.VulkanEngine.Swapchain.Present(imageIndex, waitOnRenderFinished: false);
-            Profiler.EndSample("Swap Buffers");
 
             try { AfterSwapchainPresent?.Invoke(); }
             catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
@@ -816,12 +730,6 @@ namespace Virtual3D.Core
             if (!_isSplashActive)
                 NotificationManager.Render();
 
-            Profiler.EndSample("Window: Total Render");
-            PlayPathProfiler.EndFrame();
-            Profiler.EndSample("Frame Time");
-            Profiler.Update();
-            Profiler.BeginSample("Frame Time");
-            PlayPathProfiler.BeginFrame();
         }
 
         /// <summary>DX12 present path: HAL BeginFrame → UI/scene → EndFrame.</summary>
@@ -865,18 +773,15 @@ namespace Virtual3D.Core
                     if (!ProjectInfo.IsStandaloneGamePlayer && ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
 
-                    bool showGamePerfOverlay = (ProjectInfo.IsStandaloneGamePlayer || ProjectInfo.Mode == EngineMode.Game)
-                        && _gamePerfOverlayVisible;
-                    if (Virtual3D.UI.GameUI.CurrentFont != null || showGamePerfOverlay)
+                    bool showEditorFps = ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor
+                        && Virtual3D.UI.GameUI.CurrentFont != null;
+                    if (showEditorFps)
                     {
                         if (_cursorRenderer == null)
                             _cursorRenderer = new Draw.Draw2D(ClientSize.X, ClientSize.Y);
                         _cursorRenderer.Resize(ClientSize.X, ClientSize.Y);
                         _cursorRenderer.Begin();
-                        if (showGamePerfOverlay)
-                            RenderGamePerfOverlay(_cursorRenderer);
-                        if (ShowFpsOverlay && ProjectInfo.Mode == EngineMode.Editor && Virtual3D.UI.GameUI.CurrentFont != null)
-                            DrawEditorFpsOverlay(_cursorRenderer);
+                        DrawEditorFpsOverlay(_cursorRenderer);
                         _cursorRenderer.End();
                     }
                 }

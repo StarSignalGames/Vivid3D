@@ -654,7 +654,6 @@ namespace Virtual3D.Draw
                 }
 
                 drawCalls.Add(MakeDrawCall(dc, indexBufferHandle, indexBufferOffset, indexCount, firstIndex));
-                Profiler.AddCount("VK: Shadow Draws");
             }
         }
     }

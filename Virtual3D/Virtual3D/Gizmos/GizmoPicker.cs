@@ -1,6 +1,7 @@
 using Virtual3D.World;
 using Virtual3D.Draw;
 using Virtual3D.Core;
+using VirtualEditor;
 using OpenTK.Mathematics;
 using System;
 using System.Collections.Generic;
@@ -77,7 +78,14 @@ namespace VirtualEditor.Gizmos
             handleName = null;
             handleNode = null;
 
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
+                return false;
+
             if (!GameGraph.TryScreenToWorldRay(camera, mousePos, viewportSize, out Vector3 rayStart, out Vector3 rayEnd))
+                return false;
+
+            GameGraph? graph = EditorGlobals.CurrentGraph;
+            if (graph == null)
                 return false;
 
             Vector3 dir = rayEnd - rayStart;
@@ -91,45 +99,35 @@ namespace VirtualEditor.Gizmos
 
             var comps = new List<NodeComponent>(16);
             CollectGizmoMeshComponents(rootNode, comps);
+            var pick = graph.ScenePick;
 
-            // Gizmo overlays use CPU mesh pick; scene picking keeps AllowCpuMeshPick false (OpenCL).
-            bool prevCpu = MeshPickUtility.AllowCpuMeshPick;
-            MeshPickUtility.AllowCpuMeshPick = true;
-            try
+            for (int i = 0; i < comps.Count; i++)
             {
-                for (int i = 0; i < comps.Count; i++)
-                {
-                    NodeComponent comp = comps[i];
-                    if (!comp.IsVisible || !comp.IsEnabled || comp.Owner == null)
-                        continue;
+                NodeComponent comp = comps[i];
+                if (!comp.IsVisible || !comp.IsEnabled || comp.Owner == null)
+                    continue;
 
-                    Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
-                        : comp is SkeletalMeshComponent sk ? sk.Mesh
-                        : null;
-                    if (mesh == null)
-                        continue;
+                Mesh? mesh = comp is StaticMeshComponent sm ? sm.Mesh
+                    : comp is SkeletalMeshComponent sk ? sk.Mesh
+                    : null;
+                if (mesh == null)
+                    continue;
 
-                    // Skip decorative indicators that must not steal axis activation.
-                    string name = comp.Owner.Name;
-                    if (name is "Gizmo_Forward")
-                        continue;
+                string name = comp.Owner.Name;
+                if (name is "Gizmo_Forward")
+                    continue;
 
-                    var worldAABB = mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
-                    if (!GameMaths.RayAABBIntersect(rayStart, dir, worldAABB, out float tMin)
-                        || tMin >= bestDist)
-                        continue;
+                var worldAABB = mesh.LocalAABB.Transform(comp.Owner.WorldMatrix);
+                if (!GameMaths.RayAABBIntersect(rayStart, dir, worldAABB, out float tMin)
+                    || tMin >= bestDist)
+                    continue;
 
-                    RayCastHit hit = MeshPickUtility.IntersectComponent(comp, rayStart, dir, bestDist);
-                    if (!hit.Hit || hit.Distance >= bestDist)
-                        continue;
+                RayCastHit hit = pick.PickSpecificMesh(mesh, comp.Owner.WorldMatrix, rayStart, rayEnd);
+                if (!hit.Hit || hit.Distance >= bestDist)
+                    continue;
 
-                    bestDist = hit.Distance;
-                    bestNode = hit.HitNode ?? comp.Owner;
-                }
-            }
-            finally
-            {
-                MeshPickUtility.AllowCpuMeshPick = prevCpu;
+                bestDist = hit.Distance;
+                bestNode = comp.Owner;
             }
 
             if (bestNode == null)

@@ -429,20 +429,10 @@ namespace Virtual3D.Vulkan
             Result res;
             // TEMP DIAGNOSTIC: report both components through the in-editor profiler so the
             // measurements always belong to the exact editor process/window being observed.
-            Virtual3D.Core.Profiler.BeginSample("Swap: Queue Lock Wait");
             System.Threading.Monitor.Enter(_ctx.QueueLock);
-            Virtual3D.Core.Profiler.EndSample("Swap: Queue Lock Wait");
             try
             {
-                Virtual3D.Core.Profiler.BeginSample("Swap: QueuePresent Call");
-                try
-                {
-                    res = _khrSwapchain.QueuePresent(_ctx.Queue, &presentInfo);
-                }
-                finally
-                {
-                    Virtual3D.Core.Profiler.EndSample("Swap: QueuePresent Call");
-                }
+                res = _khrSwapchain.QueuePresent(_ctx.Queue, &presentInfo);
             }
             finally
             {

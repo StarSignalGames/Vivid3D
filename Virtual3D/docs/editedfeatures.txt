@@ -1,3 +1,16 @@
+02/10/2026 - Froxel volumes: full ~180 MB alloc only while EnableVolumetricFog; 1×1×1 placeholders when off (toggle safe)
+02/10/2026 - Removed broad Profiler/PlayPathProfiler/MeshPickDebug instrumentation from graph, physics, and GPU paths
+02/10/2026 - Editor viewport clicks always Vulkan mesh pick; gameplay still uses GlobalPhysics.PickBackend (Jolt or Vulkan)
+02/10/2026 - ScenePick: Jolt NarrowPhaseQuery backend (GlobalPhysics.PickBackend A/B vs VulkanCompute)
+02/10/2026 - Tools → Physics: properties editor on GlobalPhysics; Raycasts toggle gates ScenePickSystem
+02/10/2026 - RayCastQuery.StaticOpenCL renamed GameplayStatic (ScenePick; OpenCL name retired)
+02/10/2026 - ScenePick IncludeStaticMeshes: InteractionAim skips GraphNode.IsStatic meshes (dynamic Use/E only)
+02/10/2026 - ScenePickSystem sole pick path: GameGraph/gizmos/interaction retargeted; GPURaycaster + VulkanComputeRaycaster deleted; soft AABB gone
+02/10/2026 - Carry wall-clamp restored on ScenePick RayCast (no CollectAllStaticMeshes)
+02/10/2026 - Tools → Physics: simulation off preference persists across Play/Stop (no longer forced back on)
+02/10/2026 - Frame On Node: camera approach stays side-on or above — never frames from below the focus
+02/10/2026 - Vis Scan: include lights/cameras/sounds/transforms/particles/collision boxes; group results into type folders (Lights, Cameras, Nodes, …)
+02/10/2026 - Scene Graph: V toggles Vis Scan / Cancel (same camera BVH filter as the toolbar button)
 01/10/2026 - Carry/E/hover outline for Carryable+Pickupable moved out of engine FPSController into game NPFpsController
 01/10/2026 - Physics carry: spring-damper forces (not SetVelocity) so hits push other bodies; softer against walls to stop shake
 01/10/2026 - Physics carry: Moving layer again + smooth follow; ray-clamp hold target so walls/floors block without shake

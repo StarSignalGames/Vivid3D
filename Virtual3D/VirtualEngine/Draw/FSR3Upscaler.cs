@@ -108,10 +108,8 @@ namespace Virtual3D.Draw
                 var cmd = _commandBuffers[GameRenderer.FrameIndex];
                 fixed (Fence* pFence = &_fences[GameRenderer.FrameIndex])
                 {
-                    Profiler.BeginSample("VK: Wait For FSR3 GPU");
                     mgr.Context.Vk.WaitForFences(mgr.Context.Device, 1, pFence, true, ulong.MaxValue);
                     mgr.Context.Vk.ResetFences(mgr.Context.Device, 1, pFence);
-                    Profiler.EndSample("VK: Wait For FSR3 GPU");
                 }
 
                 var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
@@ -131,7 +129,6 @@ namespace Virtual3D.Draw
                 }
           
                 // 3. Dispatch FSR 3
-                Profiler.BeginSample("FSR3 - Native Call");
                 int ret = FSR3Native.FSR_Upscale(
                     (IntPtr)cmd.Handle,
                     (IntPtr)mgr.MainOutputImage.Handle,
@@ -148,7 +145,6 @@ namespace Virtual3D.Draw
                     camFov
                 );
              
-                Profiler.EndSample("FSR3 - Native Call");
 
                 // 4. Post-Dispatch Synchronization
                 ImageMemoryBarrier[] postBarriers = new ImageMemoryBarrier[6];

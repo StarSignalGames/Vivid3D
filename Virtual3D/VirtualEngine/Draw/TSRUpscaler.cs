@@ -278,10 +278,8 @@ namespace Virtual3D.Draw
                 var cmd = _commandBuffers[GameRenderer.FrameIndex];
                 fixed (Fence* pFence = &_fences[GameRenderer.FrameIndex])
                 {
-                    Profiler.BeginSample("VK: Wait For TSR GPU");
                     mgr.Context.Vk.WaitForFences(mgr.Context.Device, 1, pFence, true, ulong.MaxValue);
                     mgr.Context.Vk.ResetFences(mgr.Context.Device, 1, pFence);
-                    Profiler.EndSample("VK: Wait For TSR GPU");
                 }
 
                 var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };

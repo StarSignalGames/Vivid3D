@@ -1,3 +1,7 @@
+10/2026 - ScenePickSystem: sole Vulkan-compute mesh raycast (persistent BLAS + fence wait); OpenCL/WaitIdle/CPU scene pick removed
+10/2026 - Scene Graph: Vis Scan (right of search) frustum-walks the scene BVH from the editor camera and lists only those entities until Cancel
+10/2026 - Docs: raycast-play-path-log.txt — full play/editor RayCast inventory for OpenCL pick rewrite
+10/2026 - Tools → Physics: play-mode toggle for Jolt stepping (FPS A/B) with body count / last-step ms; PlayPathProfiler Play:Physics
 10/2026 - Carryable + Use (E): FPSController.TryCarry parents the node under FPS Camera (grab rotation offset, position in front); Carry: prompt
 10/2026 - GraphNode.Carryable / Pickupable: play-mode hover outline (same selection outline pass) when aimed and in range; Use prompt stays Interaction-only
 10/2026 - Vulkan compute scene picking: scene_raycast.comp / scene_raycast_batch.comp + VulkanComputeRaycaster (mesh BVH triangle pick on the Vulkan device)

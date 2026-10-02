@@ -987,7 +987,6 @@ namespace Virtual3D.Draw
 
                 if (TryRecordWaterNative(cmd, view, vulkanProj))
                 {
-                    Profiler.MarkNative("VK: Water");
                     return;
                 }
 

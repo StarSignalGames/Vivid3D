@@ -26,8 +26,6 @@ namespace Virtual3D.Draw
         private VirtualRenderNative.DescImage[] _vrDescImages = new VirtualRenderNative.DescImage[32];
         private VirtualRenderNative.DescBuffer[] _vrDescBuffers = new VirtualRenderNative.DescBuffer[16];
         private VirtualRenderNative.DescWrite[] _vrDescWrites = new VirtualRenderNative.DescWrite[8];
-        private bool _descNativeThisSample;
-        private bool _descCsharpThisSample;
 
         /// <summary>
         /// Routes legacy Vulkan descriptor handles through the HAL descriptor writer while the
@@ -37,11 +35,9 @@ namespace Virtual3D.Draw
         {
             if (writes.Length > 0 && TryWriteDescriptorsNative(writes))
             {
-                _descNativeThisSample = true;
                 return;
             }
 
-            _descCsharpThisSample = true;
             int writeCount = 0;
             for (int i = 0; i < writes.Length; i++)
                 writeCount += (int)writes[i].DescriptorCount;

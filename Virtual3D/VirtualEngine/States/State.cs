@@ -15,11 +15,9 @@ namespace Virtual3D.States
         
         public virtual void UpdateState(FrameEventArgs args) 
         {
-            Profiler.ProfileCall("State.UI.Update");
             UI.Host = Window;
             GameManager.CurrentUI = UI;
             UI.Update(args);
-            Profiler.EndCall("State.UI.Update");
         }
 
         public virtual void RenderState(FrameEventArgs args) 

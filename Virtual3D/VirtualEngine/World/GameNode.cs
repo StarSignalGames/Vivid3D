@@ -569,8 +569,8 @@ namespace Virtual3D.World
             if (graph == null)
                 return RayCastHit.Miss;
             // Gameplay probes (grounded, LOS, snap) must not rebuild skeletal pick caches —
-            // static OpenCL geometry only. Editor mouse pick uses RayCastQuery.EditorPick.
-            return graph.RayCast(from, to, onlyGizmos: false, SelfIgnoreList, ignoreSubtrees: true, RayCastQuery.StaticOpenCL);
+            // GameplayStatic: scene meshes via ScenePick (no skeletal refresh). Editor mouse pick uses EditorPick.
+            return graph.RayCast(from, to, onlyGizmos: false, SelfIgnoreList, ignoreSubtrees: true, RayCastQuery.GameplayStatic);
         }
 
         /// <summary>

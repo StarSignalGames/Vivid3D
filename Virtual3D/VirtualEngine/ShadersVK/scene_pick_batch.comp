@@ -1,0 +1,151 @@
+#version 450
+#extension GL_EXT_scalar_block_layout : require
+
+// One invocation per ray. Loops all instances of one mesh bucket (host groups by mesh).
+
+layout(local_size_x = 64) in;
+
+struct GPUInstance {
+    vec4 w0, w1, w2, w3;
+    vec4 i0, i1, i2, i3;
+    int nodeId;
+    int pad0, pad1, pad2;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer RayStarts { vec4 rayStarts[]; };
+layout(std430, set = 0, binding = 1) readonly buffer RayDirs { vec4 rayDirs[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Vertices { float vertices[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Indices { uint indices[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Instances { GPUInstance instances[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Bvh { vec4 bvhData[]; };
+layout(std430, set = 0, binding = 6) readonly buffer TriIdx { int triIndices[]; };
+layout(std430, set = 0, binding = 7) buffer Results { float results[]; };
+layout(std430, set = 0, binding = 8) buffer ResultNodeIds { int resultNodeIds[]; };
+layout(std430, set = 0, binding = 9) buffer ResultNormals { vec4 resultNormals[]; };
+
+layout(push_constant) uniform Push {
+    int rayCount;
+    int vertexStride;
+    int vertexCount;
+    int triCount;
+    int instanceCount;
+    int pad0;
+    int pad1;
+    int pad2;
+} push;
+
+vec3 transform_pos(vec3 p, vec4 r0, vec4 r1, vec4 r2, vec4 r3) {
+    return vec3(
+        p.x * r0.x + p.y * r1.x + p.z * r2.x + r3.x,
+        p.x * r0.y + p.y * r1.y + p.z * r2.y + r3.y,
+        p.x * r0.z + p.y * r1.z + p.z * r2.z + r3.z);
+}
+
+vec3 transform_dir(vec3 p, vec4 r0, vec4 r1, vec4 r2) {
+    return vec3(
+        p.x * r0.x + p.y * r1.x + p.z * r2.x,
+        p.x * r0.y + p.y * r1.y + p.z * r2.y,
+        p.x * r0.z + p.y * r1.z + p.z * r2.z);
+}
+
+bool ray_tri_intersect(vec3 orig, vec3 dir, vec3 v0, vec3 v1, vec3 v2, out float outT) {
+    vec3 edge1 = v1 - v0;
+    vec3 edge2 = v2 - v0;
+    vec3 h = cross(dir, edge2);
+    float a = dot(edge1, h);
+    if (a > -1e-6 && a < 1e-6) return false;
+    float f = 1.0 / a;
+    vec3 s = orig - v0;
+    float u = f * dot(s, h);
+    if (u < 0.0 || u > 1.0) return false;
+    vec3 q = cross(s, edge1);
+    float v = f * dot(dir, q);
+    if (v < 0.0 || u + v > 1.0) return false;
+    float t = f * dot(edge2, q);
+    if (t > 1e-12) { outT = t; return true; }
+    return false;
+}
+
+bool ray_aabb_intersect(vec3 orig, vec3 dir, vec3 aabbMin, vec3 aabbMax, out float outT) {
+    vec3 safeDir = dir + vec3(dir.x == 0.0 ? 1e-9 : 0.0, dir.y == 0.0 ? 1e-9 : 0.0, dir.z == 0.0 ? 1e-9 : 0.0);
+    vec3 invDir = 1.0 / safeDir;
+    vec3 t1 = (aabbMin - orig) * invDir;
+    vec3 t2 = (aabbMax - orig) * invDir;
+    vec3 tMin = min(t1, t2);
+    vec3 tMax = max(t1, t2);
+    float near = max(max(tMin.x, tMin.y), tMin.z);
+    float far = min(min(tMax.x, tMax.y), tMax.z);
+    if (near <= far + 1e-4 && far > 0.0) { outT = near; return true; }
+    return false;
+}
+
+void main() {
+    uint rayId = gl_GlobalInvocationID.x;
+    if (rayId >= uint(push.rayCount)) return;
+
+    vec3 rayStart = rayStarts[rayId].xyz;
+    vec3 rayDir = rayDirs[rayId].xyz;
+    float bestT = results[rayId];
+    int bestNodeId = resultNodeIds[rayId];
+    vec3 bestNormal = resultNormals[rayId].xyz;
+
+    for (int instId = 0; instId < push.instanceCount; instId++) {
+        GPUInstance inst = instances[instId];
+        vec3 localStart = transform_pos(rayStart, inst.i0, inst.i1, inst.i2, inst.i3);
+        vec3 localDir = transform_dir(rayDir, inst.i0, inst.i1, inst.i2);
+        float scale = length(localDir);
+        if (scale < 1e-12) continue;
+        localDir /= scale;
+
+        int stack[32];
+        int stackPtr = 0;
+        stack[stackPtr++] = 0;
+        int iter = 0;
+
+        while (stackPtr > 0 && iter++ < 2048) {
+            int nodeIdx = stack[--stackPtr];
+            if (nodeIdx < 0) continue;
+            vec4 rawMin = bvhData[nodeIdx * 2];
+            vec4 rawMax = bvhData[nodeIdx * 2 + 1];
+            float tAABB;
+            if (!ray_aabb_intersect(localStart, localDir, rawMin.xyz, rawMax.xyz, tAABB))
+                continue;
+
+            int triInNode = int(rawMax.w);
+            if (triInNode > 0) {
+                int triStart = int(rawMin.w);
+                for (int i = 0; i < triInNode; i++) {
+                    int ti = triIndices[triStart + i];
+                    int i0 = int(indices[ti]) * push.vertexStride;
+                    int i1 = int(indices[ti + 1]) * push.vertexStride;
+                    int i2 = int(indices[ti + 2]) * push.vertexStride;
+                    vec3 v0 = vec3(vertices[i0], vertices[i0 + 1], vertices[i0 + 2]);
+                    vec3 v1 = vec3(vertices[i1], vertices[i1 + 1], vertices[i1 + 2]);
+                    vec3 v2 = vec3(vertices[i2], vertices[i2 + 1], vertices[i2 + 2]);
+                    float tTri;
+                    if (ray_tri_intersect(localStart, localDir, v0, v1, v2, tTri)) {
+                        float worldT = tTri / scale;
+                        if (worldT > 0.0 && worldT < bestT) {
+                            bestT = worldT;
+                            bestNodeId = inst.nodeId;
+                            vec3 localN = normalize(cross(v1 - v0, v2 - v0));
+                            vec3 worldN = normalize(transform_dir(localN, inst.w0, inst.w1, inst.w2));
+                            if (dot(worldN, rayDir) > 0.0)
+                                worldN = -worldN;
+                            bestNormal = worldN;
+                        }
+                    }
+                }
+            } else {
+                if (stackPtr < 30) {
+                    stack[stackPtr++] = -int(rawMax.w);
+                    stack[stackPtr++] = int(rawMin.w);
+                }
+            }
+        }
+    }
+
+    results[rayId] = bestT;
+    resultNodeIds[rayId] = bestNodeId;
+    resultNormals[rayId] = vec4(bestNormal, 0.0);
+}

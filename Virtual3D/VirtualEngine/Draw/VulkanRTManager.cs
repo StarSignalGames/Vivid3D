@@ -505,6 +505,8 @@ namespace Virtual3D.Draw
 
         private int _froxelWidth = FroxelMinWidth;
         private int _froxelHeight = FroxelMinHeight;
+        /// <summary>True when full froxel volumes are allocated (volumetric fog on).</summary>
+        private bool _froxelsFullSize;
 
         public int FroxelWidth => _froxelWidth;
         public int FroxelHeight => _froxelHeight;
@@ -541,6 +543,9 @@ namespace Virtual3D.Draw
         public ImageView FroxelHistoryView => _froxelHistoryView;
         public ImageView VolBlueNoiseView => _volBlueNoiseView;
         public const int VolBlueNoiseSize = 64;
+
+        /// <summary>True when full-size froxel volumes are resident (volumetric fog enabled).</summary>
+        public bool HasFullFroxels => _froxelsFullSize && _froxelImage.Handle != 0;
 
         // The final HDR target after composition
         public Image MainColorImage => _renderColorImage; 
@@ -2402,26 +2407,89 @@ namespace Virtual3D.Draw
 
         private void CreateFroxelImage()
         {
-            // Always allocate full froxel volumes here. Lazy placeholder→upgrade mid-frame
-            // destroyed ImageViews already written into deferred/skybox descriptor sets and
-            // produced a pure-black Scene View (sampler3D bound to freed views).
-            ComputeFroxelDimensions(_renderWidth, _renderHeight, out _froxelWidth, out _froxelHeight);
+            // Full volumes only while volumetric fog is on (~180 MB). When off, keep 1×1×1
+            // placeholders so deferred/skybox sampler3D bindings stay valid (upgrading mid-frame
+            // used to free views already written into descriptor sets → black Scene View).
+            AllocateFroxelImages(GameRenderer.EnableVolumetricFog);
+        }
+
+        /// <summary>
+        /// Sync froxel residency to <see cref="GameRenderer.EnableVolumetricFog"/>.
+        /// Call only when no graphics CB is recording (same gate as MSAA ensure).
+        /// </summary>
+        public void EnsureFroxelsMatchVolumetricSetting()
+        {
+            bool wantFull = GameRenderer.EnableVolumetricFog;
+            if (_froxelImage.Handle != 0 && _froxelsFullSize == wantFull)
+            {
+                if (!wantFull)
+                    return;
+
+                ComputeFroxelDimensions(_renderWidth, _renderHeight, out int wantW, out int wantH);
+                if (wantW == _froxelWidth && wantH == _froxelHeight)
+                    return;
+            }
+
+            // Destroying ImageViews that are still in deferred/skybox sets blacks the viewport.
+            GameRenderer.WaitForRenderTasksUsingRt(this);
+            try
+            {
+                WaitForPostProcessGpuComplete(0);
+                WaitForPostProcessGpuComplete(1);
+            }
+            catch { /* fences may not exist yet */ }
+
+            AllocateFroxelImages(wantFull);
+            _descriptorsDirty[0] = true;
+            _descriptorsDirty[1] = true;
+            RenderTargetEpoch++;
+            VulkanRasterManager.NotifyRenderTargetsRecreated(this);
+        }
+
+        private void AllocateFroxelImages(bool fullSize)
+        {
+            DisposeFroxelResources();
+
+            uint w;
+            uint h;
+            uint d;
+            if (fullSize)
+            {
+                ComputeFroxelDimensions(_renderWidth, _renderHeight, out _froxelWidth, out _froxelHeight);
+                w = (uint)_froxelWidth;
+                h = (uint)_froxelHeight;
+                d = (uint)FroxelDepth;
+            }
+            else
+            {
+                // Tiny valid Type3D images for sampler3D / storage bindings while fog is off.
+                _froxelWidth = 1;
+                _froxelHeight = 1;
+                w = 1;
+                h = 1;
+                d = 1;
+            }
+
             var froxelUsage = ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit;
 
-            (_froxelImage, _froxelMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.Current");
+            (_froxelImage, _froxelMemory, _) = CreateInternalImage3D(w, h, d, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.Current");
             _froxelView = CreateView3D(_froxelImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.General); });
 
-            (_froxelBlurredImage, _froxelBlurredMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.Blurred");
+            (_froxelBlurredImage, _froxelBlurredMemory, _) = CreateInternalImage3D(w, h, d, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.Blurred");
             _froxelBlurredView = CreateView3D(_froxelBlurredImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelBlurredImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
 
-            (_froxelHistoryImage, _froxelHistoryMemory, _) = CreateInternalImage3D((uint)_froxelWidth, (uint)_froxelHeight, (uint)FroxelDepth, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.History");
+            (_froxelHistoryImage, _froxelHistoryMemory, _) = CreateInternalImage3D(w, h, d, Format.R16G16B16A16Sfloat, froxelUsage, "froxel.History");
             _froxelHistoryView = CreateView3D(_froxelHistoryImage, Format.R16G16B16A16Sfloat);
             ExecuteOneTimeCommands(cmd => { TransitionImageLayout(cmd, _froxelHistoryImage, Format.R16G16B16A16Sfloat, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal); });
 
-            Console.WriteLine($"[VulkanRTManager] FroxelImages {_froxelWidth}x{_froxelHeight}x{FroxelDepth}");
-            EnsureVolBlueNoise();
+            _froxelsFullSize = fullSize;
+            Console.WriteLine(fullSize
+                ? $"[VulkanRTManager] FroxelImages {w}x{h}x{d} (volumetric on)"
+                : "[VulkanRTManager] FroxelImages 1x1x1 placeholders (volumetric off)");
+            if (fullSize)
+                EnsureVolBlueNoise();
         }
 
         private void DisposeFroxelResources()
@@ -2440,6 +2508,15 @@ namespace Virtual3D.Draw
             if (_froxelHistoryImage.Handle != 0) _ctx.Vk.DestroyImage(_ctx.Device, _froxelHistoryImage, null);
             if (_froxelHistoryMemory.Handle != 0) _ctx.Vk.FreeMemory(_ctx.Device, _froxelHistoryMemory, null);
             _froxelHistoryView = default; _froxelHistoryImage = default; _froxelHistoryMemory = default;
+
+            _froxelsFullSize = false;
+            try
+            {
+                ResourceLoadTrace.ClearGpuResourceLive("froxel.Current");
+                ResourceLoadTrace.ClearGpuResourceLive("froxel.Blurred");
+                ResourceLoadTrace.ClearGpuResourceLive("froxel.History");
+            }
+            catch { /* ignore */ }
         }
 
         private void EnsureVolBlueNoise()
@@ -4432,9 +4509,7 @@ namespace Virtual3D.Draw
 
             var _renderCommandBuffer = _commandBuffers[frameIdx];
             { 
-                Profiler.BeginSample("VK: Wait For RT GPU");
                 WaitAndResetRtFence(frameIdx);
-                Profiler.EndSample("VK: Wait For RT GPU");
             }
 
             if (EnableSkeletalPickGpuReadback)
@@ -4967,7 +5042,6 @@ namespace Virtual3D.Draw
             double ms = timestamps[1] > timestamps[0]
                 ? (timestamps[1] - timestamps[0]) * _ppGpuTimestampPeriodNs / 1_000_000.0
                 : 0.0;
-            Profiler.SetGpuMs("GPU: Post Process", ms);
         }
 
         public void DispatchPostProcessing(List<PostProcess>? postProcesses, CameraComponent? camera, bool hasRTNodes, Matrix4 viewMatrix, Matrix4 projMatrix, Vector3 camPos, Vector3 camForward, bool submit = true, bool record = true, int frameIdx = -1)
@@ -4980,10 +5054,8 @@ namespace Virtual3D.Draw
 
             Fence* pFence = &_renderFence; 
             { 
-                Profiler.BeginSample("VK: Wait For PP GPU");
                 _ctx.Vk.WaitForFences(_ctx.Device, 1, pFence, true, ulong.MaxValue); 
                 _ctx.Vk.ResetFences(_ctx.Device, 1, pFence); 
-                Profiler.EndSample("VK: Wait For PP GPU");
                 CapturePostProcessGpuTimestamp(frameIdx);
             }
 

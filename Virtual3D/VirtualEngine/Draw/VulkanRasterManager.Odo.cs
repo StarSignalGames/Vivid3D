@@ -233,35 +233,8 @@ namespace Virtual3D.Draw
             if (result != Result.Success)
                 return;
 
-            static double ToMs(ulong start, ulong end, float periodNs)
-            {
-                if (end <= start || periodNs <= 0.0f)
-                    return 0.0;
-                return (end - start) * periodNs / 1_000_000.0;
-            }
-
-            double prepMs = ToMs(timestamps[(int)OdoGpuTimestampQuery.TotalStart], timestamps[(int)OdoGpuTimestampQuery.AfterResetClear], _odoGpuTimestampPeriodNs);
-            double cullMs = ToMs(timestamps[(int)OdoGpuTimestampQuery.AfterResetClear], timestamps[(int)OdoGpuTimestampQuery.AfterCullDispatch], _odoGpuTimestampPeriodNs);
-            double copyMs = ToMs(timestamps[(int)OdoGpuTimestampQuery.AfterCullDispatch], timestamps[(int)OdoGpuTimestampQuery.AfterCountCopy], _odoGpuTimestampPeriodNs);
-            double rasterMs = ToMs(timestamps[(int)OdoGpuTimestampQuery.RasterStart], timestamps[(int)OdoGpuTimestampQuery.RasterEnd], _odoGpuTimestampPeriodNs);
-            double totalMs = ToMs(timestamps[(int)OdoGpuTimestampQuery.TotalStart], timestamps[(int)OdoGpuTimestampQuery.TotalEnd], _odoGpuTimestampPeriodNs);
-
-            if (prepMs > 0.0)
-                Profiler.AddCustomSample("GPU: ODO Prep/Clear", prepMs);
-            if (cullMs > 0.0)
-                Profiler.AddCustomSample("GPU: ODO Cull Compute", cullMs);
-            if (copyMs > 0.0)
-                Profiler.AddCustomSample("GPU: ODO Count Copy", copyMs);
-            if (rasterMs > 0.0)
-            {
-                string rasterLabel = _odoGpuTimestampUsedMeshPath[frameIdx]
-                    ? "GPU: ODO Raster Mesh"
-                    : "GPU: ODO Raster Indexed";
-                Profiler.AddCustomSample(rasterLabel, rasterMs);
-                _lastOdoRasterPath = _odoGpuTimestampUsedMeshPath[frameIdx] ? "mesh-task" : "indexed";
-            }
-            if (totalMs > 0.0)
-                Profiler.AddCustomSample("GPU: ODO Total", totalMs);
+            // Drain query results; keep raster path label for diagnostics UI / skip summaries.
+            _lastOdoRasterPath = _odoGpuTimestampUsedMeshPath[frameIdx] ? "mesh-task" : "indexed";
         }
 
         private static void EnsureOdoShaderCompiled(string sourceName)
@@ -829,10 +802,8 @@ namespace Virtual3D.Draw
             if (!GameRenderer.OdoRuntimeEnabled)
                 return;
 
-            Profiler.BeginSample("ODO: Upload Static Buffers");
             if (!_odoStaticBuffersDirty)
             {
-                Profiler.EndSample("ODO: Upload Static Buffers");
                 return;
             }
 
@@ -842,7 +813,6 @@ namespace Virtual3D.Draw
             UpdateStaticOdoBuffer(ref _odoIndexBuffer, _odoIndexDataList, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.IndexBufferBit);
             _odoStaticBuffersDirty = false;
             LastOdoRegisteredClusterCount = _odoClusterDataList.Count;
-            Profiler.EndSample("ODO: Upload Static Buffers");
         }
 
         private void UpdateStaticOdoBuffer<T>(ref Virtual3D.Graphics.GPUBuffer? buffer, List<T> data, BufferUsageFlags usage) where T : unmanaged
@@ -872,7 +842,6 @@ namespace Virtual3D.Draw
             if (!GameRenderer.OdoRuntimeEnabled)
                 return;
 
-            Profiler.BeginSample("ODO: Upload Frame Buffers");
             UpdateBuffer(ref _odoCandidateBuffers[frameIdx], _odoCandidateList, BufferUsageFlags.StorageBufferBit);
 
             ulong drawBytes = Math.Max((ulong)Math.Max((int)GameRenderer.OdoMaxVisibleClusters, _odoCandidateList.Count) * (ulong)sizeof(DrawIndexedIndirectCommand), 16UL);
@@ -909,7 +878,6 @@ namespace Virtual3D.Draw
 
             UpdateOdoDescriptorSet(frameIdx);
             UpdateResolveDescriptorSet(frameIdx);
-            Profiler.EndSample("ODO: Upload Frame Buffers");
         }
 
         private void UpdateOdoDescriptorSet(int frameIdx)
@@ -950,7 +918,6 @@ namespace Virtual3D.Draw
             if (candidateCount == 0 || _odoDrawCountBuffers[frameIdx] == null || _odoDrawBuffers[frameIdx] == null)
                 return;
 
-            Profiler.BeginSample("ODO: Record Cull Pass");
 
             _odoRecordedDrawCount = (int)Math.Min(candidateCount, GameRenderer.OdoMaxVisibleClusters);
             _odoMorphingClusterCount = _lastCompletedOdoMorphingClusterCount;
@@ -1038,7 +1005,6 @@ namespace Virtual3D.Draw
                 meshDispatchCopy.DstOffset,
                 meshDispatchCopy.Size);
             WriteOdoGpuTimestamp(cmd, frameIdx, OdoGpuTimestampQuery.AfterCountCopy, PipelineStageFlags.TransferBit);
-            Profiler.EndSample("ODO: Record Cull Pass");
         }
 
         private void BuildOdoVisibleClustersCpu(int frameIdx, Matrix4 view, Matrix4 viewProj)
@@ -1259,7 +1225,6 @@ namespace Virtual3D.Draw
             if (!HasOdoCandidates || _odoVisibleClusterBuffers[_frameIndex] == null || _odoDrawBuffers[_frameIndex] == null || _odoIndexBuffer == null || _odoRecordedDrawCount <= 0)
                 return;
 
-            Profiler.BeginSample("ODO: Record Raster Pass");
             var push = new VisPushConstants
             {
                 ViewProj = view * vulkanProj,
@@ -1320,7 +1285,6 @@ namespace Virtual3D.Draw
                     1,
                     (uint)sizeof(MeshTaskDispatchCommand));
                 WriteOdoGpuTimestamp(cmd, _frameIndex, OdoGpuTimestampQuery.RasterEnd, PipelineStageFlags.AllGraphicsBit);
-                Profiler.EndSample("ODO: Record Raster Pass");
                 return;
             }
 
@@ -1336,7 +1300,6 @@ namespace Virtual3D.Draw
                 (uint)GameRenderer.OdoMaxVisibleClusters,
                 (uint)sizeof(DrawIndexedIndirectCommand));
             WriteOdoGpuTimestamp(cmd, _frameIndex, OdoGpuTimestampQuery.RasterEnd, PipelineStageFlags.AllGraphicsBit);
-            Profiler.EndSample("ODO: Record Raster Pass");
         }
 
         private static float MaxScale(Matrix4 matrix)

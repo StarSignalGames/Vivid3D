@@ -569,6 +569,20 @@ namespace Virtual3D.Graphics.DX12
             cmd.Dispose();
         }
 
+        public override void ExecuteComputeAndWait(Action<CommandBuffer> record, QueueKind queue = QueueKind.Compute)
+        {
+            // DX12 path: submit and wait on that command list's fence value (no full-device idle beyond the queue signal).
+            EnsureInitialized();
+            using var pool = new CommandPoolDX12(this, queue);
+            var cmd = (CommandBufferDX12)pool.AllocatePrimary();
+            cmd.Begin();
+            record(cmd);
+            cmd.End();
+            Submit(cmd);
+            WaitFrameFence(cmd.LastSubmittedFenceValue);
+            cmd.Dispose();
+        }
+
         public override CommandBuffer CreateCommandBuffer()
         {
             EnsureInitialized();

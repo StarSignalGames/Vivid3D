@@ -77,7 +77,7 @@ namespace Virtual3D.World
         {
             if (Graph == null)
                 return RayCastHit.Miss;
-            return Graph.RayCast(from, to, onlyGizmos: false, ignoreNodes, ignoreSubtrees, RayCastQuery.StaticOpenCL);
+            return Graph.RayCast(from, to, onlyGizmos: false, ignoreNodes, ignoreSubtrees, RayCastQuery.GameplayStatic);
         }
 
         public static RayCastHit RayCast(

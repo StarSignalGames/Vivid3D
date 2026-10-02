@@ -818,8 +818,6 @@ namespace Virtual3D.Draw
             EnsureOutsideRenderPass();
             LastFrameFlushCount = _flushCount;
             LastFrameUniqueTextures = Math.Max(0, _textureCache.Count);
-            Virtual3D.Core.Profiler.SetContext("Draw2DFlushes", LastFrameFlushCount);
-            Virtual3D.Core.Profiler.SetContext("Draw2DTextures", LastFrameUniqueTextures);
 
 #if RUST_DEBUG
             RustDebug.LogDraw2D(

@@ -58,8 +58,14 @@ namespace Virtual3D.Graphics
         public abstract void ResetFence(Fence fence);
         public abstract void WaitTimeline(TimelineSemaphore semaphore, ulong value);
 
-        /// <summary>One-shot transfer / init commands (blocks until complete).</summary>
+        /// <summary>One-shot transfer / init commands (blocks until complete via full device idle).</summary>
         public abstract void ExecuteImmediate(QueueKind queue, Action<CommandBuffer> record);
+
+        /// <summary>
+        /// Record + submit on the compute (or given) queue and wait only on that submission's
+        /// CPU fence — does <b>not</b> call <see cref="WaitIdle"/>. Use for same-frame GPU pick.
+        /// </summary>
+        public abstract void ExecuteComputeAndWait(Action<CommandBuffer> record, QueueKind queue = QueueKind.Compute);
 
         // --- Draw2D convenience factories ---
 

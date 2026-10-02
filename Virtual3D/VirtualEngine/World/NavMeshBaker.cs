@@ -75,7 +75,7 @@ namespace Virtual3D.World
                         {
                             // For now, we assume standard up if we can't get precise tri normal easily
                             // but ideally we'd extract the normal of the hit triangle.
-                            // Scene/GPURaycaster doesn't return normal yet, so we assume standard test path.
+                            // ScenePick may omit normals on some hits — assume standard test path.
                         }
 
                         // A) Slope Check (Simple Y check for now as we don't have tri normal from RayCast yet)

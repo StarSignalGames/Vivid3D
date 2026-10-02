@@ -1379,7 +1379,6 @@ namespace VirtualEditor.UI
 
             if (canRender)
             {
-                Virtual3D.Core.Profiler.SetContext("SceneView", "active");
                 // Sync camera aspect ratio
                 activeCam!.AspectRatio = viewportSize.X / viewportSize.Y;
 
@@ -1592,7 +1591,6 @@ namespace VirtualEditor.UI
                         : GameRenderer == null ? "no-renderer"
                         : "unknown";
                 }
-                Virtual3D.Core.Profiler.SetContext("SceneView", reason);
                 renderer.DrawRect(new Vector2(0, titleHeight), viewportSize, new Vector4(0.08f, 0.08f, 0.09f, 1.0f), null);
                 string msg = useDx12
                     ? $"DX12 scene context unavailable ({reason})"
@@ -4001,9 +3999,16 @@ namespace VirtualEditor.UI
                 frameDir = -forward;
             }
 
+            // Always frame from the side or above — never from under the focus point.
+            frameDir = ClampFrameDirectionAboveOrSide(frameDir);
+
             endPos = center + frameDir * distance;
 
             TryAdjustFramePositionForOcclusion(node, center, currentViewerDistance, ref endPos);
+
+            // Occlusion only shortens along frameDir; keep the final pose from dipping below.
+            if (endPos.Y < center.Y)
+                endPos.Y = center.Y;
 
             Vector3 look = center - endPos;
             if (look.LengthSquared > 1e-8f)
@@ -4016,6 +4021,33 @@ namespace VirtualEditor.UI
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Keeps framing approaches side-on or elevated. A worm's-eye offset (negative Y)
+        /// is flattened to the horizon; if that collapses (camera was directly below),
+        /// fall back to the current yaw's horizontal opposite.
+        /// </summary>
+        private Vector3 ClampFrameDirectionAboveOrSide(Vector3 frameDir)
+        {
+            if (frameDir.Y >= 0f)
+            {
+                if (frameDir.LengthSquared > 1e-8f)
+                    return frameDir.Normalized();
+            }
+            else
+            {
+                frameDir.Y = 0f;
+                if (frameDir.LengthSquared > 1e-8f)
+                    return frameDir.Normalized();
+            }
+
+            // Degenerate: use yaw so we still get a side-on approach.
+            float yaw = _cameraYaw;
+            Vector3 flat = new Vector3(MathF.Sin(yaw), 0f, MathF.Cos(yaw));
+            if (flat.LengthSquared < 1e-8f)
+                flat = Vector3.UnitZ;
+            return flat.Normalized();
         }
 
         /// <summary>
@@ -4344,17 +4376,14 @@ namespace VirtualEditor.UI
 
             try
             {
-                PlayPathProfiler.Begin("Play:Render3D");
                 TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
                 if (_useDx12Deferred && _dxCtx != null)
                     GameRenderer.Render(_dxCtx, cam, graph);
                 else if (_rt != null)
                     GameRenderer.Render(_rt, cam, graph);
-                PlayPathProfiler.End("Play:Render3D");
             }
             catch (Exception ex)
             {
-                PlayPathProfiler.End("Play:Render3D");
                 Console.WriteLine($"[SceneView] Deferred 3D: {ex.Message}");
             }
         }

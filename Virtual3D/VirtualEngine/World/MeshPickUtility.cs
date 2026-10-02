@@ -210,39 +210,19 @@ namespace Virtual3D.World
 
             // CPU BoneMatrices match skinning.comp. GPU pick readback is bind-pose or a
             // frame behind (editor clicks do not wait on the in-flight copy).
-            if (MeshPickDebug.TraceActive)
-                MeshPickDebug.Line("Pick mesh source: CPU BoneMatrices (posed, model-root → world)");
 
             Vector3[] posedRoot = BuildPosedVertices(sk, mesh);
             var posedWorld = new Vector3[posedRoot.Length];
             for (int i = 0; i < posedRoot.Length; i++)
                 posedWorld[i] = Vector3.TransformPosition(posedRoot[i], rootWorld);
 
-            LogPosedWorldAabbIfTracing(posedWorld);
             return posedWorld;
         }
 
-        private static void LogPosedWorldAabbIfTracing(Vector3[] posedWorld)
-        {
-            if (!MeshPickDebug.TraceActive || posedWorld.Length == 0)
-                return;
-
-            Vector3 wMin = posedWorld[0], wMax = posedWorld[0];
-            for (int i = 1; i < posedWorld.Length; i++)
-            {
-                wMin = Vector3.ComponentMin(wMin, posedWorld[i]);
-                wMax = Vector3.ComponentMax(wMax, posedWorld[i]);
-            }
-
-            MeshPickDebug.Line($"Posed world AABB min=({wMin.X:F3},{wMin.Y:F3},{wMin.Z:F3}) max=({wMax.X:F3},{wMax.Y:F3},{wMax.Z:F3})");
-        }
-
         /// <summary>
-        /// When false (default), <see cref="IntersectComponent"/> returns miss — scene mesh
-        /// picking must use OpenCL. Temporarily set true only for editor gizmo overlays.
+        /// CPU triangle intersect for mesh-edit tools only. Scene / play / gizmo picks
+        /// must use <see cref="ScenePickSystem"/> via <see cref="GameGraph.RayCast"/>.
         /// </summary>
-        public static bool AllowCpuMeshPick { get; set; }
-
         public static RayCastHit IntersectComponent(
             NodeComponent comp,
             Vector3 worldStart,
@@ -250,8 +230,6 @@ namespace Virtual3D.World
             float maxDist)
         {
             var miss = new RayCastHit { Hit = false, Distance = float.MaxValue };
-            if (!AllowCpuMeshPick)
-                return miss;
             if (comp.Owner == null)
                 return miss;
 
@@ -279,13 +257,10 @@ namespace Virtual3D.World
 
             if (comp is SkeletalMeshComponent skeletal)
             {
-                MeshPickDebug.Line($"Owner='{skeletal.Owner?.Name}' pickRoot='{pickRoot.Name}' modelRoot='{skeletal.ModelRoot?.Name ?? "null"}'");
-                MeshPickDebug.Line($"BoneNodes={skeletal.BoneNodes?.Count ?? 0} skeletonBones={skeletal.Skeleton?.Bones.Count ?? 0} verts={mesh.Vertices.Length} tris={mesh.Indices.Length / 3}");
-                MeshPickDebug.Line("Skinning: CPU BoneMatrices → ModelRoot world matrix");
 
                 // Live CPU skinning with bones updated in RayCast — matches skinning.comp math.
                 Vector3[] posedWorld = BuildPosedVerticesWorld(skeletal, mesh);
-                return IntersectPosedTrianglesWorld(comp, mesh, worldStart, worldDir, maxDist, posedWorld, logDetails: true);
+                return IntersectPosedTrianglesWorld(comp, mesh, worldStart, worldDir, maxDist, posedWorld);
             }
 
             mesh.EnsureBVH();
@@ -372,17 +347,11 @@ namespace Virtual3D.World
             Vector3 worldStart,
             Vector3 worldDir,
             float maxDist,
-            Vector3[] posedVertsWorld,
-            bool logDetails = false)
+            Vector3[] posedVertsWorld)
         {
             var result = new RayCastHit { Hit = false, Distance = float.MaxValue };
             uint[] indices = mesh.Indices;
             int totalTris = indices.Length / 3;
-            int intersectFail = 0;
-            int behindOrBeyond = 0;
-            int fartherThanBest = 0;
-            int hitTris = 0;
-            int bestTriIndex = -1;
 
             for (int tri = 0; tri < totalTris; tri++)
             {
@@ -392,23 +361,13 @@ namespace Virtual3D.World
                 Vector3 v2 = posedVertsWorld[indices[i + 2]];
 
                 if (!GameMaths.RayTriangleIntersectDoubleSided(worldStart, worldDir, v0, v1, v2, out float t))
-                {
-                    intersectFail++;
                     continue;
-                }
 
                 if (t <= 0f || t > maxDist)
-                {
-                    behindOrBeyond++;
                     continue;
-                }
 
-                hitTris++;
                 if (t >= result.Distance)
-                {
-                    fartherThanBest++;
                     continue;
-                }
 
                 result.Hit = true;
                 result.Distance = t;
@@ -416,7 +375,6 @@ namespace Virtual3D.World
                 result.HitComponent = comp;
                 result.Position = worldStart + worldDir * t;
                 result.TriangleIndex = tri;
-                bestTriIndex = tri;
                 Vector3 worldN = Vector3.Cross(v1 - v0, v2 - v0);
                 if (worldN.LengthSquared > 1e-12f)
                 {
@@ -425,19 +383,6 @@ namespace Virtual3D.World
                     if (result.BackFacing)
                         worldN = -worldN;
                     result.Normal = worldN;
-                }
-            }
-
-            if (logDetails)
-            {
-                MeshPickDebug.Line($"Triangle test: checked={totalTris} rayMiss={intersectFail} behind/beyond={behindOrBeyond} hitAlongRay={hitTris} fartherThanBest={fartherThanBest}");
-                if (result.Hit)
-                {
-                    MeshPickDebug.Line($"HIT triIndex={bestTriIndex} dist={result.Distance:F4} select='{result.HitNode?.Name}'");
-                }
-                else
-                {
-                    MeshPickDebug.Line("MISS (no triangle along ray within maxDist)");
                 }
             }
 
@@ -508,45 +453,6 @@ namespace Virtual3D.World
             aabb.Min -= new Vector3(BroadPhasePad);
             aabb.Max += new Vector3(BroadPhasePad);
             return aabb;
-        }
-
-        /// <summary>
-        /// Ray vs oriented mesh bounds: transform the ray into the node's local space and
-        /// test <paramref name="localAabb"/> (Bevy / OpenGL-tutorial OBB pattern). World-space
-        /// AABB after rotation is too loose (open crate lid still covers the crate floor).
-        /// </summary>
-        public static bool RayOrientedLocalAabb(
-            Vector3 worldOrigin,
-            Vector3 worldDir,
-            Matrix4 worldMatrix,
-            BoundingBox localAabb,
-            float maxDist,
-            out float worldDistance,
-            out Vector3 worldHit)
-        {
-            worldDistance = float.MaxValue;
-            worldHit = Vector3.Zero;
-            if (!TryInvertWorld(worldMatrix, out Matrix4 inv))
-                return false;
-
-            Vector3 localOrigin = Vector3.TransformPosition(worldOrigin, inv);
-            Vector3 localDir = Vector3.TransformVector(worldDir, inv);
-            float scale = localDir.Length;
-            if (scale < 1e-12f)
-                return false;
-            localDir /= scale;
-
-            if (!GameMaths.RayAABBIntersect(localOrigin, localDir, localAabb, out float tLocal)
-                || tLocal < 0f)
-                return false;
-
-            float worldT = tLocal / scale;
-            if (worldT > maxDist)
-                return false;
-
-            worldDistance = worldT;
-            worldHit = worldOrigin + worldDir * worldT;
-            return true;
         }
 
         public static BoundingBox ComputeWorldBounds(SkeletalMeshComponent sk, Mesh mesh)

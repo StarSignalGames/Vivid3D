@@ -293,6 +293,24 @@ namespace Virtual3D.Graphics.Vulkan
             Submit(new SubmitInfo { CommandBuffer = command, Queue = queue }); WaitIdle();
         }
 
+        public override void ExecuteComputeAndWait(Action<CommandBuffer> record, QueueKind queue = QueueKind.Compute)
+        {
+            EnsureInitialized();
+            using var pool = CreateCommandPool(queue);
+            using var command = pool.AllocatePrimary();
+            using var fence = CreateFence(new FenceDesc { Signaled = false });
+            command.Begin();
+            record(command);
+            command.End();
+            Submit(new SubmitInfo
+            {
+                CommandBuffer = command,
+                Queue = queue,
+                CpuFence = fence
+            });
+            WaitFence(fence);
+        }
+
         public override CommandBuffer CreateCommandBuffer()
         {
             EnsureInitialized();

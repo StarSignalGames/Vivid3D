@@ -49,6 +49,7 @@ namespace VirtualEditor.States
         private IEventEditor? _eventEditor;
         private ICinematicEditor? _cinematicEditor;
         private INavigationDialog? _navigationDialog;
+        private IPhysicsDialog? _physicsDialog;
         private IRenderSettingsDialog? _renderSettingsDialog;
         private IGlobalSettingsDialog? _globalSettingsDialog;
         private IPostProcessEditor? _postProcessEditor;
@@ -259,7 +260,6 @@ namespace VirtualEditor.States
             _dockManager.RootNode = rootSplit;
 
             EditorConsole.WriteLine("Editor ready.", 0.45f, 0.95f, 0.55f);
-            MeshPickDebug.Enabled = false;
             VulkanRTManager.EnableSkeletalPickGpuReadback = true;
 
             RegisterDocsCaptureTargets();
@@ -880,6 +880,7 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Optimizer"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneOptimizer() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Blend Space Editor"), Icon = ProceduralIcons.Cinematic, OnClick = () => OpenBlendSpaceEditor() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Navigation"), Icon = ProceduralIcons.Physics, OnClick = () => OpenNavigation() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Physics"), Icon = ProceduralIcons.Physics, OnClick = () => OpenPhysics() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Terrain Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenTerrainTools() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Decal Editor"), Icon = ProceduralIcons.Node, OnClick = () => OpenDecalEditor() });
@@ -1927,28 +1928,20 @@ namespace VirtualEditor.States
             _sceneViewWindow?.UpdatePlayInputContext();
 
             // Paused: still render, but GameGraph.Update early-outs so simulation freezes.
-            PlayPathProfiler.Begin("Play:Sim");
-            Profiler.ProfileCall("Editor:Graph.Update");
             EditorGlobals.CurrentGraph?.BeginSimulationFrame();
             EditorGlobals.CurrentGraph?.Update(GameManager.ScaledDeltaTime(dt));
-            Profiler.EndCall("Editor:Graph.Update");
-            PlayPathProfiler.End("Play:Sim");
 
             // Center-pick after sim + post-interaction WorldMatrix refresh (crate lids, etc.).
             if (ProjectInfo.CurrentRunMode == RunMode.Playing)
             {
-                PlayPathProfiler.Begin("Play:Ix.Total");
                 NodeInteractionSystem.UpdateCenterPick(allowClickInput: true);
-                PlayPathProfiler.End("Play:Ix.Total");
             }
 
             // Play/paused: SceneView Render runs UpdateAnimationMatrices before BakeToECS.
             // Doing it here too walked the whole graph a second time every play frame.
             if (!ProjectInfo.IsPlaySession)
             {
-                Profiler.ProfileCall("Editor:UpdateAnimationMatrices");
                 EditorGlobals.CurrentGraph?.UpdateAnimationMatrices();
-                Profiler.EndCall("Editor:UpdateAnimationMatrices");
             }
 
             UpdateToolbarHighlights();
@@ -2008,6 +2001,13 @@ namespace VirtualEditor.States
 
             if (EditorHotkeys.IsTyping())
                 return;
+
+            // V toggles the scene-graph visibility scan. Ctrl+V stays paste.
+            if (!EditorHotkeys.ControlDown && GameInput.IsKeyPressed(Keys.V))
+            {
+                _sceneGraphWindow?.ToggleVisScan();
+                return;
+            }
 
             if (!EditorHotkeys.ControlDown)
                 return;
@@ -2964,6 +2964,23 @@ namespace VirtualEditor.States
             {
                 _navigationDialog.IsVisible = !_navigationDialog.IsVisible;
                 _navigationDialog.IsEnabled = _navigationDialog.IsVisible;
+            }
+        }
+
+        private void OpenPhysics()
+        {
+            if (_physicsDialog == null)
+            {
+                _physicsDialog = new IPhysicsDialog();
+                _physicsDialog.Position = new Vector2(
+                    Window.ClientSize.X / 2f - _physicsDialog.Size.X / 2f,
+                    Window.ClientSize.Y / 2f - _physicsDialog.Size.Y / 2f);
+                UI.AddControl(_physicsDialog);
+            }
+            else
+            {
+                _physicsDialog.IsVisible = !_physicsDialog.IsVisible;
+                _physicsDialog.IsEnabled = _physicsDialog.IsVisible;
             }
         }
 

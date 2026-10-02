@@ -130,7 +130,6 @@ namespace Virtual3D.Draw
         private readonly bool[] _shadowIndirectSlotValid = new bool[2];
         private readonly int[] _shadowIndirectCachedDraws = new int[2];
         private readonly int[] _shadowIndirectCachedTranslucent = new int[2];
-        private bool _deferredShadedNative;
         private bool _rainHeightCaptureAllOpaque;
         private float _rainHeightYTop;
         private float _rainHeightYBottom;
@@ -277,20 +276,6 @@ namespace Virtual3D.Draw
             _sceneGpuQueryPending[frameIdx] = false;
             if (result != Result.Success)
                 return;
-
-            double Ms(SceneGpuStamp a, SceneGpuStamp b)
-            {
-                ulong start = timestamps[(int)a];
-                ulong end = timestamps[(int)b];
-                if (end <= start || _sceneGpuTimestampPeriodNs <= 0f)
-                    return 0.0;
-                return (end - start) * _sceneGpuTimestampPeriodNs / 1_000_000.0;
-            }
-
-            Profiler.SetGpuMs("GPU: CSM", Ms(SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd));
-            Profiler.SetGpuMs("GPU: Water Reflect", Ms(SceneGpuStamp.WaterReflectStart, SceneGpuStamp.WaterReflectEnd));
-            Profiler.SetGpuMs("GPU: Water Refract", Ms(SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd));
-            Profiler.SetGpuMs("GPU: Deferred", Ms(SceneGpuStamp.DeferredStart, SceneGpuStamp.DeferredEnd));
         }
 
         private Matrix4 _lastClusterView = Matrix4.Identity;
@@ -5224,7 +5209,6 @@ namespace Virtual3D.Draw
                     // buffer alongside the cull dispatch; nothing to close here.
                 }
 
-                Profiler.AddCount("Triangles", LastActiveTriangleCount);
             }
             else
             {
@@ -5731,7 +5715,6 @@ namespace Virtual3D.Draw
         public void InvalidateResolveCaches()
         {
             _forceResolveBufferRebuild = true;
-            Profiler.SetContext("ResolveCacheInvalidate", "explicit");
             _userMaterialPropsCache.Clear();
             // Force a fresh rebuild of the shadow caster list on the next frame — the set of
             // raster-eligible shadow casters may have changed (e.g. RenderKind → Raytraced).
@@ -5915,7 +5898,6 @@ namespace Virtual3D.Draw
                 }
             }
 
-            Profiler.SetContext("ShadowCastersMoved", movedCount);
             if (moved)
                 InvalidateTraditionalShadowMaps();
         }
@@ -6282,19 +6264,16 @@ namespace Virtual3D.Draw
         {
             if (_forceResolveBufferRebuild)
             {
-                Profiler.SetContext("StructureRebuildFail", "forced");
                 return false;
             }
 
             if (_cachedStructureEntityIds.Length == 0 || _instanceEntityIds.Count == 0)
             {
-                Profiler.SetContext("StructureRebuildFail", "uncached");
                 return false;
             }
 
             if (_instanceEntityIds.Count != _cachedStructureEntityIds.Length)
             {
-                Profiler.SetContext("StructureRebuildFail", "instance-count");
                 return false;
             }
 
@@ -6306,19 +6285,16 @@ namespace Virtual3D.Draw
                 int entityIdx = _structureEntityScratch[i];
                 if (entityIdx != _cachedStructureEntityIds[i])
                 {
-                    Profiler.SetContext("StructureRebuildFail", "instance-set");
                     return false;
                 }
 
                 if (!_cachedStructureRenderables.TryGetValue(entityIdx, out var cachedRenderable))
                 {
-                    Profiler.SetContext("StructureRebuildFail", "instance-set");
                     return false;
                 }
 
                 if (!registry.EntityActive[entityIdx])
                 {
-                    Profiler.SetContext("StructureRebuildFail", "inactive");
                     return false;
                 }
 
@@ -6327,13 +6303,11 @@ namespace Virtual3D.Draw
                     || renderable.Mesh != cachedRenderable.mesh
                     || renderable.RenderKind != cachedRenderable.renderKind)
                 {
-                    Profiler.SetContext("StructureRebuildFail", "renderable");
                     return false;
                 }
 
                 if (!IsRasterVisibleKind(renderable.RenderKind))
                 {
-                    Profiler.SetContext("StructureRebuildFail", "render-kind");
                     return false;
                 }
             }
@@ -6365,7 +6339,6 @@ namespace Virtual3D.Draw
 
                     if (HasRegisteredMesh(renderable.Mesh, _globalMeshToIndex))
                     {
-                        Profiler.SetContext("StructureRebuildFail", "visible-added");
                         return false;
                     }
                 }
@@ -6770,8 +6743,6 @@ namespace Virtual3D.Draw
         {
             int patched = PatchInstancePoolTransforms(registry, view);
             _lastResolveRebuildMode = "transform-patch";
-            Profiler.SetContext("InstancePoolPatches", patched);
-            Profiler.SetContext("ResolveBufferRebuild", "transform-patch");
 
             WaitForFrameGpuComplete((_frameIndex + 1) & 1);
 
@@ -6859,7 +6830,7 @@ namespace Virtual3D.Draw
             _resolveBufferValidMask = ResolveBufferBothFramesValid;
         }
 
-        private void UpdateStaticRasterDescriptors(int frameIdx, ref int staticDescriptorUpdatesSkipped)
+        private void UpdateStaticRasterDescriptors(int frameIdx)
         {
             // Catch env-type / EnvironmentMap swaps that landed after the last Invalidate.
             EnsureSkyboxDescriptorsMatchEnvironment(frameIdx);
@@ -6871,19 +6842,11 @@ namespace Virtual3D.Draw
                 if (TryUpdateBloomBlurDescriptorSets(frameIdx))
                     _rasterDescriptorDirty[frameIdx] &= ~RasterDescriptorDirty.Bloom;
             }
-            else
-            {
-                staticDescriptorUpdatesSkipped++;
-            }
 
             if (_rasterDescriptorDirty[frameIdx].HasFlag(RasterDescriptorDirty.ClusteredG))
             {
                 UpdateClusteredGDescriptors(frameIdx);
                 _rasterDescriptorDirty[frameIdx] &= ~RasterDescriptorDirty.ClusteredG;
-            }
-            else
-            {
-                staticDescriptorUpdatesSkipped++;
             }
 
             if (_rasterDescriptorDirty[frameIdx].HasFlag(RasterDescriptorDirty.Skybox))
@@ -6891,19 +6854,11 @@ namespace Virtual3D.Draw
                 UpdateSkyboxDescriptors(frameIdx);
                 _rasterDescriptorDirty[frameIdx] &= ~RasterDescriptorDirty.Skybox;
             }
-            else
-            {
-                staticDescriptorUpdatesSkipped++;
-            }
 
             if (_rasterDescriptorDirty[frameIdx].HasFlag(RasterDescriptorDirty.VRS))
             {
                 UpdateVRSDescriptorSet(frameIdx);
                 _rasterDescriptorDirty[frameIdx] &= ~RasterDescriptorDirty.VRS;
-            }
-            else
-            {
-                staticDescriptorUpdatesSkipped++;
             }
         }
 
@@ -7197,8 +7152,6 @@ namespace Virtual3D.Draw
                     RefreshActiveTriangleCount(registry, view);
                     if (LastMaxActiveLodIndex == _lastResolvedMaxLodIndex)
                     {
-                        Profiler.SetContext("ResolveBufferRebuild", "skipped");
-                        Profiler.SetContext("InstancePoolPatches", 0);
                         return;
                     }
 
@@ -7207,8 +7160,6 @@ namespace Virtual3D.Draw
                 else
                 {
                     _lastResolveRebuildMode = "skipped-no-lod";
-                    Profiler.SetContext("ResolveBufferRebuild", "skipped");
-                    Profiler.SetContext("InstancePoolPatches", 0);
                     return;
                 }
             }
@@ -7221,8 +7172,6 @@ namespace Virtual3D.Draw
                 if (!GameRenderer.MeshLodEnabled)
                 {
                     _lastResolveRebuildMode = "view-only";
-                    Profiler.SetContext("ResolveBufferRebuild", "view-only");
-                    Profiler.SetContext("InstancePoolPatches", 0);
                     UpdateResolveBuffersViewOnly(view);
                     _lastResolveView = view;
                     return;
@@ -7233,26 +7182,11 @@ namespace Virtual3D.Draw
             {
                 if (TryApplyGpuTransformPatch(registry, visibleEntities, view))
                     return;
-
-                if (!GameRenderer.GpuDrivenInstances)
-                    Profiler.SetContext("ResolvePatchFail", "gpu-driven-off");
-                else if (_instanceDataList.Count == 0)
-                    Profiler.SetContext("ResolvePatchFail", "empty-pool");
-                else if (_resolveBufferValidMask != ResolveBufferBothFramesValid)
-                    Profiler.SetContext("ResolvePatchFail", "frame-mask");
-                else if (!TryInstanceMeshIndicesMatch(registry, view))
-                    Profiler.SetContext("ResolvePatchFail", "lod-mesh");
-            }
-            else
-            {
-                Profiler.SetContext("ResolvePatchFail", "none");
             }
 
             if (sceneUnchanged && _resolveBufferValidMask != ResolveBufferBothFramesValid && _instanceDataList.Count > 0)
             {
                 _lastResolveRebuildMode = "slot-fill";
-                Profiler.SetContext("ResolveBufferRebuild", "slot-fill");
-                Profiler.SetContext("InstancePoolPatches", 0);
                 FillMissingResolveBufferSlots(view, frameIdx);
                 _lastResolveView = view;
                 return;
@@ -7260,8 +7194,6 @@ namespace Virtual3D.Draw
 
             if (_lastResolveRebuildMode is not "lod-change-full")
                 _lastResolveRebuildMode = "full";
-            Profiler.SetContext("ResolveBufferRebuild", "full");
-            Profiler.SetContext("InstancePoolPatches", 0);
             _rasterDescriptorDirty[0] |= RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG;
             _rasterDescriptorDirty[1] |= RasterDescriptorDirty.Bloom | RasterDescriptorDirty.ClusteredG;
             bool shadowGeometryChanged = _meshDataDirty
@@ -7284,7 +7216,6 @@ namespace Virtual3D.Draw
                 _lastResolveView = view;
                 _lastLodCameraPos = GetCameraWorldPosition(view);
                 _lastResolvedMaxLodIndex = 0;
-                Profiler.SetContext("ResolveBufferRebuild", "empty");
                 return;
             }
 
@@ -7581,7 +7512,6 @@ namespace Virtual3D.Draw
 
             RebuildIndirectCommandsFromInstancePool();
             if (odoCandidateTicks > 0)
-                Profiler.AddCustomSample("ODO: Build Candidates", odoCandidateTicks * 1000.0 / Stopwatch.Frequency);
             UploadOdoClusterData();
             FinalizeOdoSkipSummary();
             foreach (int lodIndex in _activeLodLevelScratch)
@@ -7841,7 +7771,6 @@ namespace Virtual3D.Draw
 
             // --- Per-Custom-Material Resolve Passes (one draw per unique SPV path) ---
             var customResolveDraws = BuildUserMaterialResolveDraws();
-            Profiler.SetContext("ResolveDraws", 1 + customResolveDraws.Count);
             foreach (var draw in customResolveDraws)
             {
                 if (draw.mat.UsesAlphaBlend || draw.mat.UsesRefraction)
@@ -7919,9 +7848,7 @@ namespace Virtual3D.Draw
 
             if (halfResResolve)
             {
-                Profiler.BeginSample("VK: G-Buffer Upsample");
                 RenderHalfResGBufferUpsample(cmd);
-                Profiler.EndSample("VK: G-Buffer Upsample");
             }
             else
             {
@@ -7933,12 +7860,8 @@ namespace Virtual3D.Draw
                 VulkanSync.ImageBarriers(_vk, cmd, gBarriers);
             }
 
-            Profiler.BeginSample("VK: Hi-Z Pyramid");
-            if (TryRecordHiZNative(cmd))
-                Profiler.MarkNative("VK: Hi-Z Pyramid");
-            else
+            if (!TryRecordHiZNative(cmd))
                 GenerateHiZPyramid(cmd);
-            Profiler.EndSample("VK: Hi-Z Pyramid");
 
             // Freeze mip0 linear depth for Bloom PP before the next overlapped frame clears it.
             if (BloomPostProcessNeedsLinearDepthSnapshot())
@@ -8058,7 +7981,6 @@ namespace Virtual3D.Draw
             if (TryRecordClusterNative(cmd, frameIdx, in push))
             {
                 if (!_waterPlanarPassActive)
-                    Profiler.MarkNative("VK: Cluster Compute");
                 return;
             }
             // 1. Generate Clusters every frame — AABBs are view-space (camera-dependent)
@@ -8169,7 +8091,6 @@ namespace Virtual3D.Draw
 
         private void RenderClusteredLightingECSShading(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj, Matrix4 invProj, Matrix4 invView, Vector3 cameraPos)
         {
-            _deferredShadedNative = false;
             bool halfRes = !_waterPlanarPassActive && GameRenderer.HalfResShading && _halfResPipelinesReady;
 
             // Descriptor sets are updated before binding in RenderECS (G-buffer after resolve, VSM shadow after raster).
@@ -8216,7 +8137,6 @@ namespace Virtual3D.Draw
 
             if (!vrsNeeded && TryRecordDeferredNative(cmd, in push, litView, passW, passH, clearLit))
             {
-                _deferredShadedNative = true;
                 return;
             }
 
@@ -8293,7 +8213,6 @@ namespace Virtual3D.Draw
                 if (!Graphics!.IsFenceSignaled(fence)
                     || (_halComputeFences[_frameIndex] != null && !Graphics.IsFenceSignaled(_halComputeFences[_frameIndex]!)))
                 {
-                    Profiler.SetContext("ToolPreview", "skip-gpu-busy");
                     return false;
                 }
             }
@@ -8301,15 +8220,12 @@ namespace Virtual3D.Draw
             // Ensure previous GPU work on this slot finished. Do NOT ResetFence here — if Begin
             // fails after Reset, the fence stays unsignaled and the next Wait hangs (or races).
             // Reset immediately before SubmitECS / SubmitCompute instead.
-            Profiler.BeginSample("VK: Wait For GPU");
             lock (_renderFenceHostSync[_frameIndex])
             {
                 Graphics!.WaitFence(fence);
-                Profiler.BeginSample("ODO: Readback + Profile");
                 CaptureCompletedOdoGpuStats(_frameIndex);
                 CaptureCompletedOdoGpuProfile(_frameIndex);
                 CaptureSceneGpuTimestamps(_frameIndex);
-                Profiler.EndSample("ODO: Readback + Profile");
             }
 
             // Wait for both slots' post-process. Waiting only for the other slot lets this
@@ -8325,16 +8241,13 @@ namespace Virtual3D.Draw
                         Graphics.WaitFence(ppFence);
                 }
             }
-            Profiler.EndSample("VK: Wait For GPU");
 
             // Process any custom pipeline builds or deferred destroys safely here,
             // since the GPU is idle on this frame and we haven't begun recording yet.
             // Pipeline creation can synchronously compile shaders on the driver thread and was
             // previously invisible in the profiler — wrap it so a slow first-use compile shows up
             // instead of hiding inside "Unprofiled / overlap".
-            Profiler.BeginSample("CPU: Process Pending Pipeline Builds");
             ProcessPendingPipelineBuilds();
-            Profiler.EndSample("CPU: Process Pending Pipeline Builds");
 
             if (!record)
             {
@@ -8415,7 +8328,6 @@ namespace Virtual3D.Draw
             }
 
             _currentLightCount = Math.Min(activeLightIndices.Count, 16);
-            Profiler.SetContext("ActiveLights", _currentLightCount);
 
             GatherForwardEntities(registry, visibleEntities);
             GatherTransparentUserEntities(registry, visibleEntities);
@@ -8446,41 +8358,10 @@ namespace Virtual3D.Draw
                 OnRenderTargetsRecreated();
  
             // Update per-frame buffers and descriptors before recording commands
-            Profiler.BeginSample("VK: UpdateResolveBuffers");
             UpdateResolveBuffers(registry, visibleEntities, view, _frameIndex);
-            Profiler.EndSample("VK: UpdateResolveBuffers");
 
             // Transform-patch / skipped resolve paths do not rebuild indirect commands; reset counts before cull replay.
             UploadGpuCullIndirectCommands(_frameIndex);
-
-            Profiler.SetContext("Instances", _instanceDataList.Count);
-            Profiler.SetContext("RenderedTris", LastActiveTriangleCount);
-            Profiler.SetContext("ActiveUniqueLods", LastActiveUniqueLodCount);
-            Profiler.SetContext("SceneMaxLodLevels", LastSceneMaxLodLevels);
-            Profiler.SetContext("IndirectDrawGroups", _lastIndirectDrawCount);
-            Profiler.SetContext("UserMaterials", _activeUserMaterials.Count);
-            Profiler.SetContext("OdoGpuTimestamps", _odoGpuTimestampSupported ? "on" : "off");
-            Profiler.SetContext("OdoEnabled", GameRenderer.OdoEnabled ? "on" : "off");
-            Profiler.SetContext("OdoCullPath", "async-compute");
-            Profiler.SetContext("OdoRasterPath", _lastOdoRasterPath);
-            Profiler.SetContext("OdoCandidates", LastOdoCandidateCount);
-            Profiler.SetContext("OdoRegisteredClusters", LastOdoRegisteredClusterCount);
-            Profiler.SetContext("OdoVisibleClusters", Math.Max(_lastCompletedOdoVisibleClusterCount, 0));
-            Profiler.SetContext("OdoFrontierTris", Math.Max(_lastCompletedOdoFrontierTriangleCount, 0));
-            Profiler.SetContext("OdoMorphingClusters", Math.Max(_lastCompletedOdoMorphingClusterCount, 0));
-            Profiler.SetContext("OdoSkipSummary", LastOdoSkipSummary);
-            bool cpuCullPath = UseCpuInstanceCullPath();
-            if (cpuCullPath)
-            {
-                Profiler.SetContext("GpuVisibleInstances", _instanceDataList.Count);
-                Profiler.SetContext("GpuCulledInstances", 0);
-            }
-            else if (_cullCounterBuffers[_frameIndex] != null && _cullCounterBuffers[_frameIndex]!.MappedData != null)
-            {
-                uint gpuVisible = *(uint*)_cullCounterBuffers[_frameIndex]!.MappedData;
-                Profiler.SetContext("GpuVisibleInstances", gpuVisible);
-                Profiler.SetContext("GpuCulledInstances", Math.Max(0, _instanceDataList.Count - (int)gpuVisible));
-            }
 
             ProcessPendingPipelineBuilds();
 
@@ -8509,23 +8390,17 @@ namespace Virtual3D.Draw
             // normally already be signaled. Profiled separately from "VK: Wait For GPU" (the
             // render fence wait above) since a slow compute queue would otherwise show up as
             // completely unaccounted time between UpdateResolveBuffers and Update Descriptors.
-            Profiler.BeginSample("VK: Wait For Compute GPU");
             lock (_computeFenceHostSync[_frameIndex])
             {
                 Graphics!.WaitFence(_halComputeFences[_frameIndex]);
             }
-            Profiler.EndSample("VK: Wait For Compute GPU");
 
-            Profiler.BeginSample("VK: Update Descriptors");
-            _descNativeThisSample = false;
-            _descCsharpThisSample = false;
             // 1. Assign shadow indices and upload light data
             PreUpdateShadowsECS(activeLightIndices, registry);
             _rt.UpdateLightBuffer(registry);
 
             // 2. Update GPU resources (descriptors)
-            if (_rt.UpdateDescriptors())
-                _descCsharpThisSample = true;
+            _rt.UpdateDescriptors();
 
             // Light/shadow/volumetric bindings change frequently — refresh every frame.
             UpdateClusterDescriptorSet(_frameIndex);
@@ -8535,13 +8410,7 @@ namespace Virtual3D.Draw
             UpdateVolumetricBlurDescriptorSet(_frameIndex);
             UpdateVolumetricLightDescriptorSet(_frameIndex);
 
-            int staticDescriptorUpdatesSkipped = 0;
-            UpdateStaticRasterDescriptors(_frameIndex, ref staticDescriptorUpdatesSkipped);
-            Profiler.SetContext("DescriptorUpdatesSkipped", staticDescriptorUpdatesSkipped);
-            if (_descNativeThisSample && !_descCsharpThisSample)
-                Profiler.MarkNative("VK: Update Descriptors");
-
-            Profiler.EndSample("VK: Update Descriptors");
+            UpdateStaticRasterDescriptors(_frameIndex);
 
             // Adjust projection for Vulkan: OpenGL is [-1, 1] Z, Vulkan is [0, 1] Z.
             // Also flip Y to match Vulkan coordinate system (Y down)
@@ -8571,17 +8440,10 @@ namespace Virtual3D.Draw
                 RecordPbrSkyDiffuseSh(computeCmd);
 
             uint clusterLightHash = ComputeActiveLightHash(registry, activeLightIndices);
-            if (!hasSceneGeo || CanSkipClusterCompute(_frameIndex, view, vulkanProj, near, far, clusterLightHash))
+            if (hasSceneGeo && !CanSkipClusterCompute(_frameIndex, view, vulkanProj, near, far, clusterLightHash))
             {
-                Profiler.SetContext("ClusterRebuild", hasSceneGeo ? "skipped" : "empty");
-            }
-            else
-            {
-                Profiler.BeginSample("VK: Cluster Compute");
-                Profiler.SetContext("ClusterRebuild", "full");
                 RenderClusteredLightingECSCompute(computeCmd, _frameIndex, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
                 CommitClusterComputeCache(_frameIndex, view, vulkanProj, near, far, clusterLightHash);
-                Profiler.EndSample("VK: Cluster Compute");
             }
 
             // ODO cull runs on the async compute queue so the GPU can overlap it with the
@@ -8610,6 +8472,7 @@ namespace Virtual3D.Draw
             // Overlay MSAA: allocate/teardown only while the graphics CB is not recording.
             if (!_graphicsCbRecording)
             {
+                _rt.EnsureFroxelsMatchVolumetricSetting();
                 EnsureOverlayMsaaResources();
                 EnsureTerrainMsaaResources();
                 EnsureForwardMsaaResources();
@@ -8627,9 +8490,7 @@ namespace Virtual3D.Draw
             // was introduced during the render-graph work and broke skeletal draws on some paths.
             if (RegistryHasSkeletalRenderables(registry))
             {
-                Profiler.BeginSample("VK: Raster Skeletal Skinning");
                 _rt.RecordRasterSkeletalSkinning(cmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
-                Profiler.EndSample("VK: Raster Skeletal Skinning");
 
                 RefreshSkeletalInstanceVertexAddresses(registry);
                 UploadResolveTransformPatchesForRecording();
@@ -8658,18 +8519,15 @@ namespace Virtual3D.Draw
 
             // Render Shadows for ECS — tool previews never pay for traditional cubemap/CSM shadows
             // (shared queue contention with SceneView). Descriptor sets still get dummy maps.
-            Profiler.BeginSample("VK: Shadow Pass");
             if (!_minimalToolPreview && hasSceneGeo)
                 RenderShadowsECS(cmd, activeLightIndices, registry);
             UpdateShadowDescriptors(_frameIndex);
             _rt.UpdateLightBuffer(registry);
-            Profiler.EndSample("VK: Shadow Pass");
 
             // Direct planar water frames: ambient/base geometry plus additive light passes.
             // They own their color/depth targets and never touch the main G-buffer.
             if (!minimalPreview && hasSceneGeo && _waterSurfacesActive)
             {
-                Profiler.BeginSample("VK: Water Planar");
                 try
                 {
                     RecordWaterPlanarFrames(
@@ -8683,7 +8541,6 @@ namespace Virtual3D.Draw
                     _waterPlanarPassActive = false;
                     _overrideLitColorView = default;
                 }
-                Profiler.EndSample("VK: Water Planar");
             }
             else
             {
@@ -8694,7 +8551,6 @@ namespace Virtual3D.Draw
             if (hasSceneGeo)
             {
             // Render Visibility Buffer
-            Profiler.BeginSample("VK: Visibility Pass");
 
             // Transition depth from ShaderReadOnly (end-of-frame state from previous frame's skybox/HiZ pass)
             // to DepthStencilAttachmentOptimal so the visibility pass can write to it.
@@ -8703,24 +8559,17 @@ namespace Virtual3D.Draw
 
             RenderVisBufferECS(cmd, registry, visibleEntities, view, proj, vulkanProj, cullVulkanProj);
 
-            Profiler.EndSample("VK: Visibility Pass");
 
             // Resolve Pass
-            Profiler.BeginSample("VK: Resolve Draw");
             RenderResolveECS(cmd, registry, visibleEntities, view, proj, vulkanProj);
-            Profiler.EndSample("VK: Resolve Draw");
 
             bool terrainHalfResResolve = GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady && !_rt.HasSceneMsaa;
-            Profiler.BeginSample("VK: Terrain Pass");
             RenderTerrainPass(cmd, registry, view, proj, vulkanProj, terrainHalfResResolve);
-            Profiler.EndSample("VK: Terrain Pass");
 
-            Profiler.BeginSample("VK: GTAO");
             if (!minimalPreview)
                 RenderGtao(cmd, invProj);
             else
                 ClearGtaoNeutral(cmd);
-            Profiler.EndSample("VK: GTAO");
             
             // Dispatch VRS Pass
             if (!minimalPreview)
@@ -8735,10 +8584,8 @@ namespace Virtual3D.Draw
             // G-buffer samplers must be updated before any pass binds _clusteredGDescriptorSets this frame.
             UpdateClusteredGDescriptors(_frameIndex);
 
-            Profiler.BeginSample("VK: Cloud Shadow Prep");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudPrepare(cmd);
-            Profiler.EndSample("VK: Cloud Shadow Prep");
 
             if (!minimalPreview && UseVirtualShadowMaps && _vsmShadowLightCount > 0)
             {
@@ -8756,41 +8603,27 @@ namespace Virtual3D.Draw
 
             if (!minimalPreview && ShouldRunEmissiveBloom())
             {
-                Profiler.BeginSample("VK: Emissive Bloom Prefilter");
                 RenderBloomPrefilterAndBlurPass(cmd);
-                Profiler.EndSample("VK: Emissive Bloom Prefilter");
             }
 
-            Profiler.BeginSample("VK: Deferred Shading");
             WriteSceneGpuStamp(cmd, SceneGpuStamp.DeferredStart);
             RenderClusteredLightingECSShading(cmd, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
             WriteSceneGpuStamp(cmd, SceneGpuStamp.DeferredEnd);
             bool lightingUpsample = !minimalPreview && GameRenderer.HalfResShading && _halfResPipelinesReady;
             if (lightingUpsample)
             {
-                Profiler.BeginSample("VK: Lighting Upsample");
                 RenderHalfResLightingUpsample(cmd);
-                Profiler.EndSample("VK: Lighting Upsample");
             }
-            if (_deferredShadedNative && !lightingUpsample)
-                Profiler.MarkNative("VK: Deferred Shading");
-            Profiler.EndSample("VK: Deferred Shading");
 
-            Profiler.BeginSample("VK: Material Forward");
             RenderForwardPass(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: Material Forward");
 
             if (!minimalPreview && ShouldRunEmissiveBloom())
             {
-                Profiler.BeginSample("VK: Emissive Bloom Composite");
                 RenderBloomCompositePass(cmd);
-                Profiler.EndSample("VK: Emissive Bloom Composite");
             }
 
-            Profiler.BeginSample("VK: Volumetric Clouds");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudRaymarch(cmd, view, vulkanProj, invView, near, far);
-            Profiler.EndSample("VK: Volumetric Clouds");
             }
             else
             {
@@ -8801,7 +8634,6 @@ namespace Virtual3D.Draw
                 TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
             }
 
-            Profiler.BeginSample("VK: Skybox Pass");
             // Minimal tool preview: leave clear color (no PBR sky / IBL skybox).
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
@@ -8817,45 +8649,31 @@ namespace Virtual3D.Draw
                 RenderGrid(cmd, vulkanProj, view);
                 TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout, ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
             }
-            Profiler.EndSample("VK: Skybox Pass");
 
-            Profiler.BeginSample("VK: Cloud Composite");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudComposite(cmd);
-            Profiler.EndSample("VK: Cloud Composite");
 
-            Profiler.BeginSample("VK: Cloud Light Shafts");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordEpipolarShafts(cmd, registry, view, vulkanProj, invView, invProj, near, far);
-            Profiler.EndSample("VK: Cloud Light Shafts");
 
             // Late shadow apply so bloom/skybox cannot overwrite cookies (particles run after this).
-            Profiler.BeginSample("VK: Cloud Terrain Shadow");
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudShadowApply(cmd, invView, invProj, near, far);
-            Profiler.EndSample("VK: Cloud Terrain Shadow");
 
             // Refraction writes the distorted pre-transparency HDR (no alpha overlay).
             // Transparent Path without refraction still alpha-blends last.
-            Profiler.BeginSample("VK: User Material Refraction");
             if (hasSceneGeo)
                 RenderRefractionUserMaterials(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: User Material Refraction");
 
-            Profiler.BeginSample("VK: Transparent User Materials");
             if (hasSceneGeo)
                 RenderTransparentUserMaterials(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: Transparent User Materials");
 
             // Water before particles: plane depth-writes and rain streaks composite over it.
             // Drawing water after particles overwrote rain on the open water background.
-            Profiler.BeginSample("VK: Water");
             RenderWaterSurfaces(cmd, registry, view, vulkanProj);
-            Profiler.EndSample("VK: Water");
 
             // After sky + clouds + water: draw particles into raster HDR, or defer draws to the RT
             // hybrid pass when RT nodes are active (compose would otherwise erase them).
-            Profiler.BeginSample("VK: GPU Particles");
             if ((!minimalPreview || _enableParticles) && _particleSystem != null)
             {
                 try
@@ -8868,7 +8686,6 @@ namespace Virtual3D.Draw
                     Console.WriteLine($"[VulkanRaster] GPU particles skipped: {ex.Message}");
                 }
             }
-            Profiler.EndSample("VK: GPU Particles");
 
             // Selection outline on HDR, then ACES, then gizmos on SDR.
             // When a Vulkan post-process (motion blur, SSR, DoF, …) will rebuild SDR on the
@@ -8893,17 +8710,13 @@ namespace Virtual3D.Draw
                     _outlineProj = proj;
                     if (!deferSdrToPostProcess)
                     {
-                        Profiler.BeginSample("VK: Selection Outline");
                         RecordSelectionOutlinePass?.Invoke(cmd, view, proj, _frameIndex, outlineIds);
-                        Profiler.EndSample("VK: Selection Outline");
                     }
                 }
             }
 
-            Profiler.BeginSample("VK: ACES Tone Map");
             if (!deferSdrToPostProcess)
                 RenderToneMapPass(cmd);
-            Profiler.EndSample("VK: ACES Tone Map");
 
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
             {
@@ -8991,10 +8804,8 @@ namespace Virtual3D.Draw
             if (_halComputeFences[_frameIndex] == null || Graphics == null)
                 return;
 
-            Profiler.BeginSample("VK: ToolPreview Wait Compute");
             lock (_computeFenceHostSync[_frameIndex])
                 Graphics.WaitFence(_halComputeFences[_frameIndex]);
-            Profiler.EndSample("VK: ToolPreview Wait Compute");
         }
 
         private void SubmitComputeWithTimeline(int frameIdx)
@@ -9563,7 +9374,6 @@ namespace Virtual3D.Draw
                 var meshRes = _rt.GetOrImportMesh(mesh);
                 Hal(cmd).DrawIndexed(meshRes.IndexCount, 1, 0, 0, 0);
 
-                Profiler.AddCount("VK: Batched Geometry Draws");
             }
         }
 
@@ -9572,7 +9382,6 @@ namespace Virtual3D.Draw
         {
             if (UseVirtualShadowMaps)
             {
-                Profiler.SetContext("ShadowMapsSkipped", lights.Count);
                 return;
             }
 
@@ -9822,7 +9631,6 @@ namespace Virtual3D.Draw
                     Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
                     Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
                 }
-                Profiler.AddCount("VK: Shadow Draws");
             }
         }
 
@@ -10131,7 +9939,6 @@ namespace Virtual3D.Draw
                 Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ShadowPushConstants), &currentPush);
                 Hal(cmd).BindIndexBuffer(indexBufferHandle, indexBufferOffset, Virtual3D.Graphics.IndexType.UInt32);
                 Hal(cmd).DrawIndexed(indexCount, 1, firstIndex, 0, 0);
-                Profiler.AddCount("VK: Shadow Draws");
             }
         }
 
@@ -10210,7 +10017,6 @@ namespace Virtual3D.Draw
             // Otherwise celestial sun gets Pad2=1 / no map and stays fully lit.
             if (vsmEnabled && !mixedMode && !csmDirectional)
             {
-                Profiler.SetContext("ShadowMapsSkipped", lightIndices.Count);
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
                 return;
             }
@@ -10513,11 +10319,6 @@ namespace Virtual3D.Draw
 
             if (!csmGpuStamped)
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
-            Profiler.SetContext("ShadowMapsSkipped", shadowMapsSkipped);
-            Profiler.SetContext("PointShadowDepthFacesSkipped", pointShadowDepthFacesSkipped);
-            Profiler.SetContext("PointShadowColorFacesSkipped", pointShadowColorFacesSkipped);
-            if (_shadowIndirectUsed && _shadowCpuCasterDraws == 0)
-                Profiler.MarkNative("VK: Shadow Pass");
         }
 
         private void PreUpdateShadowsECS(List<int> lightIndices, ECSRegistry registry)
@@ -10554,8 +10355,6 @@ namespace Virtual3D.Draw
                 registry.Lights[entityIdx] = light;
             }
 
-            Profiler.SetContext("VsmShadowLights", _vsmShadowLightCount);
-            Profiler.SetContext("ColoredPointShadows", GameRenderer.ForceTraditionalPointShadowCubes ? "on" : "off");
         }
 
         private bool HasTranslucentShadowCasters(ECSRegistry registry)
@@ -11247,7 +11046,6 @@ namespace Virtual3D.Draw
 
         private void RenderVolumetricFogECS(CommandBuffer cmd, Matrix4 view, Matrix4 proj, Matrix4 vulkanProj, Matrix4 invProj, Matrix4 invView, Vector3 cameraPos)
         {
-            Profiler.BeginSample("VK: Volumetric Fog");
             NoteVolumetricCameraCut(view);
 
             // Depth from visibility pass must be visible to integrate compute
@@ -11271,7 +11069,6 @@ namespace Virtual3D.Draw
                 // Rust recorded all five passes; update tracked layouts to match.
                 _froxelImageLayout = ImageLayout.ShaderReadOnlyOptimal;
                 _froxelBlurredLayout = ImageLayout.ShaderReadOnlyOptimal;
-                Profiler.EndSample("VK: Volumetric Fog");
                 return;
             }
 
@@ -11406,7 +11203,6 @@ namespace Virtual3D.Draw
 
             TransitionTrackedLayout(cmd, _rt.FroxelBlurredImage, Format.R16G16B16A16Sfloat, ref _froxelBlurredLayout, ImageLayout.ShaderReadOnlyOptimal);
 
-            Profiler.EndSample("VK: Volumetric Fog");
         }
 
         private bool _shadowsInitialized = false;

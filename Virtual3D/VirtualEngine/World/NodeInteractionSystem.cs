@@ -8,10 +8,8 @@ using Virtual3D.Input;
 namespace Virtual3D.World
 {
     /// <summary>
-    /// Center-screen interaction targeting: one Vulkan compute (preferred) / OpenCL
-    /// interaction-channel cast at the view center (BVH occluders + injected interactable
-    /// meshes), then <see cref="GraphNode.Interaction"/> on the hit node or an ancestor within
-    /// <see cref="GraphNode.InteractionRange"/>.
+    /// Center-screen interaction targeting via ScenePickSystem (Vulkan compute mesh pick).
+    /// Soft AABB / OpenCL / CPU mesh fallbacks have been removed.
     /// Also tracks Entered / Left for <see cref="CollisionBoxNode"/> volume overlap
     /// (not crosshair aim — aim only drives <see cref="CurrentTarget"/> and Clicked/Used).
     /// </summary>
@@ -53,14 +51,12 @@ namespace Virtual3D.World
 
         /// <summary>
         /// Ray-picks the exact center of the current play/game viewport and updates
-        /// <see cref="CurrentTarget"/> from a single OpenCL interaction-channel cast.
+        /// <see cref="CurrentTarget"/> from a single ScenePickSystem cast.
         /// Also handles Interact (E) → <see cref="NodeInteraction.Clicked"/> when
         /// <paramref name="allowClickInput"/> is true, and volume Entered / Left transitions.
         /// </summary>
         /// <remarks>
-        /// GPU mesh cast is authoritative. Soft assist uses oriented local AABB (ray → local
-        /// space) — never world AABB after rotation (open lid AABB covered the crate floor).
-        /// Soft acquire only when the GPU misses; a solid non-interactable hit blocks soft picks.
+        /// ScenePickSystem GPU mesh cast is authoritative. Soft AABB assist removed.
         /// </remarks>
         private static int _loseFocusFrames;
         private const int LoseFocusGraceFrames = 4;
@@ -124,7 +120,6 @@ namespace Virtual3D.World
             foreach (var root in graph.Roots)
                 CollectPlayerIgnore(root, PlayerIgnoreScratch);
 
-            PlayPathProfiler.Begin("Play:Ix.OpenCL");
             RayCastHit sceneHit = graph.RayCast(
                 rayOrigin,
                 rayOrigin + rayDir * maxRange,
@@ -132,7 +127,6 @@ namespace Virtual3D.World
                 PlayerIgnoreScratch,
                 ignoreSubtrees: true,
                 RayCastQuery.InteractionAim);
-            PlayPathProfiler.End("Play:Ix.OpenCL");
 
             GraphNode? nextTarget = null;
             Vector3 nextHit = Vector3.Zero;
@@ -158,40 +152,13 @@ namespace Virtual3D.World
                 }
                 else
                 {
-                    // Closest surface is not interactable (crate floor) — do not soft-pick the lid.
                     solidNonInteractable = true;
                 }
-            }
-
-            // Soft acquire only on GPU miss (thin rifle mesh). Oriented local AABB, not world AABB.
-            if (nextTarget == null
-                && !solidNonInteractable
-                && TryBestSoftInteractable(
-                    rayOrigin, rayDir, maxRange,
-                    out GraphNode? softTarget, out Vector3 softHit, out float softDist))
-            {
-                nextTarget = softTarget;
-                nextHit = softHit;
-                nextDist = softDist;
             }
 
             if (nextTarget != null)
             {
                 CommitFocus(nextTarget, nextHit, nextDist, allowClickInput);
-            }
-            else if (!solidNonInteractable
-                     && CurrentTarget != null
-                     && CurrentTarget.IsActive
-                     && CurrentTarget.IsAimHoverTarget
-                     && TrySoftInteractableHit(
-                         CurrentTarget, rayOrigin, rayDir, maxRange,
-                         out float holdDist, out Vector3 holdHit))
-            {
-                _loseFocusFrames = 0;
-                HitPoint = holdHit;
-                CurrentDistance = holdDist;
-                if (allowClickInput && GameInput.IsActionPressed("Interact"))
-                    TryInteract(CurrentTarget);
             }
             else if (solidNonInteractable)
             {
@@ -202,101 +169,10 @@ namespace Virtual3D.World
                 CommitFocus(null, Vector3.Zero, float.MaxValue, allowClickInput);
             }
 
-            PlayPathProfiler.Begin("Play:Ix.EnteredLeft");
             SyncEnteredLeft(graph);
-            PlayPathProfiler.End("Play:Ix.EnteredLeft");
         }
 
-        /// <summary>
-        /// Closest interactable whose oriented local mesh AABB the ray hits.
-        /// </summary>
-        private static bool TryBestSoftInteractable(
-            Vector3 origin,
-            Vector3 dir,
-            float maxDist,
-            out GraphNode? best,
-            out Vector3 hitPosition,
-            out float distance)
-        {
-            best = null;
-            hitPosition = Vector3.Zero;
-            distance = float.MaxValue;
-
-            for (int i = 0; i < InteractableScratch.Count; i++)
-            {
-                GraphNode node = InteractableScratch[i];
-                if (!node.IsActive || !node.Interaction)
-                    continue;
-                float range = node.InteractionRange > 0f ? node.InteractionRange : 3f;
-                float lim = MathF.Min(maxDist, range);
-                if (!TrySoftInteractableHit(node, origin, dir, lim, out float t, out Vector3 p))
-                    continue;
-                if (t >= distance)
-                    continue;
-                distance = t;
-                hitPosition = p;
-                best = node;
-            }
-
-            return best != null;
-        }
-
-        private static bool TrySoftInteractableHit(
-            GraphNode target,
-            Vector3 rayOrigin,
-            Vector3 rayDir,
-            float maxRange,
-            out float distance,
-            out Vector3 hitPosition)
-        {
-            float range = target.InteractionRange > 0f ? target.InteractionRange : 3f;
-            float lim = MathF.Min(maxRange, range);
-            return TrySubtreeOrientedAabbHit(target, rayOrigin, rayDir, lim, out distance, out hitPosition);
-        }
-
-        private static bool TrySubtreeOrientedAabbHit(
-            GraphNode node,
-            Vector3 origin,
-            Vector3 dir,
-            float maxDist,
-            out float distance,
-            out Vector3 hitPosition)
-        {
-            distance = float.MaxValue;
-            hitPosition = Vector3.Zero;
-            bool any = false;
-
-            foreach (var c in node.Components)
-            {
-                if (c is not StaticMeshComponent sm || sm.Mesh == null || !c.IsEnabled || sm.Owner == null)
-                    continue;
-                if (!MeshPickUtility.RayOrientedLocalAabb(
-                        origin, dir, sm.Owner.WorldMatrix, sm.Mesh.LocalAABB, maxDist,
-                        out float t, out Vector3 p))
-                    continue;
-                if (t < distance)
-                {
-                    distance = t;
-                    hitPosition = p;
-                    any = true;
-                }
-            }
-
-            foreach (var child in node.Children)
-            {
-                if (child is not GraphNode gn) continue;
-                if (!TrySubtreeOrientedAabbHit(gn, origin, dir, maxDist, out float tChild, out Vector3 pChild))
-                    continue;
-                if (tChild < distance)
-                {
-                    distance = tChild;
-                    hitPosition = pChild;
-                    any = true;
-                }
-            }
-
-            return any;
-        }
+        // Soft AABB interactable assist removed — ScenePickSystem is the sole pick path.
 
         private static void CommitFocus(GraphNode? next, Vector3 hitPoint, float distance, bool allowClickInput)
         {

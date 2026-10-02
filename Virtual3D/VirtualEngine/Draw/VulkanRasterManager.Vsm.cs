@@ -259,7 +259,6 @@ namespace Virtual3D.Draw
         {
             if (!GameRenderer.EnableVirtualShadowMaps || _vsm == null) return;
 
-            Profiler.BeginSample("VK: VSM Mark");
 
             uint ds = 1;
             var push = new VsmMarkPushConstants
@@ -292,7 +291,6 @@ namespace Virtual3D.Draw
             uint gy = (uint)((_rt.RenderHeight + (int)(8 * ds) - 1) / (int)(8 * ds));
             Hal(cmd).Dispatch(Math.Max(gx, 1), Math.Max(gy, 1), 1);
 
-            Profiler.EndSample("VK: VSM Mark");
         }
 
         private void RenderVsmTilesECS(CommandBuffer cmd, ECSRegistry registry)
@@ -300,12 +298,10 @@ namespace Virtual3D.Draw
             if (!GameRenderer.EnableVirtualShadowMaps || _vsm == null || _vsm.DirtyTiles.Count == 0)
                 return;
 
-            Profiler.BeginSample("VK: VSM Raster");
 
             EnsureShadowCasterEntityList(registry);
             _shadowFrustumKey = Matrix4.Zero;
 
-            Profiler.BeginSample("VK: VSM Prep Culling Data");
             int casterCount = _shadowCasterEntitiesScratch.Count;
             if (_castersMinScratch.Length < casterCount)
             {
@@ -341,9 +337,7 @@ namespace Virtual3D.Draw
             for (int i = 0; i < tileCount; i++)
                 _vsmDirtyTilesScratch[i] = _vsm.DirtyTiles[i];
 
-            Profiler.EndSample("VK: VSM Prep Culling Data");
 
-            Profiler.BeginSample("VK: VSM Culling");
             VsmCasterCulling.CullCasters(
                 _castersMinScratch,
                 _castersMaxScratch,
@@ -354,7 +348,6 @@ namespace Virtual3D.Draw
                 _visibleCasterCountsScratch,
                 _visibleCasterOffsetsScratch,
                 _visibleCasterIndicesScratch.Length);
-            Profiler.EndSample("VK: VSM Culling");
 
             TransitionTrackedLayout(cmd, _vsm.DepthAtlasImage, Format.D32Sfloat, ref _vsm.DepthAtlasLayout,
                 ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
@@ -363,7 +356,6 @@ namespace Virtual3D.Draw
             var texDS = _rt.TextureDescriptorSet;
             bool pipelineBound = false;
 
-            Profiler.BeginSample("VK: VSM Submit Draw Calls");
 
             if (tileCount > 0)
             {
@@ -440,15 +432,12 @@ namespace Virtual3D.Draw
                 Hal(cmd).EndRendering();
             }
 
-            Profiler.EndSample("VK: VSM Submit Draw Calls");
 
 
             TransitionTrackedLayout(cmd, _vsm.DepthAtlasImage, Format.D32Sfloat, ref _vsm.DepthAtlasLayout,
                 ImageLayout.ShaderReadOnlyOptimal, ImageAspectFlags.DepthBit);
 
             _vsm.ClearDirtyFlags();
-            Profiler.AddCount("VSM Tiles Rasterized", _vsm.DirtyTiles.Count);
-            Profiler.EndSample("VK: VSM Raster");
         }
 
         private void RenderVsmPipelineECS(CommandBuffer cmd, ECSRegistry registry, List<int> lightIndices,
@@ -456,7 +445,6 @@ namespace Virtual3D.Draw
         {
             if (!GameRenderer.EnableVirtualShadowMaps || _vsmShadowLightCount <= 0) return;
 
-            Profiler.BeginSample("VK: VSM Pipeline");
             InitVsmPipelines();
             uint pagesPerLight = VsmSettings.PagesPerPointLight();
             _vsm!.EnsureResources(_rt.RenderWidth, _rt.RenderHeight, _vsmShadowLightCount, pagesPerLight);
@@ -467,26 +455,19 @@ namespace Virtual3D.Draw
             UpdateVsmShadowDescriptors(_frameIndex);
             _vsm.BeginFrame((uint)_frameIndex);
 
-            Profiler.BeginSample("VK: VSM Prepare");
             PrepareVsmLightsECS(lightIndices, registry);
-            Profiler.EndSample("VK: VSM Prepare");
 
             BarrierClusterListsForVsmMark(cmd);
             DispatchVsmMarkPass(cmd, invProj, invView, jitter);
 
-            Profiler.BeginSample("VK: VSM ProcessPages");
             if (EngineDiagnostics.EnableRuntimeStats)
             {
-                Profiler.SetContext("VsmDemandBitsIn", _vsm.CountDemandBits());
-                Profiler.SetContext("VsmPageRequests", _vsm.CountPageRequestFlags());
             }
 
             _vsm.ProcessPageRequests();
 
             if (EngineDiagnostics.EnableRuntimeStats)
-                Profiler.SetContext("VsmDemandBits", _vsm.CountDemandBits());
             _vsm.FlushPageTableIfDirty();
-            Profiler.EndSample("VK: VSM ProcessPages");
 
             RenderVsmTilesECS(cmd, registry);
             _vsm.MarkPagesRasterized(_vsm.DirtyTiles);
@@ -494,16 +475,10 @@ namespace Virtual3D.Draw
             _vsm.CommitSlotRasterCache();
             _vsm.ClearDemand();
 
-            Profiler.SetContext("VsmDirtyTiles", _vsm.DirtyTiles.Count);
-            Profiler.SetContext("VsmSlotsPrimed", _vsm.AllSlotsPrimed ? 1 : 0);
             if (EngineDiagnostics.EnableRuntimeStats)
             {
-                Profiler.SetContext("VsmValidPages", _vsm.CountValidPages());
-                Profiler.SetContext("VsmAtlasRes", (int)_vsm.AtlasRes);
-                Profiler.SetContext("VsmPhysTiles", (int)(VsmSettings.PhysicalTilesXY * VsmSettings.PhysicalTilesXY));
             }
 
-            Profiler.EndSample("VK: VSM Pipeline");
         }
 
         private void BarrierClusterListsForVsmMark(CommandBuffer cmd)

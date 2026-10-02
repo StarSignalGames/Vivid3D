@@ -1,3 +1,5 @@
+02/10/2026 - After interaction pose tweens, sync moved physics bodies (incl. TriMesh) to Jolt so open CrateTop picks match the lid
+02/10/2026 - ScenePickSystem: reuse one descriptor set per cast (Alloc every pick exhausted the Vulkan pool → crash)
 01/10/2026 - Gizmo translate/rotate/scale: CPU mesh pick re-enabled for handle hits (AllowCpuMeshPick was left false after scene pick rewrite)
 01/10/2026 - Scene Graph: context menu opens in UI-local mouse space so Delete Node clicks again; Del works with Properties number fields focused
 01/10/2026 - Play FPS: shadow caster invalidation uses 2cm/2° pose delta (BakeToECS noise no longer forces all lights to redraw); play no longer auto-enables console profiling

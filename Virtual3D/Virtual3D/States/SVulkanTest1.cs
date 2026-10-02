@@ -163,21 +163,16 @@ namespace VirtualEditor.States
             var rt = VulkanRTManager.Current;
             if (_sceneGraph != null && _camera != null && rt != null)
             {
-                Profiler.BeginSample("State: Camera Matrices");
                 var view = _camera.GetViewMatrix();
                 var proj = _camera.GetProjectionMatrix();
                 // Console.WriteLine($"[SVulkanTest1] View: \n{view}\nProj: \n{proj}");
-                Profiler.EndSample("State: Camera Matrices");
                 
-                Profiler.BeginSample("State: GameRenderer.Render");
                 _gameRenderer?.Render(rt, _camera, _sceneGraph);
-                Profiler.EndSample("State: GameRenderer.Render");
             }
 
             // Just UI for now (FPS etc)
             if (_uiRenderer != null)
             {
-                Profiler.BeginSample("State: UIRenderer.Draw");
                 _uiRenderer.Begin(BlendMode.Alpha);
                 
                 // Present the Vulkan Frame
@@ -190,7 +185,6 @@ namespace VirtualEditor.States
                 GameUI.CurrentFont?.DrawString(_uiRenderer, "Vulkan ECS Visibility Buffer Pipeline Active", new Vector2(10, 40), 2f, new Vector4(0, 1, 0, 1));
 
                 _uiRenderer.End();
-                Profiler.EndSample("State: UIRenderer.Draw");
             }
         }
 

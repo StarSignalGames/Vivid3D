@@ -29,6 +29,21 @@ namespace VirtualEditor.UI
 
         public string Filter { get; set; } = "";
 
+        /// <summary>
+        /// When set, the tree lists only these nodes (folders that contain them still group rows).
+        /// Null shows the full graph.
+        /// </summary>
+        private HashSet<GraphNode>? _visibilityAllow;
+        private int _visibilityStamp;
+
+        public int VisibilityStamp => _visibilityStamp;
+
+        public void SetVisibilityAllow(HashSet<GraphNode>? nodes)
+        {
+            _visibilityAllow = nodes;
+            _visibilityStamp++;
+        }
+
         public static string NormalizeFolderName(string? folder)
             => string.IsNullOrWhiteSpace(folder) ? "" : folder.Trim();
 
@@ -143,9 +158,13 @@ namespace VirtualEditor.UI
         /// Nodes with a <see cref="GraphNode.FolderName"/> appear under that folder
         /// (with their children nested as usual). Transform parent links are unchanged —
         /// this is display-only grouping.
+        /// During Vis Scan, results are flat lists under type folders (Lights, Nodes, …).
         /// </summary>
         public List<GraphNode> BuildDisplayRoots(IEnumerable<GraphNode> graphRoots)
         {
+            if (_visibilityAllow != null)
+                return BuildVisScanDisplayRoots();
+
             var allNodes = new List<GraphNode>();
             foreach (var r in graphRoots)
             {
@@ -234,6 +253,107 @@ namespace VirtualEditor.UI
             return display;
         }
 
+        /// <summary>
+        /// Vis Scan view: one folder per entity kind, members listed flat (no hierarchy).
+        /// </summary>
+        private List<GraphNode> BuildVisScanDisplayRoots()
+        {
+            // Stable display order (not A–Z — matches Create menu-ish groupings).
+            string[] categoryOrder =
+            {
+                "Lights",
+                "Cameras",
+                "Nodes",
+                "Transforms",
+                "Sounds",
+                "Particles",
+                "Collisions",
+                "Other"
+            };
+
+            var buckets = new Dictionary<string, List<GraphNode>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var cat in categoryOrder)
+                buckets[cat] = new List<GraphNode>();
+
+            foreach (var node in _visibilityAllow!)
+            {
+                if (node == null || node is SceneFolderNode)
+                    continue;
+                if (ShouldHideRoot(node))
+                    continue;
+                if (!string.IsNullOrEmpty(Filter) && !NodeMatchesFilter(node, Filter))
+                    continue;
+
+                string cat = ClassifyVisScanCategory(node);
+                if (!buckets.TryGetValue(cat, out var list))
+                {
+                    list = new List<GraphNode>();
+                    buckets[cat] = list;
+                }
+                list.Add(node);
+            }
+
+            var display = new List<GraphNode>();
+            var usedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void AddCategory(string cat)
+            {
+                if (!buckets.TryGetValue(cat, out var members) || members.Count == 0)
+                    return;
+
+                members.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+
+                usedFolders.Add(cat);
+                if (!_folderProxies.TryGetValue(cat, out var proxy))
+                {
+                    proxy = new SceneFolderNode(cat);
+                    _folderProxies[cat] = proxy;
+                }
+
+                proxy.Members.Clear();
+                proxy.Members.AddRange(members);
+                display.Add(proxy);
+            }
+
+            foreach (var cat in categoryOrder)
+                AddCategory(cat);
+
+            foreach (var cat in buckets.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!usedFolders.Contains(cat))
+                    AddCategory(cat);
+            }
+
+            foreach (var key in _folderProxies.Keys.ToList())
+            {
+                if (!usedFolders.Contains(key))
+                    _folderProxies.Remove(key);
+            }
+
+            return display;
+        }
+
+        internal static string ClassifyVisScanCategory(GraphNode node)
+        {
+            if (node.GetComponent<GameLight3D>() != null)
+                return "Lights";
+            if (node.GetComponent<CameraComponent>() != null)
+                return "Cameras";
+            if (node is SoundNode)
+                return "Sounds";
+            if (node is ParticleFXNode)
+                return "Particles";
+            if (node is CollisionBoxNode)
+                return "Collisions";
+            if (node is Virtual3D.World.TransformNode)
+                return "Transforms";
+            if (node.GetComponent<StaticMeshComponent>() != null
+                || node.GetComponent<SkeletalMeshComponent>() != null
+                || node.GetComponent<WaterComponent>() != null)
+                return "Nodes";
+            return "Other";
+        }
+
         private static void CollectNodesRecursive(GraphNode node, List<GraphNode> into)
         {
             into.Add(node);
@@ -241,10 +361,6 @@ namespace VirtualEditor.UI
                 CollectNodesRecursive(child, into);
         }
 
-        /// <summary>
-        /// True when <paramref name="node"/> should be listed directly under folder
-        /// <paramref name="folderKey"/> (not nested under another member of the same folder).
-        /// </summary>
         private static bool IsTopLevelFolderMember(GraphNode node, string folderKey)
         {
             if (node.Parent is not GraphNode parent)
@@ -276,10 +392,15 @@ namespace VirtualEditor.UI
             if (item is ModifierProxyNode)
                 return Array.Empty<GraphNode>();
 
+            // Vis Scan lists entities flat under type folders — no nested children.
+            if (_visibilityAllow != null)
+                return Array.Empty<GraphNode>();
+
             // Children with a different FolderName are shown under that folder instead
             // (display-only — Parent is unchanged).
             string parentFolder = NormalizeFolderName(item.FolderName);
-            IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>().Where(c => ShowsChildInTree(c, parentFolder));
+            IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>()
+                .Where(c => ShowsChildInTree(c, parentFolder));
 
             var list = children.ToList();
             if (item.Modifiers.Count > 0)
@@ -344,6 +465,10 @@ namespace VirtualEditor.UI
 
         public bool IsExpanded(GraphNode item)
         {
+            // Visibility scan keeps entity and folder rows open so the result is a list.
+            // Do not write the scene's saved collapsed-folder set. Modifier rows stay as the user left them.
+            if (_visibilityAllow != null && item is not ModifiersFolderNode && item is not ModifierProxyNode)
+                return true;
             if (item is SceneFolderNode folder)
                 return !_collapsedFolders.Contains(folder.FolderKey);
             return _expanded.Contains(item);
@@ -351,6 +476,16 @@ namespace VirtualEditor.UI
 
         public void SetExpanded(GraphNode item, bool expanded)
         {
+            if (_visibilityAllow != null)
+            {
+                if (item is ModifiersFolderNode || item is ModifierProxyNode)
+                {
+                    if (expanded) _expanded.Add(item);
+                    else _expanded.Remove(item);
+                }
+                return;
+            }
+
             if (item is SceneFolderNode folder)
             {
                 bool wasCollapsed = _collapsedFolders.Contains(folder.FolderKey);
@@ -385,6 +520,10 @@ namespace VirtualEditor.UI
                 return modsFolder.OwnerNode.Modifiers.Count > 0;
 
             if (item is ModifierProxyNode)
+                return false;
+
+            // Vis Scan: flat members under type folders.
+            if (_visibilityAllow != null)
                 return false;
 
             if (item.Modifiers.Count > 0)
@@ -498,11 +637,16 @@ namespace VirtualEditor.UI
         private IGenericTreeView<GraphNode> _treeView;
         private SceneGraphProvider _provider;
         private TextInput? _searchBar;
+        private TextButton? _visScanBtn;
+        private TextButton? _newFolderBtn;
         private IVerticalMenu? _contextMenu;
         private GraphNode? _lastRevealedSelection;
         private int _graphStructureHash;
         private bool _haveGraphHash;
         private string _appliedFilter = "";
+        private int _appliedVisStamp;
+        private bool _visScanActive;
+        private GameGraph? _visScanGraph;
 
         public ISceneGraph()
         {
@@ -620,7 +764,18 @@ namespace VirtualEditor.UI
             };
             toolBar.AddTool(_searchBar);
 
-            var newFolderBtn = new TextButton
+            _visScanBtn = new TextButton
+            {
+                Text = Loc.T("Vis Scan"),
+                Size = new Vector2(84, 24),
+                TextScale = 0.7f,
+                ShowBody = true,
+                Tooltip = Loc.T("List entities visible to the editor camera (V)")
+            };
+            _visScanBtn.OnClick = ToggleVisScan;
+            toolBar.AddTool(_visScanBtn);
+
+            _newFolderBtn = new TextButton
             {
                 Text = Loc.T("New Folder"),
                 Size = new Vector2(88, 24),
@@ -628,7 +783,7 @@ namespace VirtualEditor.UI
                 ShowBody = true,
                 Tooltip = Loc.T("Create an empty Scene Graph folder")
             };
-            newFolderBtn.OnClick = () =>
+            _newFolderBtn.OnClick = () =>
             {
                 OpenFolderNamePopup(Loc.T("Create Folder"), "Folder", name =>
                 {
@@ -636,9 +791,61 @@ namespace VirtualEditor.UI
                         _treeView.RequestRebuild();
                 });
             };
-            toolBar.AddTool(newFolderBtn);
+            toolBar.AddTool(_newFolderBtn);
 
             ToolBar = toolBar;
+        }
+
+        public void ToggleVisScan()
+        {
+            if (_visScanActive)
+                EndVisScan();
+            else
+                BeginVisScan();
+        }
+
+        private void BeginVisScan()
+        {
+            GameGraph? graph = EditorGlobals.CurrentGraph;
+            CameraComponent? cam = EditorGlobals.EditorCamera;
+            GraphNode? camNode = cam?.Owner;
+            if (graph == null || cam == null || camNode == null)
+                return;
+
+            Matrix4 parentWorld = camNode.Parent is GraphNode parent ? parent.WorldMatrix : Matrix4.Identity;
+            camNode.UpdateWorldTransform(parentWorld);
+
+            var frustum = new Frustum();
+            frustum.Extract(cam.GetViewMatrix() * cam.GetProjectionMatrix());
+
+            var visible = new HashSet<GraphNode>();
+            graph.CollectFrustumVisibleNodes(frustum, visible);
+
+            _visScanActive = true;
+            _visScanGraph = graph;
+            _provider.SetVisibilityAllow(visible);
+            if (_visScanBtn != null)
+            {
+                _visScanBtn.Text = Loc.T("Cancel");
+                _visScanBtn.Tooltip = Loc.T("Restore the full scene graph (V)");
+            }
+            _haveGraphHash = false;
+            SyncTreeContents();
+        }
+
+        private void EndVisScan(bool syncTree = true)
+        {
+            _visScanActive = false;
+            _visScanGraph = null;
+            _provider.SetVisibilityAllow(null);
+            if (_visScanBtn != null)
+            {
+                _visScanBtn.Text = Loc.T("Vis Scan");
+                _visScanBtn.Tooltip = Loc.T("List entities visible to the editor camera (V)");
+            }
+            _haveGraphHash = false;
+            if (syncTree)
+                SyncTreeContents();
         }
 
         private void ShowFolderContextMenu(SceneFolderNode folder, Vector2 screenPos)
@@ -793,10 +1000,26 @@ namespace VirtualEditor.UI
             if (!IsVisibleInHierarchy)
                 return;
 
-            // Keep search bar width in sync with toolbar size (with 4px padding on each side)
+            // Search fills the toolbar, leaving room for Vis Scan and New Folder on its right.
             if (_searchBar != null && ToolBar != null)
             {
-                float targetWidth = (Size.X - 2) - ToolBar.PaddingLeft - ToolBar.PaddingRight;
+                float reserved = 0f;
+                int gaps = 0;
+                if (_visScanBtn != null)
+                {
+                    reserved += _visScanBtn.Size.X;
+                    gaps++;
+                }
+                if (_newFolderBtn != null)
+                {
+                    reserved += _newFolderBtn.Size.X;
+                    gaps++;
+                }
+                if (gaps > 0)
+                    reserved += gaps * ToolBar.Interval;
+                float targetWidth = (Size.X - 2) - ToolBar.PaddingLeft - ToolBar.PaddingRight - reserved;
+                if (targetWidth < 48f)
+                    targetWidth = 48f;
                 if (_searchBar.Size.X != targetWidth)
                 {
                     _searchBar.Size = new Vector2(targetWidth, _searchBar.Size.Y);
@@ -866,20 +1089,31 @@ namespace VirtualEditor.UI
             GameGraph? graph = EditorGlobals.CurrentGraph;
             if (graph == null)
             {
+                if (_visScanActive)
+                    EndVisScan(syncTree: false);
                 _provider.BindGraph(null);
                 _haveGraphHash = false;
                 _appliedFilter = _provider.Filter ?? "";
+                _appliedVisStamp = _provider.VisibilityStamp;
                 _treeView.SetRoots(Array.Empty<GraphNode>(), force: true);
                 return;
             }
 
+            if (_visScanActive && !ReferenceEquals(graph, _visScanGraph))
+                EndVisScan(syncTree: false);
+
             _provider.BindGraph(graph);
             int hash = ComputeGraphStructureHash(graph);
             string filter = _provider.Filter ?? "";
-            bool changed = !_haveGraphHash || hash != _graphStructureHash || !string.Equals(filter, _appliedFilter, StringComparison.Ordinal);
+            int visStamp = _provider.VisibilityStamp;
+            bool changed = !_haveGraphHash
+                || hash != _graphStructureHash
+                || !string.Equals(filter, _appliedFilter, StringComparison.Ordinal)
+                || visStamp != _appliedVisStamp;
             _graphStructureHash = hash;
             _haveGraphHash = true;
             _appliedFilter = filter;
+            _appliedVisStamp = visStamp;
             if (!changed)
                 return;
 
@@ -938,23 +1172,33 @@ namespace VirtualEditor.UI
             if (node == null || node is SceneFolderNode || node is ModifiersFolderNode || node is ModifierProxyNode)
                 return;
 
-            // Expand folder group when the node (or an ancestor) has a FolderName.
-            for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
+            if (_visScanActive)
             {
-                var folder = _provider.FindFolderProxy(n.FolderName);
-                if (folder != null)
-                {
-                    _provider.ExpandNode(folder, expanded: true);
-                    break;
-                }
+                // Vis Scan groups by type folder, not scene FolderName / parent chain.
+                var typeFolder = _provider.FindFolderProxy(SceneGraphProvider.ClassifyVisScanCategory(node));
+                if (typeFolder != null)
+                    _provider.ExpandNode(typeFolder, expanded: true);
             }
+            else
+            {
+                // Expand folder group when the node (or an ancestor) has a FolderName.
+                for (GraphNode? n = node; n != null; n = n.Parent as GraphNode)
+                {
+                    var folder = _provider.FindFolderProxy(n.FolderName);
+                    if (folder != null)
+                    {
+                        _provider.ExpandNode(folder, expanded: true);
+                        break;
+                    }
+                }
 
-            // Expand from root down so parent rows are open before we measure Y.
-            var chain = new List<GraphNode>();
-            for (GraphNode? n = node.Parent as GraphNode; n != null; n = n.Parent as GraphNode)
-                chain.Add(n);
-            for (int i = chain.Count - 1; i >= 0; i--)
-                _provider.ExpandNode(chain[i], expanded: true);
+                // Expand from root down so parent rows are open before we measure Y.
+                var chain = new List<GraphNode>();
+                for (GraphNode? n = node.Parent as GraphNode; n != null; n = n.Parent as GraphNode)
+                    chain.Add(n);
+                for (int i = chain.Count - 1; i >= 0; i--)
+                    _provider.ExpandNode(chain[i], expanded: true);
+            }
 
             _treeView.RequestRebuild();
             _treeView.SetSelected(node);

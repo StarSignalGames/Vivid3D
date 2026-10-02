@@ -952,16 +952,8 @@ namespace Virtual3D.Draw
         public void SyncFromGraph(GameGraph graph)
         {
             if (graph == null) return;
-            Profiler.ProfileCall("SyncFromGraph");
-            try
-            {
-                graph.BakeToECS(_ecsWorld.Registry);
-                PrewarmRenderGpuResources(_ecsWorld.Registry);
-            }
-            finally
-            {
-                Profiler.EndCall("SyncFromGraph");
-            }
+            graph.BakeToECS(_ecsWorld.Registry);
+            PrewarmRenderGpuResources(_ecsWorld.Registry);
         }
 
         /// <summary>
@@ -1105,7 +1097,6 @@ namespace Virtual3D.Draw
             if (_activeRenderTask == null)
                 return;
 
-            Profiler.BeginSample("CPU: Wait For Render Task (present)");
             try
             {
                 _activeRenderTask.Wait();
@@ -1115,7 +1106,6 @@ namespace Virtual3D.Draw
                 var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
                 Console.WriteLine($"[GameRenderer] Wait: {root.GetType().Name}: {root.Message}");
             }
-            Profiler.EndSample("CPU: Wait For Render Task (present)");
 
             VulkanRTManager.Current?.ProcessPendingMeshInvalidations();
         }
@@ -1347,7 +1337,6 @@ namespace Virtual3D.Draw
 
             if (_activeRenderTask != null)
             {
-                Profiler.BeginSample("CPU: Wait For Render Task");
                 try
                 {
                     _activeRenderTask.Wait();
@@ -1360,7 +1349,6 @@ namespace Virtual3D.Draw
                     Console.WriteLine($"[GameRenderer] Previous render task failed: {root.GetType().Name}: {root.Message}");
                 }
                 _activeRenderTask = null;
-                Profiler.EndSample("CPU: Wait For Render Task");
             }
 
             int fbW = rt.Width;
@@ -1376,7 +1364,6 @@ namespace Virtual3D.Draw
             // flickered less.
             if (!SkipRaytracePass && !GameManager.CineExportInProgress)
             {
-                Profiler.BeginSample("CPU: Wait GPU Slot Before Bake");
                 try
                 {
                     WaitForAllGpuSlotsComplete();
@@ -1385,7 +1372,6 @@ namespace Virtual3D.Draw
                 {
                     Console.WriteLine($"[GameRenderer] Editor GPU wait: {ex.Message}");
                 }
-                Profiler.EndSample("CPU: Wait GPU Slot Before Bake");
             }
 
             // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
@@ -1425,7 +1411,6 @@ namespace Virtual3D.Draw
                     EngineDiagnostics.LogVerbose($"[MeshLod] Diagnostic log: {MeshLodDiagnostics.LogFilePath}");
             }
 
-            Profiler.BeginSample("CPU: Prewarm + Import");
             if (!SkipRaytracePass)
             {
                 EnsureUserMaterialTexturesImported(_ecsWorld.Registry);
@@ -1452,7 +1437,6 @@ namespace Virtual3D.Draw
                 if (!EnableParticles && rt != null && rt.DescriptorDirty)
                     rt.UpdateDescriptors();
             }
-            Profiler.EndSample("CPU: Prewarm + Import");
 
             if (!UseRustFrameLifecycle)
             {
@@ -1473,9 +1457,7 @@ namespace Virtual3D.Draw
 
             if (graph != null)
             {
-                PlayPathProfiler.Begin("Play:AnimMatrices");
                 graph.UpdateAnimationMatrices();
-                PlayPathProfiler.End("Play:AnimMatrices");
 
                 bool structureDirty = graph.StructureDirty;
                 bool graphDirty = graph.IsDirty;
@@ -1483,9 +1465,7 @@ namespace Virtual3D.Draw
                     graph.IsDirty = false;
 
                 // Sync animated transforms / skeletal state into ECS every frame (cheap).
-                PlayPathProfiler.Begin("Play:BakeToECS");
                 graph.BakeToECS(_ecsWorld.Registry);
-                PlayPathProfiler.End("Play:BakeToECS");
 
                 if (structureDirty)
                 {
@@ -1516,18 +1496,10 @@ namespace Virtual3D.Draw
             PrewarmRenderGpuResources(_ecsWorld.Registry);
 
             // 1. Perform ECS culling and updates synchronously on Gameplay/Main thread
-            Profiler.BeginSample("CPU: ECS Cull + Update");
-            PlayPathProfiler.Begin("Play:ECSCull");
             _ecsWorld.Render(camera);
-            PlayPathProfiler.End("Play:ECSCull");
-            Profiler.EndSample("CPU: ECS Cull + Update");
 
-            Profiler.BeginSample("CPU: Bone Matrix Update");
-            PlayPathProfiler.Begin("Play:BoneMatrices");
             // Update bone matrices (must be done after waiting because bone buffer is shared)
             rt.UpdateBoneMatrices(_ecsWorld.Registry);
-            PlayPathProfiler.End("Play:BoneMatrices");
-            Profiler.EndSample("CPU: Bone Matrix Update");
 
             // After raster manager exists: freeze VFX to the same graph pose BakeToECS just
             // copied into ECS. The render task must not re-read the live graph.
@@ -1582,7 +1554,6 @@ namespace Virtual3D.Draw
             var cached = System.Threading.Volatile.Read(ref _cachedSnapshots[FrameIndex]);
             bool record = true;
 
-            Profiler.BeginSample("CPU: Snapshot Build");
             if (record)
             {
                 if (cached == null)
@@ -1626,26 +1597,7 @@ namespace Virtual3D.Draw
                 cached.PostProcesses.AddRange(InstancePostProcesses);
             }
 
-            Profiler.EndSample("CPU: Snapshot Build");
-            Profiler.SetContext("Resolution", $"{fbW}x{fbH} @ scale {_renderScale:P0}");
-            Profiler.SetContext("Mode", ProjectInfo.Mode.ToString());
-            Profiler.SetContext("CommandCache", record ? "record" : "replay");
-            Profiler.SetContext("Bloom", BloomProfilerLabel());
-            Profiler.SetContext("HalfResShading", HalfResShading ? "on" : "off");
-            Profiler.SetContext("HalfResResolve", HalfResResolve ? "on" : "off");
-            Profiler.SetContext("ResolveTileSkip", ResolveTileSkip ? "on" : "off");
             bool gpuCullActive = GpuDrivenInstances && ProjectInfo.Mode == EngineMode.Editor && EnableEditorGpuCull;
-            Profiler.SetContext("GpuDrivenInstances", GpuDrivenInstances ? "on" : "off");
-            Profiler.SetContext("StaticInstancePool", StaticInstancePool ? "on" : "off");
-            Profiler.SetContext("GpuCull", gpuCullActive ? "on" : "off (CPU path)");
-            Profiler.SetContext("MeshLod", MeshLodEnabled ? "on" : "off");
-            Profiler.SetContext("VolumetricFog", EnableVolumetricFog ? "on" : "off");
-            Profiler.SetContext("Upscaling", Upscaling.ToString());
-            Profiler.SetContext("VSM", GameRenderer.EnableVirtualShadowMaps ? "on" : "off");
-            Profiler.SetContext("VsmDebug", GameRenderer.VsmDebugVisualize ? "on" : "off");
-            Profiler.SetContext("Entities", reg.EntityCount);
-            Profiler.SetContext("VisibleEntities", _ecsWorld.VisibleEntities.Count);
-            Profiler.SetContext("VRS", "off (parity with Test Project)");
 
             // Previews always use slot 0 so a single fence gates in-flight work (no ping-pong stalls).
             int submitFrameIdx = SkipRaytracePass
@@ -1669,9 +1621,7 @@ namespace Virtual3D.Draw
                 var slotTask = _frameSlotTasks[submitFrameIdx];
                 if (slotTask != null && !slotTask.IsCompleted)
                 {
-                    Profiler.BeginSample("CPU: Wait For Frame Slot");
                     slotTask.Wait();
-                    Profiler.EndSample("CPU: Wait For Frame Slot");
                 }
             }
 
@@ -1776,10 +1726,8 @@ namespace Virtual3D.Draw
             // Await it here so RenderECS/DispatchPostProcessing can safely Wait+Reset those fences.
             if (_framePreWaitTask != null)
             {
-                Profiler.BeginSample("CPU: Wait For Pre-Wait Task");
                 _framePreWaitTask.Wait();
                 _framePreWaitTask = null;
-                Profiler.EndSample("CPU: Wait For Pre-Wait Task");
             }
 
             bool needsFullRtPass = snapshot.HasAnyRTNodes && !SkipRaytracePass;
@@ -1912,10 +1860,8 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            Profiler.BeginSample($"{Upscaling} - Total");
             if (!_currentUpscaler.Upscale(null, null, null, null, jitter))
                 rt.UpscalePresentWritten = false;
-            Profiler.EndSample($"{Upscaling} - Total");
         }
 
         public void InvalidateCache()

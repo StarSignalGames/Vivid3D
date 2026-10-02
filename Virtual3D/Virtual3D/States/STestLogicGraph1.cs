@@ -203,9 +203,7 @@ namespace VirtualEditor.States
 
             Window.Title = $"YEngine - {(_gameRenderer != null ? _gameRenderer.Upscaling.ToString() : "None")} ({(_gameRenderer != null ? _gameRenderer.RenderScale : 1.0f)*100}%) - FPS: {1.0/dt:F1}";
 
-            Profiler.BeginSample("ECS Update");
             _gameRenderer?.Update(dt);
-            Profiler.EndSample("ECS Update");
 
             _sceneGraph?.Update(dt);
             _sceneGraph?.UpdateAnimationMatrices();
@@ -217,9 +215,7 @@ namespace VirtualEditor.States
             var rt = VulkanRTManager.Current;
             if (_camera != null && rt != null && _sceneGraph != null)
             {
-                Profiler.BeginSample("ECS Render");
                 _gameRenderer?.Render(rt, _camera, _sceneGraph);
-                Profiler.EndSample("ECS Render");
             }
 
             if (_uiRenderer != null)

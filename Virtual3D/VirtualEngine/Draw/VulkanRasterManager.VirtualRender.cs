@@ -104,7 +104,6 @@ namespace Virtual3D.Draw
                 Console.WriteLine("[VirtualRender] vis-buffer pass is recording in C++.");
                 _loggedNativeVis = true;
             }
-            Profiler.MarkNative("VK: Visibility Pass");
             return true;
         }
 
@@ -188,7 +187,6 @@ namespace Virtual3D.Draw
                 Console.WriteLine("[VirtualRender] resolve pass is recording in C++.");
                 _loggedNativeResolve = true;
             }
-            Profiler.MarkNative("VK: Resolve Draw");
             return true;
         }
 

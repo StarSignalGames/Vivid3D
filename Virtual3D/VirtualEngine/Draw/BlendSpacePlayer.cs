@@ -116,87 +116,79 @@ namespace Virtual3D.Draw
 
         public void Update(float dt, GraphNode meshRoot)
         {
-            Profiler.ProfileCall("BlendSpacePlayer.Update");
-            try
+            if (!IsLoaded)
+                return;
+
+            AdvanceSamplePosition(dt);
+            DisableAutoAnimator();
+
+            Span<Vector2> positions = stackalloc Vector2[_points.Count];
+            for (int i = 0; i < _points.Count; i++)
+                positions[i] = _points[i].Position;
+
+            float[] weights = AnimationBlender.ComputeBlendWeights(SamplePosition, positions);
+
+            float blendedTicksPerSec = 0f;
+            float blendedDuration = 0f;
+            for (int i = 0; i < _points.Count; i++)
             {
-                if (!IsLoaded)
+                var clip = FindAnimationClip(_points[i].AnimName);
+                if (clip == null)
+                    continue;
+
+                blendedTicksPerSec += weights[i] * clip.TicksPerSecond;
+                blendedDuration += weights[i] * clip.Duration;
+            }
+
+            if (blendedDuration > 0f)
+            {
+                _animPhase += dt * blendedTicksPerSec / blendedDuration;
+                if (_animPhase > 1.0f)
+                    _animPhase %= 1.0f;
+            }
+
+            if (_points.Count == 1 || AnimationBlender.IsExactSingleWeight(weights))
+            {
+                int idx = AnimationBlender.IndexOfDominantWeight(weights);
+                var clip = FindAnimationClip(_points[idx].AnimName);
+                if (clip != null)
+                {
+                    float time = _animPhase * clip.Duration;
+                    AnimationPoseSolver.ApplyClip(clip, time, _boneNodes, _bindPoses);
+                    MarkAnimationDirty(meshRoot);
                     return;
+                }
+            }
 
-                AdvanceSamplePosition(dt);
-                DisableAutoAnimator();
+            Span<BonePose> poseScratch = stackalloc BonePose[_points.Count];
+            AnimationPoseSolver.ResetToBindPose(_boneNodes, _bindPoses);
 
-                Span<Vector2> positions = stackalloc Vector2[_points.Count];
-                for (int i = 0; i < _points.Count; i++)
-                    positions[i] = _points[i].Position;
+            foreach (var kvp in _boneNodes)
+            {
+                string boneName = kvp.Key;
+                GraphNode boneNode = kvp.Value;
+                if (!_bindPoses.TryGetValue(boneName, out var bindPose))
+                    continue;
 
-                float[] weights = AnimationBlender.ComputeBlendWeights(SamplePosition, positions);
-
-                float blendedTicksPerSec = 0f;
-                float blendedDuration = 0f;
                 for (int i = 0; i < _points.Count; i++)
                 {
                     var clip = FindAnimationClip(_points[i].AnimName);
                     if (clip == null)
-                        continue;
-
-                    blendedTicksPerSec += weights[i] * clip.TicksPerSecond;
-                    blendedDuration += weights[i] * clip.Duration;
-                }
-
-                if (blendedDuration > 0f)
-                {
-                    _animPhase += dt * blendedTicksPerSec / blendedDuration;
-                    if (_animPhase > 1.0f)
-                        _animPhase %= 1.0f;
-                }
-
-                if (_points.Count == 1 || AnimationBlender.IsExactSingleWeight(weights))
-                {
-                    int idx = AnimationBlender.IndexOfDominantWeight(weights);
-                    var clip = FindAnimationClip(_points[idx].AnimName);
-                    if (clip != null)
                     {
-                        float time = _animPhase * clip.Duration;
-                        AnimationPoseSolver.ApplyClip(clip, time, _boneNodes, _bindPoses);
-                        MarkAnimationDirty(meshRoot);
-                        return;
-                    }
-                }
-
-                Span<BonePose> poseScratch = stackalloc BonePose[_points.Count];
-                AnimationPoseSolver.ResetToBindPose(_boneNodes, _bindPoses);
-
-                foreach (var kvp in _boneNodes)
-                {
-                    string boneName = kvp.Key;
-                    GraphNode boneNode = kvp.Value;
-                    if (!_bindPoses.TryGetValue(boneName, out var bindPose))
+                        poseScratch[i] = bindPose;
                         continue;
-
-                    for (int i = 0; i < _points.Count; i++)
-                    {
-                        var clip = FindAnimationClip(_points[i].AnimName);
-                        if (clip == null)
-                        {
-                            poseScratch[i] = bindPose;
-                            continue;
-                        }
-
-                        float time = _animPhase * clip.Duration;
-                        poseScratch[i] = AnimationPoseSolver.SampleBone(clip, boneName, time, bindPose);
                     }
 
-                    BonePose blended = AnimationBlender.BlendPosesAbsolute(poseScratch, weights);
-                    blended.Scale = bindPose.Scale;
-                    blended.ApplyTo(boneNode);
+                    float time = _animPhase * clip.Duration;
+                    poseScratch[i] = AnimationPoseSolver.SampleBone(clip, boneName, time, bindPose);
                 }
 
-                MarkAnimationDirty(meshRoot);
+                BonePose blended = AnimationBlender.BlendPosesAbsolute(poseScratch, weights);
+                blended.Scale = bindPose.Scale;
+                blended.ApplyTo(boneNode);
             }
-            finally
-            {
-                Profiler.EndCall("BlendSpacePlayer.Update");
-            }
+
+            MarkAnimationDirty(meshRoot);
         }
 
         private void AdvanceSamplePosition(float dt)
