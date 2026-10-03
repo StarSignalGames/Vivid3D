@@ -6,8 +6,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Removed duplicate Platforms entry and locked to x64 for engine builds -->
     <Platforms>AnyCPU;x64</Platforms>
-    <Platforms>AnyCPU;x64</Platforms>
+    
+    <!-- Native AOT Settings -->
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <StackTraceSupport>true</StackTraceSupport>
   </PropertyGroup>
 
   <ItemGroup>

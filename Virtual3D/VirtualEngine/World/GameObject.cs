@@ -85,6 +85,13 @@ namespace Virtual3D.World
         }
         public System.Collections.Generic.List<GameObject> Children { get; } = new System.Collections.Generic.List<GameObject>();
 
+        /// <summary>
+        /// Alloc-free GraphNode child walk (struct enumerator — no LINQ OfType).
+        /// Prefer this on Play / per-frame hierarchy paths.
+        /// </summary>
+        [Browsable(false)]
+        public GraphChildEnumerable GraphChildren => new GraphChildEnumerable(Children);
+
         [Browsable(false)]
         public nkast.Aether.Physics2D.Dynamics.Body? PhysicsBody { get; set; }
         
@@ -322,6 +329,53 @@ namespace Virtual3D.World
                 }
                 index++;
             }
+        }
+    }
+
+    /// <summary>Struct enumerator over <see cref="GraphNode"/> children — avoids LINQ OfType allocs.</summary>
+    public readonly struct GraphChildEnumerable : IEnumerable<GraphNode>
+    {
+        private readonly List<GameObject> _children;
+
+        public GraphChildEnumerable(List<GameObject> children) => _children = children;
+
+        public Enumerator GetEnumerator() => new Enumerator(_children);
+
+        IEnumerator<GraphNode> IEnumerable<GraphNode>.GetEnumerator() => GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public struct Enumerator : IEnumerator<GraphNode>
+        {
+            private readonly List<GameObject> _children;
+            private int _index;
+            private GraphNode? _current;
+
+            public Enumerator(List<GameObject> children)
+            {
+                _children = children;
+                _index = -1;
+                _current = null;
+            }
+
+            public GraphNode Current => _current!;
+            object System.Collections.IEnumerator.Current => Current!;
+
+            public bool MoveNext()
+            {
+                var children = _children;
+                while (++_index < children.Count)
+                {
+                    if (children[_index] is GraphNode gn)
+                    {
+                        _current = gn;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            public void Reset() => _index = -1;
+            public void Dispose() { }
         }
     }
 }

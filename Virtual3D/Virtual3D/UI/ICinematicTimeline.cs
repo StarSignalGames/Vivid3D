@@ -8,6 +8,7 @@ using System;
 using System.Linq;
 using System.IO;
 using System.Collections.Generic;
+using System.Reflection;
 using NAudio.Wave;
 using Font = Virtual3D.Draw.Font;
 using VirtualEditor.Localization;
@@ -45,6 +46,31 @@ namespace VirtualEditor.UI
         public Action<float>? OnAudioScrub { get; set; }
         public Action? OnAudioScrubEnd { get; set; }
         public Action<object>? OnKeyframeSelected { get; set; }
+
+        private static readonly Dictionary<Type, PropertyInfo?> s_valuePropCache = new();
+        private static readonly Dictionary<Type, PropertyInfo?> s_timePropCache = new();
+
+        private static PropertyInfo? GetKeyframeValueProperty(object kf)
+        {
+            var type = kf.GetType();
+            if (!s_valuePropCache.TryGetValue(type, out var pi))
+            {
+                pi = type.GetProperty("Value");
+                s_valuePropCache[type] = pi;
+            }
+            return pi;
+        }
+
+        private static PropertyInfo? GetKeyframeTimeProperty(object kf)
+        {
+            var type = kf.GetType();
+            if (!s_timePropCache.TryGetValue(type, out var pi))
+            {
+                pi = type.GetProperty("Time");
+                s_timePropCache[type] = pi;
+            }
+            return pi;
+        }
 
         /// <summary>True while the user is dragging the playhead (LMB scrub).</summary>
         public bool IsSeeking => _isSeeking;
@@ -945,7 +971,7 @@ namespace VirtualEditor.UI
                 // Deduplicate Play triggers and Narration segments
                 if (parentTrack is CineAudioTrack)
                 {
-                    var valProp = kf.GetType().GetProperty("Value");
+                    var valProp = GetKeyframeValueProperty(kf);
                     if (valProp != null && "Play".Equals(valProp.GetValue(kf))) return;
                 }
                 if (parentTrack is CineNarrationTrack) return;
@@ -1189,7 +1215,7 @@ namespace VirtualEditor.UI
                         // Audio block hit test
                         if (track is CineAudioTrack audioTrack)
                         {
-                            var valProp = kf.GetType().GetProperty("Value");
+                            var valProp = GetKeyframeValueProperty(kf);
                             if (valProp != null && "Play".Equals(valProp.GetValue(kf))) 
                             {
                                 float dur = audioTrack.AudioDuration;
@@ -1204,7 +1230,7 @@ namespace VirtualEditor.UI
                         // Narration block hit test
                         if (track is CineNarrationTrack nt)
                         {
-                            var valProp = kf.GetType().GetProperty("Value");
+                            var valProp = GetKeyframeValueProperty(kf);
                             if (valProp != null)
                             {
                                 string val = valProp.GetValue(kf) as string ?? "";
@@ -1327,7 +1353,7 @@ namespace VirtualEditor.UI
                     
                     if (!hit && parentTrack is CineAudioTrack audioTrack)
                     {
-                        var valProp = kf.GetType().GetProperty("Value");
+                        var valProp = GetKeyframeValueProperty(kf);
                         if (valProp != null && (string)valProp.GetValue(kf) == "Play")
                         {
                             float dur = audioTrack.AudioDuration;
@@ -1513,7 +1539,7 @@ namespace VirtualEditor.UI
                     foreach (var sk in _selectedKeyframes)
                     {
                         // Use reflection to get initial time since we don't have a shared non-generic interface for time
-                        var prop = sk.Keyframe.GetType().GetProperty("Time");
+                        var prop = GetKeyframeTimeProperty(sk.Keyframe);
                         if (prop != null) sk.InitialTime = (float)prop.GetValue(sk.Keyframe);
                     }
                 }
@@ -1944,7 +1970,7 @@ namespace VirtualEditor.UI
                             newTime = textTrack.ClampKeyframeTime(textKf, newTime, sk.InitialTime);
                         if (sk.Keyframe is CineCinematicKeyframe cineKf && sk.Track is CineCinematicTrack cinematicTrack)
                             newTime = cinematicTrack.ClampKeyframeTime(cineKf, newTime, sk.InitialTime);
-                        var prop = sk.Keyframe.GetType().GetProperty("Time");
+                        var prop = GetKeyframeTimeProperty(sk.Keyframe);
                         if (prop != null) prop.SetValue(sk.Keyframe, newTime);
                     }
                 }
@@ -2112,7 +2138,7 @@ namespace VirtualEditor.UI
             {
                 if (hit.Track is CineNarrationTrack)
                 {
-                    var valProp = hit.Keyframe.GetType().GetProperty("Value");
+                    var valProp = GetKeyframeValueProperty(hit.Keyframe);
                     if (valProp != null)
                     {
                         string path = valProp.GetValue(hit.Keyframe) as string ?? "";

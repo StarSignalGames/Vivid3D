@@ -64,7 +64,7 @@ namespace Virtual3D.World
             };
 
             CopySharedMeshComponents(source, inst);
-            foreach (var child in source.Children.OfType<GraphNode>())
+            foreach (var child in source.GraphChildren)
             {
                 if (child is NodeComponent)
                     continue;
@@ -99,7 +99,7 @@ namespace Virtual3D.World
             };
 
             CopySharedMeshComponents(source, node);
-            foreach (var child in source.Children.OfType<GraphNode>())
+            foreach (var child in source.GraphChildren)
             {
                 if (child is NodeComponent)
                     continue;
@@ -155,7 +155,7 @@ namespace Virtual3D.World
                     sk.ModelRoot = modelRoot;
             }
 
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 FixSkeletalModelRoots(child, modelRoot);
         }
 
@@ -190,7 +190,7 @@ namespace Virtual3D.World
                     }
                 }
 
-                foreach (var child in n.Children.OfType<GraphNode>())
+                foreach (var child in n.GraphChildren)
                 {
                     if (child is NodeComponent)
                         continue;

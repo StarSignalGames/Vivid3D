@@ -499,7 +499,31 @@ namespace Virtual3D.World
         public List<GraphNode> Roots { get; } = new List<GraphNode>();
         public List<GraphNode> GizmoRoots { get; } = new List<GraphNode>();
         public bool IsDirty { get; set; } = true;
-        public bool StructureDirty { get; set; } = true;
+
+        private bool _structureDirty = true;
+        /// <summary>True when entity/component hierarchy needs an ECS rebake.</summary>
+        public bool StructureDirty
+        {
+            get => _structureDirty;
+            set
+            {
+                if (value)
+                    StructureVersion++;
+                _structureDirty = value;
+            }
+        }
+
+        /// <summary>
+        /// Increments whenever <see cref="StructureDirty"/> is set true (add/remove/reparent).
+        /// Editor scene graph can skip full-tree hashing when this is unchanged.
+        /// </summary>
+        public int StructureVersion { get; private set; }
+
+        /// <summary>
+        /// Bump display structure version without forcing an ECS rebake
+        /// (e.g. Scene Graph folder create/rename).
+        /// </summary>
+        public void BumpStructureVersion() => StructureVersion++;
 
         /// <summary>
         /// Scene Graph folder headers that are collapsed in the editor (by <see cref="GraphNode.FolderName"/>).
@@ -604,6 +628,10 @@ namespace Virtual3D.World
         /// while UpdateAnimationMatrices refreshes AABBs on the main thread).
         /// </summary>
         private readonly object _allRenderablesLock = new object();
+        private readonly List<NodeComponent> _renderablesSnapshot = new List<NodeComponent>(256);
+        private readonly List<GraphNode> _rootsSnapshot = new List<GraphNode>(64);
+        private readonly List<(BodyID id1, BodyID id2, CollisionContact contact)> _pendingContactsScratch = new();
+        private readonly HashSet<int> _liveRenderableEntitiesScratch = new HashSet<int>();
         public SceneBVH BVH { get; } = new SceneBVH();
         private bool _bvhNeedsRebuild = true;
         public NavMesh? NavMesh { get; set; }
@@ -761,9 +789,11 @@ namespace Virtual3D.World
         }
         foreach (EditorGraph logicGraph2 in _logicGraphs)
         {
-            foreach (OnBeginPlayNode item3 in logicGraph2.Nodes.OfType<OnBeginPlayNode>())
+            var beginNodes = logicGraph2.Nodes;
+            for (int bi = 0; bi < beginNodes.Count; bi++)
             {
-                LogicNode.ExecuteStream(item3, _logicContext);
+                if (beginNodes[bi] is OnBeginPlayNode item3)
+                    LogicNode.ExecuteStream(item3, _logicContext);
             }
         }
         foreach (GraphNode root in Roots)
@@ -802,7 +832,7 @@ namespace Virtual3D.World
                 return skeletalMeshComponent.Mesh;
             }
         }
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             Mesh firstMesh = GetFirstMesh(item);
             if (firstMesh != null)
@@ -839,7 +869,7 @@ namespace Virtual3D.World
                 }
             }
         }
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             num += CountMeshVertices(item);
         }
@@ -879,7 +909,7 @@ namespace Virtual3D.World
                 }
             }
         }
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             CollectVerticesRecursive(item, invRootTransformWithoutScale, points, num);
         }
@@ -922,7 +952,7 @@ namespace Virtual3D.World
                 }
             }
         }
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             CollectMeshShapeDataRecursive(item, invRootTransformWithoutScale, vertices, indices);
         }
@@ -1117,7 +1147,7 @@ namespace Virtual3D.World
     private void InitializePhysicsRecursive(GraphNode node)
     {
         TryCreatePhysicsBody(node);
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             InitializePhysicsRecursive(item);
         }
@@ -1304,7 +1334,7 @@ namespace Virtual3D.World
     private void ResetPhysicsBodyIDRecursive(GraphNode node)
     {
         node.PhysicsBodyID = null;
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             ResetPhysicsBodyIDRecursive(item);
         }
@@ -1403,7 +1433,7 @@ namespace Virtual3D.World
                 navAgent.StopNavigation();
             }
         }
-        foreach (GraphNode item in node.Children.OfType<GraphNode>())
+        foreach (GraphNode item in node.GraphChildren)
         {
             ResetNavigationRecursive(item);
         }
@@ -1756,7 +1786,7 @@ namespace Virtual3D.World
             if (node is FPSController fps)
                 fps.PreparePhysicsStep();
 
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 PrepareClimbPhysicsRecursive(child);
         }
 
@@ -1781,7 +1811,7 @@ namespace Virtual3D.World
             // cinematics drive shared cameras / scene state.
             if (!GraphNode.IsEffectivelyVisible(node))
             {
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     UpdatePhysicsTransformsRecursive(child);
                 return;
             }
@@ -1864,7 +1894,7 @@ namespace Virtual3D.World
                 }
             }
 
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 UpdatePhysicsTransformsRecursive(child);
             }
@@ -1884,31 +1914,35 @@ namespace Virtual3D.World
                 const float stepDt = 1f / 60f;
                 float clamped = MathF.Min(MathF.Max(dt, 0f), maxFrameDt);
                 int collisionSteps = Math.Clamp((int)MathF.Ceiling(clamped / stepDt), 1, 8);
-                foreach (var root in Roots.ToList())
-                    PrepareClimbPhysicsRecursive(root);
+                CopyRootsSnapshot();
+                for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
+                    PrepareClimbPhysicsRecursive(_rootsSnapshot[ri]);
                 CapturePreStepVelocities();
                 var physSw = Stopwatch.StartNew();
                 PhysicsSystem.Update(clamped, collisionSteps, _jobSystem);
                 physSw.Stop();
                 LastPhysicsStepMs = (float)physSw.Elapsed.TotalMilliseconds;
+                if (Profiler.CaptureActive)
+                    Profiler.AddCustomSample("CPU: Physics", LastPhysicsStepMs);
 
-                List<(BodyID id1, BodyID id2, CollisionContact contact)> pendingContacts;
                 lock (_collisionQueueLock)
                 {
-                    pendingContacts = _collisionQueue.ToList();
+                    _pendingContactsScratch.Clear();
+                    for (int ci = 0; ci < _collisionQueue.Count; ci++)
+                        _pendingContactsScratch.Add(_collisionQueue[ci]);
                     _collisionQueue.Clear();
                     _collisionPairsQueuedThisFrame.Clear();
                 }
 
                 // Sync dynamic nodes before callbacks so collision handlers observe the
                 // resolved body pose rather than the position where Play began.
-                foreach (var node in Roots.ToList())
-                {
-                    UpdatePhysicsTransformsRecursive(node);
-                }
+                CopyRootsSnapshot();
+                for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
+                    UpdatePhysicsTransformsRecursive(_rootsSnapshot[ri]);
 
-                foreach (var (id1, id2, contact) in pendingContacts)
+                for (int ci = 0; ci < _pendingContactsScratch.Count; ci++)
                 {
+                    var (id1, id2, contact) = _pendingContactsScratch[ci];
                     if (_bodyToNode.TryGetValue(id1, out var node1) &&
                         _bodyToNode.TryGetValue(id2, out var node2))
                     {
@@ -1917,6 +1951,7 @@ namespace Virtual3D.World
                         node2.OnCollisionEntered(node1, in resolvedContact);
                     }
                 }
+                _pendingContactsScratch.Clear();
             }
             else
             {
@@ -1924,23 +1959,29 @@ namespace Virtual3D.World
             }
 
             // Standard node updates
-            foreach (var node in Roots.ToList())
-            {
-                node.Update(dt);
-            }
+            Profiler.BeginSampleIfCapturing("CPU: GraphNode.Update");
+            CopyRootsSnapshot();
+            for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
+                _rootsSnapshot[ri].Update(dt);
+            Profiler.EndSampleIfCapturing("CPU: GraphNode.Update");
 
             // Parents (starship, missiles, â€¦) often call base.Update() first â€” children
             // tick at the old pose â€” then move. Refresh world matrices so attachments
             // (Particle FX, lights, audio) match the parent that was just drawn to ECS.
+            Profiler.BeginSampleIfCapturing("CPU: UpdateWorldTransform");
             foreach (var root in Roots)
                 root.UpdateWorldTransform(Matrix4.Identity);
+            Profiler.EndSampleIfCapturing("CPU: UpdateWorldTransform");
 
             // Tick NodeInteractions while playing â€” independent of GraphNode.Update so
             // UpdateEnabled / child exceptions cannot skip FanInteraction etc.
             if (State == GraphState.Playing)
             {
-                foreach (var node in Roots.ToList())
-                    TickInteractionsRecursive(node, dt);
+                Profiler.BeginSampleIfCapturing("CPU: NodeInteractions");
+                CopyRootsSnapshot();
+                for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
+                    TickInteractionsRecursive(_rootsSnapshot[ri], dt);
+                Profiler.EndSampleIfCapturing("CPU: NodeInteractions");
 
                 // Interactions (crate lid tween, fans, …) only write Local/Euler.
                 // Refresh world matrices, then push scripted poses into Jolt so
@@ -1965,9 +2006,11 @@ namespace Virtual3D.World
 
                 foreach (var graph in _logicGraphs)
                 {
-                    foreach (var node in graph.Nodes.OfType<OnTickNode>())
+                    var logicNodes = graph.Nodes;
+                    for (int li = 0; li < logicNodes.Count; li++)
                     {
-                        LogicNode.ExecuteStream(node, _logicContext);
+                        if (logicNodes[li] is OnTickNode tick)
+                            LogicNode.ExecuteStream(tick, _logicContext);
                     }
                 }
 
@@ -1990,7 +2033,7 @@ namespace Virtual3D.World
             if (!GraphNode.IsEffectivelyVisible(node)) return;
 
             node.TickInteractions(dt);
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 TickInteractionsRecursive(child, dt);
         }
 
@@ -2017,7 +2060,7 @@ namespace Virtual3D.World
                     SyncPhysicsBodyTransform(node);
             }
 
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 SyncMovedPhysicsBodiesRecursive(child);
         }
 
@@ -2151,7 +2194,7 @@ namespace Virtual3D.World
                 {
                     if (_bvhNeedsRebuild || motionDirty)
                     {
-                        if (StructureDirty || BVH.Root == null || SnapshotAllRenderables().Length == 0)
+                        if (StructureDirty || BVH.Root == null || SnapshotAllRenderables().Count == 0)
                             RebuildBVH();
                         else
                             RefitBVHAfterMotion();
@@ -2159,7 +2202,7 @@ namespace Virtual3D.World
 
                     var boneComps = SnapshotAllRenderables();
                     bool anySkeletal = false;
-                    for (int i = 0; i < boneComps.Length; i++)
+                    for (int i = 0; i < boneComps.Count; i++)
                     {
                         if (boneComps[i] is SkeletalMeshComponent)
                         {
@@ -2301,7 +2344,7 @@ namespace Virtual3D.World
                 else if (comp.Queue == RenderQueue.Transparent) VisibleTransparent.Add(comp);
             });
 
-            LastTotalCount = renderables.Length;
+            LastTotalCount = renderables.Count;
             LastVisibleCount = visibleCount;
             sw.Stop();
 
@@ -2368,13 +2411,28 @@ namespace Virtual3D.World
             _bvhNeedsRebuild = false;
         }
 
-        private NodeComponent[] SnapshotAllRenderables()
+        private void CopyRootsSnapshot()
+        {
+            _rootsSnapshot.Clear();
+            int n = Roots.Count;
+            if (_rootsSnapshot.Capacity < n) _rootsSnapshot.Capacity = n;
+            for (int i = 0; i < n; i++)
+                _rootsSnapshot.Add(Roots[i]);
+        }
+
+        /// <summary>
+        /// Copies <see cref="AllRenderables"/> into a reused buffer (no per-call array alloc).
+        /// </summary>
+        private List<NodeComponent> SnapshotAllRenderables()
         {
             lock (_allRenderablesLock)
             {
-                return AllRenderables.Count == 0
-                    ? Array.Empty<NodeComponent>()
-                    : AllRenderables.ToArray();
+                _renderablesSnapshot.Clear();
+                int n = AllRenderables.Count;
+                if (_renderablesSnapshot.Capacity < n) _renderablesSnapshot.Capacity = n;
+                for (int i = 0; i < n; i++)
+                    _renderablesSnapshot.Add(AllRenderables[i]);
+                return _renderablesSnapshot;
             }
         }
 
@@ -2477,9 +2535,12 @@ namespace Virtual3D.World
             }
 
             // Traverse all renderables in the graph and bake/update them
-            var liveRenderableEntities = new HashSet<int>();
-            foreach (var component in SnapshotAllRenderables())
+            var liveRenderableEntities = _liveRenderableEntitiesScratch;
+            liveRenderableEntities.Clear();
+            var renderables = SnapshotAllRenderables();
+            for (int ri = 0; ri < renderables.Count; ri++)
             {
+                var component = renderables[ri];
                 if (component.Owner == null) continue;
                 if (!GraphNode.IsEffectivelyVisible(component.Owner)) continue;
 
@@ -2672,7 +2733,7 @@ namespace Virtual3D.World
                 }
             }
 
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 UpdateNodeLightsRecursive(child, ecs);
             }
@@ -2684,7 +2745,7 @@ namespace Virtual3D.World
             if (light != null)
                 RemoveNodeLightFromEcs(light, ecs);
 
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 PurgeNodeLightsRecursive(child, ecs);
         }
 

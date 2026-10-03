@@ -1,3 +1,11 @@
+03/10/2026 - C# alloc cuts: GraphChildren struct walk (no OfType); resolve mesh List upload + structure-id reuse + sort/comparer + material handle stackalloc + shader-binding cache; SceneView frustum dirty rebuild + icon scratch lists; Properties banner cache; LightWindow/VRAM overlay string reuse
+03/10/2026 - Play shader hot path: slim vis/odo VS varyings; CSM project-once PCF; deferred NdotV/geo/cloud hoist + length+normalize; spot cos+unit dir on CPU; VSM drop dead atlas sample + 3×3 point hard PCF; ShadowPoint skip per-tap normalize
+03/10/2026 - Reverted async PresentLayoutReady present path (WSI vblank-paced QueuePresent; hurt Play FPS)
+03/10/2026 - F9 profiler: Window Pace/Acquire/Present + GPU WaitAllSlots/WaitPrevTask + VK Record/Submit/WaitPresentation
+03/10/2026 - Profiler baseline: F9 5s CPU breakdown (Bake/Physics/Cull hooks) → editor_profiler_sample.txt; Tools menu
+03/10/2026 - Perf sample: F8 starts 5s capture in edit or fullscreen Play (F1 stays pause); Tools menu ShortcutText F8
+03/10/2026 - Tools → Capture Perf Sample (5s): FPS + Gen0/1/2 rates + heap/WS → editor_perf_sample.txt beside exe
+03/10/2026 - Editor/engine C# perf: GameUI/GameGraph scratch snapshots (no per-frame ToList); ECSWorld Frustum+sort reuse; SIMD frustum AABB/sphere + BoundingBox.Transform; inspector sync skip + display-name cache; scene graph StructureVersion (no per-frame tree hash); cinematic PropertyInfo cache
 02/10/2026 - Meshlets: meshopt spheres on large meshes tighten GPU frustum/Hi-Z cull (AABB alone was too loose)
 02/10/2026 - GTAO: 6-frame direction rotation (temporal amortize); froxels cheaper when temporal on (64 Z, ÷8 XY)
 02/10/2026 - Frame ACE: GTAO moved after VSM/clouds/volumetrics/bloom so only deferred waits on it; shadows∥cluster unchanged

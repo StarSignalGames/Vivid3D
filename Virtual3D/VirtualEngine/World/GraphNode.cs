@@ -134,7 +134,7 @@ namespace Virtual3D.World
                 if (_renderKind != value)
                 {
                     _renderKind = value;
-                    foreach (var child in Children.OfType<GraphNode>())
+                    foreach (var child in GraphChildren)
                     {
                         child.RenderKind = value;
                     }
@@ -161,7 +161,7 @@ namespace Virtual3D.World
                 if (_useODO != value)
                 {
                     _useODO = value;
-                    foreach (var child in Children.OfType<GraphNode>())
+                    foreach (var child in GraphChildren)
                     {
                         child.UseODO = value;
                     }
@@ -188,7 +188,7 @@ namespace Virtual3D.World
                 if (_environmentMapping != value)
                 {
                     _environmentMapping = value;
-                    foreach (var child in Children.OfType<GraphNode>())
+                    foreach (var child in GraphChildren)
                     {
                         child.EnvironmentMapping = value;
                     }
@@ -216,7 +216,7 @@ namespace Virtual3D.World
                 if (_castShadows != value)
                 {
                     _castShadows = value;
-                    foreach (var child in Children.OfType<GraphNode>())
+                    foreach (var child in GraphChildren)
                         child.CastShadows = value;
                     if (Graph != null)
                     {
@@ -438,6 +438,8 @@ namespace Virtual3D.World
         [Browsable(false)]
         public ushort CollisionLayer { get; set; } = 1;
 
+        private string _folderName = "";
+
         /// <summary>
         /// Optional editor folder / layer label. Empty = scene-graph root list.
         /// Root nodes that share the same name are grouped under a folder row in the Scene Graph.
@@ -446,7 +448,18 @@ namespace Virtual3D.World
         [ShowInEditor]
         [Category("General")]
         [Description("Editor folder/layer for Scene Graph grouping (empty = ungrouped).")]
-        public string FolderName { get; set; } = "";
+        public string FolderName
+        {
+            get => _folderName;
+            set
+            {
+                string next = value ?? "";
+                if (string.Equals(_folderName, next, StringComparison.Ordinal))
+                    return;
+                _folderName = next;
+                Graph?.BumpStructureVersion();
+            }
+        }
 
         /// <summary>
         /// When set, scene load recreates the procedural mesh via <see cref="PrefabGen"/>.
@@ -1027,7 +1040,7 @@ namespace Virtual3D.World
         internal void SetGraphInternal(GameGraph? graph)
         {
             this.Graph = graph;
-            foreach (var child in Children.OfType<GraphNode>()) child.SetGraphInternal(graph);
+            foreach (var child in GraphChildren) child.SetGraphInternal(graph);
         }
 
         private bool IsRenderableComponent(GameObject obj) => obj is StaticMeshComponent || obj is SkeletalMeshComponent;
@@ -1076,7 +1089,18 @@ namespace Virtual3D.World
         [Browsable(false)]
         public Vector3 Right => WorldMatrix.Row0.Xyz;
 
-        public IEnumerable<NodeComponent> Components => Children.OfType<NodeComponent>();
+        /// <summary>Editor/tools enumeration. Hot paths should use <see cref="GetComponent{T}"/> or indexed Children.</summary>
+        public IEnumerable<NodeComponent> Components => EnumerateComponents();
+
+        private IEnumerable<NodeComponent> EnumerateComponents()
+        {
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is NodeComponent c)
+                    yield return c;
+            }
+        }
 
         private readonly List<NodeInteraction> _interactions = new();
         private readonly List<Virtual3D.World.Modifiers.NodeModifier> _modifiers = new();
@@ -1249,12 +1273,23 @@ namespace Virtual3D.World
 
         public T? GetComponent<T>() where T : NodeComponent
         {
-            return Components.OfType<T>().FirstOrDefault();
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is T t)
+                    return t;
+            }
+            return null;
         }
 
         public IEnumerable<T> GetComponents<T>() where T : NodeComponent
         {
-            return Components.OfType<T>();
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is T t)
+                    yield return t;
+            }
         }
 
         public void RemoveComponent(NodeComponent component)
@@ -1287,9 +1322,11 @@ namespace Virtual3D.World
                 _logicContext.DeltaTime = dt;
                 _logicContext.ClearCache();
 
-                foreach (var node in LogicGraph.Nodes.OfType<OnTickNode>())
+                var logicNodes = LogicGraph.Nodes;
+                for (int li = 0; li < logicNodes.Count; li++)
                 {
-                    LogicNode.ExecuteStream(node, _logicContext);
+                    if (logicNodes[li] is OnTickNode tick)
+                        LogicNode.ExecuteStream(tick, _logicContext);
                 }
             }
         }
@@ -1349,17 +1386,17 @@ namespace Virtual3D.World
                 }
 
                 // Fire On Begin Play
-                foreach (var node in LogicGraph.Nodes.OfType<OnBeginPlayNode>())
+                var logicNodes = LogicGraph.Nodes;
+                for (int li = 0; li < logicNodes.Count; li++)
                 {
-                    LogicNode.ExecuteStream(node, _logicContext);
+                    if (logicNodes[li] is OnBeginPlayNode begin)
+                        LogicNode.ExecuteStream(begin, _logicContext);
                 }
             }
 
             // Recursive play on children
-            foreach (var child in Children.OfType<GraphNode>())
-            {
+            foreach (var child in GraphChildren)
                 child.Play();
-            }
         }
 
         public virtual void Stop()
@@ -1369,10 +1406,8 @@ namespace Virtual3D.World
             _collisionFxCooldownRemaining = 0f;
 
             // Recursive stop on children
-            foreach (var child in Children.OfType<GraphNode>())
-            {
+            foreach (var child in GraphChildren)
                 child.Stop();
-            }
         }
 
         public void PlayAnimation(string name)
@@ -1409,7 +1444,7 @@ namespace Virtual3D.World
             if (ProceduralPrimitive != ProceduralPrimitiveType.None)
                 ProceduralMaterialPersistence.SyncNodePath(this, material);
 
-            foreach (var child in Children.OfType<GraphNode>())
+            foreach (var child in GraphChildren)
             {
                 child.SetMaterial(material);
             }
@@ -1427,7 +1462,7 @@ namespace Virtual3D.World
                 }
             }
 
-            foreach (var child in Children.OfType<GraphNode>())
+            foreach (var child in GraphChildren)
             {
                 child.Render();
             }

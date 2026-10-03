@@ -57,15 +57,26 @@ namespace Virtual3D.Graphics
             }
         }
 
+        private static string? _cachedOverlayLine;
+        private static ulong _cachedOverlayUsed;
+        private static ulong _cachedOverlayTotal;
+
         /// <summary>e.g. "VRAM: 4.2/12.0 GB"</summary>
         public static string? TryFormatOverlayLine()
         {
             if (!TryGet(out ulong used, out ulong total) || total == 0)
                 return null;
 
+            // Rebuild only when the ~1 Hz sample changes (avoid per-frame string.Format).
+            if (_cachedOverlayLine != null && used == _cachedOverlayUsed && total == _cachedOverlayTotal)
+                return _cachedOverlayLine;
+
             double usedGb = used / (1024.0 * 1024.0 * 1024.0);
             double totalGb = total / (1024.0 * 1024.0 * 1024.0);
-            return string.Format(CultureInfo.InvariantCulture, "VRAM: {0:0.0}/{1:0.0} GB", usedGb, totalGb);
+            _cachedOverlayUsed = used;
+            _cachedOverlayTotal = total;
+            _cachedOverlayLine = string.Format(CultureInfo.InvariantCulture, "VRAM: {0:0.0}/{1:0.0} GB", usedGb, totalGb);
+            return _cachedOverlayLine;
         }
 
         private static void EnsureInitializedAsync()

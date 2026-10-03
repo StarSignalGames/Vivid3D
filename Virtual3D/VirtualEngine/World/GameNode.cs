@@ -47,21 +47,45 @@ namespace Virtual3D.World
         }
 
         /// <summary>First direct child of type <typeparamref name="T"/>, or null.</summary>
-        public T? GetChild<T>() where T : GraphNode =>
-            Children.OfType<T>().FirstOrDefault();
+        public T? GetChild<T>() where T : GraphNode
+        {
+            foreach (var child in GraphChildren)
+            {
+                if (child is T t)
+                    return t;
+            }
+            return null;
+        }
 
         /// <summary>Every direct child of type <typeparamref name="T"/>.</summary>
-        public List<T> GetChildList<T>() where T : GraphNode =>
-            Children.OfType<T>().ToList();
+        public List<T> GetChildList<T>() where T : GraphNode
+        {
+            var list = new List<T>();
+            foreach (var child in GraphChildren)
+            {
+                if (child is T t)
+                    list.Add(t);
+            }
+            return list;
+        }
 
         /// <summary>First component of type <typeparamref name="T"/>, or null.</summary>
         /// <remarks>Same as <see cref="GraphNode.GetComponent{T}"/> — re-exposed for GameNode scripts.</remarks>
         public new T? GetComponent<T>() where T : NodeComponent =>
-            Components.OfType<T>().FirstOrDefault();
+            base.GetComponent<T>();
 
         /// <summary>Every component of type <typeparamref name="T"/>.</summary>
-        public List<T> GetComponentList<T>() where T : NodeComponent =>
-            Components.OfType<T>().ToList();
+        public List<T> GetComponentList<T>() where T : NodeComponent
+        {
+            var list = new List<T>();
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is T t)
+                    list.Add(t);
+            }
+            return list;
+        }
 
         public override void Play()
         {
@@ -788,7 +812,7 @@ namespace Virtual3D.World
             if (_meshRoot != null)
                 return _meshRoot;
 
-            foreach (var child in Children.OfType<GraphNode>())
+            foreach (var child in GraphChildren)
             {
                 if (IsLikelyRuntimeMeshRoot(child))
                     return child;
@@ -886,7 +910,7 @@ namespace Virtual3D.World
             GraphNode current = _meshRoot;
             foreach (string segment in parentPath.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                GraphNode? next = current.Children.OfType<GraphNode>()
+                GraphNode? next = current.GraphChildren
                     .FirstOrDefault(c => string.Equals(c.Name, segment, StringComparison.Ordinal));
                 if (next == null)
                     return _meshRoot;
@@ -910,7 +934,7 @@ namespace Virtual3D.World
             if (_meshRoot != null) return;
 
             GraphNode? candidate = null;
-            foreach (var child in Children.OfType<GraphNode>().ToList())
+            foreach (var child in GraphChildren.ToList())
             {
                 if (!IsLikelyRuntimeMeshRoot(child))
                     continue;

@@ -39,10 +39,12 @@ namespace Virtual3D.Vulkan
                 : waitSemaphore;
             var signal = default(Silk.NET.Vulkan.Semaphore);
 
-            // Present transition must CPU-join (~0.2ms). Use the swapchain InFlightFence on the
+            // Present transition must CPU-join. Use the swapchain InFlightFence on the
             // sync path so Game Acquire(nonBlocking:false) can wait/reset it next frame — without
             // this, fences stay unsignaled after Reset and Acquire hangs after maxFramesInFlight.
             // Never pass InFlightFence through the async pool (slot recycling desync).
+            // Do NOT make present transition async + Present-wait-on-semaphore: Windows WSI
+            // vblank-paces QueuePresent waits and tanks uncapped editor/play FPS.
             bool presentTransition = newLayout == Silk.NET.Vulkan.ImageLayout.PresentSrcKhr;
             var submitFence = presentTransition ? swapchain.InFlightFence : default(Silk.NET.Vulkan.Fence);
             

@@ -791,7 +791,7 @@ namespace Virtual3D.States
                 var cam = node.GetComponent<CameraComponent>();
                 if (cam != null) return cam;
             }
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 var cam = FindCameraInNodeByName(child, name);
                 if (cam != null) return cam;
@@ -813,7 +813,7 @@ namespace Virtual3D.States
         {
             var cam = node.GetComponent<CameraComponent>();
             if (cam != null) return cam;
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 var childCam = FindFirstCameraInNode(child);
                 if (childCam != null) return childCam;

@@ -884,6 +884,23 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Terrain Tools"), Icon = ProceduralIcons.Node, OnClick = () => OpenTerrainTools() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Decal Editor"), Icon = ProceduralIcons.Node, OnClick = () => OpenDecalEditor() });
+            toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
+            toolsMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Capture Perf Sample (5s)"),
+                Icon = ProceduralIcons.Settings,
+                ShortcutText = "F8",
+                Tooltip = Loc.T("Record FPS + GC rates for 5 seconds into editor_perf_sample.txt (F8 also works in fullscreen Play)"),
+                OnClick = () => StartEditorPerfSample()
+            });
+            toolsMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Capture Profiler Baseline (5s)"),
+                Icon = ProceduralIcons.Settings,
+                ShortcutText = "F9",
+                Tooltip = Loc.T("Record CPU frame breakdown for 5 seconds into editor_profiler_sample.txt (F9 also works in fullscreen Play)"),
+                OnClick = () => StartEditorProfilerCapture()
+            });
             var toolsTab = new IMenuItem(Loc.T("Tools"), null) { SubMenu = toolsMenu };
 
             // --- Editors Menu ---
@@ -1923,6 +1940,16 @@ namespace VirtualEditor.States
                 && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.F1))
             {
                 TogglePausePlay();
+            }
+
+            // F1 = pause in play; F8 = GC/FPS sample; F9 = profiler baseline (fullscreen Play OK).
+            if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.F8))
+            {
+                StartEditorPerfSample(quiet: ProjectInfo.IsPlaySession);
+            }
+            if (GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.F9))
+            {
+                StartEditorProfilerCapture(quiet: ProjectInfo.IsPlaySession);
             }
 
             _sceneViewWindow?.UpdatePlayInputContext();
@@ -3000,6 +3027,98 @@ namespace VirtualEditor.States
             _decalEditorWindow!.IsVisible = !_decalEditorWindow.IsVisible;
             _decalEditorWindow.IsEnabled = _decalEditorWindow.IsVisible;
             SetEditorMode(_decalEditorWindow.IsVisible ? EditorMode.DecalPainter : EditorMode.Scene);
+        }
+
+        /// <param name="quiet">
+        /// When true (fullscreen Play), skip modal dialogs — report still writes to disk and opens when done.
+        /// </param>
+        private void StartEditorPerfSample(bool quiet = false)
+        {
+            GameUI? ui = UI ?? GameManager.CurrentUI;
+            if (EditorPerfSample.IsRunning)
+            {
+                if (!quiet && ui != null)
+                    IMessageBox.Show(ui, Loc.T("Perf Sample"), Loc.T("A capture is already running — wait for it to finish."));
+                Console.WriteLine("[EditorPerfSample] Already running — wait for finish.");
+                return;
+            }
+
+            EditorPerfSample.OnCompleted = (title, body) =>
+            {
+                try
+                {
+                    if (!quiet)
+                    {
+                        GameUI? boxUi = UI ?? GameManager.CurrentUI;
+                        if (boxUi != null)
+                            IMessageBox.Show(boxUi, Loc.T(title), body);
+                    }
+                }
+                catch { /* ignore */ }
+                EditorPerfSample.OpenLastReport();
+            };
+
+            if (!EditorPerfSample.Start(EditorPerfSample.DefaultDurationSeconds))
+            {
+                if (!quiet && ui != null)
+                    IMessageBox.Show(ui, Loc.T("Perf Sample"), Loc.T("Could not start capture."));
+                return;
+            }
+
+            if (!quiet && ui != null)
+            {
+                IMessageBox.Show(ui, Loc.T("Perf Sample"),
+                    Loc.T("Capturing for 5 seconds.\nKeep Properties + Scene Graph open; idle or gentle orbit is fine.\nA report will open when done."));
+            }
+            else
+            {
+                Console.WriteLine("[EditorPerfSample] Capturing 5s (Play/fullscreen) — report opens when done.");
+            }
+        }
+
+        /// <param name="quiet">Skip modals in fullscreen Play; report still opens when done.</param>
+        private void StartEditorProfilerCapture(bool quiet = false)
+        {
+            GameUI? ui = UI ?? GameManager.CurrentUI;
+            if (EditorProfilerCapture.IsRunning)
+            {
+                if (!quiet && ui != null)
+                    IMessageBox.Show(ui, Loc.T("Profiler Capture"), Loc.T("A capture is already running — wait for it to finish."));
+                Console.WriteLine("[EditorProfilerCapture] Already running — wait for finish.");
+                return;
+            }
+
+            EditorProfilerCapture.OnCompleted = (title, body) =>
+            {
+                try
+                {
+                    if (!quiet)
+                    {
+                        GameUI? boxUi = UI ?? GameManager.CurrentUI;
+                        if (boxUi != null)
+                            IMessageBox.Show(boxUi, Loc.T(title), body);
+                    }
+                }
+                catch { /* ignore */ }
+                EditorProfilerCapture.OpenLastReport();
+            };
+
+            if (!EditorProfilerCapture.Start(EditorProfilerCapture.DefaultDurationSeconds))
+            {
+                if (!quiet && ui != null)
+                    IMessageBox.Show(ui, Loc.T("Profiler Capture"), Loc.T("Could not start capture."));
+                return;
+            }
+
+            if (!quiet && ui != null)
+            {
+                IMessageBox.Show(ui, Loc.T("Profiler Capture"),
+                    Loc.T("Capturing CPU frame breakdown for 5 seconds.\nA report will open when done."));
+            }
+            else
+            {
+                Console.WriteLine("[EditorProfilerCapture] Capturing 5s (Play/fullscreen) — report opens when done.");
+            }
         }
 
         private void OnDockLayoutApplied()

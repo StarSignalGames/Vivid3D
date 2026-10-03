@@ -73,9 +73,9 @@ namespace Virtual3D.UI
             if (menu == null) return;
             
             IMenuItem? windowsItem = null;
-            foreach (var child in menu.Children.OfType<IMenuItem>())
+            for (int ci = 0; ci < menu.Children.Count; ci++)
             {
-                if (MenuLabelIs(child, "Windows", "WindowsMenu"))
+                if (menu.Children[ci] is IMenuItem child && MenuLabelIs(child, "Windows", "WindowsMenu"))
                 {
                     windowsItem = child;
                     break;
@@ -103,8 +103,10 @@ namespace Virtual3D.UI
 
             IMenuItem? layoutItem = null;
             IMenuItem? restoreItem = null;
-            foreach (var item in windowsItem.SubMenu.Children.OfType<IMenuItem>())
+            var winKids = windowsItem.SubMenu.Children;
+            for (int ci = 0; ci < winKids.Count; ci++)
             {
+                if (winKids[ci] is not IMenuItem item) continue;
                 if (MenuLabelIs(item, "Layout", "EditorLayoutMenu"))
                     layoutItem = item;
                 else if (MenuLabelIs(item, "Restore Initial Layout", "EditorRestoreInitialLayout"))
@@ -449,6 +451,20 @@ namespace Virtual3D.UI
 
         public List<UIControl> EditorRoots { get; } = new List<UIControl>();
         public List<UIControl> Overlays { get; } = new List<UIControl>();
+
+        // Reused snapshots so Update / ProcessInput / Render do not ToList() every frame.
+        private readonly List<UIControl> _rootsSnapshot = new List<UIControl>(64);
+        private readonly List<UIControl> _editorRootsSnapshot = new List<UIControl>(64);
+        private readonly List<UIControl> _overlaysSnapshot = new List<UIControl>(32);
+
+        private static void CopySnapshot(List<UIControl> source, List<UIControl> dest)
+        {
+            dest.Clear();
+            int n = source.Count;
+            if (dest.Capacity < n) dest.Capacity = n;
+            for (int i = 0; i < n; i++)
+                dest.Add(source[i]);
+        }
 
         public void NotifyControlReparented(UIControl child)
         {
@@ -953,10 +969,10 @@ namespace Virtual3D.UI
 
             // 1. Process Overlays first (highest priority)
             // Use a snapshot to safely handle removal during ProcessInput (e.g. selector closing itself)
-            var overlaySnapshot = Overlays.ToList();
-            for (int i = overlaySnapshot.Count - 1; i >= 0; i--)
+            CopySnapshot(Overlays, _overlaysSnapshot);
+            for (int i = _overlaysSnapshot.Count - 1; i >= 0; i--)
             {
-                var overlay = overlaySnapshot[i];
+                var overlay = _overlaysSnapshot[i];
                 if (!Overlays.Contains(overlay)) continue; // Was removed during iteration
                 if (FloatingWindowManager.IsExternalOverlay(overlay)) continue;
                 if (overlay == lockedRoot) continue;
@@ -985,10 +1001,10 @@ namespace Virtual3D.UI
             }
 
             // Snapshot: docking/reparenting mutates these lists during ProcessInput.
-            var editorSnapshot = EditorRoots.ToList();
-            for (int i = editorSnapshot.Count - 1; i >= 0; i--)
+            CopySnapshot(EditorRoots, _editorRootsSnapshot);
+            for (int i = _editorRootsSnapshot.Count - 1; i >= 0; i--)
             {
-                var root = editorSnapshot[i];
+                var root = _editorRootsSnapshot[i];
                 if (!EditorRoots.Contains(root)) continue;
                 if (root == lockedRoot) continue;
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
@@ -998,10 +1014,10 @@ namespace Virtual3D.UI
                 }
             }
 
-            var rootsSnapshot = Roots.ToList();
-            for (int i = rootsSnapshot.Count - 1; i >= 0; i--)
+            CopySnapshot(Roots, _rootsSnapshot);
+            for (int i = _rootsSnapshot.Count - 1; i >= 0; i--)
             {
-                var root = rootsSnapshot[i];
+                var root = _rootsSnapshot[i];
                 if (!Roots.Contains(root)) continue;
                 if (root == lockedRoot) continue;
                 if (root == Dock) continue;
@@ -1115,14 +1131,18 @@ namespace Virtual3D.UI
             if (Dock != null)
                 EditorTabGroup.RepaintAllTabStrips(Dock, renderer, uiFont);
 
-            foreach (var root in Roots.ToList())
+            CopySnapshot(Roots, _rootsSnapshot);
+            for (int i = 0; i < _rootsSnapshot.Count; i++)
             {
+                var root = _rootsSnapshot[i];
                 if (root == Dock) continue;
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
                 root.Render(renderer, uiFont);
             }
-            foreach (var root in EditorRoots.ToList())
+            CopySnapshot(EditorRoots, _editorRootsSnapshot);
+            for (int i = 0; i < _editorRootsSnapshot.Count; i++)
             {
+                var root = _editorRootsSnapshot[i];
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
                 root.Render(renderer, uiFont);
             }
@@ -1132,8 +1152,10 @@ namespace Virtual3D.UI
             MainMenu?.Render(renderer, uiFont);
 
             // Render Overlays on top of everything
-            foreach (var root in Overlays.ToList())
+            CopySnapshot(Overlays, _overlaysSnapshot);
+            for (int i = 0; i < _overlaysSnapshot.Count; i++)
             {
+                var root = _overlaysSnapshot[i];
                 if (FloatingWindowManager.IsExternalOverlay(root)) continue;
 
                 if (root.Parent is UIControl parentUI)
@@ -1331,21 +1353,24 @@ namespace Virtual3D.UI
             Dock?.OnUpdate(args);
 
             // Update Logic
-            foreach (var root in Roots.ToList())
+            CopySnapshot(Roots, _rootsSnapshot);
+            for (int i = 0; i < _rootsSnapshot.Count; i++)
             {
+                var root = _rootsSnapshot[i];
                 if (root == Dock) continue;
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
                 root.OnUpdate(args);
             }
-            foreach (var root in EditorRoots.ToList())
+            CopySnapshot(EditorRoots, _editorRootsSnapshot);
+            for (int i = 0; i < _editorRootsSnapshot.Count; i++)
             {
+                var root = _editorRootsSnapshot[i];
                 if (root is IWindow fw && FloatingWindowManager.IsExternal(fw)) continue;
                 root.OnUpdate(args);
             }
-            foreach (var root in Overlays.ToList())
-            {
-                root.OnUpdate(args);
-            }
+            CopySnapshot(Overlays, _overlaysSnapshot);
+            for (int i = 0; i < _overlaysSnapshot.Count; i++)
+                _overlaysSnapshot[i].OnUpdate(args);
             if (MainMenu != null)
             {
                 AddRestoreInitialLayoutMenuItem(MainMenu);

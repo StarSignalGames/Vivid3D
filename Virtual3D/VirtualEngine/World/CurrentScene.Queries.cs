@@ -105,7 +105,7 @@ namespace Virtual3D.World
                 if (ignore != null && ignore.Contains(node)) return;
                 if (TryGetWorldBounds(node, out var aabb) && GameMaths.SphereOverlapsAABB(center, radius, aabb))
                     hits.Add(node);
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     Walk(child);
             }
 
@@ -126,7 +126,7 @@ namespace Virtual3D.World
                 if (ignore != null && ignore.Contains(node)) return;
                 if (TryGetWorldBounds(node, out var aabb) && aabb.Intersects(box))
                     hits.Add(node);
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     Walk(child);
             }
 
@@ -238,7 +238,7 @@ namespace Virtual3D.World
             if (node is ParticleFXNode pfx)
                 pfx.Shutdown();
 
-            foreach (var child in node.Children.OfType<GraphNode>().ToList())
+            foreach (var child in node.GraphChildren.ToList())
                 ShutdownParticleFxInSubtree(child);
         }
 
@@ -352,7 +352,7 @@ namespace Virtual3D.World
                 var cam = node.GetComponent<CameraComponent>();
                 if (cam != null) return cam;
             }
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 var found = FindCameraComponentByName(child, name);
                 if (found != null) return found;
@@ -379,7 +379,7 @@ namespace Virtual3D.World
                 var cam = node.GetComponent<CameraComponent>();
                 if (cam != null) return cam;
             }
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 var found = FindFirstGameCamera(child);
                 if (found != null) return found;
@@ -491,7 +491,7 @@ namespace Virtual3D.World
         private static T? FindNodeRecursive<T>(GraphNode node) where T : GraphNode
         {
             if (node is T match) return match;
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 var found = FindNodeRecursive<T>(child);
                 if (found != null) return found;
@@ -502,13 +502,13 @@ namespace Virtual3D.World
         private static void CollectNodesRecursive<T>(GraphNode node, List<T> list) where T : GraphNode
         {
             if (node is T match) list.Add(match);
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 CollectNodesRecursive(child, list);
         }
 
         private static GraphNode? FindNodeByNameRecursive(GraphNode node, string name)
         {
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
                     return child;
@@ -521,7 +521,7 @@ namespace Virtual3D.World
         private static void CollectTaggedRecursive(GraphNode node, string tag, List<GraphNode> list)
         {
             if (node.HasTag(tag)) list.Add(node);
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 CollectTaggedRecursive(child, tag, list);
         }
 

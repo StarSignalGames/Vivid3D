@@ -5763,6 +5763,15 @@ namespace Virtual3D.Draw
         private readonly Dictionary<int, Matrix4> _cachedStructureTransforms = new();
         private readonly List<int> _structureEntityScratch = new(1024);
         private readonly List<int> _allRasterEntitiesScratch = new(8192);
+        private ECSRegistry? _entityMeshSortRegistry;
+        private Comparison<int>? _entityMeshSortComparison;
+        private static readonly Comparison<(int idx, ERenderable r, bool noCull)> s_noCullSort =
+            static (a, b) => a.noCull.CompareTo(b.noCull);
+        private readonly List<UserMaterialResolveDraw> _userMaterialResolveDrawsScratch = new(16);
+        private readonly Dictionary<string, List<(UserMaterial mat, uint matIdx)>> _userMaterialBySpvScratch =
+            new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, (DateTime writeUtc, ShaderBindings bindings)> s_shaderBindingsCache =
+            new(StringComparer.OrdinalIgnoreCase);
         private Matrix4 _lastResolveView = Matrix4.Identity;
         private bool _forceResolveBufferRebuild = true;
         private const int ResolveBufferBothFramesValid = 0b11;
@@ -6548,7 +6557,11 @@ namespace Virtual3D.Draw
 
             _structureEntityScratch.AddRange(_instanceEntityIds);
             _structureEntityScratch.Sort();
-            _cachedStructureEntityIds = _structureEntityScratch.ToArray();
+            int n = _structureEntityScratch.Count;
+            if (_cachedStructureEntityIds.Length != n)
+                _cachedStructureEntityIds = new int[n];
+            for (int i = 0; i < n; i++)
+                _cachedStructureEntityIds[i] = _structureEntityScratch[i];
 
             for (int i = 0; i < _instanceEntityIds.Count; i++)
             {
@@ -6879,7 +6892,7 @@ namespace Virtual3D.Draw
 
             if (_meshDataDirty || _meshDataBuffer == null)
             {
-                UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
+                UpdateBuffer(ref _meshDataBuffer, _globalMeshData, BufferUsageFlags.StorageBufferBit);
                 _meshDataDirty = false;
             }
 
@@ -6897,7 +6910,7 @@ namespace Virtual3D.Draw
 
             if (_meshDataDirty || _meshDataBuffer == null)
             {
-                UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
+                UpdateBuffer(ref _meshDataBuffer, _globalMeshData, BufferUsageFlags.StorageBufferBit);
                 _meshDataDirty = false;
             }
 
@@ -6920,7 +6933,7 @@ namespace Virtual3D.Draw
 
             if (_meshDataDirty || _meshDataBuffer == null)
             {
-                UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
+                UpdateBuffer(ref _meshDataBuffer, _globalMeshData, BufferUsageFlags.StorageBufferBit);
                 _meshDataDirty = false;
             }
 
@@ -6953,7 +6966,7 @@ namespace Virtual3D.Draw
 
             if (_meshDataDirty || _meshDataBuffer == null)
             {
-                UpdateBuffer(ref _meshDataBuffer, _globalMeshData.ToArray(), BufferUsageFlags.StorageBufferBit);
+                UpdateBuffer(ref _meshDataBuffer, _globalMeshData, BufferUsageFlags.StorageBufferBit);
                 _meshDataDirty = false;
             }
 
@@ -7098,15 +7111,18 @@ namespace Virtual3D.Draw
                     outEntities.Add(i);
                 }
 
-                outEntities.Sort((a, b) =>
+                _entityMeshSortRegistry = registry;
+                _entityMeshSortComparison ??= (a, b) =>
                 {
-                    var meshA = registry.Renderables[a].Mesh;
-                    var meshB = registry.Renderables[b].Mesh;
+                    var reg = _entityMeshSortRegistry!;
+                    var meshA = reg.Renderables[a].Mesh;
+                    var meshB = reg.Renderables[b].Mesh;
                     if (meshA == meshB) return 0;
                     if (meshA == null) return -1;
                     if (meshB == null) return 1;
                     return meshA.MeshId.CompareTo(meshB.MeshId);
-                });
+                };
+                outEntities.Sort(_entityMeshSortComparison);
             }
             else if (visibleEntities != null)
             {
@@ -7380,7 +7396,7 @@ namespace Virtual3D.Draw
             }
 
             // Sort: culled first, no-cull last (keeps grouping coherent within each set)
-            _sortedRenderablesScratch.Sort((a, b) => a.noCull.CompareTo(b.noCull));
+            _sortedRenderablesScratch.Sort(s_noCullSort);
 
             Mesh? groupMesh = null;
             SkeletalMeshComponent? groupSkel = null;
@@ -10805,7 +10821,7 @@ namespace Virtual3D.Draw
             if (mat.HeightMap != null) _rt.GetOrImportTexture(mat.HeightMap);
             if (mat.LightmapMap != null) _rt.GetOrImportTexture(mat.LightmapMap);
 
-            ulong[] currentHandles = new ulong[5];
+            Span<ulong> currentHandles = stackalloc ulong[5];
             currentHandles[0] = mat.AlbedoMap?.VulkanTexture?.Handle.Handle ?? 0;
             currentHandles[1] = mat.NormalMap?.VulkanTexture?.Handle.Handle ?? 0;
             currentHandles[2] = mat.MetallicMap?.VulkanTexture?.Handle.Handle ?? 0;
@@ -10815,13 +10831,21 @@ namespace Virtual3D.Draw
             if (_materialDescriptorSets.TryGetValue(mat, out var cached))
             {
                 bool changed = false;
-                for (int i = 0; i < 5; i++) if (cached.ImageHandles[i] != currentHandles[i]) changed = true;
+                for (int i = 0; i < 5; i++)
+                {
+                    if (cached.ImageHandles[i] != currentHandles[i])
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
 
                 if (!changed) return cached.Set;
 
                 // Handle changed! Update the existing descriptor set
                 UpdateMaterialDescriptorSet(cached.Set, mat);
-                _materialDescriptorSets[mat] = (cached.Set, currentHandles);
+                currentHandles.CopyTo(cached.ImageHandles);
+                _materialDescriptorSets[mat] = (cached.Set, cached.ImageHandles);
                 return cached.Set;
             }
 
@@ -10842,19 +10866,26 @@ namespace Virtual3D.Draw
             }
 
             UpdateMaterialDescriptorSet(ds, mat);
-            _materialDescriptorSets[mat] = (ds, currentHandles);
+            var storedHandles = new ulong[5];
+            currentHandles.CopyTo(storedHandles);
+            _materialDescriptorSets[mat] = (ds, storedHandles);
             return ds;
         }
 
         private void UpdateMaterialDescriptorSet(DescriptorSet ds, MaterialPBR mat)
         {
             var imageInfos = stackalloc DescriptorImageInfo[5];
-            
-            Tex2D?[] textures = { mat.AlbedoMap, mat.NormalMap, mat.MetallicMap, mat.RoughnessMap, mat.LightmapMap };
-            
+
             for (int i = 0; i < 5; i++)
             {
-                var tex = textures[i];
+                Tex2D? tex = i switch
+                {
+                    0 => mat.AlbedoMap,
+                    1 => mat.NormalMap,
+                    2 => mat.MetallicMap,
+                    3 => mat.RoughnessMap,
+                    _ => mat.LightmapMap
+                };
                 ImageView view = Sampled2DView(
                     tex?.VulkanTexture != null ? tex.VulkanTexture.ImageView : default,
                     _rt.Dummy2DView);
@@ -12861,8 +12892,11 @@ namespace Virtual3D.Draw
 
         private System.Collections.Generic.List<UserMaterialResolveDraw> BuildUserMaterialResolveDraws()
         {
-            var draws = new System.Collections.Generic.List<UserMaterialResolveDraw>();
-            var bySpv = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(UserMaterial mat, uint matIdx)>>(StringComparer.OrdinalIgnoreCase);
+            var draws = _userMaterialResolveDrawsScratch;
+            draws.Clear();
+            var bySpv = _userMaterialBySpvScratch;
+            foreach (var group in bySpv.Values)
+                group.Clear();
 
             foreach (var (userMat, matIdx) in _activeUserMaterials)
             {
@@ -12877,7 +12911,7 @@ namespace Virtual3D.Draw
 
                 if (!bySpv.TryGetValue(spvPath, out var group))
                 {
-                    group = new System.Collections.Generic.List<(UserMaterial, uint)>();
+                    group = new System.Collections.Generic.List<(UserMaterial, uint)>(4);
                     bySpv[spvPath] = group;
                 }
                 group.Add((userMat, matIdx));
@@ -12887,6 +12921,8 @@ namespace Virtual3D.Draw
             {
                 var spvPath = kvp.Key;
                 var group = kvp.Value;
+                if (group.Count == 0)
+                    continue;
                 if (group.Count == 1)
                 {
                     draws.Add(new UserMaterialResolveDraw(spvPath, group[0].mat, group[0].matIdx, false));
@@ -12935,15 +12971,26 @@ namespace Virtual3D.Draw
 
         private static ShaderBindings ParseShaderBindings(string fragPath, UserMaterial userMat)
         {
+            string resolvedFragPath = ResourceManager.GetPath(fragPath);
+            if (!File.Exists(resolvedFragPath) && File.Exists(fragPath))
+                resolvedFragPath = fragPath;
+
+            if (File.Exists(resolvedFragPath))
+            {
+                DateTime writeUtc = File.GetLastWriteTimeUtc(resolvedFragPath);
+                lock (s_shaderBindingsCache)
+                {
+                    if (s_shaderBindingsCache.TryGetValue(resolvedFragPath, out var cached)
+                        && cached.writeUtc == writeUtc)
+                        return cached.bindings;
+                }
+            }
+
             var bindings = new ShaderBindings
             {
                 TextureBindings = new Dictionary<string, uint>(),
                 UniformBlockBinding = null
             };
-
-            string resolvedFragPath = ResourceManager.GetPath(fragPath);
-            if (!File.Exists(resolvedFragPath) && File.Exists(fragPath))
-                resolvedFragPath = fragPath;
 
             if (!File.Exists(resolvedFragPath))
             {
@@ -12955,13 +13002,18 @@ namespace Virtual3D.Draw
                     {
                         bindings.TextureBindings[kvp.Key] = (uint)tIdx++;
                     }
-                    var props = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(
-                        userMat.GetType().GetProperties(),
-                        p => System.Attribute.IsDefined(p, typeof(Virtual3D.Graphs.GraphVariableAttribute)) && p.PropertyType.Name != "Tex2D"));
-                    if (props.Count > 0)
+                    bool hasUniformProps = false;
+                    foreach (var p in userMat.GetType().GetProperties())
                     {
-                        bindings.UniformBlockBinding = (uint)tIdx;
+                        if (System.Attribute.IsDefined(p, typeof(Virtual3D.Graphs.GraphVariableAttribute))
+                            && p.PropertyType.Name != "Tex2D")
+                        {
+                            hasUniformProps = true;
+                            break;
+                        }
                     }
+                    if (hasUniformProps)
+                        bindings.UniformBlockBinding = (uint)tIdx;
                 }
                 return bindings;
             }
@@ -13024,6 +13076,14 @@ namespace Virtual3D.Draw
             {
                 Console.WriteLine($"[VulkanRasterManager] Error parsing shader bindings from {fragPath}: {ex.Message}");
             }
+
+            try
+            {
+                DateTime writeUtc = File.GetLastWriteTimeUtc(resolvedFragPath);
+                lock (s_shaderBindingsCache)
+                    s_shaderBindingsCache[resolvedFragPath] = (writeUtc, bindings);
+            }
+            catch { /* ignore cache write failures */ }
 
             return bindings;
         }

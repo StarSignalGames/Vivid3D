@@ -32,6 +32,10 @@ namespace Virtual3D.Core
         private int _fpsCount = 0;
         private int _currentFps = 0;
         public int FPS => _currentFps;
+        private bool _titleDirtyCached;
+        private string? _cachedWindowTitle;
+        private int _cachedOverlayFps = int.MinValue;
+        private string? _cachedFpsOverlayText;
         public double SplashElapsed => _splashElapsed;
 
         /// <summary>
@@ -400,13 +404,16 @@ namespace Virtual3D.Core
 
         protected override void OnUpdateFrame(FrameEventArgs args)
         {
-            // Update window title with modified indicator if dirty
-            string baseTitle = BaseTitle;
-            string targetTitle = HistoryManager.IsModified ? $"{baseTitle} *" : baseTitle;
-            if (Title != targetTitle)
+            // Update window title with modified indicator if dirty (avoid per-frame string alloc).
+            bool dirty = HistoryManager.IsModified;
+            if (dirty != _titleDirtyCached || _cachedWindowTitle == null)
             {
-                Title = targetTitle;
+                _titleDirtyCached = dirty;
+                string baseTitle = BaseTitle;
+                _cachedWindowTitle = dirty ? string.Concat(baseTitle, " *") : baseTitle;
             }
+            if (Title != _cachedWindowTitle)
+                Title = _cachedWindowTitle;
 
             base.OnUpdateFrame(args);
             ThemeMusic.Update((float)args.Time);
@@ -433,6 +440,8 @@ namespace Virtual3D.Core
                     _fpsCount = 0;
                     _fpsTimer -= 1.0;
                 }
+                EditorPerfSample.OnFrame(args.Time, _currentFps);
+                EditorProfilerCapture.OnFrame(args.Time, _currentFps);
                 return;
             }
 
@@ -508,6 +517,8 @@ namespace Virtual3D.Core
                 _fpsCount = 0;
                 _fpsTimer -= 1.0;
             }
+            EditorPerfSample.OnFrame(args.Time, _currentFps);
+            EditorProfilerCapture.OnFrame(args.Time, _currentFps);
         }
 
         private void DrawEditorFpsOverlay(Draw.Draw2D renderer)
@@ -516,7 +527,12 @@ namespace Virtual3D.Core
             if (font == null)
                 return;
 
-            string fpsText = $"FPS: {_currentFps}";
+            if (_cachedOverlayFps != _currentFps || _cachedFpsOverlayText == null)
+            {
+                _cachedOverlayFps = _currentFps;
+                _cachedFpsOverlayText = string.Concat("FPS: ", _currentFps.ToString());
+            }
+            string fpsText = _cachedFpsOverlayText;
             string? vramText = Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine();
             const float textScale = 2.8f * 0.4f;
             const float lineGap = 2f;
@@ -586,10 +602,14 @@ namespace Virtual3D.Core
             bool asyncSwapchain = !_isSplashActive;
             bool swapchainUiSignaled = false;
 
+            Profiler.BeginSampleIfCapturing("Window: Pace");
             swapchain.Pace();
+            Profiler.EndSampleIfCapturing("Window: Pace");
 
             bool editorUncapped = ProjectInfo.Mode == EngineMode.Editor && !_isSplashActive;
+            Profiler.BeginSampleIfCapturing("Window: Acquire");
             var (imageIndex, result) = swapchain.AcquireNextImage(nonBlocking: editorUncapped);
+            Profiler.EndSampleIfCapturing("Window: Acquire");
             
             if (result == Silk.NET.Vulkan.Result.ErrorOutOfDateKhr || result == Silk.NET.Vulkan.Result.ErrorSurfaceLostKhr)
             {
@@ -607,12 +627,14 @@ namespace Virtual3D.Core
             // RenderScene during RenderState. Early prepare + Mode=Editor "skip if task in flight"
             // can mark a frame prepared without recording CSM/lighting, then blit a dead directional.
 
+            Profiler.BeginSampleIfCapturing("Window: TransitionToColor");
             Vulkan.VulkanEngine.TransitionSwapchainImage(
                 imageIndex,
                 Silk.NET.Vulkan.ImageLayout.Undefined,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 asyncSwapchain,
                 new Vector4(0.04f, 0.04f, 0.04f, 1.0f));
+            Profiler.EndSampleIfCapturing("Window: TransitionToColor");
             if (_isSplashActive)
             {
                 if (_splashImage != null)
@@ -653,6 +675,7 @@ namespace Virtual3D.Core
                     if (asyncGamePresent)
                         Draw.Draw2D.SetDefaultEndSignal(swapchain.UiDrawFinishedSemaphore);
 
+                    Profiler.BeginSampleIfCapturing("Window: RenderState");
                     GetCurrentState()?.RenderState(args);
                     if (asyncGamePresent && Draw.Draw2D.TakeDefaultEndSignalUsed())
                         swapchainUiSignaled = true;
@@ -686,6 +709,7 @@ namespace Virtual3D.Core
                         if (asyncGamePresent && (waitGameUi || signalGameUi))
                             swapchainUiSignaled = true;
                     }
+                    Profiler.EndSampleIfCapturing("Window: RenderState");
                 }
                 catch (Exception ex) when (ex.Message.Contains("ErrorDeviceLost") || ex.Message.Contains("DeviceLost"))
                 {
@@ -712,18 +736,23 @@ namespace Virtual3D.Core
                 presentWaitSem = swapchain.UiDrawFinishedSemaphore;
             }
 
+            Profiler.BeginSampleIfCapturing("Window: TransitionToPresent");
             Vulkan.VulkanEngine.TransitionSwapchainImage(
                 imageIndex,
                 Silk.NET.Vulkan.ImageLayout.ColorAttachmentOptimal,
                 Silk.NET.Vulkan.ImageLayout.PresentSrcKhr,
                 asyncSwapchain,
                 waitSemaphore: presentWaitSem);
+            Profiler.EndSampleIfCapturing("Window: TransitionToPresent");
 
-            // Final transition is a sync one-time submit (GPU done, ~0.2ms). Do not
-            // pass RenderFinishedSemaphore into QueuePresent — Windows WSI vblank-paces
+            // Final transition is a sync one-time submit (CPU-joins). Do not
+            // pass a wait semaphore into QueuePresent — Windows WSI vblank-paces
             // that wait as soon as the frame has real pixels (Content Browser / 3D).
+            Profiler.BeginSampleIfCapturing("Window: Present");
             Vulkan.VulkanEngine.Swapchain.Present(imageIndex, waitOnRenderFinished: false);
+            Profiler.EndSampleIfCapturing("Window: Present");
 
+            // AfterPresent kicks deferred SceneView 3D (sampled inside SceneView / GameRenderer).
             try { AfterSwapchainPresent?.Invoke(); }
             catch (Exception ex) { Console.WriteLine($"[LightWindow] AfterSwapchainPresent: {ex.Message}"); }
 

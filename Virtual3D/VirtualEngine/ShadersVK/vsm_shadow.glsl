@@ -285,9 +285,10 @@ float vsmPointHardPcf(vec3 worldPos, VsmLightDesc ld, uint virtualRes, float rec
     vec2 centerNdc = centerMap.virtUv;
     uint face = centerMap.cubeFace;
 
-    // Uniform 1-texel step. Each tap re-resolves its own tile/page (handles tile crossing).
+    // Uniform 1-texel step, 3×3 PCF (same technique as before; was 5×5).
+    // Each tap re-resolves its own tile/page (handles tile crossing).
     float ndcStep = 1.0 / float(virtualRes);
-    int radius = 2;
+    int radius = 1;
 
     for (int y = -radius; y <= radius; ++y) {
         for (int x = -radius; x <= radius; ++x) {
@@ -378,9 +379,8 @@ float ShadowVsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
         receiverZ = vsmReceiverDepthTile2D(biasedWorldPos, ld, map.virtTile, virtualRes, vsmGlobals.tileSize);
     }
 
-    float closest = texture(uVsmDepthAtlas, map.atlasUv).r;
-
     if (debug) {
+        float closest = texture(uVsmDepthAtlas, map.atlasUv).r;
         if ((vsmGlobals.pad0 & 4u) != 0u)
             return closest;
         if ((vsmGlobals.pad0 & 2u) != 0u)

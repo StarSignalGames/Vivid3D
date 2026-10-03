@@ -245,7 +245,7 @@ namespace Virtual3D.World
                     pfx.PrepareForScenePlay();
                     pfx.BindParticleSystem(particles);
                 }
-                foreach (var child in node.Children.OfType<GraphNode>().ToList())
+                foreach (var child in node.GraphChildren.ToList())
                     Walk(child);
             }
 
@@ -274,7 +274,7 @@ namespace Virtual3D.World
                     fx.Register(particles);
                 }
 
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     Walk(child);
             }
 
@@ -305,7 +305,7 @@ namespace Virtual3D.World
                     fx.TickPlayback(dt, particles);
                 }
 
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     Walk(child);
             }
 
@@ -333,7 +333,7 @@ namespace Virtual3D.World
                     fx.DetachFromParticleSystem();
                 }
 
-                foreach (var child in node.Children.OfType<GraphNode>().ToList())
+                foreach (var child in node.GraphChildren.ToList())
                     Walk(child);
             }
 
@@ -357,7 +357,7 @@ namespace Virtual3D.World
                 else if (node is ParticleEffectInstance fx && GraphNode.IsEffectivelyVisible(fx))
                     fx.SyncGpuEmitters();
 
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     Walk(child);
             }
 
@@ -390,7 +390,7 @@ namespace Virtual3D.World
                 else if (n is ParticleEffectInstance fx)
                     fx.ApplySceneGraphVisibility(null, GraphNode.IsEffectivelyVisible(fx));
 
-                foreach (var child in n.Children.OfType<GraphNode>())
+                foreach (var child in n.GraphChildren)
                     Walk(child);
             }
 

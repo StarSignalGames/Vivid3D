@@ -1247,12 +1247,14 @@ namespace Virtual3D.Draw
         /// </summary>
         public void WaitForPresentationComplete()
         {
+            Profiler.BeginSampleIfCapturing("VK: WaitForPresentation");
             int fIdx = _lastSubmitFrameIndex;
             _rasterManager?.WaitForFrameGpuComplete(fIdx);
             if (!SkipRaytracePass)
                 VulkanRTManager.Current?.WaitForPostProcessGpuComplete(fIdx);
             if (DeferPresentationSemaphoreSignal())
                 _currentUpscaler?.WaitForGpuComplete(fIdx);
+            Profiler.EndSampleIfCapturing("VK: WaitForPresentation");
         }
 
         private int _lastSubmitFrameIndex;
@@ -1424,8 +1426,15 @@ namespace Virtual3D.Draw
 
             private void RenderAfterInFlightGate(VulkanRTManager rt, CameraComponent camera, GameGraph graph)
             {
+                if (Profiler.CaptureActive)
+                {
+                    Profiler.SetContext("Mode", ProjectInfo.IsPlaySession ? "Playing" : "Editor");
+                    Profiler.SetContext("SceneView", "active");
+                }
+
                 if (_activeRenderTask != null)
                 {
+                    Profiler.BeginSampleIfCapturing("CPU: WaitPrevRenderTask");
                     try
                     {
                         _activeRenderTask.Wait();
@@ -1437,6 +1446,7 @@ namespace Virtual3D.Draw
                         var root = ex is AggregateException ae ? ae.GetBaseException() : ex;
                         Console.WriteLine($"[GameRenderer] Previous render task failed: {root.GetType().Name}: {root.Message}");
                     }
+                    Profiler.EndSampleIfCapturing("CPU: WaitPrevRenderTask");
                     _activeRenderTask = null;
                 }
 
@@ -1453,6 +1463,7 @@ namespace Virtual3D.Draw
                 // flickered less.
                 if (!SkipRaytracePass && !GameManager.CineExportInProgress)
                 {
+                    Profiler.BeginSampleIfCapturing("CPU: WaitAllGpuSlots");
                     try
                     {
                         WaitForAllGpuSlotsComplete();
@@ -1461,6 +1472,7 @@ namespace Virtual3D.Draw
                     {
                         Console.WriteLine($"[GameRenderer] Editor GPU wait: {ex.Message}");
                     }
+                    Profiler.EndSampleIfCapturing("CPU: WaitAllGpuSlots");
                 }
 
             // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
@@ -1546,7 +1558,9 @@ namespace Virtual3D.Draw
 
             if (graph != null)
             {
+                Profiler.BeginSampleIfCapturing("CPU: UpdateAnimationMatrices");
                 graph.UpdateAnimationMatrices();
+                Profiler.EndSampleIfCapturing("CPU: UpdateAnimationMatrices");
 
                 bool structureDirty = graph.StructureDirty;
                 bool graphDirty = graph.IsDirty;
@@ -1554,7 +1568,9 @@ namespace Virtual3D.Draw
                     graph.IsDirty = false;
 
                 // Sync animated transforms / skeletal state into ECS every frame (cheap).
+                Profiler.BeginSampleIfCapturing("CPU: BakeToECS");
                 graph.BakeToECS(_ecsWorld.Registry);
+                Profiler.EndSampleIfCapturing("CPU: BakeToECS");
 
                 if (structureDirty)
                 {
@@ -1568,6 +1584,7 @@ namespace Virtual3D.Draw
 
                 if (_dirtyBakeFrames > 0)
                 {
+                    Profiler.BeginSampleIfCapturing("CPU: Prewarm/BakeGpu");
                     if (ProjectInfo.Mode == EngineMode.Editor)
                     {
                         // BakeToECS already ran this frame. A full Bake() GPU-stalls both
@@ -1578,17 +1595,24 @@ namespace Virtual3D.Draw
                     {
                         Bake(graph);
                     }
+                    Profiler.EndSampleIfCapturing("CPU: Prewarm/BakeGpu");
                     _dirtyBakeFrames--;
                 }
             }
 
+            Profiler.BeginSampleIfCapturing("CPU: PrewarmRenderGpu");
             PrewarmRenderGpuResources(_ecsWorld.Registry);
+            Profiler.EndSampleIfCapturing("CPU: PrewarmRenderGpu");
 
             // 1. Perform ECS culling and updates synchronously on Gameplay/Main thread
+            Profiler.BeginSampleIfCapturing("CPU: ECSWorld.Render");
             _ecsWorld.Render(camera);
+            Profiler.EndSampleIfCapturing("CPU: ECSWorld.Render");
 
             // Update bone matrices (must be done after waiting because bone buffer is shared)
+            Profiler.BeginSampleIfCapturing("CPU: UpdateBoneMatrices");
             rt.UpdateBoneMatrices(_ecsWorld.Registry);
+            Profiler.EndSampleIfCapturing("CPU: UpdateBoneMatrices");
 
             // After raster manager exists: freeze VFX to the same graph pose BakeToECS just
             // copied into ECS. The render task must not re-read the live graph.
@@ -1811,12 +1835,17 @@ namespace Virtual3D.Draw
 
         private void ExecuteRenderPipeline(VulkanRTManager rt, RenderFrameSnapshot snapshot, CameraComponent camera, bool record, int submitFrameIdx)
         {
+            Profiler.BeginSampleIfCapturing("VK: ExecuteRenderPipeline");
+            try
+            {
             // Pre-wait may still be blocking on the raster/PP fences from a background thread.
             // Await it here so RenderECS/DispatchPostProcessing can safely Wait+Reset those fences.
             if (_framePreWaitTask != null)
             {
+                Profiler.BeginSampleIfCapturing("VK: PreWaitFences");
                 _framePreWaitTask.Wait();
                 _framePreWaitTask = null;
+                Profiler.EndSampleIfCapturing("VK: PreWaitFences");
             }
 
             bool needsFullRtPass = snapshot.HasAnyRTNodes && !SkipRaytracePass;
@@ -1863,6 +1892,7 @@ namespace Virtual3D.Draw
             // RT pass shares VulkanRTManager with raster (textures/meshes/pipeline) — never record both in parallel.
             bool serialRecord = snapshot.HasSkeletalNodes || UseOverlappedGameRendering || needsFullRtPass || SkipRaytracePass;
             bool recordedRaster = false;
+            Profiler.BeginSampleIfCapturing("VK: RecordPass");
             if (serialRecord)
             {
                 recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
@@ -1892,6 +1922,14 @@ namespace Virtual3D.Draw
                 System.Threading.Tasks.Task.WaitAll(recordRasterTask, recordRTTask);
             }
 
+            bool runPostProcess = NeedsSeparatePostProcessPass;
+            if (!SkipRaytracePass && runPostProcess)
+            {
+                // Separate PP CB must wait on the raster timeline before signaling PP complete.
+                rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: false, record: true, frameIdx: submitFrameIdx);
+            }
+            Profiler.EndSampleIfCapturing("VK: RecordPass");
+
             if (SkipRaytracePass)
             {
                 // Only submit when RenderECS actually recorded (not GPU-busy skip).
@@ -1900,13 +1938,7 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            bool runPostProcess = NeedsSeparatePostProcessPass;
-            if (runPostProcess)
-            {
-                // Separate PP CB must wait on the raster timeline before signaling PP complete.
-                rt.DispatchPostProcessing(snapshot.PostProcesses, camera, needsFullRtPass, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.CamForward, submit: false, record: true, frameIdx: submitFrameIdx);
-            }
-
+            Profiler.BeginSampleIfCapturing("VK: Submit");
             // Sequentially submit recorded command buffers in strict Vulkan semaphore sequence
             // 1. Submit Rasterizer
             Rm?.SubmitECS();
@@ -1925,6 +1957,12 @@ namespace Virtual3D.Draw
 
             // 4. Upscaling Dispatch
             TryDispatchUpscaler(rt, snapshot.Jitter, allowNativeUpscalers: ProjectInfo.Mode != EngineMode.Editor);
+            Profiler.EndSampleIfCapturing("VK: Submit");
+            }
+            finally
+            {
+                Profiler.EndSampleIfCapturing("VK: ExecuteRenderPipeline");
+            }
         }
 
         private static bool _warnedTsrPresentFormat;

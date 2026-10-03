@@ -147,11 +147,10 @@ vec4 sampleFroxelMatched(sampler3D froxel, sampler2D depthTex, vec2 fragUV, floa
 }
 
 // L_world: unit vector from sample position toward the light.
-float spotConeAttenuation(vec3 L_world, vec3 lightDirection, float innerAngleDeg, float outerAngleDeg) {
-    float cosOuter = cos(outerAngleDeg * (PI / 180.0));
-    float cosInner = cos(innerAngleDeg * (PI / 180.0));
-    float cosAngle = dot(-L_world, normalize(lightDirection));
-    return clamp((cosAngle - cosOuter) / max(cosInner - cosOuter, 0.001), 0.0, 1.0);
+// innerCos/outerCos are cos(cone angles) uploaded from CPU (not degrees).
+float spotConeAttenuation(vec3 L_world, vec3 lightDirection, float innerCos, float outerCos) {
+    float cosAngle = dot(-L_world, lightDirection);
+    return clamp((cosAngle - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);
 }
 
 // Must match RTLight struct in C# (layout sequential). Type: 0=Point, 1=Directional, 2=Spot
@@ -164,8 +163,8 @@ struct RTLight {
     float Range;
     vec3  Direction;
     int   Type;
-    float InnerAngle;
-    float OuterAngle;
+    float InnerAngle;   // cos(inner cone) — degrees converted on CPU upload
+    float OuterAngle;   // cos(outer cone)
     int   ShadowMapIdx;
     int   IsVolumetric;
     int   HasSpecular;

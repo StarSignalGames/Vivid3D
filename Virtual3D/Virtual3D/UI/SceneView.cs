@@ -587,7 +587,7 @@ namespace VirtualEditor.UI
                     pfx.PrepareForScenePlay();
                     pfx.BindParticleSystem(particles);
                 }
-                foreach (var child in node.Children.OfType<GraphNode>())
+                foreach (var child in node.GraphChildren)
                     Walk(child);
             }
 
@@ -1506,9 +1506,9 @@ namespace VirtualEditor.UI
                 if (ProjectInfo.CurrentRunMode != RunMode.Playing)
                 {
                     // Draw camera icons
-                    var cameras = new List<CameraComponent>();
-                    FindCamerasInGraph(EditorGlobals.CurrentGraph, cameras);
-                    foreach (var cam in cameras)
+                    _iconCamerasScratch.Clear();
+                    FindCamerasInGraph(EditorGlobals.CurrentGraph, _iconCamerasScratch);
+                    foreach (var cam in _iconCamerasScratch)
                     {
                         if (cam.Owner == null) continue;
                         Vector2 screenPos = ProjectToScreen(cam.Owner.WorldPosition, activeCam, viewportSize);
@@ -1519,9 +1519,9 @@ namespace VirtualEditor.UI
                     }
 
                     // Draw light icons
-                    var lights = new List<GameLight3D>();
-                    FindLightsInGraph(EditorGlobals.CurrentGraph, lights);
-                    foreach (var light in lights)
+                    _iconLightsScratch.Clear();
+                    FindLightsInGraph(EditorGlobals.CurrentGraph, _iconLightsScratch);
+                    foreach (var light in _iconLightsScratch)
                     {
                         if (light.Owner == null) continue;
                         Vector2 screenPos = ProjectToScreen(light.Owner.WorldPosition, activeCam, viewportSize);
@@ -1531,9 +1531,9 @@ namespace VirtualEditor.UI
                         DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Light128, ProceduralIcons.Light128Content, tint);
                     }
 
-                    var transforms = new List<TransformNode>();
-                    FindTransformNodesInGraph(EditorGlobals.CurrentGraph, transforms);
-                    foreach (var transform in transforms)
+                    _iconTransformsScratch.Clear();
+                    FindTransformNodesInGraph(EditorGlobals.CurrentGraph, _iconTransformsScratch);
+                    foreach (var transform in _iconTransformsScratch)
                     {
                         Vector2 screenPos = ProjectToScreen(transform.WorldPosition, activeCam, viewportSize);
                         if (screenPos == Vector2.Zero) continue;
@@ -1543,9 +1543,9 @@ namespace VirtualEditor.UI
                     }
 
                     // Draw sound icons
-                    var sounds = new List<SoundNode>();
-                    FindSoundNodesInGraph(EditorGlobals.CurrentGraph, sounds);
-                    foreach (var sound in sounds)
+                    _iconSoundsScratch.Clear();
+                    FindSoundNodesInGraph(EditorGlobals.CurrentGraph, _iconSoundsScratch);
+                    foreach (var sound in _iconSoundsScratch)
                     {
                         Vector2 screenPos = ProjectToScreen(sound.WorldPosition, activeCam, viewportSize);
                         if (screenPos == Vector2.Zero) continue;
@@ -1793,55 +1793,91 @@ namespace VirtualEditor.UI
         }
 
         private List<GraphNode> _cameraFrustumNodes = new List<GraphNode>();
+        private readonly List<CameraComponent> _iconCamerasScratch = new(32);
+        private readonly List<GameLight3D> _iconLightsScratch = new(64);
+        private readonly List<TransformNode> _iconTransformsScratch = new(64);
+        private readonly List<SoundNode> _iconSoundsScratch = new(32);
+        private CameraComponent? _frustumSourceCam;
+        private float _frustumCachedFov, _frustumCachedAspect, _frustumCachedNear, _frustumCachedFar;
+        private static readonly List<Vertex> s_frustumVertsScratch = new(256);
+        private static readonly List<uint> s_frustumIdxScratch = new(512);
+
+        private void ClearFrustumGizmos()
+        {
+            if (EditorGlobals.CurrentGraph == null) return;
+            foreach (var node in _cameraFrustumNodes)
+                EditorGlobals.CurrentGraph.GizmoRoots.Remove(node);
+            _cameraFrustumNodes.Clear();
+            _frustumSourceCam = null;
+        }
 
         private void UpdateCameraFrustums()
         {
             if (EditorGlobals.CurrentGraph == null) return;
 
-            // Remove existing frustum nodes from GizmoRoots
-            foreach (var node in _cameraFrustumNodes)
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing)
             {
-                EditorGlobals.CurrentGraph.GizmoRoots.Remove(node);
+                ClearFrustumGizmos();
+                return;
             }
-            _cameraFrustumNodes.Clear();
 
-            // Only show frustums if not playing
-            if (ProjectInfo.CurrentRunMode == RunMode.Playing) return;
+            CameraComponent? selectedCam = null;
+            if (EditorGlobals.SelectedNode != null)
+                selectedCam = EditorGlobals.SelectedNode.GetComponent<CameraComponent>();
 
-            // Find all cameras in the graph and create frustum meshes
-            var cameras = new List<CameraComponent>();
-            FindCamerasInGraph(EditorGlobals.CurrentGraph, cameras);
-
-            foreach (var cam in cameras)
+            if (selectedCam == null || selectedCam.Owner == null)
             {
-                // Only draw frustum debug lines for the selected camera.
-                if (EditorGlobals.SelectedNode == null || cam.Owner != EditorGlobals.SelectedNode)
-                    continue;
+                ClearFrustumGizmos();
+                return;
+            }
 
-                // Create a transient node for the frustum representation
-                var frustumNode = new GraphNode
+            bool meshDirty = _frustumSourceCam != selectedCam
+                || _cameraFrustumNodes.Count == 0
+                || Math.Abs(_frustumCachedFov - selectedCam.FieldOfView) > 1e-4f
+                || Math.Abs(_frustumCachedAspect - selectedCam.AspectRatio) > 1e-5f
+                || Math.Abs(_frustumCachedNear - selectedCam.NearPlane) > 1e-5f
+                || Math.Abs(_frustumCachedFar - selectedCam.FarPlane) > 1e-3f;
+
+            GraphNode frustumNode;
+            if (_cameraFrustumNodes.Count == 0)
+            {
+                frustumNode = new GraphNode
                 {
-                    Name = $"Frustum_{cam.Owner?.Name ?? "Cam"}",
-                    LocalPosition = cam.Owner?.WorldPosition ?? Vector3.Zero,
-                    LocalRotation = cam.Owner?.WorldRotation ?? Matrix4.Identity,
+                    Name = "Frustum_SelectedCam",
                     IsEditorTransient = true
                 };
-
                 var meshComp = frustumNode.AddComponent<StaticMeshComponent>();
-                meshComp.Mesh = CreateFrustumMesh(cam);
                 meshComp.Material = new MaterialPBR
                 {
                     AlbedoColor = new Vector4(0.2f, 0.8f, 0.2f, 1.0f),
                     Roughness = 0.5f,
                     Metallic = 0.0f
                 };
-
-                // Sync world transform
-                frustumNode.UpdateWorldTransform(Matrix4.Identity);
-
                 _cameraFrustumNodes.Add(frustumNode);
                 EditorGlobals.CurrentGraph.GizmoRoots.Add(frustumNode);
             }
+            else
+            {
+                frustumNode = _cameraFrustumNodes[0];
+                if (!EditorGlobals.CurrentGraph.GizmoRoots.Contains(frustumNode))
+                    EditorGlobals.CurrentGraph.GizmoRoots.Add(frustumNode);
+            }
+
+            if (meshDirty)
+            {
+                var meshComp = frustumNode.GetComponent<StaticMeshComponent>();
+                if (meshComp != null)
+                    meshComp.Mesh = CreateFrustumMesh(selectedCam);
+                _frustumSourceCam = selectedCam;
+                _frustumCachedFov = selectedCam.FieldOfView;
+                _frustumCachedAspect = selectedCam.AspectRatio;
+                _frustumCachedNear = selectedCam.NearPlane;
+                _frustumCachedFar = selectedCam.FarPlane;
+            }
+
+            frustumNode.LocalPosition = selectedCam.Owner.WorldPosition;
+            frustumNode.LocalRotation = selectedCam.Owner.WorldRotation;
+            frustumNode.UpdateWorldTransform(Matrix4.Identity);
         }
 
         private void FindCamerasInGraph(GameGraph graph, List<CameraComponent> list)
@@ -1860,7 +1896,7 @@ namespace VirtualEditor.UI
             {
                 list.Add(cam);
             }
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 FindCamerasInNode(child, list);
             }
@@ -1868,8 +1904,10 @@ namespace VirtualEditor.UI
 
         private static Mesh CreateFrustumMesh(CameraComponent cam)
         {
-            var vertices = new List<Vertex>();
-            var indices = new List<uint>();
+            var vertices = s_frustumVertsScratch;
+            var indices = s_frustumIdxScratch;
+            vertices.Clear();
+            indices.Clear();
 
             float fovRad = MathHelper.DegreesToRadians(cam.FieldOfView);
             float nearHeight = 2.0f * cam.NearPlane * (float)Math.Tan(fovRad * 0.5f);
@@ -2980,7 +3018,7 @@ namespace VirtualEditor.UI
                 {
                     list.Add(node);
                 }
-                CollectSelectableNodes(node.Children.OfType<GraphNode>(), list);
+                CollectSelectableNodes(node.GraphChildren, list);
             }
         }
 
@@ -3751,7 +3789,7 @@ namespace VirtualEditor.UI
             {
                 list.Add(light);
             }
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 FindLightsInNode(child, list);
             }
@@ -3770,7 +3808,7 @@ namespace VirtualEditor.UI
         {
             if (node is TransformNode transform)
                 list.Add(transform);
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 FindTransformNodesInNode(child, list);
         }
 
@@ -3787,7 +3825,7 @@ namespace VirtualEditor.UI
         {
             if (node is SoundNode sound)
                 list.Add(sound);
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
                 FindSoundNodesInNode(child, list);
         }
 
@@ -4393,6 +4431,7 @@ namespace VirtualEditor.UI
             {
                 TryApplySelectionOutline(_useDx12Deferred, _rt, cam);
                 bool kicked;
+                // Wait/bake/cull samples live inside GameRenderer when F9 capture is active.
                 if (_useDx12Deferred && _dxCtx != null)
                 {
                     GameRenderer.Render(_dxCtx, cam, graph);

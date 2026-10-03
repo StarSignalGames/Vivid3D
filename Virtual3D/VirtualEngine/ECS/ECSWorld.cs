@@ -13,6 +13,8 @@ namespace Virtual3D.ECS
         private List<int> _visibleEntities = new List<int>(1024);
         public System.Collections.Generic.IReadOnlyList<int> VisibleEntities => _visibleEntities;
         private List<int> _activeLights = new List<int>(16);
+        private readonly Frustum _frustum = new Frustum();
+        private Comparison<int>? _sortByMeshId;
 
         public ECSWorld() {}
 
@@ -45,8 +47,7 @@ namespace Virtual3D.ECS
             _visibleEntities.Clear();
             _activeLights.Clear();
             
-            var frustum = new Frustum();
-            frustum.Extract(camera.GetViewMatrix() * camera.GetProjectionMatrix());
+            _frustum.Extract(camera.GetViewMatrix() * camera.GetProjectionMatrix());
             
             for (int i = 0; i < Registry.EntityCount; i++)
             {
@@ -70,7 +71,7 @@ namespace Virtual3D.ECS
                             renderable.WorldAABB = mesh.LocalAABB.Transform(Registry.Transforms[i].WorldMatrix);
                         }
 
-                        bool isVisible = frustum.Intersects(Registry.Renderables[i].WorldAABB);
+                        bool isVisible = _frustum.Intersects(Registry.Renderables[i].WorldAABB);
                         Registry.Renderables[i].IsVisible = isVisible;
                         if (isVisible)
                         {
@@ -91,7 +92,7 @@ namespace Virtual3D.ECS
 
             // 2. Sorting (Minimize State Changes)
             // Sort by Mesh to allow for efficient batching in VulkanRasterManager
-            _visibleEntities.Sort((a, b) => 
+            _sortByMeshId ??= (a, b) =>
             {
                 var meshA = Registry.Renderables[a].Mesh;
                 var meshB = Registry.Renderables[b].Mesh;
@@ -99,7 +100,8 @@ namespace Virtual3D.ECS
                 if (meshA == null) return -1;
                 if (meshB == null) return 1;
                 return meshA.MeshId.CompareTo(meshB.MeshId);
-            });
+            };
+            _visibleEntities.Sort(_sortByMeshId);
         }
     }
 }

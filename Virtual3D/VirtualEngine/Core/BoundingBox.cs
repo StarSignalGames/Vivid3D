@@ -1,5 +1,8 @@
 using OpenTK.Mathematics;
 using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Virtual3D.Core
 {
@@ -29,16 +32,70 @@ namespace Virtual3D.Core
 
         public BoundingBox Transform(Matrix4 matrix)
         {
-            Vector3[] corners = GetCorners();
-            Vector3 min = Vector3.TransformPosition(corners[0], matrix);
-            Vector3 max = min;
-            for (int i = 1; i < 8; i++)
+            // Transform the 8 corners without allocating GetCorners().
+            // Same result as the prior Vector3.TransformPosition path.
+            float m11 = matrix.M11, m12 = matrix.M12, m13 = matrix.M13;
+            float m21 = matrix.M21, m22 = matrix.M22, m23 = matrix.M23;
+            float m31 = matrix.M31, m32 = matrix.M32, m33 = matrix.M33;
+            float m41 = matrix.M41, m42 = matrix.M42, m43 = matrix.M43;
+
+            if (Sse.IsSupported)
+                return TransformSimd(m11, m12, m13, m21, m22, m23, m31, m32, m33, m41, m42, m43);
+
+            float minX = float.PositiveInfinity, minY = float.PositiveInfinity, minZ = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity, maxZ = float.NegativeInfinity;
+
+            for (int i = 0; i < 8; i++)
             {
-                Vector3 p = Vector3.TransformPosition(corners[i], matrix);
-                min = Vector3.ComponentMin(min, p);
-                max = Vector3.ComponentMax(max, p);
+                float x = (i & 1) == 0 ? Min.X : Max.X;
+                float y = (i & 2) == 0 ? Min.Y : Max.Y;
+                float z = (i & 4) == 0 ? Min.Z : Max.Z;
+
+                float px = x * m11 + y * m21 + z * m31 + m41;
+                float py = x * m12 + y * m22 + z * m32 + m42;
+                float pz = x * m13 + y * m23 + z * m33 + m43;
+
+                if (px < minX) minX = px; if (px > maxX) maxX = px;
+                if (py < minY) minY = py; if (py > maxY) maxY = py;
+                if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
             }
-            return new BoundingBox(min, max);
+
+            return new BoundingBox(new Vector3(minX, minY, minZ), new Vector3(maxX, maxY, maxZ));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private BoundingBox TransformSimd(
+            float m11, float m12, float m13,
+            float m21, float m22, float m23,
+            float m31, float m32, float m33,
+            float m41, float m42, float m43)
+        {
+            Vector128<float> col0 = Vector128.Create(m11, m12, m13, 0f);
+            Vector128<float> col1 = Vector128.Create(m21, m22, m23, 0f);
+            Vector128<float> col2 = Vector128.Create(m31, m32, m33, 0f);
+            Vector128<float> col3 = Vector128.Create(m41, m42, m43, 0f);
+
+            Vector128<float> minV = Vector128.Create(float.PositiveInfinity);
+            Vector128<float> maxV = Vector128.Create(float.NegativeInfinity);
+
+            for (int i = 0; i < 8; i++)
+            {
+                float x = (i & 1) == 0 ? Min.X : Max.X;
+                float y = (i & 2) == 0 ? Min.Y : Max.Y;
+                float z = (i & 4) == 0 ? Min.Z : Max.Z;
+
+                Vector128<float> p = col3;
+                p = Sse.Add(p, Sse.Multiply(col0, Vector128.Create(x)));
+                p = Sse.Add(p, Sse.Multiply(col1, Vector128.Create(y)));
+                p = Sse.Add(p, Sse.Multiply(col2, Vector128.Create(z)));
+
+                minV = Sse.Min(minV, p);
+                maxV = Sse.Max(maxV, p);
+            }
+
+            return new BoundingBox(
+                new Vector3(minV.GetElement(0), minV.GetElement(1), minV.GetElement(2)),
+                new Vector3(maxV.GetElement(0), maxV.GetElement(1), maxV.GetElement(2)));
         }
 
         public void Merge(BoundingBox other)

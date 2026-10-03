@@ -30,7 +30,9 @@ namespace Virtual3D.Draw
         [FieldOffset(156)] public float Range;
         [FieldOffset(160)] public Vector3 Direction;
         [FieldOffset(172)] public int Type;
+        /// <summary>cos(inner cone angle). Degrees are converted at upload time.</summary>
         [FieldOffset(176)] public float InnerAngle;
+        /// <summary>cos(outer cone angle). Degrees are converted at upload time.</summary>
         [FieldOffset(180)] public float OuterAngle;
         [FieldOffset(184)] public int ShadowMapIdx;
         [FieldOffset(188)] public int IsVolumetric;
@@ -4076,6 +4078,13 @@ namespace Virtual3D.Draw
                 int atlas = Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
                 invRes = 1.0f / Math.Max(shadowResolution, atlas);
             }
+            // Shaders expect cos(inner/outer) and a unit direction (spot cone + dir lights).
+            float innerRad = innerAngle * (MathF.PI / 180f);
+            float outerRad = outerAngle * (MathF.PI / 180f);
+            Vector3 dir = direction;
+            float dirLenSq = dir.LengthSquared;
+            if (dirLenSq > 1e-12f)
+                dir *= 1f / MathF.Sqrt(dirLenSq);
             return new RTLight
             {
                 ShadowView = shadowView,
@@ -4084,10 +4093,10 @@ namespace Virtual3D.Draw
                 Intensity = intensity,
                 Color = color,
                 Range = range,
-                Direction = direction,
+                Direction = dir,
                 Type = (int)type,
-                InnerAngle = innerAngle,
-                OuterAngle = outerAngle,
+                InnerAngle = MathF.Cos(innerRad),
+                OuterAngle = MathF.Cos(outerRad),
                 ShadowMapIdx = shadowMapIdx,
                 IsVolumetric = enableVolumetric ? 1 : 0,
                 HasSpecular = hasSpecular ? 1 : 0,

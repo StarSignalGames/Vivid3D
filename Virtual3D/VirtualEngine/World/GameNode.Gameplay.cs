@@ -14,7 +14,7 @@ namespace Virtual3D.World
         /// <summary>First descendant of type <typeparamref name="T"/> (depth-first), or null.</summary>
         public T? FindChild<T>() where T : GraphNode
         {
-            foreach (var child in Children.OfType<GraphNode>())
+            foreach (var child in GraphChildren)
             {
                 if (child is T match) return match;
                 var nested = (child as GameNode)?.FindChild<T>() ?? FindChildIn<T>(child);
@@ -25,7 +25,7 @@ namespace Virtual3D.World
 
         private static T? FindChildIn<T>(GraphNode node) where T : GraphNode
         {
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 if (child is T match) return match;
                 var nested = FindChildIn<T>(child);
@@ -44,7 +44,7 @@ namespace Virtual3D.World
 
         private static void CollectChildrenRecursive<T>(GraphNode node, List<T> list) where T : GraphNode
         {
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 if (child is T match) list.Add(match);
                 CollectChildrenRecursive(child, list);
@@ -54,7 +54,7 @@ namespace Virtual3D.World
         public GraphNode? FindChildByName(string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
-            foreach (var child in Children.OfType<GraphNode>())
+            foreach (var child in GraphChildren)
             {
                 if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
                     return child;
@@ -70,7 +70,7 @@ namespace Virtual3D.World
 
         private static GraphNode? FindChildByNameIn(GraphNode node, string name)
         {
-            foreach (var child in node.Children.OfType<GraphNode>())
+            foreach (var child in node.GraphChildren)
             {
                 if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
                     return child;
@@ -85,7 +85,7 @@ namespace Virtual3D.World
         {
             var own = GetComponent<T>();
             if (own != null) return own;
-            foreach (var child in Children.OfType<GraphNode>())
+            foreach (var child in GraphChildren)
             {
                 if (child is GameNode gn)
                 {

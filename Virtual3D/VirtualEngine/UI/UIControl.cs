@@ -391,13 +391,22 @@ namespace Virtual3D.UI
             base.RemoveChild(child);
         }
 
+        // Per-instance scratch for ClearChildren / ReplaceChildren (mutation-safe, no ToList).
+        private List<UIControl>? _childrenScratch;
+
         public override void ClearChildren()
         {
-            foreach (var child in Children.ToList())
+            _childrenScratch ??= new List<UIControl>(16);
+            _childrenScratch.Clear();
+            for (int i = 0; i < Children.Count; i++)
+                _childrenScratch.Add(Children[i]);
+            for (int i = 0; i < _childrenScratch.Count; i++)
             {
+                var child = _childrenScratch[i];
                 child.Dispose();
                 RemoveChild(child);
             }
+            _childrenScratch.Clear();
         }
 
         public virtual Matrix4 GetLocalMatrix()
@@ -452,11 +461,17 @@ namespace Virtual3D.UI
         public virtual void ReplaceChildren(IEnumerable<UIControl> newChildren)
         {
             // Dispose of old children first
-            foreach (var child in Children.ToList())
+            _childrenScratch ??= new List<UIControl>(16);
+            _childrenScratch.Clear();
+            for (int i = 0; i < Children.Count; i++)
+                _childrenScratch.Add(Children[i]);
+            for (int i = 0; i < _childrenScratch.Count; i++)
             {
+                var child = _childrenScratch[i];
                 child.Dispose();
                 RemoveChild(child);
             }
+            _childrenScratch.Clear();
             // Batch add new children
             foreach (var child in newChildren)
             {

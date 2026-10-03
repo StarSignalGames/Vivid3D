@@ -36,7 +36,23 @@ namespace Virtual3D.UI
             public PropertyRowBackground? Background { get; set; }
             public int VectorIndex { get; set; } = -1; // For Vector types
             public Type? TypeOverride { get; set; }
+            /// <summary>Last value written into the control (skip redundant Convert/UI work).</summary>
+            public object? LastSyncedValue;
+            public bool LastSyncedMixed;
+            public bool HasLastSynced;
         }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> s_displayNameCache = new();
+
+        private static string FormatDisplayName(string name)
+            => s_displayNameCache.GetOrAdd(name, static n => Regex.Replace(n, "([a-z])([A-Z])", "$1 $2"));
+
+        private static string FormatDisplayNameLower(string name)
+            => s_displayNameCache.GetOrAdd(name + "\0lower", static key =>
+            {
+                string n = key.Substring(0, key.Length - "\0lower".Length);
+                return Regex.Replace(n, "([a-z])([A-Z])", "$1 $2").ToLowerInvariant();
+            });
 
         private class PropertyData
         {
@@ -777,8 +793,8 @@ namespace Virtual3D.UI
                 var visibleProps = GetInteractionEditorProperties(interaction).ToList();
                 foreach (var prop in visibleProps)
                 {
-                    string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter))
+                    string formattedName = FormatDisplayNameLower(prop.Name);
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter))
                         continue;
 
                     // Base Interaction-category fields (e.g. Collider For Player) sit with GraphNode's Interaction section.
@@ -1226,6 +1242,19 @@ namespace Virtual3D.UI
                 if (binder.VectorIndex >= 0 && !isMixed)
                     isMixed = IsVectorComponentMixed(binder.Property, binder.VectorIndex);
 
+                // Skip UI writes when the displayed value has not changed since last sync.
+                if (binder.HasLastSynced
+                    && binder.LastSyncedMixed == isMixed
+                    && ValuesEqual(binder.LastSyncedValue, val)
+                    && GameUI.MouseLockedControl != binder.Slider
+                    && !IsControlOrChildrenFocused(binder.Control))
+                {
+                    continue;
+                }
+                binder.LastSyncedValue = val;
+                binder.LastSyncedMixed = isMixed;
+                binder.HasLastSynced = true;
+
                 bool keepMaterialPreview = binder.Control is AssetPreviewControl matPreview
                     && binder.Property.Name == "Material"
                     && (matPreview.IgnoreSyncFrames > 0 || _materialAssignCooldown > 0);
@@ -1526,8 +1555,8 @@ namespace Virtual3D.UI
                     if (_target is IDynamicProperties dp && !dp.IsPropertyVisible(prop.Name)) continue;
                     if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
 
-                    string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                    string formattedName = FormatDisplayNameLower(prop.Name);
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
 
                     keys.Add(GetPropertyVisibilityKey(_target, prop.Name));
                 }
@@ -1554,8 +1583,8 @@ namespace Virtual3D.UI
                             if (compTypeHasShowInEditor && !Attribute.IsDefined(prop, typeof(ShowInEditorAttribute)) && !Attribute.IsDefined(prop, typeof(UserPropertyAttribute))) continue;
                             if (comp is IDynamicProperties compDynamic && !compDynamic.IsPropertyVisible(prop.Name)) continue;
 
-                            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                            string formattedName = FormatDisplayNameLower(prop.Name);
+                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
 
                             keys.Add(GetPropertyVisibilityKey(comp, prop.Name));
                         }
@@ -1569,8 +1598,8 @@ namespace Virtual3D.UI
                     {
                         foreach (var prop in GetInteractionEditorProperties(interaction))
                         {
-                            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                            string formattedName = FormatDisplayNameLower(prop.Name);
+                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
                             keys.Add(GetPropertyVisibilityKey(interaction, prop.Name));
                         }
                     }
@@ -1580,8 +1609,8 @@ namespace Virtual3D.UI
             {
                 foreach (var prop in _manualProperties)
                 {
-                    string formattedSearch = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                    string formattedSearch = FormatDisplayNameLower(prop.Name);
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
                     keys.Add($"manual:{prop.Name}");
                 }
             }
@@ -1679,8 +1708,8 @@ namespace Virtual3D.UI
                     if (Attribute.IsDefined(prop, typeof(HideInEditorAttribute))) continue;
 
                     // Search Filter
-                    string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                    string formattedName = FormatDisplayNameLower(prop.Name);
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
 
                     var data = new PropertyData { Name = prop.Name, Info = prop, PropertyType = prop.PropertyType };
                     
@@ -1735,8 +1764,8 @@ namespace Virtual3D.UI
                             if (comp is IDynamicProperties compDynamic && !compDynamic.IsPropertyVisible(prop.Name)) continue;
 
                             // Search Filter
-                            string formattedName = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                            string formattedName = FormatDisplayNameLower(prop.Name);
+                            if (!string.IsNullOrEmpty(_searchFilter) && !formattedName.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
 
                             var data = new PropertyData 
                             { 
@@ -1777,8 +1806,8 @@ namespace Virtual3D.UI
                 foreach (var prop in _manualProperties)
                 {
                     // Search Filter
-                    string formattedSearch = Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2").ToLower();
-                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLower().Contains(_searchFilter)) continue;
+                    string formattedSearch = FormatDisplayNameLower(prop.Name);
+                    if (!string.IsNullOrEmpty(_searchFilter) && !formattedSearch.Contains(_searchFilter) && !prop.Name.ToLowerInvariant().Contains(_searchFilter)) continue;
 
                     var data = new PropertyData 
                     { 
@@ -1914,6 +1943,11 @@ namespace Virtual3D.UI
             return null;
         }
 
+        private object? _bannerCaptionSource;
+        private int _bannerCaptionExtras = int.MinValue;
+        private string? _bannerCaptionInstanceName;
+        private string? _bannerCaptionCached;
+
         private void RefreshTargetBanner()
         {
             if (_targetBanner == null)
@@ -1921,23 +1955,37 @@ namespace Virtual3D.UI
 
             object? source = _target ?? BannerSource;
             int extras = _extraTargets.Count;
-            _targetBanner.SetCaption(FormatTargetCaption(source, extras));
+            string? instanceName = source != null ? TryGetInstanceName(source) : null;
+            if (ReferenceEquals(source, _bannerCaptionSource)
+                && extras == _bannerCaptionExtras
+                && string.Equals(instanceName, _bannerCaptionInstanceName, StringComparison.Ordinal)
+                && _bannerCaptionCached != null)
+            {
+                return; // SetCaption already applied; caption unchanged
+            }
+
+            string caption = FormatTargetCaption(source, extras, instanceName);
+            _bannerCaptionSource = source;
+            _bannerCaptionExtras = extras;
+            _bannerCaptionInstanceName = instanceName;
+            _bannerCaptionCached = caption;
+            _targetBanner.SetCaption(caption);
         }
 
-        private string FormatTargetCaption(object? source, int extraCount)
+        private string FormatTargetCaption(object? source, int extraCount, string? instanceName = null)
         {
             if (source == null)
                 return EmptyTargetCaption;
 
             string typeName = GetFriendlyTypeName(source.GetType());
-            string? instanceName = TryGetInstanceName(source);
+            instanceName ??= TryGetInstanceName(source);
 
             string caption = !string.IsNullOrWhiteSpace(instanceName)
-                ? $"{typeName} — {instanceName}"
+                ? string.Concat(typeName, " — ", instanceName)
                 : typeName;
 
             if (extraCount > 0)
-                caption += string.Format(MultiSelectSuffixFormat, extraCount);
+                caption = string.Concat(caption, string.Format(MultiSelectSuffixFormat, extraCount));
 
             return caption;
         }
@@ -1949,7 +1997,7 @@ namespace Virtual3D.UI
             if (tick >= 0)
                 name = name.Substring(0, tick);
             // EditorSettings / EngineSettings → "Editor Settings" / "Engine Settings"
-            return Regex.Replace(name, "([a-z])([A-Z])", "$1 $2");
+            return FormatDisplayName(name);
         }
 
         private static string? TryGetInstanceName(object source)
@@ -2456,7 +2504,7 @@ namespace Virtual3D.UI
             var displayName = prop.Info?.GetCustomAttribute<System.ComponentModel.DisplayNameAttribute>()?.DisplayName;
             string name = !string.IsNullOrWhiteSpace(displayName)
                 ? displayName
-                : Regex.Replace(prop.Name, "([a-z])([A-Z])", "$1 $2");
+                : FormatDisplayName(prop.Name);
             return GameUI.L(name);
         }
 

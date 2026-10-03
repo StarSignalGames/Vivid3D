@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
 
@@ -39,14 +42,9 @@ namespace Virtual3D.Draw
         /// </summary>
         public bool ContainsSphere(Vector3 center, float radius)
         {
-            for (int i = 0; i < 6; i++)
-            {
-                // Distance from center to plane: dot(plane.xyz, center) + plane.w
-                // If distance < -radius, the sphere is completely behind the plane.
-                if (Vector3.Dot(_planes[i].Xyz, center) + _planes[i].W < -radius)
-                    return false;
-            }
-            return true;
+            if (Sse.IsSupported)
+                return ContainsSphereSimd(center, radius);
+            return ContainsSphereScalar(center, radius);
         }
 
         /// <summary>
@@ -54,17 +52,80 @@ namespace Virtual3D.Draw
         /// </summary>
         public bool Intersects(BoundingBox aabb)
         {
+            if (Sse.IsSupported)
+                return IntersectsSimd(aabb);
+            return IntersectsScalar(aabb);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool ContainsSphereScalar(Vector3 center, float radius)
+        {
             for (int i = 0; i < 6; i++)
             {
-                // Find the vertex of the AABB that is most "inside" the plane (the positive vertex)
+                if (Vector3.Dot(_planes[i].Xyz, center) + _planes[i].W < -radius)
+                    return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool IntersectsScalar(BoundingBox aabb)
+        {
+            for (int i = 0; i < 6; i++)
+            {
                 Vector3 p = new Vector3(
                     _planes[i].X > 0 ? aabb.Max.X : aabb.Min.X,
                     _planes[i].Y > 0 ? aabb.Max.Y : aabb.Min.Y,
                     _planes[i].Z > 0 ? aabb.Max.Z : aabb.Min.Z
                 );
 
-                // If the most-inside vertex is behind the plane, the whole AABB is outside
                 if (Vector3.Dot(_planes[i].Xyz, p) + _planes[i].W < 0) return false;
+            }
+            return true;
+        }
+
+        private bool ContainsSphereSimd(Vector3 center, float radius)
+        {
+            // center.xyz + 1 for plane.w term
+            Vector128<float> c = Vector128.Create(center.X, center.Y, center.Z, 1f);
+
+            for (int i = 0; i < 6; i++)
+            {
+                ref Vector4 plane = ref _planes[i];
+                Vector128<float> p = Vector128.Create(plane.X, plane.Y, plane.Z, plane.W);
+                // dot(plane.xyzw, center.xyz1) = distance
+                Vector128<float> mul = Sse.Multiply(p, c);
+                // horizontal add: x+y, z+w, then those two
+                Vector128<float> shuf = Sse.Shuffle(mul, mul, 0b01001110); // z,w,x,y
+                Vector128<float> sum = Sse.Add(mul, shuf);
+                shuf = Sse.Shuffle(sum, sum, 0b00000001); // y,x,...
+                float dist = Sse.Add(sum, shuf).GetElement(0);
+                if (dist < -radius)
+                    return false;
+            }
+            return true;
+        }
+
+        private bool IntersectsSimd(BoundingBox aabb)
+        {
+            Vector128<float> min = Vector128.Create(aabb.Min.X, aabb.Min.Y, aabb.Min.Z, 0f);
+            Vector128<float> max = Vector128.Create(aabb.Max.X, aabb.Max.Y, aabb.Max.Z, 0f);
+            Vector128<float> zero = Vector128<float>.Zero;
+
+            for (int i = 0; i < 6; i++)
+            {
+                ref Vector4 plane = ref _planes[i];
+                Vector128<float> n = Vector128.Create(plane.X, plane.Y, plane.Z, 0f);
+                // p-vertex: max where n>0, else min
+                Vector128<float> mask = Sse.CompareGreaterThan(n, zero);
+                Vector128<float> p = Sse.Or(Sse.And(mask, max), Sse.AndNot(mask, min));
+                Vector128<float> mul = Sse.Multiply(n, p);
+                Vector128<float> shuf = Sse.Shuffle(mul, mul, 0b01001110);
+                Vector128<float> sum = Sse.Add(mul, shuf);
+                shuf = Sse.Shuffle(sum, sum, 0b00000001);
+                float dist = Sse.Add(sum, shuf).GetElement(0) + plane.W;
+                if (dist < 0f)
+                    return false;
             }
             return true;
         }

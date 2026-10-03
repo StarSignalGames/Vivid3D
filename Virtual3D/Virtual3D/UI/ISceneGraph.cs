@@ -103,6 +103,7 @@ namespace VirtualEditor.UI
             {
                 _boundGraph.SceneFolders.Add(key);
                 _boundGraph.IsDirty = true;
+                _boundGraph.BumpStructureVersion();
             }
             if (!_folderProxies.ContainsKey(key))
                 _folderProxies[key] = new SceneFolderNode(key);
@@ -150,6 +151,7 @@ namespace VirtualEditor.UI
             }
 
             _boundGraph.IsDirty = true;
+            _boundGraph.BumpStructureVersion();
             return true;
         }
 
@@ -399,16 +401,26 @@ namespace VirtualEditor.UI
             // Children with a different FolderName are shown under that folder instead
             // (display-only — Parent is unchanged).
             string parentFolder = NormalizeFolderName(item.FolderName);
-            IEnumerable<GraphNode> children = item.Children.OfType<GraphNode>()
-                .Where(c => ShowsChildInTree(c, parentFolder));
-
-            var list = children.ToList();
+            var list = new List<GraphNode>();
+            var children = item.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is GraphNode c && ShowsChildInTree(c, parentFolder))
+                    list.Add(c);
+            }
             if (item.Modifiers.Count > 0)
                 list.Insert(0, GetOrCreateModifiersFolder(item));
 
             if (string.IsNullOrEmpty(Filter)) return list;
-            return list.Where(c =>
-                c is ModifiersFolderNode || c is ModifierProxyNode || NodeMatchesFilter(c, Filter));
+
+            var filtered = new List<GraphNode>(list.Count);
+            for (int i = 0; i < list.Count; i++)
+            {
+                var c = list[i];
+                if (c is ModifiersFolderNode || c is ModifierProxyNode || NodeMatchesFilter(c, Filter))
+                    filtered.Add(c);
+            }
+            return filtered;
         }
 
         private ModifiersFolderNode GetOrCreateModifiersFolder(GraphNode owner)
@@ -641,8 +653,8 @@ namespace VirtualEditor.UI
         private TextButton? _newFolderBtn;
         private IVerticalMenu? _contextMenu;
         private GraphNode? _lastRevealedSelection;
-        private int _graphStructureHash;
-        private bool _haveGraphHash;
+        private int _appliedStructureVersion = -1;
+        private bool _haveGraphVersion;
         private string _appliedFilter = "";
         private int _appliedVisStamp;
         private bool _visScanActive;
@@ -829,7 +841,7 @@ namespace VirtualEditor.UI
                 _visScanBtn.Text = Loc.T("Cancel");
                 _visScanBtn.Tooltip = Loc.T("Restore the full scene graph (V)");
             }
-            _haveGraphHash = false;
+            _haveGraphVersion = false;
             SyncTreeContents();
         }
 
@@ -843,7 +855,7 @@ namespace VirtualEditor.UI
                 _visScanBtn.Text = Loc.T("Vis Scan");
                 _visScanBtn.Tooltip = Loc.T("List entities visible to the editor camera (V)");
             }
-            _haveGraphHash = false;
+            _haveGraphVersion = false;
             if (syncTree)
                 SyncTreeContents();
         }
@@ -894,8 +906,10 @@ namespace VirtualEditor.UI
                         EditorGlobals.CurrentGraph.SceneFolders.RemoveAll(f =>
                             string.Equals(SceneGraphProvider.NormalizeFolderName(f), key, StringComparison.OrdinalIgnoreCase));
                         EditorGlobals.CurrentGraph.IsDirty = true;
+                        EditorGlobals.CurrentGraph.BumpStructureVersion();
                     }
                     GameUI.ActiveContextMenu = null;
+                    _haveGraphVersion = false;
                     _treeView.RequestRebuild();
                 }));
             }
@@ -1092,7 +1106,8 @@ namespace VirtualEditor.UI
                 if (_visScanActive)
                     EndVisScan(syncTree: false);
                 _provider.BindGraph(null);
-                _haveGraphHash = false;
+                _haveGraphVersion = false;
+                _appliedStructureVersion = -1;
                 _appliedFilter = _provider.Filter ?? "";
                 _appliedVisStamp = _provider.VisibilityStamp;
                 _treeView.SetRoots(Array.Empty<GraphNode>(), force: true);
@@ -1103,15 +1118,16 @@ namespace VirtualEditor.UI
                 EndVisScan(syncTree: false);
 
             _provider.BindGraph(graph);
-            int hash = ComputeGraphStructureHash(graph);
+            // Prefer StructureVersion (bumped on add/remove/reparent) over a per-frame full-tree hash.
+            int version = graph.StructureVersion;
             string filter = _provider.Filter ?? "";
             int visStamp = _provider.VisibilityStamp;
-            bool changed = !_haveGraphHash
-                || hash != _graphStructureHash
+            bool changed = !_haveGraphVersion
+                || version != _appliedStructureVersion
                 || !string.Equals(filter, _appliedFilter, StringComparison.Ordinal)
                 || visStamp != _appliedVisStamp;
-            _graphStructureHash = hash;
-            _haveGraphHash = true;
+            _appliedStructureVersion = version;
+            _haveGraphVersion = true;
             _appliedFilter = filter;
             _appliedVisStamp = visStamp;
             if (!changed)
@@ -1124,46 +1140,9 @@ namespace VirtualEditor.UI
         /// <summary>Force the next SyncTreeContents to rebuild rows (create/delete/reparent).</summary>
         public void NotifyGraphStructureChanged()
         {
-            _haveGraphHash = false;
+            _haveGraphVersion = false;
             _treeView.RequestRebuild();
             SyncTreeContents();
-        }
-
-        private static int ComputeGraphStructureHash(GameGraph graph)
-        {
-            int hash = 17;
-            void Walk(GraphNode n)
-            {
-                if (n is SceneFolderNode)
-                    return;
-                if (n.IsEditorTransient)
-                    return;
-                if (string.Equals(n.Name, "Translation Gizmo", StringComparison.Ordinal))
-                    return;
-
-                hash = unchecked(hash * 31 + (n.StableId != null ? StringComparer.Ordinal.GetHashCode(n.StableId) : 0));
-                hash = unchecked(hash * 31 + n.Children.Count);
-                hash = unchecked(hash * 31 + n.Modifiers.Count);
-                string folder = SceneGraphProvider.NormalizeFolderName(n.FolderName);
-                hash = unchecked(hash * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(folder));
-                if (n.Parent is GraphNode parent && parent.StableId != null)
-                    hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(parent.StableId));
-
-                foreach (var c in n.Children)
-                {
-                    if (c is GraphNode child)
-                        Walk(child);
-                }
-            }
-
-            foreach (var r in graph.Roots)
-                Walk(r);
-            if (graph.SceneFolders != null)
-            {
-                foreach (var f in graph.SceneFolders)
-                    hash = unchecked(hash * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(SceneGraphProvider.NormalizeFolderName(f)));
-            }
-            return hash;
         }
 
         /// <summary>Expand all ancestors of <paramref name="node"/> and scroll it into view.</summary>

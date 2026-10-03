@@ -48,6 +48,18 @@ namespace Virtual3D.Core
         private static string? _resolvedLogDirectory;
 
         /// <summary>
+        /// When true, hot-path <see cref="BeginSampleIfCapturing"/> hooks record timings.
+        /// Used by the editor F9 5s capture (not left on permanently).
+        /// </summary>
+        public static bool CaptureActive { get; set; }
+
+        /// <summary>
+        /// When true, the 1 Hz <see cref="Update"/> path does not clear samples
+        /// (so a multi-second capture can average the whole window).
+        /// </summary>
+        public static bool SuppressPeriodicClear { get; set; }
+
+        /// <summary>
         /// When true, emits a structured 1 Hz baseline report.
         /// </summary>
         public static bool EnableBaselineReporting { get; set; } = false;
@@ -157,6 +169,34 @@ namespace Virtual3D.Core
                 _activeTimers[name].Restart();
                 _nativePassMarks.Remove(name);
             }
+        }
+
+        /// <summary>No-op unless <see cref="CaptureActive"/> — safe to leave on hot paths.</summary>
+        public static void BeginSampleIfCapturing(string name)
+        {
+            if (!CaptureActive) return;
+            BeginSample(name);
+        }
+
+        /// <summary>No-op unless <see cref="CaptureActive"/>.</summary>
+        public static void EndSampleIfCapturing(string name)
+        {
+            if (!CaptureActive) return;
+            EndSample(name);
+        }
+
+        /// <summary>Clear accumulated samples (e.g. at capture start).</summary>
+        public static void ResetSamples()
+        {
+            lock (_lock)
+                ClearData();
+        }
+
+        /// <summary>Build the standard baseline report from samples collected so far.</summary>
+        public static string BuildCaptureReport()
+        {
+            lock (_lock)
+                return BuildBaselineReport();
         }
 
         /// <summary>
@@ -346,12 +386,13 @@ namespace Virtual3D.Core
 
                 if (currentTime - _lastPrintTime >= 1.0)
                 {
-                    if (EnableBaselineReporting)
+                    if (EnableBaselineReporting && !SuppressPeriodicClear)
                     {
                         EmitBaselineReport();
                     }
                     _lastPrintTime = currentTime;
-                    ClearData();
+                    if (!SuppressPeriodicClear)
+                        ClearData();
                 }
 
                 if (_lastPassReportTime < 0.0)
