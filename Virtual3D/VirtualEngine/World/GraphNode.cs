@@ -315,6 +315,8 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Physics")]
+        [DisplayName("Is Static")]
+        [Description("Static for physics and lightmaps. Only static meshes receive baked lightmaps; non-static stay real-time lit.")]
         public bool IsStatic { get; set; } = false;
 
         /// <summary>Capsule radius used when <see cref="PhysicsType"/> is <see cref="PhysicsType.Capsule"/> (meters, times local scale).</summary>
@@ -1169,11 +1171,11 @@ namespace Virtual3D.World
                 (propertyName == nameof(InteractionRange) || propertyName == nameof(InteractionCollision)))
                 return false;
 
-            // Physics extras only when a collider is configured.
+            // IsStatic is always shown — lightmapper bakes only static meshes (not just physics).
+            // Other physics extras only when a collider is configured.
             if (PhysicsType == PhysicsType.None)
             {
                 if (propertyName == nameof(PhysicsEnabled) ||
-                    propertyName == nameof(IsStatic) ||
                     propertyName == nameof(Friction) ||
                     propertyName == nameof(Restitution) ||
                     propertyName == nameof(Mass) ||
@@ -1188,7 +1190,7 @@ namespace Virtual3D.World
                     (propertyName == nameof(CapsuleRadius) || propertyName == nameof(CapsuleCylinderHeight)))
                     return false;
 
-                // Terrain colliders are always static.
+                // Terrain colliders are always static — hide the toggle.
                 if (PhysicsType == PhysicsType.Terrain && propertyName == nameof(IsStatic))
                     return false;
             }

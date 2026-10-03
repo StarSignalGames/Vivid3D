@@ -1,3 +1,7 @@
+10/2026 - Lightmapper: Texel Density (1–8, default 3) scales quality tpu + subdiv — smaller world texels / sharper shadows
+10/2026 - Dock compasses: while dragging a window, only nearby VS-style guides show (far outer L/R/T/B + distant pane diamonds stay hidden)
+10/2026 - S3DEditor File → Load Recent: MRU .scene submenu (persisted, missing files grayed)
+10/2026 - S3DEditor status bar: bottom chrome with Jobs Running / Complete% (EngineJobProgress)
 10/2026 - ScenePickSystem: sole Vulkan-compute mesh raycast (persistent BLAS + fence wait); OpenCL/WaitIdle/CPU scene pick removed
 10/2026 - Scene Graph: Vis Scan (right of search) frustum-walks the scene BVH from the editor camera and lists only those entities until Cancel
 10/2026 - Docs: raycast-play-path-log.txt — full play/editor RayCast inventory for OpenCL pick rewrite

@@ -106,13 +106,22 @@ namespace Virtual3D.Vulkan
             _sampler = default; // Will use global sampler or be set later
         }
 
-        public VulkanTexture(VulkanRTContext ctx, VulkanTransfer transfer, uint width, uint height, byte[] data, bool generateMipmaps = true, Format format = Format.R8G8B8A8Unorm)
+        public VulkanTexture(
+            VulkanRTContext ctx,
+            VulkanTransfer transfer,
+            uint width,
+            uint height,
+            byte[] data,
+            bool generateMipmaps = true,
+            Format format = Format.R8G8B8A8Unorm,
+            bool clampToEdge = false)
         {
             _ctx = ctx;
             _width = width;
             _height = height;
             _format = format;
             _mipLevels = generateMipmaps ? (uint)(Math.Floor(Math.Log2(Math.Max(width, height))) + 1) : 1;
+            var addressMode = clampToEdge ? SamplerAddressMode.ClampToEdge : SamplerAddressMode.Repeat;
 
             ulong imageSize = (ulong)data.Length;
 
@@ -199,9 +208,9 @@ namespace Virtual3D.Vulkan
                 SType = StructureType.SamplerCreateInfo,
                 MagFilter = Filter.Linear,
                 MinFilter = Filter.Linear,
-                AddressModeU = SamplerAddressMode.Repeat,
-                AddressModeV = SamplerAddressMode.Repeat,
-                AddressModeW = SamplerAddressMode.Repeat,
+                AddressModeU = addressMode,
+                AddressModeV = addressMode,
+                AddressModeW = addressMode,
                 AnisotropyEnable = true,
                 MaxAnisotropy = 16.0f,
                 BorderColor = BorderColor.IntOpaqueBlack,

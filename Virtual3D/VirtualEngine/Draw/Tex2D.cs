@@ -84,6 +84,8 @@ namespace Virtual3D.Draw
 
         public bool IsLoading => _isLoading;
         public bool GenerateMipmaps { get; set; } = true;
+        /// <summary>When true, GPU sampler uses ClampToEdge (lightmaps — avoid Repeat bleed).</summary>
+        public bool ClampUVs { get; set; }
 
         /// <summary>CPU bytes still held in pending/retained pixel buffers (for MemDiag).</summary>
         public long EstimatedCpuPixelBytes
@@ -365,6 +367,33 @@ namespace Virtual3D.Draw
             return tex;
         }
 
+        /// <summary>
+        /// Material/lightmap pixels kept on CPU only — call <see cref="EnsureGpuUpload"/> from the
+        /// main/render thread after OpenCL (or other) GPU work finishes. Avoids QueueSubmit races
+        /// that cause ErrorDeviceLost during lightmap bake.
+        /// </summary>
+        public static Tex2D CreateDeferredCpu(int width, int height, byte[] data, bool clampUVs = false)
+        {
+            var tex = new Tex2D
+            {
+                Width = width,
+                Height = height,
+                GenerateMipmaps = false,
+                ClampUVs = clampUVs
+            };
+            lock (tex._lock)
+            {
+                tex._retainedPixelData = data;
+                tex._pendingData = data;
+            }
+            try
+            {
+                ResourceLoadTrace.NoteTextureCpu($"(deferred {width}x{height})", width, height, data?.Length ?? 0, guiPreview: false, "deferred-cpu");
+            }
+            catch { /* ignore */ }
+            return tex;
+        }
+
         /// <summary>Upload pending pixel data to the GPU. Safe to call multiple times; failures are logged, not thrown.</summary>
         public void EnsureGpuUpload()
         {
@@ -544,14 +573,23 @@ namespace Virtual3D.Draw
 
         private void TryUploadPixelData(byte[] data)
         {
+            if (VulkanEngine.DeviceLost)
+            {
+                lock (_lock) { _pendingData = data; }
+                return;
+            }
             try
             {
-                VulkanTexture = new VulkanTexture(VulkanEngine.Context!, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+                VulkanTexture = new VulkanTexture(
+                    VulkanEngine.Context!, VulkanEngine.Transfer, (uint)Width, (uint)Height, data,
+                    GenerateMipmaps, Format.R8G8B8A8Unorm, clampToEdge: ClampUVs);
                 NotifyGpuResident();
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[Tex2D] GPU upload failed ({Width}x{Height}): {ex.Message}");
+                if (ex.Message.Contains("DeviceLost", StringComparison.OrdinalIgnoreCase))
+                    VulkanEngine.MarkDeviceLost($"Tex2D upload {Width}x{Height}");
                 lock (_lock)
                 {
                     _pendingData = data;
@@ -590,7 +628,9 @@ namespace Virtual3D.Draw
                     try
                     {
                         VulkanTexture?.Dispose();
-                        VulkanTexture = new VulkanTexture(VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data, GenerateMipmaps, Format.R8G8B8A8Unorm);
+                        VulkanTexture = new VulkanTexture(
+                            VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data,
+                            GenerateMipmaps, Format.R8G8B8A8Unorm, clampToEdge: ClampUVs);
                         _pendingData = null;
                         if (ProjectInfo.Mode == EngineMode.Game)
                             _retainedPixelData = null;

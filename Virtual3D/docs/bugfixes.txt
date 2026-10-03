@@ -1,3 +1,38 @@
+03/10/2026 - Lightmapper: restore soft torus reference look — mild point penumbra (samples>1), soft GI + dilate 4 + edge denoise; no BVH/subdiv changes
+03/10/2026 - Lightmapper: restore legacy bake look from D:\git Virtual3D — hard shadows (bias 0.05), no soft disk/dilate/denoise, local fill unwrap, Low/Mid/High 512/1024/2048
+03/10/2026 - Lightmapper: match known-good torus reference — mild point-light penumbra when samples>1; soft GI + 1× edge denoise; single-atlas fill
+03/10/2026 - Lightmapper: restore prior sharp bake look — no final denoise on combined LM; edge-preserve GI only; dilate 4 gutters; Mid/High tpu 20/32
+03/10/2026 - Lightmapper: stop shredding rooms — auto-chunk only >16 pages / ≥64 tris; fill-atlas max 1.5× quality; dilate 3 (was 6 mushing hard shadows)
+03/10/2026 - Lightmapper: High/Mid tpu raised (64/40); compact fill-atlas for est≤2.5 pages (Torus room was 1.5 and missed boost); ClampToEdge LMs; skip mixed-atlas tris
+03/10/2026 - Lightmapper: restore small-scene Mid quality — fill-atlas tpu boost when mesh fits 1 page (pre-big-mesh density); looser charts/padding; multi-page caps only for bridges
+03/10/2026 - Lightmapper: small scenes fast again — large tiles + yield only when slow; less GI blur/dilate smear; bake PhysicsType=None props (not only IsStatic)
+03/10/2026 - Lightmapper: stop TDR/DeviceLost — timing-adaptive OpenCL tiles (≤900ms), defer Vulkan LM upload until after OpenCL, abort on DeviceLost, pause IBL during bake
+03/10/2026 - Lightmapper: auto-chunk oversized meshes to ~2 atlas pages at quality tpu; reuse scene OpenCL buffers across atlases (stops 320MB×N OOM crashes)
+03/10/2026 - Dock compasses: proximity uses mouse + edge bands (not window center) so Bottom/Top guides stay visible when near that edge
+03/10/2026 - Lightmapper: fix porous umbras + missing stop-sign cast — split planar-grid page-crossing tris, soft-denoise GI before combine, tighter shadow bias/ray hit, keep atlas slot indices
+03/10/2026 - Lightmapper: when xatlas under-packs large decks (measuredTpu≪requested, 6% util), replace with planar-grid UVs at exact tpu; page-sized edge split
+03/10/2026 - Lightmapper: subdivide long edges before unwrap so low-poly bridge decks get real tpu (fixes 11k-area/1-atlas/6%util blocky shadows); dilate-then-denoise; tighter chart caps
+03/10/2026 - Lightmapper: Unity-style density for long meshes — keep full tpu, emit up to 64 atlas pages, multi-draw batches of 8 (no crush/clamp holes); High page 2048; pad 8 + stronger dilate
+03/10/2026 - Lightmapper: bridge/floor blocky High shadows — keep quality tpu via spatial mesh split (more smaller lightmaps) instead of crushing density into 8 atlases
+03/10/2026 - Lightmapper: no false hang after "GPU GI 100%" — report denoise/dilate/write; smaller GI tiles; fewer High-res dilate passes; rasterize progress
+03/10/2026 - Lightmapper: stop-sign / thin props cast again — no forced soft radius when SourceRadius=0; transparent cards still occlude; lower shadow bias; denoise keeps umbra edges
+03/10/2026 - Lightmapper unwrap: Mid shadows no longer blocky — raise tpu, maxChartArea so xatlas stops scaling charts down; fit tpu to 8-atlas render cap (no silent UV crush); serial unwrap (xatlas already MT)
+03/10/2026 - Editor Jobs window: theme-aware body/row/text/bar colors (light theme text was invisible on hardcoded dark plates)
+03/10/2026 - GraphNode.IsStatic: always shown in Properties (was hidden when PhysicsType=None); needed for lightmap bake
+03/10/2026 - Lightmapper: dilate chart gutters + conservative UV raster + graze shadow bias (fixes black seam strips on torus/cube edges)
+03/10/2026 - Lightmapper: large meshes keep texel density via multi-atlas (texelsPerUnit+resolution) instead of crushing into one atlas; bake/render per BoneWeights.z atlas index
+03/10/2026 - Lightmapper: NodeInstance/shared Mesh+Material get unique copies before unwrap (per-instance LM UVs + LightmapMap); shadow rays honor per-light CastShadows while all lights still contribute
+03/10/2026 - Lightmapper point lights: restore 1/r²×range falloff (deferred window was washing *8 encode to flat full-bright)
+03/10/2026 - Lightmapper: Texel float4-only pack; soft shadows always include center hard ray; dialog no longer says Done on bake error
+03/10/2026 - Lightmapper BVH: separate float bounds + int meta buffers (no OpenCL struct stride); always BVH, no brute fallback
+03/10/2026 - Lightmapper BVH: host/device node size 64B (was 48→misaligned child reads, missing shadows / flat bake)
+03/10/2026 - Lightmapper Ultra: atlas 6144 (was 8192), tighter tiles 2–16K, CL err checks, reject empty/post-TDR black maps (no false Done)
+03/10/2026 - Lightmapper: adaptive OpenCL tiles (4K–32K, cost from tris×samples) + 1ms yield — avoids AMD TDR on Ultra/dense meshes
+03/10/2026 - VerticalScroller: thumb Clamp uses min(24, trackH) so OS title-bar resize/snap no longer throws when track < 24px
+03/10/2026 - Lightmapper: SceneView drains pending bake GPU work while idle (no camera move needed to show lightmaps)
+03/10/2026 - Lightmap-only scenes: forward draw still runs when vis/resolve geo is empty (was ClearEmpty → black after camera move)
+03/10/2026 - UIControl: double-click no longer skips OnMouseDown (rapid same-button taps / keypad digits work again)
+03/10/2026 - EngineJobSystem: create all workers before starting threads (steal no longer NRE on null array slots during init)
 02/10/2026 - Gizmo follow selection: bake GizmoRoots WorldMatrix on selection-only moves (was one click behind green outline)
 02/10/2026 - Idle SceneView: selection/gizmo changes re-record 3D (handles no longer wait for camera move)
 02/10/2026 - Jolt: skip Activate re-sync of physics-driven dynamics after pose copy (stops resting props dancing); Carried layer tables sized to 5

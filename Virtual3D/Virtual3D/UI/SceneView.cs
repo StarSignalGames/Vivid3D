@@ -1093,9 +1093,9 @@ namespace VirtualEditor.UI
                 NodeInteractionSystem.ResetEnteredState();
             }
 
-            // While a scene file is loading, skip IBL GPU work — concurrent HDR bake +
-            // mesh/texture import during Bake has caused ErrorDeviceLost.
-            if (EditorGlobals.IsSceneLoading)
+            // While a scene file is loading or lightmaps are baking, skip IBL GPU work —
+            // concurrent HDR / OpenCL + Vulkan submits cause ErrorDeviceLost / TDR.
+            if (EditorGlobals.IsSceneLoading || Virtual3D.World.NGLightMapper.IsBakeActive)
             {
                 // fall through to camera update below
             }
@@ -1454,12 +1454,22 @@ namespace VirtualEditor.UI
                 if (GameRenderer is GameRendererRust rustBackend)
                     GameRendererRust.BindCurrent(rustBackend);
 
+                // Lightmapper / mesh invalidations enqueue work that only drains inside Render.
+                // Idle SceneView skips Render, so drain here first — otherwise baked lightmaps
+                // stay invisible until the camera moves.
+                if (!useDx12 && rt != null && rt.HasPendingMainThreadWork)
+                {
+                    try { rt.ProcessPendingMeshInvalidations(); }
+                    catch (Exception ex) { Console.WriteLine($"[SceneView] Pending GPU work: {ex.Message}"); }
+                }
+
                 // Blit last SDR during UI. Kick Vulkan 3D after swapchain present so
                 // Content Browser / Scene Graph 2D cannot push 3D onto the graphics
                 // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
                 if (ProjectInfo.Mode == EngineMode.Editor && !GameManager.CineExportInProgress)
                 {
-                    if (ShouldKickDeferred3d(activeCam, drawGraph, viewportSize))
+                    if (ShouldKickDeferred3d(activeCam, drawGraph, viewportSize)
+                        || (!useDx12 && rt != null && rt.HasPendingMainThreadWork))
                     {
                         _defer3dAfterPresent = true;
                         _useDx12Deferred = useDx12;
@@ -4504,6 +4514,10 @@ namespace VirtualEditor.UI
 
             long epoch = Virtual3D.Draw.GameRenderer.ContentEpoch;
             if (epoch != _idleContentEpoch)
+                return true;
+            // Pending lightmap assigns / mesh invalidations must force a kick even if epoch
+            // has not advanced yet (drain happens just before this check).
+            if (VulkanRTManager.Current != null && VulkanRTManager.Current.HasPendingMainThreadWork)
                 return true;
 
             var camNode = cam.Owner;

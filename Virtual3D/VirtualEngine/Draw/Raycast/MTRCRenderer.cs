@@ -1,10 +1,10 @@
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.World;
 using OpenTK.Mathematics;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 
 namespace Virtual3D.Draw.Raycast
 {
@@ -56,7 +56,7 @@ namespace Virtual3D.Draw.Raycast
             Vector2 dir = new Vector2((float)Math.Cos(camRot), (float)Math.Sin(camRot));
             Vector2 plane = new Vector2((float)Math.Cos(camRot + MathHelper.PiOver2), (float)Math.Sin(camRot + MathHelper.PiOver2)) * 0.66f;
 
-            Parallel.For(0, Width, x =>
+            EngineJobSystem.ParallelFor(Width, x =>
             {
                 float cameraX = 2 * x / (float)Width - 1;
                 float rayDirX = dir.X + plane.X * cameraX;

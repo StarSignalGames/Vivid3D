@@ -1311,15 +1311,19 @@ namespace Virtual3D.UI
                                     }
 
                                     var now = DateTime.Now;
-                                    // Check double click timeframe and distance
-                                    if ((now - _lastClickTime[i]).TotalMilliseconds < 300 && Vector2.Distance(mousePos, _lastClickPos[i]) < 5.0f)
+                                    // Double-click detection must not suppress MouseDown — TextButton / keypad
+                                    // OnClick only fires after a pressed Down+Up. Skipping Down on the 2nd
+                                    // press within 300ms dropped rapid same-key taps (e.g. keypad 1-2-2-5).
+                                    bool isDoubleClick = (now - _lastClickTime[i]).TotalMilliseconds < 300
+                                        && Vector2.Distance(mousePos, _lastClickPos[i]) < 5.0f;
+                                    OnMouseDown((MouseButton)i);
+                                    if (isDoubleClick)
                                     {
                                         OnDoubleClick((MouseButton)i);
                                         _lastClickTime[i] = DateTime.MinValue; // reset to avoid triple click matching
                                     }
                                     else
                                     {
-                                        OnMouseDown((MouseButton)i);
                                         _lastClickTime[i] = now;
                                         _lastClickPos[i] = mousePos;
                                     }

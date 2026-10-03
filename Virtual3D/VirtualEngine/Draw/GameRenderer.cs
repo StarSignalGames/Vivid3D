@@ -80,6 +80,24 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>Force SceneView / play renderers to re-bake GPU resources for a few frames (e.g. after lightmap bake).</summary>
+        public static void ForceDirtyBakeFramesAll(int frames)
+        {
+            lock (_instances)
+            {
+                foreach (var r in _instances)
+                    r.ForceDirtyBakeFrames(frames);
+            }
+        }
+
+        public void ForceDirtyBakeFrames(int frames)
+        {
+            if (frames < 1)
+                return;
+            _dirtyBakeFrames = Math.Max(_dirtyBakeFrames, frames);
+            InvalidateCache();
+        }
+
         /// <summary>
         /// Drop GPU mesh atlases and per-mesh buffers after a scene is cleared or replaced
         /// so reloads do not leak packed geometry until the atlas overflows.
@@ -1567,6 +1585,9 @@ namespace Virtual3D.Draw
             _nearPlane = camera.NearPlane;
             _farPlane = camera.FarPlane;
             _currentFOV = camera.FieldOfView;
+
+            if (EngineSettings.RenderJobsEnabled || EngineSettings.GraphJobsEnabled)
+                _ = EngineJobSystem.WorkerCount;
 
             if (graph != null)
             {

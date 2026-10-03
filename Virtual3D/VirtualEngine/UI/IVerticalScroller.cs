@@ -50,8 +50,11 @@ namespace Virtual3D.UI
 
         private void GetThumbLayout(out float thumbY, out float thumbHeight, out float scrollableHeight)
         {
-            float trackHeight = Size.Y;
-            thumbHeight = Math.Clamp(ThumbSize, 24f, trackHeight);
+            float trackHeight = Math.Max(0f, Size.Y);
+            // Track can shrink below the preferred 24px min during window snap/resize — never
+            // pass min>max into Math.Clamp (throws ArgumentException).
+            float minThumb = Math.Min(24f, trackHeight);
+            thumbHeight = Math.Clamp(ThumbSize, minThumb, trackHeight);
             scrollableHeight = Math.Max(0f, trackHeight - thumbHeight);
             thumbY = scrollableHeight * Value;
         }

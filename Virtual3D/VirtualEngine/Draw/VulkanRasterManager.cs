@@ -1872,6 +1872,50 @@ namespace Virtual3D.Draw
                 ClearVolumetricFroxels(cmd);
         }
 
+        /// <summary>
+        /// Clear the HDR lit target + depth so lightmap/forward draws (LoadOp.Load) have a clean buffer
+        /// when vis/resolve/deferred were skipped.
+        /// </summary>
+        private void ClearHdrAndDepthForForwardOnly(CommandBuffer cmd)
+        {
+            TransitionTrackedLayout(cmd, _rt.MainDepthImage, Format.D32Sfloat, ref _mainDepthLayout,
+                ImageLayout.DepthStencilAttachmentOptimal, ImageAspectFlags.DepthBit);
+
+            var colorClear = new ClearValue { Color = new ClearColorValue(0, 0, 0, 0) };
+            var depthClear = new ClearValue { DepthStencil = new ClearDepthStencilValue(1.0f, 0) };
+
+            // Forward pass writes RenderColorView (same as deferred lit output).
+            var colorAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = _rt.RenderColorView,
+                ImageLayout = ImageLayout.General,
+                LoadOp = AttachmentLoadOp.Clear,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = colorClear
+            };
+            var depthAttachment = new RenderingAttachmentInfo
+            {
+                SType = StructureType.RenderingAttachmentInfo,
+                ImageView = HalImageView(GBuffer.DepthView),
+                ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
+                LoadOp = AttachmentLoadOp.Clear,
+                StoreOp = AttachmentStoreOp.Store,
+                ClearValue = depthClear
+            };
+            var renderingInfo = new RenderingInfo
+            {
+                SType = StructureType.RenderingInfo,
+                RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight)),
+                LayerCount = 1,
+                ColorAttachmentCount = 1,
+                PColorAttachments = &colorAttachment,
+                PDepthAttachment = &depthAttachment
+            };
+            BeginHalRendering(cmd, &renderingInfo);
+            Hal(cmd).EndRendering();
+        }
+
         private void RenderSkybox(
             CommandBuffer cmd, Matrix4 proj, Matrix4 view,
             ImageView targetView = default, int targetWidth = 0, int targetHeight = 0,
@@ -6808,10 +6852,11 @@ namespace Virtual3D.Draw
             int patched = 0;
             int culledCount = _instanceVertexList.Count;
             int instanceCount = _instanceEntityIds.Count;
+            int noCullCount = _noCullInstanceVertexList.Count;
 
-            // Distinct list slots — safe to fan out. Dictionary reads in LOD/mesh resolve
-            // are concurrent-read-only during a transform patch (no mesh registration).
-            CpuParallel.For(instanceCount, i =>
+            // Classic pool + no-cull slots are independent writes — schedule as a small DAG
+            // when MT Render is on (Unity-style CombineDependencies).
+            void PatchClassic(int i)
             {
                 int entityIdx = _instanceEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
@@ -6844,10 +6889,9 @@ namespace Virtual3D.Draw
                         InstanceID = _instanceVertexList[i].InstanceID
                     };
                 }
-            });
+            }
 
-            int noCullCount = _noCullInstanceVertexList.Count;
-            CpuParallel.For(noCullCount, j =>
+            void PatchNoCull(int j)
             {
                 uint globalInstIdx = _noCullInstanceVertexList[j].InstanceID & 0xFFFFFu;
                 if (globalInstIdx >= (uint)instanceCount)
@@ -6860,7 +6904,22 @@ namespace Virtual3D.Draw
                     ModelView = model,
                     InstanceID = _noCullInstanceVertexList[j].InstanceID
                 };
-            });
+            }
+
+            if (EngineSettings.RenderJobsEnabled
+                && instanceCount >= CpuParallel.MinCount
+                && noCullCount >= CpuParallel.MinCount
+                && !CpuParallel.IsNested)
+            {
+                var classic = EngineJobSystem.ScheduleParallelFor(instanceCount, PatchClassic);
+                var noCull = EngineJobSystem.ScheduleParallelFor(noCullCount, PatchNoCull);
+                EngineJobSystem.CombineDependencies(classic, noCull).Complete();
+            }
+            else
+            {
+                CpuParallel.For(instanceCount, PatchClassic);
+                CpuParallel.For(noCullCount, PatchNoCull);
+            }
 
             return patched;
         }
@@ -7292,12 +7351,38 @@ namespace Virtual3D.Draw
             // TrySceneCacheMatches (which only tracks the classic pool) is blind to their
             // transforms changing. Patch them here unconditionally — it's O(candidates) and
             // cheap — instead of forcing a full classic-pool rebuild just to keep ODO fresh.
-            // Any full rebuild further below naturally supersedes this via ClearOdoCandidates.
-            // Skip when render kind / pool membership is stale — a full rebuild is imminent and
-            // concurrent InvalidateAllCaches may have cleared the candidate list.
+            // When MT Render is on, schedule ODO patch as a job so it overlaps classic-pool
+            // transform patch / GPU slot wait (DAG join before upload or ClearOdoCandidates).
+            EngineJobSystem.JobHandle odoPatchJob = default;
+            bool odoPatchPending = false;
             if (GameRenderer.OdoRuntimeEnabled && HasOdoCandidates && !odoOrPoolStale)
-                PatchOdoCandidateTransforms(registry);
+            {
+                int odoCount = _odoCandidateList.Count;
+                if (EngineSettings.RenderJobsEnabled
+                    && odoCount >= CpuParallel.MinCount
+                    && !CpuParallel.IsNested)
+                {
+                    ECSRegistry odoReg = registry;
+                    odoPatchJob = EngineJobSystem.ScheduleParallelFor(
+                        odoCount, i => PatchOdoCandidateAt(odoReg, i));
+                    odoPatchPending = true;
+                }
+                else
+                {
+                    PatchOdoCandidateTransforms(registry);
+                }
+            }
 
+            void CompleteOdoPatch()
+            {
+                if (!odoPatchPending)
+                    return;
+                odoPatchJob.Complete();
+                odoPatchPending = false;
+            }
+
+            try
+            {
             Vector3 lodCameraPos = GetCameraWorldPosition(view);
             bool cameraMovedForLod = GameRenderer.MeshLodEnabled
                 && (lodCameraPos - _lastLodCameraPos).LengthSquared > 1e-4f;
@@ -7368,6 +7453,7 @@ namespace Virtual3D.Draw
                 InvalidateShadowGeometry();
             _clusterDataValidMask = 0;
             ClearResolveInstancePool();
+            CompleteOdoPatch();
             ClearOdoCandidates();
 
             GatherRasterInstanceEntities(registry, visibleEntities, _allRasterEntitiesScratch);
@@ -7697,6 +7783,11 @@ namespace Virtual3D.Draw
             _lastResolveView = view;
             _lastLodCameraPos = GetCameraWorldPosition(view);
             _lastResolvedMaxLodIndex = LastMaxActiveLodIndex;
+            }
+            finally
+            {
+                CompleteOdoPatch();
+            }
         }
 
         private void UpdateBuffer<T>(ref Virtual3D.Graphics.GPUBuffer? buffer, List<T> data, BufferUsageFlags usage) where T : unmanaged
@@ -8527,8 +8618,16 @@ namespace Virtual3D.Draw
                 }
             }
             visibleEntities = _rasterVisibleEntitiesScratch;
-            bool hasSceneGeo = TryFindTerrainEntity(registry, out _, out _)
+            // Deferred geo only — lightmapped / MaterialForward are drawn after lighting.
+            bool hasDeferredGeo = TryFindTerrainEntity(registry, out _, out _)
                 || (visibleEntities != null && visibleEntities.Count > 0);
+            bool hasForwardOnlyGeo = _lightmappedPbrEntities.Count > 0
+                || _forwardEntities.Count > 0
+                || _transparentPbrEntities.Count > 0
+                || _transparentUserEntities.Count > 0;
+            // Keep true when anything draws into the HDR buffer (avoids empty-viewport black
+            // when a lightmapped-only scene excludes all meshes from vis/resolve).
+            bool hasSceneGeo = hasDeferredGeo || hasForwardOnlyGeo || _waterSurfacesActive;
 
             _rt.CurrentCamPos = view.Inverted().ExtractTranslation();
 
@@ -8661,15 +8760,17 @@ namespace Virtual3D.Draw
                 && hasSceneGeo
                 && _halShadowCommandBuffers[_frameIndex] != null;
 
-            EngineJobSystem.JobHandle? earlyShadowJob = null;
+            EngineJobSystem.JobHandle earlyShadowJob = default;
+            bool earlyShadowAsync = false;
             if (canEarlyShadows && EngineSettings.RenderJobsEnabled)
             {
                 float snapNear = near;
                 float snapFar = far;
                 Matrix4 snapView = view;
                 Matrix4 snapProj = proj;
-                earlyShadowJob = EngineJobSystem.Run(() =>
+                earlyShadowJob = EngineJobSystem.Schedule(() =>
                     RecordAndSubmitEarlyShadowCb(registry, activeLightIndices, snapNear, snapFar, snapView, snapProj));
+                earlyShadowAsync = true;
             }
             else if (canEarlyShadows)
             {
@@ -8690,7 +8791,7 @@ namespace Virtual3D.Draw
                 EnsureWaterPlanarResources();
             }
 
-            if (earlyShadowJob != null)
+            if (earlyShadowAsync)
             {
                 try
                 {
@@ -8776,7 +8877,7 @@ namespace Virtual3D.Draw
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.WaterRefractStart, SceneGpuStamp.WaterRefractEnd);
             }
 
-            if (hasSceneGeo)
+            if (hasDeferredGeo)
             {
             // Render Visibility Buffer
 
@@ -8859,6 +8960,15 @@ namespace Virtual3D.Draw
 
             if (!minimalPreview && !Renderer.EmissiveBloomDebugViewActive)
                 RecordCloudRaymarch(cmd, view, vulkanProj, invView, near, far);
+            }
+            else if (hasForwardOnlyGeo || _waterSurfacesActive)
+            {
+                // Lightmapped / forward-only scene: no vis/resolve/deferred, but still draw into HDR.
+                WriteSceneGpuSpan(cmd, SceneGpuStamp.DeferredStart, SceneGpuStamp.DeferredEnd);
+                ClearHdrAndDepthForForwardOnly(cmd);
+                if (_rt.FroxelImage.Handle != 0)
+                    TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
+                RenderForwardPass(cmd, registry, view, vulkanProj);
             }
             else
             {

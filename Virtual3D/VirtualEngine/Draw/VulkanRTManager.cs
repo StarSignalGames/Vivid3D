@@ -430,6 +430,10 @@ namespace Virtual3D.Draw
         {
             _pendingMainThreadActions.Enqueue(action);
         }
+
+        /// <summary>True when bake/import work is waiting for the main-thread drain (idle SceneView must kick).</summary>
+        public bool HasPendingMainThreadWork =>
+            !_pendingMainThreadActions.IsEmpty || !_pendingMeshInvalidations.IsEmpty;
         private Dictionary<(Mesh, bool), VulkanMeshResource> _meshCache = new Dictionary<(Mesh, bool), VulkanMeshResource>();
         private Dictionary<Tex2D, int> _textureCache = new Dictionary<Tex2D, int>();
         private List<VulkanTextureResource> _vulkanTextures = new List<VulkanTextureResource>();

@@ -4,6 +4,7 @@ using VirtualEditor;
 using VirtualEditor.Localization;
 using OpenTK.Mathematics;
 using System;
+using System.Threading.Tasks;
 
 namespace VirtualEditor.UI
 {
@@ -16,12 +17,12 @@ namespace VirtualEditor.UI
         private ICheckbox _chkShadows;
         private ICheckbox _chkNormalMaps;
         private NumberInput _txtShadowSamples;
+        private NumberInput _txtTexelDensity;
         private NumberInput _txtGiBounces;
         private NumberInput _txtGiSamples;
         private NumberInput _txtGiIntensity;
 
         private TextLabel _lblStatus;
-        private IProgressBar _progressBar;
         private IButton _btnCreate;
         private IButton _btnCancel;
 
@@ -63,6 +64,15 @@ namespace VirtualEditor.UI
             root.AddChild(shadowRow);
 
             _txtShadowSamples = AddNumericField(root, Loc.T("Shadow Samples"), 16, 1, 256);
+            // Optional boost. Large meshes auto-chunk to fit ~2 atlas pages at quality tpu.
+            _txtTexelDensity = AddNumericField(root, Loc.T("Texel Density"), 1.0f, 1.0f, 4.0f);
+            root.AddChild(new TextLabel
+            {
+                Text = Loc.T("Leave at 1 — one lightmap atlas per mesh"),
+                Size = new Vector2(0, 18),
+                TextScale = 0.55f,
+                LabelTextStyle = LabelTextStyle.Hint
+            });
 
             var giRow = new IHBox { Size = new Vector2(0, 24), Interval = 10, AutoSizeChildren = false };
             _chkGlobalIllum = new ICheckbox
@@ -92,9 +102,6 @@ namespace VirtualEditor.UI
 
             _lblStatus = new TextLabel { Text = Loc.T("Idle"), Size = new Vector2(0, 20), TextScale = 0.65f };
             root.AddChild(_lblStatus);
-
-            _progressBar = new IProgressBar { Size = new Vector2(0, 16), Progress = 0.0f, ShowPercentage = true };
-            root.AddChild(_progressBar);
 
             var btnRow = new IHBox { Interval = 10, Size = new Vector2(0, 26), AutoSizeChildren = false, HorizontalAlignment = HAlignment.Center };
             _btnCancel = new IButton { Text = Loc.T("Close"), Size = new Vector2(100, 26) };
@@ -148,51 +155,77 @@ namespace VirtualEditor.UI
             bool enableShadows = _chkShadows.IsChecked;
             bool useNormalMaps = _chkNormalMaps.IsChecked;
             int shadowSamples = (int)_txtShadowSamples.DefaultValue;
+            float texelDensity = _txtTexelDensity.DefaultValue;
             int giBounces = (int)_txtGiBounces.DefaultValue;
             int giSamples = (int)_txtGiSamples.DefaultValue;
             float giIntensity = _txtGiIntensity.DefaultValue;
 
             float.TryParse(_txtShadowSamples.Text, out float sS);
+            float.TryParse(_txtTexelDensity.Text, out float tD);
             float.TryParse(_txtGiBounces.Text, out float gB);
             float.TryParse(_txtGiSamples.Text, out float gS);
             float.TryParse(_txtGiIntensity.Text, out float gI);
 
             shadowSamples = (int)sS;
+            texelDensity = tD > 0f ? tD : texelDensity;
             giBounces = (int)gB;
             giSamples = (int)gS;
             giIntensity = gI;
 
             _btnCreate.IsEnabled = false;
             _btnCancel.IsEnabled = false;
+            _lblStatus.Text = Loc.T("Baking… (see status bar)");
 
             var mapper = new NGLightMapper();
             var graph = EditorGlobals.CurrentGraph;
             if (graph != null)
             {
+                Virtual3D.Core.EngineDiagnostics.Log(
+                    $"[Lightmapper] Start baking: Quality={quality}, GI={useGI}, TexelDensity={texelDensity:F1}",
+                    0.55f, 0.9f, 0.65f);
                 OnCreate?.Invoke(quality, useGI);
+                string lastStatus = "";
                 Task.Run(async () =>
                 {
-                    await mapper.BakeSceneAsync(
-                        graph,
-                        quality,
-                        useGI,
-                        shadowSamples,
-                        enableShadows,
-                        giBounces,
-                        giSamples,
-                        giIntensity,
-                        useNormalMaps,
-                        (progress, status) =>
-                        {
-                            _progressBar.Progress = progress;
-                            _lblStatus.Text = status;
-
-                            if (progress >= 1.0f || status.StartsWith("Error"))
+                    try
+                    {
+                        await mapper.BakeSceneAsync(
+                            graph,
+                            quality,
+                            useGI,
+                            shadowSamples,
+                            enableShadows,
+                            giBounces,
+                            giSamples,
+                            giIntensity,
+                            useNormalMaps,
+                            (progress, status) =>
                             {
-                                _btnCreate.IsEnabled = true;
-                                _btnCancel.IsEnabled = true;
-                            }
-                        });
+                                lastStatus = status ?? "";
+                                // Progress lives on the editor jobs status bar.
+                                if (lastStatus.StartsWith("Error", StringComparison.Ordinal))
+                                    _lblStatus.Text = lastStatus;
+                            },
+                            texelDensity);
+                        if (lastStatus.StartsWith("Error", StringComparison.Ordinal))
+                            _lblStatus.Text = lastStatus;
+                        else if (lastStatus.StartsWith("Baking completed", StringComparison.Ordinal)
+                                 || lastStatus.StartsWith("Done", StringComparison.Ordinal))
+                            _lblStatus.Text = Loc.T("Done");
+                        else if (!string.IsNullOrEmpty(lastStatus))
+                            _lblStatus.Text = lastStatus;
+                        else
+                            _lblStatus.Text = Loc.T("Done");
+                    }
+                    catch (Exception ex)
+                    {
+                        _lblStatus.Text = Loc.T("Error") + ": " + ex.Message;
+                    }
+                    finally
+                    {
+                        _btnCreate.IsEnabled = true;
+                        _btnCancel.IsEnabled = true;
+                    }
                 });
             }
             else

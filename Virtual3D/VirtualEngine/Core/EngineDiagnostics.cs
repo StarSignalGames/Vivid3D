@@ -82,5 +82,15 @@ namespace Virtual3D.Core
             if (EnableVerboseConsole)
                 System.Console.WriteLine(message);
         }
+
+        /// <summary>
+        /// Writes to System.Console and mirrors into the in-editor Console Output panel when present.
+        /// Safe from bake/worker threads (editor console enqueue is locked).
+        /// </summary>
+        public static void Log(string message, float r = 0.7f, float g = 0.85f, float b = 1f)
+        {
+            System.Console.WriteLine(message);
+            EditorConsole?.WriteLine(message, r, g, b);
+        }
     }
 }

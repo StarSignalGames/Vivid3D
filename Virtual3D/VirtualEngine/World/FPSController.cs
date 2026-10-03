@@ -477,7 +477,8 @@ namespace Virtual3D.World
             }
         }
 
-        private float GetTargetMoveSpeed()
+        /// <summary>Walk / run / crawl target speed for this frame. Games may scale (e.g. aim slowdown).</summary>
+        protected virtual float GetTargetMoveSpeed()
         {
             if (IsCrawling)
                 return MathF.Max(0.1f, CrawlSpeed);

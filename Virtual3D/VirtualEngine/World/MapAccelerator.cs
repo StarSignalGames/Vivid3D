@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
+using Virtual3D.Core;
 using Virtual3D.Draw.Raycast;
 using OpenTK.Mathematics;
 using Silk.NET.OpenCL;
@@ -240,7 +240,7 @@ __kernel void batch_raycast(
             UpdateMapBuffers();
             if (_cpuTileGrid == null) return;
 
-            Parallel.For(0, starts.Length, i =>
+            EngineJobSystem.ParallelFor(starts.Length, i =>
             {
                 results[i] = CastCpuRay(starts[i], ends[i]);
             });

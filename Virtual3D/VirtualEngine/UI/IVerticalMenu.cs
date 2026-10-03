@@ -25,6 +25,9 @@ namespace Virtual3D.UI
             set => _borderColor = value;
         }
 
+        /// <summary>Invoked at the start of <see cref="Open"/> so callers can rebuild dynamic items.</summary>
+        public System.Action? OnOpening { get; set; }
+
         public IVerticalMenu()
         {
             IsVisible = false;
@@ -34,6 +37,12 @@ namespace Virtual3D.UI
         public void AddItem(IMenuItem item)
         {
             AddChild(item);
+            RecalculateSize();
+        }
+
+        public void ClearItems()
+        {
+            ClearChildren();
             RecalculateSize();
         }
 
@@ -85,6 +94,8 @@ namespace Virtual3D.UI
 
         public void Open(Vector2 pos)
         {
+            OnOpening?.Invoke();
+            RecalculateSize();
             Position = pos; 
             
             // Stay on screen - check using absolute coordinates

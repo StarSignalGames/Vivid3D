@@ -70,18 +70,28 @@ namespace Virtual3D.Draw
             && renderable.Material is MaterialPBR pbr
             && pbr.Transparent;
 
+        /// <summary>PBR with a baked lightmap — already lit; drawn forward (no vis/resolve/deferred).</summary>
+        private static bool IsLightmappedPbrMaterial(in ERenderable renderable) =>
+            !renderable.IsSkeletal
+            && renderable.Mesh != null
+            && renderable.Material is MaterialPBR pbr
+            && !pbr.Transparent
+            && (pbr.LightmapMap != null || (pbr.LightmapMaps != null && pbr.LightmapMaps.Length > 0));
+
         /// <summary>Excluded from opaque vis / G-buffer — drawn after deferred lighting.</summary>
         private static bool IsDeferredVisExcluded(in ERenderable renderable) =>
             IsForwardRenderable(renderable)
             || IsTransparentUserMaterial(renderable)
             || IsRefractionUserMaterial(renderable)
-            || IsTransparentPbrMaterial(renderable);
+            || IsTransparentPbrMaterial(renderable)
+            || IsLightmappedPbrMaterial(renderable);
 
         private void GatherForwardEntities(
             ECSRegistry registry,
             IReadOnlyList<int>? visibleEntities)
         {
             _forwardEntities.Clear();
+            _lightmappedPbrEntities.Clear();
             if (visibleEntities == null)
                 return;
 
@@ -94,9 +104,13 @@ namespace Virtual3D.Draw
                     continue;
 
                 ref var renderable = ref registry.Renderables[entity];
-                if (IsRasterVisibleKind(renderable.RenderKind)
-                    && IsForwardRenderable(renderable))
+                if (!IsRasterVisibleKind(renderable.RenderKind))
+                    continue;
+
+                if (IsForwardRenderable(renderable))
                     _forwardEntities.Add(entity);
+                else if (IsLightmappedPbrMaterial(renderable))
+                    _lightmappedPbrEntities.Add(entity);
             }
         }
 
@@ -263,15 +277,18 @@ namespace Virtual3D.Draw
             Matrix4 view,
             Matrix4 vulkanProj)
         {
-            if (_forwardEntities.Count == 0)
+            if (_forwardEntities.Count == 0 && _lightmappedPbrEntities.Count == 0)
                 return;
 
-            EnsureForwardResources();
-            UploadForwardData(registry, view, vulkanProj);
+            if (_forwardEntities.Count > 0)
+            {
+                EnsureForwardResources();
+                UploadForwardData(registry, view, vulkanProj);
+            }
 
             if (ForwardMsaaReady)
             {
-                RenderForwardPassMsaa(cmd, registry);
+                RenderForwardPassMsaa(cmd, registry, view, vulkanProj);
                 return;
             }
 
@@ -343,6 +360,9 @@ namespace Virtual3D.Draw
                 Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
                 Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
             }
+
+            DrawLightmappedPbrMaterials(cmd, registry, view, vulkanProj, sampleCount: 1);
+
             Hal(cmd).EndRendering();
 
             TransitionTrackedLayout(
@@ -354,7 +374,7 @@ namespace Virtual3D.Draw
                 ImageAspectFlags.DepthBit);
         }
 
-        private void RenderForwardPassMsaa(CommandBuffer cmd, ECSRegistry registry)
+        private void RenderForwardPassMsaa(CommandBuffer cmd, ECSRegistry registry, Matrix4 view, Matrix4 vulkanProj)
         {
             BeginForwardMsaaColorDepth(cmd, depthWrite: true);
             var globalSet = GetGlobalDescriptorSet();
@@ -386,13 +406,19 @@ namespace Virtual3D.Draw
                 Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
                 Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
             }
+
+            DrawLightmappedPbrMaterials(cmd, registry, view, vulkanProj, samples);
+
             EndForwardMsaaAndComposite(cmd);
             ResolveMsaaDepthMinToMain(cmd, _rt.RenderWidth, _rt.RenderHeight);
         }
 
         private readonly List<int> _transparentPbrEntities = new(32);
+        private readonly List<int> _lightmappedPbrEntities = new(64);
         private readonly Dictionary<int, Virtual3D.Graphics.PipelineState> _pbrForwardAlphaPipelines = new();
+        private readonly Dictionary<int, Virtual3D.Graphics.PipelineState> _lightmapForwardPipelines = new();
         private bool _pbrForwardAlphaFailed;
+        private bool _lightmapForwardFailed;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct PbrForwardAlphaPush
@@ -403,6 +429,19 @@ namespace Virtual3D.Draw
             public Vector4 CamPosPad;
             public Vector4 AlbedoColor;
             public Vector4 EmissiveAndMap;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LightmapForwardPush
+        {
+            public Matrix4 Model;
+            public Matrix4 View;
+            public Matrix4 Proj;
+            public Vector4 AlbedoColor;
+            public Vector4 MapIndices;  // x = albedo, y/z/w = lightmap 0..2
+            public Vector4 MapIndices2; // lightmap 3..6
+            /// <summary>x = lightmap 7, y = atlasCountInBatch, z = atlasIndexBias, w unused.</summary>
+            public Vector4 MapIndices3;
         }
 
         private void GatherTransparentPbrEntities(
@@ -512,28 +551,7 @@ namespace Virtual3D.Draw
             if (!File.Exists(fragSpv) || !File.Exists(vertSpv))
                 throw new FileNotFoundException("PBR forward alpha shaders are not compiled yet.");
 
-            var vertexLayout = new Virtual3D.Graphics.VertexLayout
-            {
-                Bindings =
-                [
-                    new Virtual3D.Graphics.VertexBindingDesc
-                    {
-                        Binding = 0,
-                        Stride = (uint)sizeof(RTVertex),
-                        PerInstance = false
-                    }
-                ],
-                Attributes =
-                [
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 0, Format = Virtual3D.Graphics.GPUFormat.R32G32B32Sfloat, Offset = 0 },
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 1, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 12 },
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 2, Format = Virtual3D.Graphics.GPUFormat.R32G32Sfloat, Offset = 16 },
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 3, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 24 },
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 4, Format = Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm, Offset = 28 },
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 5, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sint, Offset = 32 },
-                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 6, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sfloat, Offset = 48 }
-                ]
-            };
+            var vertexLayout = CreateStandardMeshVertexLayout();
 
             return CreateGraphicsPipeline(
                 File.ReadAllBytes(vertSpv),
@@ -563,6 +581,196 @@ namespace Virtual3D.Draw
                 sampleCount: sampleCount);
         }
 
+        private unsafe void DrawLightmappedPbrMaterials(
+            CommandBuffer cmd,
+            ECSRegistry registry,
+            Matrix4 view,
+            Matrix4 vulkanProj,
+            int sampleCount)
+        {
+            if (_lightmappedPbrEntities.Count == 0 || _lightmapForwardFailed)
+                return;
+
+            int samples = Math.Max(1, sampleCount);
+            // Drop cached PSO if lightmap_forward source is newer than SPIR-V (atlas-bias multi-draw).
+            if (IsLightmapForwardShaderDirty())
+                _lightmapForwardPipelines.Clear();
+            if (!_lightmapForwardPipelines.TryGetValue(samples, out var pipeline))
+            {
+                try
+                {
+                    pipeline = CreateLightmapForwardPipeline(samples);
+                    _lightmapForwardPipelines[samples] = pipeline;
+                }
+                catch (Exception ex)
+                {
+                    _lightmapForwardFailed = true;
+                    Console.WriteLine($"[VulkanRasterManager] Lightmap forward pipeline failed: {ex.Message}");
+                    return;
+                }
+            }
+
+            DescriptorSet texSet = _rt.TextureDescriptorSet;
+            DescriptorSet* dsArr = stackalloc DescriptorSet[1] { texSet };
+            for (int i = 0; i < _lightmappedPbrEntities.Count; i++)
+            {
+                int entity = _lightmappedPbrEntities[i];
+                ref var renderable = ref registry.Renderables[entity];
+                if (renderable.Material is not MaterialPBR pbr || renderable.Mesh == null)
+                    continue;
+                Tex2D[]? maps = pbr.LightmapMaps;
+                if ((maps == null || maps.Length == 0) && pbr.LightmapMap != null)
+                    maps = new[] { pbr.LightmapMap };
+                if (maps == null || maps.Length == 0)
+                    continue;
+
+                // Force upload — IfReady can leave -1 and smear bindless samples.
+                Tex2D? albedoTex = pbr.AlbedoMap ?? GameManager.BlankWhite;
+                int albedoIdx = albedoTex != null ? _rt.GetOrImportTexture(albedoTex) : -1;
+                int totalAtlases = maps.Length;
+                // Import all pages once; draw in batches of 8 (push-constant slot limit).
+                // Matches Unity: keep texel density, emit many lightmap pages, never crush UVs.
+                const int batchSize = 8;
+                int[] allLmIdx = new int[totalAtlases];
+                bool anyLm = false;
+                for (int li = 0; li < totalAtlases; li++)
+                {
+                    allLmIdx[li] = maps[li] != null ? _rt.GetOrImportTexture(maps[li]!) : -1;
+                    if (allLmIdx[li] >= 0) anyLm = true;
+                }
+                if (!anyLm)
+                    continue;
+
+                Hal(cmd).BindPipeline(pipeline);
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, dsArr);
+                SetGraphicsDepthCullState(
+                    cmd,
+                    true,
+                    true,
+                    pbr.DisableCulling ? CullModeFlags.None : CullModeFlags.BackBit);
+
+                var meshResource = _rt.GetOrImportMesh(renderable.Mesh);
+                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
+                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
+
+                Matrix4 model = registry.Transforms[entity].WorldMatrix;
+                Span<int> lmIdx = stackalloc int[8];
+                for (int batch = 0; batch < totalAtlases; batch += batchSize)
+                {
+                    int count = Math.Min(batchSize, totalAtlases - batch);
+                    for (int li = 0; li < 8; li++) lmIdx[li] = -1;
+                    bool batchHas = false;
+                    for (int li = 0; li < count; li++)
+                    {
+                        lmIdx[li] = allLmIdx[batch + li];
+                        if (lmIdx[li] >= 0) batchHas = true;
+                    }
+                    if (!batchHas)
+                        continue;
+
+                    var push = new LightmapForwardPush
+                    {
+                        Model = model,
+                        View = view,
+                        Proj = vulkanProj,
+                        AlbedoColor = pbr.AlbedoColor,
+                        MapIndices = new Vector4(albedoIdx, lmIdx[0], lmIdx[1], lmIdx[2]),
+                        MapIndices2 = new Vector4(lmIdx[3], lmIdx[4], lmIdx[5], lmIdx[6]),
+                        MapIndices3 = new Vector4(lmIdx[7], count, batch, 0f)
+                    };
+                    Hal(cmd).PushConstants(
+                        pipeline,
+                        Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                        0,
+                        (uint)sizeof(LightmapForwardPush),
+                        &push);
+                    Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+                }
+            }
+        }
+
+        private static bool IsLightmapForwardShaderDirty()
+        {
+            string fragSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.frag.spv");
+            string vertSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.vert.spv");
+            string fragSrc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.frag");
+            string vertSrc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.vert");
+            if (!File.Exists(fragSpv) || !File.Exists(vertSpv))
+                return true;
+            if (File.Exists(fragSrc) && File.GetLastWriteTimeUtc(fragSrc) > File.GetLastWriteTimeUtc(fragSpv))
+                return true;
+            if (File.Exists(vertSrc) && File.GetLastWriteTimeUtc(vertSrc) > File.GetLastWriteTimeUtc(vertSpv))
+                return true;
+            return false;
+        }
+
+        private unsafe Virtual3D.Graphics.PipelineState CreateLightmapForwardPipeline(int sampleCount)
+        {
+            string fragSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.frag.spv");
+            string vertSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.vert.spv");
+            string fragSrc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.frag");
+            string vertSrc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.vert");
+            bool needCompile = IsLightmapForwardShaderDirty();
+            if (needCompile)
+            {
+                if (!VulkanShaderCompiler.CompileShader(vertSrc, vertSpv, out string vertErr))
+                    throw new FileNotFoundException($"lightmap_forward.vert: {vertErr}");
+                if (!VulkanShaderCompiler.CompileShader(fragSrc, fragSpv, out string fragErr))
+                    throw new FileNotFoundException($"lightmap_forward.frag: {fragErr}");
+            }
+
+            return CreateGraphicsPipeline(
+                File.ReadAllBytes(vertSpv),
+                File.ReadAllBytes(fragSpv),
+                new[] { _rt.TextureDescriptorSetLayout },
+                1,
+                depthTest: true,
+                depthWrite: true,
+                new[]
+                {
+                    new Virtual3D.Graphics.PushConstantRangeDesc
+                    {
+                        Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
+                        Offset = 0,
+                        Size = (uint)sizeof(LightmapForwardPush)
+                    }
+                },
+                writeAlpha: true,
+                additiveBlend: false,
+                vertexLayout: CreateStandardMeshVertexLayout(),
+                cull: Virtual3D.Graphics.CullMode.Back,
+                colorBlends: [Virtual3D.Graphics.BlendState.Opaque],
+                colorFormats: [Virtual3D.Graphics.GPUFormat.R16G16B16A16Sfloat],
+                depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
+                hasDepthAttachment: true,
+                dynamicDepthCull: true,
+                sampleCount: sampleCount);
+        }
+
+        private static Virtual3D.Graphics.VertexLayout CreateStandardMeshVertexLayout() =>
+            new()
+            {
+                Bindings =
+                [
+                    new Virtual3D.Graphics.VertexBindingDesc
+                    {
+                        Binding = 0,
+                        Stride = (uint)sizeof(RTVertex),
+                        PerInstance = false
+                    }
+                ],
+                Attributes =
+                [
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 0, Format = Virtual3D.Graphics.GPUFormat.R32G32B32Sfloat, Offset = 0 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 1, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 12 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 2, Format = Virtual3D.Graphics.GPUFormat.R32G32Sfloat, Offset = 16 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 3, Format = Virtual3D.Graphics.GPUFormat.A2B10G10R10UnormPack32, Offset = 24 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 4, Format = Virtual3D.Graphics.GPUFormat.R8G8B8A8Unorm, Offset = 28 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 5, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sint, Offset = 32 },
+                    new Virtual3D.Graphics.VertexAttributeDesc { Binding = 0, Location = 6, Format = Virtual3D.Graphics.GPUFormat.R32G32B32A32Sfloat, Offset = 48 }
+                ]
+            };
+
         private void DisposeForwardResources()
         {
             foreach (var pipeline in _forwardPipelines.Values)
@@ -571,7 +779,11 @@ namespace Virtual3D.Draw
             foreach (var pipeline in _pbrForwardAlphaPipelines.Values)
                 pipeline.Dispose();
             _pbrForwardAlphaPipelines.Clear();
+            foreach (var pipeline in _lightmapForwardPipelines.Values)
+                pipeline.Dispose();
+            _lightmapForwardPipelines.Clear();
             _pbrForwardAlphaFailed = false;
+            _lightmapForwardFailed = false;
             for (int i = 0; i < _forwardDataBuffers.Length; i++)
             {
                 _forwardDataBuffers[i]?.Dispose();

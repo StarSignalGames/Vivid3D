@@ -12,8 +12,24 @@ namespace Virtual3D.Vulkan
         public static VulkanTransfer Transfer { get; private set; } = null!;
         public static VulkanSwapchain Swapchain { get; private set; } = null!;
 
+        /// <summary>
+        /// Set when QueueSubmit2 / transfer reports ErrorDeviceLost (TDR). Long-running jobs
+        /// (lightmapper) must abort instead of hammering a dead device.
+        /// </summary>
+        public static bool DeviceLost { get; private set; }
+
+        public static void MarkDeviceLost(string reason)
+        {
+            if (DeviceLost) return;
+            DeviceLost = true;
+            EngineDiagnostics.Log($"[Vulkan] DeviceLost: {reason}");
+        }
+
+        public static void ClearDeviceLost() => DeviceLost = false;
+
         public static unsafe void Initialize(Window* window, uint width, uint height)
         {
+            DeviceLost = false;
             // Standalone/installer builds ship precompiled SPIR-V in engine.content — no dev shader tree.
             if (!(ProjectInfo.UseShippedEnginePack && VirtualInstall.IsInstallerRuntime))
             {

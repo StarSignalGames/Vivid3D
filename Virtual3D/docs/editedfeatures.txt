@@ -1,3 +1,35 @@
+03/10/2026 - Lightmapper: soft lighting/shadow path back (penumbra + GI denoise + dilate); single-atlas local unwrap kept; no subdiv
+03/10/2026 - Lightmapper: lighting/shadow path matched to pre-BVH D:\git bake (hard rays, legacy bias, no post blur; BVH traversal kept)
+03/10/2026 - Lightmapper: SingleAtlasPerMesh — one LM page per mesh; no auto-chunk / edge-subdiv / multi-page (restores pre-big-mesh pack-to-fill)
+03/10/2026 - Lightmapper: bake eligibility = IsStatic / Terrain / PhysicsType=None (authoring default); dynamic colliders stay real-time
+03/10/2026 - Lightmapper: fit tpu to 64-page budget before subdiv (density 6 no longer tessellates at tpu 192 first); default density 1, max 4 + tip
+03/10/2026 - Lightmapper: bake debug lines also appear in editor Console Output (EngineDiagnostics.Log)
+03/10/2026 - Lightmapper: multi-page lightmaps (up to 64) via multi-draw + atlas bias discard; spatial mesh split no longer required for density
+03/10/2026 - Lightmapper: oversized meshes (bridges/floors) auto-split into spatial LM chunks (extra StaticMeshComponents) so High tpu isn't crushed by the 8-atlas render cap
+03/10/2026 - Lightmapper status: clarify UV-atlas passes (all lights already combined into one LM per atlas; not per-light)
+03/10/2026 - Lightmapper shadows: SourceRadius=0 → hard rays (test-scene sharp); soft only when radius set; caster mesh sync after expand + per-caster logs
+03/10/2026 - Lightmapper unwrap: denser quality tpu (Mid 20), rotateCharts off + progress/timings; pack padding 4
+03/10/2026 - Lightmapper: bake shadows from IsStatic casters only (CastShadows); non-static never occlude the bake; receivers remain IsStatic opaque
+03/10/2026 - Lightmapper: bake only IsStatic visible opaque meshes (non-static/physics stay real-time); skip water / transparent; Point/Spot/Directional lights only
+03/10/2026 - Editor Jobs window: double-click status-bar jobs cluster opens list (name/status/%/bar) with scroll
+03/10/2026 - Editor status bar: only in-flight jobs (deps waiters hidden); avg progress bar; mini labels Name %; ReportCurrent from workers
+03/10/2026 - Lightmapper: Unwrap job then Lightmapper job (DependsOnSuccess); parallel multi-atlas UV (world texelsPerUnit); MaterialPBR.LightmapMaps + lightmap_forward atlas index
+03/10/2026 - EngineJobSystem: DependsOnSuccess / Schedule(..., dependsOnSuccess) + JobHandle.Succeeded/IsFaulted; EngineJobProgress.ScheduleEditorOnSuccess
+03/10/2026 - Lightmapper: expand NodeInstance/shared static meshes into unique Mesh+MaterialPBR bake targets; CastShadows gates shadow rays only
+03/10/2026 - Lightmapper BVH: 16-bin SAH build, 48B float4+int4 nodes, near-child-first traversal (shadow + GI)
+03/10/2026 - Lightmapper: CPU BVH + OpenCL stack traversal for shadow/GI rays (log-tris); larger tiles when BVH active
+03/10/2026 - Lightmapper: Point/Directional/Spot bake parity with deferred (range falloff, spot cone cos, CastShadows, SourceRadius soft)
+03/10/2026 - Lightmapper: Poisson soft shadows (Shadow Samples restored), lightmap denoise; dialog progress bar removed (status bar owns bake progress)
+03/10/2026 - S3DEditor status bar: jobs content +3px; light-blue progress fill; hide bar when idle
+03/10/2026 - S3DEditor status bar: compact jobs progress bar + % next to Editor Jobs text
+03/10/2026 - Editor job status bar: EngineJobProgress tracks editor tools only (lightmapper/scene load/audit/content); play/frame Schedule+ParallelFor stay untracked
+03/10/2026 - Lightmapper: bake on EngineJobSystem + EngineJobProgress; tiled OpenCL NDR (texelOffset)
+03/10/2026 - Lightmapper quality resolutions: Low 1024 / Mid 2048 / High 4096 / Ultra 6144 (Ultra capped to avoid VRAM/TDR black bakes)
+03/10/2026 - Lightmapper quality resolutions 2× (Low 1024 / Mid 2048 / High 4096 / Ultra 8192)
+03/10/2026 - Lightmaps: opaque PBR with LightmapMap drawn via lightmap_forward (albedo×LM); excluded from vis/resolve/deferred; bake no-mips + main-thread cache invalidate
+03/10/2026 - FPSController: GetTargetMoveSpeed protected virtual (games can scale walk/run/crawl, e.g. aim slowdown)
+03/10/2026 - Job utilization: nested SceneGraphParallel stays serial; physics body sync serial; Bake/bones honor Graph|Render MT; classic+no-cull patch DAG; ODO patch overlaps resolve; VSM/Map/MTRC + ECS dirty on EngineJobSystem
+03/10/2026 - EngineJobSystem: Chase–Lev per-worker deques + MPSC injector (Unity 2022+ style), counter JobHandles + assist-wait, deps/continuations, ParallelFor ranges
 03/10/2026 - Engine Settings: Multi-Threaded Graph Update + Multi-Threaded Render (default off = serial); gates EngineJobSystem fan-out independently
 03/10/2026 - Frame pipeline: EngineJobSystem (persistent workers) + GameGraph/resolve/cull on it; dedicated shadow CB pool recorded on worker while MSAA ensure overlaps; slot-only GPU wait when pipelined; removed clashing raster+RT Task.Run record
 03/10/2026 - VK resolve prep: Parallel.For transform-patch / view ModelView refresh / skeletal addr refresh / ODO candidates; ECS frustum cull mark parallel + serial compact

@@ -275,6 +275,17 @@ namespace Virtual3D.UI
                 if (_toolBar != null) _toolBar.OwnerUI = this;
             }
         }
+
+        private IEditorStatusBar? _statusBar;
+        public IEditorStatusBar? StatusBar
+        {
+            get => _statusBar;
+            set
+            {
+                _statusBar = value;
+                if (_statusBar != null) _statusBar.OwnerUI = this;
+            }
+        }
         private WindowDockManager? _dock;
         public WindowDockManager? Dock 
         { 
@@ -813,6 +824,7 @@ namespace Virtual3D.UI
             Dock?.ResetInteractionState();
             MainMenu?.ResetInteractionState();
             ToolBar?.ResetInteractionState();
+            StatusBar?.ResetInteractionState();
         }
 
         public Vector2 GetLocalProjection(UIControl control, Vector2 localPos)
@@ -1000,6 +1012,11 @@ namespace Virtual3D.UI
                 inputConsumed = true;
             }
 
+            if (StatusBar != null && StatusBar != lockedRoot && StatusBar.ProcessInput(inputConsumed))
+            {
+                inputConsumed = true;
+            }
+
             // Snapshot: docking/reparenting mutates these lists during ProcessInput.
             CopySnapshot(EditorRoots, _editorRootsSnapshot);
             for (int i = _editorRootsSnapshot.Count - 1; i >= 0; i--)
@@ -1147,8 +1164,9 @@ namespace Virtual3D.UI
                 root.Render(renderer, uiFont);
             }
 
-            // Render ToolBar then MainMenu on top of standard roots, but under overlays
+            // Render ToolBar / StatusBar then MainMenu on top of standard roots, but under overlays
             ToolBar?.Render(renderer, uiFont);
+            StatusBar?.Render(renderer, uiFont);
             MainMenu?.Render(renderer, uiFont);
 
             // Render Overlays on top of everything
@@ -1377,6 +1395,7 @@ namespace Virtual3D.UI
             }
             MainMenu?.OnUpdate(args);
             ToolBar?.OnUpdate(args);
+            StatusBar?.OnUpdate(args);
 
             // Input Logic
             if (HandleInputInUpdate) ProcessInput();

@@ -429,16 +429,13 @@ PSOutput main(PSInput input)
             emissive *= emissiveSample;
     }
 
-    if ((mat.flags & 4) != 0)
+    // Lightmapped PBR is drawn forward on VK; keep a safe resolve fallback.
+    if ((mat.flags & 4) != 0 && mat.lightmapMapIdx >= 0)
     {
         float2 lightmapUv = v0.lightmapUv * b0 + v1.lightmapUv * b1 + v2.lightmapUv * b2;
-        float2 lm_dx = GetUV(pixelPos + float2(derivScale, 0.0), res, uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.lightmapUv, v1.lightmapUv, v2.lightmapUv, d_plane);
-        float2 lm_dy = GetUV(pixelPos + float2(0.0, derivScale), res, uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.lightmapUv, v1.lightmapUv, v2.lightmapUv, d_plane);
-        float2 dlm_dx = lm_dx - lightmapUv;
-        float2 dlm_dy = lm_dy - lightmapUv;
-
-        emissive = uTextures[NonUniformResourceIndex((uint) mat.lightmapMapIdx)].SampleGrad(uTextures_s, lightmapUv, dlm_dx, dlm_dy).rgb * albedo.rgb;
-        albedo.rgb = float3(0.0, 0.0, 0.0);
+        float3 lm = uTextures[NonUniformResourceIndex((uint) mat.lightmapMapIdx)].SampleLevel(uTextures_s, lightmapUv, 0.0).rgb;
+        albedo.rgb = lm * albedo.rgb;
+        emissive = albedo.rgb;
         roughness = 1.0;
         metallic = -2.0;
     }

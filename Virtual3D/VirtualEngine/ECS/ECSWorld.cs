@@ -29,19 +29,18 @@ namespace Virtual3D.ECS
 
         public void Update(float dt)
         {
-            // Update logic here if needed (e.g. scripts/animations)
-            // Detect movement and update previous matrices
-            for (int i = 0; i < Registry.EntityCount; i++)
+            // Detect movement and update previous matrices (independent per entity).
+            int entityCount = Registry.EntityCount;
+            ECSRegistry registry = Registry;
+            CpuParallel.For(entityCount, i =>
             {
-                if (Registry.EntityActive[i] && (Registry.ComponentMask[i] & ECSRegistry.MaskTransform) != 0)
-                {
-                    // Check if moved (simplified matrix comparison)
-                    bool moved = Registry.Transforms[i].WorldMatrix != Registry.Transforms[i].PrevMatrix;
-                    Registry.Transforms[i].IsDirty = moved;
-                    
-                    Registry.Transforms[i].PrevMatrix = Registry.Transforms[i].WorldMatrix;
-                }
-            }
+                if (!registry.EntityActive[i] || (registry.ComponentMask[i] & ECSRegistry.MaskTransform) == 0)
+                    return;
+
+                bool moved = registry.Transforms[i].WorldMatrix != registry.Transforms[i].PrevMatrix;
+                registry.Transforms[i].IsDirty = moved;
+                registry.Transforms[i].PrevMatrix = registry.Transforms[i].WorldMatrix;
+            });
         }
 
         public void Render(CameraComponent camera)

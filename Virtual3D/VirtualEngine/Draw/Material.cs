@@ -302,7 +302,13 @@ namespace Virtual3D.Draw
         public Tex2D? AOMap { get; set; }
         public Tex2D? EmissiveMap { get; set; }
         public Tex2D? HeightMap { get; set; }
+        /// <summary>Primary / atlas-0 lightmap. Prefer <see cref="LightmapMaps"/> when multi-atlas.</summary>
         public Tex2D? LightmapMap { get; set; }
+        /// <summary>
+        /// Per-atlas lightmaps for large meshes (BoneWeights.z = atlas index).
+        /// When non-null/non-empty, <see cref="LightmapMap"/> mirrors index 0.
+        /// </summary>
+        public Tex2D[]? LightmapMaps { get; set; }
         public float HeightScale { get; set; } = 0.1f;
         public Matrix4[]? BoneMatrices { get; set; }
         public bool IsSkeletal { get; set; } = false;

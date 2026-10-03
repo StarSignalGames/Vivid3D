@@ -882,11 +882,13 @@ namespace VirtualEditor.UI
             string query = _searchBar?.Text.ToLower() ?? "";
             bool isSearching = !string.IsNullOrEmpty(query);
 
+            int jobId = EngineJobProgress.Start("Content Browser", isSearching ? "Searching…" : "Refreshing…");
             System.Threading.Tasks.Task.Run(() => {
                 var items = new List<ContentItem>();
 
                 try {
                     if (!Directory.Exists(path)) {
+                         EngineJobProgress.Finish(jobId, failed: false, status: "Done");
                          lock (_refreshLock) { _isRefreshing = false; }
                          return;
                     }
@@ -961,8 +963,15 @@ namespace VirtualEditor.UI
                     }
                 } catch (Exception ex) {
                     Console.WriteLine("[IContent] Refresh Task Error: " + ex.Message);
+                    EngineJobProgress.Finish(jobId, failed: true, status: ex.Message);
+                    lock (_refreshLock)
+                    {
+                        _pendingItems = items;
+                    }
+                    return;
                 }
 
+                EngineJobProgress.Finish(jobId, failed: false, status: "Done");
                 lock (_refreshLock)
                 {
                     _pendingItems = items;

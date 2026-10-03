@@ -714,26 +714,28 @@ namespace Virtual3D.Draw
         /// count/eligibility/asset registration is unaffected — only Model/NormalMatrix/PrevModel
         /// are patched, keyed by the entity index stored in InstanceKey.
         /// </summary>
+        private void PatchOdoCandidateAt(ECSRegistry registry, int i)
+        {
+            var candidate = _odoCandidateList[i];
+            int entityIdx = (int)candidate.InstanceKey;
+            if ((uint)entityIdx >= (uint)registry.Transforms.Length)
+                return;
+
+            var model = registry.Transforms[entityIdx].WorldMatrix;
+            var normalMatrix = model;
+            normalMatrix.Invert();
+            normalMatrix.Transpose();
+
+            candidate.Model = model;
+            candidate.NormalMatrix = normalMatrix;
+            candidate.PrevModel = registry.Transforms[entityIdx].PrevMatrix;
+            _odoCandidateList[i] = candidate;
+        }
+
         private void PatchOdoCandidateTransforms(ECSRegistry registry)
         {
             int count = _odoCandidateList.Count;
-            CpuParallel.For(count, i =>
-            {
-                var candidate = _odoCandidateList[i];
-                int entityIdx = (int)candidate.InstanceKey;
-                if ((uint)entityIdx >= (uint)registry.Transforms.Length)
-                    return;
-
-                var model = registry.Transforms[entityIdx].WorldMatrix;
-                var normalMatrix = model;
-                normalMatrix.Invert();
-                normalMatrix.Transpose();
-
-                candidate.Model = model;
-                candidate.NormalMatrix = normalMatrix;
-                candidate.PrevModel = registry.Transforms[entityIdx].PrevMatrix;
-                _odoCandidateList[i] = candidate;
-            });
+            CpuParallel.For(count, i => PatchOdoCandidateAt(registry, i));
         }
 
         private void ClearOdoCandidates()

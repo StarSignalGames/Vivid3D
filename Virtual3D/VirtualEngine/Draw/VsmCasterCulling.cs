@@ -1,6 +1,6 @@
 using System;
-using System.Threading.Tasks;
 using OpenTK.Mathematics;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
@@ -31,7 +31,7 @@ namespace Virtual3D.Draw
 
             var perTile = new int[dirtyTileCount][];
 
-            Parallel.For(0, dirtyTileCount, tileIdx =>
+            CpuParallel.For(dirtyTileCount, tileIdx =>
             {
                 ref readonly var tile = ref dirtyTiles[tileIdx];
                 // Match Rust: shadow_view.multiply(tile_proj) with row-major layout.

@@ -1989,10 +1989,12 @@ namespace Virtual3D.World
                 // NarrowPhaseQuery picks (and collisions) match the drawn lid / door.
                 CopyRootsSnapshot();
                 SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].UpdateWorldTransform(Matrix4.Identity));
+                // Jolt BodyInterface is not multi-writer safe — keep transform push serial.
                 if (!BodyInterface.IsNull)
                 {
                     CopyRootsSnapshot();
-                    SceneGraphParallel.For(_rootsSnapshot.Count, i => SyncMovedPhysicsBodiesRecursive(_rootsSnapshot[i]));
+                    for (int i = 0; i < _rootsSnapshot.Count; i++)
+                        SyncMovedPhysicsBodiesRecursive(_rootsSnapshot[i]);
                 }
             }
 
@@ -2060,7 +2062,12 @@ namespace Virtual3D.World
                     SyncPhysicsBodyTransform(node);
             }
 
-            SceneGraphParallel.ForGraphChildren(node.Children, SyncMovedPhysicsBodiesRecursive);
+            List<GameObject> children = node.Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is GraphNode child)
+                    SyncMovedPhysicsBodiesRecursive(child);
+            }
         }
 
         public void Dispose()
@@ -2219,22 +2226,11 @@ namespace Virtual3D.World
                     if (anySkeletal)
                     {
                         int boneN = boneComps.Count;
-                        if (EngineSettings.GraphJobsEnabled)
+                        CpuParallel.ForGraphOrRender(boneN, i =>
                         {
-                            EngineJobSystem.ParallelFor(boneN, i =>
-                            {
-                                if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
-                                    skeletalMesh.UpdateBoneMatrices();
-                            });
-                        }
-                        else
-                        {
-                            for (int i = 0; i < boneN; i++)
-                            {
-                                if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
-                                    skeletalMesh.UpdateBoneMatrices();
-                            }
-                        }
+                            if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
+                                skeletalMesh.UpdateBoneMatrices();
+                        });
                     }
                 }
 
@@ -2564,7 +2560,8 @@ namespace Virtual3D.World
             for (int ri = 0; ri < renderableCount; ri++)
                 EnsureRenderableEcsEntity(renderables[ri], ecs, structureDirty);
 
-            SceneGraphParallel.For(renderableCount, ri =>
+            // Bake refresh is render-prep: honor either MT Graph or MT Render.
+            CpuParallel.ForGraphOrRender(renderableCount, ri =>
                 RefreshRenderableEcsEntity(renderables[ri], ecs, structureDirty));
 
             for (int ri = 0; ri < renderableCount; ri++)

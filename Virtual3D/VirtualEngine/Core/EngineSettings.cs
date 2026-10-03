@@ -65,7 +65,7 @@ namespace Virtual3D.Core
         [ShowInEditor]
         [Category("Performance")]
         [DisplayName("Multi-Threaded Graph Update")]
-        [Description("When on, Play scene-graph Update / world transforms / interactions / bone matrices fan out across EngineJobSystem workers. Off = previous single-threaded walks (default).")]
+        [Description("When on, Play scene-graph Update / world transforms / interactions fan out across EngineJobSystem workers (sibling batches; nested walks stay serial). Physics body sync stays single-threaded. Off = previous single-threaded walks (default).")]
         public bool MultiThreadedGraphUpdate
         {
             get => _multiThreadedGraphUpdate;
@@ -81,7 +81,7 @@ namespace Virtual3D.Core
         [ShowInEditor]
         [Category("Performance")]
         [DisplayName("Multi-Threaded Render")]
-        [Description("When on, resolve transform patches, ECS cull, and early-shadow CB recording use EngineJobSystem workers. Off = previous serial CPU prep / record (default).")]
+        [Description("When on, ECS dirty/cull, BakeToECS refresh, bone matrix compute, resolve transform patches (classic+no-cull DAG), VSM caster cull, and early-shadow CB recording use EngineJobSystem workers. Off = previous serial CPU prep / record (default).")]
         public bool MultiThreadedRender
         {
             get => _multiThreadedRender;

@@ -414,15 +414,14 @@ bool ShadeVis(uvec2 vis, ivec2 screenCoord, ivec2 visSize,
             emissive *= emissiveSample;
     }
 
-    if ((mat.flags & 4) != 0) {
+    // Lightmapped PBR is drawn forward (see lightmap_forward.*). Keep a safe resolve
+    // fallback if a mesh still hits vis: valid index only, and put lit color in albedo
+    // so deferred skipLighting does not wipe it.
+    if ((mat.flags & 4) != 0 && mat.lightmapMapIdx >= 0) {
         vec2 lightmapUv = v0.lightmapUv * b0 + v1.lightmapUv * b1 + v2.lightmapUv * b2;
-        vec2 lm_dx = GetUV(pixelPos + vec2(derivScale, 0.0), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.lightmapUv, v1.lightmapUv, v2.lightmapUv, d_plane);
-        vec2 lm_dy = GetUV(pixelPos + vec2(0.0, derivScale), res, resData.uInverseProjection, v0vs, v1vs, v2vs, N_plane, area, v0.lightmapUv, v1.lightmapUv, v2.lightmapUv, d_plane);
-        vec2 dlm_dx = lm_dx - lightmapUv;
-        vec2 dlm_dy = lm_dy - lightmapUv;
-
-        emissive = f16vec3(textureGrad(uTextures[nonuniformEXT(mat.lightmapMapIdx)], lightmapUv, dlm_dx, dlm_dy).rgb) * albedo.rgb;
-        albedo.rgb = f16vec3(0.0hf);
+        vec3 lm = textureLod(uTextures[nonuniformEXT(mat.lightmapMapIdx)], lightmapUv, 0.0).rgb;
+        albedo.rgb = f16vec3(lm) * albedo.rgb;
+        emissive = albedo.rgb;
         roughness = 1.0hf;
         metallic = -2.0hf;
     }

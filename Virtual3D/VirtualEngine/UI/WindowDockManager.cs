@@ -135,6 +135,19 @@ namespace Virtual3D.UI
         private CompassTarget _hoveredCompassTarget = CompassTarget.None;
         private bool _showEmptyCompass;
 
+        /// <summary>
+        /// Edge band for outer L/R/T/B guides — based on mouse position (not window center).
+        /// Circular distance to mid-edge buttons failed for Bottom/Top when the cursor
+        /// was on the edge but not horizontally/vertically centered on the button.
+        /// </summary>
+        private float OuterEdgeBand =>
+            Math.Max(160f, Math.Min(Size.X, Size.Y) * 0.28f);
+
+        private bool ShowOuterLeft(Vector2 mouse) => mouse.X <= OuterEdgeBand;
+        private bool ShowOuterRight(Vector2 mouse) => mouse.X >= Size.X - OuterEdgeBand;
+        private bool ShowOuterTop(Vector2 mouse) => mouse.Y <= OuterEdgeBand;
+        private bool ShowOuterBottom(Vector2 mouse) => mouse.Y >= Size.Y - OuterEdgeBand;
+
         // Serialization State
         private string? _lastSavedJson;
         private bool _hasAttemptedLoad = false;
@@ -300,10 +313,19 @@ namespace Virtual3D.UI
             float midX = w / 2f;
             float midY = h / 2f;
 
-            bool overLeftOuter = (mMouse.X >= 15 && mMouse.X <= 55 && mMouse.Y >= midY - 20 && mMouse.Y <= midY + 20);
-            bool overRightOuter = (mMouse.X >= w - 55 && mMouse.X <= w - 15 && mMouse.Y >= midY - 20 && mMouse.Y <= midY + 20);
-            bool overTopOuter = (mMouse.X >= midX - 20 && mMouse.X <= midX + 20 && mMouse.Y >= 15 && mMouse.Y <= 55);
-            bool overBottomOuter = (mMouse.X >= midX - 20 && mMouse.X <= midX + 20 && mMouse.Y >= h - 55 && mMouse.Y <= h - 15);
+            bool showLeftOuter = ShowOuterLeft(mMouse);
+            bool showRightOuter = ShowOuterRight(mMouse);
+            bool showTopOuter = ShowOuterTop(mMouse);
+            bool showBottomOuter = ShowOuterBottom(mMouse);
+
+            bool overLeftOuter = showLeftOuter
+                && (mMouse.X >= 15 && mMouse.X <= 55 && mMouse.Y >= midY - 20 && mMouse.Y <= midY + 20);
+            bool overRightOuter = showRightOuter
+                && (mMouse.X >= w - 55 && mMouse.X <= w - 15 && mMouse.Y >= midY - 20 && mMouse.Y <= midY + 20);
+            bool overTopOuter = showTopOuter
+                && (mMouse.X >= midX - 20 && mMouse.X <= midX + 20 && mMouse.Y >= 15 && mMouse.Y <= 55);
+            bool overBottomOuter = showBottomOuter
+                && (mMouse.X >= midX - 20 && mMouse.X <= midX + 20 && mMouse.Y >= h - 55 && mMouse.Y <= h - 15);
 
             bool canLeftOuter = (w * 0.3f) >= MinDockSize;
             bool canRightOuter = (w * 0.3f) >= MinDockSize;
@@ -1016,19 +1038,24 @@ namespace Virtual3D.UI
         {
             if (GameUI.DragData is IWindow draggedWindow && draggedWindow != (UIControl)this && !draggedWindow.NoDockingAllowed)
             {
-                // Draw global outer edge guide buttons (like VS)
+                // Outer guides: only the edges near the mouse (edge bands, not window-center distance).
                 float midX = Size.X / 2f;
                 float midY = Size.Y / 2f;
+                Vector2 mouse = LocalMouseHit;
 
                 bool canLeftOuter = (Size.X * 0.3f) >= MinDockSize;
                 bool canRightOuter = (Size.X * 0.3f) >= MinDockSize;
                 bool canTopOuter = (Size.Y * 0.3f) >= MinDockSize;
                 bool canBottomOuter = (Size.Y * 0.3f) >= MinDockSize;
 
-                DrawCompassButton(renderer, font, "L", 15, midY - 20, 40, 40, _hoveredOuterGuide == DockArea.Left, canLeftOuter);
-                DrawCompassButton(renderer, font, "R", Size.X - 55, midY - 20, 40, 40, _hoveredOuterGuide == DockArea.Right, canRightOuter);
-                DrawCompassButton(renderer, font, "T", midX - 20, 15, 40, 40, _hoveredOuterGuide == DockArea.Top, canTopOuter);
-                DrawCompassButton(renderer, font, "B", midX - 20, Size.Y - 55, 40, 40, _hoveredOuterGuide == DockArea.Bottom, canBottomOuter);
+                if (ShowOuterLeft(mouse))
+                    DrawCompassButton(renderer, font, "L", 15, midY - 20, 40, 40, _hoveredOuterGuide == DockArea.Left, canLeftOuter);
+                if (ShowOuterRight(mouse))
+                    DrawCompassButton(renderer, font, "R", Size.X - 55, midY - 20, 40, 40, _hoveredOuterGuide == DockArea.Right, canRightOuter);
+                if (ShowOuterTop(mouse))
+                    DrawCompassButton(renderer, font, "T", midX - 20, 15, 40, 40, _hoveredOuterGuide == DockArea.Top, canTopOuter);
+                if (ShowOuterBottom(mouse))
+                    DrawCompassButton(renderer, font, "B", midX - 20, Size.Y - 55, 40, 40, _hoveredOuterGuide == DockArea.Bottom, canBottomOuter);
 
                 // Draw outer edge preview
                 if (_hoveredDockArea.HasValue)
@@ -1064,11 +1091,13 @@ namespace Virtual3D.UI
                     DrawZonePreview(renderer, pos, size, true);
                 }
 
-                // Draw inner window/slot compass and split preview
+                // Inner compass for the mouse-hovered pane only (other panes stay hidden).
                 if (_hoveredZone != null)
                 {
                     Vector2 targetPos = _hoveredZone.Position;
                     Vector2 targetSize = _hoveredZone.Size;
+                    float cx = targetPos.X + targetSize.X / 2f;
+                    float cy = targetPos.Y + targetSize.Y / 2f;
 
                     // 1. Draw preview highlight
                     if (_hoveredCompassTarget != CompassTarget.None)
@@ -1097,14 +1126,10 @@ namespace Virtual3D.UI
                     }
                     else if (_hoveredZone.Splitter != null)
                     {
-                        // Hovering over empty slot, show subtle preview of the slot boundaries
                         DrawZonePreview(renderer, targetPos, targetSize, false);
                     }
 
-                    // 2. Draw compass background and targets
-                    float cx = targetPos.X + targetSize.X / 2f;
-                    float cy = targetPos.Y + targetSize.Y / 2f;
-
+                    // 2. Compass diamond at pane center while mouse is over that pane
                     renderer.DrawRoundedRect(new Vector2(cx - 65, cy - 65), new Vector2(130, 130), new Vector4(0.1f, 0.1f, 0.12f, 0.85f), 12f);
                     renderer.DrawRoundedRectOutline(new Vector2(cx - 65, cy - 65), new Vector2(130, 130), new Vector4(0.3f, 0.3f, 0.35f, 0.6f), 12f, 1.5f);
 

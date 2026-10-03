@@ -66,8 +66,12 @@ namespace VirtualEditor.States
         private IMenuItem? _renderTexturedItem;
 
         // Chrome UI
+        private const float ChromeTopHeight = 60f;
+        private const float StatusBarHeight = IEditorStatusBar.DefaultHeight;
+
         private IMainMenu? _mainMenu;
         private IToolBar? _toolBar;
+        private IEditorStatusBar? _statusBar;
         private ControlGroup? _transformGroup;
         private ControlGroup? _modeGroup;
         private ControlGroup? _snapGroup;
@@ -163,11 +167,11 @@ namespace VirtualEditor.States
             SetupChrome();
             LoadEditorPlugins();
 
-            // 5. Setup Window Dock Manager
+            // 5. Setup Window Dock Manager (leave bottom strip for status bar)
             _dockManager = new WindowDockManager
             {
-                Size = new Vector2(Window.ClientSize.X, Window.ClientSize.Y - 60),
-                Position = new Vector2(0, 60),
+                Size = new Vector2(Window.ClientSize.X, DockContentHeight()),
+                Position = new Vector2(0, ChromeTopHeight),
                 LeftWidth = 260f,
                 RightWidth = 300f,
                 TopHeight = 180f,
@@ -790,6 +794,16 @@ namespace VirtualEditor.States
             var fileMenu = new IVerticalMenu();
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("New 3D Scene"), Icon = ProceduralIcons.New, OnClick = () => ConfirmIfUnsaved(NewScene) });
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("Open 3D Scene"), Icon = ProceduralIcons.Load, OnClick = () => ConfirmIfUnsaved(LoadScene) });
+
+            var recentMenu = new IVerticalMenu();
+            recentMenu.OnOpening = () => RebuildRecentScenesMenu(recentMenu);
+            fileMenu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Load Recent"),
+                Icon = ProceduralIcons.Load,
+                SubMenu = recentMenu
+            });
+
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save 3D Scene"), Icon = ProceduralIcons.Save, OnClick = () => SaveScene(), ShortcutText = "Ctrl+S" });
             fileMenu.AddItem(new IMenuItem { Text = Loc.T("Save 3D Scene As..."), Icon = ProceduralIcons.Save, OnClick = () => SaveSceneAs() });
             fileMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -1267,8 +1281,18 @@ namespace VirtualEditor.States
 
             UI.ToolBar = _toolBar;
 
+            _statusBar = new IEditorStatusBar
+            {
+                Size = new Vector2(Window.ClientSize.X, StatusBarHeight),
+                Position = new Vector2(0, Window.ClientSize.Y - StatusBarHeight)
+            };
+            UI.StatusBar = _statusBar;
+
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
         }
+
+        private float DockContentHeight() =>
+            Math.Max(0f, Window.ClientSize.Y - ChromeTopHeight - StatusBarHeight);
 
         private void ConfirmIfUnsaved(Action proceed)
         {
@@ -1400,6 +1424,7 @@ namespace VirtualEditor.States
                 EditorGlobals.CurrentScenePath = Virtual3D.Core.ResourceManager.NormalizePath(absolutePath);
                 SceneNotes.SaveSidecar(absolutePath);
                 HistoryManager.MarkSaved();
+                RecentScenes.Remember(absolutePath);
                 Console.WriteLine($"[S3DEditor] Scene saved: {absolutePath}");
                 return true;
             }
@@ -1490,6 +1515,7 @@ namespace VirtualEditor.States
                     throw new InvalidOperationException(error.Message, error);
             }
 
+            int jobId = EngineJobProgress.Start("Scene Load", Loc.T("Loading…"));
             System.Threading.Tasks.Task.Run(() =>
             {
                 SceneSerializer.LoadSceneResult? result = null;
@@ -1502,14 +1528,20 @@ namespace VirtualEditor.States
                         renderer,
                         new SceneSerializer.SceneLoadOptions
                         {
-                            OnProgress = (fraction, _) => loadWindow.Report(fraction, loadingStatus),
+                            OnProgress = (fraction, status) =>
+                            {
+                                EngineJobProgress.Report(jobId, fraction, status);
+                                loadWindow.Report(fraction, loadingStatus);
+                            },
                             RunOnMainThread = RunOnMain
                         });
+                    EngineJobProgress.Finish(jobId, failed: false, status: "Done");
                 }
                 catch (Exception ex)
                 {
                     loadError = ex;
                     Console.WriteLine($"[S3DEditor] Scene load failed: {ex.Message}");
+                    EngineJobProgress.Finish(jobId, failed: true, status: ex.Message);
                 }
 
                 ui.Post(() =>
@@ -1555,6 +1587,56 @@ namespace VirtualEditor.States
             _sceneViewWindow?.NotifySceneEnvironmentChanged();
             HistoryManager.Clear();
             HistoryManager.MarkSaved();
+            RecentScenes.Remember(path);
+        }
+
+        private void RebuildRecentScenesMenu(IVerticalMenu menu)
+        {
+            menu.ClearItems();
+            var paths = RecentScenes.GetPaths();
+            if (paths.Count == 0)
+            {
+                menu.AddItem(new IMenuItem
+                {
+                    Text = Loc.T("(No recent scenes)"),
+                    IsEnabled = false
+                });
+                return;
+            }
+
+            foreach (string path in paths)
+            {
+                string captured = path;
+                string name = Path.GetFileName(captured);
+                if (string.IsNullOrEmpty(name))
+                    name = captured;
+
+                bool exists = File.Exists(captured);
+                menu.AddItem(new IMenuItem
+                {
+                    Text = exists ? name : name + " " + Loc.T("(missing)"),
+                    Tooltip = captured,
+                    Icon = ProceduralIcons.Load,
+                    IsEnabled = exists,
+                    OnClick = () =>
+                    {
+                        if (!File.Exists(captured))
+                        {
+                            RecentScenes.Remove(captured);
+                            Notifications.Send(Loc.T("Load Recent"), Loc.T("Scene file no longer exists."));
+                            return;
+                        }
+                        ConfirmIfUnsaved(() => LoadSceneFromPath(captured));
+                    }
+                });
+            }
+
+            menu.AddSeparator();
+            menu.AddItem(new IMenuItem
+            {
+                Text = Loc.T("Clear Recent"),
+                OnClick = () => RecentScenes.Clear()
+            });
         }
 
         private CameraComponent? FindCameraByNameInGraph(GameGraph graph, string name)
@@ -1853,6 +1935,7 @@ namespace VirtualEditor.States
 
             if (_mainMenu != null) _mainMenu.IsVisible = false;
             if (_toolBar != null) _toolBar.IsVisible = false;
+            if (_statusBar != null) _statusBar.IsVisible = false;
             if (_dockManager != null) _dockManager.IsVisible = false;
 
             if (_fullPlayHostGroup != null && _fullPlayHostGroup.Windows.Contains(_sceneViewWindow))
@@ -1900,11 +1983,17 @@ namespace VirtualEditor.States
 
             if (_mainMenu != null) _mainMenu.IsVisible = true;
             if (_toolBar != null) _toolBar.IsVisible = true;
+            if (_statusBar != null)
+            {
+                _statusBar.IsVisible = true;
+                _statusBar.Size = new Vector2(Window.ClientSize.X, StatusBarHeight);
+                _statusBar.Position = new Vector2(0, Window.ClientSize.Y - StatusBarHeight);
+            }
             if (_dockManager != null)
             {
                 _dockManager.IsVisible = true;
-                _dockManager.Position = new Vector2(0, 60);
-                _dockManager.Size = new Vector2(Window.ClientSize.X, Math.Max(0, Window.ClientSize.Y - 60));
+                _dockManager.Position = new Vector2(0, ChromeTopHeight);
+                _dockManager.Size = new Vector2(Window.ClientSize.X, DockContentHeight());
                 _dockManager.RecalculateLayout();
             }
         }
@@ -2495,9 +2584,16 @@ namespace VirtualEditor.States
                 _toolBar.Position = new Vector2(0, 24);
             }
 
+            if (_statusBar != null)
+            {
+                _statusBar.Size = new Vector2(e.Width, StatusBarHeight);
+                _statusBar.Position = new Vector2(0, e.Height - StatusBarHeight);
+            }
+
             if (_dockManager != null)
             {
-                _dockManager.Size = new Vector2(e.Width, e.Height - 60);
+                _dockManager.Position = new Vector2(0, ChromeTopHeight);
+                _dockManager.Size = new Vector2(e.Width, Math.Max(0f, e.Height - ChromeTopHeight - StatusBarHeight));
                 _dockManager.RecalculateLayout();
             }
         }
@@ -2674,6 +2770,8 @@ namespace VirtualEditor.States
 
             if (UI.MainMenu == _mainMenu) UI.MainMenu = null;
             if (UI.ToolBar == _toolBar) UI.ToolBar = null;
+            if (UI.StatusBar == _statusBar) UI.StatusBar = null;
+            _statusBar = null;
 
             if (_contentBrowser != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_contentBrowser); _contentBrowser = null; }
             if (_sceneGraphWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneGraphWindow); _sceneGraphWindow = null; }
@@ -2706,7 +2804,7 @@ namespace VirtualEditor.States
                 _lightmapperDialog.Position = new Vector2(Window.ClientSize.X / 2 - 150, Window.ClientSize.Y / 2 - 100);
                 _lightmapperDialog.OnCreate = (quality, useGI) =>
                 {
-                    Console.WriteLine($"[Lightmapper] Start baking: Quality={quality}, GI={useGI}");
+                    // Detailed bake start (incl. density) is logged from ILightmapperDialog.
                 };
                 UI.AddControl(_lightmapperDialog);
             }
@@ -3545,6 +3643,7 @@ namespace VirtualEditor.States
                         throw new InvalidOperationException(error.Message, error);
                 }
 
+                int jobId = EngineJobProgress.Start("Project Audit", Loc.T("Preparing project audit..."));
                 System.Threading.Tasks.Task.Run(() =>
                 {
                     Exception? exportError = null;
@@ -3555,14 +3654,20 @@ namespace VirtualEditor.States
                             ProjectAuditWriter.WriteMxToFile(full, projectRoot, new ProjectAuditWriter.AuditExportOptions
                             {
                                 RunOnMainThread = RunOnMain,
-                                OnProgress = (fraction, status) => progressWindow.Report(fraction, status)
+                                OnProgress = (fraction, status) =>
+                                {
+                                    EngineJobProgress.Report(jobId, fraction, status);
+                                    progressWindow.Report(fraction, status);
+                                }
                             });
                         }
+                        EngineJobProgress.Finish(jobId, failed: false, status: "Done");
                     }
                     catch (Exception ex)
                     {
                         exportError = ex;
                         Console.WriteLine($"[S3DEditor] Project audit failed: {ex}");
+                        EngineJobProgress.Finish(jobId, failed: true, status: ex.Message);
                     }
 
                     ui.Post(() =>

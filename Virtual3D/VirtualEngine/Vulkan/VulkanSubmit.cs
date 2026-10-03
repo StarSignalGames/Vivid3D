@@ -93,7 +93,11 @@ namespace Virtual3D.Vulkan
 
                 var result = vk.QueueSubmit2(queue, 1, &submit2, fence);
                 if (result != Result.Success)
+                {
+                    if (result == Result.ErrorDeviceLost)
+                        VulkanEngine.MarkDeviceLost("QueueSubmit2");
                     throw new Exception($"QueueSubmit2 failed: {result}");
+                }
             }
         }
     }
