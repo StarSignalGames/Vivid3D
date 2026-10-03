@@ -158,14 +158,26 @@ namespace Virtual3D.World
         public virtual void OnUpdate(FrameEventArgs args) { }
         public virtual void Update(float dt)
         {
-            // Update children
-            for (int i = Children.Count - 1; i >= 0; i--)
+            // Sibling subtrees are independent; fan out when there are enough children.
+            // Nested Parallel is suppressed inside SceneGraphParallel so a deep tree does not
+            // oversubscribe the pool. Snapshot inside ForChildren allows add/remove during Update.
+            int n = Children.Count;
+            if (n == 0)
+                return;
+
+            if (!EngineSettings.GraphJobsEnabled
+                || n < SceneGraphParallel.MinCount
+                || SceneGraphParallel.IsNested)
             {
-                if (i < Children.Count)
+                for (int i = n - 1; i >= 0; i--)
                 {
-                    Children[i].Update(dt);
+                    if (i < Children.Count)
+                        Children[i].Update(dt);
                 }
+                return;
             }
+
+            SceneGraphParallel.ForChildren(Children, child => child.Update(dt));
         }
 
         public virtual void OnStop() { }

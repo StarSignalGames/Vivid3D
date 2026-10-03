@@ -27,7 +27,12 @@ namespace Virtual3D.UI
         public new Vector2 Position
         {
             get => base.Position;
-            set => base.Position = value;
+            set
+            {
+                if (base.Position == value) return;
+                base.Position = value;
+                InvalidateWorldMatrix();
+            }
         }
 
         [ShowInEditor]
@@ -44,6 +49,8 @@ namespace Virtual3D.UI
                     _size = value;
                     OnResize(oldSize, _size);
                     OnResized?.Invoke(oldSize, _size);
+                    InvalidateWorldMatrix();
+                    NotifyParentLayoutDirty();
                 }
             }
         }
@@ -55,7 +62,12 @@ namespace Virtual3D.UI
         public new float Rotation
         {
             get => base.Rotation;
-            set => base.Rotation = value;
+            set
+            {
+                if (base.Rotation == value) return;
+                base.Rotation = value;
+                InvalidateWorldMatrix();
+            }
         }
 
         [ShowInEditor]
@@ -91,10 +103,25 @@ namespace Virtual3D.UI
         /// </summary>
         public bool ManagesOwnSize { get; set; }
 
+        private Vector3 _tdRotation = Vector3.Zero;
+
         [ShowInEditor]
         [Category("Transform")]
         [Description("Optional 3D-style Euler rotation for the control (degrees).")]
-        public Vector3 TDRotation { get; set; } = Vector3.Zero;
+        public Vector3 TDRotation
+        {
+            get => _tdRotation;
+            set
+            {
+                if (_tdRotation == value) return;
+                _tdRotation = value;
+                InvalidateWorldMatrix();
+            }
+        }
+
+        private Matrix4 _cachedWorldMatrix = Matrix4.Identity;
+        private bool _worldMatrixDirty = true;
+        private float _cachedPerspectiveDepth = -1f;
 
         // Position is now inherited from GameObject
         public override Vector2 WorldPosition
@@ -113,9 +140,20 @@ namespace Virtual3D.UI
         public virtual Vector2 DefaultSize => new Vector2(100, 100);
         public virtual Vector2 GetPreferredSize() => Size;
 
+        private bool _isVisible = true;
+
         [ShowInEditor]
         [Category("State")]
-        public bool IsVisible { get; set; } = true;
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set
+            {
+                if (_isVisible == value) return;
+                _isVisible = value;
+                NotifyParentLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("State")]
@@ -378,7 +416,11 @@ namespace Virtual3D.UI
             if (child is UIControl uiComp)
             {
                 uiComp.OwnerUI = this.OwnerUI;
+                uiComp.InvalidateWorldMatrix();
             }
+
+            if (this is ILayoutContainer selfLayout)
+                selfLayout.FlagLayoutDirty();
         }
 
         public virtual void AddChild(UIControl child, bool preserveWorldTransform = true)
@@ -389,6 +431,15 @@ namespace Virtual3D.UI
         public virtual void RemoveChild(UIControl child)
         {
             base.RemoveChild(child);
+            if (this is ILayoutContainer selfLayout)
+                selfLayout.FlagLayoutDirty();
+        }
+
+        /// <summary>Tell a parent VBox/HBox to relayout (ignored while that parent is assigning sizes).</summary>
+        protected void NotifyParentLayoutDirty()
+        {
+            if (Parent is ILayoutContainer parentLayout && !parentLayout.IsPerformingLayout)
+                parentLayout.FlagLayoutDirty();
         }
 
         // Per-instance scratch for ClearChildren / ReplaceChildren (mutation-safe, no ToList).
@@ -449,13 +500,46 @@ namespace Virtual3D.UI
             return m;
         }
 
+        /// <summary>
+        /// Invalidate cached world transform for this control and all UI descendants.
+        /// Call when Position/Size/Rotation/parent changes (also done automatically by setters).
+        /// </summary>
+        public void InvalidateWorldMatrix()
+        {
+            _worldMatrixDirty = true;
+            var children = Children;
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is UIControl ui)
+                    ui.InvalidateWorldMatrix();
+            }
+        }
+
         public virtual Matrix4 GetWorldMatrix()
         {
-            if (Parent != null)
+            // 3D UI uses PerspectiveDepth in the local matrix — rebuild if it changed.
+            bool usesPerspective = Rotation != 0f || TDRotation != Vector3.Zero;
+            if (usesPerspective)
             {
-                return GetLocalMatrix() * Parent.GetWorldMatrix();
+                float pd = GameManager.Renderer?.PerspectiveDepth ?? 1000f;
+                if (Math.Abs(pd - _cachedPerspectiveDepth) > 1e-3f)
+                    _worldMatrixDirty = true;
             }
-            return GetLocalMatrix();
+
+            if (!_worldMatrixDirty)
+                return _cachedWorldMatrix;
+
+            Matrix4 local = GetLocalMatrix();
+            if (usesPerspective)
+                _cachedPerspectiveDepth = GameManager.Renderer?.PerspectiveDepth ?? 1000f;
+
+            if (Parent is UIControl parentUi)
+                _cachedWorldMatrix = local * parentUi.GetWorldMatrix();
+            else
+                _cachedWorldMatrix = local;
+
+            _worldMatrixDirty = false;
+            return _cachedWorldMatrix;
         }
 
         public virtual void ReplaceChildren(IEnumerable<UIControl> newChildren)
@@ -564,6 +648,11 @@ namespace Virtual3D.UI
             if (root == exclude) return null;
             if (excludeSet != null && excludeSet.Contains(root)) return null;
 
+            // Clipped panels cannot contain hits outside their bounds — skip the subtree.
+            // (Unclipped parents may host children that extend outside; still walk those.)
+            if (root.ClipsContent && !root.HitTestGeometryAt(screenMousePos, out _))
+                return null;
+
             // Deepest child first (top-most in Z-order)
             for (int i = root.Children.Count - 1; i >= 0; i--)
             {
@@ -634,6 +723,9 @@ namespace Virtual3D.UI
         public static UIControl? FindDeepestCosmeticBackdropAt(UIControl root, Vector2 screenMousePos)
         {
             if (!root.IsVisible || !root.IsEnabled) return null;
+
+            if (root.ClipsContent && !root.HitTestGeometryAt(screenMousePos, out _))
+                return null;
 
             for (int i = root.Children.Count - 1; i >= 0; i--)
             {
@@ -712,12 +804,17 @@ namespace Virtual3D.UI
             if (IsCosmeticBackdrop)
                 EnsureCosmeticBackdropBehindSiblings();
 
+            // Hidden controls and their subtrees do not tick (matches Render early-out).
+            // Closed docks / invisible panels stay in the tree but skip work.
+            if (!IsVisible)
+                return;
+
             OnUpdateAction?.Invoke(args);
             // Update children using the base GameObject list
             for (int i = base.Children.Count - 1; i >= 0; i--)
             {
                 if (i >= base.Children.Count) continue; // Handle list modification during iteration
-                if (base.Children[i] is UIControl uiChild)
+                if (base.Children[i] is UIControl uiChild && uiChild.IsVisible)
                 {
                     uiChild.OnUpdate(args);
                 }

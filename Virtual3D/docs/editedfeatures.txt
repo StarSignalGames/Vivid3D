@@ -1,3 +1,12 @@
+03/10/2026 - Engine Settings: Multi-Threaded Graph Update + Multi-Threaded Render (default off = serial); gates EngineJobSystem fan-out independently
+03/10/2026 - Frame pipeline: EngineJobSystem (persistent workers) + GameGraph/resolve/cull on it; dedicated shadow CB pool recorded on worker while MSAA ensure overlaps; slot-only GPU wait when pipelined; removed clashing raster+RT Task.Run record
+03/10/2026 - VK resolve prep: Parallel.For transform-patch / view ModelView refresh / skeletal addr refresh / ODO candidates; ECS frustum cull mark parallel + serial compact
+03/10/2026 - Scene graph: Parallel.For sibling Update / UpdateWorldTransform / interactions / BakeToECS refresh (nested fan-out suppressed; CreateEntity + GraphNode.Render stay serial)
+03/10/2026 - IBlurBG: smoother/brighter blur — half-res dense H/V (+2nd pass at high factor), bilinear upsample; separable clamp+linear-ish; no sparse huge kernels
+03/10/2026 - IBlurBG: cheaper GPU path — 1 capture + downsample + offscreen H pass + V composite; separable blur 17 taps (was 129); half/quarter working RT (cap 512)
+03/10/2026 - GUI: skip OnUpdate for invisible controls; ClipsContent hit-test subtree early-out; Properties no longer force-layout every frame
+03/10/2026 - GUI: UIControl cached GetWorldMatrix (invalidate on pos/size/rot/reparent; perspective-aware)
+03/10/2026 - GUI: IVBox/IHBox dirty layout (relayout only when size/children/visibility/props change; ILayoutContainer)
 03/10/2026 - C# alloc cuts: GraphChildren struct walk (no OfType); resolve mesh List upload + structure-id reuse + sort/comparer + material handle stackalloc + shader-binding cache; SceneView frustum dirty rebuild + icon scratch lists; Properties banner cache; LightWindow/VRAM overlay string reuse
 03/10/2026 - Play shader hot path: slim vis/odo VS varyings; CSM project-once PCF; deferred NdotV/geo/cloud hoist + length+normalize; spot cos+unit dir on CPU; VSM drop dead atlas sample + 3×3 point hard PCF; ShadowPoint skip per-tap normalize
 03/10/2026 - Reverted async PresentLayoutReady present path (WSI vblank-paced QueuePresent; hurt Play FPS)

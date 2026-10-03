@@ -1456,23 +1456,35 @@ namespace Virtual3D.Draw
                 _renderRasterManager = EnsureRasterManagerForRenderTarget(rt);
                 VirtualRenderNative.NotifyFrame(rt.Context);
 
-                // Shared GPU resources (bone SSBO, particle emitter poses, mesh cache) are
-                // not fully ping-ponged. Fullscreen play used to skip this wait, so the next
-                // frame's memcpy landed on buffers the previous frame was still drawing —
-                // the bridge and rain popped. Editor play already waited, which is why it
-                // flickered less.
+                // Shared GPU resources (bone SSBO, particle poses) are not fully ping-ponged.
+                // Pipelined frames wait only the slot we are about to reuse; skeletal scenes
+                // still drain both slots so skinned SSBO uploads cannot race the GPU.
                 if (!SkipRaytracePass && !GameManager.CineExportInProgress)
                 {
-                    Profiler.BeginSampleIfCapturing("CPU: WaitAllGpuSlots");
+                    Profiler.BeginSampleIfCapturing("CPU: WaitGpuSlot");
                     try
                     {
-                        WaitForAllGpuSlotsComplete();
+                        // Slot-only wait is part of the multi-threaded render pipeline.
+                        if (EngineSettings.RenderJobsEnabled
+                            && UseOverlappedGameRendering
+                            && !HasSkeletalNodes)
+                        {
+                            int upcoming = UseRustFrameLifecycle
+                                ? FrameIndex
+                                : (int)((_frameCount + 1) % 2);
+                            Rm?.WaitForFrameGpuComplete(upcoming);
+                            rt?.WaitForPostProcessGpuComplete(upcoming);
+                        }
+                        else
+                        {
+                            WaitForAllGpuSlotsComplete();
+                        }
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine($"[GameRenderer] Editor GPU wait: {ex.Message}");
+                        Console.WriteLine($"[GameRenderer] GPU wait: {ex.Message}");
                     }
-                    Profiler.EndSampleIfCapturing("CPU: WaitAllGpuSlots");
+                    Profiler.EndSampleIfCapturing("CPU: WaitGpuSlot");
                 }
 
             // Kick the GPU-fence wait for the upcoming frame index in parallel with CPU setup below.
@@ -1888,38 +1900,18 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            // Skeletal meshes animate every frame; record raster (incl. compute skinning) before RT.
-            // RT pass shares VulkanRTManager with raster (textures/meshes/pipeline) — never record both in parallel.
-            bool serialRecord = snapshot.HasSkeletalNodes || UseOverlappedGameRendering || needsFullRtPass || SkipRaytracePass;
+            // Record serially on the render worker. Raster + RT share VulkanRTManager
+            // (textures/meshes/pipelines) — parallel Task.Run recording races descriptors.
+            // Overlap is frame pipelining (update N+1 vs record N) + EngineJobSystem inside
+            // resolve/cull, not concurrent CB writers on one device object.
             bool recordedRaster = false;
             Profiler.BeginSampleIfCapturing("VK: RecordPass");
-            if (serialRecord)
+            recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
+
+            if (needsFullRtPass)
             {
-                recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
-
-                if (needsFullRtPass)
-                {
-                    var tempWorld = new ECSWorld(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot);
-                    rt.RenderECS(tempWorld, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: false, record: true, frameIdx: submitFrameIdx);
-                }
-            }
-            else
-            {
-                var recordRasterTask = System.Threading.Tasks.Task.Run(() =>
-                {
-                    recordedRaster = Rm?.RenderECS(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.Near, snapshot.Far, submit: false, record: true, frameIdx: submitFrameIdx) ?? false;
-                });
-
-                var recordRTTask = System.Threading.Tasks.Task.Run(() =>
-                {
-                    if (needsFullRtPass)
-                    {
-                        var tempWorld = new ECSWorld(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot);
-                        rt.RenderECS(tempWorld, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: false, record: true, frameIdx: submitFrameIdx);
-                    }
-                });
-
-                System.Threading.Tasks.Task.WaitAll(recordRasterTask, recordRTTask);
+                var tempWorld = new ECSWorld(snapshot.RegistrySnapshot, snapshot.VisibleEntitiesSnapshot);
+                rt.RenderECS(tempWorld, snapshot.ViewMatrix, snapshot.ProjMatrix, snapshot.CamPos, snapshot.Near, snapshot.Far, snapshot.PostProcesses, camera, submit: false, record: true, frameIdx: submitFrameIdx);
             }
 
             bool runPostProcess = NeedsSeparatePostProcessPass;

@@ -43,6 +43,8 @@ namespace Virtual3D.Core
         public static event Action? Changed;
 
         private TextureQuality _textureQuality = TextureQuality.Ultra;
+        private bool _multiThreadedGraphUpdate;
+        private bool _multiThreadedRender;
 
         [ShowInEditor]
         [Category("Textures")]
@@ -56,11 +58,54 @@ namespace Virtual3D.Core
                 if (_textureQuality == value)
                     return;
                 _textureQuality = value;
-                if (_suppressNotify)
-                    return;
-                Save();
-                Changed?.Invoke();
+                NotifyChanged();
             }
+        }
+
+        [ShowInEditor]
+        [Category("Performance")]
+        [DisplayName("Multi-Threaded Graph Update")]
+        [Description("When on, Play scene-graph Update / world transforms / interactions / bone matrices fan out across EngineJobSystem workers. Off = previous single-threaded walks (default).")]
+        public bool MultiThreadedGraphUpdate
+        {
+            get => _multiThreadedGraphUpdate;
+            set
+            {
+                if (_multiThreadedGraphUpdate == value)
+                    return;
+                _multiThreadedGraphUpdate = value;
+                NotifyChanged();
+            }
+        }
+
+        [ShowInEditor]
+        [Category("Performance")]
+        [DisplayName("Multi-Threaded Render")]
+        [Description("When on, resolve transform patches, ECS cull, and early-shadow CB recording use EngineJobSystem workers. Off = previous serial CPU prep / record (default).")]
+        public bool MultiThreadedRender
+        {
+            get => _multiThreadedRender;
+            set
+            {
+                if (_multiThreadedRender == value)
+                    return;
+                _multiThreadedRender = value;
+                NotifyChanged();
+            }
+        }
+
+        /// <summary>True when graph update should use <see cref="EngineJobSystem"/> fan-out.</summary>
+        public static bool GraphJobsEnabled => Current._multiThreadedGraphUpdate;
+
+        /// <summary>True when render CPU prep / early-shadow job should use <see cref="EngineJobSystem"/>.</summary>
+        public static bool RenderJobsEnabled => Current._multiThreadedRender;
+
+        private void NotifyChanged()
+        {
+            if (_suppressNotify)
+                return;
+            Save();
+            Changed?.Invoke();
         }
 
         /// <summary>Dimension divisor for <paramref name="quality"/> (1, 2, 4, or 8).</summary>
@@ -74,7 +119,7 @@ namespace Virtual3D.Core
 
         /// <summary>
         /// Loads settings from the project folder, then VFS (<c>engineSettings.json</c>).
-        /// Missing file keeps defaults (Ultra). Does not raise <see cref="Changed"/>.
+        /// Missing file keeps defaults (Ultra, threading off). Does not raise <see cref="Changed"/>.
         /// </summary>
         public static void Load(string? projectPath = null)
         {
@@ -82,6 +127,8 @@ namespace Virtual3D.Core
             try
             {
                 Current._textureQuality = TextureQuality.Ultra;
+                Current._multiThreadedGraphUpdate = false;
+                Current._multiThreadedRender = false;
 
                 string? json = TryReadJson(projectPath);
                 if (string.IsNullOrWhiteSpace(json))
@@ -92,12 +139,18 @@ namespace Virtual3D.Core
                     return;
 
                 Current._textureQuality = dto.TextureQuality;
-                Console.WriteLine($"[EngineSettings] Loaded TextureQuality={Current._textureQuality}");
+                Current._multiThreadedGraphUpdate = dto.MultiThreadedGraphUpdate;
+                Current._multiThreadedRender = dto.MultiThreadedRender;
+                Console.WriteLine(
+                    $"[EngineSettings] Loaded TextureQuality={Current._textureQuality}, " +
+                    $"MT Graph={Current._multiThreadedGraphUpdate}, MT Render={Current._multiThreadedRender}");
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[EngineSettings] Load failed: {ex.Message}");
                 Current._textureQuality = TextureQuality.Ultra;
+                Current._multiThreadedGraphUpdate = false;
+                Current._multiThreadedRender = false;
             }
             finally
             {
@@ -118,10 +171,17 @@ namespace Virtual3D.Core
             try
             {
                 string path = Path.Combine(projectPath, FileName);
-                var dto = new EngineSettingsDto { TextureQuality = Current._textureQuality };
+                var dto = new EngineSettingsDto
+                {
+                    TextureQuality = Current._textureQuality,
+                    MultiThreadedGraphUpdate = Current._multiThreadedGraphUpdate,
+                    MultiThreadedRender = Current._multiThreadedRender
+                };
                 string json = JsonSerializer.Serialize(dto, JsonOptions);
                 File.WriteAllText(path, json);
-                Console.WriteLine($"[EngineSettings] Saved {path} (TextureQuality={Current._textureQuality})");
+                Console.WriteLine(
+                    $"[EngineSettings] Saved {path} (TextureQuality={Current._textureQuality}, " +
+                    $"MT Graph={Current._multiThreadedGraphUpdate}, MT Render={Current._multiThreadedRender})");
             }
             catch (Exception ex)
             {
@@ -156,6 +216,8 @@ namespace Virtual3D.Core
         private sealed class EngineSettingsDto
         {
             public TextureQuality TextureQuality { get; set; } = TextureQuality.Ultra;
+            public bool MultiThreadedGraphUpdate { get; set; }
+            public bool MultiThreadedRender { get; set; }
         }
     }
 }

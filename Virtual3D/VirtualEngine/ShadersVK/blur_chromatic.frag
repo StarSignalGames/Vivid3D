@@ -68,39 +68,33 @@ void main()
 {
     vec2 texelSize = 1.0 / max(push.resolution, vec2(1.0));
 
-    // Separable Gaussian. amount < -2.5 is the vertical pass, otherwise horizontal.
-    // push.radius is sigma in source pixels. A tap whose UV leaves [uvMin, uvMax]
-    // is not read and does not add 1.0 to samples. The divisor is the included
-    // Gaussian weight (1.0 at the center) so the control does not darken.
+    // Separable Gaussian. amount < -2.5 is vertical, otherwise horizontal.
+    // push.radius = sigma in source texels. Clamp UVs (never drop taps) and blur in
+    // approximate linear space so wide kernels stay bright instead of muddy.
     if (push.amount < -1.5)
     {
         vec2 axis = push.amount < -2.5 ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
-        float sigma = max(push.radius, 0.75);
+        // Keep sigma in a range the tap budget can sample densely (IBlurBG may
+        // run multiple passes for stronger frost instead of one huge kernel).
+        float sigma = clamp(push.radius, 0.6, 6.0);
         float reach = sigma * 3.0;
-        float stepPx = max(reach / 64.0, 1.0);
-        vec3 rgb = vec3(0.0);
-        float samples = 0.0;
+        const int kMaxHalf = 12;
+        float stepPx = max(reach / float(kMaxHalf), 0.75);
+        vec3 rgbLin = vec3(0.0);
         float weight = 0.0;
-        for (int i = -64; i <= 64; i++)
+        for (int i = -kMaxHalf; i <= kMaxHalf; i++)
         {
             float dist = float(i) * stepPx;
-            if (abs(dist) > reach + 0.001)
-                continue;
             float g = exp(-0.5 * dist * dist / (sigma * sigma));
-            vec2 suv = TexCoord + axis * dist * texelSize;
-            if (suv.x < push.uvMin.x || suv.y < push.uvMin.y || suv.x > push.uvMax.x || suv.y > push.uvMax.y)
-                continue;
-            rgb += texture(texture0, suv).rgb * g;
+            vec2 suv = clamp(TexCoord + axis * dist * texelSize, push.uvMin, push.uvMax);
+            // gamma→linear (cheap); averaging in sRGB darkens highlights as sigma grows
+            vec3 s = texture(texture0, suv).rgb;
+            rgbLin += (s * s) * g;
             weight += g;
-            samples += 1.0;
         }
-        // samples is the count of taps that were read. Dividing the weighted sum by
-        // that count darkens the image, so the divisor is the included Gaussian
-        // weight (1.0 at the center). An excluded tap added neither.
-        vec3 outRgb = samples > 0.5 ? rgb / weight : vec3(0.0);
-        // Backdrop blur covers the control. GUI opacity is already on the photo
-        // underneath; multiplying it again would leave the sharp image showing through.
-        vec4 covered = vec4(outRgb * Color.rgb, samples > 0.5 ? 1.0 : 0.0);
+        vec3 outLin = weight > 1e-5 ? rgbLin / weight : vec3(0.0);
+        vec3 outRgb = sqrt(max(outLin, vec3(0.0)));
+        vec4 covered = vec4(outRgb * Color.rgb, 1.0);
         FragColor = applyCornerClip(covered);
         return;
     }

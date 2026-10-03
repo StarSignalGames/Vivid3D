@@ -1146,15 +1146,16 @@ namespace Virtual3D.UI
                 {
                     _needsRebuild = false;
                     PerformRebuildUI();
+                    _propertiesContainer.RecalculateLayout();
                 }
 
-                _propertiesContainer.RecalculateLayout();
-
-                // Sync properties container height to its content for scroller
+                // Sync properties container height to its content for scroller.
+                // Layout runs via IVBox dirty flag when children size/visibility change.
                 float contentH = _propertiesContainer.GetContentHeight();
-                if (_propertiesContainer.Size.X != Size.X || _propertiesContainer.Size.Y != contentH)
+                if (_propertiesContainer.Size.X != Size.X || Math.Abs(_propertiesContainer.Size.Y - contentH) > 0.5f)
                 {
                     _propertiesContainer.Size = new Vector2(Size.X, contentH);
+                    _propertiesContainer.RecalculateLayout();
                     _scroller.UpdateLayout(); // Force immediate refresh of scroll range
                 }
             }

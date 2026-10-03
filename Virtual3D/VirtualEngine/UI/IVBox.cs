@@ -7,49 +7,127 @@ namespace Virtual3D.UI
 {
     public enum VAlignment { Top, Center, Bottom }
 
-    public class IVBox : UIControl
+    public class IVBox : UIControl, ILayoutContainer
     {
+        private bool _layoutDirty = true;
+        private bool _isPerformingLayout;
+        private float _spacing = 5.0f;
+        private Vector4 _padding = Vector4.Zero;
+        private float _interval;
+        private bool _autoSizeChildren = true;
+        private bool _stretchWidth = true;
+        private VAlignment _verticalAlignment = VAlignment.Top;
+        private UIAlignment _horizontalAlignment = UIAlignment.Left;
+
         public IVBox()
         {
             CanBeEdited = true;
             AcceptsChildren = true;
         }
 
+        public bool IsPerformingLayout => _isPerformingLayout;
+
+        public void FlagLayoutDirty() => _layoutDirty = true;
+
         [ShowInEditor]
         [Category("Layout")]
-        public float Spacing { get; set; } = 5.0f;
+        public float Spacing
+        {
+            get => _spacing;
+            set
+            {
+                if (_spacing == value) return;
+                _spacing = value;
+                FlagLayoutDirty();
+            }
+        }
 
         public override Vector2 DefaultSize => new Vector2(100, 100);
 
         [ShowInEditor]
         [Category("Layout")]
         [Description("Left, Top, Right, Bottom padding.")]
-        public Vector4 Padding { get; set; } = Vector4.Zero;
+        public Vector4 Padding
+        {
+            get => _padding;
+            set
+            {
+                if (_padding == value) return;
+                _padding = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public float Interval { get; set; } = 0.0f;
+        public float Interval
+        {
+            get => _interval;
+            set
+            {
+                if (_interval == value) return;
+                _interval = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public bool AutoSizeChildren { get; set; } = true;
+        public bool AutoSizeChildren
+        {
+            get => _autoSizeChildren;
+            set
+            {
+                if (_autoSizeChildren == value) return;
+                _autoSizeChildren = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public bool StretchWidth { get; set; } = true;
+        public bool StretchWidth
+        {
+            get => _stretchWidth;
+            set
+            {
+                if (_stretchWidth == value) return;
+                _stretchWidth = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public VAlignment VerticalAlignment { get; set; } = VAlignment.Top;
+        public VAlignment VerticalAlignment
+        {
+            get => _verticalAlignment;
+            set
+            {
+                if (_verticalAlignment == value) return;
+                _verticalAlignment = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public UIAlignment HorizontalAlignment { get; set; } = UIAlignment.Left;
+        public UIAlignment HorizontalAlignment
+        {
+            get => _horizontalAlignment;
+            set
+            {
+                if (_horizontalAlignment == value) return;
+                _horizontalAlignment = value;
+                FlagLayoutDirty();
+            }
+        }
 
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
-            RecalculateLayout();
+            if (_layoutDirty)
+                RecalculateLayout();
         }
 
         protected override void OnResize(Vector2 oldSize, Vector2 newSize)
@@ -64,7 +142,7 @@ namespace Virtual3D.UI
                 return Size.Y;
 
             if (Children.Count == 0) return Padding.Y + Padding.W;
-            
+
             float h = Padding.Y;
             var children = Children;
             for (int i = 0; i < children.Count; i++)
@@ -75,83 +153,98 @@ namespace Virtual3D.UI
             return h - Interval + Padding.W;
         }
 
+        /// <summary>Force layout now and clear the dirty flag (safe to call from outside).</summary>
         public void RecalculateLayout()
+        {
+            PerformLayout();
+            _layoutDirty = false;
+        }
+
+        private void PerformLayout()
         {
             if (Children.Count == 0) return;
 
-            if (AutoSizeChildren)
+            _isPerformingLayout = true;
+            try
             {
-                int visibleCount = 0;
-                var children = Children;
-                for (int i = 0; i < children.Count; i++)
+                if (AutoSizeChildren)
                 {
-                    if (children[i].IsVisible)
-                        visibleCount++;
+                    int visibleCount = 0;
+                    var children = Children;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        if (children[i].IsVisible)
+                            visibleCount++;
+                    }
+                    if (visibleCount == 0) return;
+
+                    float availableHeight = Size.Y - Padding.Y - Padding.W - (visibleCount - 1) * Interval;
+                    if (availableHeight < 0) availableHeight = 0;
+
+                    float childHeight = availableHeight / visibleCount;
+                    float currentY = Padding.Y;
+
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        var child = children[i];
+                        if (!child.IsVisible) continue;
+
+                        child.Position = new Vector2(Padding.X, currentY);
+                        float childWidth = StretchWidth ? (Size.X - Padding.X - Padding.Z) : child.Size.X;
+                        child.Size = new Vector2(childWidth, childHeight);
+                        currentY += childHeight + Interval;
+                    }
                 }
-                if (visibleCount == 0) return;
-
-                float availableHeight = Size.Y - Padding.Y - Padding.W - (visibleCount - 1) * Interval;
-                if (availableHeight < 0) availableHeight = 0;
-
-                float childHeight = availableHeight / visibleCount;
-                float currentY = Padding.Y;
-
-                for (int i = 0; i < children.Count; i++)
+                else
                 {
-                    var child = children[i];
-                    if (!child.IsVisible) continue;
+                    float currentY = Padding.Y;
 
-                    child.Position = new Vector2(Padding.X, currentY);
-                    float childWidth = StretchWidth ? (Size.X - Padding.X - Padding.Z) : child.Size.X;
-                    child.Size = new Vector2(childWidth, childHeight);
-                    currentY += childHeight + Interval;
+                    // Handle Vertical Centering/Bottom (visible children only —
+                    // IsVisible=false must not reserve layout space).
+                    float totalChildrenHeight = 0;
+                    int visibleCount = 0;
+                    var children = Children;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        var child = children[i];
+                        if (!child.IsVisible) continue;
+                        totalChildrenHeight += child.Size.Y;
+                        visibleCount++;
+                    }
+                    if (visibleCount > 0)
+                        totalChildrenHeight += (visibleCount - 1) * Interval;
+
+                    if (VerticalAlignment == VAlignment.Center)
+                    {
+                        currentY = Padding.Y + (Size.Y - Padding.Y - Padding.W - totalChildrenHeight) / 2.0f;
+                    }
+                    else if (VerticalAlignment == VAlignment.Bottom)
+                    {
+                        currentY = Size.Y - Padding.W - totalChildrenHeight;
+                    }
+
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        var child = children[i];
+                        if (!child.IsVisible) continue;
+
+                        float currentX = Padding.X;
+                        if (HorizontalAlignment == UIAlignment.Center)
+                            currentX = Padding.X + (Size.X - Padding.X - Padding.Z - child.Size.X) * 0.5f;
+                        else if (HorizontalAlignment == UIAlignment.Right)
+                            currentX = Size.X - Padding.Z - child.Size.X;
+
+                        child.Position = new Vector2(currentX, currentY);
+                        if (StretchWidth)
+                            child.Size = new Vector2(Size.X - Padding.X - Padding.Z, child.Size.Y);
+
+                        currentY += child.Size.Y + Interval;
+                    }
                 }
             }
-            else
+            finally
             {
-                float currentY = Padding.Y;
-
-                // Handle Vertical Centering/Bottom (visible children only —
-                // IsVisible=false must not reserve layout space).
-                float totalChildrenHeight = 0;
-                int visibleCount = 0;
-                var children = Children;
-                for (int i = 0; i < children.Count; i++)
-                {
-                    var child = children[i];
-                    if (!child.IsVisible) continue;
-                    totalChildrenHeight += child.Size.Y;
-                    visibleCount++;
-                }
-                if (visibleCount > 0)
-                    totalChildrenHeight += (visibleCount - 1) * Interval;
-
-                if (VerticalAlignment == VAlignment.Center)
-                {
-                    currentY = Padding.Y + (Size.Y - Padding.Y - Padding.W - totalChildrenHeight) / 2.0f;
-                }
-                else if (VerticalAlignment == VAlignment.Bottom)
-                {
-                    currentY = Size.Y - Padding.W - totalChildrenHeight;
-                }
-
-                for (int i = 0; i < children.Count; i++)
-                {
-                    var child = children[i];
-                    if (!child.IsVisible) continue;
-
-                    float currentX = Padding.X;
-                    if (HorizontalAlignment == UIAlignment.Center)
-                        currentX = Padding.X + (Size.X - Padding.X - Padding.Z - child.Size.X) * 0.5f;
-                    else if (HorizontalAlignment == UIAlignment.Right)
-                        currentX = Size.X - Padding.Z - child.Size.X;
-
-                    child.Position = new Vector2(currentX, currentY);
-                    if (StretchWidth) 
-                        child.Size = new Vector2(Size.X - Padding.X - Padding.Z, child.Size.Y);
-                    
-                    currentY += child.Size.Y + Interval;
-                }
+                _isPerformingLayout = false;
             }
         }
     }

@@ -877,13 +877,54 @@ namespace Virtual3D.World
 
             Moving = _movingHoldSeconds > 0f;
 
-            foreach (var child in Children)
+            // Sibling world-matrix updates are independent once parentMatrix is known.
+            Matrix4 parentWorld = _worldMatrix;
+            if (EngineSettings.GraphJobsEnabled
+                && Children.Count >= SceneGraphParallel.MinCount
+                && !SceneGraphParallel.IsNested)
             {
-                if (child is GraphNode childNode)
+                GraphNode[]? snap = null;
+                int gnCount = 0;
+                for (int i = 0; i < Children.Count; i++)
                 {
-                    childNode.UpdateWorldTransform(_worldMatrix);
-                    if (childNode.HasMoved) HasMoved = true;
-                    if (childNode.BVHDirty) BVHDirty = true;
+                    if (Children[i] is GraphNode)
+                        gnCount++;
+                }
+                if (gnCount > 0)
+                {
+                    snap = System.Buffers.ArrayPool<GraphNode>.Shared.Rent(gnCount);
+                    int w = 0;
+                    for (int i = 0; i < Children.Count; i++)
+                    {
+                        if (Children[i] is GraphNode gn)
+                            snap[w++] = gn;
+                    }
+                    try
+                    {
+                        SceneGraphParallel.For(gnCount, i => snap[i].UpdateWorldTransform(parentWorld));
+                        for (int i = 0; i < gnCount; i++)
+                        {
+                            if (snap[i].HasMoved) HasMoved = true;
+                            if (snap[i].BVHDirty) BVHDirty = true;
+                        }
+                    }
+                    finally
+                    {
+                        Array.Clear(snap, 0, gnCount);
+                        System.Buffers.ArrayPool<GraphNode>.Shared.Return(snap);
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < Children.Count; i++)
+                {
+                    if (Children[i] is GraphNode childNode)
+                    {
+                        childNode.UpdateWorldTransform(parentWorld);
+                        if (childNode.HasMoved) HasMoved = true;
+                        if (childNode.BVHDirty) BVHDirty = true;
+                    }
                 }
             }
 
@@ -903,10 +944,7 @@ namespace Virtual3D.World
         {
             HasMoved = false;
             BVHDirty = false;
-            foreach (var child in Children)
-            {
-                if (child is GraphNode childNode) childNode.ClearMovedFlag();
-            }
+            SceneGraphParallel.ForGraphChildren(Children, static n => n.ClearMovedFlag());
         }
 
         private void UpdateRenderableCount(int delta)
@@ -1454,18 +1492,17 @@ namespace Virtual3D.World
         {
             if (!IsEffectivelyVisible(this)) return;
 
+            // OnRender / Mesh.Draw are not thread-safe (legacy GL). Child walks stay serial.
+            // Vulkan Play uses BakeToECS + the rasterizer instead of this path; that bake
+            // and UpdateWorldTransform fan out via SceneGraphParallel.
             foreach (var component in Components)
             {
                 if (component.IsEnabled)
-                {
                     component.OnRender();
-                }
             }
 
             foreach (var child in GraphChildren)
-            {
                 child.Render();
-            }
         }
     }
 }

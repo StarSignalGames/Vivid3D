@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using OpenTK.Mathematics;
+using Silk.NET.Vulkan;
 using Virtual3D.Core;
 using Virtual3D.Draw;
+using Format = Silk.NET.Vulkan.Format;
 
 namespace Virtual3D.UI
 {
@@ -186,16 +188,134 @@ namespace Virtual3D.UI
         }
 
         /// <summary>
-        /// Separable Gaussian: horizontal over the sharp capture, then vertical over that result.
-        /// Sigma scales with Blur Factor. Taps outside the control are dropped in the shader.
+        /// Separable Gaussian at half-res: capture → downsample → dense H/V pass(es) in an
+        /// offscreen RT → bilinear upsample to the control (no second swapchain readback).
+        /// Stronger BlurFactor adds another H/V round instead of a sparse huge kernel.
         /// </summary>
         private void DrawGaussian(Draw2D renderer, Vector2 pos, Vector2 size, float factor, float screenScale)
         {
             float minScreen = Math.Max(8f, Math.Min(size.X, size.Y) * Math.Max(screenScale, 0.25f));
-            // Factor 2 puts ±3 sigma across the control, so the photo mixes into a color field.
-            float sigma = Math.Max(0.75f, (factor / 2f) * minScreen * 0.5f);
-            const int pad = 1;
+            // Fallback-only estimate (legacy full-res path).
+            float sigmaScreen = Math.Max(0.75f, (factor / 2f) * minScreen * 0.35f);
+            int pad = Math.Clamp((int)MathF.Ceiling(4f + factor * 6f), 2, 24);
             if (!TryCaptureLocalRect(renderer, pos, size, pad) || _capture == null)
+                return;
+
+            // Half-res working buffer (quarter looked blocky when upscaled). Cap for huge panels.
+            const int down = 2;
+            int srcW = Math.Max(1, _capture.Width);
+            int srcH = Math.Max(1, _capture.Height);
+            int blurW = Math.Max(1, (srcW + down - 1) / down);
+            int blurH = Math.Max(1, (srcH + down - 1) / down);
+            const int maxBlurDim = 768;
+            if (blurW > maxBlurDim || blurH > maxBlurDim)
+            {
+                float s = maxBlurDim / (float)Math.Max(blurW, blurH);
+                blurW = Math.Max(1, (int)MathF.Ceiling(blurW * s));
+                blurH = Math.Max(1, (int)MathF.Ceiling(blurH * s));
+            }
+
+            Format rtFormat = _capture.VulkanTexture?.Format ?? Format.B8G8R8A8Unorm;
+            _mips[0] ??= new Tex2D();
+            _mips[1] ??= new Tex2D();
+            if (!renderer.TryDownsampleUiTexture(
+                    _capture, _mips[0]!, blurW, blurH, _captureContentUv0, _captureContentUv1))
+            {
+                DrawGaussianFallbackFullRes(renderer, pos, size, sigmaScreen);
+                return;
+            }
+
+            // Dense per-pass sigma (shader clamps to ~6). Extra frost = more passes, not wider gaps.
+            float t = Math.Clamp(factor / 2f, 0f, 1f);
+            float sigmaTex = MathHelper.Lerp(1.1f, 5.0f, t);
+            int iterations = factor > 1.15f ? 2 : 1;
+
+            _line ??= new Tex2D();
+            _line.EnsureGpuColorTarget((uint)blurW, (uint)blurH, rtFormat);
+            _mips[1]!.EnsureGpuColorTarget((uint)blurW, (uint)blurH, rtFormat);
+            if (_line.VulkanTexture == null || _mips[1]!.VulkanTexture == null)
+            {
+                DrawGaussianFallbackFullRes(renderer, pos, size, sigmaScreen);
+                return;
+            }
+
+            Matrix4 inv = Matrix4.Identity;
+            Matrix4 cur = renderer.CurrentTransform;
+            if (cur != Matrix4.Identity)
+            {
+                try { inv = Matrix4.Invert(cur); }
+                catch { inv = Matrix4.Identity; }
+            }
+
+            Tex2D src = _mips[0]!;
+            Tex2D dst = _mips[1]!;
+            bool ok = true;
+            renderer.PushTransform(inv);
+            try
+            {
+                for (int iter = 0; iter < iterations && ok; iter++)
+                {
+                    // H: src → _line
+                    ok = TrySeparablePass(renderer, src, _line, blurW, blurH, sigmaTex, horizontal: true);
+                    if (!ok)
+                        break;
+                    // V: _line → dst
+                    ok = TrySeparablePass(renderer, _line, dst, blurW, blurH, sigmaTex, horizontal: false);
+                    if (!ok)
+                        break;
+                    // Result is in dst; swap so the next round (or final blit) reads from src.
+                    (src, dst) = (dst, src);
+                }
+            }
+            finally
+            {
+                renderer.PopTransform();
+            }
+
+            if (!ok)
+            {
+                DrawGaussianFallbackFullRes(renderer, pos, size, sigmaScreen);
+                return;
+            }
+
+            // Bilinear upsample of the low-res blur — smooth, and cheaper than a full-res V pass.
+            renderer.DrawRect(pos, size, Vector4.One, src, BlendMode.Solid);
+        }
+
+        /// <summary>One separable Gaussian pass into an offscreen UI color target (caller owns transform).</summary>
+        private static bool TrySeparablePass(
+            Draw2D renderer, Tex2D source, Tex2D target, int width, int height, float sigma, bool horizontal)
+        {
+            if (source?.VulkanTexture == null || target?.VulkanTexture == null)
+                return false;
+            if (!renderer.TryPushUiColorTarget(target))
+                return false;
+            try
+            {
+                renderer.PushScissor(Vector2.Zero, new Vector2(width, height));
+                try
+                {
+                    float amount = horizontal ? -2f : -3f;
+                    renderer.DrawBlurred(
+                        Vector2.Zero, new Vector2(width, height), Vector4.One, source,
+                        sigma, amount, BlendMode.Solid, 0f, Vector2.Zero, Vector2.One);
+                }
+                finally
+                {
+                    renderer.PopScissor();
+                }
+            }
+            finally
+            {
+                renderer.PopUiColorTarget();
+            }
+            return true;
+        }
+
+        /// <summary>Legacy path: H to swapchain + second capture + V (only if offscreen RT push fails).</summary>
+        private void DrawGaussianFallbackFullRes(Draw2D renderer, Vector2 pos, Vector2 size, float sigma)
+        {
+            if (_capture == null)
                 return;
 
             renderer.DrawBlurred(
@@ -203,7 +323,7 @@ namespace Virtual3D.UI
                 _captureContentUv0, _captureContentUv1);
 
             _line ??= new Tex2D();
-            if (!TryCaptureLocalRect(renderer, pos, size, pad, ref _line, out Vector2 uv0, out Vector2 uv1))
+            if (!TryCaptureLocalRect(renderer, pos, size, 1, ref _line, out Vector2 uv0, out Vector2 uv1))
                 return;
 
             renderer.DrawBlurred(

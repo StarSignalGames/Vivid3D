@@ -1958,19 +1958,21 @@ namespace Virtual3D.World
                 LastPhysicsStepMs = 0f;
             }
 
-            // Standard node updates
+            // Job phases when EngineSettings.MultiThreadedGraphUpdate is on.
+            // Physics above uses Jolt's own JobSystemThreadPool — do not nest our workers inside it.
+            if (EngineSettings.GraphJobsEnabled)
+                _ = EngineJobSystem.WorkerCount;
             Profiler.BeginSampleIfCapturing("CPU: GraphNode.Update");
             CopyRootsSnapshot();
-            for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
-                _rootsSnapshot[ri].Update(dt);
+            SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].Update(dt));
             Profiler.EndSampleIfCapturing("CPU: GraphNode.Update");
 
             // Parents (starship, missiles, â€¦) often call base.Update() first â€” children
             // tick at the old pose â€” then move. Refresh world matrices so attachments
             // (Particle FX, lights, audio) match the parent that was just drawn to ECS.
             Profiler.BeginSampleIfCapturing("CPU: UpdateWorldTransform");
-            foreach (var root in Roots)
-                root.UpdateWorldTransform(Matrix4.Identity);
+            CopyRootsSnapshot();
+            SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].UpdateWorldTransform(Matrix4.Identity));
             Profiler.EndSampleIfCapturing("CPU: UpdateWorldTransform");
 
             // Tick NodeInteractions while playing â€” independent of GraphNode.Update so
@@ -1979,19 +1981,18 @@ namespace Virtual3D.World
             {
                 Profiler.BeginSampleIfCapturing("CPU: NodeInteractions");
                 CopyRootsSnapshot();
-                for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
-                    TickInteractionsRecursive(_rootsSnapshot[ri], dt);
+                SceneGraphParallel.For(_rootsSnapshot.Count, i => TickInteractionsRecursive(_rootsSnapshot[i], dt));
                 Profiler.EndSampleIfCapturing("CPU: NodeInteractions");
 
                 // Interactions (crate lid tween, fans, …) only write Local/Euler.
                 // Refresh world matrices, then push scripted poses into Jolt so
                 // NarrowPhaseQuery picks (and collisions) match the drawn lid / door.
-                foreach (var root in Roots)
-                    root.UpdateWorldTransform(Matrix4.Identity);
+                CopyRootsSnapshot();
+                SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].UpdateWorldTransform(Matrix4.Identity));
                 if (!BodyInterface.IsNull)
                 {
-                    foreach (var root in Roots)
-                        SyncMovedPhysicsBodiesRecursive(root);
+                    CopyRootsSnapshot();
+                    SceneGraphParallel.For(_rootsSnapshot.Count, i => SyncMovedPhysicsBodiesRecursive(_rootsSnapshot[i]));
                 }
             }
 
@@ -2033,8 +2034,7 @@ namespace Virtual3D.World
             if (!GraphNode.IsEffectivelyVisible(node)) return;
 
             node.TickInteractions(dt);
-            foreach (var child in node.GraphChildren)
-                TickInteractionsRecursive(child, dt);
+            SceneGraphParallel.ForGraphChildren(node.Children, child => TickInteractionsRecursive(child, dt));
         }
 
         /// <summary>
@@ -2060,8 +2060,7 @@ namespace Virtual3D.World
                     SyncPhysicsBodyTransform(node);
             }
 
-            foreach (var child in node.GraphChildren)
-                SyncMovedPhysicsBodiesRecursive(child);
+            SceneGraphParallel.ForGraphChildren(node.Children, SyncMovedPhysicsBodiesRecursive);
         }
 
         public void Dispose()
@@ -2160,12 +2159,19 @@ namespace Virtual3D.World
                 bool motionDirty = false;
                 if (worldRefresh)
                 {
-                    // 1. Update all world matrices top-down (single-threaded as they depend on parents)
-                    foreach (var root in Roots)
+                    // 1. World matrices: parent→child within a root (UpdateWorldTransform may
+                    // fan out siblings). Independent roots run in Parallel via SceneGraphParallel.
+                    CopyRootsSnapshot();
+                    SceneGraphParallel.For(_rootsSnapshot.Count, i =>
                     {
+                        GraphNode? root = _rootsSnapshot[i];
+                        root?.UpdateWorldTransform(Matrix4.Identity);
+                    });
+                    for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
+                    {
+                        GraphNode? root = _rootsSnapshot[ri];
                         if (root == null)
                             continue;
-                        root.UpdateWorldTransform(Matrix4.Identity);
                         // HasMoved without BVHDirty is a node that has no renderable
                         // (the FPS capsule). Refitting every static mesh AABB for that
                         // walk is what dropped play from ~230 to ~120.
@@ -2212,11 +2218,23 @@ namespace Virtual3D.World
                     }
                     if (anySkeletal)
                     {
-                        Parallel.ForEach(boneComps, component =>
+                        int boneN = boneComps.Count;
+                        if (EngineSettings.GraphJobsEnabled)
                         {
-                            if (component is SkeletalMeshComponent skeletalMesh)
-                                skeletalMesh.UpdateBoneMatrices();
-                        });
+                            EngineJobSystem.ParallelFor(boneN, i =>
+                            {
+                                if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
+                                    skeletalMesh.UpdateBoneMatrices();
+                            });
+                        }
+                        else
+                        {
+                            for (int i = 0; i < boneN; i++)
+                            {
+                                if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
+                                    skeletalMesh.UpdateBoneMatrices();
+                            }
+                        }
                     }
                 }
 
@@ -2241,11 +2259,12 @@ namespace Virtual3D.World
             if (frustum == null || into == null)
                 return;
 
-            foreach (var root in Roots)
+            CopyRootsSnapshot();
+            SceneGraphParallel.For(_rootsSnapshot.Count, i =>
             {
-                if (root == null) continue;
-                root.UpdateWorldTransform(Matrix4.Identity);
-            }
+                GraphNode? root = _rootsSnapshot[i];
+                root?.UpdateWorldTransform(Matrix4.Identity);
+            });
 
             RebuildBVH();
             BVH.TraverseFrustum(frustum, comp =>
@@ -2534,116 +2553,25 @@ namespace Virtual3D.World
                 }
             }
 
-            // Traverse all renderables in the graph and bake/update them
+            // Traverse all renderables in the graph and bake/update them.
+            // CreateEntity is not thread-safe → ensure entities on this thread, then fan out refreshes.
             var liveRenderableEntities = _liveRenderableEntitiesScratch;
             liveRenderableEntities.Clear();
             var renderables = SnapshotAllRenderables();
-            for (int ri = 0; ri < renderables.Count; ri++)
+            int renderableCount = renderables.Count;
+            bool structureDirty = StructureDirty;
+
+            for (int ri = 0; ri < renderableCount; ri++)
+                EnsureRenderableEcsEntity(renderables[ri], ecs, structureDirty);
+
+            SceneGraphParallel.For(renderableCount, ri =>
+                RefreshRenderableEcsEntity(renderables[ri], ecs, structureDirty));
+
+            for (int ri = 0; ri < renderableCount; ri++)
             {
-                var component = renderables[ri];
-                if (component.Owner == null) continue;
-                if (!GraphNode.IsEffectivelyVisible(component.Owner)) continue;
-
-                if (component is StaticMeshComponent smc)
-                {
-                    if (component.EntityID == -1 || !ecs.EntityActive[component.EntityID])
-                    {
-                        component.EntityID = ecs.CreateEntity();
-                        ecs.AddTransform(component.EntityID, smc.Owner.WorldMatrix);
-                        ecs.AddRenderable(component.EntityID, smc.Mesh!, smc.Material!);
-                        ecs.Renderables[component.EntityID].RaytracedMaterial = smc.RaytracedMaterial;
-                        ecs.Renderables[component.EntityID].RenderKind = smc.Owner.RenderKind;
-                        ecs.Renderables[component.EntityID].UseODO = smc.Owner.UseODO;
-                        ecs.Renderables[component.EntityID].EnvironmentMapping = smc.Owner.EnvironmentMapping;
-                        ecs.Renderables[component.EntityID].IsSkeletal = false;
-                        ecs.Renderables[component.EntityID].IsMoving = smc.Owner.Moving;
-                        ecs.Renderables[component.EntityID].CastShadows =
-                            smc.CastShadows && smc.Owner.CastShadows;
-                    }
-                    else
-                    {
-                        if (smc.Owner.HasMoved)
-                        {
-                            ref var transform = ref ecs.Transforms[component.EntityID];
-                            transform.PrevMatrix = transform.WorldMatrix;
-                            transform.WorldMatrix = smc.Owner.WorldMatrix;
-                            transform.IsDirty = true;
-                        }
-                        ecs.Renderables[component.EntityID].Material = smc.Material;
-                        ecs.Renderables[component.EntityID].RaytracedMaterial = smc.RaytracedMaterial;
-                        ecs.Renderables[component.EntityID].Mesh = smc.Mesh;
-                        ecs.Renderables[component.EntityID].RenderKind = smc.Owner.RenderKind;
-                        ecs.Renderables[component.EntityID].UseODO = smc.Owner.UseODO;
-                        ecs.Renderables[component.EntityID].EnvironmentMapping = smc.Owner.EnvironmentMapping;
-                        ecs.Renderables[component.EntityID].IsSkeletal = false;
-                        ecs.Renderables[component.EntityID].IsMoving = smc.Owner.Moving;
-                        ecs.Renderables[component.EntityID].SkeletalComp = null;
-                        ecs.Renderables[component.EntityID].CastShadows =
-                            smc.CastShadows && smc.Owner.CastShadows;
-                    }
-
-                    // Initial AABB calculation
-                    if (smc.Mesh != null && (smc.Owner.HasMoved || StructureDirty))
-                    {
-                        ecs.Renderables[component.EntityID].WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
-                    }
-                }
-                else if (component is SkeletalMeshComponent sk)
-                {
-                    GraphNode skRoot = MeshPickUtility.GetPickRoot(sk);
-                    Matrix4 skWorld = skRoot.WorldMatrix;
-
-                    if (component.EntityID == -1 || !ecs.EntityActive[component.EntityID])
-                    {
-                        component.EntityID = ecs.CreateEntity();
-                        ecs.AddTransform(component.EntityID, skWorld);
-                        ecs.AddRenderable(component.EntityID, sk.Mesh!, sk.Material!);
-                        ecs.Renderables[component.EntityID].RaytracedMaterial = sk.RaytracedMaterial;
-                        ecs.Renderables[component.EntityID].RenderKind = skRoot.RenderKind;
-                        ecs.Renderables[component.EntityID].UseODO = skRoot.UseODO;
-                        ecs.Renderables[component.EntityID].EnvironmentMapping = skRoot.EnvironmentMapping;
-                        ecs.Renderables[component.EntityID].IsSkeletal = true;
-                        ecs.Renderables[component.EntityID].IsMoving = skRoot.Moving;
-                        ecs.Renderables[component.EntityID].BoneOffset = sk.BoneOffset;
-                        ecs.Renderables[component.EntityID].SkeletalComp = sk;
-                        ecs.Renderables[component.EntityID].CastShadows = skRoot.CastShadows;
-                        if (sk.Mesh != null)
-                        {
-                            // Bone joint AABB for cull â€” LocalAABB is unreliable on Mixamo feet pivots.
-                            ecs.Renderables[component.EntityID].WorldAABB =
-                                MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
-                        }
-                    }
-                    else
-                    {
-                        ref var transform = ref ecs.Transforms[component.EntityID];
-                        if (transform.WorldMatrix != skWorld)
-                        {
-                            transform.PrevMatrix = transform.WorldMatrix;
-                            transform.WorldMatrix = skWorld;
-                            transform.IsDirty = true;
-                        }
-                        ecs.Renderables[component.EntityID].Material = sk.Material;
-                        ecs.Renderables[component.EntityID].RaytracedMaterial = sk.RaytracedMaterial;
-                        ecs.Renderables[component.EntityID].Mesh = sk.Mesh;
-                        ecs.Renderables[component.EntityID].RenderKind = skRoot.RenderKind;
-                        ecs.Renderables[component.EntityID].UseODO = skRoot.UseODO;
-                        ecs.Renderables[component.EntityID].EnvironmentMapping = skRoot.EnvironmentMapping;
-                        ecs.Renderables[component.EntityID].IsSkeletal = true;
-                        ecs.Renderables[component.EntityID].IsMoving = skRoot.Moving;
-                        ecs.Renderables[component.EntityID].BoneOffset = sk.BoneOffset;
-                        ecs.Renderables[component.EntityID].SkeletalComp = sk;
-                        ecs.Renderables[component.EntityID].CastShadows = skRoot.CastShadows;
-                    }
-
-                    // Refresh cull AABB every frame (bones move even when root is still).
-                    if (sk.Mesh != null)
-                    {
-                        ecs.Renderables[component.EntityID].WorldAABB =
-                            MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
-                    }
-                }
-
+                NodeComponent component = renderables[ri];
+                if (component.Owner == null || !GraphNode.IsEffectivelyVisible(component.Owner))
+                    continue;
                 if (component.EntityID >= 0)
                     liveRenderableEntities.Add(component.EntityID);
             }
@@ -2659,18 +2587,128 @@ namespace Virtual3D.World
                 ecs.ComponentMask[i] = (byte)(ecs.ComponentMask[i] & ~ECSRegistry.MaskRenderable);
             }
 
-            // Traverse lights
-            foreach (var node in Roots)
-            {
-                UpdateNodeLightsRecursive(node, ecs);
-            }
-            
-            foreach (var root in Roots)
-            {
-                root.ClearMovedFlag();
-            }
+            // Traverse lights (CreateEntity — keep serial)
+            CopyRootsSnapshot();
+            for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
+                UpdateNodeLightsRecursive(_rootsSnapshot[ri], ecs);
+
+            CopyRootsSnapshot();
+            SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].ClearMovedFlag());
 
             StructureDirty = false;
+        }
+
+        /// <summary>Main-thread only: allocate ECS entity slots (CreateEntity is not thread-safe).</summary>
+        private static void EnsureRenderableEcsEntity(NodeComponent component, ECSRegistry ecs, bool structureDirty)
+        {
+            if (component.Owner == null || !GraphNode.IsEffectivelyVisible(component.Owner))
+                return;
+
+            if (component is StaticMeshComponent smc)
+            {
+                if (component.EntityID != -1 && ecs.EntityActive[component.EntityID])
+                    return;
+
+                component.EntityID = ecs.CreateEntity();
+                ecs.AddTransform(component.EntityID, smc.Owner.WorldMatrix);
+                ecs.AddRenderable(component.EntityID, smc.Mesh!, smc.Material!);
+                ref var r = ref ecs.Renderables[component.EntityID];
+                r.RaytracedMaterial = smc.RaytracedMaterial;
+                r.RenderKind = smc.Owner.RenderKind;
+                r.UseODO = smc.Owner.UseODO;
+                r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
+                r.IsSkeletal = false;
+                r.IsMoving = smc.Owner.Moving;
+                r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
+                if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
+                    r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
+                return;
+            }
+
+            if (component is SkeletalMeshComponent sk)
+            {
+                if (component.EntityID != -1 && ecs.EntityActive[component.EntityID])
+                    return;
+
+                GraphNode skRoot = MeshPickUtility.GetPickRoot(sk);
+                Matrix4 skWorld = skRoot.WorldMatrix;
+                component.EntityID = ecs.CreateEntity();
+                ecs.AddTransform(component.EntityID, skWorld);
+                ecs.AddRenderable(component.EntityID, sk.Mesh!, sk.Material!);
+                ref var r = ref ecs.Renderables[component.EntityID];
+                r.RaytracedMaterial = sk.RaytracedMaterial;
+                r.RenderKind = skRoot.RenderKind;
+                r.UseODO = skRoot.UseODO;
+                r.EnvironmentMapping = skRoot.EnvironmentMapping;
+                r.IsSkeletal = true;
+                r.IsMoving = skRoot.Moving;
+                r.BoneOffset = sk.BoneOffset;
+                r.SkeletalComp = sk;
+                r.CastShadows = skRoot.CastShadows;
+                if (sk.Mesh != null)
+                    r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
+            }
+        }
+
+        /// <summary>Thread-safe for distinct EntityIDs: refresh transform / material / AABB.</summary>
+        private static void RefreshRenderableEcsEntity(NodeComponent component, ECSRegistry ecs, bool structureDirty)
+        {
+            if (component.Owner == null || !GraphNode.IsEffectivelyVisible(component.Owner))
+                return;
+            if (component.EntityID < 0 || !ecs.EntityActive[component.EntityID])
+                return;
+
+            if (component is StaticMeshComponent smc)
+            {
+                if (smc.Owner.HasMoved)
+                {
+                    ref var transform = ref ecs.Transforms[component.EntityID];
+                    transform.PrevMatrix = transform.WorldMatrix;
+                    transform.WorldMatrix = smc.Owner.WorldMatrix;
+                    transform.IsDirty = true;
+                }
+                ref var r = ref ecs.Renderables[component.EntityID];
+                r.Material = smc.Material;
+                r.RaytracedMaterial = smc.RaytracedMaterial;
+                r.Mesh = smc.Mesh;
+                r.RenderKind = smc.Owner.RenderKind;
+                r.UseODO = smc.Owner.UseODO;
+                r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
+                r.IsSkeletal = false;
+                r.IsMoving = smc.Owner.Moving;
+                r.SkeletalComp = null;
+                r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
+                if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
+                    r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
+                return;
+            }
+
+            if (component is SkeletalMeshComponent sk)
+            {
+                GraphNode skRoot = MeshPickUtility.GetPickRoot(sk);
+                Matrix4 skWorld = skRoot.WorldMatrix;
+                ref var transform = ref ecs.Transforms[component.EntityID];
+                if (transform.WorldMatrix != skWorld)
+                {
+                    transform.PrevMatrix = transform.WorldMatrix;
+                    transform.WorldMatrix = skWorld;
+                    transform.IsDirty = true;
+                }
+                ref var r = ref ecs.Renderables[component.EntityID];
+                r.Material = sk.Material;
+                r.RaytracedMaterial = sk.RaytracedMaterial;
+                r.Mesh = sk.Mesh;
+                r.RenderKind = skRoot.RenderKind;
+                r.UseODO = skRoot.UseODO;
+                r.EnvironmentMapping = skRoot.EnvironmentMapping;
+                r.IsSkeletal = true;
+                r.IsMoving = skRoot.Moving;
+                r.BoneOffset = sk.BoneOffset;
+                r.SkeletalComp = sk;
+                r.CastShadows = skRoot.CastShadows;
+                if (sk.Mesh != null)
+                    r.WorldAABB = MeshPickUtility.ComputeApproxWorldBoundsFromBones(sk, sk.Mesh);
+            }
         }
 
         private void UpdateNodeLightsRecursive(GraphNode node, ECSRegistry ecs)

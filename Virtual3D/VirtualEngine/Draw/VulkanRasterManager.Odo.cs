@@ -717,12 +717,12 @@ namespace Virtual3D.Draw
         private void PatchOdoCandidateTransforms(ECSRegistry registry)
         {
             int count = _odoCandidateList.Count;
-            for (int i = 0; i < count; i++)
+            CpuParallel.For(count, i =>
             {
                 var candidate = _odoCandidateList[i];
                 int entityIdx = (int)candidate.InstanceKey;
                 if ((uint)entityIdx >= (uint)registry.Transforms.Length)
-                    continue;
+                    return;
 
                 var model = registry.Transforms[entityIdx].WorldMatrix;
                 var normalMatrix = model;
@@ -733,7 +733,7 @@ namespace Virtual3D.Draw
                 candidate.NormalMatrix = normalMatrix;
                 candidate.PrevModel = registry.Transforms[entityIdx].PrevMatrix;
                 _odoCandidateList[i] = candidate;
-            }
+            });
         }
 
         private void ClearOdoCandidates()

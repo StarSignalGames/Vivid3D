@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Silk.NET.Core.Native;
 using Silk.NET.Vulkan;
 using Virtual3D.World;
@@ -445,6 +446,7 @@ namespace Virtual3D.Draw
         private uint _lastRenderTargetEpoch = uint.MaxValue;
 
         private Virtual3D.Graphics.CommandPool _halCommandPool;
+        private Virtual3D.Graphics.CommandPool _halShadowCommandPool;
         private Virtual3D.Graphics.CommandBuffer[] _halCommandBuffers = new Virtual3D.Graphics.CommandBuffer[2];
         /// <summary>
         /// Early traditional-shadow CB submitted without waiting on cluster compute so shadows
@@ -3746,13 +3748,16 @@ namespace Virtual3D.Draw
             rt.EnsureDeferredGBufferSynced();
 
             // Raster owns private HAL pools so command recording is independent from RT.
+            // Shadow CBs use a dedicated pool so an EngineJobSystem worker can record them
+            // while this thread prepares MSAA resources (pools must not be shared across threads).
             _halCommandPool = Graphics.CreateCommandPool(Virtual3D.Graphics.QueueKind.Graphics);
+            _halShadowCommandPool = Graphics.CreateCommandPool(Virtual3D.Graphics.QueueKind.Graphics);
             _halComputeCommandPool = Graphics.CreateCommandPool(Virtual3D.Graphics.QueueKind.Compute);
 
             for (int i = 0; i < 2; i++)
             {
                 _halCommandBuffers[i] = _halCommandPool.AllocatePrimary();
-                _halShadowCommandBuffers[i] = _halCommandPool.AllocatePrimary();
+                _halShadowCommandBuffers[i] = _halShadowCommandPool.AllocatePrimary();
                 _halComputeCommandBuffers[i] = _halComputeCommandPool.AllocatePrimary();
                 _halRenderFences[i] = Graphics.CreateFence(new Virtual3D.Graphics.FenceDesc { Signaled = true });
                 _halShadowFences[i] = Graphics.CreateFence(new Virtual3D.Graphics.FenceDesc { Signaled = true });
@@ -6576,7 +6581,8 @@ namespace Virtual3D.Draw
 
         private void RefreshInstanceVertexListForView(Matrix4 view)
         {
-            for (int i = 0; i < _instanceVertexList.Count; i++)
+            int n = _instanceVertexList.Count;
+            CpuParallel.For(n, i =>
             {
                 var inst = _instanceDataList[i];
                 _instanceVertexList[i] = new InstanceVertexData
@@ -6585,7 +6591,7 @@ namespace Virtual3D.Draw
                     PrevModel = inst.PrevModel,
                     InstanceID = _instanceVertexList[i].InstanceID
                 };
-            }
+            });
         }
 
         private static bool UseCpuInstanceCullPath()
@@ -6801,8 +6807,11 @@ namespace Virtual3D.Draw
         {
             int patched = 0;
             int culledCount = _instanceVertexList.Count;
+            int instanceCount = _instanceEntityIds.Count;
 
-            for (int i = 0; i < _instanceEntityIds.Count; i++)
+            // Distinct list slots — safe to fan out. Dictionary reads in LOD/mesh resolve
+            // are concurrent-read-only during a transform patch (no mesh registration).
+            CpuParallel.For(instanceCount, i =>
             {
                 int entityIdx = _instanceEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
@@ -6814,10 +6823,8 @@ namespace Virtual3D.Draw
 
                 Mesh mesh = ResolveRegisteredLodMesh(renderable.Mesh!, model, view, out _, out _);
 
-                ulong vertexAddr;
-                ulong prevVertexAddr;
-                if (!TryResolveVertexAddresses(renderable, mesh, out vertexAddr, out prevVertexAddr))
-                    continue;
+                if (!TryResolveVertexAddresses(renderable, mesh, out ulong vertexAddr, out ulong prevVertexAddr))
+                    return;
 
                 var inst = _instanceDataList[i];
                 inst.Model = model;
@@ -6826,7 +6833,7 @@ namespace Virtual3D.Draw
                 inst.VertexAddress = vertexAddr;
                 inst.PrevVertexAddress = prevVertexAddr;
                 _instanceDataList[i] = inst;
-                patched++;
+                Interlocked.Increment(ref patched);
 
                 if (i < culledCount)
                 {
@@ -6837,13 +6844,14 @@ namespace Virtual3D.Draw
                         InstanceID = _instanceVertexList[i].InstanceID
                     };
                 }
-            }
+            });
 
-            for (int j = 0; j < _noCullInstanceVertexList.Count; j++)
+            int noCullCount = _noCullInstanceVertexList.Count;
+            CpuParallel.For(noCullCount, j =>
             {
                 uint globalInstIdx = _noCullInstanceVertexList[j].InstanceID & 0xFFFFFu;
-                if (globalInstIdx >= _instanceEntityIds.Count)
-                    continue;
+                if (globalInstIdx >= (uint)instanceCount)
+                    return;
 
                 int entityIdx = _instanceEntityIds[(int)globalInstIdx];
                 var model = registry.Transforms[entityIdx].WorldMatrix;
@@ -6852,7 +6860,7 @@ namespace Virtual3D.Draw
                     ModelView = model,
                     InstanceID = _noCullInstanceVertexList[j].InstanceID
                 };
-            }
+            });
 
             return patched;
         }
@@ -6864,21 +6872,22 @@ namespace Virtual3D.Draw
         private int RefreshSkeletalInstanceVertexAddresses(ECSRegistry registry)
         {
             int patched = 0;
-            for (int i = 0; i < _instanceEntityIds.Count; i++)
+            int n = _instanceEntityIds.Count;
+            CpuParallel.For(n, i =>
             {
                 int entityIdx = _instanceEntityIds[i];
                 ref var renderable = ref registry.Renderables[entityIdx];
                 if (!renderable.IsSkeletal || renderable.SkeletalComp == null)
-                    continue;
+                    return;
                 if (!_rt.TryGetCachedSkeletalInstance(renderable.SkeletalComp, out var skInst) || skInst == null)
-                    continue;
+                    return;
 
                 var inst = _instanceDataList[i];
                 inst.VertexAddress = skInst.CurrentBuffer.GetDeviceAddress();
                 inst.PrevVertexAddress = skInst.PrevBuffer.GetDeviceAddress();
                 _instanceDataList[i] = inst;
-                patched++;
-            }
+                Interlocked.Increment(ref patched);
+            });
 
             return patched;
         }
@@ -8643,9 +8652,35 @@ namespace Virtual3D.Draw
             // while the editor UI keeps running at full speed on the other queue.
             EnsureToolPreviewComputeCompleteBeforeGraphics();
 
-            // Recreate MSAA vis resources before opening the graphics CB.
+            // Early traditional shadows on a dedicated pool/CB. Worker records+submits while
+            // this thread prepares MSAA/overlay resources (same-queue FIFO vs cluster compute).
+            _earlyShadowSubmittedThisFrame = false;
+            _earlySkinDoneThisFrame = false;
+            bool canEarlyShadows = SignalRasterFinishedSemaphore
+                && !_minimalToolPreview
+                && hasSceneGeo
+                && _halShadowCommandBuffers[_frameIndex] != null;
+
+            EngineJobSystem.JobHandle? earlyShadowJob = null;
+            if (canEarlyShadows && EngineSettings.RenderJobsEnabled)
+            {
+                float snapNear = near;
+                float snapFar = far;
+                Matrix4 snapView = view;
+                Matrix4 snapProj = proj;
+                earlyShadowJob = EngineJobSystem.Run(() =>
+                    RecordAndSubmitEarlyShadowCb(registry, activeLightIndices, snapNear, snapFar, snapView, snapProj));
+            }
+            else if (canEarlyShadows)
+            {
+                RecordAndSubmitEarlyShadowCb(registry, activeLightIndices, near, far, view, proj);
+            }
+            else
+            {
+                _shadowCbRecorded[_frameIndex] = false;
+            }
+
             EnsureSceneMsaaVisPipelines();
-            // Overlay MSAA: allocate/teardown only while the graphics CB is not recording.
             if (!_graphicsCbRecording)
             {
                 EnsureOverlayMsaaResources();
@@ -8655,75 +8690,19 @@ namespace Virtual3D.Draw
                 EnsureWaterPlanarResources();
             }
 
-            // Early traditional shadows on a separate graphics CB (no ComputeComplete wait) so
-            // CSM/spot/point maps overlap cluster cull on the async compute queue. Main raster
-            // still waits on compute at SubmitECS; same-queue FIFO keeps shadows before vis.
-            _earlyShadowSubmittedThisFrame = false;
-            _earlySkinDoneThisFrame = false;
-            bool canEarlyShadows = SignalRasterFinishedSemaphore
-                && !_minimalToolPreview
-                && hasSceneGeo
-                && _halShadowCommandBuffers[_frameIndex] != null;
-            if (canEarlyShadows)
+            if (earlyShadowJob != null)
             {
-                var shadowCmd = ((CommandBufferVK)_halShadowCommandBuffers[_frameIndex]).VkHandle;
-                Hal(shadowCmd).Begin();
                 try
                 {
-                    if (RegistryHasSkeletalRenderables(registry))
-                    {
-                        _rt.RecordRasterSkeletalSkinning(shadowCmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
-                        RefreshSkeletalInstanceVertexAddresses(registry);
-                        UploadResolveTransformPatchesForRecording();
-                        VulkanSync.MemoryBarrier(_vk, shadowCmd,
-                            AccessFlags.ShaderWriteBit,
-                            AccessFlags.ShaderReadBit | AccessFlags.VertexAttributeReadBit,
-                            srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
-                            dstStageOverride: PipelineStageFlags2.VertexAttributeInputBit
-                                | PipelineStageFlags2.VertexShaderBit
-                                | PipelineStageFlags2.FragmentShaderBit
-                                | PipelineStageFlags2.ComputeShaderBit);
-                        _earlySkinDoneThisFrame = true;
-                    }
-
-                    _currentNear = near;
-                    _currentFar = far;
-                    _currentView = view;
-                    _currentProj = proj;
-                    RenderShadowsECS(shadowCmd, activeLightIndices, registry);
-                    UpdateShadowDescriptors(_frameIndex);
-                    _rt.UpdateLightBuffer(registry);
-                    Hal(shadowCmd).End();
-                    _shadowCbRecorded[_frameIndex] = true;
-                    SubmitEarlyShadowCb(_frameIndex);
-                    _earlyShadowSubmittedThisFrame = true;
+                    earlyShadowJob.Complete();
                 }
                 catch
                 {
-                    try
-                    {
-                        var shadowCb = (CommandBufferVK)_halShadowCommandBuffers[_frameIndex];
-                        if (shadowCb.IsRecording)
-                            shadowCb.End();
-                    }
-                    catch
-                    {
-                        try
-                        {
-                            var handle = ((CommandBufferVK)_halShadowCommandBuffers[_frameIndex]).VkHandle;
-                            _vk.ResetCommandBuffer(handle, CommandBufferResetFlags.None);
-                        }
-                        catch { /* best-effort */ }
-                    }
                     _shadowCbRecorded[_frameIndex] = false;
                     _earlyShadowSubmittedThisFrame = false;
                     _earlySkinDoneThisFrame = false;
                     throw;
                 }
-            }
-            else
-            {
-                _shadowCbRecorded[_frameIndex] = false;
             }
 
             _graphicsCbRecording = true;
@@ -9069,6 +9048,74 @@ namespace Virtual3D.Draw
         /// cluster cull on the async compute queue. Same-queue FIFO still orders it before the
         /// main raster CB; the shadow fence covers abort-before-main-submit reuse.
         /// </summary>
+        /// <summary>
+        /// Record + submit the early shadow CB (dedicated pool). Safe to run on an
+        /// <see cref="EngineJobSystem"/> worker while the main record thread prepares MSAA resources.
+        /// </summary>
+        private void RecordAndSubmitEarlyShadowCb(
+            ECSRegistry registry,
+            List<int> activeLightIndices,
+            float near,
+            float far,
+            Matrix4 view,
+            Matrix4 proj)
+        {
+            var shadowCmd = ((CommandBufferVK)_halShadowCommandBuffers[_frameIndex]).VkHandle;
+            Hal(shadowCmd).Begin();
+            try
+            {
+                if (RegistryHasSkeletalRenderables(registry))
+                {
+                    _rt.RecordRasterSkeletalSkinning(shadowCmd, registry, _frameIndex, copyPickReadback: VulkanRTManager.EnableSkeletalPickGpuReadback);
+                    RefreshSkeletalInstanceVertexAddresses(registry);
+                    UploadResolveTransformPatchesForRecording();
+                    VulkanSync.MemoryBarrier(_vk, shadowCmd,
+                        AccessFlags.ShaderWriteBit,
+                        AccessFlags.ShaderReadBit | AccessFlags.VertexAttributeReadBit,
+                        srcStageOverride: PipelineStageFlags2.ComputeShaderBit,
+                        dstStageOverride: PipelineStageFlags2.VertexAttributeInputBit
+                            | PipelineStageFlags2.VertexShaderBit
+                            | PipelineStageFlags2.FragmentShaderBit
+                            | PipelineStageFlags2.ComputeShaderBit);
+                    _earlySkinDoneThisFrame = true;
+                }
+
+                _currentNear = near;
+                _currentFar = far;
+                _currentView = view;
+                _currentProj = proj;
+                RenderShadowsECS(shadowCmd, activeLightIndices, registry);
+                UpdateShadowDescriptors(_frameIndex);
+                _rt.UpdateLightBuffer(registry);
+                Hal(shadowCmd).End();
+                _shadowCbRecorded[_frameIndex] = true;
+                SubmitEarlyShadowCb(_frameIndex);
+                _earlyShadowSubmittedThisFrame = true;
+            }
+            catch
+            {
+                try
+                {
+                    var shadowCb = (CommandBufferVK)_halShadowCommandBuffers[_frameIndex];
+                    if (shadowCb.IsRecording)
+                        shadowCb.End();
+                }
+                catch
+                {
+                    try
+                    {
+                        var handle = ((CommandBufferVK)_halShadowCommandBuffers[_frameIndex]).VkHandle;
+                        _vk.ResetCommandBuffer(handle, CommandBufferResetFlags.None);
+                    }
+                    catch { /* best-effort */ }
+                }
+                _shadowCbRecorded[_frameIndex] = false;
+                _earlyShadowSubmittedThisFrame = false;
+                _earlySkinDoneThisFrame = false;
+                throw;
+            }
+        }
+
         private void SubmitEarlyShadowCb(int frameIdx)
         {
             if ((uint)frameIdx >= (uint)_shadowCbRecorded.Length || !_shadowCbRecorded[frameIdx])
@@ -12414,6 +12461,7 @@ namespace Virtual3D.Draw
                     _shadowCbRecorded[i] = false;
                 }
                 _halCommandPool?.Dispose();
+                _halShadowCommandPool?.Dispose();
                 _halComputeCommandPool?.Dispose();
                 foreach (var wrapper in _externalHalCommandBuffers.Values)
                     wrapper.Dispose();

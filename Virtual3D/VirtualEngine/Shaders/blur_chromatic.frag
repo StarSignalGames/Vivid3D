@@ -71,27 +71,24 @@ void main()
     if (amount < -1.5)
     {
         vec2 axis = amount < -2.5 ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
-        float sigma = max(radius, 0.75);
+        float sigma = clamp(radius, 0.6, 6.0);
         float reach = sigma * 3.0;
-        float stepPx = max(reach / 64.0, 1.0);
-        vec3 rgb = vec3(0.0);
-        float samples = 0.0;
+        const int kMaxHalf = 12;
+        float stepPx = max(reach / float(kMaxHalf), 0.75);
+        vec3 rgbLin = vec3(0.0);
         float weight = 0.0;
-        for (int i = -64; i <= 64; i++)
+        for (int i = -kMaxHalf; i <= kMaxHalf; i++)
         {
             float dist = float(i) * stepPx;
-            if (abs(dist) > reach + 0.001)
-                continue;
             float g = exp(-0.5 * dist * dist / (sigma * sigma));
-            vec2 suv = TexCoord + axis * dist * texelSize;
-            if (suv.x < uvMin.x || suv.y < uvMin.y || suv.x > uvMax.x || suv.y > uvMax.y)
-                continue;
-            rgb += texture(texture0, suv).rgb * g;
+            vec2 suv = clamp(TexCoord + axis * dist * texelSize, uvMin, uvMax);
+            vec3 s = texture(texture0, suv).rgb;
+            rgbLin += (s * s) * g;
             weight += g;
-            samples += 1.0;
         }
-        vec3 outRgb = samples > 0.5 ? rgb / weight : vec3(0.0);
-        vec4 covered = vec4(outRgb * Color.rgb, samples > 0.5 ? 1.0 : 0.0);
+        vec3 outLin = weight > 1e-5 ? rgbLin / weight : vec3(0.0);
+        vec3 outRgb = sqrt(max(outLin, vec3(0.0)));
+        vec4 covered = vec4(outRgb * Color.rgb, 1.0);
         FragColor = applyCornerClip(covered);
         return;
     }

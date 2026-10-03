@@ -7,47 +7,125 @@ namespace Virtual3D.UI
 {
     public enum HAlignment { Left, Center }
 
-    public class IHBox : UIControl
+    public class IHBox : UIControl, ILayoutContainer
     {
+        private bool _layoutDirty = true;
+        private bool _isPerformingLayout;
+        private float _spacing = 5.0f;
+        private Vector4 _padding = Vector4.Zero;
+        private float _interval;
+        private bool _autoSizeChildren = true;
+        private bool _stretchLastChild;
+        private HAlignment _horizontalAlignment = HAlignment.Left;
+        private VAlignment _verticalAlignment = VAlignment.Top;
+
         public IHBox()
         {
             CanBeEdited = true;
             AcceptsChildren = true;
         }
 
+        public bool IsPerformingLayout => _isPerformingLayout;
+
+        public void FlagLayoutDirty() => _layoutDirty = true;
+
         [ShowInEditor]
         [Category("Layout")]
-        public float Spacing { get; set; } = 5.0f;
+        public float Spacing
+        {
+            get => _spacing;
+            set
+            {
+                if (_spacing == value) return;
+                _spacing = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
         [Description("Left, Top, Right, Bottom padding.")]
-        public Vector4 Padding { get; set; } = Vector4.Zero;
+        public Vector4 Padding
+        {
+            get => _padding;
+            set
+            {
+                if (_padding == value) return;
+                _padding = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public float Interval { get; set; } = 0.0f;
+        public float Interval
+        {
+            get => _interval;
+            set
+            {
+                if (_interval == value) return;
+                _interval = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public bool AutoSizeChildren { get; set; } = true;
+        public bool AutoSizeChildren
+        {
+            get => _autoSizeChildren;
+            set
+            {
+                if (_autoSizeChildren == value) return;
+                _autoSizeChildren = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public bool StretchLastChild { get; set; }
+        public bool StretchLastChild
+        {
+            get => _stretchLastChild;
+            set
+            {
+                if (_stretchLastChild == value) return;
+                _stretchLastChild = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public HAlignment HorizontalAlignment { get; set; } = HAlignment.Left;
+        public HAlignment HorizontalAlignment
+        {
+            get => _horizontalAlignment;
+            set
+            {
+                if (_horizontalAlignment == value) return;
+                _horizontalAlignment = value;
+                FlagLayoutDirty();
+            }
+        }
 
         [ShowInEditor]
         [Category("Layout")]
-        public VAlignment VerticalAlignment { get; set; } = VAlignment.Top;
+        public VAlignment VerticalAlignment
+        {
+            get => _verticalAlignment;
+            set
+            {
+                if (_verticalAlignment == value) return;
+                _verticalAlignment = value;
+                FlagLayoutDirty();
+            }
+        }
 
         public override void OnUpdate(FrameEventArgs args)
         {
             base.OnUpdate(args);
-            RecalculateLayout();
+            if (_layoutDirty)
+                RecalculateLayout();
         }
 
         protected override void OnResize(Vector2 oldSize, Vector2 newSize)
@@ -56,67 +134,81 @@ namespace Virtual3D.UI
             RecalculateLayout();
         }
 
+        /// <summary>Force layout now and clear the dirty flag (safe to call from outside).</summary>
         public void RecalculateLayout()
+        {
+            PerformLayout();
+            _layoutDirty = false;
+        }
+
+        private void PerformLayout()
         {
             if (Children.Count == 0) return;
 
-            if (AutoSizeChildren)
+            _isPerformingLayout = true;
+            try
             {
-                float availableWidth = Size.X - Padding.X - Padding.Z - (Children.Count - 1) * Interval;
-                if (availableWidth < 0) availableWidth = 0;
-
-                float childWidth = availableWidth / Children.Count;
-                float currentX = Padding.X;
-
-                foreach (var child in Children)
+                if (AutoSizeChildren)
                 {
-                    child.Position = new Vector2(currentX, Padding.Y);
-                    child.Size = new Vector2(childWidth, Size.Y - Padding.Y - Padding.W);
-                    currentX += childWidth + Interval;
-                }
-            }
-            else
-            {
-                if (StretchLastChild && Children.Count > 0)
-                {
-                    float used = Padding.X + Padding.Z;
-                    for (int i = 0; i < Children.Count - 1; i++)
-                        used += Children[i].Size.X + Interval;
+                    float availableWidth = Size.X - Padding.X - Padding.Z - (Children.Count - 1) * Interval;
+                    if (availableWidth < 0) availableWidth = 0;
 
-                    var lastChild = Children[Children.Count - 1];
-                    float flexWidth = Math.Max(0f, Size.X - used);
-                    lastChild.Size = new Vector2(flexWidth, lastChild.Size.Y);
-                }
+                    float childWidth = availableWidth / Children.Count;
+                    float currentX = Padding.X;
 
-                float currentX = Padding.X;
-
-                // Handle Horizontal Centering
-                if (HorizontalAlignment == HAlignment.Center)
-                {
-                    float totalChildrenWidth = 0;
                     foreach (var child in Children)
                     {
-                        totalChildrenWidth += child.Size.X;
+                        child.Position = new Vector2(currentX, Padding.Y);
+                        child.Size = new Vector2(childWidth, Size.Y - Padding.Y - Padding.W);
+                        currentX += childWidth + Interval;
                     }
-                    totalChildrenWidth += (Children.Count - 1) * Interval;
-
-                    currentX = Padding.X + (Size.X - Padding.X - Padding.Z - totalChildrenWidth) / 2.0f;
                 }
-
-                foreach (var child in Children)
+                else
                 {
-                    float y = Padding.Y;
-
-                    // Handle Vertical Centering within HBox
-                    if (VerticalAlignment == VAlignment.Center)
+                    if (StretchLastChild && Children.Count > 0)
                     {
-                        y = Padding.Y + (Size.Y - Padding.Y - Padding.W - child.Size.Y) / 2.0f;
+                        float used = Padding.X + Padding.Z;
+                        for (int i = 0; i < Children.Count - 1; i++)
+                            used += Children[i].Size.X + Interval;
+
+                        var lastChild = Children[Children.Count - 1];
+                        float flexWidth = Math.Max(0f, Size.X - used);
+                        lastChild.Size = new Vector2(flexWidth, lastChild.Size.Y);
                     }
 
-                    child.Position = new Vector2(currentX, y);
-                    // Keep existing size except for width if we were supposed to fill? No, AutoSizeChildren = false means keep sizes.
-                    currentX += child.Size.X + Interval;
+                    float currentX = Padding.X;
+
+                    // Handle Horizontal Centering
+                    if (HorizontalAlignment == HAlignment.Center)
+                    {
+                        float totalChildrenWidth = 0;
+                        foreach (var child in Children)
+                        {
+                            totalChildrenWidth += child.Size.X;
+                        }
+                        totalChildrenWidth += (Children.Count - 1) * Interval;
+
+                        currentX = Padding.X + (Size.X - Padding.X - Padding.Z - totalChildrenWidth) / 2.0f;
+                    }
+
+                    foreach (var child in Children)
+                    {
+                        float y = Padding.Y;
+
+                        // Handle Vertical Centering within HBox
+                        if (VerticalAlignment == VAlignment.Center)
+                        {
+                            y = Padding.Y + (Size.Y - Padding.Y - Padding.W - child.Size.Y) / 2.0f;
+                        }
+
+                        child.Position = new Vector2(currentX, y);
+                        currentX += child.Size.X + Interval;
+                    }
                 }
+            }
+            finally
+            {
+                _isPerformingLayout = false;
             }
         }
     }

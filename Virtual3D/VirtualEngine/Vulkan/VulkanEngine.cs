@@ -105,6 +105,7 @@ namespace Virtual3D.Vulkan
 
         public static void Shutdown()
         {
+            Virtual3D.Core.EngineJobSystem.Shutdown();
             Swapchain?.Dispose();
             Transfer?.Dispose();
             Context?.Dispose();
