@@ -313,6 +313,20 @@ namespace Virtual3D.UI
         public bool UseGameChrome { get; set; }
 
         /// <summary>
+        /// Per-GameUI GUI MSAA override. Null inherits
+        /// <see cref="GameRenderer.EditorGuiMsaaQuality"/> or <see cref="GameRenderer.GameGuiMsaaQuality"/>
+        /// from <see cref="UseGameChrome"/>. Vulkan-only (DX12 deprecated for GUI MSAA).
+        /// </summary>
+        public GameRenderer.MsaaQuality? MsaaQuality { get; set; }
+
+        /// <summary>Resolved GUI MSAA quality for this host (override or editor/game default).</summary>
+        public GameRenderer.MsaaQuality ResolvedMsaaQuality =>
+            MsaaQuality ?? (UseGameChrome ? GameRenderer.GameGuiMsaaQuality : GameRenderer.EditorGuiMsaaQuality);
+
+        /// <summary>Resolved GUI MSAA sample count (1 when Off / unsupported).</summary>
+        public int ResolvedMsaaSampleCount => GameRenderer.GetMsaaSampleCount(ResolvedMsaaQuality);
+
+        /// <summary>
         /// When true, <see cref="Opacity"/> multiplies every draw in this GUI (0 = invisible, 1 = fully visible).
         /// Off by default so existing UIs are unchanged.
         /// </summary>
@@ -334,6 +348,7 @@ namespace Virtual3D.UI
                 return;
             UseOpacity = collection.UseOpacity;
             Opacity = collection.Opacity;
+            MsaaQuality = collection.MsaaQuality;
         }
 
         /// <summary>Theme for a control's owner UI (play HUD prefers scene GUI settings).</summary>
@@ -1113,12 +1128,15 @@ namespace Virtual3D.UI
         public void Render(Draw2D renderer, bool includePlayOverlays = true)
         {
             UIControl.BeginRenderPass();
+            bool guiMsaa = GuiMsaaPass.TryBegin(renderer, this);
             try
             {
-            RenderContents(renderer, includePlayOverlays);
+                RenderContents(renderer, includePlayOverlays);
             }
             finally
             {
+                if (guiMsaa)
+                    GuiMsaaPass.End(renderer);
                 UIControl.EndRenderPass();
             }
         }

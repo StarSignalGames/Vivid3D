@@ -156,7 +156,7 @@ namespace Virtual3D.Graphics.Vulkan
                 Extent = new Extent3D(_width, _height, _depth),
                 MipLevels = _mipLevels,
                 ArrayLayers = 1,
-                Samples = SampleCountFlags.Count1Bit,
+                Samples = VulkanConversions.ToVkSampleCount(desc.SampleCount > 0 ? desc.SampleCount : 1),
                 Tiling = ImageTiling.Optimal,
                 Usage = usage,
                 SharingMode = concurrent ? SharingMode.Concurrent : SharingMode.Exclusive,

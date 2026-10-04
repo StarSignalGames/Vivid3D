@@ -197,6 +197,10 @@ namespace Virtual3D.Core
             public int SceneMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
             /// <summary><see cref="GameRenderer.MsaaQuality"/> as int (0/2/4/8).</summary>
             public int OverlayMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
+            /// <summary>Editor chrome GUI MSAA (Vulkan). Default Off.</summary>
+            public int EditorGuiMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
+            /// <summary>Game/play chrome GUI MSAA (Vulkan). Default X4.</summary>
+            public int GameGuiMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.X4;
             public bool EnableCinematicSSR { get; set; }
             public bool EnableGtao { get; set; }
             public float GtaoRadius { get; set; } = 1.25f;
@@ -1203,6 +1207,8 @@ namespace Virtual3D.Core
                 ResolveTileSkip = GameRenderer.ResolveTileSkip,
                 SceneMsaaQuality = (int)GameRenderer.SceneMsaaQuality,
                 OverlayMsaaQuality = (int)GameRenderer.OverlayMsaaQuality,
+                EditorGuiMsaaQuality = (int)GameRenderer.EditorGuiMsaaQuality,
+                GameGuiMsaaQuality = (int)GameRenderer.GameGuiMsaaQuality,
                 EnableCinematicSSR = GameRenderer.EnableCinematicSSR,
                 EnableGtao = GameRenderer.EnableGtao,
                 GtaoRadius = GameRenderer.GtaoRadius,
@@ -1640,6 +1646,8 @@ namespace Virtual3D.Core
                     GameRenderer.ResolveTileSkip = scene.RenderSettings.ResolveTileSkip;
                     GameRenderer.SceneMsaaQuality = NormalizeMsaaQuality(scene.RenderSettings.SceneMsaaQuality);
                     GameRenderer.OverlayMsaaQuality = NormalizeMsaaQuality(scene.RenderSettings.OverlayMsaaQuality);
+                    GameRenderer.EditorGuiMsaaQuality = NormalizeMsaaQuality(scene.RenderSettings.EditorGuiMsaaQuality);
+                    GameRenderer.GameGuiMsaaQuality = NormalizeMsaaQuality(scene.RenderSettings.GameGuiMsaaQuality);
                     GameRenderer.EnableCinematicSSR = scene.RenderSettings.EnableCinematicSSR;
                     GameRenderer.EnableGtao = scene.RenderSettings.EnableGtao;
                     GameRenderer.GtaoRadius = Math.Clamp(scene.RenderSettings.GtaoRadius, 0.05f, 8.0f);

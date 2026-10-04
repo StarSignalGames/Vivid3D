@@ -641,10 +641,14 @@ namespace Virtual3D.Draw
             if (valid == 0)
                 return new Scissor4(0, 0, _currentWidth, _currentHeight);
 
-            sx = MathF.Floor(sx);
-            sy = MathF.Floor(sy);
-            ex = MathF.Ceiling(ex);
-            ey = MathF.Ceiling(ey);
+            // Epsilon keeps float noise from flipping Floor/Ceiling each frame under TDRotation.
+            const float snapEps = 1e-3f;
+            sx = MathF.Floor(sx + snapEps);
+            sy = MathF.Floor(sy + snapEps);
+            ex = MathF.Ceiling(ex - snapEps);
+            ey = MathF.Ceiling(ey - snapEps);
+            if (ex < sx) ex = sx;
+            if (ey < sy) ey = sy;
             float clampedSx = Math.Clamp(sx, 0, _currentWidth);
             float clampedSy = Math.Clamp(sy, 0, _currentHeight);
             float clampedEx = Math.Clamp(ex, 0, _currentWidth);

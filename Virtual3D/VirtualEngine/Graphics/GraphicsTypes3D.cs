@@ -176,6 +176,8 @@ namespace Virtual3D.Graphics
         public GPUFormat Format;
         public TextureUsage Usage;
         public TextureDimension Dimension;
+        /// <summary>Rasterization / image sample count (1 = no MSAA). Vulkan GUI MSAA targets use 2/4/8.</summary>
+        public int SampleCount;
     }
 
     [StructLayout(LayoutKind.Sequential)]

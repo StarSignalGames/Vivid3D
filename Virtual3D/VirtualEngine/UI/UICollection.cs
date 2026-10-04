@@ -11,6 +11,12 @@ namespace Virtual3D.UI
         /// <summary>GUI-wide alpha (0 = invisible, 1 = fully visible). Used only when <see cref="UseOpacity"/> is on.</summary>
         public float Opacity { get; set; } = 1f;
 
+        /// <summary>
+        /// Optional per-document GUI MSAA override for the host <see cref="GameUI"/>.
+        /// Null inherits editor/game Performance defaults.
+        /// </summary>
+        public Virtual3D.Draw.GameRenderer.MsaaQuality? MsaaQuality { get; set; }
+
         public UICollection() { }
         public UICollection(IEnumerable<UIControl> collection) : base(collection) { }
 

@@ -367,6 +367,15 @@ namespace Virtual3D.Graphics.Vulkan
         }
 
         public override PipelineState Create2DPipeline(PipelineKind2D kind)
+            => Create2DPipeline(kind, sampleCount: 1);
+
+        public override PipelineState Create2DPipeline(PipelineKind2D kind, int sampleCount)
+            => Create2DPipeline(kind, sampleCount, premultipliedAlpha: false);
+
+        public override PipelineState Create2DPipeline(PipelineKind2D kind, int sampleCount, bool premultipliedAlpha)
+            => Create2DPipeline(kind, sampleCount, premultipliedAlpha, opaqueReplace: false);
+
+        public override PipelineState Create2DPipeline(PipelineKind2D kind, int sampleCount, bool premultipliedAlpha, bool opaqueReplace)
         {
             EnsureInitialized();
 
@@ -381,6 +390,27 @@ namespace Virtual3D.Graphics.Vulkan
 
             var layouts = new[] { DescriptorSetLayout.Handle };
             Format format = Swapchain.ImageFormat;
+            int samples = sampleCount <= 1 ? 1 : GameRenderer.ClampMsaaSampleCount(sampleCount);
+            var sampleFlags = VulkanConversions.ToVkSampleCount(samples);
+            Silk.NET.Vulkan.BlendFactor srcBlend;
+            Silk.NET.Vulkan.BlendFactor dstBlend;
+            bool enableBlending = true;
+            if (opaqueReplace)
+            {
+                // One/Zero — write shader RGB regardless of source/dest alpha (swapchain a often 0).
+                srcBlend = Silk.NET.Vulkan.BlendFactor.One;
+                dstBlend = Silk.NET.Vulkan.BlendFactor.Zero;
+            }
+            else if (premultipliedAlpha)
+            {
+                srcBlend = Silk.NET.Vulkan.BlendFactor.One;
+                dstBlend = Silk.NET.Vulkan.BlendFactor.OneMinusSrcAlpha;
+            }
+            else
+            {
+                srcBlend = Silk.NET.Vulkan.BlendFactor.SrcAlpha;
+                dstBlend = Silk.NET.Vulkan.BlendFactor.OneMinusSrcAlpha;
+            }
 
             PushConstantRange[]? push = kind switch
             {
@@ -412,11 +442,12 @@ namespace Virtual3D.Graphics.Vulkan
                 fragCode,
                 layouts,
                 format,
-                enableBlending: true,
-                Silk.NET.Vulkan.BlendFactor.SrcAlpha,
-                Silk.NET.Vulkan.BlendFactor.OneMinusSrcAlpha,
+                enableBlending,
+                srcBlend,
+                dstBlend,
                 Silk.NET.Vulkan.BlendOp.Add,
-                push);
+                push,
+                sampleFlags);
 
             return new PipelineStateVK(pipeline, kind);
         }

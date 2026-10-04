@@ -21,7 +21,8 @@ namespace Virtual3D.Vulkan
             BlendFactor srcBlend = BlendFactor.SrcAlpha,
             BlendFactor dstBlend = BlendFactor.OneMinusSrcAlpha,
             BlendOp blendOp = BlendOp.Add,
-            PushConstantRange[]? pushConstants = null)
+            PushConstantRange[]? pushConstants = null,
+            SampleCountFlags rasterizationSamples = SampleCountFlags.Count1Bit)
         {
             _ctx = ctx;
 
@@ -119,7 +120,9 @@ namespace Virtual3D.Vulkan
             {
                 SType = StructureType.PipelineMultisampleStateCreateInfo,
                 SampleShadingEnable = false,
-                RasterizationSamples = SampleCountFlags.Count1Bit
+                RasterizationSamples = rasterizationSamples == 0
+                    ? SampleCountFlags.Count1Bit
+                    : rasterizationSamples
             };
 
             var colorBlendAttachment = new PipelineColorBlendAttachmentState

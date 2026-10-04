@@ -83,6 +83,25 @@ namespace Virtual3D.Draw
         private Virtual3D.Graphics.PipelineState? _halPipelineBlur;
         private Virtual3D.Graphics.PipelineState? _halPipelineRounded;
         private Virtual3D.Graphics.PipelineState? _halPipelineGlitch;
+        private Virtual3D.Graphics.PipelineState? _halPipelineDefaultMsaa;
+        private Virtual3D.Graphics.PipelineState? _halPipelineBlurMsaa;
+        private Virtual3D.Graphics.PipelineState? _halPipelineRoundedMsaa;
+        private Virtual3D.Graphics.PipelineState? _halPipelineGlitchMsaa;
+        private Virtual3D.Graphics.PipelineState? _halPipelinePremul;
+        private Virtual3D.Graphics.PipelineState? _halPipelineOpaque;
+        private Virtual3D.Graphics.PipelineState? _halPipelineOpaqueMsaa;
+        private int _opaqueMsaaPipelineSamples;
+        private int _guiMsaaSamples = 1;
+        private int _guiMsaaPipelineSamples;
+        private bool _guiMsaaActive;
+        private ImageView? _guiMsaaSavedOffscreenView;
+        private Extent2D _guiMsaaSavedOffscreenExtent;
+        private Virtual3D.Graphics.ColorTargetInfo? _guiMsaaSavedHalTarget;
+        private bool _guiMsaaSubTargetActive;
+        private ImageView? _guiMsaaSubSavedView;
+        private Extent2D _guiMsaaSubSavedExtent;
+        private int _guiMsaaSubSavedSamples;
+        private bool? _guiMsaaNextClearOverride;
         private Matrix4 _projection;
 
         private readonly Draw2DState _state;
@@ -96,6 +115,7 @@ namespace Virtual3D.Draw
         private const int PipelineBlur = 1;
         private const int PipelineRounded = 2;
         private const int PipelineGlitch = 3;
+        private const int PipelinePremul = 4;
         private bool _isRecording = false;
 
         private Virtual3D.Graphics.PipelineState? _currentPipeline;
@@ -211,6 +231,25 @@ namespace Virtual3D.Draw
         public int ScreenHeight => _screenHeight;
         public int CurrentWidth => _currentWidth;
         public int CurrentHeight => _currentHeight;
+        public bool IsRecording => _isRecording;
+        public bool GuiMsaaActive => _guiMsaaActive;
+        /// <summary>Active GUI MSAA sample count (1 when not in a GUI MSAA scope).</summary>
+        public int GuiMsaaSampleCount => Math.Max(1, _guiMsaaSamples);
+        public Virtual3D.Graphics.CommandBuffer ActiveHalCommandBuffer => CurrentHalCommandBuffer;
+
+        /// <summary>Swapchain / current UI color format (used when allocating GUI MSAA targets).</summary>
+        public Format CurrentColorFormat
+        {
+            get
+            {
+                if (_swapchain != null)
+                    return _swapchain.ImageFormat;
+                if (_api.Backend == Virtual3D.Graphics.GraphicsBackend.Vulkan
+                    && VulkanEngine.Swapchain != null)
+                    return VulkanEngine.Swapchain.ImageFormat;
+                return Format.B8G8R8A8Unorm;
+            }
+        }
 
         public Draw2D(int width, int height) : this(width, height, null)
         {
@@ -315,12 +354,14 @@ namespace Virtual3D.Draw
 
         private int PipelineToId(Virtual3D.Graphics.PipelineState pipeline)
         {
-            if (pipeline == _halPipelineBlur)
+            if (pipeline == _halPipelineBlur || pipeline == _halPipelineBlurMsaa)
                 return PipelineBlur;
-            if (pipeline == _halPipelineRounded)
+            if (pipeline == _halPipelineRounded || pipeline == _halPipelineRoundedMsaa)
                 return PipelineRounded;
-            if (pipeline == _halPipelineGlitch)
+            if (pipeline == _halPipelineGlitch || pipeline == _halPipelineGlitchMsaa)
                 return PipelineGlitch;
+            if (pipeline == _halPipelinePremul)
+                return PipelinePremul;
             return PipelineDefault;
         }
 
@@ -333,6 +374,20 @@ namespace Virtual3D.Draw
 
         private Virtual3D.Graphics.PipelineState PipelineFromId(int pipelineId)
         {
+            if (pipelineId == PipelinePremul && _halPipelinePremul != null)
+                return _halPipelinePremul;
+
+            if (_guiMsaaSamples > 1)
+            {
+                if (pipelineId == PipelineBlur && _halPipelineBlurMsaa != null)
+                    return _halPipelineBlurMsaa;
+                if (pipelineId == PipelineRounded && _halPipelineRoundedMsaa != null)
+                    return _halPipelineRoundedMsaa;
+                if (pipelineId == PipelineGlitch && _halPipelineGlitchMsaa != null)
+                    return _halPipelineGlitchMsaa;
+                return _halPipelineDefaultMsaa ?? _halPipelineDefault;
+            }
+
             if (pipelineId == PipelineBlur && _halPipelineBlur != null)
                 return _halPipelineBlur;
             if (pipelineId == PipelineRounded && _halPipelineRounded != null)
@@ -350,7 +405,235 @@ namespace Virtual3D.Draw
                 return rounded;
             if (_halPipelineGlitch is PipelineStateVK glitch && ReferenceEquals(pipeline, glitch.Inner))
                 return glitch;
+            if (_halPipelineBlurMsaa is PipelineStateVK blurM && ReferenceEquals(pipeline, blurM.Inner))
+                return blurM;
+            if (_halPipelineRoundedMsaa is PipelineStateVK roundedM && ReferenceEquals(pipeline, roundedM.Inner))
+                return roundedM;
+            if (_halPipelineGlitchMsaa is PipelineStateVK glitchM && ReferenceEquals(pipeline, glitchM.Inner))
+                return glitchM;
+            if (_halPipelineDefaultMsaa is PipelineStateVK defM && ReferenceEquals(pipeline, defM.Inner))
+                return defM;
             return _halPipelineDefault;
+        }
+
+        private void EnsureGuiMsaaPipelines(int samples)
+        {
+            if (samples <= 1)
+                return;
+            if (_guiMsaaPipelineSamples == samples && _halPipelineDefaultMsaa != null)
+                return;
+
+            DisposeGuiMsaaPipelines();
+            _halPipelineDefaultMsaa = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Default, samples);
+            try
+            {
+                _halPipelineBlurMsaa = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Blur, samples);
+                _halPipelineRoundedMsaa = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.RoundedRect, samples);
+                _halPipelineGlitchMsaa = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Glitch, samples);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Draw2D] GUI MSAA optional pipelines unavailable: {ex.Message}");
+            }
+            _guiMsaaPipelineSamples = samples;
+        }
+
+        private void DisposeGuiMsaaPipelines()
+        {
+            try { _halPipelineDefaultMsaa?.Dispose(); } catch { }
+            try { _halPipelineBlurMsaa?.Dispose(); } catch { }
+            try { _halPipelineRoundedMsaa?.Dispose(); } catch { }
+            try { _halPipelineGlitchMsaa?.Dispose(); } catch { }
+            _halPipelineDefaultMsaa = null;
+            _halPipelineBlurMsaa = null;
+            _halPipelineRoundedMsaa = null;
+            _halPipelineGlitchMsaa = null;
+            _guiMsaaPipelineSamples = 0;
+        }
+
+        /// <summary>
+        /// Redirect subsequent Draw2D batches to an MSAA color view (same logical size / projection).
+        /// Vulkan GUI MSAA only — caller owns resolve + composite.
+        /// </summary>
+        public bool BeginGuiMsaaTarget(ImageView msaaView, uint width, uint height, int samples)
+        {
+            if (!_isRecording || samples <= 1 || msaaView.Handle == 0)
+                return false;
+            if (_api.Backend != Virtual3D.Graphics.GraphicsBackend.Vulkan)
+                return false;
+            if (_guiMsaaActive)
+                return true;
+
+            Flush();
+            EnsureOutsideRenderPass();
+            EnsureGuiMsaaPipelines(samples);
+
+            _guiMsaaSavedOffscreenView = _offscreenColorView;
+            _guiMsaaSavedOffscreenExtent = _offscreenExtent;
+            _guiMsaaSavedHalTarget = _offscreenHalTarget;
+
+            _offscreenColorView = msaaView;
+            _offscreenExtent = new Extent2D(width, height);
+            _offscreenHalTarget = null;
+            _guiMsaaSamples = samples;
+            _guiMsaaActive = true;
+            _currentPipeline = _halPipelineDefaultMsaa ?? _halPipelineDefault;
+            RecordSetPipeline(_currentPipeline);
+            _stateReset = true;
+            return true;
+        }
+
+        /// <summary>Restore the pre-MSAA Draw2D color target and 1× pipelines.</summary>
+        public void EndGuiMsaaTarget()
+        {
+            if (!_guiMsaaActive)
+                return;
+
+            Flush();
+            EnsureOutsideRenderPass();
+            if (_guiMsaaSubTargetActive)
+                EndGuiMsaaSubTarget();
+
+            _offscreenColorView = _guiMsaaSavedOffscreenView;
+            _offscreenExtent = _guiMsaaSavedOffscreenExtent;
+            _offscreenHalTarget = _guiMsaaSavedHalTarget;
+            _guiMsaaSavedOffscreenView = null;
+            _guiMsaaSavedHalTarget = null;
+            _guiMsaaSamples = 1;
+            _guiMsaaActive = false;
+            _guiMsaaNextClearOverride = null;
+            _currentPipeline = _halPipelineDefault;
+            RecordSetPipeline(_halPipelineDefault);
+            _stateReset = true;
+        }
+
+        /// <summary>
+        /// Temporarily retarget the active GUI MSAA scope to another view (e.g. 1× resolve for GameVideo).
+        /// </summary>
+        public void BeginGuiMsaaSubTarget(ImageView view, uint width, uint height, int sampleCount)
+        {
+            if (!_guiMsaaActive || view.Handle == 0)
+                return;
+            Flush();
+            EnsureOutsideRenderPass();
+            _guiMsaaSubSavedView = _offscreenColorView;
+            _guiMsaaSubSavedExtent = _offscreenExtent;
+            _guiMsaaSubSavedSamples = _guiMsaaSamples;
+            _offscreenColorView = view;
+            _offscreenExtent = new Extent2D(width, height);
+            _guiMsaaSamples = Math.Max(1, sampleCount);
+            _guiMsaaSubTargetActive = true;
+            _stateReset = true;
+        }
+
+        public void EndGuiMsaaSubTarget()
+        {
+            if (!_guiMsaaSubTargetActive)
+                return;
+            Flush();
+            EnsureOutsideRenderPass();
+            _offscreenColorView = _guiMsaaSubSavedView;
+            _offscreenExtent = _guiMsaaSubSavedExtent;
+            _guiMsaaSamples = _guiMsaaSubSavedSamples;
+            _guiMsaaSubSavedView = null;
+            _guiMsaaSubTargetActive = false;
+            if (_guiMsaaSamples > 1)
+            {
+                EnsureGuiMsaaPipelines(_guiMsaaSamples);
+                _currentPipeline = _halPipelineDefaultMsaa ?? _halPipelineDefault;
+                RecordSetPipeline(_currentPipeline);
+            }
+            _stateReset = true;
+        }
+
+        /// <summary>Override clear-on-enter for the next <see cref="EnsureInsideRenderPass"/>.</summary>
+        public void EnsureInsideRenderPass(bool clear)
+        {
+            _guiMsaaNextClearOverride = clear;
+            EnsureInsideRenderPass();
+        }
+
+        /// <summary>
+        /// Blit a resolved GUI target that was already alpha-blended offscreen
+        /// (One / OneMinusSrcAlpha — avoids double-multiplying alpha).
+        /// </summary>
+        public void DrawPremultipliedRect(Vector2 position, Vector2 size, Tex2D texture)
+        {
+            if (texture == null)
+                return;
+            EnsurePremulPipeline();
+            if (_halPipelinePremul == null)
+            {
+                DrawRect(position, size, Vector4.One, texture, BlendMode.Alpha);
+                return;
+            }
+            RecordDrawWithPipeline(
+                () => DrawRect(position, size, Vector4.One, texture, BlendMode.Alpha),
+                _halPipelinePremul);
+        }
+
+        /// <summary>
+        /// Replace destination RGB with <paramref name="texture"/> (One/Zero). Used to seed GUI MSAA
+        /// from a swapchain copy whose alpha may be 0 — <see cref="BlendMode.Solid"/> still SrcAlpha-blends.
+        /// </summary>
+        public void DrawOpaqueReplaceRect(Vector2 position, Vector2 size, Tex2D texture)
+        {
+            if (texture == null)
+                return;
+            var pipe = EnsureOpaqueReplacePipeline(_guiMsaaActive ? _guiMsaaSamples : 1);
+            if (pipe == null)
+            {
+                DrawRect(position, size, Vector4.One, texture, BlendMode.Solid);
+                return;
+            }
+            RecordDrawWithPipeline(
+                () => DrawRect(position, size, Vector4.One, texture, BlendMode.Solid),
+                pipe);
+        }
+
+        private void EnsurePremulPipeline()
+        {
+            if (_halPipelinePremul != null || _api.Backend != Virtual3D.Graphics.GraphicsBackend.Vulkan)
+                return;
+            try
+            {
+                _halPipelinePremul = _api.Create2DPipeline(
+                    Virtual3D.Graphics.PipelineKind2D.Default, sampleCount: 1, premultipliedAlpha: true);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Draw2D] Premultiplied GUI composite pipeline unavailable: {ex.Message}");
+            }
+        }
+
+        private Virtual3D.Graphics.PipelineState? EnsureOpaqueReplacePipeline(int sampleCount)
+        {
+            if (_api.Backend != Virtual3D.Graphics.GraphicsBackend.Vulkan)
+                return null;
+            int samples = Math.Max(1, sampleCount);
+            try
+            {
+                if (samples <= 1)
+                {
+                    _halPipelineOpaque ??= _api.Create2DPipeline(
+                        Virtual3D.Graphics.PipelineKind2D.Default, 1, premultipliedAlpha: false, opaqueReplace: true);
+                    return _halPipelineOpaque;
+                }
+
+                if (_halPipelineOpaqueMsaa == null || _opaqueMsaaPipelineSamples != samples)
+                {
+                    try { _halPipelineOpaqueMsaa?.Dispose(); } catch { /* ignore */ }
+                    _halPipelineOpaqueMsaa = _api.Create2DPipeline(
+                        Virtual3D.Graphics.PipelineKind2D.Default, samples, premultipliedAlpha: false, opaqueReplace: true);
+                    _opaqueMsaaPipelineSamples = samples;
+                }
+                return _halPipelineOpaqueMsaa;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Draw2D] Opaque replace pipeline unavailable: {ex.Message}");
+                return null;
+            }
         }
 
         private void SyncFlushBindingsFromState()
@@ -976,6 +1259,11 @@ namespace Virtual3D.Draw
 
             bool clear = offscreen;
             float clearR = 0f, clearG = 0f, clearB = 0f, clearA = 0f;
+            if (_guiMsaaNextClearOverride.HasValue)
+            {
+                clear = _guiMsaaNextClearOverride.Value;
+                _guiMsaaNextClearOverride = null;
+            }
             if (!offscreen && _api is Virtual3D.Graphics.DX12.GraphicsAPIDX12 dxApi && dxApi.ConsumeBackBufferClear())
             {
                 // Match Vulkan swapchain clear (see LightWindow TransitionSwapchainImage).
@@ -986,6 +1274,8 @@ namespace Virtual3D.Draw
 
             CurrentHalCommandBuffer.BeginColorPass(in target, clear, clearR, clearG, clearB, clearA);
             _isInsideRenderPass = true;
+            if (_guiMsaaActive && clear && !_guiMsaaSubTargetActive)
+                GuiMsaaPass.MarkMsaaCleared();
             // BeginColorPass clears the command buffer's bound pipeline. The next flush must
             // bind it again or BindTexture throws. Backdrop capture ends the pass mid-frame.
             _stateReset = true;
@@ -1190,7 +1480,11 @@ namespace Virtual3D.Draw
                 _lastPipeline != (ulong)activePipeline.NativeHandle ||
                 _lastLayout != (ulong)activePipeline.NativeLayoutHandle;
             bool pipelineChanged = pipelineOrLayoutChanged || _lastProjection != _projection;
-            bool isDefaultPipe = activePipeline == _halPipelineDefault;
+            bool isDefaultPipe = activePipeline == _halPipelineDefault
+                || activePipeline == _halPipelineDefaultMsaa
+                || activePipeline == _halPipelinePremul
+                || activePipeline == _halPipelineOpaque
+                || activePipeline == _halPipelineOpaqueMsaa;
             float contentHdr = IsHdrPresentTexture(texture) ? 1f : 0f;
             bool needHdrPush = isDefaultPipe && (pipelineChanged || _lastContentHdr != contentHdr
                 || Math.Abs(_lastHdrPaperWhite - HdrDisplay.PaperWhiteNits) > 0.01f
@@ -1223,21 +1517,21 @@ namespace Virtual3D.Draw
                 }
             }
 
-            if (activePipeline == _halPipelineBlur)
+            if (activePipeline == _halPipelineBlur || activePipeline == _halPipelineBlurMsaa)
             {
                 Span<float> blur = stackalloc float[12];
                 _state.GetBlurPushConstants(blur);
                 fixed (float* pBlur = blur)
                     cmd.PushConstants(64, 48, pBlur);
             }
-            else if (activePipeline == _halPipelineGlitch)
+            else if (activePipeline == _halPipelineGlitch || activePipeline == _halPipelineGlitchMsaa)
             {
                 Span<float> glitch = stackalloc float[8];
                 _state.GetGlitchPushConstants(glitch);
                 fixed (float* pGlitch = glitch)
                     cmd.PushConstants(64, 32, pGlitch);
             }
-            else if (activePipeline == _halPipelineRounded)
+            else if (activePipeline == _halPipelineRounded || activePipeline == _halPipelineRoundedMsaa)
             {
                 Span<float> rounded = stackalloc float[10];
                 _state.GetRoundedPushConstants(rounded);
@@ -1377,10 +1671,93 @@ namespace Virtual3D.Draw
 
         public void DrawRectRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, Tex2D? tex = null, BlendMode mode = BlendMode.Alpha)
         {
+            // Thin stroke quads (PlayerMenu chamfer edges, etc.) — boost under tilt / sub-pixel angles.
+            float thin = Math.Min(size.X, size.Y);
+            if (thin > 0.01f && thin < 3.25f)
+            {
+                bool strong = ShouldBoostThinStroke(localRotationRadians: rotation);
+                float oldThin = thin;
+                CompensateThinUiStroke(ref thin, ref color, strong);
+                if (size.Y <= size.X)
+                {
+                    size.Y = thin;
+                    if (oldThin > 0.01f)
+                        origin.Y *= thin / oldThin;
+                }
+                else
+                {
+                    size.X = thin;
+                    if (oldThin > 0.01f)
+                        origin.X *= thin / oldThin;
+                }
+            }
+
             ulong textureId = ResolveTextureId(tex, out _);
             _cmdWriter.DrawRectRotated(
                 position.X, position.Y, size.X, size.Y, color,
                 textureId, rotation, origin, (int)mode);
+        }
+
+        /// <summary>
+        /// Thin UI strokes fade when screens use <c>TDRotation</c> / non-axis-aligned transforms
+        /// (sub-pixel coverage) — and MSAA resolve makes that worse. Global Draw2D compensation.
+        /// </summary>
+        public static void CompensateThinUiStroke(ref float thickness, ref Vector4 color, bool strong = true)
+        {
+            if (thickness <= 0.01f)
+                return;
+            // Keep authored width; only a tiny nudge so sub-pixel tilt does not erase hairlines.
+            // (Heavy thicken was stacking on PlayerMenu edges and looked chunky.)
+            if (strong)
+            {
+                if (thickness < 1.35f)
+                    thickness = Math.Min(thickness + 0.2f, 1.45f);
+                if (color.W > 0.05f && color.W < 0.95f)
+                    color.W = Math.Min(1f, color.W * 1.06f + 0.03f);
+            }
+            else if (thickness < 1.1f)
+            {
+                thickness = Math.Min(thickness + 0.1f, 1.2f);
+            }
+        }
+
+        /// <summary>Legacy name — same as <see cref="CompensateThinUiStroke"/>.</summary>
+        public static void CompensateGuiMsaaThinStroke(ref float thickness, ref Vector4 color)
+            => CompensateThinUiStroke(ref thickness, ref color, strong: true);
+
+        /// <summary>
+        /// True when the active UI transform or local stroke angle will make thin lines sub-pixel
+        /// (PlayerMenu tilt, chamfer diagonals, GUI MSAA coverage resolve).
+        /// </summary>
+        private bool ShouldBoostThinStroke(float localRotationRadians = 0f)
+        {
+            if (_guiMsaaActive)
+                return true;
+            if (TransformHasRotationOrPerspective(_queryTransform))
+                return true;
+            // Local edge angle not axis-aligned (chamfer corners, diagonal strokes).
+            float a = MathF.Abs(localRotationRadians) % MathF.PI;
+            float toAxis = MathF.Min(a, MathF.Abs(a - MathF.PI * 0.5f));
+            toAxis = MathF.Min(toAxis, MathF.Abs(a - MathF.PI));
+            return toAxis > 0.08f; // ~4.5°
+        }
+
+        private static bool TransformHasRotationOrPerspective(Matrix4 m)
+        {
+            const float eps = 1.5e-3f;
+            // Pure translation / axis-aligned scale: off-axis 2D terms ~0.
+            return MathF.Abs(m.M12) > eps || MathF.Abs(m.M21) > eps
+                || MathF.Abs(m.M13) > eps || MathF.Abs(m.M31) > eps
+                || MathF.Abs(m.M23) > eps || MathF.Abs(m.M32) > eps
+                || MathF.Abs(m.M33 - 1f) > eps;
+        }
+
+        private void ApplyThinStrokeCompensation(ref float thickness, ref Vector4 color)
+        {
+            if (thickness <= 0.01f || thickness >= 3.25f)
+                return;
+            bool strong = ShouldBoostThinStroke();
+            CompensateThinUiStroke(ref thickness, ref color, strong);
         }
 
         public void DrawRectOutlineRotated(Vector2 position, Vector2 size, Vector4 color, float rotation, Vector2 origin, float thickness = 1.0f)
@@ -1423,6 +1800,7 @@ namespace Virtual3D.Draw
 
         public void DrawRectOutline(Vector2 position, Vector2 size, Vector4 color, float thickness = 1.0f)
         {
+            ApplyThinStrokeCompensation(ref thickness, ref color);
             _cmdWriter.DrawRectOutline(position.X, position.Y, size.X, size.Y, color, thickness);
         }
 
@@ -1467,9 +1845,11 @@ namespace Virtual3D.Draw
 
         public void DrawRoundedRectOutline(Vector2 position, Vector2 size, Vector4 color, float radius, float thickness = 1.0f, BlendMode mode = BlendMode.Alpha)
         {
+            ApplyThinStrokeCompensation(ref thickness, ref color);
             if (_halPipelineRounded == null || radius < 0.5f)
             {
-                DrawRectOutline(position, size, color, thickness);
+                // Already compensated — call writer directly (DrawRectOutline would boost again).
+                _cmdWriter.DrawRectOutline(position.X, position.Y, size.X, size.Y, color, thickness);
                 return;
             }
 
@@ -1488,6 +1868,12 @@ namespace Virtual3D.Draw
 
         public void DrawLine(Vector2 start, Vector2 end, Vector4 color, float thickness = 1.0f)
         {
+            if (thickness > 0.01f && thickness < 3.25f)
+            {
+                float ang = MathF.Atan2(end.Y - start.Y, end.X - start.X);
+                bool strong = ShouldBoostThinStroke(localRotationRadians: ang);
+                CompensateThinUiStroke(ref thickness, ref color, strong);
+            }
             _cmdWriter.DrawLine(start, end, color, thickness);
         }
 
@@ -1509,6 +1895,9 @@ namespace Virtual3D.Draw
 
         public void DrawCircleOutline(Vector2 center, float radius, Vector4 color, float thickness = 1.0f, int segments = 32)
         {
+            // Circles always have curved/diagonal coverage — use strong boost when thin.
+            if (thickness > 0.01f && thickness < 3.25f)
+                CompensateThinUiStroke(ref thickness, ref color, strong: true);
             _cmdWriter.DrawCircleOutline(center, radius, color, thickness, segments);
         }
 
@@ -1537,6 +1926,14 @@ namespace Virtual3D.Draw
             try { _halPipelineBlur?.Dispose(); } catch { }
             try { _halPipelineRounded?.Dispose(); } catch { }
             try { _halPipelineGlitch?.Dispose(); } catch { }
+            DisposeGuiMsaaPipelines();
+            try { _halPipelinePremul?.Dispose(); } catch { }
+            try { _halPipelineOpaque?.Dispose(); } catch { }
+            try { _halPipelineOpaqueMsaa?.Dispose(); } catch { }
+            _halPipelinePremul = null;
+            _halPipelineOpaque = null;
+            _halPipelineOpaqueMsaa = null;
+            _opaqueMsaaPipelineSamples = 0;
             _halPipelineDefault = _api.Create2DPipeline(Virtual3D.Graphics.PipelineKind2D.Default);
             try
             {
@@ -1555,6 +1952,13 @@ namespace Virtual3D.Draw
             _halPipelineBlur?.Dispose();
             _halPipelineRounded?.Dispose();
             _halPipelineGlitch?.Dispose();
+            DisposeGuiMsaaPipelines();
+            try { _halPipelinePremul?.Dispose(); } catch { }
+            try { _halPipelineOpaque?.Dispose(); } catch { }
+            try { _halPipelineOpaqueMsaa?.Dispose(); } catch { }
+            _halPipelinePremul = null;
+            _halPipelineOpaque = null;
+            _halPipelineOpaqueMsaa = null;
             foreach (var vbo in _halVbos)
                 vbo.Dispose();
             foreach (var cmd in _halCmdBuffers)

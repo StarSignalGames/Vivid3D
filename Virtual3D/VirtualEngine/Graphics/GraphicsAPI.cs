@@ -74,6 +74,27 @@ namespace Virtual3D.Graphics
         public abstract Texture CreateTexture2D(uint width, uint height);
         public abstract PipelineState Create2DPipeline(PipelineKind2D kind);
 
+        /// <summary>
+        /// Create a Draw2D pipeline with an explicit rasterization sample count (Vulkan MSAA GUI path).
+        /// Default implementation ignores <paramref name="sampleCount"/> and returns the 1× pipeline.
+        /// </summary>
+        public virtual PipelineState Create2DPipeline(PipelineKind2D kind, int sampleCount)
+            => Create2DPipeline(kind);
+
+        /// <summary>
+        /// Create a Draw2D pipeline. When <paramref name="premultipliedAlpha"/> is true, blend is
+        /// One / OneMinusSrcAlpha (correct for compositing an already-blended offscreen GUI).
+        /// </summary>
+        public virtual PipelineState Create2DPipeline(PipelineKind2D kind, int sampleCount, bool premultipliedAlpha)
+            => Create2DPipeline(kind, sampleCount, premultipliedAlpha, opaqueReplace: false);
+
+        /// <summary>
+        /// Create a Draw2D pipeline. <paramref name="opaqueReplace"/> uses One/Zero (ignore dest) so
+        /// RGB from a backdrop copy is preserved even when swapchain alpha is 0.
+        /// </summary>
+        public virtual PipelineState Create2DPipeline(PipelineKind2D kind, int sampleCount, bool premultipliedAlpha, bool opaqueReplace)
+            => Create2DPipeline(kind, sampleCount);
+
         // --- 3D factories ---
 
         public abstract GPUBuffer CreateBuffer(in BufferDesc desc);

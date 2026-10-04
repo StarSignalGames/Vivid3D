@@ -135,6 +135,8 @@ namespace Virtual3D.Draw
             ResolveTileSkip = true;
             SceneMsaaQuality = MsaaQuality.Off;
             OverlayMsaaQuality = MsaaQuality.Off;
+            EditorGuiMsaaQuality = MsaaQuality.Off;
+            GameGuiMsaaQuality = MsaaQuality.X4;
             GpuDrivenInstances = true;
             EnableEditorGpuCull = true;
             EnableVolumetricFog = false;
@@ -424,11 +426,29 @@ namespace Virtual3D.Draw
         /// <summary>Independent MSAA for editor grid / gizmo overlays.</summary>
         public static MsaaQuality OverlayMsaaQuality { get; set; } = MsaaQuality.Off;
 
+        /// <summary>
+        /// Default GUI MSAA for editor chrome GameUI hosts (<see cref="UI.GameUI.UseGameChrome"/> false).
+        /// Vulkan-only; DX12 has been deprecated for this path.
+        /// </summary>
+        public static MsaaQuality EditorGuiMsaaQuality { get; set; } = MsaaQuality.Off;
+
+        /// <summary>
+        /// Default GUI MSAA for play/game chrome GameUI hosts (<see cref="UI.GameUI.UseGameChrome"/> true).
+        /// Vulkan-only; DX12 has been deprecated for this path. Default X4 (X8 selectable).
+        /// </summary>
+        public static MsaaQuality GameGuiMsaaQuality { get; set; } = MsaaQuality.X4;
+
         /// <summary>Resolved sample count for scene MSAA (1 when Off or unsupported).</summary>
         public static int SceneMsaaSampleCount => GetMsaaSampleCount(SceneMsaaQuality);
 
         /// <summary>Resolved sample count for overlay MSAA (1 when Off or unsupported).</summary>
         public static int OverlayMsaaSampleCount => GetMsaaSampleCount(OverlayMsaaQuality);
+
+        /// <summary>Resolved sample count for editor GUI MSAA (1 when Off or unsupported).</summary>
+        public static int EditorGuiMsaaSampleCount => GetMsaaSampleCount(EditorGuiMsaaQuality);
+
+        /// <summary>Resolved sample count for game GUI MSAA (1 when Off or unsupported).</summary>
+        public static int GameGuiMsaaSampleCount => GetMsaaSampleCount(GameGuiMsaaQuality);
 
         public static int GetMsaaSampleCount(MsaaQuality quality)
         {

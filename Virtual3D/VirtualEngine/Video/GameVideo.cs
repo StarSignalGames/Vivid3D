@@ -216,13 +216,14 @@ namespace Virtual3D.Video
         /// <summary>
         /// Shared YUV draw state — creating a graphics pipeline per <see cref="Open"/> was the
         /// dominant open-time cost after FFmpeg probe.
+        /// Pipelines are cached per raster sample count so GUI MSAA passes can draw video too.
         /// </summary>
         private static class VideoGpuShared
         {
             private static readonly object Gate = new();
             private static VulkanDescriptorSetLayout? Layout;
             private static VulkanDescriptorPool? Pool;
-            private static VulkanPipeline? Pipeline;
+            private static readonly Dictionary<int, VulkanPipeline> Pipelines = new();
             private static VulkanBuffer? Vbo;
             private static Format PipelineFormat;
             private static Draw.VulkanRTContext? Context;
@@ -240,27 +241,58 @@ namespace Virtual3D.Video
                 vbo = null!;
                 descriptorSet = default;
 
+                if (!EnsureShared(sampleCount: 1))
+                    return false;
+
+                lock (Gate)
+                {
+                    if (!Pipelines.TryGetValue(1, out var pipe) || pipe == null || Layout == null || Pool == null || Vbo == null)
+                        return false;
+
+                    pipeline = pipe;
+                    layout = Layout;
+                    pool = Pool;
+                    vbo = Vbo;
+                    descriptorSet = pool.Allocate(layout.Handle);
+                    return descriptorSet.Handle != 0;
+                }
+            }
+
+            /// <summary>YUV pipeline matching the active Draw2D color target sample count (1 or GUI MSAA).</summary>
+            public static VulkanPipeline? GetPipelineForSamples(int sampleCount)
+            {
+                int samples = Math.Max(1, sampleCount);
+                if (!EnsureShared(samples))
+                    return null;
+                lock (Gate)
+                    return Pipelines.TryGetValue(samples, out var pipe) ? pipe : null;
+            }
+
+            private static bool EnsureShared(int sampleCount)
+            {
                 var ctx = VulkanEngine.Context;
                 if (ctx == null || VulkanEngine.Swapchain == null)
                     return false;
 
                 Format format = VulkanEngine.Swapchain.ImageFormat;
+                int samples = Math.Max(1, sampleCount);
 
                 lock (Gate)
                 {
-                    if (Pipeline == null
-                        || Layout == null
+                    if (Layout == null
                         || Pool == null
                         || Vbo == null
                         || Context != ctx
                         || PipelineFormat != format)
                     {
-                        // Swapchain/format/context changed — drop old shared objects.
-                        try { Pipeline?.Dispose(); } catch { /* ignore */ }
+                        foreach (var kv in Pipelines)
+                        {
+                            try { kv.Value.Dispose(); } catch { /* ignore */ }
+                        }
+                        Pipelines.Clear();
                         try { Layout?.Dispose(); } catch { /* ignore */ }
                         try { Pool?.Dispose(); } catch { /* ignore */ }
                         try { Vbo?.Dispose(); } catch { /* ignore */ }
-                        Pipeline = null;
                         Layout = null;
                         Pool = null;
                         Vbo = null;
@@ -268,13 +300,6 @@ namespace Virtual3D.Video
                         Layout = new VulkanDescriptorSetLayout(ctx, 3);
                         // 32 concurrent players; 3 Y/U/V samplers each.
                         Pool = new VulkanDescriptorPool(ctx, maxSets: 32, descriptorsPerSet: 3);
-
-                        byte[] vertCode = VulkanShaderCompiler.LoadShaderBytes("default.vert.spv");
-                        byte[] videoFragCode = VulkanShaderCompiler.LoadShaderBytes("video_yuv.frag.spv");
-                        var videoLayouts = new[] { Layout.Handle };
-                        Pipeline = new VulkanPipeline(
-                            ctx, vertCode, videoFragCode, videoLayouts, format, true,
-                            BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add);
 
                         Vbo = new VulkanBuffer(
                             ctx.Vk, ctx.Device, ctx.PhysicalDevice,
@@ -284,15 +309,24 @@ namespace Virtual3D.Video
 
                         Context = ctx;
                         PipelineFormat = format;
-                        Console.WriteLine("[GameVideo] Shared YUV pipeline ready.");
+                        Console.WriteLine("[GameVideo] Shared YUV resources ready.");
                     }
 
-                    pipeline = Pipeline!;
-                    layout = Layout!;
-                    pool = Pool!;
-                    vbo = Vbo!;
-                    descriptorSet = pool.Allocate(layout.Handle);
-                    return descriptorSet.Handle != 0;
+                    if (!Pipelines.ContainsKey(samples))
+                    {
+                        byte[] vertCode = VulkanShaderCompiler.LoadShaderBytes("default.vert.spv");
+                        byte[] videoFragCode = VulkanShaderCompiler.LoadShaderBytes("video_yuv.frag.spv");
+                        var videoLayouts = new[] { Layout!.Handle };
+                        var sampleFlags = Virtual3D.Graphics.Vulkan.VulkanConversions.ToVkSampleCount(samples);
+                        Pipelines[samples] = new VulkanPipeline(
+                            ctx, vertCode, videoFragCode, videoLayouts, format, true,
+                            BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add,
+                            pushConstants: null,
+                            rasterizationSamples: sampleFlags);
+                        Console.WriteLine($"[GameVideo] YUV pipeline ready ({samples}× samples).");
+                    }
+
+                    return Pipelines.ContainsKey(samples);
                 }
             }
 
@@ -1034,7 +1068,25 @@ namespace Virtual3D.Video
         public void DrawVideo(Vector2 position, Vector2 size, Vector4 color)
         {
             var renderer = Draw2D.Current;
-            if (renderer == null || _videoPipeline == null || _vbo == null) return;
+            if (renderer == null || _vbo == null) return;
+
+            // GUI MSAA: YUV is 1×-only — stamp via resolve so the menu bg stays opaque under panels.
+            if (renderer.GuiMsaaActive && renderer.GuiMsaaSampleCount > 1)
+            {
+                if (!GuiMsaaPass.TryStampVideoBackground(renderer, () => DrawVideoRaw(renderer, position, size, color, sampleCount: 1)))
+                {
+                    renderer.DrawRect(position, size, new Vector4(0.04f, 0.045f, 0.06f, 1f), null, BlendMode.Solid);
+                }
+                return;
+            }
+
+            DrawVideoRaw(renderer, position, size, color, sampleCount: 1);
+        }
+
+        private void DrawVideoRaw(Draw2D renderer, Vector2 position, Vector2 size, Vector4 color, int sampleCount)
+        {
+            var videoPipeline = VideoGpuShared.GetPipelineForSamples(sampleCount) ?? _videoPipeline;
+            if (videoPipeline == null) return;
 
             var texY = _texY;
             var texU = _texU;
@@ -1081,7 +1133,9 @@ namespace Virtual3D.Video
             var cmd = renderer.ActiveCommandBuffer.Handle;
             var ctx = VulkanEngine.Context;
 
-            var viewport = new Viewport(0, 0, renderer.ScreenWidth, renderer.ScreenHeight, 0, 1);
+            uint vpW = (uint)Math.Max(1, renderer.CurrentWidth);
+            uint vpH = (uint)Math.Max(1, renderer.CurrentHeight);
+            var viewport = new Viewport(0, 0, vpW, vpH, 0, 1);
             ctx.Vk.CmdSetViewport(cmd, 0, 1, &viewport);
 
             Matrix4 transform = renderer.CurrentTransform;
@@ -1092,7 +1146,6 @@ namespace Virtual3D.Video
             float top = position.Y;
             float bottom = position.Y + size.Y;
 
-            // Screen-space AABB of the quad — never allow a scissor larger than this.
             Vector4 c0 = Map(left, top);
             Vector4 c1 = Map(left, bottom);
             Vector4 c2 = Map(right, bottom);
@@ -1109,27 +1162,26 @@ namespace Virtual3D.Video
 
             renderer.GetCurrentScissor(out int sx, out int sy, out int sw, out int sh);
 
-            // Intersect UI scissor with quad AABB, then clamp to the framebuffer.
             int x1 = Math.Max(sx, qx);
             int y1 = Math.Max(sy, qy);
             int x2 = Math.Min(sx + sw, qx + qw);
             int y2 = Math.Min(sy + sh, qy + qh);
-            sx = Math.Clamp(x1, 0, Math.Max(0, renderer.ScreenWidth));
-            sy = Math.Clamp(y1, 0, Math.Max(0, renderer.ScreenHeight));
-            sw = Math.Clamp(x2 - x1, 0, Math.Max(0, renderer.ScreenWidth - sx));
-            sh = Math.Clamp(y2 - y1, 0, Math.Max(0, renderer.ScreenHeight - sy));
+            sx = Math.Clamp(x1, 0, Math.Max(0, (int)vpW));
+            sy = Math.Clamp(y1, 0, Math.Max(0, (int)vpH));
+            sw = Math.Clamp(x2 - x1, 0, Math.Max(0, (int)vpW - sx));
+            sh = Math.Clamp(y2 - y1, 0, Math.Max(0, (int)vpH - sy));
             if (sw <= 0 || sh <= 0)
                 return;
 
             var scissor = new Rect2D(new Offset2D(sx, sy), new Extent2D((uint)sw, (uint)sh));
             ctx.Vk.CmdSetScissor(cmd, 0, 1, &scissor);
 
-            ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _videoPipeline.Handle);
+            ctx.Vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, videoPipeline.Handle);
 
             Matrix4 proj = renderer.Projection;
-            ctx.Vk.CmdPushConstants(cmd, _videoPipeline.Layout, ShaderStageFlags.VertexBit, 0, 64, &proj);
+            ctx.Vk.CmdPushConstants(cmd, videoPipeline.Layout, ShaderStageFlags.VertexBit, 0, 64, &proj);
 
-            ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _videoPipeline.Layout, 0, 1, &descSet, 0, null);
+            ctx.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, videoPipeline.Layout, 0, 1, &descSet, 0, null);
 
             Draw2DVertex* vertices = (Draw2DVertex*)_vbo.MappedData;
             
@@ -1162,7 +1214,6 @@ namespace Virtual3D.Video
             ctx.Vk.CmdBindVertexBuffers(cmd, 0, 1, &vboHandle, &offset);
             ctx.Vk.CmdDraw(cmd, 6, 1, 0, 0);
 
-            // Pipeline/VBO hijacked — force Draw2D to rebind on next flush (including scissor).
             renderer.ForceStateReset();
         }
 
