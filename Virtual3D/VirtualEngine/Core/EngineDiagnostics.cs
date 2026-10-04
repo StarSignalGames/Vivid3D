@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using Virtual3D.Draw;
 
@@ -9,6 +10,11 @@ namespace Virtual3D.Core
     /// </summary>
     public static class EngineDiagnostics
     {
+        private const int MaxPendingConsoleLines = 256;
+        private static readonly object PendingLock = new();
+        private static readonly List<(ConsoleMessageKind Kind, string Message)> PendingConsoleLines = new();
+        private static IEditorConsole? _editorConsole;
+
         /// <summary>When false, mesh LOD / profiler file logs are skipped.</summary>
         public static bool EnableFileLogs { get; set; }
 
@@ -21,8 +27,21 @@ namespace Virtual3D.Core
         /// <summary>Full page-table scans for profiler context — file logs only (distorts FPS if run every frame).</summary>
         public static bool EnableRuntimeStats => EnableFileLogs;
 
-        /// <summary>Editor console sink when the S3D editor console panel is active.</summary>
-        public static IEditorConsole? EditorConsole { get; set; }
+        /// <summary>
+        /// Editor console sink when the S3D editor console panel is active.
+        /// Assigning a sink flushes any Print* lines buffered while it was null
+        /// (e.g. project script compile during S3DEditor Init before the panel exists).
+        /// </summary>
+        public static IEditorConsole? EditorConsole
+        {
+            get => _editorConsole;
+            set
+            {
+                _editorConsole = value;
+                if (value != null)
+                    FlushPendingConsole(value);
+            }
+        }
 
         /// <summary>Reports a successfully resolved import texture to the S3D editor console.</summary>
         public static void LogTextureLoaded(string source, string mapType, string path)
@@ -91,6 +110,69 @@ namespace Virtual3D.Core
         {
             System.Console.WriteLine(message);
             EditorConsole?.WriteLine(message, r, g, b);
+        }
+
+        /// <summary>Info line (white) to System.Console + editor console.</summary>
+        public static void Print(string message)
+            => Mirror(ConsoleMessageKind.Info, message);
+
+        /// <summary>Error line (red) to System.Console + editor console.</summary>
+        public static void PrintError(string message)
+            => Mirror(ConsoleMessageKind.Error, message);
+
+        /// <summary>Warning line (blue) to System.Console + editor console.</summary>
+        public static void PrintWarning(string message)
+            => Mirror(ConsoleMessageKind.Warning, message);
+
+        private static void Mirror(ConsoleMessageKind kind, string message)
+        {
+            message ??= "";
+            System.Console.WriteLine(message);
+
+            var sink = _editorConsole;
+            if (sink != null)
+            {
+                WriteToSink(sink, kind, message);
+                return;
+            }
+
+            lock (PendingLock)
+            {
+                PendingConsoleLines.Add((kind, message));
+                while (PendingConsoleLines.Count > MaxPendingConsoleLines)
+                    PendingConsoleLines.RemoveAt(0);
+            }
+        }
+
+        private static void FlushPendingConsole(IEditorConsole sink)
+        {
+            List<(ConsoleMessageKind Kind, string Message)> snapshot;
+            lock (PendingLock)
+            {
+                if (PendingConsoleLines.Count == 0)
+                    return;
+                snapshot = new List<(ConsoleMessageKind, string)>(PendingConsoleLines);
+                PendingConsoleLines.Clear();
+            }
+
+            foreach (var (kind, message) in snapshot)
+                WriteToSink(sink, kind, message);
+        }
+
+        private static void WriteToSink(IEditorConsole sink, ConsoleMessageKind kind, string message)
+        {
+            switch (kind)
+            {
+                case ConsoleMessageKind.Error:
+                    sink.PrintError(message);
+                    break;
+                case ConsoleMessageKind.Warning:
+                    sink.PrintWarning(message);
+                    break;
+                default:
+                    sink.Print(message);
+                    break;
+            }
         }
     }
 }

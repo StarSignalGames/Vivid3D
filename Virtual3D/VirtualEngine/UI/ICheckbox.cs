@@ -77,7 +77,12 @@ namespace Virtual3D.UI
             {
                 float x = boxPos.X + boxSize + 10;
                 float y = (Size.Y - drawFont.Height * TextScale) * 0.5f + drawFont.Ascent * TextScale;
-                drawFont.DrawString(renderer, Text, new Vector2(x, y), TextScale, theme?.ButtonTextColor ?? Vector4.One);
+                // Labels sit on chrome / panel backgrounds — use TextColor (not ButtonTextColor,
+                // which is often dark for light button faces and disappears on dark panels).
+                Vector4 labelColor = TextColor;
+                if (theme != null && TextColor == Vector4.One)
+                    labelColor = theme.TextColor;
+                drawFont.DrawString(renderer, Text, new Vector2(x, y), TextScale, labelColor);
             }
         }
 

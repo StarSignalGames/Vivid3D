@@ -17,6 +17,15 @@ namespace VirtualEditor
         public static void WriteLine(string text, float r, float g, float b)
             => EngineDiagnostics.EditorConsole?.WriteLine(text, r, g, b);
 
+        public static void Print(string text)
+            => EngineDiagnostics.EditorConsole?.Print(text);
+
+        public static void PrintError(string text)
+            => EngineDiagnostics.EditorConsole?.PrintError(text);
+
+        public static void PrintWarning(string text)
+            => EngineDiagnostics.EditorConsole?.PrintWarning(text);
+
         public static void Clear()
             => EngineDiagnostics.EditorConsole?.Clear();
     }

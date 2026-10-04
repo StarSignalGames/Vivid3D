@@ -70,7 +70,7 @@ namespace Virtual3D.Scripting
             _lastScanUtc = DateTime.MinValue;
             _fileTimestamps.Clear();
 
-            Console.WriteLine($"[ScriptManager] Init: compiling all scripts under '{_scriptsDirectory}'");
+            EngineDiagnostics.Print($"[ScriptManager] Init: compiling all scripts under '{_scriptsDirectory}'");
             CompileScripts();
             CaptureTimestampSnapshot();
             _lastScanUtc = DateTime.UtcNow;
@@ -96,7 +96,7 @@ namespace Virtual3D.Scripting
 
             if (DetectScriptChanges())
             {
-                Console.WriteLine("[ScriptManager] Script change detected — hot-reloading...");
+                EngineDiagnostics.Print("[ScriptManager] Script change detected — hot-reloading...");
                 CompileScripts();
                 // Always snapshot so we don't recompile every 2s on the same broken sources.
                 // The next edit changes timestamps and triggers another attempt.
@@ -208,10 +208,20 @@ namespace Virtual3D.Scripting
         {
             lock (_compileLock)
             {
-                CompileScriptsInternal();
+                try
+                {
+                    CompileScriptsInternal();
+                }
+                catch (Exception ex)
+                {
+                    LastCompilationError = $"Script compiler crashed:\n{ex}";
+                    EngineDiagnostics.PrintError($"[ScriptManager] {LastCompilationError}");
+                }
+
                 if (string.IsNullOrEmpty(LastCompilationError))
                 {
                     _lastReportedError = string.Empty;
+                    _pendingErrorMessage = null;
                     OnScriptsReloaded?.Invoke();
                 }
                 else
@@ -225,22 +235,44 @@ namespace Virtual3D.Scripting
         {
             OnScriptsCompileFailed?.Invoke(errorText);
 
-            // Skip duplicate popups for the same unresolved error set (unless still waiting on UI).
+            // Always keep the latest failure queued until it is shown on the active state's UI.
+            // Skip only when the same text was already displayed successfully (not merely attempted).
             if (string.Equals(_lastReportedError, errorText, StringComparison.Ordinal) &&
                 _pendingErrorMessage == null)
                 return;
 
             _lastReportedError = errorText;
+            _pendingErrorMessage = errorText;
             TryShowCompileErrorBox(errorText);
+        }
+
+        /// <summary>
+        /// Prefer the top state's UI — <see cref="GameManager.CurrentUI"/> can still point at the
+        /// previous state while a new state's <c>InitState</c> runs (before sync), which used to
+        /// swallow compile-error dialogs on an invisible Hub UI.
+        /// </summary>
+        private static GameUI? ResolveActiveUi()
+        {
+            var stateUi = GameManager.StateHost?.GetCurrentState()?.UI;
+            if (stateUi != null)
+                return stateUi;
+            return GameManager.CurrentUI;
         }
 
         private void TryShowCompileErrorBox(string errorText)
         {
-            var ui = GameManager.CurrentUI;
+            var ui = ResolveActiveUi();
             if (ui == null)
             {
                 _pendingErrorMessage = errorText;
-                Console.WriteLine("[ScriptManager] Compile failed; deferring message box until UI is ready.");
+                EngineDiagnostics.PrintWarning("[ScriptManager] Compile failed; deferring message box until UI is ready.");
+                return;
+            }
+
+            // Avoid stacking identical dialogs if Init + Update both flush.
+            if (ui.Overlays.OfType<IMessageBox>().Any(b => b.Title == "Script Compilation Failed"))
+            {
+                _pendingErrorMessage = null;
                 return;
             }
 
@@ -254,12 +286,25 @@ namespace Virtual3D.Scripting
             IMessageBox.Show(ui, "Script Compilation Failed", header + errorText);
         }
 
+        /// <summary>
+        /// Call after editor chrome is ready so a compile failure from <see cref="Init"/>
+        /// always surfaces as a message window (not only Console).
+        /// </summary>
+        public void EnsureCompileErrorVisible()
+        {
+            if (string.IsNullOrEmpty(LastCompilationError))
+                return;
+
+            _pendingErrorMessage = LastCompilationError;
+            TryShowCompileErrorBox(LastCompilationError);
+        }
+
         private void CompileScriptsInternal()
         {
             if (string.IsNullOrEmpty(_scriptsDirectory) || !Directory.Exists(_scriptsDirectory))
             {
                 LastCompilationError = "Scripts directory is not set or does not exist.";
-                Console.WriteLine($"[ScriptManager] {LastCompilationError}");
+                EngineDiagnostics.PrintError($"[ScriptManager] {LastCompilationError}");
                 return;
             }
 
@@ -271,27 +316,32 @@ namespace Virtual3D.Scripting
             if (files.Length == 0)
             {
                 LastCompilationError = string.Empty;
-                Console.WriteLine($"[ScriptManager] No .cs scripts found under '{_scriptsDirectory}'.");
+                EngineDiagnostics.PrintWarning($"[ScriptManager] No .cs scripts found under '{_scriptsDirectory}'.");
                 return;
             }
 
-            Console.WriteLine($"[ScriptManager] Compiling {files.Length} script(s) from '{_scriptsDirectory}':");
+            EngineDiagnostics.Print($"[ScriptManager] Compiling {files.Length} script(s) from '{_scriptsDirectory}':");
             foreach (string file in files)
             {
                 string rel;
                 try { rel = Path.GetRelativePath(_scriptsDirectory, file); }
                 catch { rel = file; }
-                Console.WriteLine($"  - {rel}");
+                EngineDiagnostics.Print($"  - {rel}");
             }
 
-            List<SyntaxTree> syntaxTrees = new List<SyntaxTree>(files.Length);
+            List<SyntaxTree> syntaxTrees = new List<SyntaxTree>(files.Length)
+            {
+                // Match SDK ImplicitUsings so scripts can use Console / List / LINQ without usings.
+                CreateProjectGlobalUsingsTree()
+            };
             var readErrors = new List<string>();
+            CSharpParseOptions parseOptions = CreateProjectParseOptions();
             foreach (string file in files)
             {
                 try
                 {
                     string text = File.ReadAllText(file);
-                    syntaxTrees.Add(CSharpSyntaxTree.ParseText(text, path: file));
+                    syntaxTrees.Add(CSharpSyntaxTree.ParseText(text, parseOptions, path: file));
                 }
                 catch (Exception ex)
                 {
@@ -299,7 +349,7 @@ namespace Virtual3D.Scripting
                     try { rel = Path.GetRelativePath(_scriptsDirectory, file); }
                     catch { rel = file; }
                     readErrors.Add($"{rel}: failed to read file — {ex.Message}");
-                    Console.WriteLine($"[ScriptManager] {readErrors[^1]}");
+                    EngineDiagnostics.PrintError($"[ScriptManager] {readErrors[^1]}");
                 }
             }
 
@@ -316,12 +366,21 @@ namespace Virtual3D.Scripting
                 assemblyName,
                 syntaxTrees: syntaxTrees,
                 references: references,
-                options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                options: CreateProjectCompilationOptions()
             );
 
             using (var ms = new MemoryStream())
             {
                 EmitResult result = compilation.Emit(ms);
+
+                // Always surface Roslyn warnings in the editor console (filterable).
+                foreach (Diagnostic warning in result.Diagnostics
+                    .Where(d => d.Severity == DiagnosticSeverity.Warning && !d.IsWarningAsError)
+                    .OrderBy(d => d.Location.GetLineSpan().Path ?? "")
+                    .ThenBy(d => d.Location.GetLineSpan().StartLinePosition.Line))
+                {
+                    EngineDiagnostics.PrintWarning(FormatDiagnostic(warning));
+                }
 
                 if (!result.Success)
                 {
@@ -332,17 +391,20 @@ namespace Virtual3D.Scripting
                         .OrderBy(d => d.Location.GetLineSpan().Path ?? "")
                         .ThenBy(d => d.Location.GetLineSpan().StartLinePosition.Line);
 
-                    Console.WriteLine("--- Script Compilation Failed ---");
+                    EngineDiagnostics.PrintError("--- Script Compilation Failed ---");
                     var errorList = new List<string>(readErrors);
                     foreach (Diagnostic diagnostic in failures)
                     {
                         string msg = FormatDiagnostic(diagnostic);
-                        Console.WriteLine(msg);
+                        EngineDiagnostics.PrintError(msg);
                         errorList.Add(msg);
                     }
 
                     if (errorList.Count == 0)
+                    {
                         errorList.Add("Compilation failed with no diagnostic details.");
+                        EngineDiagnostics.PrintError(errorList[^1]);
+                    }
 
                     LastCompilationError = string.Join("\n", errorList);
                 }
@@ -350,7 +412,9 @@ namespace Virtual3D.Scripting
                 {
                     // Emitted OK but some files could not be read — still report those.
                     LastCompilationError = string.Join("\n", readErrors);
-                    Console.WriteLine("--- Script Compilation Partial Failure (unread files) ---");
+                    EngineDiagnostics.PrintError("--- Script Compilation Partial Failure (unread files) ---");
+                    foreach (string err in readErrors)
+                        EngineDiagnostics.PrintError(err);
                 }
                 else
                 {
@@ -360,7 +424,8 @@ namespace Virtual3D.Scripting
                     _materialTypeCache.Clear();
 
                     var types = _currentScriptAssembly.GetTypes();
-                    Console.WriteLine($"[ScriptManager] Compiled OK ({assemblyName}) — {types.Length} type(s): {string.Join(", ", types.Select(t => t.Name))}");
+                    EngineDiagnostics.Print(
+                        $"[ScriptManager] Compiled OK ({assemblyName}) — {types.Length} type(s): {string.Join(", ", types.Select(t => t.Name))}");
                 }
             }
         }
@@ -378,11 +443,52 @@ namespace Virtual3D.Scripting
             // Roslyn lines are 0-based; show 1-based for editors.
             int line = span.StartLinePosition.Line + 1;
             int col = span.StartLinePosition.Character + 1;
+            string severity = diagnostic.Severity switch
+            {
+                DiagnosticSeverity.Error => "error",
+                DiagnosticSeverity.Warning => "warning",
+                DiagnosticSeverity.Info => "info",
+                _ => "message"
+            };
+            if (diagnostic.IsWarningAsError)
+                severity = "error";
 
             if (!string.IsNullOrEmpty(path) && diagnostic.Location.IsInSource)
-                return $"{path}({line},{col}): error {diagnostic.Id}: {diagnostic.GetMessage()}";
+                return $"{path}({line},{col}): {severity} {diagnostic.Id}: {diagnostic.GetMessage()}";
 
-            return $"error {diagnostic.Id}: {diagnostic.GetMessage()}";
+            return $"{severity} {diagnostic.Id}: {diagnostic.GetMessage()}";
+        }
+
+        /// <summary>
+        /// Match typical SDK project settings (<c>Nullable</c> enable) so <c>T?</c> in scripts compiles.
+        /// </summary>
+        private static CSharpCompilationOptions CreateProjectCompilationOptions()
+            => new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
+                .WithOptimizationLevel(OptimizationLevel.Debug)
+                .WithAllowUnsafe(false);
+
+        private static CSharpParseOptions CreateProjectParseOptions()
+            => CSharpParseOptions.Default
+                .WithLanguageVersion(LanguageVersion.Latest)
+                .WithPreprocessorSymbols("DEBUG");
+
+        /// <summary>
+        /// Synthetic global usings approximating SDK <c>ImplicitUsings</c> for game scripts.
+        /// </summary>
+        private static SyntaxTree CreateProjectGlobalUsingsTree()
+        {
+            const string source =
+                """
+                global using System;
+                global using System.Collections.Generic;
+                global using System.IO;
+                global using System.Linq;
+                global using System.Threading;
+                global using System.Threading.Tasks;
+                global using System.Text;
+                """;
+            return CSharpSyntaxTree.ParseText(source, CreateProjectParseOptions(), path: "__Virtual3D_GlobalUsings.cs");
         }
 
         /// <summary>
@@ -651,14 +757,14 @@ namespace Virtual3D.Scripting
 
             try
             {
-                var syntaxTree = CSharpSyntaxTree.ParseText(source, path: $"{className}.cs");
+                var syntaxTree = CSharpSyntaxTree.ParseText(source, CreateProjectParseOptions(), path: $"{className}.cs");
                 string assemblyName = $"{assemblyNamePrefix}_{Guid.NewGuid()}";
 
                 var compilation = CSharpCompilation.Create(
                     assemblyName,
-                    syntaxTrees: new[] { syntaxTree },
+                    syntaxTrees: new[] { CreateProjectGlobalUsingsTree(), syntaxTree },
                     references: GetStandardReferences(),
-                    options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    options: CreateProjectCompilationOptions()
                 );
 
                 using (var ms = new MemoryStream())
@@ -681,13 +787,20 @@ namespace Virtual3D.Scripting
                     }
                     else
                     {
+                        foreach (var warning in result.Diagnostics.Where(d =>
+                            d.Severity == DiagnosticSeverity.Warning && !d.IsWarningAsError))
+                        {
+                            EngineDiagnostics.PrintWarning(
+                                $"[ScriptManager] Isolated compile warning: {warning.Id}: {warning.GetMessage()}");
+                        }
+
                         var errors = result.Diagnostics.Where(d =>
                             d.IsWarningAsError || d.Severity == DiagnosticSeverity.Error);
                         var errorList = new List<string>();
                         foreach (var diagnostic in errors)
                         {
                             string msg = $"{diagnostic.Id}: {diagnostic.GetMessage()} at {diagnostic.Location}";
-                            Console.WriteLine($"[ScriptManager] Isolated compile error: {msg}");
+                            EngineDiagnostics.PrintError($"[ScriptManager] Isolated compile error: {msg}");
                             errorList.Add(msg);
                         }
                         LastCompilationError = string.Join("\n", errorList);
@@ -697,7 +810,8 @@ namespace Virtual3D.Scripting
             catch (Exception ex)
             {
                 LastCompilationError = ex.Message;
-                Console.WriteLine($"[ScriptManager] Isolated compilation exception for {className}: {ex.Message}");
+                EngineDiagnostics.PrintError(
+                    $"[ScriptManager] Isolated compilation exception for {className}: {ex.Message}");
             }
 
             return null;

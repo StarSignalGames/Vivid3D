@@ -169,12 +169,30 @@ namespace Virtual3D.UI
 
         protected ILabel CreateLabel(string text, float width, float textScale = 0.78f, bool muted = false)
         {
+            var theme = GameUI.CurrentTheme;
             return new ILabel(text)
             {
                 Size = new Vector2(width, 24),
                 TextScale = textScale,
+                // ILabel honors TextColor literally (Vector4.One is white, not "use theme") —
+                // so light themes need an explicit slate color up front.
+                TextColor = muted
+                    ? (theme.HintTextColor.W > 0.01f ? theme.HintTextColor : theme.TextColor)
+                    : theme.TextColor,
                 Muted = muted
             };
+        }
+
+        /// <summary>Keep a status / helper label readable when the editor theme changes.</summary>
+        protected void ApplyThemeToLabel(ILabel? label, bool muted = true)
+        {
+            if (label == null)
+                return;
+            var theme = GameUI.CurrentTheme;
+            label.TextColor = muted
+                ? (theme.HintTextColor.W > 0.01f ? theme.HintTextColor : theme.TextColor)
+                : theme.TextColor;
+            label.Muted = muted;
         }
 
         protected ILabel CreatePercentLabel(float value, float width = 36f)

@@ -607,6 +607,8 @@ namespace Virtual3D.UI
             control.Dispose();
             control.OwnerUI = null;
             Roots.Remove(control);
+            EditorRoots.Remove(control);
+            Overlays.Remove(control);
         }
 
         /// <summary>

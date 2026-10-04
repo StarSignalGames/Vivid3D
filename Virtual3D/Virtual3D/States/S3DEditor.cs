@@ -166,6 +166,8 @@ namespace VirtualEditor.States
             // 4. Setup Main Menu & Toolbar
             SetupChrome();
             LoadEditorPlugins();
+            // Init compiles before chrome exists; force any failure into a visible overlay message box.
+            Virtual3D.Scripting.ScriptManager.Instance.EnsureCompileErrorVisible();
 
             // 5. Setup Window Dock Manager (leave bottom strip for status bar)
             _dockManager = new WindowDockManager
@@ -886,6 +888,7 @@ namespace VirtualEditor.States
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Post Processes"), Icon = ProceduralIcons.Settings, OnClick = () => OpenPostProcesses() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Engine Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEngineSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Editor Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenEditorSettings() });
+            toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Project Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenProjectSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("Scene Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenSceneSettings() });
             toolsMenu.AddItem(new IMenuItem { Text = Loc.T("GUI Settings"), Icon = ProceduralIcons.Settings, OnClick = () => OpenGuiSettings() });
             toolsMenu.AddItem(new IMenuItem { IsSeparator = true });
@@ -3061,6 +3064,16 @@ namespace VirtualEditor.States
 
             EditorGlobals.PropertyTargetPinned = true;
             EditorGlobals.PropertyTarget = EditorSettings.Current;
+            ShowWindow(_propertiesWindow);
+        }
+
+        private void OpenProjectSettings()
+        {
+            ProjectSettings.Load();
+            ProjectSettings.Save();
+
+            EditorGlobals.PropertyTargetPinned = true;
+            EditorGlobals.PropertyTarget = ProjectSettings.Current;
             ShowWindow(_propertiesWindow);
         }
 

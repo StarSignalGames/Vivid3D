@@ -32,6 +32,7 @@ namespace Virtual3D.Core
                 _currentProjectPath = value;
                 Register.Clear();
                 ResourceManager.InitVFS(value);
+                ProjectSettings.Load(value);
                 Profiler.ConfigureLogFiles(
                     Profiler.LogDirectoryOverride,
                     Profiler.LatestLogFileName,

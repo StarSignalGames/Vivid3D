@@ -673,13 +673,16 @@ namespace VirtualEditor.UI
             if (selectedItem.IsFolder)
                 return;
 
+            string dragExt = ParticleFXNode.IsParticleFxPath(selectedItem.Path)
+                ? ".particlefx.json"
+                : selectedItem.Path.EndsWith(".quest.json", StringComparison.OrdinalIgnoreCase)
+                    ? ".quest.json"
+                    : System.IO.Path.GetExtension(selectedItem.Path).ToLower();
             Virtual3D.UI.DragContent dragData = new Virtual3D.UI.DragContent
             {
                 FilePath = selectedItem.Path,
                 Text = selectedItem.Name,
-                Extension = ParticleFXNode.IsParticleFxPath(selectedItem.Path)
-                    ? ".particlefx.json"
-                    : System.IO.Path.GetExtension(selectedItem.Path).ToLower(),
+                Extension = dragExt,
                 IsFolder = false
             };
 

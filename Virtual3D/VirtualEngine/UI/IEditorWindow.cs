@@ -23,8 +23,34 @@ namespace Virtual3D.UI
             MenuPath = menuPath?.Trim() ?? string.Empty;
         }
 
+        /// <summary>Alias for <see cref="SetMenuName"/> (docs historically used this name).</summary>
+        protected void SetMenuPath(string menuPath) => SetMenuName(menuPath);
+
+        /// <summary>
+        /// Called from the constructor. Keep this lightweight — plugin discovery constructs
+        /// instances only to read <see cref="MenuPath"/>. Put UI / IO work in
+        /// <see cref="BuildEditorContent"/>.
+        /// </summary>
         protected virtual void InitEditorWindow()
         {
+        }
+
+        /// <summary>
+        /// Builds chrome and content the first time the window is opened from the menu.
+        /// </summary>
+        protected virtual void BuildEditorContent()
+        {
+        }
+
+        private bool _contentBuilt;
+
+        /// <summary>Ensures <see cref="BuildEditorContent"/> has run (idempotent).</summary>
+        public void EnsureContentBuilt()
+        {
+            if (_contentBuilt)
+                return;
+            _contentBuilt = true;
+            BuildEditorContent();
         }
 
         public IEditorWindow()
@@ -38,11 +64,13 @@ namespace Virtual3D.UI
 
             if (_singletonInstances.TryGetValue(key, out var existing))
             {
+                existing.EnsureContentBuilt();
                 existing.IsVisible = true;
                 return existing;
             }
 
             var window = (IEditorWindow)Activator.CreateInstance(pluginType)!;
+            window.EnsureContentBuilt();
 
             Action? pluginOnClose = window.OnClose;
             window.OnClose = () =>

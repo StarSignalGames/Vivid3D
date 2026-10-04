@@ -592,6 +592,8 @@ namespace VirtualEditor.UI
             SyncSceneToRenderer();
             CurrentScene.SetParticleSystem(TryGetParticleSystem());
             UpdatePlayInputContext();
+            // Project session object before HUD so quests/player exist for StartEvent scripts.
+            GameGlobalRuntime.TryStart();
             StartPlayHud();
         }
 
@@ -632,6 +634,7 @@ namespace VirtualEditor.UI
             CineScreenColorTrack.StopAllActive();
             CineTextTrack.StopAllActive();
             StopPlayHud();
+            GameGlobalRuntime.Stop();
             GameInput.MouseMode = MouseMode.GUI;
             GameInput.SyncHostCursor(OwnerUI?.Host);
             EditorGlobals.CurrentGizmo?.CancelDrag();
@@ -734,6 +737,7 @@ namespace VirtualEditor.UI
             if (_activeHud != null)
                 _activeHud.TargetResolution = viewportSize;
             _activeHud?.UpdateFrame(dt);
+            GameGlobalRuntime.Tick(dt);
             ConversationRuntime.Update(dt);
             _playHudUi.Update(new FrameEventArgs(dt));
         }

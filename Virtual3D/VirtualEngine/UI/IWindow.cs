@@ -32,6 +32,25 @@ namespace Virtual3D.UI
         // --- Properties ---
         public override Vector2 DefaultSize => new Vector2(400, 300);
 
+        /// <summary>
+        /// Smallest size a user resize can reach (floating / OS-hosted windows). Zero = engine default.
+        /// Docked / tabbed windows are sized by the dock; layouts should still clamp content to this.
+        /// </summary>
+        public Vector2 MinSize { get; set; } = Vector2.Zero;
+
+        private float EffectiveMinWidth => Math.Max(ExternalMinWidth, MinSize.X);
+        private float EffectiveMinHeight => Math.Max(ExternalMinHeight, MinSize.Y);
+
+        /// <summary>Grows a free-floating (undocked, in-canvas) window back up to <see cref="MinSize"/>.</summary>
+        protected void EnforceMinSize()
+        {
+            if (Parent != null || IsDocked || IsTabbed || IsExternalFloating)
+                return;
+            if (Size.X >= MinSize.X && Size.Y >= MinSize.Y)
+                return;
+            Size = new Vector2(Math.Max(Size.X, MinSize.X), Math.Max(Size.Y, MinSize.Y));
+        }
+
         /// <summary>Matches the rounded body drawn in <see cref="OnRender"/>.</summary>
         public override float VisualCornerRadius => 8.0f;
 
@@ -398,11 +417,11 @@ namespace Virtual3D.UI
         /// <summary>Client size for an OS floating host, accounting for docked content-only layout.</summary>
         public Vector2 GetExternalFloatingSize()
         {
-            float w = Math.Max(ExternalMinWidth, Size.X);
+            float w = Math.Max(EffectiveMinWidth, Size.X);
             float h = Size.Y;
             if (SizeExcludesTitleBar)
                 h += TitleBarHeight;
-            return new Vector2(w, Math.Max(ExternalMinHeight, h));
+            return new Vector2(w, Math.Max(EffectiveMinHeight, h));
         }
 
         /// <summary>Desired client size for one-time <see cref="SmartResize"/> on undock; null keeps current size.</summary>
@@ -1030,8 +1049,8 @@ namespace Virtual3D.UI
             if ((_resizeEdges & WindowResizeEdges.Bottom) != 0) newH += delta.Y;
             if ((_resizeEdges & WindowResizeEdges.Top) != 0) newH -= delta.Y;
 
-            newW = Math.Max(ExternalMinWidth, newW);
-            newH = Math.Max(ExternalMinHeight, newH);
+            newW = Math.Max(EffectiveMinWidth, newW);
+            newH = Math.Max(EffectiveMinHeight, newH);
             Size = new Vector2(newW, newH);
 
             if (IsExternalFloating)

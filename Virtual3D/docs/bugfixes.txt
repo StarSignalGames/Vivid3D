@@ -1,3 +1,11 @@
+04/10/2026 - ICheckbox labels: theme.TextColor (not ButtonTextColor) so they stay readable on dark panels
+04/10/2026 - Console Errors/Warnings toggles: severity-colored labels (readable on console chrome)
+04/10/2026 - ScriptManager: nullable enable + SDK-like global usings so project scripts match Game.csproj (fixes CS8632 / missing Console)
+04/10/2026 - Console diagnostics: FormatDiagnostic uses real severity (warning≠error) so warning filter color matches text
+04/10/2026 - Script/plugin errors: IMessageBox as top overlay; EnsureCompileErrorVisible after chrome; plugin discover failures popup
+04/10/2026 - IEditorWindow: BuildEditorContent deferred from Init (discovery no longer runs heavy UI/IO)
+04/10/2026 - Script compile failures: dialog attaches to active state UI (was silent on Hub UI during S3DEditor Init)
+04/10/2026 - IEditorWindow: SetMenuPath alias for SetMenuName (docs name; plugins compile either way)
 04/10/2026 - TextureImporter: sibling PBR maps require matching albedo/mesh stem (no cross-material *_metallic/*_roughness)
 04/10/2026 - Cluster cull: RTLight stride 208→224 (SourceRadius pads) so point/spot lights index correctly (directional-only lighting)
 04/10/2026 - Scene Graph Vis/Phys/Update toggles: serialize PhysicsEnabled + UpdateEnabled so StopPlay restore keeps icon state

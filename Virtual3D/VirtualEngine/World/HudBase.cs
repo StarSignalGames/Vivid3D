@@ -19,6 +19,7 @@ namespace Virtual3D.World
         private readonly List<UICollection> _uis = new List<UICollection>();
         private readonly Dictionary<UICollection, List<UIControl>> _mountedRootsByUi =
             new Dictionary<UICollection, List<UIControl>>();
+        private readonly List<UIControl> _hudRoots = new List<UIControl>();
         private GameUI? _mountedUi;
         private Draw2D? _hudDraw;
         private bool _chromeSuppressed;
@@ -33,6 +34,46 @@ namespace Virtual3D.World
 
         /// <summary>All UI collections currently added via <see cref="AddUI"/>.</summary>
         public IReadOnlyList<UICollection> UIs => _uis;
+
+        /// <summary>Live <see cref="GameUI"/> this HUD is mounted on, if any.</summary>
+        protected GameUI? HostUI => _mountedUi;
+
+        /// <summary>
+        /// Add a code-built HUD root (e.g. quick-slot strip). Tracked for cinematic /
+        /// overlay hide like designer <see cref="AddUI"/> roots. Does not switch mouse mode.
+        /// </summary>
+        protected void AddHudRoot(UIControl control)
+        {
+            if (control == null)
+                throw new ArgumentNullException(nameof(control));
+            if (_mountedUi == null)
+            {
+                Console.WriteLine("[HudBase] AddHudRoot: HostUI is null — mount the HUD first.");
+                return;
+            }
+            if (_hudRoots.Contains(control))
+                return;
+            _mountedUi.AddControl(control);
+            _hudRoots.Add(control);
+            if (_chromeSuppressed)
+                control.IsVisible = false;
+        }
+
+        /// <summary>Remove a root previously added with <see cref="AddHudRoot"/>.</summary>
+        protected void RemoveHudRoot(UIControl? control)
+        {
+            if (control == null)
+                return;
+            _hudRoots.Remove(control);
+            if (_mountedUi != null)
+            {
+                _mountedUi.Roots.Remove(control);
+                _mountedUi.Overlays.Remove(control);
+                control.OwnerUI = null;
+            }
+            try { control.Dispose(); }
+            catch (Exception ex) { Console.WriteLine($"[HudBase] Dispose hud root failed: {ex.Message}"); }
+        }
 
         /// <summary>
         /// Load a designer <c>.ui</c> file, scale it from GUI canvas space to the current
@@ -78,6 +119,9 @@ namespace Virtual3D.World
                 DetachCollection(collection, dispose: true);
             _uis.Clear();
             _mountedRootsByUi.Clear();
+            foreach (var root in _hudRoots.ToList())
+                RemoveHudRoot(root);
+            _hudRoots.Clear();
         }
 
         /// <summary>Add loaded UI roots to a live <see cref="GameUI"/>.</summary>
@@ -94,6 +138,15 @@ namespace Virtual3D.World
             _mountedUi = ui;
             foreach (var collection in _uis)
                 AttachCollection(ui, collection);
+            foreach (var root in _hudRoots)
+            {
+                if (root == null)
+                    continue;
+                if (!ui.Roots.Contains(root) && !ui.Overlays.Contains(root))
+                    ui.AddControl(root);
+                if (_chromeSuppressed)
+                    root.IsVisible = false;
+            }
         }
 
         /// <summary>Remove all HUD roots from the mounted UI and clear loaded collections.</summary>
@@ -291,6 +344,9 @@ namespace Virtual3D.World
                 foreach (var root in kvp.Value)
                     root.IsVisible = !suppress;
             }
+
+            foreach (var root in _hudRoots)
+                root.IsVisible = !suppress;
         }
 
         private Vector2? ResolveTargetResolution(Vector2? overrideTarget)

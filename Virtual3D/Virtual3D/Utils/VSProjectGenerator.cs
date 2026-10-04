@@ -358,8 +358,18 @@ namespace VirtualEditor.Utils
                 return ScriptBucket.Interaction;
             }
 
+            if (content.Contains(": CustomEvent", StringComparison.Ordinal) ||
+                content.Contains(":CustomEvent", StringComparison.Ordinal) ||
+                norm.StartsWith("Events/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/Events/", StringComparison.OrdinalIgnoreCase))
+            {
+                return ScriptBucket.Node;
+            }
+
             if (content.Contains(": HudBase", StringComparison.Ordinal) ||
                 content.Contains(":HudBase", StringComparison.Ordinal) ||
+                content.Contains(": GameGlobal", StringComparison.Ordinal) ||
+                content.Contains(":GameGlobal", StringComparison.Ordinal) ||
                 norm.StartsWith("Hud/", StringComparison.OrdinalIgnoreCase) ||
                 norm.Contains("/Hud/", StringComparison.OrdinalIgnoreCase))
             {

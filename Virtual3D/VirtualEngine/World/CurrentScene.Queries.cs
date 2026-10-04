@@ -304,6 +304,12 @@ namespace Virtual3D.World
             {
                 ProjectInfo.CurrentRunMode = RunMode.Playing;
 
+                // Keep GameGlobal across map changes; only notify the new scene.
+                bool hadGlobal = GameGlobalRuntime.Current != null;
+                GameGlobalRuntime.EnsureStarted();
+                if (hadGlobal)
+                    GameGlobalRuntime.NotifySceneLoaded(graph);
+
                 var ui = GameManager.PlayOrCurrentUI;
                 if (ui != null)
                 {

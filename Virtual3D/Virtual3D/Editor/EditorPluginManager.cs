@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
+using Virtual3D.Core;
 using Virtual3D.Scripting;
 using Virtual3D.UI;
 
@@ -21,6 +23,8 @@ namespace VirtualEditor.EditorPlugins
             if (assembly == null)
                 return;
 
+            var loadFailures = new StringBuilder();
+
             foreach (var type in assembly.GetTypes())
             {
                 if (!IsEditorPluginType(type))
@@ -31,7 +35,9 @@ namespace VirtualEditor.EditorPlugins
                     var probe = CreatePluginInstance(type);
                     if (string.IsNullOrWhiteSpace(probe.MenuPath))
                     {
-                        Console.WriteLine($"[EditorPluginManager] Skipping {type.Name}: no menu path set.");
+                        string msg = $"{type.Name}: no menu path set (call SetMenuName in InitEditorWindow).";
+                        Console.WriteLine($"[EditorPluginManager] Skipping {msg}");
+                        loadFailures.AppendLine(msg);
                         continue;
                     }
 
@@ -40,9 +46,14 @@ namespace VirtualEditor.EditorPlugins
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[EditorPluginManager] Failed to load plugin {type.Name}: {ex.Message}");
+                    string msg = $"{type.Name}: {ex.Message}";
+                    Console.WriteLine($"[EditorPluginManager] Failed to load plugin {msg}");
+                    loadFailures.AppendLine(msg);
                 }
             }
+
+            if (loadFailures.Length > 0)
+                ShowPluginError("Editor Plugin Discovery Failed", loadFailures.ToString());
         }
 
         public void RegisterMenuItems(IMainMenu mainMenu, Action<IWindow> showWindow)
@@ -64,12 +75,27 @@ namespace VirtualEditor.EditorPlugins
                     catch (Exception ex)
                     {
                         Console.WriteLine($"[EditorPluginManager] Failed to open plugin {plugin.Type.Name}: {ex.Message}");
+                        ShowPluginError(
+                            "Editor Plugin Failed",
+                            $"Could not open {plugin.Type.Name}:\n\n{ex.Message}");
                     }
                 });
 
                 if (leafItem != null)
                     _registeredMenuItems.Add(leafItem);
             }
+        }
+
+        private static void ShowPluginError(string title, string message)
+        {
+            var ui = GameManager.StateHost?.GetCurrentState()?.UI ?? GameManager.CurrentUI;
+            if (ui == null)
+            {
+                Console.WriteLine($"[EditorPluginManager] {title}: {message}");
+                return;
+            }
+
+            IMessageBox.Show(ui, title, message);
         }
 
         public void ClearRegisteredMenuItems()

@@ -58,12 +58,7 @@ namespace Virtual3D.UI
                 TextScale = 0.9f,
                 ShowBody = true
             };
-            _okButton.OnClick = () =>
-            {
-                IsVisible = false;
-                IsEnabled = false;
-                OwnerUI?.RemoveControl(this);
-            };
+            _okButton.OnClick = () => CloseBox();
             buttonRow.AddChild(_okButton);
 
             root.AddChild(buttonRow);
@@ -78,17 +73,50 @@ namespace Virtual3D.UI
                 float rowW = _copyButton.Size.X + buttonRow.Interval + _okButton.Size.X;
                 buttonRow.Position = new Vector2((innerW - rowW) * 0.5f, buttonRow.Position.Y);
             };
+
+            OnClose = CloseBox;
+        }
+
+        private bool _closing;
+
+        private void CloseBox()
+        {
+            if (_closing)
+                return;
+            _closing = true;
+            OnClose = null;
+            IsVisible = false;
+            IsEnabled = false;
+            if (OwnerUI == null)
+                return;
+            // Shown as an overlay so it paints above the dock; RemoveControl alone misses Overlays.
+            if (OwnerUI.Overlays.Contains(this))
+                OwnerUI.RemoveOverlay(this);
+            else
+                OwnerUI.RemoveControl(this);
         }
 
         /// <summary>
-        /// Show a message box on the given UI.
+        /// Show a message box on the given UI as a topmost overlay (always a visible window).
         /// </summary>
         public static IMessageBox Show(GameUI ui, string title, string message)
         {
+            if (ui == null)
+                throw new ArgumentNullException(nameof(ui));
+
             var msgBox = new IMessageBox(title, message);
-            // Center on screen roughly
             msgBox.Position = new Vector2(400, 250);
-            ui.AddControl(msgBox);
+
+            var host = Virtual3D.Core.GameManager.StateHost;
+            if (host != null && host.ClientSize.X > 0 && host.ClientSize.Y > 0)
+            {
+                msgBox.Position = new Vector2(
+                    MathF.Max(20f, (host.ClientSize.X - msgBox.Size.X) * 0.5f),
+                    MathF.Max(20f, (host.ClientSize.Y - msgBox.Size.Y) * 0.5f));
+            }
+
+            // Overlay renders above Dock / roots / menu — Roots-only dialogs were easy to miss.
+            ui.AddOverlay(msgBox);
             return msgBox;
         }
     }

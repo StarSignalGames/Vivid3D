@@ -437,6 +437,11 @@ namespace Virtual3D.States
             GameManager.PlayUI = UI;
             // Apply GUI font/theme even when no HudBase script is assigned (needed for DisplayText).
             SceneGuiSettings.Apply(SceneGraph);
+            // Session global before HUD so player/quests exist for StartEvent scripts.
+            bool hadGlobal = GameGlobalRuntime.Current != null;
+            GameGlobalRuntime.EnsureStarted();
+            if (hadGlobal)
+                GameGlobalRuntime.NotifySceneLoaded(SceneGraph);
             // HUD before Play so StartEvent → StartConversation can mount ConversationUI.
             _activeHud = SceneHudRuntime.TryStart(SceneGraph, UI, viewport);
 
@@ -657,6 +662,7 @@ namespace Virtual3D.States
             }
 
             _activeHud?.UpdateFrame(dt);
+            GameGlobalRuntime.Tick(dt);
             ConversationRuntime.Update(dt);
 
             if (_sceneLoadBusy)
@@ -733,6 +739,7 @@ namespace Virtual3D.States
             UI.ResetFade();
             GameDisplayText.Clear();
             SceneHudRuntime.Stop(ref _activeHud);
+            GameGlobalRuntime.Stop();
             Virtual3D.Input.GameInput.MouseMode = Virtual3D.Input.MouseMode.GUI;
             Virtual3D.Input.GameInput.SyncHostCursor(Window);
             try

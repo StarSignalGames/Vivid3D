@@ -1,6 +1,7 @@
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.UI;
 using System;
@@ -11,17 +12,55 @@ using System.Text;
 namespace VirtualEditor.UI
 {
     /// <summary>
-    /// Read-only text view that renders per-run RGB colors for the editor console.
+    /// Read-only text view that stores console lines with severity so Error/Warning
+    /// filters can hide messages without losing them.
     /// </summary>
     public class IConsoleTextEditor : ITextEditor
     {
         private const int MaxChars = 20000;
         private const int TrimToChars = 10000;
 
-        private readonly List<List<TextRun>> _coloredLines = new() { new List<TextRun>() };
-        private readonly List<(string Text, Vector4 Color, bool Newline)> _pending = new();
+        public static readonly Vector4 InfoColor = new(1f, 1f, 1f, 1f);
+        public static readonly Vector4 WarningColor = new(0.35f, 0.55f, 1f, 1f);
+        public static readonly Vector4 ErrorColor = new(1f, 0.28f, 0.28f, 1f);
+
+        private readonly List<ConsoleLine> _allLines = new() { new ConsoleLine(ConsoleMessageKind.Info) };
+        private readonly List<List<TextRun>> _visibleLines = new() { new List<TextRun>() };
+        private readonly List<(string Text, Vector4 Color, ConsoleMessageKind Kind, bool Newline)> _pending = new();
         private readonly object _bufferLock = new();
         private bool _bufferDirty;
+        private bool _showErrors = true;
+        private bool _showWarnings = true;
+
+        public bool ShowErrors
+        {
+            get => _showErrors;
+            set
+            {
+                if (_showErrors == value) return;
+                lock (_bufferLock)
+                {
+                    _showErrors = value;
+                    RebuildVisibleLocked();
+                    _bufferDirty = true;
+                }
+            }
+        }
+
+        public bool ShowWarnings
+        {
+            get => _showWarnings;
+            set
+            {
+                if (_showWarnings == value) return;
+                lock (_bufferLock)
+                {
+                    _showWarnings = value;
+                    RebuildVisibleLocked();
+                    _bufferDirty = true;
+                }
+            }
+        }
 
         public IConsoleTextEditor()
         {
@@ -30,12 +69,15 @@ namespace VirtualEditor.UI
         }
 
         public void EnqueueWrite(string text, Vector4 color, bool newline)
+            => EnqueueWrite(text, color, ConsoleMessageKind.Info, newline);
+
+        public void EnqueueWrite(string text, Vector4 color, ConsoleMessageKind kind, bool newline)
         {
             if (string.IsNullOrEmpty(text) && !newline) return;
 
             lock (_bufferLock)
             {
-                _pending.Add((text, color, newline));
+                _pending.Add((text, color, kind, newline));
                 _bufferDirty = true;
             }
         }
@@ -45,8 +87,10 @@ namespace VirtualEditor.UI
             lock (_bufferLock)
             {
                 _pending.Clear();
-                _coloredLines.Clear();
-                _coloredLines.Add(new List<TextRun>());
+                _allLines.Clear();
+                _allLines.Add(new ConsoleLine(ConsoleMessageKind.Info));
+                _visibleLines.Clear();
+                _visibleLines.Add(new List<TextRun>());
                 Lines = new List<string> { "" };
                 _bufferDirty = false;
                 _wrapCacheDirty = true;
@@ -103,18 +147,17 @@ namespace VirtualEditor.UI
 
         private void FlushPendingLocked()
         {
-            foreach (var (text, color, newline) in _pending)
+            foreach (var (text, color, kind, newline) in _pending)
             {
                 if (!string.IsNullOrEmpty(text))
-                    AppendTextLocked(text, color);
+                    AppendTextLocked(text, color, kind);
                 if (newline)
-                    StartNewLineLocked();
+                    StartNewLineLocked(kind);
             }
             _pending.Clear();
 
             TrimBufferLocked();
-            RebuildPlainLinesLocked();
-            _wrapCacheDirty = true;
+            RebuildVisibleLocked();
             ScrollToEnd();
         }
 
@@ -127,7 +170,7 @@ namespace VirtualEditor.UI
                 _vScrollbar.Value = 1f;
         }
 
-        private void AppendTextLocked(string text, Vector4 color)
+        private void AppendTextLocked(string text, Vector4 color, ConsoleMessageKind kind)
         {
             if (string.IsNullOrEmpty(text)) return;
 
@@ -136,49 +179,73 @@ namespace VirtualEditor.UI
             for (int i = 0; i < parts.Length; i++)
             {
                 if (i > 0)
-                    StartNewLineLocked();
+                    StartNewLineLocked(kind);
 
                 if (parts[i].Length == 0)
                     continue;
 
-                var line = _coloredLines[^1];
-                if (line.Count > 0 && line[^1].Color == color)
-                    line[^1] = new TextRun { Text = line[^1].Text + parts[i], Color = color };
+                var line = _allLines[^1];
+                line.Kind = kind;
+                if (line.Runs.Count > 0 && line.Runs[^1].Color == color)
+                    line.Runs[^1] = new TextRun { Text = line.Runs[^1].Text + parts[i], Color = color };
                 else
-                    line.Add(new TextRun { Text = parts[i], Color = color });
+                    line.Runs.Add(new TextRun { Text = parts[i], Color = color });
             }
         }
 
-        private void StartNewLineLocked()
+        private void StartNewLineLocked(ConsoleMessageKind kind)
         {
-            _coloredLines.Add(new List<TextRun>());
+            _allLines.Add(new ConsoleLine(kind));
         }
 
-        private void RebuildPlainLinesLocked()
+        private bool IsKindVisible(ConsoleMessageKind kind)
         {
-            Lines = _coloredLines
-                .Select(line => string.Concat(line.Select(r => r.Text)))
+            return kind switch
+            {
+                ConsoleMessageKind.Error => _showErrors,
+                ConsoleMessageKind.Warning => _showWarnings,
+                _ => true
+            };
+        }
+
+        private void RebuildVisibleLocked()
+        {
+            _visibleLines.Clear();
+            foreach (var line in _allLines)
+            {
+                if (!IsKindVisible(line.Kind))
+                    continue;
+                _visibleLines.Add(line.Runs);
+            }
+
+            if (_visibleLines.Count == 0)
+                _visibleLines.Add(new List<TextRun>());
+
+            Lines = _visibleLines
+                .Select(runs => string.Concat(runs.Select(r => r.Text)))
                 .ToList();
             if (Lines.Count == 0)
                 Lines.Add("");
+
+            _wrapCacheDirty = true;
         }
 
         private void TrimBufferLocked()
         {
-            int total = _coloredLines.Sum(line => line.Sum(r => r.Text.Length));
-            while (total > MaxChars && _coloredLines.Count > 1)
+            int total = _allLines.Sum(line => line.Runs.Sum(r => r.Text.Length));
+            while (total > MaxChars && _allLines.Count > 1)
             {
-                total -= _coloredLines[0].Sum(r => r.Text.Length);
-                _coloredLines.RemoveAt(0);
+                total -= _allLines[0].Runs.Sum(r => r.Text.Length);
+                _allLines.RemoveAt(0);
             }
 
             if (total <= MaxChars)
                 return;
 
             var sb = new StringBuilder();
-            foreach (var line in _coloredLines)
+            foreach (var line in _allLines)
             {
-                foreach (var run in line)
+                foreach (var run in line.Runs)
                     sb.Append(run.Text);
             }
 
@@ -186,8 +253,11 @@ namespace VirtualEditor.UI
             if (trimmed.Length > TrimToChars)
                 trimmed = trimmed.Substring(trimmed.Length - TrimToChars);
 
-            _coloredLines.Clear();
-            _coloredLines.Add(new List<TextRun> { new TextRun { Text = trimmed, Color = Vector4.One } });
+            _allLines.Clear();
+            _allLines.Add(new ConsoleLine(ConsoleMessageKind.Info)
+            {
+                Runs = { new TextRun { Text = trimmed, Color = InfoColor } }
+            });
         }
 
         public override void OnRender(Draw2D renderer, Virtual3D.Draw.Font? font)
@@ -209,7 +279,7 @@ namespace VirtualEditor.UI
                 UpdateWrapCache(drawFont);
 
             int startLine = (int)(_scroll.Y / LineHeight);
-            int lineCount = WordWrap ? _wrappedDisplayLines.Count : _coloredLines.Count;
+            int lineCount = WordWrap ? _wrappedDisplayLines.Count : _visibleLines.Count;
             int endLine = Math.Min(lineCount, startLine + (int)(Size.Y / LineHeight) + 2);
 
             for (int i = startLine; i < endLine; i++)
@@ -220,11 +290,11 @@ namespace VirtualEditor.UI
                 if (WordWrap)
                 {
                     string displayLine = _wrappedDisplayLines[i];
-                    runs = new List<TextRun> { new TextRun { Text = displayLine, Color = Vector4.One } };
+                    runs = new List<TextRun> { new TextRun { Text = displayLine, Color = InfoColor } };
                 }
-                else if (i < _coloredLines.Count)
+                else if (i < _visibleLines.Count)
                 {
-                    runs = _coloredLines[i];
+                    runs = _visibleLines[i];
                 }
                 else
                 {
@@ -250,6 +320,14 @@ namespace VirtualEditor.UI
 
             if (_vScrollbar != null && _vScrollbar.IsVisible)
                 _vScrollbar.Render(renderer, drawFont);
+        }
+
+        private sealed class ConsoleLine
+        {
+            public ConsoleMessageKind Kind;
+            public List<TextRun> Runs { get; } = new();
+
+            public ConsoleLine(ConsoleMessageKind kind) => Kind = kind;
         }
     }
 }

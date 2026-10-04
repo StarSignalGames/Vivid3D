@@ -8,6 +8,11 @@ namespace VirtualEditor.UI
 {
     public class IConsoleWindow : IWindow, IEditorConsole
     {
+        private const float FilterBarHeight = 28f;
+
+        private readonly IHBox _filterBar;
+        private readonly ICheckbox _chkErrors;
+        private readonly ICheckbox _chkWarnings;
         private readonly IConsoleTextEditor _consoleEditor;
 
         public IConsoleWindow()
@@ -23,9 +28,42 @@ namespace VirtualEditor.UI
             _consoleEditor = new IConsoleTextEditor
             {
                 Position = new Vector2(0, 0),
-                Size = Size
+                Size = Size,
+                ShowErrors = true,
+                ShowWarnings = true
             };
 
+            _filterBar = new IHBox
+            {
+                Position = new Vector2(0, 0),
+                Size = new Vector2(Size.X, FilterBarHeight),
+                Interval = 12f,
+                Padding = new Vector4(8, 2, 8, 2),
+                AutoSizeChildren = false
+            };
+
+            _chkErrors = new ICheckbox
+            {
+                Text = Loc.T("Errors"),
+                Size = new Vector2(90, 22),
+                IsChecked = true,
+                TextScale = 0.72f,
+                TextColor = IConsoleTextEditor.ErrorColor,
+                OnValueChanged = v => _consoleEditor.ShowErrors = v
+            };
+            _chkWarnings = new ICheckbox
+            {
+                Text = Loc.T("Warnings"),
+                Size = new Vector2(110, 22),
+                IsChecked = true,
+                TextScale = 0.72f,
+                TextColor = IConsoleTextEditor.WarningColor,
+                OnValueChanged = v => _consoleEditor.ShowWarnings = v
+            };
+            _filterBar.AddChild(_chkErrors);
+            _filterBar.AddChild(_chkWarnings);
+
+            AddChild(_filterBar);
             AddChild(_consoleEditor);
 
             RegisterEditorConsole();
@@ -38,10 +76,19 @@ namespace VirtualEditor.UI
         }
 
         public void Write(string text, float r, float g, float b)
-            => _consoleEditor.EnqueueWrite(text, new Vector4(r, g, b, 1f), false);
+            => _consoleEditor.EnqueueWrite(text, new Vector4(r, g, b, 1f), ConsoleMessageKind.Info, false);
 
         public void WriteLine(string text, float r, float g, float b)
-            => _consoleEditor.EnqueueWrite(text, new Vector4(r, g, b, 1f), true);
+            => _consoleEditor.EnqueueWrite(text, new Vector4(r, g, b, 1f), ConsoleMessageKind.Info, true);
+
+        public void Print(string text)
+            => _consoleEditor.EnqueueWrite(text ?? "", IConsoleTextEditor.InfoColor, ConsoleMessageKind.Info, true);
+
+        public void PrintError(string text)
+            => _consoleEditor.EnqueueWrite(text ?? "", IConsoleTextEditor.ErrorColor, ConsoleMessageKind.Error, true);
+
+        public void PrintWarning(string text)
+            => _consoleEditor.EnqueueWrite(text ?? "", IConsoleTextEditor.WarningColor, ConsoleMessageKind.Warning, true);
 
         public void Clear()
             => _consoleEditor.ClearBuffer();
@@ -51,8 +98,12 @@ namespace VirtualEditor.UI
             base.OnUpdate(args);
 
             float consoleOffset = GetContentOffset();
-            _consoleEditor.Position = new Vector2(1, consoleOffset);
-            _consoleEditor.Size = new Vector2(Size.X - 2, Math.Max(0, Size.Y - consoleOffset));
+            _filterBar.Position = new Vector2(1, consoleOffset);
+            _filterBar.Size = new Vector2(Size.X - 2, FilterBarHeight);
+
+            float editorTop = consoleOffset + FilterBarHeight;
+            _consoleEditor.Position = new Vector2(1, editorTop);
+            _consoleEditor.Size = new Vector2(Size.X - 2, Math.Max(0, Size.Y - editorTop));
         }
 
         public void Unregister()

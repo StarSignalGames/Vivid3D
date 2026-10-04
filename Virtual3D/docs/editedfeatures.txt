@@ -1,3 +1,9 @@
+04/10/2026 - IWindow.CreateLabel: TextColor from theme (fixes invisible muted status text on light themes)
+04/10/2026 - IWindow: MinSize (resize drag + external float honor it) + EnforceMinSize() for floating windows
+04/10/2026 - Console: Errors/Warnings toggles; Print/PrintError/PrintWarning (white/red/blue); filter hides lines dynamically
+04/10/2026 - ScriptManager: project script compile logs via EngineDiagnostics.Print/PrintError/PrintWarning (+ Roslyn warnings)
+04/10/2026 - IEditorWindow: BuildEditorContent + EnsureContentBuilt (InitEditorWindow stays menu-path only for discovery)
+04/10/2026 - Properties / Content Browser: QuestPath accepts *.quest.json drops (compound ext + drag Extension)
 04/10/2026 - Runtime scene update/render: gate UWT on HasMoved; separate bone vs world refresh; cache IsEffectivelyVisible; skip static ECS/prewarm work
 04/10/2026 - Scene Graph perf: cache layer-effective flags; skip BindGraph collapsed resync; CombinedChildren; paint ancestor stack
 04/10/2026 - Scene Graph Vis/Phys/Update icons: children dim from parent node/layer off (display-only; flags unchanged)

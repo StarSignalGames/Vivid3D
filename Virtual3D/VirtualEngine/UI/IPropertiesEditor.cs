@@ -2899,6 +2899,11 @@ namespace Virtual3D.UI
             if (name.Equals("LogicGraphPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".lgraph", ".json" };
 
+            if (name.Equals("QuestPath", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("QuestFile", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("QuestPath", StringComparison.OrdinalIgnoreCase))
+                return new[] { ".quest.json", ".json" };
+
             if (name.Equals("GuiFontPath", StringComparison.OrdinalIgnoreCase))
                 return new[] { ".ttf", ".otf" };
 
@@ -2910,7 +2915,8 @@ namespace Virtual3D.UI
 
             // Generic asset-path fallback used by the preview control.
             return new[] { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".event", ".ui", ".conv",
-                ".wav", ".mp3", ".fbx", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene", ".lgraph" };
+                ".wav", ".mp3", ".fbx", ".pfx", ".cs", ".ttf", ".otf", ".cine", ".scene", ".lgraph",
+                ".quest.json", ".json" };
         }
 
         private static bool TryAcceptAssetPathDrop(PropertyData prop, object data, out string path)
@@ -2923,22 +2929,37 @@ namespace Virtual3D.UI
             if (string.IsNullOrEmpty(ext))
                 ext = System.IO.Path.GetExtension(dc.FilePath);
             ext = (ext ?? "").ToLowerInvariant();
+            string filePath = dc.FilePath ?? "";
 
             var accepted = GetAcceptedExtensionsForProperty(prop);
             bool ok = false;
             foreach (var a in accepted)
             {
-                if (string.Equals(a, ext, StringComparison.OrdinalIgnoreCase))
+                // Compound extensions (e.g. .quest.json / .particlefx.json) — Path.GetExtension is only .json.
+                if (string.Equals(a, ext, StringComparison.OrdinalIgnoreCase)
+                    || filePath.EndsWith(a, StringComparison.OrdinalIgnoreCase))
                 {
                     ok = true;
                     break;
                 }
             }
+
+            // QuestPath: only accept *.quest.json even when .json is listed.
+            if (ok && (prop.Name.Equals("QuestPath", StringComparison.OrdinalIgnoreCase)
+                || prop.Name.Equals("QuestFile", StringComparison.OrdinalIgnoreCase)
+                || prop.Name.EndsWith("QuestPath", StringComparison.OrdinalIgnoreCase)))
+            {
+                ok = filePath.EndsWith(QuestAssetExtension, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ext, QuestAssetExtension, StringComparison.OrdinalIgnoreCase);
+            }
+
             if (!ok) return false;
 
             path = Virtual3D.Core.ResourceManager.NormalizePath(dc.FilePath);
             return !string.IsNullOrEmpty(path);
         }
+
+        private const string QuestAssetExtension = ".quest.json";
 
         private void AddPropertyRow(PropertyData prop, UIControl targetContainer, List<PropertyBinder> binders)
         {
@@ -3006,6 +3027,9 @@ namespace Virtual3D.UI
                 || prop.Name == "CinematicPath"
                 || prop.Name == "ScenePath"
                 || prop.Name == "LogicGraphPath"
+                || prop.Name == "QuestPath"
+                || prop.Name == "QuestFile"
+                || prop.Name.EndsWith("QuestPath", StringComparison.OrdinalIgnoreCase)
                 || prop.Category == "Materials"
                 || typeof(Virtual3D.Draw.Material).IsAssignableFrom(propType);
             float rowHeight = isMultiline

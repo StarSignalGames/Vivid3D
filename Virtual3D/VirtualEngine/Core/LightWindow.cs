@@ -329,8 +329,9 @@ namespace Virtual3D.Core
             // Attribute loads during InitState to this section (must be set before InitState).
             Virtual3D.Core.ResourceLoadTrace.SetSection(Virtual3D.Core.ResourceLoadTrace.SectionForState(state));
             _stateStack.Push(state);
-            state.InitState();
+            // Sync CurrentUI before Init so ScriptManager / dialogs attach to this state, not the previous one.
             SyncActiveStateContext();
+            state.InitState();
         }
 
         public void PopState()
