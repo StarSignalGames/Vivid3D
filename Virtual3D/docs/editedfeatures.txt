@@ -1,3 +1,6 @@
+04/10/2026 - IWindow: no painted resize grips (hit-test unchanged)
+04/10/2026 - IWindow: hide bottom-right resize square (edge resize hit-test unchanged)
+04/10/2026 - Render settings: Performance/MSAA/GUI MSAA mark scene dirty (persist on Save); Play Full/Editor in editor_config
 04/10/2026 - Draw2D thin-stroke boost: light nudge only (no heavy thicken on PlayerMenu edges)
 04/10/2026 - Draw2D thin-stroke boost: global under TDRotation / diagonal edges (MSAA on or off)
 04/10/2026 - GUI MSAA composite: premultiplied blit (One/OneMinusSrcAlpha) restores correct UI alpha; scissor snap under TDRotation

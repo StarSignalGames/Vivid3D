@@ -863,9 +863,10 @@ namespace Virtual3D.UI
             Vector2 absPos = GetAbsolutePosition();
             float radius = VisualCornerRadius;
 
-            // 1. Render Shadow
+            // 1. Drop shadow — bottom/right overhang only. A full offset rounded rect of
+            // Size fills the transparent BR AABB notch (other corners stay clear).
             if (ShowShadow && !IsTabbed && !IsDockedGuest)
-                renderer.DrawRoundedRect(new Vector2(4, 4), Size, new Vector4(0, 0, 0, 0.45f), radius);
+                DrawWindowDropShadow(renderer, radius);
 
             var theme = GameUI.CurrentTheme;
             Vector4 bgTop = BackgroundColorTop;
@@ -877,9 +878,26 @@ namespace Virtual3D.UI
             renderer.DrawRoundedRectGradientVertical(Vector2.Zero, Size, bgTop, bgBottom, radius);
 
             // 3. Title Bar / Tabs
+            // Sharp title rects poke past the rounded body at the top corners — draw a
+            // rounded title band (scissored to TitleBarHeight so the bottom stays sharp).
             if (ShowTitleBar && !IsTabbed && !IsDockedGuest)
             {
-                renderer.DrawRectGradientVertical(Vector2.Zero, new Vector2(Size.X, TitleBarHeight), titleTop, titleBottom, null);
+                float titleR = Math.Min(radius, TitleBarHeight);
+                if (titleR >= 0.5f)
+                {
+                    renderer.PushScissor(Vector2.Zero, new Vector2(Size.X, TitleBarHeight));
+                    renderer.DrawRoundedRectGradientVertical(
+                        Vector2.Zero,
+                        new Vector2(Size.X, TitleBarHeight + titleR),
+                        titleTop,
+                        titleBottom,
+                        titleR);
+                    renderer.PopScissor();
+                }
+                else
+                {
+                    renderer.DrawRectGradientVertical(Vector2.Zero, new Vector2(Size.X, TitleBarHeight), titleTop, titleBottom, null);
+                }
                 renderer.DrawLine(new Vector2(0, TitleBarHeight - 1), new Vector2(Size.X, TitleBarHeight - 1), new Vector4(0.4f, 0.4f, 0.4f, 0.5f));
                 
                 if (DockedEntries.Count > 0)
@@ -929,8 +947,7 @@ namespace Virtual3D.UI
             if (!IsTabbed && !IsDockedGuest)
             {
                 renderer.DrawRoundedRectOutline(Vector2.Zero, Size, borderColor, radius, 1f);
-                if (CanUseEdgeResize())
-                    DrawResizeEdgeGrips(renderer);
+                // Edge resize hit-test stays; no painted grips (they read as corner artifacts).
             }
 
             // 5. Standard UI Hierarchy Rendering (Children)
@@ -1092,19 +1109,21 @@ namespace Virtual3D.UI
                 CursorKind = null;
         }
 
-        private void DrawResizeEdgeGrips(Draw2D renderer)
+        /// <summary>
+        /// Soft drop along bottom + right outside the chrome. Never paints inside the
+        /// window AABB corner notches (a full Size offset shadow did that at BR).
+        /// </summary>
+        private void DrawWindowDropShadow(Draw2D renderer, float radius)
         {
-            var grip = new Vector4(1, 1, 1, 0.18f);
-            float t = 2f;
-            float len = 18f;
-            float cx = Size.X * 0.5f;
-            float cy = Size.Y * 0.5f;
-
-            renderer.DrawRect(new Vector2(0, cy - t * 0.5f), new Vector2(t, len), grip, null);
-            renderer.DrawRect(new Vector2(Size.X - t, cy - len * 0.5f), new Vector2(t, len), grip, null);
-            renderer.DrawRect(new Vector2(cx - len * 0.5f, 0), new Vector2(len, t), grip, null);
-            renderer.DrawRect(new Vector2(cx - len * 0.5f, Size.Y - t), new Vector2(len, t), grip, null);
-            renderer.DrawRect(Size - new Vector2(10), new Vector2(10), new Vector4(1, 1, 1, 0.22f), null);
+            const float o = 4f;
+            var c = new Vector4(0f, 0f, 0f, 0.40f);
+            float r = Math.Max(0f, radius);
+            float bottomW = Math.Max(0f, Size.X - r + o);
+            float rightH = Math.Max(0f, Size.Y - r);
+            if (bottomW > 0f)
+                renderer.DrawRect(new Vector2(r, Size.Y), new Vector2(bottomW, o), c, null);
+            if (rightH > 0f)
+                renderer.DrawRect(new Vector2(Size.X, r), new Vector2(o, rightH), c, null);
         }
 
         public void Dock(IWindow win)

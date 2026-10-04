@@ -94,6 +94,9 @@ namespace VirtualEditor
         public float HdrUiBrightness { get; set; } = 1f;
 
         public string UiLanguage { get; set; } = "en";
+
+        /// <summary>Play toolbar: Full vs Editor viewport chrome.</summary>
+        public string PlayDisplayMode { get; set; } = "Editor";
     }
 
     public static class EditorGlobals
@@ -539,6 +542,9 @@ namespace VirtualEditor
         /// <summary>Show the floor reference grid in the 3D scene view (overlay only).</summary>
         public static bool ShowViewportGrid { get; set; } = true;
 
+        /// <summary>Persisted play chrome mode (Full / Editor). Used by the S3DEditor play toolbar.</summary>
+        public static PlayDisplayMode PreferredPlayDisplayMode { get; set; } = PlayDisplayMode.Editor;
+
         public static Virtual3D.Draw.Mesh? GetViewportGridMesh() =>
             ShowViewportGrid ? Grid.GetMesh() : null;
 
@@ -563,7 +569,8 @@ namespace VirtualEditor
                     HdrPaperWhiteNits = Virtual3D.Draw.HdrDisplay.PaperWhiteNits,
                     HdrMaxNits = Virtual3D.Draw.HdrDisplay.MaxNits,
                     HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness,
-                    UiLanguage = Loc.Current.ToIsoCode()
+                    UiLanguage = Loc.Current.ToIsoCode(),
+                    PlayDisplayMode = PreferredPlayDisplayMode.ToString()
                 };
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(ConfigFilePath, json);
@@ -619,6 +626,10 @@ namespace VirtualEditor
                         Virtual3D.Draw.HdrDisplay.ClampSettings();
 
                         Loc.SetLanguage(AppLanguageCodes.FromIsoCode(config.UiLanguage));
+
+                        if (!string.IsNullOrWhiteSpace(config.PlayDisplayMode)
+                            && Enum.TryParse(config.PlayDisplayMode, ignoreCase: true, out PlayDisplayMode playMode))
+                            PreferredPlayDisplayMode = playMode;
                     }
                 }
             }

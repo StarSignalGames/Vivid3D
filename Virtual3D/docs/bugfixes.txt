@@ -1,3 +1,5 @@
+04/10/2026 - IWindow: drop shadow is bottom/right overhang only (full offset Size filled BR rounded notch)
+04/10/2026 - IWindow: title bar uses scissored rounded gradient (no sharp white pixels past top corner radius)
 04/10/2026 - Draw2D: global thin-stroke boost under TDRotation / diagonal edges (not MSAA-only; tilted screens kept outlines visible)
 04/10/2026 - GUI MSAA: thicken/boost thin strokes under MSAA (resolve fades 1px outlines; higher sample count does not fix)
 04/10/2026 - GUI MSAA: scene→MSAA seed + resolve copy-back (no SrcAlpha re-composite) so 4x/8x alpha matches MSAA off

@@ -267,7 +267,11 @@ namespace VirtualEditor.UI
             //     InvalidateRenderer();
             // };
             _chkShadowCache = AddCheckbox(shadows, "Shadow Map Cache", GameRenderer.EnableShadowMapCache);
-            _chkShadowCache.OnValueChanged = v => GameRenderer.EnableShadowMapCache = v;
+            _chkShadowCache.OnValueChanged = v =>
+            {
+                GameRenderer.EnableShadowMapCache = v;
+                InvalidateRenderer();
+            };
 
             // shadows.AddChild(SectionLabel("Virtual Shadow Maps"));
             // var atlasRow = AddEnumSelectorRow(shadows, "Physical Atlas", typeof(AtlasSize), GetAtlasSizeEnum(GameRenderer.Vsm.PhysicalAtlasRes), out _selectAtlasSize, out _lblAtlasValue);
@@ -1772,7 +1776,15 @@ namespace VirtualEditor.UI
             }
         }
 
-        private static void InvalidateRenderer() => GameRenderer.InvalidateAllCaches();
+        /// <summary>
+        /// Invalidate GPU caches and mark the open scene dirty so Performance / MSAA / GUI MSAA
+        /// (and any other setting that calls this) persist on Save Scene.
+        /// </summary>
+        private static void InvalidateRenderer()
+        {
+            MarkSceneRenderSettingsDirty();
+            GameRenderer.InvalidateAllCaches();
+        }
 
         private static GameRenderer.UpScalingType CurrentUpscale() =>
             GameRenderer.Current?.Upscaling ?? GameRenderer.UpScalingType.None;

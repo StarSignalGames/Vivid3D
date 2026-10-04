@@ -1276,8 +1276,16 @@ namespace VirtualEditor.States
             {
                 Size = new Vector2(90, 20),
                 ShowTypePrefix = false,
-                SelectedValue = PlayDisplayMode.Editor,
+                SelectedValue = EditorGlobals.PreferredPlayDisplayMode,
                 Tooltip = Loc.T("Play display (Full / Editor)")
+            };
+            _playDisplaySelector.OnValueChanged = _ =>
+            {
+                if (_playDisplaySelector.SelectedValue is PlayDisplayMode mode)
+                {
+                    EditorGlobals.PreferredPlayDisplayMode = mode;
+                    EditorGlobals.SaveEditorConfig();
+                }
             };
             playbackGroup.AddControl(_playDisplaySelector);
             _toolBar.AddTool(playbackGroup);
@@ -1680,7 +1688,7 @@ namespace VirtualEditor.States
         {
             if (_playDisplaySelector?.SelectedValue is PlayDisplayMode mode)
                 return mode;
-            return PlayDisplayMode.Editor;
+            return EditorGlobals.PreferredPlayDisplayMode;
         }
 
         private void StartPlay()
