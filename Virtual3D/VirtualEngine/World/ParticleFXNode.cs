@@ -431,7 +431,7 @@ namespace Virtual3D.World
             // reaches us via NotifyVisibilityChanged — but if we are ticked, keep in sync.
             SyncVisibilityFromSceneGraph(immediate: false);
 
-            if (!UpdateEnabled)
+            if (!IsEffectivelyUpdateEnabled(this))
                 return;
 
             base.Update(dt);

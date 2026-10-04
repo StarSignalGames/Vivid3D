@@ -350,7 +350,7 @@ namespace Virtual3D.World
                 return true;
             if (node is FPSController)
                 return true;
-            return node.PhysicsEnabled && node.PhysicsType != PhysicsType.None;
+            return GraphNode.IsEffectivelyPhysicsEnabled(node) && node.PhysicsType != PhysicsType.None;
         }
 
         private static float GetProbeRadius(GameNode node)

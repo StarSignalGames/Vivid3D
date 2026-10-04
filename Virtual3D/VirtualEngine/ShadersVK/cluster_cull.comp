@@ -1,8 +1,9 @@
 #version 450
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
-// MUST match RTLight in C# exactly (208 bytes, std430)
+// MUST match RTLight in C# / volumetric_common.glsl (224 bytes, std430).
 // Type: 0=Point, 1=Directional, 2=Spot
+// A shorter stride mis-indexes lights[1+] so only the first (often directional) culls correctly.
 struct RTLight {
     mat4  ShadowView;   // 64
     mat4  ShadowProj;   // 64
@@ -20,6 +21,10 @@ struct RTLight {
     float ShadowTexelSizeX;
     float ShadowTexelSizeY;
     int   Pad2;
+    float SourceRadius; // offset 208
+    float _padRadius0;
+    float _padRadius1;
+    float _padRadius2;
 };
 
 struct Cluster {

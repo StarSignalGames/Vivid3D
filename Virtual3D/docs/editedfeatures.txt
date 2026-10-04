@@ -1,3 +1,22 @@
+04/10/2026 - Runtime scene update/render: gate UWT on HasMoved; separate bone vs world refresh; cache IsEffectivelyVisible; skip static ECS/prewarm work
+04/10/2026 - Scene Graph perf: cache layer-effective flags; skip BindGraph collapsed resync; CombinedChildren; paint ancestor stack
+04/10/2026 - Scene Graph Vis/Phys/Update icons: children dim from parent node/layer off (display-only; flags unchanged)
+04/10/2026 - Nested layers: parent Vis/Phys/Update off wins (AND cascade); turning off mirrors to sub-layers + members
+04/10/2026 - Scene Graph: Folders renamed Layers (stacked-layers icon); layer roots get show/hide, physics, graph-update toggles
+04/10/2026 - Scene Graph update column: GraphUpdate refresh icon (was Play) for UpdateEnabled
+04/10/2026 - Hover tooltips: anchored to control center (below/above), not mouse cursor
+04/10/2026 - GameVideo Open: shared YUV pipeline/VBO; faster FFmpeg probe; skip audio analyze when EnableAudio=false
+04/10/2026 - IVideoPanel: Warm/PumpWarms shared cache — open ahead of first show; reuse across open/close
+04/10/2026 - File/folder requestors: last-4 recent folder chips + fav chips (RMB folder → Add/Remove Favs)
+04/10/2026 - GameVideo: EnableAudio=false skips OpenAL/audio decode for silent video panels
+04/10/2026 - S3D toolbar icons: bold purpose-built Omni/Translate/Rotate/Scale/Align/snap/Play/Pause/Stop (same style as selection strip)
+04/10/2026 - Gizmo pick: mesh hit first, then ~12px screen-space pad on shafts/rings/planes (less finicky without thicker meshes)
+04/10/2026 - Scene View selection strip: purpose-built 32px action icons; larger hover label under hovered button
+04/10/2026 - Shadows: VSM permanently disabled (cannot enable); point lights always use depth cubemaps + PCSS
+04/10/2026 - lightmap_forward: PCSS (wider default radius) for dynamic→LM shadows via traditional cubes / VSM / CSM
+04/10/2026 - Shadows: PCSS soft penumbra + ambient floor on deferred/LM; RTLight.SourceRadius uploaded; VSM point soft path restored
+04/10/2026 - Lightmapper: bake only IsStatic (Terrain implied); clear LM on non-static; runtime LM path requires IsStatic
+04/10/2026 - lightmap_forward: sample global lights + shadow set (traditional / CSM / VSM); static-only LM path via ERenderable.IsStatic
 03/10/2026 - Lightmapper: soft lighting/shadow path back (penumbra + GI denoise + dilate); single-atlas local unwrap kept; no subdiv
 03/10/2026 - Lightmapper: lighting/shadow path matched to pre-BVH D:\git bake (hard rays, legacy bias, no post blur; BVH traversal kept)
 03/10/2026 - Lightmapper: SingleAtlasPerMesh — one LM page per mesh; no auto-chunk / edge-subdiv / multi-page (restores pre-big-mesh pack-to-fill)

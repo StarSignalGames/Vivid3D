@@ -147,7 +147,7 @@ namespace Virtual3D.UI
             CategorySidebarSelectedTextColor = Vector4.One;
             CategorySidebarSeparatorColor = new Vector4(0.08f, 0.08f, 0.08f, 1f);
             HintTextColor = new Vector4(0.6f, 0.65f, 0.7f, 1f);
-            TooltipBgColor = new Vector4(0.10f, 0.11f, 0.14f, 0.96f);
+            TooltipBgColor = new Vector4(0.10f, 0.11f, 0.14f, 0.98f);
             TooltipBorderColor = TabActiveHeaderLineColor;
             TooltipTextColor = new Vector4(0.85f, 0.90f, 1f, 1f);
             TooltipNameBgColor = new Vector4(0.12f, 0.12f, 0.15f, 1f);

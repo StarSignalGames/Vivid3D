@@ -15,6 +15,12 @@ namespace Virtual3D.UI
     {
         public bool IsSplitterDragging => _isDragging;
 
+        /// <summary>
+        /// True while any dock splitter is being dragged. SceneView uses this to defer
+        /// Vulkan RT rebuilds and stretch-blit the last frame instead.
+        /// </summary>
+        public static bool AnyDragging { get; private set; }
+
         public float MinChildSize { get; set; } = 80f;
 
         private UIControl? _control1;
@@ -318,10 +324,12 @@ namespace Virtual3D.UI
                 {
                     SplitPoint = 0.5f;
                     _isDragging = false;
+                    AnyDragging = false;
                     return;
                 }
 
                 _isDragging = true;
+                AnyDragging = true;
                 Vector2 mousePos = LocalMouseHit;
                 float totalSize = (Orientation == SplitterOrientation.Horizontal) ? Size.X : Size.Y;
                 float minSplit = MinChildSize;
@@ -392,6 +400,7 @@ namespace Virtual3D.UI
             if (button == MouseButton.Left)
             {
                 _isDragging = false;
+                AnyDragging = false;
             }
             base.OnMouseUp(button);
         }
@@ -472,6 +481,7 @@ namespace Virtual3D.UI
         {
             base.ResetInteractionState();
             _isDragging = false;
+            AnyDragging = false;
             _isPaneHovered = false;
         }
     }

@@ -47,6 +47,17 @@ namespace VirtualEditor.UI
         public static string NormalizeFolderName(string? folder)
             => string.IsNullOrWhiteSpace(folder) ? "" : folder.Trim();
 
+        private static void RenameFolderFlagKey(Dictionary<string, bool>? map, string oldKey, string newKey)
+        {
+            if (map == null || string.IsNullOrEmpty(oldKey) || string.IsNullOrEmpty(newKey))
+                return;
+            if (!map.Remove(oldKey, out bool value))
+                return;
+            map[newKey] = value;
+        }
+
+        private List<string>? _syncedCollapsedList;
+
         public void BindGraph(GameGraph? graph)
         {
             bool graphChanged = !ReferenceEquals(_boundGraph, graph);
@@ -54,13 +65,19 @@ namespace VirtualEditor.UI
             if (graphChanged)
                 _expanded.Clear();
 
-            // Always re-sync collapsed folders — scene load replaces the list on the same graph instance.
+            // Scene load replaces CollapsedFolders with a new list instance on the same graph.
+            // Skip the clear/re-add every frame when the list reference is unchanged.
+            var list = graph?.CollapsedFolders;
+            if (!graphChanged && ReferenceEquals(list, _syncedCollapsedList))
+                return;
+
+            _syncedCollapsedList = list;
             _collapsedFolders.Clear();
-            if (graph?.CollapsedFolders != null)
+            if (list != null)
             {
-                foreach (var f in graph.CollapsedFolders)
+                for (int i = 0; i < list.Count; i++)
                 {
-                    string key = NormalizeFolderName(f);
+                    string key = NormalizeFolderName(list[i]);
                     if (!string.IsNullOrEmpty(key))
                         _collapsedFolders.Add(key);
                 }
@@ -86,11 +103,116 @@ namespace VirtualEditor.UI
             }
             // Also keep any empty folders that have no proxy yet but are registered.
             _boundGraph.SceneFolders = set.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+            SanitizeFolderParents();
             _boundGraph.IsDirty = true;
         }
 
+        private void SanitizeFolderParents()
+        {
+            if (_boundGraph == null) return;
+            if (_boundGraph.SceneFolderParents == null)
+            {
+                _boundGraph.SceneFolderParents =
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                return;
+            }
+
+            var folders = new HashSet<string>(
+                (_boundGraph.SceneFolders ?? new List<string>())
+                    .Select(NormalizeFolderName)
+                    .Where(s => !string.IsNullOrEmpty(s)),
+                StringComparer.OrdinalIgnoreCase);
+
+            var cleaned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in _boundGraph.SceneFolderParents)
+            {
+                string child = NormalizeFolderName(kv.Key);
+                string parent = NormalizeFolderName(kv.Value);
+                if (string.IsNullOrEmpty(child) || string.IsNullOrEmpty(parent))
+                    continue;
+                if (string.Equals(child, parent, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!folders.Contains(child) || !folders.Contains(parent))
+                    continue;
+                if (IsFolderAncestor(child, parent))
+                    continue;
+                cleaned[child] = parent;
+            }
+            _boundGraph.SceneFolderParents = cleaned;
+        }
+
+        /// <summary>
+        /// True when <paramref name="ancestorKey"/> is an ancestor of <paramref name="nodeKey"/>
+        /// in the layer nesting map.
+        /// </summary>
+        public bool IsFolderAncestor(string? ancestorKey, string? nodeKey)
+        {
+            string ancestor = NormalizeFolderName(ancestorKey);
+            string cur = NormalizeFolderName(nodeKey);
+            if (string.IsNullOrEmpty(ancestor) || string.IsNullOrEmpty(cur) || _boundGraph?.SceneFolderParents == null)
+                return false;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { cur };
+            while (_boundGraph.SceneFolderParents.TryGetValue(cur, out var parentRaw))
+            {
+                string parent = NormalizeFolderName(parentRaw);
+                if (string.IsNullOrEmpty(parent))
+                    break;
+                if (string.Equals(parent, ancestor, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (!seen.Add(parent))
+                    break;
+                cur = parent;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Nests <paramref name="childName"/> under <paramref name="parentName"/> (null/empty = top-level).
+        /// Rejects self-parent and cycles.
+        /// </summary>
+        public bool SetFolderParent(string? childName, string? parentName)
+        {
+            string child = NormalizeFolderName(childName);
+            string parent = NormalizeFolderName(parentName);
+            if (_boundGraph == null || string.IsNullOrEmpty(child))
+                return false;
+
+            if (_boundGraph.SceneFolderParents == null)
+            {
+                _boundGraph.SceneFolderParents =
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            if (string.IsNullOrEmpty(parent))
+            {
+                if (!_boundGraph.SceneFolderParents.Remove(child))
+                    return true;
+                _boundGraph.InvalidateLayerEffectiveCache();
+                _boundGraph.IsDirty = true;
+                _boundGraph.BumpStructureVersion();
+                return true;
+            }
+
+            if (string.Equals(child, parent, StringComparison.OrdinalIgnoreCase))
+                return false;
+            // Nesting parent under child would cycle.
+            if (IsFolderAncestor(child, parent))
+                return false;
+
+            if (_boundGraph.SceneFolderParents.TryGetValue(child, out var existing)
+                && string.Equals(NormalizeFolderName(existing), parent, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            _boundGraph.SceneFolderParents[child] = parent;
+            _boundGraph.InvalidateLayerEffectiveCache();
+            _boundGraph.IsDirty = true;
+            _boundGraph.BumpStructureVersion();
+            return true;
+        }
+
         /// <summary>Registers an empty (or existing) folder name so it survives save/load.</summary>
-        public bool EnsureFolder(string? folderName)
+        public bool EnsureFolder(string? folderName, string? parentFolderName = null)
         {
             string key = NormalizeFolderName(folderName);
             if (string.IsNullOrEmpty(key) || _boundGraph == null)
@@ -107,6 +229,93 @@ namespace VirtualEditor.UI
             }
             if (!_folderProxies.ContainsKey(key))
                 _folderProxies[key] = new SceneFolderNode(key);
+
+            string parent = NormalizeFolderName(parentFolderName);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                if (!string.Equals(parent, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Ensure parent exists as its own registered folder first.
+                    if (!_boundGraph.SceneFolders.Any(f =>
+                            string.Equals(NormalizeFolderName(f), parent, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _boundGraph.SceneFolders.Add(parent);
+                        _boundGraph.IsDirty = true;
+                    }
+                    if (!_folderProxies.ContainsKey(parent))
+                        _folderProxies[parent] = new SceneFolderNode(parent);
+                    SetFolderParent(key, parent);
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Removes an empty layer and promotes nested child layers to its former parent.</summary>
+        public bool DeleteFolder(string? folderName)
+        {
+            string key = NormalizeFolderName(folderName);
+            if (_boundGraph == null || string.IsNullOrEmpty(key))
+                return false;
+
+            // Refuse if any node still belongs to this layer.
+            bool hasMembers = false;
+            void Walk(GraphNode n)
+            {
+                if (hasMembers || n is SceneFolderNode) return;
+                if (string.Equals(NormalizeFolderName(n.FolderName), key, StringComparison.OrdinalIgnoreCase))
+                    hasMembers = true;
+                else
+                {
+                    foreach (var c in n.Children.OfType<GraphNode>())
+                        Walk(c);
+                }
+            }
+            foreach (var r in _boundGraph.Roots)
+                Walk(r);
+            if (hasMembers)
+                return false;
+
+            string promoteTo = "";
+            if (_boundGraph.SceneFolderParents != null
+                && _boundGraph.SceneFolderParents.TryGetValue(key, out var parentRaw))
+            {
+                promoteTo = NormalizeFolderName(parentRaw);
+            }
+
+            if (_boundGraph.SceneFolders != null)
+            {
+                _boundGraph.SceneFolders.RemoveAll(f =>
+                    string.Equals(NormalizeFolderName(f), key, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (_boundGraph.SceneFolderParents != null)
+            {
+                _boundGraph.SceneFolderParents.Remove(key);
+                var children = _boundGraph.SceneFolderParents
+                    .Where(kv => string.Equals(NormalizeFolderName(kv.Value), key, StringComparison.OrdinalIgnoreCase))
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var child in children)
+                {
+                    if (string.IsNullOrEmpty(promoteTo))
+                        _boundGraph.SceneFolderParents.Remove(child);
+                    else
+                        _boundGraph.SceneFolderParents[child] = promoteTo;
+                }
+            }
+
+            _boundGraph.SceneFolderVisible?.Remove(key);
+            _boundGraph.SceneFolderPhysicsEnabled?.Remove(key);
+            _boundGraph.SceneFolderUpdateEnabled?.Remove(key);
+            _boundGraph.InvalidateLayerEffectiveCache();
+
+            _collapsedFolders.Remove(key);
+            PersistCollapsedFolders();
+            _folderProxies.Remove(key);
+
+            _boundGraph.IsDirty = true;
+            _boundGraph.BumpStructureVersion();
             return true;
         }
 
@@ -138,6 +347,31 @@ namespace VirtualEditor.UI
             if (!_boundGraph.SceneFolders.Any(f =>
                     string.Equals(NormalizeFolderName(f), newKey, StringComparison.OrdinalIgnoreCase)))
                 _boundGraph.SceneFolders.Add(newKey);
+
+            if (_boundGraph.SceneFolderParents != null && _boundGraph.SceneFolderParents.Count > 0)
+            {
+                var next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in _boundGraph.SceneFolderParents)
+                {
+                    string child = string.Equals(NormalizeFolderName(kv.Key), oldKey, StringComparison.OrdinalIgnoreCase)
+                        ? newKey
+                        : NormalizeFolderName(kv.Key);
+                    string parent = string.Equals(NormalizeFolderName(kv.Value), oldKey, StringComparison.OrdinalIgnoreCase)
+                        ? newKey
+                        : NormalizeFolderName(kv.Value);
+                    if (string.IsNullOrEmpty(child) || string.IsNullOrEmpty(parent))
+                        continue;
+                    if (string.Equals(child, parent, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    next[child] = parent;
+                }
+                _boundGraph.SceneFolderParents = next;
+            }
+
+            RenameFolderFlagKey(_boundGraph.SceneFolderVisible, oldKey, newKey);
+            RenameFolderFlagKey(_boundGraph.SceneFolderPhysicsEnabled, oldKey, newKey);
+            RenameFolderFlagKey(_boundGraph.SceneFolderUpdateEnabled, oldKey, newKey);
+            _boundGraph.InvalidateLayerEffectiveCache();
 
             if (_collapsedFolders.Remove(oldKey))
                 _collapsedFolders.Add(newKey);
@@ -226,11 +460,8 @@ namespace VirtualEditor.UI
             var display = new List<GraphNode>();
             var usedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // Ungrouped roots first (stable order), then folders A–Z.
-            foreach (var item in unfolderedRoots.OrderBy(x => x.index))
-                display.Add(item.node);
-
-            foreach (var folder in folderMembers.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
+            // Build every layer proxy + direct members first.
+            foreach (var folder in folderMembers.Keys)
             {
                 usedFolders.Add(folder);
                 if (!_folderProxies.TryGetValue(folder, out var proxy))
@@ -239,11 +470,71 @@ namespace VirtualEditor.UI
                     _folderProxies[folder] = proxy;
                 }
 
+                proxy.BoundGraph = _boundGraph;
+                proxy.UsesLayerCascade = true;
                 proxy.Members.Clear();
-                foreach (var item in folderMembers[folder].OrderBy(x => x.index))
-                    proxy.Members.Add(item.node);
+                proxy.ChildFolders.Clear();
+                var members = folderMembers[folder];
+                if (members.Count > 1)
+                    members.Sort((a, b) => a.index.CompareTo(b.index));
+                for (int mi = 0; mi < members.Count; mi++)
+                    proxy.Members.Add(members[mi].node);
+            }
 
-                display.Add(proxy);
+            // Nest layers from SceneFolderParents (orphan / cyclic parents stay top-level).
+            var nestedChildren = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var parents = _boundGraph?.SceneFolderParents;
+            if (parents != null)
+            {
+                foreach (var folder in usedFolders)
+                {
+                    if (!parents.TryGetValue(folder, out var parentRaw))
+                        continue;
+                    string parentKey = NormalizeFolderName(parentRaw);
+                    if (string.IsNullOrEmpty(parentKey) || !usedFolders.Contains(parentKey))
+                        continue;
+                    if (string.Equals(folder, parentKey, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    // Cycle guard: parent must not already live under this folder.
+                    if (IsFolderAncestor(folder, parentKey))
+                        continue;
+
+                    _folderProxies[parentKey].ChildFolders.Add(_folderProxies[folder]);
+                    nestedChildren.Add(folder);
+                }
+
+                foreach (var folder in usedFolders)
+                {
+                    var kids = _folderProxies[folder].ChildFolders;
+                    if (kids.Count > 1)
+                    {
+                        kids.Sort((a, b) =>
+                            string.Compare(a.FolderKey, b.FolderKey, StringComparison.OrdinalIgnoreCase));
+                    }
+                }
+            }
+
+            // Stable CombinedChildren for tree walks (avoids List alloc in GetChildren).
+            foreach (var folder in usedFolders)
+                _folderProxies[folder].RebuildCombinedChildren();
+
+            // Ungrouped roots first (stable order), then top-level layers A–Z.
+            if (unfolderedRoots.Count > 1)
+                unfolderedRoots.Sort((a, b) => a.index.CompareTo(b.index));
+            for (int i = 0; i < unfolderedRoots.Count; i++)
+                display.Add(unfolderedRoots[i].node);
+
+            if (usedFolders.Count > 0)
+            {
+                var topFolders = new List<string>(usedFolders.Count);
+                foreach (var folder in usedFolders)
+                {
+                    if (!nestedChildren.Contains(folder))
+                        topFolders.Add(folder);
+                }
+                topFolders.Sort(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < topFolders.Count; i++)
+                    display.Add(_folderProxies[topFolders[i]]);
             }
 
             foreach (var key in _folderProxies.Keys.ToList())
@@ -312,6 +603,9 @@ namespace VirtualEditor.UI
                     _folderProxies[cat] = proxy;
                 }
 
+                proxy.BoundGraph = null;
+                proxy.UsesLayerCascade = false;
+                proxy.ChildFolders.Clear();
                 proxy.Members.Clear();
                 proxy.Members.AddRange(members);
                 display.Add(proxy);
@@ -384,8 +678,22 @@ namespace VirtualEditor.UI
             if (item is SceneFolderNode folder)
             {
                 if (string.IsNullOrEmpty(Filter))
-                    return folder.Members;
-                return folder.Members.Where(c => NodeMatchesFilter(c, Filter));
+                    return folder.CombinedChildren;
+
+                var folderChildren = new List<GraphNode>(folder.ChildFolders.Count + folder.Members.Count);
+                for (int i = 0; i < folder.ChildFolders.Count; i++)
+                {
+                    var childFolder = folder.ChildFolders[i];
+                    if (NodeMatchesFilter(childFolder, Filter))
+                        folderChildren.Add(childFolder);
+                }
+                for (int i = 0; i < folder.Members.Count; i++)
+                {
+                    var member = folder.Members[i];
+                    if (NodeMatchesFilter(member, Filter))
+                        folderChildren.Add(member);
+                }
+                return folderChildren;
             }
 
             if (item is ModifiersFolderNode modsFolder)
@@ -519,7 +827,12 @@ namespace VirtualEditor.UI
             if (item is SceneFolderNode folder)
             {
                 if (string.IsNullOrEmpty(Filter))
-                    return folder.Members.Count > 0;
+                    return folder.ChildFolders.Count > 0 || folder.Members.Count > 0;
+                for (int i = 0; i < folder.ChildFolders.Count; i++)
+                {
+                    if (NodeMatchesFilter(folder.ChildFolders[i], Filter))
+                        return true;
+                }
                 for (int i = 0; i < folder.Members.Count; i++)
                 {
                     if (NodeMatchesFilter(folder.Members[i], Filter))
@@ -569,7 +882,7 @@ namespace VirtualEditor.UI
 
         public Tex2D? GetIcon(GraphNode item)
         {
-            if (item is SceneFolderNode) return ProceduralIcons.Folder;
+            if (item is SceneFolderNode) return ProceduralIcons.Layers;
             if (item is ModifiersFolderNode) return ProceduralIcons.Folder;
             if (item is ModifierProxyNode) return ProceduralIcons.Settings;
             if (item is SoundNode) return ProceduralIcons.Audio;
@@ -597,6 +910,11 @@ namespace VirtualEditor.UI
             {
                 if (folder.FolderKey.Contains(query, StringComparison.OrdinalIgnoreCase))
                     return true;
+                for (int i = 0; i < folder.ChildFolders.Count; i++)
+                {
+                    if (NodeMatchesFilter(folder.ChildFolders[i], query))
+                        return true;
+                }
                 return folder.Members.Any(m => NodeMatchesFilter(m, query));
             }
 
@@ -623,6 +941,7 @@ namespace VirtualEditor.UI
                     if (NodeMatchesFilter(folder, query))
                     {
                         SetExpanded(folder, true);
+                        AutoExpandMatching(folder.ChildFolders, query);
                         AutoExpandMatching(folder.Members, query);
                     }
                     continue;
@@ -789,15 +1108,15 @@ namespace VirtualEditor.UI
 
             _newFolderBtn = new TextButton
             {
-                Text = Loc.T("New Folder"),
+                Text = Loc.T("New Layer"),
                 Size = new Vector2(88, 24),
                 TextScale = 0.7f,
                 ShowBody = true,
-                Tooltip = Loc.T("Create an empty Scene Graph folder")
+                Tooltip = Loc.T("Create an empty Scene Graph layer")
             };
             _newFolderBtn.OnClick = () =>
             {
-                OpenFolderNamePopup(Loc.T("Create Folder"), "Folder", name =>
+                OpenFolderNamePopup(Loc.T("Create Layer"), "Layer", name =>
                 {
                     if (_provider.EnsureFolder(name))
                         _treeView.RequestRebuild();
@@ -866,7 +1185,7 @@ namespace VirtualEditor.UI
                 _contextMenu = new IVerticalMenu();
 
             _contextMenu.ClearChildren();
-            _contextMenu.AddItem(new IMenuItem(Loc.T("Select All in Folder"), () =>
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Select All in Layer"), () =>
             {
                 if (folder.Members.Count == 0)
                 {
@@ -880,17 +1199,29 @@ namespace VirtualEditor.UI
                 GameUI.ActiveContextMenu = null;
             }));
             _contextMenu.AddItem(new IMenuItem(
-                _provider.IsExpanded(folder) ? Loc.T("Collapse Folder") : Loc.T("Expand Folder"),
+                _provider.IsExpanded(folder) ? Loc.T("Collapse Layer") : Loc.T("Expand Layer"),
                 () =>
                 {
                     _provider.SetExpanded(folder, !_provider.IsExpanded(folder));
                     _treeView.RequestRebuild();
                     GameUI.ActiveContextMenu = null;
                 }));
-            _contextMenu.AddItem(new IMenuItem(Loc.T("Rename Folder"), () =>
+            _contextMenu.AddItem(new IMenuItem(Loc.T("New Nested Layer"), () =>
             {
                 GameUI.ActiveContextMenu = null;
-                OpenFolderNamePopup(Loc.T("Rename Folder"), folder.FolderKey, name =>
+                OpenFolderNamePopup(Loc.T("Create Layer"), "Layer", name =>
+                {
+                    if (_provider.EnsureFolder(name, folder.FolderKey))
+                    {
+                        _provider.SetExpanded(folder, true);
+                        _treeView.RequestRebuild();
+                    }
+                });
+            }));
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Rename Layer"), () =>
+            {
+                GameUI.ActiveContextMenu = null;
+                OpenFolderNamePopup(Loc.T("Rename Layer"), folder.FolderKey, name =>
                 {
                     if (_provider.RenameFolder(folder.FolderKey, name))
                         _treeView.RequestRebuild();
@@ -898,16 +1229,9 @@ namespace VirtualEditor.UI
             }));
             if (folder.Members.Count == 0)
             {
-                _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Folder"), () =>
+                _contextMenu.AddItem(new IMenuItem(Loc.T("Delete Layer"), () =>
                 {
-                    if (EditorGlobals.CurrentGraph?.SceneFolders != null)
-                    {
-                        string key = SceneGraphProvider.NormalizeFolderName(folder.FolderKey);
-                        EditorGlobals.CurrentGraph.SceneFolders.RemoveAll(f =>
-                            string.Equals(SceneGraphProvider.NormalizeFolderName(f), key, StringComparison.OrdinalIgnoreCase));
-                        EditorGlobals.CurrentGraph.IsDirty = true;
-                        EditorGlobals.CurrentGraph.BumpStructureVersion();
-                    }
+                    _provider.DeleteFolder(folder.FolderKey);
                     GameUI.ActiveContextMenu = null;
                     _haveGraphVersion = false;
                     _treeView.RequestRebuild();
@@ -935,10 +1259,10 @@ namespace VirtualEditor.UI
                     GameUI.ActiveContextMenu = null;
                 }));
             }
-            _contextMenu.AddItem(new IMenuItem(Loc.T("Create Folder Here"), () =>
+            _contextMenu.AddItem(new IMenuItem(Loc.T("Add to Layer…"), () =>
             {
                 GameUI.ActiveContextMenu = null;
-                OpenFolderNamePopup(Loc.T("Create Folder"), "Folder", name =>
+                OpenFolderNamePopup(Loc.T("Add to Layer"), "Layer", name =>
                 {
                     if (string.IsNullOrWhiteSpace(name) || EditorGlobals.CurrentGraph == null)
                         return;
@@ -1433,8 +1757,8 @@ namespace VirtualEditor.UI
                     }
                     else
                     {
-                        var interactionResult = GameNodeDropHelper.TryCreateInteractionFromScript(dragContent.FilePath);
-                        if (interactionResult.Success && interactionResult.Interaction != null)
+                        var logicResult = GameNodeDropHelper.TryCreateLogicFromScript(dragContent.FilePath);
+                        if (logicResult.Success && logicResult.Logic != null)
                         {
                             GraphNode? targetNode = null;
                             if (targetNodePath != null && EditorGlobals.CurrentGraph != null)
@@ -1444,12 +1768,12 @@ namespace VirtualEditor.UI
                             {
                                 GameNodeDropHelper.ShowError(OwnerUI,
                                     "No scene node found under the drop location.\n\n" +
-                                    "Drop interaction scripts directly onto a node in the scene tree.");
+                                    "Drop NodeLogic scripts directly onto a node in the scene tree.");
                                 return;
                             }
 
-                            targetNode.AddInteraction(interactionResult.Interaction);
-                            Console.WriteLine($"[SceneGraph] Added interaction {scriptName} to node {targetNode.Name} (interactions={targetNode.Interactions.Count})");
+                            targetNode.AddLogic(logicResult.Logic);
+                            Console.WriteLine($"[SceneGraph] Added NodeLogic {scriptName} to node {targetNode.Name} (logics={targetNode.Logics.Count})");
 
                             GlobalWindows.SceneView?.GameRenderer?.InvalidateCache();
                             GlobalWindows.SceneView?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
@@ -1460,8 +1784,8 @@ namespace VirtualEditor.UI
                         }
                         else
                         {
-                            var componentResult = GameNodeDropHelper.TryCreateComponentFromScript(dragContent.FilePath);
-                            if (componentResult.Success && componentResult.Component != null)
+                            var interactionResult = GameNodeDropHelper.TryCreateInteractionFromScript(dragContent.FilePath);
+                            if (interactionResult.Success && interactionResult.Interaction != null)
                             {
                                 GraphNode? targetNode = null;
                                 if (targetNodePath != null && EditorGlobals.CurrentGraph != null)
@@ -1471,46 +1795,77 @@ namespace VirtualEditor.UI
                                 {
                                     GameNodeDropHelper.ShowError(OwnerUI,
                                         "No scene node found under the drop location.\n\n" +
-                                        "Drop component scripts directly onto a node in the scene tree.");
+                                        "Drop interaction scripts directly onto a node in the scene tree.");
                                     return;
                                 }
 
-                                if (targetNode is not GameNode)
-                                    targetNode = UpgradeToGameNode(targetNode);
-
-                                targetNode.AddComponent(componentResult.Component);
-                                Console.WriteLine($"[SceneGraph] Added component {scriptName} to node {targetNode.Name}");
+                                targetNode.AddInteraction(interactionResult.Interaction);
+                                Console.WriteLine($"[SceneGraph] Added interaction {scriptName} to node {targetNode.Name} (interactions={targetNode.Interactions.Count})");
 
                                 GlobalWindows.SceneView?.GameRenderer?.InvalidateCache();
                                 GlobalWindows.SceneView?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
 
                                 EditorGlobals.PropertyTargetPinned = false;
-                                EditorGlobals.SetSelection(targetNode, targetNode, pinPropertyTarget: false);
+                                EditorGlobals.SetSelection((GraphNode)targetNode, targetNode, pinPropertyTarget: false);
                                 GlobalWindows.Properties?.ForceRefresh();
                             }
-                            else if (!graphResult.Success)
+                            else
                             {
-                                string msg =
-                                    $"'{scriptName}' is not a GameNode, NodeComponent, or NodeInteraction.\n\n" +
-                                    "Inherit GameNode to spawn a scene node, NodeComponent to attach a component, " +
-                                    "or NodeInteraction to attach an interaction (drop onto any scene-tree GraphNode).";
-                                if (!string.IsNullOrEmpty(graphResult.Error)
-                                    && graphResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
-                                    msg = graphResult.Error;
-                                else if (!string.IsNullOrEmpty(interactionResult.Error)
-                                    && interactionResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
-                                    msg = interactionResult.Error;
-                                else if (!string.IsNullOrEmpty(componentResult.Error)
-                                    && componentResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
-                                    msg = componentResult.Error;
-                                else if (!string.IsNullOrEmpty(graphResult.Error)
-                                    && graphResult.Error.Contains("Could not find class", StringComparison.Ordinal))
-                                    msg = graphResult.Error;
-                                GameNodeDropHelper.ShowError(OwnerUI, msg);
-                            }
-                            else if (!componentResult.Success)
-                            {
-                                GameNodeDropHelper.ShowError(OwnerUI, componentResult.Error);
+                                var componentResult = GameNodeDropHelper.TryCreateComponentFromScript(dragContent.FilePath);
+                                if (componentResult.Success && componentResult.Component != null)
+                                {
+                                    GraphNode? targetNode = null;
+                                    if (targetNodePath != null && EditorGlobals.CurrentGraph != null)
+                                        targetNode = SceneSerializer.FindNodeByPath(EditorGlobals.CurrentGraph, targetNodePath);
+
+                                    if (targetNode == null)
+                                    {
+                                        GameNodeDropHelper.ShowError(OwnerUI,
+                                            "No scene node found under the drop location.\n\n" +
+                                            "Drop component scripts directly onto a node in the scene tree.");
+                                        return;
+                                    }
+
+                                    if (targetNode is not GameNode)
+                                        targetNode = UpgradeToGameNode(targetNode);
+
+                                    targetNode.AddComponent(componentResult.Component);
+                                    Console.WriteLine($"[SceneGraph] Added component {scriptName} to node {targetNode.Name}");
+
+                                    GlobalWindows.SceneView?.GameRenderer?.InvalidateCache();
+                                    GlobalWindows.SceneView?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+
+                                    EditorGlobals.PropertyTargetPinned = false;
+                                    EditorGlobals.SetSelection(targetNode, targetNode, pinPropertyTarget: false);
+                                    GlobalWindows.Properties?.ForceRefresh();
+                                }
+                                else if (!graphResult.Success)
+                                {
+                                    string msg =
+                                        $"'{scriptName}' is not a GameNode, NodeLogic, NodeComponent, or NodeInteraction.\n\n" +
+                                        "Inherit GameNode to spawn a scene node, NodeLogic / NodeInteraction / NodeComponent " +
+                                        "to attach (drop onto any scene-tree GraphNode).";
+                                    if (!string.IsNullOrEmpty(graphResult.Error)
+                                        && graphResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
+                                        msg = graphResult.Error;
+                                    else if (!string.IsNullOrEmpty(logicResult.Error)
+                                        && logicResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
+                                        msg = logicResult.Error;
+                                    else if (!string.IsNullOrEmpty(interactionResult.Error)
+                                        && interactionResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
+                                        msg = interactionResult.Error;
+                                    else if (!string.IsNullOrEmpty(componentResult.Error)
+                                        && componentResult.Error.Contains("compilation failed", StringComparison.OrdinalIgnoreCase))
+                                        msg = componentResult.Error;
+                                    else if (!string.IsNullOrEmpty(graphResult.Error)
+                                        && graphResult.Error.Contains("Could not find class", StringComparison.Ordinal))
+                                        msg = graphResult.Error;
+                                    GameNodeDropHelper.ShowError(OwnerUI, msg);
+                                }
+                                else if (!componentResult.Success)
+                                {
+                                    GameNodeDropHelper.ShowError(OwnerUI, componentResult.Error);
+                                }
                             }
                         }
                     }
@@ -1767,6 +2122,11 @@ namespace VirtualEditor.UI
                 TextColor = new Vector4(0.62f, 0.65f, 0.72f, 1.0f)
             };
             root.AddChild(_hintLabel);
+        }
+
+        public void SetHint(string hint)
+        {
+            _hintLabel.Text = hint ?? "";
         }
 
         public void FocusInput()

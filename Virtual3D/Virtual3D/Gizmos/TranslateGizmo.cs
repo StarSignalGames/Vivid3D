@@ -61,7 +61,7 @@ namespace VirtualEditor.Gizmos
             if (RootNode == null)
                 return false;
 
-            // Mesh raycast against arrow / plane geometry — must be over the axis, not near it.
+            // Mesh raycast + modest screen-space pad (see GizmoPicker).
             if (!GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _)
                 || !GizmoPicker.TryMapTranslateHandle(handle, out string pickedAxis))
                 return false;

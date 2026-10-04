@@ -33,6 +33,7 @@ namespace VirtualEditor.UI
         private readonly IVBox _root;
         private readonly FolderBrowserInsetPanel _navPanel;
         private readonly PathBrowserToolBar _navBar;
+        private readonly BrowserChipsBar _chips;
         private readonly IButton _btnUp;
         private readonly IButton _btnRefresh;
         private readonly TextInput _pathInput;
@@ -133,6 +134,9 @@ namespace VirtualEditor.UI
             _navPanel.AddChild(_navBar);
             _root.AddChild(_navPanel);
 
+            _chips = new BrowserChipsBar(NavigateTo);
+            _root.AddChild(_chips.Panel);
+
             _bodyRow = new IHBox
             {
                 Interval = BodyPanelGap,
@@ -163,6 +167,8 @@ namespace VirtualEditor.UI
             };
             _folderList.OnFolderSelected = SelectFolder;
             _folderList.OnFolderActivated = NavigateTo;
+            _folderList.OnFolderContextMenu = (path, screenPos) =>
+                _chips.ShowFolderContextMenu(path, screenPos, OwnerUI);
             _folderPanel.AddChild(_folderList);
             _bodyRow.AddChild(_folderPanel);
 
@@ -277,6 +283,7 @@ namespace VirtualEditor.UI
 
             string start = ResolveInitialPath(_options.InitialPath);
             BuildSidebar();
+            _chips.Rebuild();
             NavigateTo(start);
         }
 
@@ -307,9 +314,12 @@ namespace VirtualEditor.UI
 
             float innerW = contentW - ContentPadH * 2f;
             float navBlockH = PathBrowserToolBar.BarHeight + PanelInset * 2f;
+            float chipsBlockH = _chips.IsVisible ? BrowserChipsBar.BarHeight + BrowserChipsBar.PanelInset * 2f : 0f;
+            int contentGaps = _chips.IsVisible ? 3 : 2;
             float bodyH = Math.Max(
                 120f,
-                h - navBlockH - BottomPanelHeight - _root.Padding.Y - _root.Padding.W - _root.Interval * 2f);
+                h - navBlockH - chipsBlockH - BottomPanelHeight
+                - _root.Padding.Y - _root.Padding.W - _root.Interval * contentGaps);
 
             _navPanel.Size = new Vector2(innerW, navBlockH);
             _navBar.Size = new Vector2(innerW - PanelInset * 2f, PathBrowserToolBar.BarHeight);
@@ -317,6 +327,8 @@ namespace VirtualEditor.UI
             _pathInput.Size = new Vector2(
                 Math.Max(160f, _navBar.Size.X - PathBrowserToolBar.PathFieldReserve),
                 28);
+
+            _chips.Layout(innerW);
 
             float folderW = Math.Max(200f, innerW - SidebarWidth - BodyPanelGap);
             _bodyRow.Size = new Vector2(innerW, bodyH);
@@ -898,6 +910,8 @@ namespace VirtualEditor.UI
         public string? SelectedFolderPath { get; set; }
         public Action<string>? OnFolderSelected { get; set; }
         public Action<string>? OnFolderActivated { get; set; }
+        /// <summary>Right-click on a listed folder (path, screen position).</summary>
+        public Action<string, Vector2>? OnFolderContextMenu { get; set; }
 
         private int _hoverIndex = -1;
 
@@ -1072,11 +1086,19 @@ namespace VirtualEditor.UI
         public override void OnMouseDown(MouseButton button)
         {
             base.OnMouseDown(button);
-            if (button != MouseButton.Left) return;
             if (LocalMouseHit.X >= ContentWidth) return;
 
             int hit = HitRow(LocalMouseHit);
             if (hit < 0) return;
+
+            if (button == MouseButton.Right)
+            {
+                Vector2 screen = GetAbsolutePosition() + LocalMouseHit;
+                OnFolderContextMenu?.Invoke(_entries[hit].Path, screen);
+                return;
+            }
+
+            if (button != MouseButton.Left) return;
 
             SelectedFolderPath = _entries[hit].Path;
             OnFolderSelected?.Invoke(_entries[hit].Path);

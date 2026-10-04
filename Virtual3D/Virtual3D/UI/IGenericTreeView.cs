@@ -61,6 +61,8 @@ namespace VirtualEditor.UI
         private bool _flatDirty = true;
         private readonly List<FlatRow> _flat = new();
         private readonly List<TreeRowPaint> _rowPaint = new();
+        /// <summary>DFS ancestor chain for GraphNode Vis/Phys/Update icon display (paint only).</summary>
+        private readonly List<(int Depth, bool Vis, bool Phys, bool Upd)> _gnDisplayStack = new();
         private T? _draggedItem;
         private Vector2 _dragStart;
         private bool _isDragging;
@@ -233,15 +235,78 @@ namespace VirtualEditor.UI
             _rowPaint.Clear();
             T? dragHover = null;
             if (GameUI.DragData != null && IsHovered)
+            {
                 dragHover = GetNodeAtPosition(GetHitLocalMouse());
+                // Layers may only nest under layers — suppress highlight on node rows.
+                if (GameUI.DragData is SceneFolderNode
+                    && dragHover is GraphNode hoverNode
+                    && hoverNode is not SceneFolderNode)
+                {
+                    dragHover = null;
+                }
+            }
 
-            for (int i = firstRow; i < lastRow; i++)
-                _rowPaint.Add(BuildRowPaint(_flat[i], i * RowHeight, font, dragHover));
+            // Scene Graph: seed ancestor Vis/Phys/Update from rows above the viewport so
+            // scrolled children still dim correctly without O(depth) walks per visible row.
+            if (typeof(T) == typeof(GraphNode))
+            {
+                _gnDisplayStack.Clear();
+                for (int i = 0; i < lastRow; i++)
+                {
+                    FlatRow row = _flat[i];
+                    while (_gnDisplayStack.Count > 0 && _gnDisplayStack[_gnDisplayStack.Count - 1].Depth >= row.Depth)
+                        _gnDisplayStack.RemoveAt(_gnDisplayStack.Count - 1);
+
+                    bool emit = i >= firstRow;
+                    if (row.Item is SceneFolderNode layer)
+                    {
+                        if (emit)
+                            _rowPaint.Add(BuildRowPaint(row, i * RowHeight, font, dragHover));
+                        continue;
+                    }
+
+                    if (row.Item is GraphNode node)
+                    {
+                        bool parentVis = _gnDisplayStack.Count == 0 || _gnDisplayStack[_gnDisplayStack.Count - 1].Vis;
+                        bool parentPhys = _gnDisplayStack.Count == 0 || _gnDisplayStack[_gnDisplayStack.Count - 1].Phys;
+                        bool parentUpd = _gnDisplayStack.Count == 0 || _gnDisplayStack[_gnDisplayStack.Count - 1].Upd;
+
+                        bool chainVis = parentVis && node.IsActive && node.IsVisible;
+                        bool chainPhys = parentPhys && node.PhysicsEnabled;
+                        bool chainUpd = parentUpd && node.UpdateEnabled;
+                        _gnDisplayStack.Add((row.Depth, chainVis, chainPhys, chainUpd));
+
+                        if (!emit)
+                            continue;
+
+                        var graph = node.Graph;
+                        bool dispVis = chainVis && (graph == null || graph.IsNodeLayerVisible(node));
+                        bool dispPhys = chainPhys && (graph == null || graph.IsNodeLayerPhysicsEnabled(node));
+                        bool dispUpd = chainUpd && (graph == null || graph.IsNodeLayerUpdateEnabled(node));
+                        _rowPaint.Add(BuildRowPaint(row, i * RowHeight, font, dragHover, dispVis, dispPhys, dispUpd));
+                        continue;
+                    }
+
+                    if (emit)
+                        _rowPaint.Add(BuildRowPaint(row, i * RowHeight, font, dragHover));
+                }
+            }
+            else
+            {
+                for (int i = firstRow; i < lastRow; i++)
+                    _rowPaint.Add(BuildRowPaint(_flat[i], i * RowHeight, font, dragHover));
+            }
 
             PaintRows(renderer, font);
         }
 
-        private TreeRowPaint BuildRowPaint(FlatRow row, float y, Virtual3D.Draw.Font? font, T? dragHover)
+        private static readonly Vector4 ToggleVisOn = new Vector4(0.35f, 0.65f, 1.0f, 1.0f);
+        private static readonly Vector4 TogglePhysOn = new Vector4(0.2f, 0.85f, 0.4f, 1.0f);
+        private static readonly Vector4 ToggleUpdOn = new Vector4(1.0f, 0.65f, 0.15f, 1.0f);
+        private static readonly Vector4 ToggleOff = new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+
+        private TreeRowPaint BuildRowPaint(FlatRow row, float y, Virtual3D.Draw.Font? font, T? dragHover,
+            bool? dispVis = null, bool? dispPhys = null, bool? dispUpd = null)
         {
             bool isDraggedOver = dragHover != null && AreItemsEqual(dragHover, row.Item);
             Vector4 textColor = GameUI.CurrentTheme.TreeViewTextColor;
@@ -277,22 +342,30 @@ namespace VirtualEditor.UI
                 TextColor = textColor
             };
 
-            if (row.Item is GraphNode node && node is not SceneFolderNode)
+            if (row.Item is SceneFolderNode layer)
             {
+                // Layer toggles: lit only when this layer and every ancestor are on (off wins).
                 paint.HasToggles = true;
                 paint.Vis = ProceduralIcons.Eye;
-                bool effectivelyVisible = GraphNode.IsEffectivelyVisible(node);
-                paint.VisColor = effectivelyVisible
-                    ? new Vector4(0.35f, 0.65f, 1.0f, 1.0f)
-                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                paint.VisColor = layer.EffectivelyVisible ? ToggleVisOn : ToggleOff;
                 paint.Phys = ProceduralIcons.Physics;
-                paint.PhysColor = node.PhysicsEnabled
-                    ? new Vector4(0.2f, 0.85f, 0.4f, 1.0f)
-                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
-                paint.Upd = ProceduralIcons.Play;
-                paint.UpdColor = node.UpdateEnabled
-                    ? new Vector4(1.0f, 0.65f, 0.15f, 1.0f)
-                    : new Vector4(0.3f, 0.3f, 0.35f, 0.4f);
+                paint.PhysColor = layer.EffectivelyPhysicsEnabled ? TogglePhysOn : ToggleOff;
+                paint.Upd = ProceduralIcons.GraphUpdate;
+                paint.UpdColor = layer.EffectivelyUpdateEnabled ? ToggleUpdOn : ToggleOff;
+            }
+            else if (row.Item is GraphNode node)
+            {
+                // Icons follow parent node + layer cascade dynamically; child flags stay as-is.
+                bool vis = dispVis ?? GraphNode.IsDisplayedVisible(node);
+                bool phys = dispPhys ?? GraphNode.IsDisplayedPhysicsEnabled(node);
+                bool upd = dispUpd ?? GraphNode.IsDisplayedUpdateEnabled(node);
+                paint.HasToggles = true;
+                paint.Vis = ProceduralIcons.Eye;
+                paint.VisColor = vis ? ToggleVisOn : ToggleOff;
+                paint.Phys = ProceduralIcons.Physics;
+                paint.PhysColor = phys ? TogglePhysOn : ToggleOff;
+                paint.Upd = ProceduralIcons.GraphUpdate;
+                paint.UpdColor = upd ? ToggleUpdOn : ToggleOff;
             }
 
             return paint;
@@ -512,9 +585,37 @@ namespace VirtualEditor.UI
 
                 if (clickedItem != null)
                 {
-                    if (clickedItem is SceneFolderNode)
+                    float localX = localMouse.X;
+
+                    // Layer root: toggle visibility / physics / graph-update for all members.
+                    if (clickedItem is SceneFolderNode layer)
                     {
-                        // Folder rows: expand chevron or click-to-toggle via OnItemSelected — no property toggles / drag.
+                        if (localX >= Size.X - 22 && localX < Size.X - 6)
+                        {
+                            layer.ToggleMembersUpdate();
+                            if (EditorGlobals.CurrentGraph != null)
+                                EditorGlobals.CurrentGraph.IsDirty = true;
+                            return;
+                        }
+
+                        if (localX >= Size.X - 42 && localX < Size.X - 26)
+                        {
+                            layer.ToggleMembersPhysics();
+                            if (EditorGlobals.CurrentGraph != null)
+                            {
+                                EditorGlobals.CurrentGraph.StructureDirty = true;
+                                EditorGlobals.CurrentGraph.InvalidateBVH();
+                                EditorGlobals.CurrentGraph.IsDirty = true;
+                            }
+                            return;
+                        }
+
+                        if (localX >= Size.X - 62 && localX < Size.X - 46)
+                        {
+                            layer.ToggleMembersVisible();
+                            return;
+                        }
+
                         if (clickedToggle)
                         {
                             Provider.SetExpanded(clickedItem, !Provider.IsExpanded(clickedItem));
@@ -531,7 +632,6 @@ namespace VirtualEditor.UI
 
                     if (clickedItem is GraphNode node)
                     {
-                        float localX = localMouse.X;
                         if (localX >= Size.X - 22 && localX < Size.X - 6)
                         {
                             node.UpdateEnabled = !node.UpdateEnabled;
@@ -590,17 +690,13 @@ namespace VirtualEditor.UI
 
             if (_isDragging && _draggedItem != null && GameUI.DragData == null)
             {
-                if (_draggedItem is SceneFolderNode)
-                {
-                    // Folder headers are not draggable.
-                    return;
-                }
-
                 if (Vector2.Distance(position, _dragStart) > 20.0f)
                 {
                     var item = _draggedItem;
                     int multiCount = 1;
-                    if (item is GraphNode draggedNode
+                    // Layers drag alone; multi-select applies only to real scene nodes.
+                    if (item is not SceneFolderNode
+                        && item is GraphNode draggedNode
                         && EditorGlobals.SelectedNodes.Count > 1
                         && EditorGlobals.SelectedNodes.Any(n => ReferenceEquals(n, draggedNode)))
                     {
@@ -864,10 +960,54 @@ namespace VirtualEditor.UI
             Walk(node);
         }
 
+        /// <summary>
+        /// Nest a layer under another layer, or clear nesting when dropped on empty space.
+        /// Layers cannot be dropped onto regular nodes.
+        /// </summary>
+        private bool TryNestSceneFolder(SceneFolderNode dragged, GraphNode? target)
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || Provider is not SceneGraphProvider provider)
+                return false;
+
+            // Explicit reject: layers may only nest under layers (or become top-level).
+            if (target != null && target is not SceneFolderNode)
+                return false;
+
+            if (target is SceneFolderNode parentFolder)
+            {
+                if (ReferenceEquals(dragged, parentFolder))
+                    return false;
+                if (!provider.SetFolderParent(dragged.FolderKey, parentFolder.FolderKey))
+                    return false;
+
+                provider.SetExpanded(parentFolder, true);
+            }
+            else
+            {
+                // Empty area → top-level layer.
+                if (!provider.SetFolderParent(dragged.FolderKey, null))
+                    return false;
+            }
+
+            graph.StructureDirty = true;
+            graph.IsDirty = true;
+            SetSelected((T)(object)dragged);
+            OnItemSelected?.Invoke((T)(object)dragged);
+            RequestRebuild();
+            return true;
+        }
+
         private bool TryReparentGraphNode(GraphNode dragged, GraphNode? target)
         {
             var graph = EditorGlobals.CurrentGraph;
-            if (graph == null || dragged is SceneFolderNode || IsSceneGraphNodeBlocked(dragged))
+            if (graph == null)
+                return false;
+
+            if (dragged is SceneFolderNode draggedFolder)
+                return TryNestSceneFolder(draggedFolder, target);
+
+            if (IsSceneGraphNodeBlocked(dragged))
                 return false;
 
             // Drop onto a folder header → assign FolderName and keep/make root (no transform parent).

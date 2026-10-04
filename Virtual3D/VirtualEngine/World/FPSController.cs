@@ -340,7 +340,7 @@ namespace Virtual3D.World
             // GraphNode.Update returns early when inactive/hidden, but subclass code after
             // base.Update would still run — stay fully inert so deactivated FPS cannot
             // touch cameras, physics yaw, or eye height during cinematic sequences.
-            if (!IsActive || !IsEffectivelyVisible(this) || !UpdateEnabled)
+            if (!IsActive || !IsEffectivelyVisible(this) || !IsEffectivelyUpdateEnabled(this))
                 return;
 
             // Cinematic owns the view — no setup/look/move (body stays put for restore).
@@ -747,6 +747,6 @@ namespace Virtual3D.World
 
         /// <summary>True when this controller should drive gameplay (active, visible, not mid-cine).</summary>
         public bool CanDriveGameplay =>
-            IsActive && IsEffectivelyVisible(this) && UpdateEnabled && !GameCine.IsAnyPlaying;
+            IsActive && IsEffectivelyVisible(this) && IsEffectivelyUpdateEnabled(this) && !GameCine.IsAnyPlaying;
     }
 }

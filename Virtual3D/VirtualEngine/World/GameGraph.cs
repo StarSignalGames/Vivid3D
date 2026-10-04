@@ -508,7 +508,11 @@ namespace Virtual3D.World
             set
             {
                 if (value)
+                {
                     StructureVersion++;
+                    // Reparent / add-remove / visibility structure — drop cached IsEffectivelyVisible.
+                    InvalidateEffectiveVisibilityCache();
+                }
                 _structureDirty = value;
             }
         }
@@ -535,6 +539,259 @@ namespace Virtual3D.World
         /// <see cref="GraphNode.FolderName"/>; this list preserves folders with no members yet.
         /// </summary>
         public List<string> SceneFolders { get; set; } = new List<string>();
+
+        /// <summary>
+        /// Nested layer parents: child layer key → parent layer key.
+        /// Missing / empty parent means the layer is top-level in the Scene Graph.
+        /// Keys match <see cref="SceneFolders"/> / <see cref="GraphNode.FolderName"/> (case-insensitive).
+        /// </summary>
+        public Dictionary<string, string> SceneFolderParents { get; set; } =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Per-layer render enable (Scene Graph eye). Missing key = true.
+        /// Effective state ANDs this with every ancestor layer (off wins).
+        /// </summary>
+        public Dictionary<string, bool> SceneFolderVisible { get; set; } =
+            new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Per-layer physics enable. Missing key = true. Off wins up the nest chain.
+        /// </summary>
+        public Dictionary<string, bool> SceneFolderPhysicsEnabled { get; set; } =
+            new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Per-layer update enable. Missing key = true. Off wins up the nest chain.
+        /// </summary>
+        public Dictionary<string, bool> SceneFolderUpdateEnabled { get; set; } =
+            new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        private static string NormalizeLayerKey(string? folder)
+            => string.IsNullOrWhiteSpace(folder) ? "" : folder.Trim();
+
+        private static bool GetLayerFlag(Dictionary<string, bool>? map, string key, bool defaultValue = true)
+        {
+            if (map == null || string.IsNullOrEmpty(key))
+                return defaultValue;
+            return map.TryGetValue(key, out bool value) ? value : defaultValue;
+        }
+
+        private static void SetLayerFlag(Dictionary<string, bool> map, string key, bool value)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            if (value)
+                map.Remove(key); // absent = true
+            else
+                map[key] = false;
+        }
+
+        public bool GetFolderVisible(string? folderKey)
+            => GetLayerFlag(SceneFolderVisible, NormalizeLayerKey(folderKey));
+
+        public bool GetFolderPhysicsEnabled(string? folderKey)
+            => GetLayerFlag(SceneFolderPhysicsEnabled, NormalizeLayerKey(folderKey));
+
+        public bool GetFolderUpdateEnabled(string? folderKey)
+            => GetLayerFlag(SceneFolderUpdateEnabled, NormalizeLayerKey(folderKey));
+
+        public void SetFolderVisible(string? folderKey, bool value)
+        {
+            SetLayerFlag(SceneFolderVisible ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                NormalizeLayerKey(folderKey), value);
+            InvalidateLayerEffectiveCache();
+        }
+
+        public void SetFolderPhysicsEnabled(string? folderKey, bool value)
+        {
+            SetLayerFlag(SceneFolderPhysicsEnabled ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                NormalizeLayerKey(folderKey), value);
+            InvalidateLayerEffectiveCache();
+        }
+
+        public void SetFolderUpdateEnabled(string? folderKey, bool value)
+        {
+            SetLayerFlag(SceneFolderUpdateEnabled ??= new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase),
+                NormalizeLayerKey(folderKey), value);
+            InvalidateLayerEffectiveCache();
+        }
+
+        /// <summary>Call after mutating <see cref="SceneFolderParents"/> or replacing layer flag maps.</summary>
+        public void InvalidateLayerEffectiveCache()
+        {
+            _layerEffSerial++;
+            InvalidateEffectiveVisibilityCache();
+        }
+
+        /// <summary>
+        /// Bumped when node active/visible/reparent/layer flags change.
+        /// <see cref="GraphNode.IsEffectivelyVisible"/> caches against this serial.
+        /// </summary>
+        public int EffectiveVisibilitySerial { get; private set; }
+
+        public void InvalidateEffectiveVisibilityCache() => EffectiveVisibilitySerial++;
+
+        private int _layerEffSerial;
+        private int _layerEffBuilt = -1;
+        private Dictionary<string, LayerEffectiveFlags>? _layerEffCache;
+        private readonly HashSet<string> _layerWalkSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _layerEffKeyScratch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private struct LayerEffectiveFlags
+        {
+            public bool Vis;
+            public bool Phys;
+            public bool Upd;
+        }
+
+        /// <summary>
+        /// Walks <paramref name="folderKey"/> and every parent layer; returns false if any is off.
+        /// Results are cached until layer flags / parents change.
+        /// </summary>
+        public bool IsFolderEffectivelyVisible(string? folderKey)
+            => GetCachedLayerEffective(folderKey).Vis;
+
+        public bool IsFolderEffectivelyPhysicsEnabled(string? folderKey)
+            => GetCachedLayerEffective(folderKey).Phys;
+
+        public bool IsFolderEffectivelyUpdateEnabled(string? folderKey)
+            => GetCachedLayerEffective(folderKey).Upd;
+
+        private LayerEffectiveFlags GetCachedLayerEffective(string? folderKey)
+        {
+            string key = NormalizeLayerKey(folderKey);
+            if (string.IsNullOrEmpty(key))
+                return new LayerEffectiveFlags { Vis = true, Phys = true, Upd = true };
+
+            EnsureLayerEffectiveCache();
+            if (_layerEffCache!.TryGetValue(key, out var cached))
+                return cached;
+
+            // Unregistered folder name: compute once and remember.
+            var computed = new LayerEffectiveFlags
+            {
+                Vis = WalkLayerFlagEffective(key, SceneFolderVisible),
+                Phys = WalkLayerFlagEffective(key, SceneFolderPhysicsEnabled),
+                Upd = WalkLayerFlagEffective(key, SceneFolderUpdateEnabled)
+            };
+            _layerEffCache[key] = computed;
+            return computed;
+        }
+
+        private void EnsureLayerEffectiveCache()
+        {
+            if (_layerEffCache != null && _layerEffBuilt == _layerEffSerial)
+                return;
+
+            _layerEffBuilt = _layerEffSerial;
+            _layerEffCache ??= new Dictionary<string, LayerEffectiveFlags>(StringComparer.OrdinalIgnoreCase);
+            _layerEffCache.Clear();
+
+            _layerEffKeyScratch.Clear();
+            void AddKey(string? raw)
+            {
+                string k = NormalizeLayerKey(raw);
+                if (!string.IsNullOrEmpty(k))
+                    _layerEffKeyScratch.Add(k);
+            }
+
+            if (SceneFolders != null)
+            {
+                for (int i = 0; i < SceneFolders.Count; i++)
+                    AddKey(SceneFolders[i]);
+            }
+            if (SceneFolderParents != null)
+            {
+                foreach (var kv in SceneFolderParents)
+                {
+                    AddKey(kv.Key);
+                    AddKey(kv.Value);
+                }
+            }
+            if (SceneFolderVisible != null)
+            {
+                foreach (var kv in SceneFolderVisible)
+                    AddKey(kv.Key);
+            }
+            if (SceneFolderPhysicsEnabled != null)
+            {
+                foreach (var kv in SceneFolderPhysicsEnabled)
+                    AddKey(kv.Key);
+            }
+            if (SceneFolderUpdateEnabled != null)
+            {
+                foreach (var kv in SceneFolderUpdateEnabled)
+                    AddKey(kv.Key);
+            }
+
+            foreach (var key in _layerEffKeyScratch)
+            {
+                _layerEffCache[key] = new LayerEffectiveFlags
+                {
+                    Vis = WalkLayerFlagEffective(key, SceneFolderVisible),
+                    Phys = WalkLayerFlagEffective(key, SceneFolderPhysicsEnabled),
+                    Upd = WalkLayerFlagEffective(key, SceneFolderUpdateEnabled)
+                };
+            }
+        }
+
+        private bool WalkLayerFlagEffective(string folderKey, Dictionary<string, bool>? map)
+        {
+            string cur = folderKey;
+            _layerWalkSeen.Clear();
+            while (!string.IsNullOrEmpty(cur) && _layerWalkSeen.Add(cur))
+            {
+                if (!GetLayerFlag(map, cur))
+                    return false;
+
+                if (SceneFolderParents == null
+                    || !SceneFolderParents.TryGetValue(cur, out var parentRaw))
+                    break;
+                cur = NormalizeLayerKey(parentRaw);
+            }
+            return true;
+        }
+
+        /// <summary>Layer chain for a node: its <see cref="GraphNode.FolderName"/> and ancestors.</summary>
+        public bool IsNodeLayerVisible(GraphNode? node)
+        {
+            if (node == null) return true;
+            string key = NormalizeLayerKey(node.FolderName);
+            return string.IsNullOrEmpty(key) || IsFolderEffectivelyVisible(key);
+        }
+
+        public bool IsNodeLayerPhysicsEnabled(GraphNode? node)
+        {
+            if (node == null) return true;
+            string key = NormalizeLayerKey(node.FolderName);
+            return string.IsNullOrEmpty(key) || IsFolderEffectivelyPhysicsEnabled(key);
+        }
+
+        public bool IsNodeLayerUpdateEnabled(GraphNode? node)
+        {
+            if (node == null) return true;
+            string key = NormalizeLayerKey(node.FolderName);
+            return string.IsNullOrEmpty(key) || IsFolderEffectivelyUpdateEnabled(key);
+        }
+
+        /// <summary>Child layer keys that list <paramref name="parentKey"/> as parent.</summary>
+        public List<string> GetChildFolderKeys(string? parentKey)
+        {
+            var result = new List<string>();
+            string parent = NormalizeLayerKey(parentKey);
+            if (string.IsNullOrEmpty(parent) || SceneFolderParents == null)
+                return result;
+            foreach (var kv in SceneFolderParents)
+            {
+                if (string.Equals(NormalizeLayerKey(kv.Value), parent, StringComparison.OrdinalIgnoreCase))
+                {
+                    string child = NormalizeLayerKey(kv.Key);
+                    if (!string.IsNullOrEmpty(child))
+                        result.Add(child);
+                }
+            }
+            return result;
+        }
 
         /// <summary>Display name shown on loading screens (Tools â†’ Scene Settings).</summary>
         [ShowInEditor]
@@ -1201,7 +1458,7 @@ namespace Virtual3D.World
 
     private bool TryCreatePhysicsBody(GraphNode node)
     {
-        if (!node.IsActive || !node.PhysicsEnabled || node.PhysicsType == PhysicsType.None || BodyInterface.IsNull)
+        if (!node.IsActive || !GraphNode.IsEffectivelyPhysicsEnabled(node) || node.PhysicsType == PhysicsType.None || BodyInterface.IsNull)
         {
             return false;
         }
@@ -1485,17 +1742,29 @@ namespace Virtual3D.World
     }
 
     /// <summary>
-    /// Rebuild world matrices for every root (full parent chain). Call after interactions
+    /// Rebuild world matrices for dirty roots (full parent chain). Call after interactions
     /// or immediately before interaction aim so pick matches the drawn pose.
     /// </summary>
     public void RefreshPickWorldTransforms()
     {
         foreach (var root in Roots)
         {
-            if (root != null)
+            if (root == null) continue;
+            if (root.HasMoved)
                 root.UpdateWorldTransform(Matrix4.Identity);
         }
         _scenePick?.InvalidateStructure();
+    }
+
+    private bool AnyRootHasMoved()
+    {
+        for (int i = 0; i < Roots.Count; i++)
+        {
+            GraphNode? root = Roots[i];
+            if (root != null && (root.HasMoved || root.BVHDirty))
+                return true;
+        }
+        return false;
     }
 
     private ScenePickSystem EnsureScenePick()
@@ -1535,7 +1804,7 @@ namespace Virtual3D.World
             RefreshPickWorldTransforms();
             EnsureScenePick().InvalidateStructure();
         }
-        else
+        else if (AnyRootHasMoved())
         {
             // Keep WorldMatrix current for movers without full rebuild.
             RefreshPickWorldTransforms();
@@ -1819,7 +2088,7 @@ namespace Virtual3D.World
             // Ladder climb owns the node pose. The kinematic body stays at the
             // mount point, and copying it back would snap the jump to that spot.
             bool climbOwnsPose = node is FPSController climbing && climbing.IsClimbing;
-            if (!climbOwnsPose && node.PhysicsEnabled && node.PhysicsType != PhysicsType.None && node.PhysicsBodyID.HasValue && !node.IsStatic && node.PhysicsType != PhysicsType.TriMesh && node.PhysicsType != PhysicsType.Terrain)
+            if (!climbOwnsPose && GraphNode.IsEffectivelyPhysicsEnabled(node) && node.PhysicsType != PhysicsType.None && node.PhysicsBodyID.HasValue && !node.IsStatic && node.PhysicsType != PhysicsType.TriMesh && node.PhysicsType != PhysicsType.Terrain)
             {
                 if (!BodyInterface.IsNull)
                 {
@@ -1967,16 +2236,25 @@ namespace Virtual3D.World
             SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].Update(dt));
             Profiler.EndSampleIfCapturing("CPU: GraphNode.Update");
 
-            // Parents (starship, missiles, â€¦) often call base.Update() first â€” children
-            // tick at the old pose â€” then move. Refresh world matrices so attachments
+            // Parents (starship, missiles, …) often call base.Update() first — children
+            // tick at the old pose — then move. Refresh world matrices so attachments
             // (Particle FX, lights, audio) match the parent that was just drawn to ECS.
+            // Skip static roots (HasMoved bubbles from any descendant MarkTransformDirty).
             Profiler.BeginSampleIfCapturing("CPU: UpdateWorldTransform");
             CopyRootsSnapshot();
-            SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].UpdateWorldTransform(Matrix4.Identity));
+            SceneGraphParallel.For(_rootsSnapshot.Count, i =>
+            {
+                GraphNode? root = _rootsSnapshot[i];
+                if (root == null) return;
+                if (root.HasMoved)
+                    root.UpdateWorldTransform(Matrix4.Identity);
+                else if (root.Moving)
+                    root.TickMotionStateRecursive();
+            });
             Profiler.EndSampleIfCapturing("CPU: UpdateWorldTransform");
 
-            // Tick NodeInteractions while playing â€” independent of GraphNode.Update so
-            // UpdateEnabled / child exceptions cannot skip FanInteraction etc.
+            // Tick NodeInteractions / NodeLogic while playing — independent of GraphNode.Update so
+            // UpdateEnabled / child exceptions cannot skip FanInteraction / user logics etc.
             if (State == GraphState.Playing)
             {
                 Profiler.BeginSampleIfCapturing("CPU: NodeInteractions");
@@ -1984,11 +2262,20 @@ namespace Virtual3D.World
                 SceneGraphParallel.For(_rootsSnapshot.Count, i => TickInteractionsRecursive(_rootsSnapshot[i], dt));
                 Profiler.EndSampleIfCapturing("CPU: NodeInteractions");
 
-                // Interactions (crate lid tween, fans, …) only write Local/Euler.
-                // Refresh world matrices, then push scripted poses into Jolt so
-                // NarrowPhaseQuery picks (and collisions) match the drawn lid / door.
+                Profiler.BeginSampleIfCapturing("CPU: NodeLogics");
                 CopyRootsSnapshot();
-                SceneGraphParallel.For(_rootsSnapshot.Count, i => _rootsSnapshot[i].UpdateWorldTransform(Matrix4.Identity));
+                SceneGraphParallel.For(_rootsSnapshot.Count, i => TickLogicsRecursive(_rootsSnapshot[i], dt));
+                Profiler.EndSampleIfCapturing("CPU: NodeLogics");
+
+                // Interactions (crate lid tween, fans, …) only write Local/Euler.
+                // Refresh world matrices for movers, then push scripted poses into Jolt.
+                CopyRootsSnapshot();
+                SceneGraphParallel.For(_rootsSnapshot.Count, i =>
+                {
+                    GraphNode? root = _rootsSnapshot[i];
+                    if (root != null && root.HasMoved)
+                        root.UpdateWorldTransform(Matrix4.Identity);
+                });
                 // Jolt BodyInterface is not multi-writer safe — keep transform push serial.
                 if (!BodyInterface.IsNull)
                 {
@@ -2039,6 +2326,14 @@ namespace Virtual3D.World
             SceneGraphParallel.ForGraphChildren(node.Children, child => TickInteractionsRecursive(child, dt));
         }
 
+        private static void TickLogicsRecursive(GraphNode node, float dt)
+        {
+            if (!GraphNode.IsEffectivelyVisible(node)) return;
+
+            node.TickLogics(dt);
+            SceneGraphParallel.ForGraphChildren(node.Children, child => TickLogicsRecursive(child, dt));
+        }
+
         /// <summary>
         /// After scripted / interaction pose changes, push WorldMatrix into Jolt so
         /// ScenePick (Jolt backend) and collisions match the rendered mesh.
@@ -2051,7 +2346,7 @@ namespace Virtual3D.World
         private void SyncMovedPhysicsBodiesRecursive(GraphNode node)
         {
             if (node.PhysicsBodyID.HasValue
-                && node.PhysicsEnabled
+                && GraphNode.IsEffectivelyPhysicsEnabled(node)
                 && node.PhysicsType != PhysicsType.None
                 && node.PhysicsType != PhysicsType.Terrain
                 && node.HasMoved)
@@ -2126,19 +2421,18 @@ namespace Virtual3D.World
             if (_animationMatricesInProgress)
                 return;
 
-            bool fullRefresh = !_animationMatricesFresh;
-            bool worldRefresh = fullRefresh;
-            if (!worldRefresh)
+            // Bone/BVH refresh when BeginSimulationFrame cleared the latch — independent of
+            // world walks. World matrices only when a root (or gizmo) actually moved.
+            bool boneRefresh = !_animationMatricesFresh;
+            bool worldRefresh = false;
+            foreach (var root in Roots)
             {
-                foreach (var root in Roots)
+                if (root == null)
+                    continue;
+                if (root.HasMoved || root.BVHDirty)
                 {
-                    if (root == null)
-                        continue;
-                    if (root.HasMoved || root.BVHDirty)
-                    {
-                        worldRefresh = true;
-                        break;
-                    }
+                    worldRefresh = true;
+                    break;
                 }
             }
 
@@ -2156,7 +2450,7 @@ namespace Virtual3D.World
                         break;
                     }
                 }
-                if (!gizmoOnlyRefresh)
+                if (!gizmoOnlyRefresh && !boneRefresh)
                     return;
             }
 
@@ -2166,13 +2460,16 @@ namespace Virtual3D.World
                 bool motionDirty = false;
                 if (worldRefresh)
                 {
-                    // 1. World matrices: parent→child within a root (UpdateWorldTransform may
-                    // fan out siblings). Independent roots run in Parallel via SceneGraphParallel.
+                    // 1. World matrices: only dirty roots (HasMoved bubbles from descendants).
                     CopyRootsSnapshot();
                     SceneGraphParallel.For(_rootsSnapshot.Count, i =>
                     {
                         GraphNode? root = _rootsSnapshot[i];
-                        root?.UpdateWorldTransform(Matrix4.Identity);
+                        if (root == null) return;
+                        if (root.HasMoved || root.BVHDirty)
+                            root.UpdateWorldTransform(Matrix4.Identity);
+                        else if (root.Moving)
+                            root.TickMotionStateRecursive();
                     });
                     for (int ri = 0; ri < _rootsSnapshot.Count; ri++)
                     {
@@ -2192,18 +2489,18 @@ namespace Virtual3D.World
 
                 foreach (var root in GizmoRoots)
                 {
-                    root?.UpdateWorldTransform(Matrix4.Identity);
+                    if (root != null && (root.HasMoved || gizmoOnlyRefresh))
+                        root.UpdateWorldTransform(Matrix4.Identity);
                 }
 
-                if (gizmoOnlyRefresh)
+                if (gizmoOnlyRefresh && !boneRefresh && !worldRefresh)
                 {
                     _animationMatricesFresh = true;
                     return;
                 }
 
-                // Gizmo drags only need LocalPosition → WorldMatrix for BakeToECS.
-                // A full bone/BVH pass here used to overlap an in-flight record (0xC0000409).
-                if (fullRefresh)
+                // Bone/BVH when the simulation frame latch was cleared (or structure motion).
+                if (boneRefresh || motionDirty)
                 {
                     if (_bvhNeedsRebuild || motionDirty)
                     {
@@ -2213,24 +2510,27 @@ namespace Virtual3D.World
                             RefitBVHAfterMotion();
                     }
 
-                    var boneComps = SnapshotAllRenderables();
-                    bool anySkeletal = false;
-                    for (int i = 0; i < boneComps.Count; i++)
+                    if (boneRefresh)
                     {
-                        if (boneComps[i] is SkeletalMeshComponent)
+                        var boneComps = SnapshotAllRenderables();
+                        bool anySkeletal = false;
+                        for (int i = 0; i < boneComps.Count; i++)
                         {
-                            anySkeletal = true;
-                            break;
+                            if (boneComps[i] is SkeletalMeshComponent)
+                            {
+                                anySkeletal = true;
+                                break;
+                            }
                         }
-                    }
-                    if (anySkeletal)
-                    {
-                        int boneN = boneComps.Count;
-                        CpuParallel.ForGraphOrRender(boneN, i =>
+                        if (anySkeletal)
                         {
-                            if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
-                                skeletalMesh.UpdateBoneMatrices();
-                        });
+                            int boneN = boneComps.Count;
+                            CpuParallel.ForGraphOrRender(boneN, i =>
+                            {
+                                if (boneComps[i] is SkeletalMeshComponent skeletalMesh)
+                                    skeletalMesh.UpdateBoneMatrices();
+                            });
+                        }
                     }
                 }
 
@@ -2259,10 +2559,16 @@ namespace Virtual3D.World
             SceneGraphParallel.For(_rootsSnapshot.Count, i =>
             {
                 GraphNode? root = _rootsSnapshot[i];
-                root?.UpdateWorldTransform(Matrix4.Identity);
+                if (root == null) return;
+                if (root.HasMoved)
+                    root.UpdateWorldTransform(Matrix4.Identity);
             });
 
-            RebuildBVH();
+            if (StructureDirty || BVH.Root == null || _bvhNeedsRebuild)
+                RebuildBVH();
+            else
+                RefitBVHAfterMotion();
+
             BVH.TraverseFrustum(frustum, comp =>
             {
                 GraphNode? owner = comp.Owner;
@@ -2659,6 +2965,13 @@ namespace Virtual3D.World
 
             if (component is StaticMeshComponent smc)
             {
+                ref var r = ref ecs.Renderables[component.EntityID];
+                // Moving settle can change without HasMoved — always keep the flag current.
+                r.IsMoving = smc.Owner.Moving;
+
+                if (!smc.Owner.HasMoved && !structureDirty)
+                    return;
+
                 if (smc.Owner.HasMoved)
                 {
                     ref var transform = ref ecs.Transforms[component.EntityID];
@@ -2666,7 +2979,6 @@ namespace Virtual3D.World
                     transform.WorldMatrix = smc.Owner.WorldMatrix;
                     transform.IsDirty = true;
                 }
-                ref var r = ref ecs.Renderables[component.EntityID];
                 r.Material = smc.Material;
                 r.RaytracedMaterial = smc.RaytracedMaterial;
                 r.Mesh = smc.Mesh;
@@ -2674,7 +2986,6 @@ namespace Virtual3D.World
                 r.UseODO = smc.Owner.UseODO;
                 r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
                 r.IsSkeletal = false;
-                r.IsMoving = smc.Owner.Moving;
                 r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
                 r.SkeletalComp = null;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
@@ -2685,6 +2996,7 @@ namespace Virtual3D.World
 
             if (component is SkeletalMeshComponent sk)
             {
+                // Skeletal AABBs depend on bone poses (may animate without root HasMoved).
                 GraphNode skRoot = MeshPickUtility.GetPickRoot(sk);
                 Matrix4 skWorld = skRoot.WorldMatrix;
                 ref var transform = ref ecs.Transforms[component.EntityID];

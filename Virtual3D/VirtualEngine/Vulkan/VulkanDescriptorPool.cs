@@ -10,6 +10,7 @@ namespace Virtual3D.Vulkan
         private readonly object _gate = new();
         private readonly List<PoolBucket> _buckets = new();
         private uint _nextBucketCapacity;
+        private readonly uint _descriptorsPerSet;
 
         private sealed class PoolBucket
         {
@@ -28,9 +29,14 @@ namespace Virtual3D.Vulkan
             }
         }
 
-        public VulkanDescriptorPool(Draw.VulkanRTContext ctx, uint maxSets = 8192)
+        /// <param name="descriptorsPerSet">
+        /// Combined-image-sampler bindings per allocated set (e.g. 3 for YUV video).
+        /// Pool descriptor counts are sized as <c>maxSets * descriptorsPerSet</c>.
+        /// </param>
+        public VulkanDescriptorPool(Draw.VulkanRTContext ctx, uint maxSets = 8192, uint descriptorsPerSet = 1)
         {
             _ctx = ctx;
+            _descriptorsPerSet = Math.Max(1u, descriptorsPerSet);
             _nextBucketCapacity = Math.Max(256u, maxSets);
             AddBucket(_nextBucketCapacity);
         }
@@ -183,7 +189,7 @@ namespace Virtual3D.Vulkan
             var poolSize = new DescriptorPoolSize
             {
                 Type = DescriptorType.CombinedImageSampler,
-                DescriptorCount = capacity
+                DescriptorCount = capacity * _descriptorsPerSet
             };
 
             var poolInfo = new DescriptorPoolCreateInfo

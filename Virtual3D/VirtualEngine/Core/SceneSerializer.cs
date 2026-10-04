@@ -138,10 +138,20 @@ namespace Virtual3D.Core
             /// Viewport visibility. Null on legacy scenes (treat as true).
             /// </summary>
             public bool? IsVisible { get; set; }
+            /// <summary>
+            /// When false, no physics body is created. Null on legacy scenes (treat as true).
+            /// </summary>
+            public bool? PhysicsEnabled { get; set; }
+            /// <summary>
+            /// When false, OnUpdate is skipped. Null on legacy scenes (treat as true).
+            /// </summary>
+            public bool? UpdateEnabled { get; set; }
 
             public Dictionary<string, object> Properties { get; set; } = new Dictionary<string, object>();
             public List<ComponentData> Components { get; set; } = new List<ComponentData>();
             public List<ComponentData> Interactions { get; set; } = new List<ComponentData>();
+            /// <summary>End-user <see cref="NodeLogic"/> scripts attached to the node.</summary>
+            public List<ComponentData> Logics { get; set; } = new List<ComponentData>();
             public List<ModifierData> Modifiers { get; set; } = new List<ModifierData>();
             public List<NodeData> Children { get; set; } = new List<NodeData>();
             /// <summary>
@@ -331,6 +341,14 @@ namespace Virtual3D.Core
             public List<string>? CollapsedFolders { get; set; }
             /// <summary>All Scene Graph folder names, including empty folders.</summary>
             public List<string>? SceneFolders { get; set; }
+            /// <summary>Child layer → parent layer nesting (empty/missing = top-level).</summary>
+            public Dictionary<string, string>? SceneFolderParents { get; set; }
+            /// <summary>Per-layer render enable; omit or true = on. Only false entries need persist.</summary>
+            public Dictionary<string, bool>? SceneFolderVisible { get; set; }
+            /// <summary>Per-layer physics enable; omit or true = on.</summary>
+            public Dictionary<string, bool>? SceneFolderPhysicsEnabled { get; set; }
+            /// <summary>Per-layer update enable; omit or true = on.</summary>
+            public Dictionary<string, bool>? SceneFolderUpdateEnabled { get; set; }
             public List<NodeData> Roots { get; set; } = new List<NodeData>();
         }
 
@@ -1050,6 +1068,101 @@ namespace Virtual3D.Core
         private static string NormalizeFolderKey(string? folder)
             => string.IsNullOrWhiteSpace(folder) ? "" : folder.Trim();
 
+        private static Dictionary<string, string>? CollectSceneFolderParents(GameGraph graph)
+        {
+            if (graph.SceneFolderParents == null || graph.SceneFolderParents.Count == 0)
+                return null;
+
+            var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (graph.SceneFolders != null)
+            {
+                foreach (var f in graph.SceneFolders)
+                {
+                    string key = NormalizeFolderKey(f);
+                    if (!string.IsNullOrEmpty(key))
+                        folders.Add(key);
+                }
+            }
+
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in graph.SceneFolderParents)
+            {
+                string child = NormalizeFolderKey(kv.Key);
+                string parent = NormalizeFolderKey(kv.Value);
+                if (string.IsNullOrEmpty(child) || string.IsNullOrEmpty(parent))
+                    continue;
+                if (string.Equals(child, parent, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (folders.Count > 0 && (!folders.Contains(child) || !folders.Contains(parent)))
+                    continue;
+                result[child] = parent;
+            }
+
+            return result.Count > 0 ? result : null;
+        }
+
+        private static void ApplySceneFolderParents(GameGraph graph, Dictionary<string, string>? parents)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (parents != null)
+            {
+                foreach (var kv in parents)
+                {
+                    string child = NormalizeFolderKey(kv.Key);
+                    string parent = NormalizeFolderKey(kv.Value);
+                    if (string.IsNullOrEmpty(child) || string.IsNullOrEmpty(parent))
+                        continue;
+                    if (string.Equals(child, parent, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    map[child] = parent;
+                }
+            }
+            graph.SceneFolderParents = map;
+            graph.InvalidateLayerEffectiveCache();
+        }
+
+        private static Dictionary<string, bool>? CollectSceneFolderBoolFlags(Dictionary<string, bool>? map)
+        {
+            if (map == null || map.Count == 0)
+                return null;
+            var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in map)
+            {
+                string key = NormalizeFolderKey(kv.Key);
+                if (string.IsNullOrEmpty(key))
+                    continue;
+                // Persist only off flags (on is the default).
+                if (!kv.Value)
+                    result[key] = false;
+            }
+            return result.Count > 0 ? result : null;
+        }
+
+        private static void ApplySceneFolderBoolFlags(GameGraph graph, Dictionary<string, bool>? visible,
+            Dictionary<string, bool>? physics, Dictionary<string, bool>? update)
+        {
+            graph.SceneFolderVisible = ApplyBoolFlagMap(visible);
+            graph.SceneFolderPhysicsEnabled = ApplyBoolFlagMap(physics);
+            graph.SceneFolderUpdateEnabled = ApplyBoolFlagMap(update);
+            graph.InvalidateLayerEffectiveCache();
+        }
+
+        private static Dictionary<string, bool> ApplyBoolFlagMap(Dictionary<string, bool>? source)
+        {
+            var map = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            if (source == null)
+                return map;
+            foreach (var kv in source)
+            {
+                string key = NormalizeFolderKey(kv.Key);
+                if (string.IsNullOrEmpty(key))
+                    continue;
+                if (!kv.Value)
+                    map[key] = false;
+            }
+            return map;
+        }
+
         public static string SaveSceneToString(GameGraph graph, CameraComponent? activeGameCamera = null, GraphNode? editorCameraNode = null, float editorCameraYaw = 0f, float editorCameraPitch = 0f, string? navigationPath = null)
         {
             var scene = new SceneData();
@@ -1066,6 +1179,10 @@ namespace Virtual3D.Core
                 ? new List<string>(graph.CollapsedFolders)
                 : null;
             scene.SceneFolders = CollectSceneFolders(graph);
+            scene.SceneFolderParents = CollectSceneFolderParents(graph);
+            scene.SceneFolderVisible = CollectSceneFolderBoolFlags(graph.SceneFolderVisible);
+            scene.SceneFolderPhysicsEnabled = CollectSceneFolderBoolFlags(graph.SceneFolderPhysicsEnabled);
+            scene.SceneFolderUpdateEnabled = CollectSceneFolderBoolFlags(graph.SceneFolderUpdateEnabled);
 
             // Save render settings
             scene.RenderSettings = new RenderSettingsData
@@ -1491,6 +1608,9 @@ namespace Virtual3D.Core
                     : new List<string>();
                 // Folders referenced by nodes but missing from SceneFolders (legacy scenes).
                 MergeFolderNamesFromNodes(graph, scene.Roots);
+                ApplySceneFolderParents(graph, scene.SceneFolderParents);
+                ApplySceneFolderBoolFlags(graph, scene.SceneFolderVisible,
+                    scene.SceneFolderPhysicsEnabled, scene.SceneFolderUpdateEnabled);
                 if (!string.IsNullOrWhiteSpace(scene.GuiTheme)
                     && System.Enum.TryParse(scene.GuiTheme, ignoreCase: true, out Virtual3D.UI.ThemeKind guiTheme))
                 {
@@ -1900,7 +2020,9 @@ namespace Virtual3D.Core
                 Pickupable = node.Pickupable,
                 CollisionLayer = node.CollisionLayer,
                 FolderName = node.FolderName ?? "",
-                IsVisible = node.IsVisible
+                IsVisible = node.IsVisible,
+                PhysicsEnabled = node.PhysicsEnabled,
+                UpdateEnabled = node.UpdateEnabled
             };
 
             // Custom properties for custom node subclasses
@@ -1945,6 +2067,9 @@ namespace Virtual3D.Core
 
             foreach (var interaction in node.Interactions)
                 data.Interactions.Add(SerializeInteraction(interaction));
+
+            foreach (var logic in node.Logics)
+                data.Logics.Add(SerializeLogic(logic));
 
             foreach (var modifier in node.Modifiers)
                 data.Modifiers.Add(SerializeModifier(modifier));
@@ -2508,6 +2633,47 @@ namespace Virtual3D.Core
             return data;
         }
 
+        private static ComponentData SerializeLogic(NodeLogic logic)
+        {
+            var data = new ComponentData
+            {
+                Type = logic.GetType().Name,
+                IsEnabled = logic.IsActive
+            };
+
+            data.Properties["Name"] = string.IsNullOrEmpty(logic.Name) ? logic.GetType().Name : logic.Name;
+            data.Properties["IsActive"] = logic.IsActive;
+
+            var logicType = logic.GetType();
+            var props = logicType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                .GroupBy(p => p.Name)
+                .Select(g => g.First());
+
+            foreach (var prop in props)
+            {
+                if (!prop.CanRead || !prop.CanWrite) continue;
+                if (prop.Name == "Name" || prop.Name == "IsActive") continue;
+                if (prop.DeclaringType == typeof(GameObject)) continue;
+                if (prop.DeclaringType == typeof(NodeLogic)) continue; // Owner/Node/DeltaTime etc.
+                if (prop.Name == nameof(NodeLogic.Node) || prop.Name == nameof(NodeLogic.Owner)) continue;
+                if (Attribute.IsDefined(prop, typeof(BrowsableAttribute)))
+                {
+                    var browsable = prop.GetCustomAttribute<BrowsableAttribute>();
+                    if (browsable != null && !browsable.Browsable) continue;
+                }
+                if (!IsSerializableType(prop.PropertyType)) continue;
+
+                var val = prop.GetValue(logic);
+                if (val == null) continue;
+
+                var serializedVal = SerializePropertyVal(val);
+                if (serializedVal != null)
+                    data.Properties[prop.Name] = serializedVal;
+            }
+
+            return data;
+        }
+
         private static bool TryReadReferencePath(object val, out string path, out bool isComponent, out bool isInteraction, out bool isByStableId)
         {
             path = "";
@@ -2575,6 +2741,7 @@ namespace Virtual3D.Core
             if (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Vector4)) return true;
             if (typeof(GraphNode).IsAssignableFrom(type) || typeof(NodeComponent).IsAssignableFrom(type)) return true;
             if (typeof(NodeInteraction).IsAssignableFrom(type)) return true;
+            // NodeLogic attachables are serialized via NodeData.Logics, not as property refs.
             return false;
         }
 
@@ -3146,6 +3313,8 @@ namespace Virtual3D.Core
             node.CollisionLayer = (ushort)data.CollisionLayer;
             node.FolderName = data.FolderName ?? "";
             node.IsVisible = data.IsVisible ?? true;
+            node.PhysicsEnabled = data.PhysicsEnabled ?? true;
+            node.UpdateEnabled = data.UpdateEnabled ?? true;
 
             string logicGraphPath = GetPropString(data.Properties, "LogicGraphPath");
             if (!string.IsNullOrEmpty(logicGraphPath))
@@ -3283,6 +3452,16 @@ namespace Virtual3D.Core
                     // Legacy: UseOnce used to live on NodeInteraction Properties — promote to the node.
                     if (ixData != null && GetPropBool(ixData.Properties, "UseOnce", false))
                         node.UseOnce = true;
+                }
+            }
+
+            if (data.Logics != null && data.Logics.Count > 0)
+            {
+                foreach (var logicData in data.Logics)
+                {
+                    var logic = DeserializeLogic(logicData);
+                    if (logic != null)
+                        node.AddLogic(logic);
                 }
             }
 
@@ -3710,6 +3889,139 @@ namespace Virtual3D.Core
             catch (Exception ex)
             {
                 Console.WriteLine($"[SceneSerializer] Error deserializing interaction {data.Type}: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static NodeLogic? DeserializeLogic(ComponentData data)
+        {
+            try
+            {
+                Type? logicType = Virtual3D.Scripting.ScriptManager.Instance.GetScriptType(data.Type);
+                if (logicType == null)
+                {
+                    logicType = Type.GetType(data.Type) ??
+                             AppDomain.CurrentDomain.GetAssemblies()
+                             .Select(a => a.GetType(data.Type) ?? a.GetType("Virtual3D.World." + data.Type))
+                             .FirstOrDefault(t => t != null);
+                }
+                if (logicType == null)
+                {
+                    string? source = ResourceManager.LoadVFileText(data.Type + ".cs");
+                    if (!string.IsNullOrEmpty(source))
+                    {
+                        Console.WriteLine($"[SceneSerializer] NodeLogic type '{data.Type}' not found in active assembly. Attempting on-the-fly compilation...");
+                        logicType = Virtual3D.Scripting.ScriptManager.Instance.AddAndCompileSource(source, data.Type);
+                    }
+                }
+
+                if (logicType == null || !typeof(NodeLogic).IsAssignableFrom(logicType))
+                {
+                    Console.WriteLine($"[SceneSerializer] Warning: Could not resolve NodeLogic type '{data.Type}'.");
+                    return null;
+                }
+
+                var logic = (NodeLogic)Activator.CreateInstance(logicType)!;
+                logic.IsActive = data.IsEnabled;
+
+                if (data.Properties.TryGetValue("Name", out var nameVal) && nameVal != null)
+                {
+                    string? nameStr = nameVal is JsonElement nameJe ? nameJe.GetString() : nameVal.ToString();
+                    if (!string.IsNullOrEmpty(nameStr))
+                        logic.Name = nameStr;
+                }
+                else
+                {
+                    logic.Name = data.Type;
+                }
+
+                if (data.Properties.TryGetValue("IsActive", out var activeVal) && activeVal != null)
+                {
+                    if (activeVal is JsonElement activeJe
+                        && (activeJe.ValueKind == JsonValueKind.True || activeJe.ValueKind == JsonValueKind.False))
+                        logic.IsActive = activeJe.GetBoolean();
+                    else if (activeVal is bool b)
+                        logic.IsActive = b;
+                    else if (bool.TryParse(activeVal.ToString(), out var parsedActive))
+                        logic.IsActive = parsedActive;
+                }
+
+                var props = logicType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                    .GroupBy(p => p.Name)
+                    .Select(g => g.First());
+
+                foreach (var prop in props)
+                {
+                    if (!prop.CanWrite) continue;
+                    if (prop.Name == "Name" || prop.Name == "IsActive") continue;
+                    if (prop.DeclaringType == typeof(GameObject)) continue;
+                    if (prop.DeclaringType == typeof(NodeLogic)) continue;
+                    if (prop.Name == nameof(NodeLogic.Node) || prop.Name == nameof(NodeLogic.Owner)) continue;
+                    if (!data.Properties.TryGetValue(prop.Name, out var val) || val == null) continue;
+
+                    try
+                    {
+                        if (TryReadReferencePath(val, out string refPath, out bool isComponent, out bool isInteraction, out bool byId))
+                        {
+                            _deferredReferences.Add(new DeferredReference
+                            {
+                                TargetObject = logic,
+                                Property = prop,
+                                Path = refPath,
+                                IsByStableId = byId,
+                                IsComponent = isComponent,
+                                IsInteraction = isInteraction
+                            });
+                            continue;
+                        }
+
+                        object? convertedVal = null;
+                        if (prop.PropertyType == typeof(Vector2))
+                        {
+                            var v2Data = JsonSerializer.Deserialize<Vector2Data>(JsonSerializer.Serialize(val));
+                            if (v2Data != null) convertedVal = v2Data.ToVector2();
+                        }
+                        else if (prop.PropertyType == typeof(Vector3))
+                        {
+                            var v3Data = JsonSerializer.Deserialize<Vector3Data>(JsonSerializer.Serialize(val));
+                            if (v3Data != null) convertedVal = v3Data.ToVector3();
+                        }
+                        else if (prop.PropertyType == typeof(Vector4))
+                        {
+                            var v4Data = JsonSerializer.Deserialize<Vector4Data>(JsonSerializer.Serialize(val));
+                            if (v4Data != null) convertedVal = v4Data.ToVector4();
+                        }
+                        else if (prop.PropertyType.IsEnum)
+                        {
+                            string? enumStr = val is JsonElement eje
+                                ? (eje.ValueKind == JsonValueKind.String ? eje.GetString() : eje.ToString())
+                                : val.ToString();
+                            if (!string.IsNullOrEmpty(enumStr))
+                                convertedVal = Enum.Parse(prop.PropertyType, enumStr, true);
+                        }
+                        else if (val is JsonElement je)
+                        {
+                            convertedVal = JsonSerializer.Deserialize(je.GetRawText(), prop.PropertyType);
+                        }
+                        else
+                        {
+                            convertedVal = Convert.ChangeType(val, prop.PropertyType);
+                        }
+
+                        if (convertedVal != null)
+                            prop.SetValue(logic, convertedVal);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] Failed to set NodeLogic property '{prop.Name}' on {data.Type}: {ex.Message}");
+                    }
+                }
+
+                return logic;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SceneSerializer] Error deserializing NodeLogic {data.Type}: {ex.Message}");
                 return null;
             }
         }

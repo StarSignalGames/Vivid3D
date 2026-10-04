@@ -107,7 +107,7 @@ namespace VirtualEditor.Gizmos
                 || EditorGlobals.CurrentGraph == null)
                 return false;
 
-            // Mesh raycast against ring geometry — must be over the ring, not near it.
+            // Mesh raycast + modest screen-space pad (see GizmoPicker).
             if (!GizmoPicker.TryPickGizmoHandle(mousePos, RootNode, camera, viewportSize, out string? handle, out _)
                 || !GizmoPicker.TryMapRotateHandle(handle, out string pickedAxis))
                 return false;

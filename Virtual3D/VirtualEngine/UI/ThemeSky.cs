@@ -33,7 +33,7 @@ namespace Virtual3D.UI
             ButtonSelectedBorderColor = new Vector4(0.2f, 0.55f, 0.85f, 1.0f);
             ButtonCornerRadius = 4.0f;
             ButtonTextColor = new Vector4(0.05f, 0.15f, 0.25f, 1.0f); // Deep slate blue button text
-            ButtonIconColor = new Vector4(0.05f, 0.15f, 0.25f, 1.0f);
+            ButtonIconColor = new Vector4(0.28f, 0.40f, 0.52f, 1.0f);
             SelectedTextColor = new Vector4(1.0f, 1.0f, 1.0f, 1.0f); // White text when hovered/selected over darker highlights
 
             // Icon / nav button Sky Colors (deeper sky surface + white icon for visibility)
@@ -176,7 +176,7 @@ namespace Virtual3D.UI
             CategorySidebarSelectedTextColor = HubSidebarSelectedTextColor;
             CategorySidebarSeparatorColor = new Vector4(0.42f, 0.58f, 0.76f, 0.55f);
             HintTextColor = HubMutedTextColor;
-            TooltipBgColor = WindowBgColorTop;
+            TooltipBgColor = new Vector4(0.96f, 0.98f, 1.0f, 0.98f);
             TooltipBorderColor = TabActiveHeaderLineColor;
             TooltipTextColor = TextColor;
             TooltipNameBgColor = DropdownBgColorTop;

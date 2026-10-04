@@ -38,6 +38,24 @@ namespace Virtual3D.UI
         public Vector4 ButtonIconColor { get; set; } = Vector4.One;
         public Vector4 SelectedTextColor { get; set; } = Vector4.One;
 
+        /// <summary>
+        /// Tint for white silhouette glyphs (folder chips, back-folder, etc.).
+        /// Light themes often set <see cref="ButtonIconColor"/> near black for stroked
+        /// icons; filled shapes at that luminance read as ink blots, so we lift them.
+        /// </summary>
+        public Vector4 GetGlyphIconTint()
+        {
+            Vector4 c = ButtonIconColor.W > 0.001f ? ButtonIconColor : TextColor;
+            float lum = 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
+            if (lum < 0.38f)
+            {
+                var soft = new Vector4(0.42f, 0.44f, 0.48f, c.W);
+                float t = Math.Clamp(0.55f + (0.38f - lum) * 0.9f, 0f, 1f);
+                return Vector4.Lerp(c, soft, t);
+            }
+            return c;
+        }
+
         // Icon / tool buttons (folder & file browser nav: back, refresh, etc.).
         // These keep a clearly visible surface + bright icon across every theme,
         // since full-colour icons (folder/refresh) get washed out by ButtonIconColor.
@@ -182,9 +200,9 @@ namespace Virtual3D.UI
         // Secondary copy (hints, descriptions)
         public Vector4 HintTextColor { get; set; } = new Vector4(0.6f, 0.65f, 0.7f, 1.0f);
 
-        // Content browser / editor tooltips
-        public Vector4 TooltipBgColor { get; set; } = new Vector4(0.10f, 0.11f, 0.14f, 0.96f);
-        public Vector4 TooltipBorderColor { get; set; } = new Vector4(0.35f, 0.55f, 0.85f, 0.7f);
+        // Content browser / editor tooltips (keep bg nearly opaque — glass BackgroundColor is too see-through)
+        public Vector4 TooltipBgColor { get; set; } = new Vector4(0.10f, 0.11f, 0.14f, 0.98f);
+        public Vector4 TooltipBorderColor { get; set; } = new Vector4(0.35f, 0.55f, 0.85f, 0.9f);
         public Vector4 TooltipTextColor { get; set; } = new Vector4(0.85f, 0.90f, 1.0f, 1.0f);
         public Vector4 TooltipNameBgColor { get; set; } = new Vector4(0.12f, 0.12f, 0.15f, 1.0f);
         public Vector4 TooltipNameBorderColor { get; set; } = new Vector4(0.5f, 0.5f, 0.5f, 1.0f);

@@ -12,7 +12,7 @@ namespace VirtualEditor.Gizmos
     /// </summary>
     public static class CollisionBoxResizeHandles
     {
-        private const float HandleHitRadiusPx = 10f;
+        private const float HandleHitRadiusPx = 14f;
         private const float HandleDrawRadius = 0.07f;
 
         private static int _activeFace = -1;

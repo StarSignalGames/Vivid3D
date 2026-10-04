@@ -1,3 +1,22 @@
+04/10/2026 - TextureImporter: sibling PBR maps require matching albedo/mesh stem (no cross-material *_metallic/*_roughness)
+04/10/2026 - Cluster cull: RTLight stride 208→224 (SourceRadius pads) so point/spot lights index correctly (directional-only lighting)
+04/10/2026 - Scene Graph Vis/Phys/Update toggles: serialize PhysicsEnabled + UpdateEnabled so StopPlay restore keeps icon state
+04/10/2026 - Hover tooltips: use theme TooltipBg/Border/Text (not glass BackgroundColor); bg alpha ≥ 0.98
+04/10/2026 - GameInput.IsGuiMode: blocks Move/Jump/Fire/Interact/Sprint/Crouch (not just look) so PlayerMenu no longer leaves WASD driving FPS
+04/10/2026 - IVerticalMenu: opening a submenu no longer steals ActiveContextMenu — outside LMB closes the whole context menu (was orphaning the root)
+04/10/2026 - Scene View RMB: hold-to-look works again — click detection uses raw mouse delta + 0.3s hold limit; look active from first frame
+04/10/2026 - Scene View selection strip: hover label chip sized from font line height; text baseline-centred (was drawn above chip)
+04/10/2026 - Scene View RMB menu: open at OwnerUI.LocalMousePosition (not ScreenMouse), matching scene-graph menus
+04/10/2026 - SceneView resize: defer RT recreate while splitter-dragging / unsettled; stretch last SDR (avoids ~13 FPS during dock drag)
+04/10/2026 - Content Browser folder glyphs: GetGlyphIconTint lifts light-theme icons; chips + back-folder share soft slate tint
+04/10/2026 - Content Browser favorites chips: theme Button chrome + tintable FolderGlyph (light theme icon no longer near-black)
+04/10/2026 - Hybrid LM shadows: LM statics cast into RT maps for deferred dynamics; dynamic-only rebuild before lightmap_forward (bake umbras kept)
+04/10/2026 - Point PCSS: sample/encode to range×1.5 (match cube proj) + edge fade — LM dynamic umbras no longer hard-clip mid-floor
+04/10/2026 - Lightmaps: idle SceneView re-kicks for pending bindless imports (LM no longer stays Dummy2D until camera move)
+04/10/2026 - Lightmap dynamic shadows: pose caster AABB from live WorldMatrix; LM receive gathers full registry; clone mats shared with dynamics
+04/10/2026 - Scene pick: rebuild GPU BLAS after lightmap unwrap (stale FlatBVH made room steal hits from nested dynamic props)
+04/10/2026 - Scene pick: static-mesh AABB from live WorldMatrix (stale/default WorldAABB was culling moved dynamic props)
+04/10/2026 - Lightmap shadows: exclude lightmapped statics from RT shadow casting so bake umbras aren't overwritten by hard realtime maps
 03/10/2026 - Lightmapper: restore soft torus reference look — mild point penumbra (samples>1), soft GI + dilate 4 + edge denoise; no BVH/subdiv changes
 03/10/2026 - Lightmapper: restore legacy bake look from D:\git Virtual3D — hard shadows (bias 0.05), no soft disk/dilate/denoise, local fill unwrap, Low/Mid/High 512/1024/2048
 03/10/2026 - Lightmapper: match known-good torus reference — mild point-light penumbra when samples>1; soft GI + 1× edge denoise; single-atlas fill

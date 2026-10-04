@@ -203,6 +203,10 @@ namespace VirtualEditor.UI
             foreach (var ix in node.Interactions)
                 stamp = unchecked(stamp * 397) ^ (ix?.GetHashCode() ?? 0);
 
+            stamp = unchecked(stamp * 397) ^ node.Logics.Count;
+            foreach (var logic in node.Logics)
+                stamp = unchecked(stamp * 397) ^ (logic?.GetHashCode() ?? 0);
+
             if (node is ParticleFXNode pfx)
                 stamp = unchecked(stamp * 397) ^ pfx.Effects.Count;
 

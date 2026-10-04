@@ -32,6 +32,7 @@ namespace VirtualEditor.UI
         private readonly IVBox _root;
         private readonly FolderBrowserInsetPanel _navPanel;
         private readonly PathBrowserToolBar _navBar;
+        private readonly BrowserChipsBar _chips;
         private readonly IButton _btnUp;
         private readonly IButton _btnRefresh;
         private readonly TextInput _pathInput;
@@ -133,6 +134,9 @@ namespace VirtualEditor.UI
             _navPanel.AddChild(_navBar);
             _root.AddChild(_navPanel);
 
+            _chips = new BrowserChipsBar(NavigateTo);
+            _root.AddChild(_chips.Panel);
+
             _bodyRow = new IHBox
             {
                 Interval = BodyPanelGap,
@@ -161,6 +165,8 @@ namespace VirtualEditor.UI
                 Size = new Vector2(484, 360)
             };
             _fileList.OnFolderActivated = NavigateTo;
+            _fileList.OnFolderContextMenu = (path, screenPos) =>
+                _chips.ShowFolderContextMenu(path, screenPos, OwnerUI);
             _fileList.OnFileSelected = SelectFile;
             _fileList.OnFileActivated = entry =>
             {
@@ -287,6 +293,7 @@ namespace VirtualEditor.UI
 
             string start = ResolveInitialDirectory(_options.InitialDirectory);
             BuildSidebar();
+            _chips.Rebuild();
             NavigateTo(start);
 
             if (!string.IsNullOrWhiteSpace(_options.InitialFileName))
@@ -346,9 +353,12 @@ namespace VirtualEditor.UI
 
             float innerW = contentW - ContentPadH * 2f;
             float navBlockH = PathBrowserToolBar.BarHeight + PanelInset * 2f;
+            float chipsBlockH = _chips.IsVisible ? BrowserChipsBar.BarHeight + BrowserChipsBar.PanelInset * 2f : 0f;
+            int contentGaps = _chips.IsVisible ? 3 : 2;
             float bodyH = Math.Max(
                 120f,
-                h - navBlockH - BottomPanelHeight - _root.Padding.Y - _root.Padding.W - _root.Interval * 2f);
+                h - navBlockH - chipsBlockH - BottomPanelHeight
+                - _root.Padding.Y - _root.Padding.W - _root.Interval * contentGaps);
 
             _navPanel.Size = new Vector2(innerW, navBlockH);
             _navBar.Size = new Vector2(innerW - PanelInset * 2f, PathBrowserToolBar.BarHeight);
@@ -356,6 +366,8 @@ namespace VirtualEditor.UI
             _pathInput.Size = new Vector2(
                 Math.Max(160f, _navBar.Size.X - PathBrowserToolBar.PathFieldReserve),
                 28);
+
+            _chips.Layout(innerW);
 
             float fileW = Math.Max(200f, innerW - SidebarWidth - BodyPanelGap);
             _bodyRow.Size = new Vector2(innerW, bodyH);
@@ -771,6 +783,8 @@ namespace VirtualEditor.UI
         public float ContentWidth { get; private set; }
         public string? SelectedFilePath { get; set; }
         public Action<string>? OnFolderActivated { get; set; }
+        /// <summary>Right-click on a listed folder (path, screen position).</summary>
+        public Action<string, Vector2>? OnFolderContextMenu { get; set; }
         public Action<FileBrowserEntry>? OnFileSelected { get; set; }
         /// <summary>Double-click on a listed file (already filter-compatible).</summary>
         public Action<FileBrowserEntry>? OnFileActivated { get; set; }
@@ -948,13 +962,24 @@ namespace VirtualEditor.UI
         public override void OnMouseDown(MouseButton button)
         {
             base.OnMouseDown(button);
-            if (button != MouseButton.Left) return;
             if (LocalMouseHit.X >= ContentWidth) return;
 
             int hit = HitRow(LocalMouseHit);
             if (hit < 0) return;
 
             var entry = _entries[hit];
+            if (button == MouseButton.Right)
+            {
+                if (entry.IsDirectory)
+                {
+                    Vector2 screen = GetAbsolutePosition() + LocalMouseHit;
+                    OnFolderContextMenu?.Invoke(entry.Path, screen);
+                }
+                return;
+            }
+
+            if (button != MouseButton.Left) return;
+
             if (!entry.IsDirectory)
                 OnFileSelected?.Invoke(entry);
         }

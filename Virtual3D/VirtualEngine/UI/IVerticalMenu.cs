@@ -115,7 +115,10 @@ namespace Virtual3D.UI
 
             IsVisible = true;
             IsEnabled = true;
-            GameUI.ActiveContextMenu = this;
+            // Submenus must not steal ActiveContextMenu from the root: outside-click dismiss
+            // would close only the submenu and orphan the root (root hit-test covers submenus).
+            if (Parent is not IVerticalMenu)
+                GameUI.ActiveContextMenu = this;
         }
 
         public void Close()

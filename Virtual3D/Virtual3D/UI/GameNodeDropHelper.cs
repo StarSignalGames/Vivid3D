@@ -8,7 +8,7 @@ using Virtual3D.World;
 namespace VirtualEditor.UI
 {
     /// <summary>
-    /// Shared drag-drop validation for GameNode / GraphNode / component / interaction scripts in the 3D editor.
+    /// Shared drag-drop validation for GameNode / GraphNode / component / interaction / NodeLogic scripts in the 3D editor.
     /// </summary>
     public static class GameNodeDropHelper
     {
@@ -19,10 +19,12 @@ namespace VirtualEditor.UI
             public GraphNode? Node { get; init; }
             public NodeComponent? Component { get; init; }
             public NodeInteraction? Interaction { get; init; }
+            public NodeLogic? Logic { get; init; }
 
             public static DropResult Ok(GraphNode node) => new() { Success = true, Node = node };
             public static DropResult OkComponent(NodeComponent component) => new() { Success = true, Component = component };
             public static DropResult OkInteraction(NodeInteraction interaction) => new() { Success = true, Interaction = interaction };
+            public static DropResult OkLogic(NodeLogic logic) => new() { Success = true, Logic = logic };
             public static DropResult Fail(string error) => new() { Success = false, Error = error };
         }
 
@@ -44,10 +46,40 @@ namespace VirtualEditor.UI
                     $"'{scriptName}' cannot be added as a scene node.\n\n" +
                     $"Type: {type!.FullName}\n\n" +
                     "Drop a class that inherits GraphNode or GameNode into the scene view or scene tree.\n" +
-                    "To attach a component or interaction script, drop it onto an existing node in the scene tree.");
+                    "To attach NodeLogic, NodeInteraction, or NodeComponent, drop it onto an existing node in the scene tree.");
             }
 
             return InstantiateGraphNode(type!, scriptName);
+        }
+
+        public static DropResult TryCreateLogicFromScript(string filePath)
+        {
+            if (!TryResolveScriptType(filePath, out Type? type, out string scriptName, out string error))
+                return DropResult.Fail(error);
+
+            if (!typeof(NodeLogic).IsAssignableFrom(type!))
+            {
+                return DropResult.Fail(
+                    $"'{scriptName}' is not a NodeLogic.\n\n" +
+                    $"Type: {type!.FullName}\n\n" +
+                    "Drop NodeLogic scripts onto any GraphNode in the scene tree (including imported meshes).");
+            }
+
+            NodeLogic? logic;
+            try
+            {
+                logic = (NodeLogic?)Activator.CreateInstance(type!);
+            }
+            catch (Exception ex)
+            {
+                return DropResult.Fail($"Failed to create NodeLogic '{scriptName}':\n{ex.Message}");
+            }
+
+            if (logic == null)
+                return DropResult.Fail($"Activator.CreateInstance returned null for '{scriptName}'.");
+
+            logic.Name = scriptName;
+            return DropResult.OkLogic(logic);
         }
 
         public static DropResult TryCreateInteractionFromScript(string filePath)

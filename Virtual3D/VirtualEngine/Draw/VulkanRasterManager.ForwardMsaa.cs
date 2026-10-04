@@ -228,7 +228,7 @@ namespace Virtual3D.Draw
             UpdateDeferredDescriptorSet(_forwardMsaaBlendSet, new ReadOnlySpan<WriteDescriptorSet>(&write, 1));
         }
 
-        private void BeginForwardMsaaColorDepth(CommandBuffer cmd, bool depthWrite)
+        private void BeginForwardMsaaColorDepth(CommandBuffer cmd, bool depthWrite, bool clearColor = true)
         {
             TransitionTrackedLayout(cmd, _forwardMsaaColorImage, Format.R16G16B16A16Sfloat,
                 ref _forwardMsaaColorLayout, ImageLayout.ColorAttachmentOptimal);
@@ -241,7 +241,7 @@ namespace Virtual3D.Draw
                 SType = StructureType.RenderingAttachmentInfo,
                 ImageView = _forwardMsaaColorView,
                 ImageLayout = ImageLayout.ColorAttachmentOptimal,
-                LoadOp = AttachmentLoadOp.Clear,
+                LoadOp = clearColor ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
                 StoreOp = AttachmentStoreOp.Store,
                 ClearValue = colorClear
             };
@@ -269,9 +269,10 @@ namespace Virtual3D.Draw
             SetScissor(cmd, in scissor);
         }
 
-        private void EndForwardMsaaAndComposite(CommandBuffer cmd)
+        private void EndForwardMsaaAndComposite(CommandBuffer cmd, bool endRendering = true)
         {
-            Hal(cmd).EndRendering();
+            if (endRendering)
+                Hal(cmd).EndRendering();
             _forwardMsaaColorLayout = ImageLayout.ColorAttachmentOptimal;
             _mainDepthMsaaLayout = ImageLayout.DepthStencilAttachmentOptimal;
 

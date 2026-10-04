@@ -1,3 +1,11 @@
+10/2026 - NodeLogic: end-user scripts (OnInit/OnPlay/OnStop/OnUpdate); drop MyClass:NodeLogic onto Scene Graph; Owner/Node helpers; scene save/load
+10/2026 - Scene Graph nested layers: drag layers into layers (not onto nodes); New Nested Layer context menu; SceneFolderParents save/load
+10/2026 - Product version: version.json → window/boot title Virtual3D - V{major}.{minor}.{patch} (replaces PreAlpha)
+10/2026 - IVideoPanel: GameVideo UI control (loop; EnableAudio=false for silent video; cover/letterbox)
+10/2026 - Scene View selection strip: Focus/Isolate/Visible/Static/Shadows/Duplicate/Delete — proximity reveal (hold ` to force); hidden while look/gizmo drag
+10/2026 - Scene View RMB context menu: hierarchical (Create/Transform/Hierarchy/Visibility); pick node under cursor; click vs look-drag
+10/2026 - Soft shadows: PCSS contact-hardening (Vogel) for deferred + lightmap dynamic receive; VSM point soft enabled; LM umbra keeps ambient floor
+10/2026 - Lightmap + dynamic: non-IsStatic meshes use deferred realtime lighting/shadows; lightmap_forward multiplies baked LM by realtime shadow maps (dynamic casters on LM)
 10/2026 - Lightmapper: Texel Density (1–8, default 3) scales quality tpu + subdiv — smaller world texels / sharper shadows
 10/2026 - Dock compasses: while dragging a window, only nearby VS-style guides show (far outer L/R/T/B + distant pane diamonds stay hidden)
 10/2026 - S3DEditor File → Load Recent: MRU .scene submenu (persisted, missing files grayed)

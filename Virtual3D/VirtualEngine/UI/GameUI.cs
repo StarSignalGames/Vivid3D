@@ -1213,7 +1213,7 @@ namespace Virtual3D.UI
                 && _tooltipControl.OwnerUI == this
                 && _tooltipControl.FindExternalFloatingWindow() == null)
             {
-                DrawTooltip(renderer, _tooltipControl, LocalMousePosition);
+                DrawTooltip(renderer, _tooltipControl);
             }
 
             if (includePlayOverlays)
@@ -1259,7 +1259,7 @@ namespace Virtual3D.UI
             return null;
         }
 
-        private void DrawTooltip(Draw2D renderer, UIControl control, Vector2 mousePos)
+        private void DrawTooltip(Draw2D renderer, UIControl control)
         {
             if (CurrentFont == null) return;
             
@@ -1288,21 +1288,50 @@ namespace Virtual3D.UI
                 size.Y = System.Math.Max(size.Y, 32 + 10);
             }
 
-            // Default position (bottom right of mouse pointer)
-            OpenTK.Mathematics.Vector2 pos = mousePos + new OpenTK.Mathematics.Vector2(12, 12);
+            // Anchor to the control's center (not the mouse) so the tip stays under the icon/button.
+            const float gap = 6f;
+            Vector2 abs = control.GetAbsolutePosition();
+            Vector2 ctrlSize = control.Size;
+            float centerX = abs.X + ctrlSize.X * 0.5f;
+            float centerY = abs.Y + ctrlSize.Y * 0.5f;
 
-            // Bounds check could go here if we had screen dimensions easily accessible.
-            
-            OpenTK.Mathematics.Vector4 bgColor = new OpenTK.Mathematics.Vector4(0.1f, 0.1f, 0.1f, 0.95f);
-            OpenTK.Mathematics.Vector4 borderColor = new OpenTK.Mathematics.Vector4(0.4f, 0.4f, 0.4f, 1.0f);
-            OpenTK.Mathematics.Vector4 textColor = OpenTK.Mathematics.Vector4.One;
-            
-            if (CurrentTheme != null)
+            Vector2 pos = new Vector2(centerX - size.X * 0.5f, abs.Y + ctrlSize.Y + gap);
+            // Prefer below; if that would clip the bottom of this UI, flip above the control.
+            float uiH = Size.Y > 1f ? Size.Y : GameManager.ScreenSize.Y;
+            float uiW = Size.X > 1f ? Size.X : GameManager.ScreenSize.X;
+            if (pos.Y + size.Y > uiH - 4f)
+                pos.Y = abs.Y - size.Y - gap;
+
+            // Keep fully on-screen horizontally / vertically.
+            pos.X = Math.Clamp(pos.X, 4f, Math.Max(4f, uiW - size.X - 4f));
+            pos.Y = Math.Clamp(pos.Y, 4f, Math.Max(4f, uiH - size.Y - 4f));
+
+            // If clamp pushed it onto the control, nudge to the side of the center instead.
+            if (pos.Y < abs.Y + ctrlSize.Y && pos.Y + size.Y > abs.Y)
             {
-                bgColor = CurrentTheme.BackgroundColor;
-                borderColor = CurrentTheme.ButtonHoverColor;
-                textColor = CurrentTheme.TextColor;
+                pos.Y = centerY - size.Y * 0.5f;
+                pos.X = centerX + ctrlSize.X * 0.5f + gap;
+                if (pos.X + size.X > uiW - 4f)
+                    pos.X = centerX - ctrlSize.X * 0.5f - gap - size.X;
+                pos.X = Math.Clamp(pos.X, 4f, Math.Max(4f, uiW - size.X - 4f));
+                pos.Y = Math.Clamp(pos.Y, 4f, Math.Max(4f, uiH - size.Y - 4f));
             }
+
+            var theme = GetActiveTheme(control.OwnerUI) ?? CurrentTheme;
+            OpenTK.Mathematics.Vector4 bgColor = theme?.TooltipBgColor
+                ?? new OpenTK.Mathematics.Vector4(0.10f, 0.11f, 0.14f, 0.98f);
+            OpenTK.Mathematics.Vector4 borderColor = theme?.TooltipBorderColor
+                ?? new OpenTK.Mathematics.Vector4(0.35f, 0.55f, 0.85f, 0.9f);
+            OpenTK.Mathematics.Vector4 textColor = theme?.TooltipTextColor
+                ?? theme?.TextColor
+                ?? OpenTK.Mathematics.Vector4.One;
+
+            // Tooltips must stay readable over busy UI — never inherit glass BackgroundColor alpha.
+            if (bgColor.W < 0.92f)
+                bgColor.W = 0.98f;
+            if (borderColor.W < 0.75f)
+                borderColor.W = 0.9f;
+            textColor.W = 1f;
 
             renderer.DrawRect(pos, size, bgColor, null);
             renderer.DrawRectOutline(pos, size, borderColor, 1f);
@@ -1336,7 +1365,7 @@ namespace Virtual3D.UI
             if (_tooltipControl.FindExternalFloatingWindow() != hostPanel)
                 return;
 
-            DrawTooltip(renderer, _tooltipControl, clientMouse);
+            DrawTooltip(renderer, _tooltipControl);
         }
 
         public void Update(FrameEventArgs args)

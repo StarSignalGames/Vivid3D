@@ -100,8 +100,11 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Scan folders for a map by PBR suffix. Prefers <paramref name="preferredPrefix"/>+suffix,
-        /// then any file whose name ends with the suffix (handles Tripo / mixed prefixes).
+        /// Scan folders for a map by PBR suffix.
+        /// When <paramref name="preferredPrefix"/> is set, only files whose stem matches that
+        /// prefix (exact, <c>prefix_variant</c>, or camelCase extension of a short mesh stem)
+        /// are accepted — never another material's <c>*_metallic</c> / <c>*_roughness</c>.
+        /// When prefix is null, the first suffix hit is returned (suffix-only discovery).
         /// </summary>
         public static string? FindSiblingMap(
             IEnumerable<string> searchDirs,
@@ -114,6 +117,7 @@ namespace Virtual3D.Draw
 
             string? preferredHit = null;
             string? anyHit = null;
+            bool requirePrefix = !string.IsNullOrEmpty(preferredPrefix);
 
             foreach (string dir in searchDirs)
             {
@@ -140,20 +144,18 @@ namespace Virtual3D.Draw
                     if (!IsPackedMapType(mapType) && IsPackedMetallicRoughnessPath(file))
                         continue;
 
-                    // Prefer preferredPrefix + suffix (Player_albedo when prefix is player/Player)
-                    if (!string.IsNullOrEmpty(preferredPrefix))
+                    if (requirePrefix)
                     {
-                        string expected = preferredPrefix + matchedSuffix;
-                        if (name.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                        string mapStem = name.Substring(0, name.Length - matchedSuffix.Length);
+                        if (!MapStemMatchesPreferredPrefix(mapStem, preferredPrefix!))
+                            continue;
+
+                        // Exact stem wins immediately; variant / camelCase kept as preferredHit.
+                        if (mapStem.Equals(preferredPrefix, StringComparison.OrdinalIgnoreCase))
                             return file;
 
-                        // Prefix match: name starts with preferred stem (PlayerPilot_metallic vs player)
-                        if (preferredHit == null
-                            && name.StartsWith(preferredPrefix, StringComparison.OrdinalIgnoreCase)
-                            && name.Length > preferredPrefix.Length)
-                        {
-                            preferredHit = file;
-                        }
+                        preferredHit ??= file;
+                        continue;
                     }
 
                     anyHit ??= file;
@@ -163,7 +165,40 @@ namespace Virtual3D.Draw
                     return preferredHit;
             }
 
-            return preferredHit ?? anyHit;
+            // Never fall back to an unrelated suffix hit when a material/albedo prefix was given.
+            return preferredHit ?? (requirePrefix ? null : anyHit);
+        }
+
+        /// <summary>
+        /// True when <paramref name="mapStem"/> belongs to <paramref name="preferredPrefix"/>:
+        /// exact, <c>prefix_LOD0</c>-style variants, or camelCase extension (<c>player</c>→<c>PlayerPilot</c>).
+        /// Rejects word-prefix collisions (<c>Metal</c>↛<c>MetallicFloor</c>).
+        /// </summary>
+        private static bool MapStemMatchesPreferredPrefix(string mapStem, string preferredPrefix)
+        {
+            if (string.IsNullOrEmpty(mapStem) || string.IsNullOrEmpty(preferredPrefix))
+                return false;
+
+            if (mapStem.Equals(preferredPrefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // BrickWall_LOD0 / BrickWall.LOD0 while albedo stem is BrickWall
+            if (mapStem.StartsWith(preferredPrefix + "_", StringComparison.OrdinalIgnoreCase)
+                || mapStem.StartsWith(preferredPrefix + ".", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            // Short mesh stem "player" → "PlayerPilot": boundary must be a new CamelCase word,
+            // not a lowercase continuation that turns Metal into MetallicFloor.
+            if (preferredPrefix.Length >= 3
+                && mapStem.Length > preferredPrefix.Length
+                && mapStem.StartsWith(preferredPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                char next = mapStem[preferredPrefix.Length];
+                if (char.IsUpper(next))
+                    return true;
+            }
+
+            return false;
         }
 
         private static bool IsImageExtension(string? ext)
@@ -274,6 +309,11 @@ namespace Virtual3D.Draw
 
             if (string.IsNullOrEmpty(baseMapPath) && !string.IsNullOrEmpty(mat.AlbedoMap?.Path))
                 baseMapPath = mat.AlbedoMap!.Path;
+
+            // Prefer the albedo stem over a short mesh stem so sibling maps cannot latch onto
+            // another material that merely shares a *_metallic / *_roughness suffix.
+            if (!string.IsNullOrEmpty(baseMapPath))
+                stem = GetPrefix(Path.GetFileNameWithoutExtension(baseMapPath)!);
 
             if (string.IsNullOrEmpty(baseMapPath) && string.IsNullOrEmpty(stem))
             {

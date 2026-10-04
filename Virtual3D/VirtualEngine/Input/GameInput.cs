@@ -42,6 +42,16 @@ namespace Virtual3D.Input
         /// </summary>
         public static MouseMode MouseMode { get; set; } = MouseMode.GUI;
 
+        /// <summary>
+        /// True when in-game UI owns the cursor (<see cref="MouseMode.GUI"/>).
+        /// Gameplay facades (<see cref="GetMovement"/>, look, Jump/Fire/Interact/…) return idle
+        /// so menus like PlayerMenu do not leave WASD driving the FPS controller.
+        /// </summary>
+        public static bool IsGuiMode => MouseMode == MouseMode.GUI;
+
+        /// <summary>Alias for <see cref="IsGuiMode"/> — gameplay input should be ignored.</summary>
+        public static bool BlocksGameplayInput => IsGuiMode;
+
         /// <summary>True when play mode is active and the cursor should be grabbed for look.</summary>
         public static bool IsGameMouseLocked =>
             MouseMode == MouseMode.Game
@@ -256,6 +266,9 @@ namespace Virtual3D.Input
 
         public static OpenTK.Mathematics.Vector2 GetMovement()
         {
+            if (BlocksGameplayInput)
+                return OpenTK.Mathematics.Vector2.Zero;
+
             if (CurrentInputType == InputType.MouseKB)
             {
                 float x = 0;
@@ -276,6 +289,8 @@ namespace Virtual3D.Input
 
         public static bool GetPrimary()
         {
+            if (BlocksGameplayInput)
+                return false;
             if (CurrentInputType == InputType.MouseKB)
             {
                 return IsButtonPressed((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
@@ -286,7 +301,7 @@ namespace Virtual3D.Input
         public static OpenTK.Mathematics.Vector2 GetLook()
         {
             // GUI cursor must not drive camera look — deltas are also zeroed at sample time.
-            if (MouseMode == MouseMode.GUI)
+            if (BlocksGameplayInput)
                 return OpenTK.Mathematics.Vector2.Zero;
 
             if (CurrentInputType == InputType.MouseKB)
@@ -306,17 +321,19 @@ namespace Virtual3D.Input
                 switch (axisName)
                 {
                     case "Horizontal":
+                        if (BlocksGameplayInput) return 0f;
                         float h = 0;
                         if (IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.D)) h += 1;
                         if (IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.A)) h -= 1;
                         return h;
                     case "Vertical":
+                        if (BlocksGameplayInput) return 0f;
                         float v = 0;
                         if (IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.W)) v += 1;
                         if (IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.S)) v -= 1;
                         return v;
-                    case "LookHorizontal": return MouseMode == MouseMode.GUI ? 0f : MouseDeltaX;
-                    case "LookVertical": return MouseMode == MouseMode.GUI ? 0f : MouseDeltaY;
+                    case "LookHorizontal": return BlocksGameplayInput ? 0f : MouseDeltaX;
+                    case "LookVertical": return BlocksGameplayInput ? 0f : MouseDeltaY;
                     case "MouseX": return MouseX;
                     case "MouseY": return MouseY;
                 }
@@ -326,6 +343,8 @@ namespace Virtual3D.Input
 
         public static bool IsActionDown(string actionName)
         {
+            if (BlocksGameplayInput)
+                return false;
             if (CurrentInputType == InputType.MouseKB)
             {
                 switch (actionName)
@@ -346,6 +365,8 @@ namespace Virtual3D.Input
 
         public static bool IsActionPressed(string actionName)
         {
+            if (BlocksGameplayInput)
+                return false;
             if (CurrentInputType == InputType.MouseKB)
             {
                 switch (actionName)
@@ -366,6 +387,8 @@ namespace Virtual3D.Input
 
         public static bool IsActionReleased(string actionName)
         {
+            if (BlocksGameplayInput)
+                return false;
             if (CurrentInputType == InputType.MouseKB)
             {
                 switch (actionName)

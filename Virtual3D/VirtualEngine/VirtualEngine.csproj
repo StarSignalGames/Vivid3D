@@ -50,6 +50,13 @@
     <Content Include="ShadersDX\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- Product version — loose copy for runtime + embedded fallback for AOT / odd CWDs -->
+    <Content Include="..\version.json" Link="version.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <EmbeddedResource Include="..\version.json" Link="version.json">
+      <LogicalName>Virtual3D.version.json</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

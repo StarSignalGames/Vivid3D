@@ -1026,7 +1026,7 @@ namespace Virtual3D.Draw
             if (rt != null)
             {
                 EnsureResources(rt, rt.Width, rt.Height);
-                PrewarmRenderGpuResources(_ecsWorld.Registry);
+                PrewarmRenderGpuResources(_ecsWorld.Registry, graph);
                 rt.PrewarmMaterialTexturesForRegistry(_ecsWorld.Registry);
                 PrewarmEditorDrawMeshes(rt);
                 rt.WaitForTexturesECS(_ecsWorld);
@@ -1047,23 +1047,35 @@ namespace Virtual3D.Draw
         {
             if (graph == null) return;
             graph.BakeToECS(_ecsWorld.Registry);
-            PrewarmRenderGpuResources(_ecsWorld.Registry);
+            PrewarmRenderGpuResources(_ecsWorld.Registry, graph);
         }
 
         /// <summary>
         /// Main-thread GPU upload for skeletal instances and global mesh atlas entries.
         /// Must run after <see cref="GameGraph.BakeToECS"/> so new renderables are in the registry.
         /// </summary>
-        private void PrewarmRenderGpuResources(ECSRegistry registry)
+        private int _prewarmStructureVersion = int.MinValue;
+        private int _prewarmSkeletalCount = -1;
+
+        private void PrewarmRenderGpuResources(ECSRegistry registry, GameGraph? graph = null)
         {
             var rt = VulkanRTManager.Current;
             if (rt == null) return;
 
-            int skeletalBefore = CountSkeletalRenderables(registry);
+            int skeletalCount = CountSkeletalRenderables(registry);
+            int structureVersion = graph?.StructureVersion ?? -1;
+            // Same structure + same skeletal count → mesh GPU imports already done.
+            if (structureVersion == _prewarmStructureVersion && skeletalCount == _prewarmSkeletalCount)
+                return;
+
+            int skeletalBefore = _prewarmSkeletalCount < 0 ? 0 : _prewarmSkeletalCount;
             rt.PrewarmSkeletalInstancesForRegistry(registry);
             RasterManager?.PrewarmGlobalMeshes(registry);
-            if (CountSkeletalRenderables(registry) > 0 && skeletalBefore == 0)
+            if (skeletalCount > 0 && skeletalBefore == 0)
                 RasterManager?.InvalidateResolveCaches();
+
+            _prewarmStructureVersion = structureVersion;
+            _prewarmSkeletalCount = skeletalCount;
         }
 
         private static int CountSkeletalRenderables(ECSRegistry registry)
@@ -1629,7 +1641,7 @@ namespace Virtual3D.Draw
                     {
                         // BakeToECS already ran this frame. A full Bake() GPU-stalls both
                         // in-flight 3D slots and locks the editor to display refresh.
-                        PrewarmRenderGpuResources(_ecsWorld.Registry);
+                        PrewarmRenderGpuResources(_ecsWorld.Registry, graph);
                     }
                     else
                     {
@@ -1641,7 +1653,7 @@ namespace Virtual3D.Draw
             }
 
             Profiler.BeginSampleIfCapturing("CPU: PrewarmRenderGpu");
-            PrewarmRenderGpuResources(_ecsWorld.Registry);
+            PrewarmRenderGpuResources(_ecsWorld.Registry, graph);
             Profiler.EndSampleIfCapturing("CPU: PrewarmRenderGpu");
 
             // 1. Perform ECS culling and updates synchronously on Gameplay/Main thread

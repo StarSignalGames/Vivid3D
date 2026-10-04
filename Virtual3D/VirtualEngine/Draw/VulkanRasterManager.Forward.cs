@@ -320,6 +320,35 @@ namespace Virtual3D.Draw
                 ImageLayout.DepthStencilAttachmentOptimal,
                 ImageAspectFlags.DepthBit);
 
+            // MaterialForward uses full caster maps (LM statics included). Lightmap receive
+            // needs a separate dynamic-only rebuild — cannot switch mid-render-pass.
+            if (_forwardEntities.Count > 0)
+            {
+                BeginForwardColorDepthPass(cmd);
+                DrawMaterialForwardEntities(cmd, registry, sampleCount: 1);
+                Hal(cmd).EndRendering();
+            }
+
+            if (_lightmappedPbrEntities.Count > 0)
+            {
+                RefreshShadowsForLightmapReceive(cmd);
+                BeginForwardColorDepthPass(cmd);
+                DrawLightmappedPbrMaterials(cmd, registry, view, vulkanProj, sampleCount: 1);
+                Hal(cmd).EndRendering();
+                RestoreShadowsAfterLightmapReceive(cmd);
+            }
+
+            TransitionTrackedLayout(
+                cmd,
+                _rt.MainDepthImage,
+                Format.D32Sfloat,
+                ref _mainDepthLayout,
+                ImageLayout.ShaderReadOnlyOptimal,
+                ImageAspectFlags.DepthBit);
+        }
+
+        private unsafe void BeginForwardColorDepthPass(CommandBuffer cmd)
+        {
             var colorAttachment = new RenderingAttachmentInfo
             {
                 SType = StructureType.RenderingAttachmentInfo,
@@ -351,7 +380,10 @@ namespace Virtual3D.Draw
             SetViewport(cmd, in viewport);
             var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D((uint)_rt.RenderWidth, (uint)_rt.RenderHeight));
             SetScissor(cmd, in scissor);
+        }
 
+        private unsafe void DrawMaterialForwardEntities(CommandBuffer cmd, ECSRegistry registry, int sampleCount)
+        {
             var globalSet = GetGlobalDescriptorSet();
             var shadowSet = _shadowDescriptorSet;
             for (uint drawIndex = 0; drawIndex < (uint)_forwardEntities.Count; drawIndex++)
@@ -359,7 +391,9 @@ namespace Virtual3D.Draw
                 int entity = _forwardEntities[(int)drawIndex];
                 ref var renderable = ref registry.Renderables[entity];
                 var material = (MaterialForward)renderable.Material!;
-                var pipeline = GetForwardPipeline(material);
+                var pipeline = sampleCount > 1
+                    ? GetForwardPipeline(material, sampleCount)
+                    : GetForwardPipeline(material);
                 Hal(cmd).BindPipeline(pipeline);
 
                 var forwardSet = _forwardDescriptorSets[_frameIndex];
@@ -380,56 +414,32 @@ namespace Virtual3D.Draw
                 Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
                 Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
             }
-
-            DrawLightmappedPbrMaterials(cmd, registry, view, vulkanProj, sampleCount: 1);
-
-            Hal(cmd).EndRendering();
-
-            TransitionTrackedLayout(
-                cmd,
-                _rt.MainDepthImage,
-                Format.D32Sfloat,
-                ref _mainDepthLayout,
-                ImageLayout.ShaderReadOnlyOptimal,
-                ImageAspectFlags.DepthBit);
         }
 
         private void RenderForwardPassMsaa(CommandBuffer cmd, ECSRegistry registry, Matrix4 view, Matrix4 vulkanProj)
         {
-            BeginForwardMsaaColorDepth(cmd, depthWrite: true);
-            var globalSet = GetGlobalDescriptorSet();
-            var shadowSet = _shadowDescriptorSet;
             int samples = ForwardMsaaSampleCount;
-            for (uint drawIndex = 0; drawIndex < (uint)_forwardEntities.Count; drawIndex++)
+            if (_forwardEntities.Count > 0)
             {
-                int entity = _forwardEntities[(int)drawIndex];
-                ref var renderable = ref registry.Renderables[entity];
-                var material = (MaterialForward)renderable.Material!;
-                var pipeline = GetForwardPipeline(material, samples);
-                Hal(cmd).BindPipeline(pipeline);
-
-                var forwardSet = _forwardDescriptorSets[_frameIndex];
-                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, &forwardSet);
-                if (globalSet.Handle != 0)
-                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 1, 1, &globalSet);
-                if (shadowSet.Handle != 0)
-                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 2, 1, &shadowSet);
-                Hal(cmd).PushConstants(
-                    Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment,
-                    0,
-                    sizeof(uint),
-                    &drawIndex);
-
-                var mesh = renderable.Mesh!;
-                var meshResource = _rt.GetOrImportMesh(mesh);
-                Hal(cmd).BindVertexBuffer(0, HalBuffer(meshResource.VertexBuffer, Virtual3D.Graphics.GPUBufferUsage.Vertex), 0);
-                Hal(cmd).BindIndexBuffer(HalBuffer(meshResource.IndexBuffer, Virtual3D.Graphics.GPUBufferUsage.Index), 0, Virtual3D.Graphics.IndexType.UInt32);
-                Hal(cmd).DrawIndexed(meshResource.IndexCount, 1, 0, 0, 0);
+                BeginForwardMsaaColorDepth(cmd, depthWrite: true, clearColor: true);
+                DrawMaterialForwardEntities(cmd, registry, samples);
+                Hal(cmd).EndRendering();
             }
 
-            DrawLightmappedPbrMaterials(cmd, registry, view, vulkanProj, samples);
+            if (_lightmappedPbrEntities.Count > 0)
+            {
+                RefreshShadowsForLightmapReceive(cmd);
+                BeginForwardMsaaColorDepth(cmd, depthWrite: true, clearColor: _forwardEntities.Count == 0);
+                DrawLightmappedPbrMaterials(cmd, registry, view, vulkanProj, samples);
+                EndForwardMsaaAndComposite(cmd, endRendering: true);
+                RestoreShadowsAfterLightmapReceive(cmd);
+            }
+            else if (_forwardEntities.Count > 0)
+            {
+                // MaterialForward already ended its pass — resolve/blend without clearing.
+                EndForwardMsaaAndComposite(cmd, endRendering: false);
+            }
 
-            EndForwardMsaaAndComposite(cmd);
             ResolveMsaaDepthMinToMain(cmd, _rt.RenderWidth, _rt.RenderHeight);
         }
 

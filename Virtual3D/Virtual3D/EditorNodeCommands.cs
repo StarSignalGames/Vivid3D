@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using OpenTK.Mathematics;
 using Virtual3D.Core;
 using Virtual3D.Input;
@@ -72,9 +74,11 @@ namespace VirtualEditor
         }
 
         public static void ResetSelectedNodeRotation()
+            => ResetNodeRotation(GetSelectedSceneNode());
+
+        public static void ResetNodeRotation(GraphNode? node)
         {
-            var node = GetSelectedSceneNode();
-            if (node == null) return;
+            if (node == null || !CanDeleteNode(node)) return;
 
             Vector3 oldPos = node.LocalPosition;
             Matrix4 oldRot = node.LocalRotation;
@@ -83,6 +87,266 @@ namespace VirtualEditor
             node.UpdateWorldTransform(Matrix4.Identity);
             HistoryManager.PushExecuted(new NodeTransformCommand(
                 node, oldPos, oldRot, oldScale, node.LocalPosition, node.LocalRotation, node.LocalScale, "Reset Rotation"));
+        }
+
+        public static void ResetNodeTransform(GraphNode? node)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+
+            Vector3 oldPos = node.LocalPosition;
+            Matrix4 oldRot = node.LocalRotation;
+            Vector3 oldScale = node.LocalScale;
+            node.LocalPosition = Vector3.Zero;
+            node.EulerRotation = Vector3.Zero;
+            node.LocalScale = Vector3.One;
+            node.UpdateWorldTransform(Matrix4.Identity);
+            HistoryManager.PushExecuted(new NodeTransformCommand(
+                node, oldPos, oldRot, oldScale, node.LocalPosition, node.LocalRotation, node.LocalScale, "Reset Transform"));
+        }
+
+        public static void SnapNodeToGround(GraphNode? node)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+
+            Vector3 oldPos = node.LocalPosition;
+            Matrix4 oldRot = node.LocalRotation;
+            Vector3 oldScale = node.LocalScale;
+            Vector3 world = node.WorldPosition;
+            world.Y = 0f;
+            ApplyWorldTransform(node, world, node.WorldRotation);
+            HistoryManager.PushExecuted(new NodeTransformCommand(
+                node, oldPos, oldRot, oldScale, node.LocalPosition, node.LocalRotation, node.LocalScale, "Snap To Ground"));
+        }
+
+        private static Vector3? _copiedWorldPosition;
+        private static Matrix4? _copiedWorldRotation;
+        private static Vector3? _copiedLocalScale;
+
+        public static void CopyNodeWorldTransform(GraphNode? node)
+        {
+            if (node == null) return;
+            _copiedWorldPosition = node.WorldPosition;
+            _copiedWorldRotation = node.WorldRotation;
+            _copiedLocalScale = node.LocalScale;
+        }
+
+        public static bool CanPasteWorldTransform => _copiedWorldPosition.HasValue;
+
+        public static void PasteNodeWorldTransform(GraphNode? node)
+        {
+            if (node == null || !CanDeleteNode(node) || !_copiedWorldPosition.HasValue) return;
+
+            Vector3 oldPos = node.LocalPosition;
+            Matrix4 oldRot = node.LocalRotation;
+            Vector3 oldScale = node.LocalScale;
+            ApplyWorldTransform(node, _copiedWorldPosition.Value, _copiedWorldRotation ?? node.WorldRotation);
+            if (_copiedLocalScale.HasValue)
+                node.LocalScale = _copiedLocalScale.Value;
+            node.UpdateWorldTransform(Matrix4.Identity);
+            HistoryManager.PushExecuted(new NodeTransformCommand(
+                node, oldPos, oldRot, oldScale, node.LocalPosition, node.LocalRotation, node.LocalScale, "Paste World Transform"));
+        }
+
+        public static void RenameNode(GraphNode? node, string newName)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+            string trimmed = (newName ?? "").Trim();
+            if (string.IsNullOrEmpty(trimmed) || string.Equals(node.Name, trimmed, StringComparison.Ordinal))
+                return;
+            node.Name = trimmed;
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph != null)
+            {
+                graph.IsDirty = true;
+                GlobalWindows.SceneGraph?.NotifyGraphStructureChanged();
+                GlobalWindows.Properties?.ForceRefresh();
+            }
+        }
+
+        public static void SetNodeVisible(GraphNode? node, bool visible)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+            if (node.IsVisible == visible) return;
+            node.IsVisible = visible;
+            RefreshScene();
+        }
+
+        public static void ToggleNodeVisible(GraphNode? node)
+            => SetNodeVisible(node, node != null && !node.IsVisible);
+
+        public static void SetNodeStatic(GraphNode? node, bool isStatic)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+            if (node.IsStatic == isStatic) return;
+            node.IsStatic = isStatic;
+            RefreshScene();
+            GlobalWindows.Properties?.ForceRefresh();
+        }
+
+        public static void SetNodeCastShadows(GraphNode? node, bool cast)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+            if (node.CastShadows == cast) return;
+            node.CastShadows = cast;
+            RefreshScene();
+            GlobalWindows.Properties?.ForceRefresh();
+        }
+
+        public static void SetNodeActive(GraphNode? node, bool active)
+        {
+            if (node == null || !CanDeleteNode(node)) return;
+            if (node.IsActive == active) return;
+            node.IsActive = active;
+            RefreshScene();
+            GlobalWindows.Properties?.ForceRefresh();
+        }
+
+        private static readonly List<(GraphNode Node, bool WasVisible)> _hideOthersBackup = new();
+
+        public static void HideUnselected(GraphNode? keep)
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || keep == null) return;
+
+            var keepSet = new HashSet<GraphNode>(EditorGlobals.SelectedNodes ?? Array.Empty<GraphNode>());
+            if (keepSet.Count == 0)
+                keepSet.Add(keep);
+
+            _hideOthersBackup.Clear();
+            void Walk(GraphNode n)
+            {
+                if (CanDeleteNode(n) && !keepSet.Contains(n) && n.IsVisible)
+                {
+                    _hideOthersBackup.Add((n, true));
+                    n.IsVisible = false;
+                }
+                foreach (var c in n.Children)
+                {
+                    if (c is GraphNode gn) Walk(gn);
+                }
+            }
+            foreach (var root in graph.Roots)
+            {
+                if (root is GraphNode gn) Walk(gn);
+            }
+            RefreshScene(graph);
+        }
+
+        public static void RestoreHiddenFromHideOthers()
+        {
+            if (_hideOthersBackup.Count == 0) return;
+            foreach (var (n, was) in _hideOthersBackup)
+            {
+                if (n != null) n.IsVisible = was;
+            }
+            _hideOthersBackup.Clear();
+            RefreshScene();
+        }
+
+        public static void ShowAllNodes()
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null) return;
+            void Walk(GraphNode n)
+            {
+                if (CanDeleteNode(n) && !n.IsVisible)
+                    n.IsVisible = true;
+                foreach (var c in n.Children)
+                {
+                    if (c is GraphNode gn) Walk(gn);
+                }
+            }
+            foreach (var root in graph.Roots)
+            {
+                if (root is GraphNode gn) Walk(gn);
+            }
+            _hideOthersBackup.Clear();
+            RefreshScene(graph);
+        }
+
+        public static bool MakeNodeRoot(GraphNode? node)
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || node == null || !CanDeleteNode(node)) return false;
+            if (node.Parent == null && graph.Roots.Contains(node)) return true;
+
+            if (node.Parent is GraphNode parent)
+                parent.RemoveChild(node);
+            graph.AddRoot(node);
+            node.FolderName = "";
+            RefreshScene(graph);
+            GlobalWindows.SceneGraph?.NotifyGraphStructureChanged();
+            return true;
+        }
+
+        public static bool ParentNodeUnder(GraphNode? child, GraphNode? newParent)
+        {
+            var graph = EditorGlobals.CurrentGraph;
+            if (graph == null || child == null || newParent == null || !CanDeleteNode(child) || !CanDeleteNode(newParent))
+                return false;
+            if (ReferenceEquals(child, newParent) || IsAncestorOf(child, newParent))
+                return false;
+
+            bool wasRoot = child.Parent == null && graph.Roots.Contains(child);
+            if (wasRoot)
+                graph.RemoveRoot(child);
+            else if (child.Parent is GraphNode oldParent)
+                oldParent.RemoveChild(child);
+
+            newParent.AttachChildPreserveWorld(child);
+            RefreshScene(graph);
+            GlobalWindows.SceneGraph?.NotifyGraphStructureChanged();
+            return true;
+        }
+
+        public static bool ParentSelectionUnder(GraphNode? newParent)
+        {
+            if (newParent == null || !CanDeleteNode(newParent)) return false;
+            var selected = EditorGlobals.SelectedNodes;
+            if (selected == null || selected.Count == 0) return false;
+
+            bool any = false;
+            foreach (var n in selected.ToArray())
+            {
+                if (ReferenceEquals(n, newParent)) continue;
+                if (ParentNodeUnder(n, newParent))
+                    any = true;
+            }
+            return any;
+        }
+
+        public static void SelectParent(GraphNode? node)
+        {
+            if (node?.Parent is GraphNode parent && CanDeleteNode(parent))
+            {
+                EditorGlobals.SetSelection(parent, parent, pinPropertyTarget: false);
+                GlobalWindows.Properties?.ForceRefresh();
+            }
+        }
+
+        public static void SelectChildren(GraphNode? node)
+        {
+            if (node == null) return;
+            var kids = new List<GraphNode>();
+            foreach (var c in node.Children)
+            {
+                if (c is GraphNode gn && CanDeleteNode(gn))
+                    kids.Add(gn);
+            }
+            if (kids.Count == 0) return;
+            EditorGlobals.SetNodeSelection(kids, kids[0]);
+            GlobalWindows.Properties?.ForceRefresh();
+        }
+
+        private static bool IsAncestorOf(GraphNode ancestor, GraphNode descendant)
+        {
+            GraphNode? p = descendant.Parent as GraphNode;
+            while (p != null)
+            {
+                if (ReferenceEquals(p, ancestor)) return true;
+                p = p.Parent as GraphNode;
+            }
+            return false;
         }
 
         public static void AlignSelectedNodeToEditorCamera(SceneView? sceneView)

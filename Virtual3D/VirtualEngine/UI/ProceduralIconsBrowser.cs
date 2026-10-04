@@ -277,6 +277,21 @@ namespace Virtual3D.UI
         private static Tex2D CreateFolderIcon32() => BuildFolder(false);
 
         /// <summary>
+        /// White folder silhouette (no arrow) for favorite chips / tinted chrome.
+        /// Pair with <see cref="UITheme.ButtonIconColor"/> or IconButtonIconColor.
+        /// </summary>
+        private static Tex2D CreateFolderGlyphIcon32()
+        {
+            return CreateIcon128(data =>
+            {
+                Col w = new Col(255, 255, 255);
+                FillRoundRectV(data, 15, 30, 54, 22, 8, w, w, 0.88f);
+                FillRoundRectV(data, 11, 38, 106, 76, 12, w, w, 0.95f);
+                FillRoundRectV(data, 11, 54, 106, 60, 12, w, w);
+            });
+        }
+
+        /// <summary>
         /// White silhouette folder+back-arrow so <see cref="IButton"/> theme icon tint
         /// (ButtonIconColor / IconButtonIconColor) works on light and dark themes.
         /// </summary>

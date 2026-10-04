@@ -12,12 +12,19 @@ namespace VirtualEditor.UI
     /// </summary>
     public static class BrowserPathMemory
     {
+        public const int MaxRecentFolders = 4;
+
         private static readonly object Gate = new();
         private static Dictionary<string, string>? _paths;
+        private static List<string>? _recentFolders;
         private static bool _dirty;
+        private static bool _recentDirty;
 
         private static string StorePath =>
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor", "browser_path_memory.json");
+
+        private static string RecentStorePath =>
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor", "browser_recent_folders.json");
 
         /// <summary>Last remembered directory (file browsers) or folder path (folder browsers).</summary>
         public static string? Get(string? memoryKey)
@@ -136,7 +143,7 @@ namespace VirtualEditor.UI
         /// <summary>Remember the folder containing a selected file (or the file's path if it is a directory).</summary>
         public static void RememberFileSelection(string? memoryKey, string? selectedPath)
         {
-            if (string.IsNullOrWhiteSpace(memoryKey) || string.IsNullOrWhiteSpace(selectedPath))
+            if (string.IsNullOrWhiteSpace(selectedPath))
                 return;
 
             try
@@ -144,13 +151,19 @@ namespace VirtualEditor.UI
                 string full = Path.GetFullPath(selectedPath.Trim());
                 if (Directory.Exists(full))
                 {
-                    Set(memoryKey, full);
+                    if (!string.IsNullOrWhiteSpace(memoryKey))
+                        Set(memoryKey, full);
+                    PushRecentFolder(full);
                     return;
                 }
 
                 string? dir = Path.GetDirectoryName(full);
                 if (!string.IsNullOrWhiteSpace(dir))
-                    Set(memoryKey, dir);
+                {
+                    if (!string.IsNullOrWhiteSpace(memoryKey))
+                        Set(memoryKey, dir);
+                    PushRecentFolder(dir);
+                }
             }
             catch
             {
@@ -161,18 +174,105 @@ namespace VirtualEditor.UI
         /// <summary>Remember a selected folder path.</summary>
         public static void RememberFolderSelection(string? memoryKey, string? selectedPath)
         {
-            if (string.IsNullOrWhiteSpace(memoryKey) || string.IsNullOrWhiteSpace(selectedPath))
+            if (string.IsNullOrWhiteSpace(selectedPath))
                 return;
 
             try
             {
                 string full = Path.GetFullPath(selectedPath.Trim());
-                if (Directory.Exists(full))
+                if (!Directory.Exists(full))
+                    return;
+
+                if (!string.IsNullOrWhiteSpace(memoryKey))
                     Set(memoryKey, full);
+                PushRecentFolder(full);
             }
             catch
             {
                 // ignore bad paths
+            }
+        }
+
+        /// <summary>Most recently chosen folders (newest first), up to <see cref="MaxRecentFolders"/>.</summary>
+        public static IReadOnlyList<string> GetRecentFolders(int max = MaxRecentFolders)
+        {
+            EnsureRecentLoaded();
+            lock (Gate)
+            {
+                if (_recentFolders == null || _recentFolders.Count == 0)
+                    return Array.Empty<string>();
+
+                int take = Math.Clamp(max, 0, _recentFolders.Count);
+                if (take == 0)
+                    return Array.Empty<string>();
+
+                var result = new string[take];
+                for (int i = 0; i < take; i++)
+                    result[i] = _recentFolders[i];
+                return result;
+            }
+        }
+
+        /// <summary>Push a folder to the front of the recent list (deduped, capped).</summary>
+        public static void PushRecentFolder(string? folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return;
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(folderPath.Trim());
+                if (!Directory.Exists(full))
+                    return;
+            }
+            catch
+            {
+                return;
+            }
+
+            EnsureRecentLoaded();
+            lock (Gate)
+            {
+                _recentFolders ??= new List<string>();
+                _recentFolders.RemoveAll(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase));
+                _recentFolders.Insert(0, full);
+                while (_recentFolders.Count > MaxRecentFolders)
+                    _recentFolders.RemoveAt(_recentFolders.Count - 1);
+                _recentDirty = true;
+                FlushRecentUnlocked();
+            }
+        }
+
+        public static bool RemoveRecentFolder(string? folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return false;
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(folderPath.Trim());
+            }
+            catch
+            {
+                return false;
+            }
+
+            EnsureRecentLoaded();
+            lock (Gate)
+            {
+                if (_recentFolders == null)
+                    return false;
+
+                int removed = _recentFolders.RemoveAll(p =>
+                    string.Equals(p, full, StringComparison.OrdinalIgnoreCase));
+                if (removed == 0)
+                    return false;
+
+                _recentDirty = true;
+                FlushRecentUnlocked();
+                return true;
             }
         }
 
@@ -227,6 +327,74 @@ namespace VirtualEditor.UI
             catch (Exception ex)
             {
                 Console.WriteLine($"[BrowserPathMemory] Save failed: {ex.Message}");
+            }
+        }
+
+        private static void EnsureRecentLoaded()
+        {
+            lock (Gate)
+            {
+                if (_recentFolders != null)
+                    return;
+
+                _recentFolders = new List<string>();
+                try
+                {
+                    string store = RecentStorePath;
+                    if (!File.Exists(store))
+                        return;
+
+                    string json = File.ReadAllText(store);
+                    var loaded = JsonSerializer.Deserialize<List<string>>(json);
+                    if (loaded == null)
+                        return;
+
+                    foreach (string path in loaded)
+                    {
+                        try
+                        {
+                            string full = Path.GetFullPath(path.Trim());
+                            if (!Directory.Exists(full))
+                                continue;
+                            if (!_recentFolders.Exists(p =>
+                                    string.Equals(p, full, StringComparison.OrdinalIgnoreCase)))
+                                _recentFolders.Add(full);
+                            if (_recentFolders.Count >= MaxRecentFolders)
+                                break;
+                        }
+                        catch
+                        {
+                            // skip bad entry
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[BrowserPathMemory] Recent load failed: {ex.Message}");
+                }
+            }
+        }
+
+        private static void FlushRecentUnlocked()
+        {
+            if (!_recentDirty || _recentFolders == null)
+                return;
+
+            try
+            {
+                string store = RecentStorePath;
+                string? dir = Path.GetDirectoryName(store);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                File.WriteAllText(
+                    store,
+                    JsonSerializer.Serialize(_recentFolders, new JsonSerializerOptions { WriteIndented = true }));
+                _recentDirty = false;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[BrowserPathMemory] Recent save failed: {ex.Message}");
             }
         }
     }

@@ -33,7 +33,7 @@ namespace Virtual3D.UI
             ButtonSelectedBorderColor = new Vector4(0.15f, 0.68f, 0.92f, 1.0f);
             ButtonCornerRadius = 4.0f;
             ButtonTextColor = new Vector4(0.10f, 0.14f, 0.20f, 1.0f);
-            ButtonIconColor = new Vector4(0.16f, 0.22f, 0.30f, 1.0f);
+            ButtonIconColor = new Vector4(0.36f, 0.40f, 0.48f, 1.0f);
             SelectedTextColor = new Vector4(0.06f, 0.10f, 0.16f, 1.0f);
 
             IconButtonBgTopColor = new Vector4(0.90f, 0.92f, 0.96f, 1.0f);
@@ -203,7 +203,7 @@ namespace Virtual3D.UI
             CategorySidebarSelectedTextColor = HubSidebarSelectedTextColor;
             CategorySidebarSeparatorColor = new Vector4(0.52f, 0.60f, 0.72f, 0.55f);
             HintTextColor = HubMutedTextColor;
-            TooltipBgColor = WindowBgColorTop;
+            TooltipBgColor = new Vector4(0.94f, 0.96f, 0.98f, 0.98f);
             TooltipBorderColor = TabActiveHeaderLineColor;
             TooltipTextColor = TextColor;
             TooltipNameBgColor = DropdownBgColorTop;

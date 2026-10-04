@@ -14,6 +14,7 @@ using OpenTK.Windowing.Common;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using VirtualEditor.States;
 using VirtualEditor.Docs;
 using Font = Virtual3D.Draw.Font;
@@ -48,6 +49,22 @@ namespace VirtualEditor.UI
         private bool _isSceneDrawing;   // true while LMB held in Scene Draw mode
         private bool _gizmoDragPausedOutside;
         private bool _middlePanActive;
+
+        // RMB: click opens context menu; drag past slop looks (camera). Ctrl+RMB stays orbit.
+        private bool _rmbContextPending;
+        private bool _rmbLookArmed;
+        private Vector2 _rmbDownScreen;
+        /// <summary>OwnerUI-local cursor at RMB down (same space as <see cref="IVerticalMenu.Open"/>).</summary>
+        private Vector2 _rmbMenuUiPos;
+        private GraphNode? _rmbPickNode;
+        private Vector3? _rmbHitWorld;
+        private const float RmbClickSlopPx = 6f;
+        /// <summary>RMB held longer than this is a look, never a context click.</summary>
+        private const float RmbClickMaxHoldSec = 0.3f;
+        private float _rmbDragAccum;
+        private float _rmbHoldTime;
+
+        private readonly SceneViewSelectionStrip _selectionStrip = new();
         private const float CameraAltSlowFactor = 2.5f;
         private const float WheelDollyUnits = 2.0f;
         private const float MiddlePanUnitsPerPixel = 0.022f;
@@ -66,6 +83,15 @@ namespace VirtualEditor.UI
         private GraphNode? _idleSelectedNode;
         private int _idleGizmoRootsCount;
         private bool _idleGizmoDragging;
+
+        // Defer Vulkan RT recreate while docking / window-resizing (stretch last SDR).
+        private bool _viewportResizeDeferred;
+        private long _lastRtResizeCommitMs;
+        private long _lastPendingViewportChangeMs;
+        private int _pendingDisplayW;
+        private int _pendingDisplayH;
+        private const int ViewportResizeThrottleMs = 80;
+        private const int ViewportResizeSettleMs = 40;
 
         // Infinite mouse while gizmo-dragging / orbiting (screen-edge wrap + virtual cursor)
         private bool _captureMouseActive;
@@ -1187,8 +1213,22 @@ namespace VirtualEditor.UI
             if (EditorCameraNode != null && ProjectInfo.CurrentRunMode != RunMode.Playing)
             {
                 var camNode = EditorCameraNode;
-                bool ctrlHeld = GameInput.IsKeyDown(Keys.LeftControl);
-                bool userLook = GameInput.IsButtonDown((int)MouseButton.Right);
+                bool ctrlHeld = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
+                bool rmbDown = GameInput.IsButtonDown((int)MouseButton.Right);
+                if (_rmbContextPending && rmbDown)
+                {
+                    // Raw deltas, not cursor position: look capture can recentre/hide the cursor.
+                    _rmbDragAccum += MathF.Abs(GameInput.MouseDeltaX) + MathF.Abs(GameInput.MouseDeltaY);
+                    _rmbHoldTime += dt;
+                    if (_rmbDragAccum > RmbClickSlopPx || _rmbHoldTime > RmbClickMaxHoldSec)
+                    {
+                        _rmbLookArmed = true;
+                        _rmbContextPending = false;
+                    }
+                }
+                // Look runs during the pending window too, so the camera turns from the first frame;
+                // a quick click barely moves it before the menu opens.
+                bool userLook = rmbDown;
                 bool userFly = false;
                 GraphNode? selected = EditorGlobals.SelectedNode;
                 bool userPan = false;
@@ -1323,13 +1363,24 @@ namespace VirtualEditor.UI
                 }
 
                 float renderScale = GameRenderer is GameRenderer scaleSource ? scaleSource.RenderScale : 1.0f;
-                rt.ResizeDisplay((int)viewportSize.X, (int)viewportSize.Y, renderScale);
+                TryCommitViewportResize(
+                    (int)viewportSize.X, (int)viewportSize.Y, renderScale,
+                    commit: (w, h, s) => rt.ResizeDisplay(w, h, s),
+                    currentW: rt.Width, currentH: rt.Height);
             }
             else if (useDx12 && GameRenderer is GameRenderer csharpForResize)
             {
                 try
                 {
-                    _dxCtx = csharpForResize.EnsureDx12Context((uint)viewportSize.X, (uint)viewportSize.Y);
+                    int curW = _dxCtx != null ? (int)_dxCtx.Deferred.Width : 0;
+                    int curH = _dxCtx != null ? (int)_dxCtx.Deferred.Height : 0;
+                    TryCommitViewportResize(
+                        (int)viewportSize.X, (int)viewportSize.Y, 1f,
+                        commit: (w, h, _) =>
+                        {
+                            _dxCtx = csharpForResize.EnsureDx12Context((uint)w, (uint)h);
+                        },
+                        currentW: curW, currentH: curH);
                 }
                 catch (Exception ex)
                 {
@@ -1466,7 +1517,10 @@ namespace VirtualEditor.UI
                 // Blit last SDR during UI. Kick Vulkan 3D after swapchain present so
                 // Content Browser / Scene Graph 2D cannot push 3D onto the graphics
                 // queue before Acquire's in-flight fence (that was the ~60 FPS lock).
-                if (ProjectInfo.Mode == EngineMode.Editor && !GameManager.CineExportInProgress)
+                // While viewport RT recreate is deferred, only stretch-blit — a 3D kick
+                // would call EnsureResources→Resize and undo the deferral (13 FPS drag).
+                if (!_viewportResizeDeferred && ProjectInfo.Mode == EngineMode.Editor
+                    && !GameManager.CineExportInProgress)
                 {
                     if (ShouldKickDeferred3d(activeCam, drawGraph, viewportSize)
                         || (!useDx12 && rt != null && rt.HasPendingMainThreadWork))
@@ -1477,7 +1531,7 @@ namespace VirtualEditor.UI
                         _deferred3dGraph = drawGraph;
                     }
                 }
-                else if (!GameManager.CineExportInProgress)
+                else if (!_viewportResizeDeferred && !GameManager.CineExportInProgress)
                 {
                     if (useDx12 && _dxCtx != null)
                         GameRenderer!.Render(_dxCtx, activeCam, drawGraph);
@@ -1589,6 +1643,18 @@ namespace VirtualEditor.UI
 
                     DrawSelectedLightCameraAxisProbes(renderer, activeCam, viewportSize, titleHeight);
                     DrawTranslateDragAxisProbes(renderer, activeCam, viewportSize, titleHeight);
+
+                    // Selection action strip — proximity reveal (hold ` to force-show).
+                    bool stripSuppress =
+                        _rmbContextPending
+                        || _rmbLookArmed
+                        || GameInput.IsButtonDown((int)MouseButton.Right)
+                        || _middlePanActive
+                        || (EditorGlobals.CurrentGizmo?.IsDragging ?? false)
+                        || CollisionBoxResizeHandles.IsDragging;
+                    Vector2 stripMouse = TryGetViewportMouse(out Vector2 sm, out _) ? sm : new Vector2(-9999f, -9999f);
+                    _selectionStrip.Draw(
+                        renderer, font, this, activeCam, viewportSize, titleHeight, stripMouse, stripSuppress);
                 }
 
                 if (_isDropTarget)
@@ -2037,6 +2103,36 @@ namespace VirtualEditor.UI
                     _middlePanActive = true;
                 return;
             }
+
+            if (button == MouseButton.Right)
+            {
+                bool ctrlHeld = GameInput.IsKeyDown(Keys.LeftControl) || GameInput.IsKeyDown(Keys.RightControl);
+                _rmbDownScreen = GameInput.ScreenMousePosition;
+                _rmbDragAccum = 0f;
+                _rmbHoldTime = 0f;
+                // IVerticalMenu.Open expects OwnerUI-local coords (see IGenericTreeView OnRightClick).
+                _rmbMenuUiPos = OwnerUI != null ? OwnerUI.LocalMousePosition : GameInput.MousePosition;
+                _rmbLookArmed = false;
+                _rmbPickNode = null;
+                _rmbHitWorld = null;
+
+                // Ctrl+RMB = orbit; do not arm the context menu.
+                if (!ctrlHeld && TryGetViewportMouse(out Vector2 vpMouse, out Vector2 vpSize))
+                {
+                    _rmbContextPending = true;
+                    TryPickContextTarget(vpMouse, vpSize, out _rmbPickNode, out _rmbHitWorld);
+                }
+                else
+                {
+                    _rmbContextPending = false;
+                    if (ctrlHeld)
+                        _rmbLookArmed = true;
+                }
+                return;
+            }
+
+            if (button == MouseButton.Left && _selectionStrip.IsInteractable && _selectionStrip.TryClick(this))
+                return;
 
             if (button == MouseButton.Left && EditorGlobals.CurrentEditorMode == EditorMode.SceneDraw)
             {
@@ -2502,6 +2598,35 @@ namespace VirtualEditor.UI
             if (button == MouseButton.Middle)
                 _middlePanActive = false;
 
+            if (button == MouseButton.Right)
+            {
+                bool openMenu = _rmbContextPending && !_rmbLookArmed
+                    && ProjectInfo.CurrentRunMode != RunMode.Playing
+                    && OwnerUI != null;
+                GraphNode? pick = _rmbPickNode;
+                Vector3? hitPos = _rmbHitWorld;
+                // Prefer live UI-local mouse; fall back to RMB-down sample if input was cleared on up.
+                Vector2 menuPos = OwnerUI != null ? OwnerUI.LocalMousePosition : _rmbMenuUiPos;
+                if (menuPos.X <= 0f && menuPos.Y <= 0f && (_rmbMenuUiPos.X > 0f || _rmbMenuUiPos.Y > 0f))
+                    menuPos = _rmbMenuUiPos;
+                _rmbContextPending = false;
+                _rmbLookArmed = false;
+                _rmbPickNode = null;
+                _rmbHitWorld = null;
+
+                if (openMenu)
+                {
+                    var priorSelection = EditorGlobals.SelectedNodes.ToList();
+                    if (pick != null && EditorNodeCommands.CanDeleteNode(pick))
+                    {
+                        EditorGlobals.SetSelection(pick, pick, pinPropertyTarget: false);
+                        GlobalWindows.Properties?.ForceRefresh();
+                    }
+                    SceneViewContextMenu.Show(OwnerUI!, menuPos, pick, hitPos, this, priorSelection);
+                }
+                return;
+            }
+
             _isBrushPainting = false;
             if (button == MouseButton.Left && _isSceneDrawing)
             {
@@ -2515,6 +2640,52 @@ namespace VirtualEditor.UI
             if (EditorGlobals.CurrentGizmo != null)
             {
                 EditorGlobals.CurrentGizmo.OnMouseUp(button);
+            }
+        }
+
+        /// <summary>
+        /// Pick the scene node / icon under the cursor for the RMB context menu.
+        /// Prefers billboard icons, then mesh hit (skipping gizmos / editor camera).
+        /// </summary>
+        private void TryPickContextTarget(Vector2 viewportMouse, Vector2 viewportSize, out GraphNode? node, out Vector3? hitWorld)
+        {
+            node = null;
+            hitWorld = null;
+            if (EditorGlobals.CurrentGraph == null || EditorCamera == null)
+                return;
+
+            EditorCamera.ApplyToRenderer();
+            var activeCam = GetActiveCamera();
+
+            if (activeCam != null)
+            {
+                GraphNode? iconTarget = FindIconHoverTarget(viewportMouse.X, viewportMouse.Y, activeCam, viewportSize);
+                if (iconTarget != null && EditorNodeCommands.CanDeleteNode(iconTarget))
+                {
+                    node = iconTarget;
+                    hitWorld = iconTarget.WorldPosition;
+                    return;
+                }
+            }
+
+            var sceneHit = EditorGlobals.CurrentGraph.MousePick(
+                viewportMouse.X, viewportMouse.Y, EditorCamera, viewportSize, onlyGizmos: false);
+            if (sceneHit.Hit && sceneHit.HitNode != null
+                && !IsGizmoPickNode(sceneHit.HitNode)
+                && sceneHit.HitNode.Name != "Editor Camera"
+                && !sceneHit.HitNode.Name.StartsWith("Frustum_", StringComparison.Ordinal)
+                && EditorNodeCommands.CanDeleteNode(sceneHit.HitNode))
+            {
+                node = sceneHit.HitNode;
+                hitWorld = sceneHit.Position;
+                return;
+            }
+
+            if (TryPickCollisionBox(viewportMouse.X, viewportMouse.Y, EditorCamera, viewportSize, out CollisionBoxNode? boxHit)
+                && boxHit != null && EditorNodeCommands.CanDeleteNode(boxHit))
+            {
+                node = boxHit;
+                hitWorld = boxHit.WorldPosition;
             }
         }
 
@@ -4526,11 +4697,66 @@ namespace VirtualEditor.UI
                 return true;
             if (Math.Abs(cam.AspectRatio - _idleCamAspect) > 1e-5f)
                 return true;
-            if (Math.Abs(viewportSize.X - _idleViewportSize.X) > 0.5f
-                || Math.Abs(viewportSize.Y - _idleViewportSize.Y) > 0.5f)
+            // While RT recreate is deferred (splitter drag / resize throttle), stretch-blit
+            // the last SDR — do not kick a full 3D record for size-only dirtiness.
+            if (!_viewportResizeDeferred
+                && (Math.Abs(viewportSize.X - _idleViewportSize.X) > 0.5f
+                    || Math.Abs(viewportSize.Y - _idleViewportSize.Y) > 0.5f))
                 return true;
 
             return false;
+        }
+
+        /// <summary>
+        /// UE/Unity-style: during continuous resize, present a stretched last frame and only
+        /// rebuild GPU targets when the splitter is released or the size has settled/throttled.
+        /// </summary>
+        private void TryCommitViewportResize(
+            int width,
+            int height,
+            float renderScale,
+            Action<int, int, float> commit,
+            int currentW,
+            int currentH)
+        {
+            if (width <= 0 || height <= 0)
+                return;
+
+            long now = Environment.TickCount64;
+            bool sizeChanged = width != _pendingDisplayW || height != _pendingDisplayH;
+            if (sizeChanged)
+            {
+                _pendingDisplayW = width;
+                _pendingDisplayH = height;
+                _lastPendingViewportChangeMs = now;
+            }
+
+            bool needsRebuild = width != currentW || height != currentH || currentW <= 0 || currentH <= 0;
+            if (!needsRebuild)
+            {
+                _viewportResizeDeferred = false;
+                return;
+            }
+
+            bool splitterDrag = ISplitter.AnyDragging;
+            bool throttled = (now - _lastRtResizeCommitMs) < ViewportResizeThrottleMs;
+            bool unsettled = (now - _lastPendingViewportChangeMs) < ViewportResizeSettleMs;
+
+            // First allocation must happen immediately; afterward defer while dragging / churning.
+            bool allowCommit = currentW <= 0 || currentH <= 0
+                || (!splitterDrag && !throttled && !unsettled);
+
+            if (!allowCommit)
+            {
+                _viewportResizeDeferred = true;
+                return;
+            }
+
+            commit(width, height, renderScale);
+            _lastRtResizeCommitMs = now;
+            _viewportResizeDeferred = false;
+            // Force a 3D kick at the new resolution after stretch-blit preview.
+            _idleHasValidFrame = false;
         }
 
         private void MarkIdleFrameCaptured(CameraComponent cam)

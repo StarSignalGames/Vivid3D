@@ -23,6 +23,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\VirtualEngine\VirtualEngine.csproj" />
+    <Content Include="..\version.json" Link="version.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <Target Name="RemoveShaderFoldersFromOutput" AfterTargets="Build">

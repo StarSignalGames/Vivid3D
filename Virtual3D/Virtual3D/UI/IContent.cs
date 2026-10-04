@@ -77,6 +77,8 @@ namespace VirtualEditor.UI
                 Icon = ProceduralIcons.FolderBack32, 
                 IconOnly = true,
                 TintIcon = true,
+                // Light chrome + GetGlyphIconTint (same as favorite chips) — not IconButton slate.
+                UseIconButtonStyle = false,
                 Size = new Vector2(38, 38), 
                 Tooltip = Loc.T("Go to Parent Directory") 
             };
@@ -589,7 +591,8 @@ namespace VirtualEditor.UI
                 var chip = new ContentFavoriteChip
                 {
                     Label = label,
-                    Icon = ProceduralIcons.Folder32,
+                    // White silhouette so ButtonIconColor tint follows the active theme.
+                    Icon = ProceduralIcons.FolderGlyph32,
                     Tooltip = Loc.Tf("{0}\nClick to open · Right-click to remove", captureRel)
                 };
                 chip.RecalcWidths(font);

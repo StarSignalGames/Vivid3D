@@ -7,9 +7,10 @@
 //   u4 - GlobalCounter                        (RWStructuredBuffer<uint> single counter, binding 4)
 //   b0 - PushConstants                           (push_constant Constants)
 
-// MUST match RTLight in C# exactly (208 bytes, std430). Declared locally (not via the
+// MUST match RTLight in C# / volumetric_common.hlsli (224 bytes). Declared locally (not via the
 // Common/volumetric_common.hlsli include) to mirror the GLSL source, which also redeclares
 // this struct locally instead of #include-ing volumetric_common.glsl.
+// A shorter stride mis-indexes lights[1+] so only the first (often directional) culls correctly.
 // Type: 0=Point, 1=Directional, 2=Spot
 struct RTLight
 {
@@ -29,6 +30,10 @@ struct RTLight
     float    ShadowTexelSizeX;
     float    ShadowTexelSizeY;
     int      Pad2;
+    float    SourceRadius; // offset 208
+    float    _padRadius0;
+    float    _padRadius1;
+    float    _padRadius2;
 };
 
 struct Cluster

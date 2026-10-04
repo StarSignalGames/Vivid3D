@@ -842,19 +842,62 @@ namespace Virtual3D.Draw
             return notesMesh != null && ReferenceEquals(mesh, notesMesh);
         }
 
-        private static bool IsRasterShadowCaster(in ERenderable renderable)
+        /// <summary>
+        /// When true, lightmapped statics are omitted from shadow maps (dynamic-only cubes for
+        /// <c>lightmap_forward</c>). When false, they cast so deferred dynamics receive pillar/wall umbras.
+        /// </summary>
+        private bool _excludeLightmappedShadowCasters;
+        private List<int>? _shadowLightIndicesThisFrame;
+        private ECSRegistry? _shadowRegistryThisFrame;
+
+        private bool IsRasterShadowCaster(in ERenderable renderable)
         {
             if (!renderable.CastShadows || renderable.Mesh == null)
                 return false;
             if (IsExcludedFromShadowCasting(renderable.Mesh))
                 return false;
-            // Lightmapped statics already bake their shadows into the LM. If they also cast
-            // into realtime maps, lightmap_forward multiplies those hard RT umbras over the
-            // bake and every shadow looks realtime (even in an all-static LM scene).
-            if (IsLightmappedPbrMaterial(renderable))
+            // LM statics cast into the main maps (deferred dynamics need them). They are only
+            // excluded while rebuilding dynamic-only maps for lightmap_forward receive.
+            if (_excludeLightmappedShadowCasters && IsLightmappedPbrMaterial(renderable))
                 return false;
 
             return IsRasterVisibleKind(renderable.RenderKind);
+        }
+
+        /// <summary>
+        /// Rebuild traditional shadow maps with dynamic casters only so lightmap_forward can
+        /// multiply dynamic umbras without re-darkening baked static shadows.
+        /// </summary>
+        private void RefreshShadowsForLightmapReceive(CommandBuffer cmd)
+        {
+            if (_lightmappedPbrEntities.Count == 0
+                || _shadowLightIndicesThisFrame == null
+                || _shadowRegistryThisFrame == null
+                || _minimalToolPreview)
+                return;
+
+            _excludeLightmappedShadowCasters = true;
+            _shadowCasterListFrame = -1;
+            InvalidateTraditionalShadowMaps();
+            RenderShadowsECS(cmd, _shadowLightIndicesThisFrame, _shadowRegistryThisFrame);
+            UpdateShadowDescriptors(_frameIndex);
+            _rt.UpdateLightBuffer(_shadowRegistryThisFrame);
+        }
+
+        /// <summary>Restore full caster maps (LM statics included) for transparent / later passes.</summary>
+        private void RestoreShadowsAfterLightmapReceive(CommandBuffer cmd)
+        {
+            if (!_excludeLightmappedShadowCasters
+                || _shadowLightIndicesThisFrame == null
+                || _shadowRegistryThisFrame == null)
+                return;
+
+            _excludeLightmappedShadowCasters = false;
+            _shadowCasterListFrame = -1;
+            InvalidateTraditionalShadowMaps();
+            RenderShadowsECS(cmd, _shadowLightIndicesThisFrame, _shadowRegistryThisFrame);
+            UpdateShadowDescriptors(_frameIndex);
+            _rt.UpdateLightBuffer(_shadowRegistryThisFrame);
         }
 
         private static bool IsRasterVisibleKind(RenderKind kind) =>
@@ -8766,6 +8809,11 @@ namespace Virtual3D.Draw
 
             // Early traditional shadows on a dedicated pool/CB. Worker records+submits while
             // this thread prepares MSAA/overlay resources (same-queue FIFO vs cluster compute).
+            // Full casters (LM statics included) for deferred dynamics; LM receive rebuilds later.
+            _shadowLightIndicesThisFrame = activeLightIndices;
+            _shadowRegistryThisFrame = registry;
+            _excludeLightmappedShadowCasters = false;
+            _shadowCasterListFrame = -1;
             _earlyShadowSubmittedThisFrame = false;
             _earlySkinDoneThisFrame = false;
             bool canEarlyShadows = SignalRasterFinishedSemaphore
@@ -8860,7 +8908,11 @@ namespace Virtual3D.Draw
             // Traditional shadows: either already submitted on the early CB (overlap with cluster),
             // or recorded here for tool previews / sync-disabled paths.
             if (!_earlyShadowSubmittedThisFrame && !_minimalToolPreview && hasSceneGeo)
+            {
+                _excludeLightmappedShadowCasters = false;
+                _shadowCasterListFrame = -1;
                 RenderShadowsECS(cmd, activeLightIndices, registry);
+            }
             else if (_earlyShadowSubmittedThisFrame)
                 WriteSceneGpuSpan(cmd, SceneGpuStamp.CsmStart, SceneGpuStamp.CsmEnd);
             UpdateShadowDescriptors(_frameIndex);

@@ -212,7 +212,9 @@ namespace Virtual3D.UI
                 }
 
                 Vector4 tint = TintIcon
-                    ? (theme != null ? (UseIconButtonStyle ? theme.IconButtonIconColor : theme.ButtonIconColor) : Vector4.One)
+                    ? (theme != null
+                        ? (UseIconButtonStyle ? theme.IconButtonIconColor : theme.GetGlyphIconTint())
+                        : Vector4.One)
                     : Vector4.One;
                 renderer.DrawRect(new Vector2(x, y), scaledIconSize, tint, Icon, BlendMode.Alpha);
             }

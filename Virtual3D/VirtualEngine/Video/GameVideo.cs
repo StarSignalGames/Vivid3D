@@ -102,7 +102,15 @@ namespace Virtual3D.Video
         public bool IsPlaying { get; private set; }
         /// <summary>True after a non-looping decode reaches EOF (or Stop was called after natural end).</summary>
         public bool HasEnded { get; private set; }
+        /// <summary>True once at least one decoded frame has been uploaded to GPU textures.</summary>
+        public bool HasPresentedFrame => _firstFrameUploaded;
         public bool IsLooping { get; set; } = true;
+
+        /// <summary>
+        /// When false, video opens without OpenAL / audio decode (silent playback).
+        /// Must be set before <see cref="Open"/>. Default true.
+        /// </summary>
+        public bool EnableAudio { get; set; } = true;
 
         /// <summary>Container duration in seconds (set after successful <see cref="Open"/>).</summary>
         public double DurationSeconds { get; private set; }
@@ -198,11 +206,107 @@ namespace Virtual3D.Video
         private StreamChannel? _audioChannel;
         private const int AUDIO_SAMPLE_RATE = 44100;
 
-        // Vulkan Rendering Resources
+        // Vulkan Rendering Resources (pipeline/layout/pool/VBO are process-shared; set is per player)
         private VulkanDescriptorSetLayout? _videoDescriptorSetLayout;
         private VulkanPipeline? _videoPipeline;
         private VulkanDescriptorPool? _videoDescriptorPool;
         private VulkanBuffer? _vbo;
+        private bool _ownsDescriptorSet;
+
+        /// <summary>
+        /// Shared YUV draw state — creating a graphics pipeline per <see cref="Open"/> was the
+        /// dominant open-time cost after FFmpeg probe.
+        /// </summary>
+        private static class VideoGpuShared
+        {
+            private static readonly object Gate = new();
+            private static VulkanDescriptorSetLayout? Layout;
+            private static VulkanDescriptorPool? Pool;
+            private static VulkanPipeline? Pipeline;
+            private static VulkanBuffer? Vbo;
+            private static Format PipelineFormat;
+            private static Draw.VulkanRTContext? Context;
+
+            public static bool TryAcquire(
+                out VulkanPipeline pipeline,
+                out VulkanDescriptorSetLayout layout,
+                out VulkanDescriptorPool pool,
+                out VulkanBuffer vbo,
+                out DescriptorSet descriptorSet)
+            {
+                pipeline = null!;
+                layout = null!;
+                pool = null!;
+                vbo = null!;
+                descriptorSet = default;
+
+                var ctx = VulkanEngine.Context;
+                if (ctx == null || VulkanEngine.Swapchain == null)
+                    return false;
+
+                Format format = VulkanEngine.Swapchain.ImageFormat;
+
+                lock (Gate)
+                {
+                    if (Pipeline == null
+                        || Layout == null
+                        || Pool == null
+                        || Vbo == null
+                        || Context != ctx
+                        || PipelineFormat != format)
+                    {
+                        // Swapchain/format/context changed — drop old shared objects.
+                        try { Pipeline?.Dispose(); } catch { /* ignore */ }
+                        try { Layout?.Dispose(); } catch { /* ignore */ }
+                        try { Pool?.Dispose(); } catch { /* ignore */ }
+                        try { Vbo?.Dispose(); } catch { /* ignore */ }
+                        Pipeline = null;
+                        Layout = null;
+                        Pool = null;
+                        Vbo = null;
+
+                        Layout = new VulkanDescriptorSetLayout(ctx, 3);
+                        // 32 concurrent players; 3 Y/U/V samplers each.
+                        Pool = new VulkanDescriptorPool(ctx, maxSets: 32, descriptorsPerSet: 3);
+
+                        byte[] vertCode = VulkanShaderCompiler.LoadShaderBytes("default.vert.spv");
+                        byte[] videoFragCode = VulkanShaderCompiler.LoadShaderBytes("video_yuv.frag.spv");
+                        var videoLayouts = new[] { Layout.Handle };
+                        Pipeline = new VulkanPipeline(
+                            ctx, vertCode, videoFragCode, videoLayouts, format, true,
+                            BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add);
+
+                        Vbo = new VulkanBuffer(
+                            ctx.Vk, ctx.Device, ctx.PhysicalDevice,
+                            (ulong)(6 * sizeof(Draw2DVertex)),
+                            BufferUsageFlags.VertexBufferBit,
+                            MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
+
+                        Context = ctx;
+                        PipelineFormat = format;
+                        Console.WriteLine("[GameVideo] Shared YUV pipeline ready.");
+                    }
+
+                    pipeline = Pipeline!;
+                    layout = Layout!;
+                    pool = Pool!;
+                    vbo = Vbo!;
+                    descriptorSet = pool.Allocate(layout.Handle);
+                    return descriptorSet.Handle != 0;
+                }
+            }
+
+            public static void ReleaseDescriptorSet(DescriptorSet set)
+            {
+                if (set.Handle == 0)
+                    return;
+
+                lock (Gate)
+                {
+                    Pool?.Free(set);
+                }
+            }
+        }
 
         // In-memory / VFS open (custom AVIO)
         private byte[]? _memorySource;
@@ -377,6 +481,20 @@ namespace Virtual3D.Video
 
         private bool FinishOpenAfterFormatContext()
         {
+            // Faster probe: game/UI clips are short, well-formed MP4s. Defaults (5MB / 5s) dominate open time.
+            _pFormatContext->probesize = 256 * 1024;
+            _pFormatContext->max_analyze_duration = 500_000; // 0.5s in AV_TIME_BASE units
+
+            // Skip demux/analyze work for streams we will never play.
+            if (!EnableAudio)
+            {
+                for (uint i = 0; i < _pFormatContext->nb_streams; i++)
+                {
+                    if (_pFormatContext->streams[i]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                        _pFormatContext->streams[i]->discard = AVDiscard.AVDISCARD_ALL;
+                }
+            }
+
             if (ffmpeg.avformat_find_stream_info(_pFormatContext, null) < 0)
             {
                 Console.WriteLine("[GameVideo] Could not find stream info.");
@@ -384,23 +502,34 @@ namespace Virtual3D.Video
             }
 
             // 1. Find Streams
+            _videoStreamIndex = -1;
+            _audioStreamIndex = -1;
             for (int i = 0; i < _pFormatContext->nb_streams; i++)
             {
-                if (_pFormatContext->streams[i]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
+                var type = _pFormatContext->streams[i]->codecpar->codec_type;
+                if (_videoStreamIndex < 0 && type == AVMediaType.AVMEDIA_TYPE_VIDEO)
                     _videoStreamIndex = i;
-                else if (_pFormatContext->streams[i]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                else if (EnableAudio
+                    && _audioStreamIndex < 0
+                    && type == AVMediaType.AVMEDIA_TYPE_AUDIO)
                     _audioStreamIndex = i;
             }
 
             if (_videoStreamIndex == -1) return false;
+            if (!EnableAudio)
+                _audioStreamIndex = -1;
 
             // 2. Setup Video Decoder
             var vStream = _pFormatContext->streams[_videoStreamIndex];
             var pVideoCodec = ffmpeg.avcodec_find_decoder(vStream->codecpar->codec_id);
+            if (pVideoCodec == null) return false;
+
             _pVideoCodecContext = ffmpeg.avcodec_alloc_context3(pVideoCodec);
             ffmpeg.avcodec_parameters_to_context(_pVideoCodecContext, vStream->codecpar);
+            // Let FFmpeg pick a decode thread count (slice/frame threads where supported).
+            _pVideoCodecContext->thread_count = 0;
             if (ffmpeg.avcodec_open2(_pVideoCodecContext, pVideoCodec, null) < 0) return false;
-            
+
             _videoTimeBase = ffmpeg.av_q2d(vStream->time_base);
 
             // Duration from container (fallback: stream duration).
@@ -414,6 +543,8 @@ namespace Virtual3D.Video
 
             int w = _pVideoCodecContext->width;
             int h = _pVideoCodecContext->height;
+            if (w < 1 || h < 1) return false;
+
             FrameWidth = w;
             FrameHeight = h;
             _planeYSize = w * h;
@@ -429,8 +560,9 @@ namespace Virtual3D.Video
                 var pAudioCodec = ffmpeg.avcodec_find_decoder(aStream->codecpar->codec_id);
                 _pAudioCodecContext = ffmpeg.avcodec_alloc_context3(pAudioCodec);
                 ffmpeg.avcodec_parameters_to_context(_pAudioCodecContext, aStream->codecpar);
+                _pAudioCodecContext->thread_count = 0;
                 ffmpeg.avcodec_open2(_pAudioCodecContext, pAudioCodec, null);
-                
+
                 _audioTimeBase = ffmpeg.av_q2d(aStream->time_base);
                 // Extra OpenAL buffers so the decode thread never has to block on audio.
                 _audioChannel = new StreamChannel(12);
@@ -440,14 +572,14 @@ namespace Virtual3D.Video
                 // Setup Audio Resampler (Modern FFmpeg 7/8 API)
                 AVChannelLayout outLayout;
                 ffmpeg.av_channel_layout_default(&outLayout, 2);
-                
+
                 SwrContext* pSwrContext = null;
                 int ret = ffmpeg.swr_alloc_set_opts2(
-                    &pSwrContext, 
+                    &pSwrContext,
                     &outLayout, AVSampleFormat.AV_SAMPLE_FMT_S16, AUDIO_SAMPLE_RATE,
-                    &_pAudioCodecContext->ch_layout, _pAudioCodecContext->sample_fmt, _pAudioCodecContext->sample_rate, 
+                    &_pAudioCodecContext->ch_layout, _pAudioCodecContext->sample_fmt, _pAudioCodecContext->sample_rate,
                     0, null);
-                
+
                 if (ret < 0)
                 {
                     Console.WriteLine($"[GameVideo] Failed to initialize SwrContext: {ret}");
@@ -457,34 +589,30 @@ namespace Virtual3D.Video
                     _pSwrContext = pSwrContext;
                     ffmpeg.swr_init(_pSwrContext);
                 }
-                
+
                 ffmpeg.av_channel_layout_uninit(&outLayout);
             }
 
-            // Setup Vulkan pipeline and buffers
+            // Shared pipeline/layout/pool/VBO — only descriptor set is owned by this player.
             try
             {
-                var ctx = VulkanEngine.Context;
-                if (ctx == null || VulkanEngine.Swapchain == null)
+                if (!VideoGpuShared.TryAcquire(
+                        out var pipeline,
+                        out var layout,
+                        out var pool,
+                        out var vbo,
+                        out DescriptorSet descSet))
                 {
                     Console.WriteLine("[GameVideo] ERROR: VulkanEngine not initialized — video requires the Vulkan backend.");
                     return false;
                 }
 
-                _videoDescriptorSetLayout = new VulkanDescriptorSetLayout(ctx, 3);
-                _videoDescriptorPool = new VulkanDescriptorPool(ctx, 10);
-                
-                var vertCode = VulkanShaderCompiler.LoadShaderBytes("default.vert.spv");
-                var videoFragCode = VulkanShaderCompiler.LoadShaderBytes("video_yuv.frag.spv");
-                var videoLayouts = new[] { _videoDescriptorSetLayout.Handle };
-                var format = VulkanEngine.Swapchain.ImageFormat;
-                
-                _videoPipeline = new VulkanPipeline(ctx, vertCode, videoFragCode, videoLayouts, format, true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendOp.Add);
-                CachedDescriptorSet = _videoDescriptorPool.Allocate(_videoDescriptorSetLayout.Handle);
-                
-                // Create VBO for 6 vertices
-                _vbo = new VulkanBuffer(ctx.Vk, ctx.Device, ctx.PhysicalDevice, (ulong)(6 * sizeof(Draw2DVertex)), BufferUsageFlags.VertexBufferBit, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-                Console.WriteLine($"[GameVideo] Initialized Vulkan pipeline and VBO for {Path}");
+                _videoPipeline = pipeline;
+                _videoDescriptorSetLayout = layout;
+                _videoDescriptorPool = pool;
+                _vbo = vbo;
+                CachedDescriptorSet = descSet;
+                _ownsDescriptorSet = descSet.Handle != 0;
             }
             catch (Exception ex)
             {
@@ -492,7 +620,7 @@ namespace Virtual3D.Video
                 return false;
             }
 
-            Console.WriteLine($"[GameVideo] Opened: {Path} ({_pVideoCodecContext->width}x{_pVideoCodecContext->height})");
+            Console.WriteLine($"[GameVideo] Opened: {Path} ({w}x{h})");
             return true;
         }
 
@@ -1207,11 +1335,20 @@ namespace Virtual3D.Video
             while (_poolU.TryTake(out _)) { }
             while (_poolV.TryTake(out _)) { }
             while (_poolPcm.TryTake(out _)) { }
-            
-            _videoPipeline?.Dispose();
-            _videoDescriptorSetLayout?.Dispose();
-            _videoDescriptorPool?.Dispose();
-            _vbo?.Dispose();
+
+            if (_ownsDescriptorSet)
+            {
+                VideoGpuShared.ReleaseDescriptorSet(CachedDescriptorSet);
+                CachedDescriptorSet = default;
+                _ownsDescriptorSet = false;
+            }
+
+            // Pipeline / layout / pool / VBO are shared — do not dispose them per player.
+            _videoPipeline = null;
+            _videoDescriptorSetLayout = null;
+            _videoDescriptorPool = null;
+            _vbo = null;
+
             _stagingY?.Dispose();
             _stagingU?.Dispose();
             _stagingV?.Dispose();
@@ -1223,6 +1360,7 @@ namespace Virtual3D.Video
             _texU?.Dispose();
             _texV?.Dispose();
             _texY = _texU = _texV = null;
+            LastViewY = LastViewU = LastViewV = 0;
         }
     }
 }

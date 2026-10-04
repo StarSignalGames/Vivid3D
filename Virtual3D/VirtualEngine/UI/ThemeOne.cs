@@ -34,7 +34,7 @@ namespace Virtual3D.UI
             ButtonSelectedBorderColor = new Vector4(0.10f, 0.55f, 0.85f, 1.0f); // PlayStation blue select border
             ButtonCornerRadius = 6.0f; // Round controller-button style
             ButtonTextColor = new Vector4(0.18f, 0.18f, 0.20f, 1.0f);
-            ButtonIconColor = new Vector4(0.18f, 0.18f, 0.20f, 1.0f);
+            ButtonIconColor = new Vector4(0.40f, 0.40f, 0.44f, 1.0f);
             SelectedTextColor = new Vector4(0.18f, 0.18f, 0.20f, 1.0f);
 
             // Icon / nav button PSone Colors (slate surface + white icon for visibility)
@@ -177,7 +177,7 @@ namespace Virtual3D.UI
             CategorySidebarSelectedTextColor = HubSidebarSelectedTextColor;
             CategorySidebarSeparatorColor = new Vector4(0.58f, 0.58f, 0.62f, 0.55f);
             HintTextColor = HubMutedTextColor;
-            TooltipBgColor = WindowBgColorTop;
+            TooltipBgColor = new Vector4(0.96f, 0.96f, 0.97f, 0.98f);
             TooltipBorderColor = TabActiveHeaderLineColor;
             TooltipTextColor = TextColor;
             TooltipNameBgColor = DropdownBgColorTop;

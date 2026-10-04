@@ -38,6 +38,8 @@ namespace Virtual3D.UI
         private static Tex2D? _window;
         private static Tex2D? _node;
         private static Tex2D? _folder;
+        private static Tex2D? _layers;
+        private static Tex2D? _graphUpdate;
         private static Tex2D? _script;
         private static Tex2D? _eye;
         private static Tex2D? _play;
@@ -59,6 +61,7 @@ namespace Virtual3D.UI
         private static Tex2D? _fastForward32;
         private static string? _transportThemeName;
         private static Tex2D? _folder32;
+        private static Tex2D? _folderGlyph32;
         private static Tex2D? _folderBack32;
         private static Tex2D? _folderContentBack32;
         private static Tex2D? _folderContentFront32;
@@ -117,6 +120,10 @@ namespace Virtual3D.UI
         public static Tex2D Window => _window ??= CreateWindowIcon();
         public static Tex2D Node => _node ??= CreateNodeIcon();
         public static Tex2D Folder => _folder ??= CreateFolderIcon();
+        /// <summary>Stacked planes — Scene Graph layer groups (not filesystem folders).</summary>
+        public static Tex2D Layers => _layers ??= CreateLayersIcon();
+        /// <summary>Circular refresh arrows — GraphNode.UpdateEnabled (tick/update loop).</summary>
+        public static Tex2D GraphUpdate => _graphUpdate ??= CreateGraphUpdateIcon();
         public static Tex2D Script => _script ??= CreateScriptIcon();
         public static Tex2D Eye => _eye ??= CreateEyeIcon();
         public static Tex2D Play
@@ -210,6 +217,8 @@ namespace Virtual3D.UI
             }
         }
         public static Tex2D Folder32 => _folder32 ??= CreateFolderIcon32();
+        /// <summary>White folder silhouette for theme-tintable toolbar / favorite chips.</summary>
+        public static Tex2D FolderGlyph32 => _folderGlyph32 ??= CreateFolderGlyphIcon32();
         public static Tex2D FolderBack32 => _folderBack32 ??= CreateFolderBackIcon32();
         /// <summary>Folder back plate + tab only (for layered folder preview in content browser).</summary>
         public static Tex2D FolderContentBack32 => _folderContentBack32 ??= CreateFolderContentBackIcon32();
@@ -967,6 +976,60 @@ namespace Virtual3D.UI
             }, 255, 200, 80); // gold
         }
 
+        /// <summary>
+        /// Three stacked offset plates (classic layers metaphor) — readable at 16px tree size.
+        /// </summary>
+        private static Tex2D CreateLayersIcon()
+        {
+            return CreateIcon(data =>
+            {
+                // Bottom plate
+                DrawRectFilled(data, 1, 10, 11, 3, 140);
+                DrawRectOutline(data, 1, 10, 11, 3, 220);
+                // Middle plate (offset up-right)
+                DrawRectFilled(data, 2, 6, 11, 3, 180);
+                DrawRectOutline(data, 2, 6, 11, 3, 235);
+                // Top plate
+                DrawRectFilled(data, 3, 2, 11, 3, 220);
+                DrawRectOutline(data, 3, 2, 11, 3, 255);
+                // Depth cue on the right edge of each plate
+                PutPixel(data, 12, 11, 160);
+                PutPixel(data, 13, 7, 190);
+                PutPixel(data, 14, 3, 230);
+            }, 120, 190, 255); // cool blue — scene layers
+        }
+
+        /// <summary>Circular refresh / tick loop for GraphNode.UpdateEnabled.</summary>
+        private static Tex2D CreateGraphUpdateIcon()
+        {
+            return CreateIcon(data =>
+            {
+                // Outer arc (clockwise refresh)
+                DrawLine(data, 8, 2, 12, 3, 230);
+                DrawLine(data, 12, 3, 14, 7, 230);
+                DrawLine(data, 14, 7, 13, 11, 230);
+                DrawLine(data, 13, 11, 10, 13, 220);
+                // Arrow head at top-right of arc
+                PutPixel(data, 11, 1, 255);
+                PutPixel(data, 12, 1, 255);
+                PutPixel(data, 13, 2, 255);
+                PutPixel(data, 12, 2, 240);
+                // Inner return arc
+                DrawLine(data, 8, 14, 4, 13, 230);
+                DrawLine(data, 4, 13, 2, 9, 230);
+                DrawLine(data, 2, 9, 3, 5, 220);
+                // Arrow head bottom-left
+                PutPixel(data, 3, 14, 255);
+                PutPixel(data, 4, 14, 255);
+                PutPixel(data, 3, 13, 240);
+                // Center node (graph tick target)
+                PutPixel(data, 7, 7, 255);
+                PutPixel(data, 8, 7, 255);
+                PutPixel(data, 7, 8, 255);
+                PutPixel(data, 8, 8, 255);
+            }, 255, 170, 70); // amber — update/tick
+        }
+
         private static Tex2D CreateScriptIcon()
         {
             return CreateIcon(data =>
@@ -1204,203 +1267,8 @@ namespace Virtual3D.UI
             }
         }
 
-        private static Tex2D CreateTranslateIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                int cx = 16, cy = 16;
-
-                // Horizontal Shaft - Red (X) - 3px thick
-                DrawRectFilled32(data, 6, 15, 20, 3, 255, 60, 60, 255);
-                // Left Arrowhead (Red)
-                DrawLine32(data, 5, 16, 9, 12, 255, 60, 60, 255);
-                DrawLine32(data, 5, 16, 9, 20, 255, 60, 60, 255);
-                DrawLine32(data, 4, 16, 8, 12, 255, 60, 60, 255);
-                DrawLine32(data, 4, 16, 8, 20, 255, 60, 60, 255);
-                // Right Arrowhead (Red)
-                DrawLine32(data, 26, 16, 22, 12, 255, 60, 60, 255);
-                DrawLine32(data, 26, 16, 22, 20, 255, 60, 60, 255);
-                DrawLine32(data, 27, 16, 23, 12, 255, 60, 60, 255);
-                DrawLine32(data, 27, 16, 23, 20, 255, 60, 60, 255);
-
-                // Vertical Shaft - Green (Y) - 3px thick
-                DrawRectFilled32(data, 15, 6, 3, 20, 40, 220, 90, 255);
-                // Top Arrowhead (Green)
-                DrawLine32(data, 16, 5, 12, 9, 40, 220, 90, 255);
-                DrawLine32(data, 16, 5, 20, 9, 40, 220, 90, 255);
-                DrawLine32(data, 16, 4, 12, 8, 40, 220, 90, 255);
-                DrawLine32(data, 16, 4, 20, 8, 40, 220, 90, 255);
-                // Bottom Arrowhead (Green)
-                DrawLine32(data, 16, 26, 12, 22, 40, 220, 90, 255);
-                DrawLine32(data, 16, 26, 20, 22, 40, 220, 90, 255);
-                DrawLine32(data, 16, 27, 12, 23, 40, 220, 90, 255);
-                DrawLine32(data, 16, 27, 20, 23, 40, 220, 90, 255);
-
-                // Center handle (White/Grey circle with a blue core)
-                for (int y = 13; y <= 19; y++)
-                {
-                    for (int x = 13; x <= 19; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d <= 3.2) PutPixel32(data, x, y, 235, 235, 240, 255);
-                        if (d <= 1.5) PutPixel32(data, x, y, 50, 140, 255, 255);
-                    }
-                }
-            }, 255, 255, 255);
-        }
-
-        private static Tex2D CreateRotateIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                int cx = 16, cy = 16;
-                // Outer ring
-                for (int y = 0; y < 32; y++)
-                {
-                    for (int x = 0; x < 32; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d >= 9.0 && d <= 12.0)
-                        {
-                            double angle = Math.Atan2(y - cy, x - cx) * 180.0 / Math.PI;
-                            if (angle < 0) angle += 360.0;
-
-                            if ((angle > 15 && angle < 165) || (angle > 195 && angle < 345))
-                            {
-                                byte r = (byte)(30 + (angle / 360.0) * 50);
-                                byte g = (byte)(130 + (angle / 360.0) * 100);
-                                byte b = 255;
-                                PutPixel32(data, x, y, r, g, b, 255);
-                            }
-                        }
-                    }
-                }
-                // Arrowheads at the gaps to show rotation direction
-                DrawLine32(data, 26, 13, 22, 10, 50, 200, 255, 255);
-                DrawLine32(data, 26, 13, 28, 9, 50, 200, 255, 255);
-                DrawLine32(data, 6, 19, 10, 22, 50, 200, 255, 255);
-                DrawLine32(data, 6, 19, 4, 23, 50, 200, 255, 255);
-
-                // Center sphere (Light blue shaded sphere)
-                for (int y = 11; y <= 21; y++)
-                {
-                    for (int x = 11; x <= 21; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d <= 5.0)
-                        {
-                            double distToLight = Math.Sqrt((x - 13) * (x - 13) + (y - 13) * (y - 13));
-                            double factor = 1.0 - (distToLight / 8.0);
-                            factor = Math.Clamp(factor, 0.2, 1.0);
-                            byte val = (byte)(factor * 255);
-                            PutPixel32(data, x, y, (byte)(val / 2), val, 255, 255);
-                        }
-                    }
-                }
-            }, 255, 255, 255);
-        }
-
-        private static Tex2D CreateTranslateStepIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                int cx = 16, cy = 16;
-
-                // Vertical move shaft (green)
-                DrawRectFilled32(data, 15, 8, 2, 14, 40, 220, 90, 255);
-                DrawLine32(data, 16, 6, 12, 10, 40, 220, 90, 255);
-                DrawLine32(data, 16, 6, 20, 10, 40, 220, 90, 255);
-                DrawLine32(data, 16, 5, 12, 9, 40, 220, 90, 255);
-                DrawLine32(data, 16, 5, 20, 9, 40, 220, 90, 255);
-
-                // Snap tick marks along the shaft (step increments)
-                for (int i = 0; i < 5; i++)
-                {
-                    int y = 10 + i * 3;
-                    DrawLine32(data, 18, y, 23, y, 255, 210, 70, 255);
-                    DrawLine32(data, 18, y + 1, 21, y + 1, 255, 210, 70, 200);
-                }
-
-                // Horizontal reference axis (dim red)
-                DrawRectFilled32(data, 8, 15, 8, 2, 255, 80, 80, 160);
-                DrawLine32(data, 6, 16, 9, 13, 255, 80, 80, 160);
-                DrawLine32(data, 6, 16, 9, 19, 255, 80, 80, 160);
-
-                // Center snap hub
-                for (int y = 14; y <= 18; y++)
-                {
-                    for (int x = 14; x <= 18; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d <= 2.0) PutPixel32(data, x, y, 255, 210, 70, 255);
-                    }
-                }
-            }, 255, 255, 255);
-        }
-
-        private static Tex2D CreateRotateStepIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                int cx = 16, cy = 16;
-
-                // Stepped rotation ring with tick marks
-                for (int y = 0; y < 32; y++)
-                {
-                    for (int x = 0; x < 32; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d >= 9.0 && d <= 11.0)
-                        {
-                            double angle = Math.Atan2(y - cy, x - cx) * 180.0 / Math.PI;
-                            if (angle < 0) angle += 360.0;
-
-                            // Dashed ring segments to suggest discrete steps
-                            int segment = (int)(angle / 22.5) % 2;
-                            if (segment == 0)
-                                PutPixel32(data, x, y, 50, 180, 255, 255);
-                        }
-                    }
-                }
-
-                // Radial degree ticks on the ring
-                for (int i = 0; i < 8; i++)
-                {
-                    double rad = i * Math.PI / 4.0;
-                    int ox = cx + (int)(12.0 * Math.Cos(rad));
-                    int oy = cy + (int)(12.0 * Math.Sin(rad));
-                    int ix = cx + (int)(8.5 * Math.Cos(rad));
-                    int iy = cy + (int)(8.5 * Math.Sin(rad));
-                    DrawLine32(data, ix, iy, ox, oy, 255, 210, 70, 255);
-                }
-
-                // Active step wedge (highlight one increment)
-                for (int theta = 0; theta <= 22; theta++)
-                {
-                    double rad = theta * Math.PI / 180.0;
-                    for (int r = 8; r <= 11; r++)
-                    {
-                        int x = cx + (int)(r * Math.Cos(rad));
-                        int y = cy + (int)(r * Math.Sin(rad));
-                        PutPixel32(data, x, y, 255, 210, 70, 255);
-                    }
-                }
-
-                // Direction arrow on ring
-                DrawLine32(data, 24, 10, 27, 7, 255, 210, 70, 255);
-                DrawLine32(data, 24, 10, 27, 13, 255, 210, 70, 255);
-
-                // Center hub
-                for (int y = 13; y <= 19; y++)
-                {
-                    for (int x = 13; x <= 19; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d <= 2.2) PutPixel32(data, x, y, 235, 235, 240, 255);
-                    }
-                }
-            }, 255, 255, 255);
-        }
+        // CreateTranslateIcon32 / CreateRotateIcon32 / CreateTranslateStepIcon32 /
+        // CreateRotateStepIcon32 — see ProceduralIcons.Toolbar.cs
 
         private static Tex2D CreateResizeStepIcon32()
         {
@@ -1429,74 +1297,7 @@ namespace Virtual3D.UI
             }, 255, 255, 255);
         }
 
-        private static Tex2D CreateScaleIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                int cx = 16, cy = 16;
-
-                // Draw thick X axis line (Red)
-                DrawRectFilled32(data, 17, 15, 8, 3, 255, 60, 60, 255);
-                // Draw 3D Red Cube at end
-                DrawRectFilled32(data, 25, 13, 6, 6, 255, 50, 50, 255);
-                DrawRectFilled32(data, 25, 11, 6, 2, 255, 120, 120, 255); // Top highlight
-                DrawRectFilled32(data, 30, 13, 2, 6, 180, 30, 30, 255); // Side shadow
-
-                // Draw thick Y axis line (Green)
-                DrawRectFilled32(data, 15, 7, 3, 8, 40, 220, 90, 255);
-                // Draw 3D Green Cube at end
-                DrawRectFilled32(data, 13, 2, 6, 6, 40, 210, 90, 255);
-                DrawRectFilled32(data, 13, 0, 6, 2, 120, 250, 150, 255); // Top highlight
-                DrawRectFilled32(data, 18, 2, 2, 6, 20, 150, 60, 255); // Side shadow
-
-                // Draw thick Z axis line (Blue)
-                DrawLine32(data, 13, 19, 9, 23, 50, 140, 255, 255);
-                DrawLine32(data, 14, 19, 10, 23, 50, 140, 255, 255);
-                // Draw 3D Blue Cube at end
-                DrawRectFilled32(data, 5, 22, 6, 6, 50, 140, 255, 255);
-                DrawRectFilled32(data, 5, 20, 6, 2, 120, 190, 255, 255); // Top highlight
-                DrawRectFilled32(data, 10, 22, 2, 6, 30, 90, 200, 255); // Side shadow
-
-                // Center handle (3D Silver Cube)
-                DrawRectFilled32(data, 13, 14, 6, 6, 200, 200, 205, 255);
-                DrawRectFilled32(data, 13, 12, 6, 2, 240, 240, 245, 255); // Top highlight
-                DrawRectFilled32(data, 18, 14, 2, 6, 140, 140, 145, 255); // Side shadow
-            }, 255, 255, 255);
-        }
-
-        private static Tex2D CreateAlignIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                // Surface the object snaps onto
-                DrawRectFilled32(data, 4, 24, 24, 3, 180, 180, 190, 255);
-                DrawRectFilled32(data, 4, 23, 24, 1, 220, 220, 230, 255);
-
-                // Vertical down arrow (green Y-) onto the surface
-                DrawRectFilled32(data, 15, 8, 3, 12, 40, 220, 90, 255);
-                DrawLine32(data, 16, 22, 11, 16, 40, 220, 90, 255);
-                DrawLine32(data, 16, 22, 21, 16, 40, 220, 90, 255);
-                DrawLine32(data, 16, 21, 11, 15, 40, 220, 90, 255);
-                DrawLine32(data, 16, 21, 21, 15, 40, 220, 90, 255);
-
-                // Horizontal both-ways (red X)
-                DrawRectFilled32(data, 7, 10, 18, 3, 255, 60, 60, 255);
-                DrawLine32(data, 5, 11, 9, 7, 255, 60, 60, 255);
-                DrawLine32(data, 5, 11, 9, 15, 255, 60, 60, 255);
-                DrawLine32(data, 27, 11, 23, 7, 255, 60, 60, 255);
-                DrawLine32(data, 27, 11, 23, 15, 255, 60, 60, 255);
-
-                // Center marker
-                for (int y = 9; y <= 13; y++)
-                {
-                    for (int x = 14; x <= 18; x++)
-                    {
-                        double d = Math.Sqrt((x - 16) * (x - 16) + (y - 11) * (y - 11));
-                        if (d <= 2.2) PutPixel32(data, x, y, 235, 235, 240, 255);
-                    }
-                }
-            }, 255, 255, 255);
-        }
+        // CreateScaleIcon32 / CreateAlignIcon32 — see ProceduralIcons.Toolbar.cs
 
         private static bool PointInTriangle16(
             int px, int py,
@@ -1522,71 +1323,7 @@ namespace Virtual3D.UI
             return !(hasNeg && hasPos);
         }
 
-        private static Tex2D CreatePlayIcon32()
-        {
-            var theme = GameUI.CurrentTheme;
-            Vector4 top = theme.SliderFillTopColor;
-            Vector4 bottom = theme.SliderFillBottomColor;
-
-            return CreateIcon32(data =>
-            {
-                const int tipX = 23, baseX = 10, topY = 8, bottomY = 24, cy = 16;
-                for (int y = topY; y <= bottomY; y++)
-                {
-                    for (int x = baseX; x <= tipX; x++)
-                    {
-                        if (!PointInTriangle32(x, y, tipX, cy, baseX, topY, baseX, bottomY))
-                            continue;
-
-                        float t = (y - topY) / (float)(bottomY - topY);
-                        LerpThemeColor(top, bottom, t, out byte r, out byte g, out byte b);
-                        PutPixel32(data, x, y, r, g, b, 255);
-                    }
-                }
-            }, 255, 255, 255);
-        }
-
-        private static Tex2D CreateStopIcon32()
-        {
-            var theme = GameUI.CurrentTheme;
-            Vector4 fillTop = theme.CheckboxCheckedTopColor;
-            Vector4 fillBottom = theme.CheckboxCheckedBottomColor;
-
-            return CreateIcon32(data =>
-            {
-                const int left = 11, rectTop = 11, size = 10;
-                for (int y = rectTop; y < rectTop + size; y++)
-                {
-                    float t = (y - rectTop) / (float)(size - 1);
-                    LerpThemeColor(fillTop, fillBottom, t, out byte r, out byte g, out byte b);
-                    for (int x = left; x < left + size; x++)
-                        PutPixel32(data, x, y, r, g, b, 255);
-                }
-            }, 255, 255, 255);
-        }
-
-        private static Tex2D CreatePauseIcon32()
-        {
-            var theme = GameUI.CurrentTheme;
-            Vector4 top = theme.SliderFillTopColor;
-            Vector4 bottom = theme.SliderFillBottomColor;
-
-            return CreateIcon32(data =>
-            {
-                const int barW = 4, gap = 4, barH = 14, topY = 9;
-                int left0 = 10;
-                int left1 = left0 + barW + gap;
-                for (int y = topY; y < topY + barH; y++)
-                {
-                    float t = (y - topY) / (float)(barH - 1);
-                    LerpThemeColor(top, bottom, t, out byte r, out byte g, out byte b);
-                    for (int x = left0; x < left0 + barW; x++)
-                        PutPixel32(data, x, y, r, g, b, 255);
-                    for (int x = left1; x < left1 + barW; x++)
-                        PutPixel32(data, x, y, r, g, b, 255);
-                }
-            }, 255, 255, 255);
-        }
+        // CreatePlayIcon32 / CreateStopIcon32 / CreatePauseIcon32 — see ProceduralIcons.Toolbar.cs
 
         private static void FillThemeTriangle32(
             byte[] data, int ax, int ay, int bx, int by, int cx, int cy, Vector4 top, Vector4 bottom)
@@ -2391,55 +2128,6 @@ namespace Virtual3D.UI
             }, 255, 255, 255);
         }
 
-        private static Tex2D CreateOmniIcon32()
-        {
-            return CreateIcon32(data =>
-            {
-                int cx = 16, cy = 16;
-
-                // 1. Draw a circular arc in Cyan/Blue (representing rotation)
-                for (int y = 0; y < 32; y++)
-                {
-                    for (int x = 0; x < 32; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        // A nice ring of radius 10, thickness 1.5px
-                        if (Math.Abs(d - 10.0) <= 0.9)
-                        {
-                            PutPixel32(data, x, y, 50, 180, 255, 255); // Cyan
-                        }
-                    }
-                }
-
-                // 2. Draw axes (Translation shafts) - 2px thick
-                // Horizontal Shaft - Red (X)
-                DrawRectFilled32(data, 7, 15, 18, 2, 255, 60, 60, 255);
-                // Vertical Shaft - Green (Y)
-                DrawRectFilled32(data, 15, 7, 2, 18, 40, 220, 90, 255);
-
-                // 3. Arrowheads
-                // Right Arrowhead (Red)
-                DrawLine32(data, 26, 16, 22, 12, 255, 60, 60, 255);
-                DrawLine32(data, 26, 16, 22, 20, 255, 60, 60, 255);
-                DrawLine32(data, 27, 16, 23, 12, 255, 60, 60, 255);
-                DrawLine32(data, 27, 16, 23, 20, 255, 60, 60, 255);
-
-                // Top Arrowhead (Green)
-                DrawLine32(data, 16, 5, 12, 9, 40, 220, 90, 255);
-                DrawLine32(data, 16, 5, 20, 9, 40, 220, 90, 255);
-                DrawLine32(data, 16, 4, 12, 8, 40, 220, 90, 255);
-                DrawLine32(data, 16, 4, 20, 8, 40, 220, 90, 255);
-
-                // 4. Center handle (Gold/Yellow circle)
-                for (int y = 14; y <= 18; y++)
-                {
-                    for (int x = 14; x <= 18; x++)
-                    {
-                        double d = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                        if (d <= 2.2) PutPixel32(data, x, y, 240, 220, 50, 255);
-                    }
-                }
-            }, 255, 255, 255);
-        }
+        // CreateOmniIcon32 — see ProceduralIcons.Toolbar.cs
     }
 }

@@ -176,7 +176,7 @@ namespace Virtual3D.UI
             CategorySidebarSelectedTextColor = HubSidebarSelectedTextColor;
             CategorySidebarSeparatorColor = new Vector4(0.45f, 0.20f, 0.06f, 0.65f);
             HintTextColor = HubMutedTextColor;
-            TooltipBgColor = new Vector4(0.22f, 0.10f, 0.04f, 0.96f);
+            TooltipBgColor = new Vector4(0.22f, 0.10f, 0.04f, 0.98f);
             TooltipBorderColor = ButtonSelectedBorderColor;
             TooltipTextColor = ButtonTextColor;
             TooltipNameBgColor = new Vector4(0.18f, 0.07f, 0.03f, 1f);

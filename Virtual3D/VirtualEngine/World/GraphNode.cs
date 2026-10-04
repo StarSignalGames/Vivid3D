@@ -443,13 +443,14 @@ namespace Virtual3D.World
         private string _folderName = "";
 
         /// <summary>
-        /// Optional editor folder / layer label. Empty = scene-graph root list.
-        /// Root nodes that share the same name are grouped under a folder row in the Scene Graph.
-        /// Does not change transform parent/child hierarchy.
+        /// Optional editor layer label. Empty = scene-graph root list.
+        /// Root nodes that share the same name are grouped under a Layer row in the Scene Graph.
+        /// Does not change transform parent/child hierarchy. Serialized as FolderName for compatibility.
         /// </summary>
         [ShowInEditor]
         [Category("General")]
-        [Description("Editor folder/layer for Scene Graph grouping (empty = ungrouped).")]
+        [DisplayName("Layer")]
+        [Description("Scene Graph layer grouping (empty = ungrouped). Does not change hierarchy.")]
         public string FolderName
         {
             get => _folderName;
@@ -518,22 +519,111 @@ namespace Virtual3D.World
             }
         }
 
+        private int _effVisSerial = int.MinValue;
+        private bool _effVisCached;
+
         /// <summary>
         /// True when <paramref name="node"/> and every GraphNode ancestor are
-        /// <see cref="IsActive"/> and <see cref="IsVisible"/>.
+        /// <see cref="IsActive"/> and <see cref="IsVisible"/>, and no Scene Graph
+        /// layer in the node's nest chain has render disabled (parent layer off wins).
         /// Used by render/light/particle paths so hiding a parent silences the whole subtree.
+        /// Cached per node until <see cref="GameGraph.EffectiveVisibilitySerial"/> changes.
         /// </summary>
         public static bool IsEffectivelyVisible(GraphNode? node)
         {
+            if (node == null)
+                return false;
+
+            var graph = node.Graph;
+            int serial = graph?.EffectiveVisibilitySerial ?? 0;
+            if (node._effVisSerial == serial)
+                return node._effVisCached;
+
+            bool value = true;
             GraphNode? n = node;
             while (n != null)
             {
                 if (!n.IsActive || !n.IsVisible)
+                {
+                    value = false;
+                    break;
+                }
+                n = n.Parent as GraphNode;
+            }
+            if (value && graph != null && !graph.IsNodeLayerVisible(node))
+                value = false;
+
+            node._effVisSerial = serial;
+            node._effVisCached = value;
+            return value;
+        }
+
+        /// <summary>
+        /// True when the node has physics enabled and no ancestor Scene Graph layer
+        /// has physics disabled (off wins up the layer nest).
+        /// </summary>
+        public static bool IsEffectivelyPhysicsEnabled(GraphNode? node)
+        {
+            if (node == null || !node.PhysicsEnabled)
+                return false;
+            var graph = node.Graph;
+            return graph == null || graph.IsNodeLayerPhysicsEnabled(node);
+        }
+
+        /// <summary>
+        /// True when the node has update enabled and no ancestor Scene Graph layer
+        /// has update disabled (off wins up the layer nest).
+        /// </summary>
+        public static bool IsEffectivelyUpdateEnabled(GraphNode? node)
+        {
+            if (node == null || !node.UpdateEnabled)
+                return false;
+            var graph = node.Graph;
+            return graph == null || graph.IsNodeLayerUpdateEnabled(node);
+        }
+
+        /// <summary>
+        /// Scene Graph icon state for physics: own flag, every GraphNode ancestor, and layer nest.
+        /// Display-only — does not change stored child flags.
+        /// </summary>
+        public static bool IsDisplayedPhysicsEnabled(GraphNode? node)
+        {
+            GraphNode? n = node;
+            while (n != null)
+            {
+                if (!n.PhysicsEnabled)
                     return false;
                 n = n.Parent as GraphNode;
             }
-            return node != null;
+            if (node == null)
+                return false;
+            var graph = node.Graph;
+            return graph == null || graph.IsNodeLayerPhysicsEnabled(node);
         }
+
+        /// <summary>
+        /// Scene Graph icon state for update: own flag, every GraphNode ancestor, and layer nest.
+        /// Display-only — does not change stored child flags.
+        /// </summary>
+        public static bool IsDisplayedUpdateEnabled(GraphNode? node)
+        {
+            GraphNode? n = node;
+            while (n != null)
+            {
+                if (!n.UpdateEnabled)
+                    return false;
+                n = n.Parent as GraphNode;
+            }
+            if (node == null)
+                return false;
+            var graph = node.Graph;
+            return graph == null || graph.IsNodeLayerUpdateEnabled(node);
+        }
+
+        /// <summary>
+        /// Scene Graph eye icon: same as <see cref="IsEffectivelyVisible"/> (parent nodes + layers).
+        /// </summary>
+        public static bool IsDisplayedVisible(GraphNode? node) => IsEffectivelyVisible(node);
 
         /// <summary>
         /// Call after toggling active/visible state so AllRenderables, BVH, and ECS resync.
@@ -550,6 +640,7 @@ namespace Virtual3D.World
                 graph.StructureDirty = true;
                 graph.IsDirty = true;
                 graph.InvalidateBVH();
+                graph.InvalidateEffectiveVisibilityCache();
             }
         }
 
@@ -839,9 +930,24 @@ namespace Virtual3D.World
         private bool _movingPoseInitialized;
         private long _movingInitFrame = -1;
 
-        public void UpdateWorldTransform(Matrix4 parentMatrix)
+        /// <summary>
+        /// Advance <see cref="Moving"/> settle without recomputing world matrices.
+        /// Used when a root has <see cref="HasMoved"/> == false but may still be settling.
+        /// </summary>
+        public void TickMotionStateRecursive()
         {
-            // Only update PrevWorldMatrix once per frame to prevent corruption from multiple passes
+            TickMotionFrameState(matrixChangedThisPass: false);
+            if (!Moving)
+                return;
+            for (int i = 0; i < Children.Count; i++)
+            {
+                if (Children[i] is GraphNode child)
+                    child.TickMotionStateRecursive();
+            }
+        }
+
+        private void TickMotionFrameState(bool matrixChangedThisPass)
+        {
             bool newFrame = _lastSyncFrame != Renderer.FrameCount;
             if (newFrame)
             {
@@ -854,6 +960,23 @@ namespace Virtual3D.World
                     _movingHoldSeconds = Math.Max(0f, _movingHoldSeconds - dt);
             }
 
+            // First sync (and the rest of that frame) only stores a baseline so
+            // activation does not look like travel. After that, any world-pose change
+            // counts — including a cinematic write later in the same frame.
+            bool pastBaseline = _movingPoseInitialized && Renderer.FrameCount != _movingInitFrame;
+            if (!_movingPoseInitialized)
+            {
+                _movingPoseInitialized = true;
+                _movingInitFrame = Renderer.FrameCount;
+            }
+            else if (pastBaseline && (PrevWorldMatrix != _worldMatrix || (!newFrame && matrixChangedThisPass)))
+                _movingHoldSeconds = MovingSettleSeconds;
+
+            Moving = _movingHoldSeconds > 0f;
+        }
+
+        public void UpdateWorldTransform(Matrix4 parentMatrix)
+        {
             Matrix4 oldMatrix = _worldMatrix;
             _worldMatrix = LocalMatrix * parentMatrix;
             bool matrixChanged = _worldMatrix != oldMatrix;
@@ -864,20 +987,7 @@ namespace Virtual3D.World
                 if (_renderableCount > 0) BVHDirty = true;
             }
 
-            // First sync (and the rest of that frame) only stores a baseline so
-            // activation does not look like travel. After that, any world-pose change
-            // counts — including a cinematic write later in the same frame. Those used
-            // to be ignored, so a flying craft stayed "still" and kept stamping rain.
-            bool pastBaseline = _movingPoseInitialized && Renderer.FrameCount != _movingInitFrame;
-            if (!_movingPoseInitialized)
-            {
-                _movingPoseInitialized = true;
-                _movingInitFrame = Renderer.FrameCount;
-            }
-            else if (pastBaseline && (PrevWorldMatrix != _worldMatrix || (!newFrame && matrixChanged)))
-                _movingHoldSeconds = MovingSettleSeconds;
-
-            Moving = _movingHoldSeconds > 0f;
+            TickMotionFrameState(matrixChanged);
 
             // Sibling world-matrix updates are independent once parentMatrix is known.
             Matrix4 parentWorld = _worldMatrix;
@@ -1143,6 +1253,7 @@ namespace Virtual3D.World
         }
 
         private readonly List<NodeInteraction> _interactions = new();
+        private readonly List<NodeLogic> _logics = new();
         private readonly List<Virtual3D.World.Modifiers.NodeModifier> _modifiers = new();
 
         /// <summary>
@@ -1151,6 +1262,13 @@ namespace Virtual3D.World
         /// </summary>
         [Browsable(false)]
         public List<NodeInteraction> Interactions => _interactions;
+
+        /// <summary>
+        /// End-user <see cref="NodeLogic"/> scripts attached to this node (not scene-graph children).
+        /// Drop a <c>MyClass : NodeLogic</c> onto the Scene Graph to add one.
+        /// </summary>
+        [Browsable(false)]
+        public List<NodeLogic> Logics => _logics;
 
         /// <summary>
         /// Ordered modifier stack (Array, etc.). Not scene-graph children; serialized with the node.
@@ -1298,6 +1416,40 @@ namespace Virtual3D.World
         public List<T> GetInteractionList<T>() where T : NodeInteraction =>
             _interactions.OfType<T>().ToList();
 
+        /// <summary>Attach a <see cref="NodeLogic"/> script to this node (does not create a scene child).</summary>
+        public void AddLogic(NodeLogic logic)
+        {
+            if (logic == null) return;
+            if (_logics.Contains(logic)) return;
+
+            logic.Node = this;
+            _logics.Add(logic);
+            logic.DispatchAttach();
+            logic.DispatchInit();
+        }
+
+        public T AddLogic<T>() where T : NodeLogic, new()
+        {
+            var logic = new T();
+            AddLogic(logic);
+            return logic;
+        }
+
+        public void RemoveLogic(NodeLogic logic)
+        {
+            if (logic == null) return;
+            if (!_logics.Remove(logic)) return;
+
+            logic.DispatchDetach();
+            logic.Node = null;
+        }
+
+        public T? GetLogic<T>() where T : NodeLogic =>
+            _logics.OfType<T>().FirstOrDefault();
+
+        public List<T> GetLogicList<T>() where T : NodeLogic =>
+            _logics.OfType<T>().ToList();
+
         public T AddComponent<T>() where T : NodeComponent, new()
         {
             var component = new T();
@@ -1348,12 +1500,12 @@ namespace Virtual3D.World
             if (_collisionFxCooldownRemaining > 0f)
                 _collisionFxCooldownRemaining = MathF.Max(0f, _collisionFxCooldownRemaining - dt);
 
-            if (!IsEffectivelyVisible(this) || !UpdateEnabled) return;
+            if (!IsEffectivelyVisible(this) || !IsEffectivelyUpdateEnabled(this)) return;
 
             // Standard node updates
             base.Update(dt);
 
-            // NodeInteraction.UpdateInteraction is ticked from GameGraph while Playing
+            // NodeInteraction / NodeLogic ticks run from GameGraph while Playing
             // (not here) so a parent UpdateEnabled=false or child Update exception cannot skip them.
 
             // Logic graph execution
@@ -1389,6 +1541,20 @@ namespace Virtual3D.World
                 {
                     Console.WriteLine($"[NodeInteraction] UpdateInteraction() threw on {interaction.GetType().Name}: {ex.Message}");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Ticks active <see cref="NodeLogic"/>s on this node only (not children).
+        /// Called by <see cref="GameGraph"/> while the scene is playing.
+        /// </summary>
+        internal void TickLogics(float dt)
+        {
+            for (int i = 0; i < _logics.Count; i++)
+            {
+                var logic = _logics[i];
+                if (logic == null || !logic.IsActive) continue;
+                logic.DispatchUpdate(dt);
             }
         }
 
@@ -1434,6 +1600,13 @@ namespace Virtual3D.World
                 }
             }
 
+            for (int i = 0; i < _logics.Count; i++)
+            {
+                var logic = _logics[i];
+                if (logic == null || !logic.IsActive) continue;
+                logic.DispatchPlay();
+            }
+
             // Recursive play on children
             foreach (var child in GraphChildren)
                 child.Play();
@@ -1441,6 +1614,16 @@ namespace Virtual3D.World
 
         public virtual void Stop()
         {
+            if (IsPlaying)
+            {
+                for (int i = 0; i < _logics.Count; i++)
+                {
+                    var logic = _logics[i];
+                    if (logic == null) continue;
+                    logic.DispatchStop();
+                }
+            }
+
             IsPlaying = false;
             _logicContext = null;
             _collisionFxCooldownRemaining = 0f;
