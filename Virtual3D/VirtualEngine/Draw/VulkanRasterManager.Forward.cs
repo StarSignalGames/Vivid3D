@@ -70,9 +70,13 @@ namespace Virtual3D.Draw
             && renderable.Material is MaterialPBR pbr
             && pbr.Transparent;
 
-        /// <summary>PBR with a baked lightmap — already lit; drawn forward (no vis/resolve/deferred).</summary>
+        /// <summary>
+        /// Static PBR with a baked lightmap — drawn forward (baked irradiance × realtime shadows).
+        /// Non-static / skeletal keep deferred realtime lighting even if a LM texture is left on the material.
+        /// </summary>
         private static bool IsLightmappedPbrMaterial(in ERenderable renderable) =>
-            !renderable.IsSkeletal
+            renderable.IsStatic
+            && !renderable.IsSkeletal
             && renderable.Mesh != null
             && renderable.Material is MaterialPBR pbr
             && !pbr.Transparent
@@ -92,24 +96,40 @@ namespace Virtual3D.Draw
         {
             _forwardEntities.Clear();
             _lightmappedPbrEntities.Clear();
-            if (visibleEntities == null)
-                return;
 
-            for (int i = 0; i < visibleEntities.Count; i++)
+            // MaterialForward stays visibility-list gated (transparent sorting / cost).
+            if (visibleEntities != null)
             {
-                int entity = visibleEntities[i];
-                if ((uint)entity >= (uint)registry.EntityCount
-                    || !registry.EntityActive[entity]
+                for (int i = 0; i < visibleEntities.Count; i++)
+                {
+                    int entity = visibleEntities[i];
+                    if ((uint)entity >= (uint)registry.EntityCount
+                        || !registry.EntityActive[entity]
+                        || (registry.ComponentMask[entity] & ECSRegistry.MaskRenderable) == 0)
+                        continue;
+
+                    ref var renderable = ref registry.Renderables[entity];
+                    if (!IsRasterVisibleKind(renderable.RenderKind))
+                        continue;
+
+                    if (IsForwardRenderable(renderable))
+                        _forwardEntities.Add(entity);
+                }
+            }
+
+            // Lightmapped statics are excluded from deferred vis/resolve pools; always scan
+            // the full registry so hybrid LM×RT shadow receive cannot drop when the cull list
+            // only contains deferred dynamics.
+            for (int entity = 0; entity < registry.EntityCount; entity++)
+            {
+                if (!registry.EntityActive[entity]
                     || (registry.ComponentMask[entity] & ECSRegistry.MaskRenderable) == 0)
                     continue;
 
                 ref var renderable = ref registry.Renderables[entity];
                 if (!IsRasterVisibleKind(renderable.RenderKind))
                     continue;
-
-                if (IsForwardRenderable(renderable))
-                    _forwardEntities.Add(entity);
-                else if (IsLightmappedPbrMaterial(renderable))
+                if (IsLightmappedPbrMaterial(renderable))
                     _lightmappedPbrEntities.Add(entity);
             }
         }
@@ -440,7 +460,7 @@ namespace Virtual3D.Draw
             public Vector4 AlbedoColor;
             public Vector4 MapIndices;  // x = albedo, y/z/w = lightmap 0..2
             public Vector4 MapIndices2; // lightmap 3..6
-            /// <summary>x = lightmap 7, y = atlasCountInBatch, z = atlasIndexBias, w unused.</summary>
+            /// <summary>x = lightmap 7, y = atlasCountInBatch, z = atlasIndexBias, w = RT shadow light count.</summary>
             public Vector4 MapIndices3;
         }
 
@@ -611,7 +631,11 @@ namespace Virtual3D.Draw
             }
 
             DescriptorSet texSet = _rt.TextureDescriptorSet;
-            DescriptorSet* dsArr = stackalloc DescriptorSet[1] { texSet };
+            var globalSet = GetGlobalDescriptorSet();
+            var shadowSet = _shadowDescriptorSet;
+            float shadowLightCount = shadowSet.Handle != 0 && globalSet.Handle != 0
+                ? Math.Max(0, _currentLightCount)
+                : 0f;
             for (int i = 0; i < _lightmappedPbrEntities.Count; i++)
             {
                 int entity = _lightmappedPbrEntities[i];
@@ -642,7 +666,12 @@ namespace Virtual3D.Draw
                     continue;
 
                 Hal(cmd).BindPipeline(pipeline);
-                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, dsArr);
+                DescriptorSet* texArr = stackalloc DescriptorSet[1] { texSet };
+                BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 0, 1, texArr);
+                if (globalSet.Handle != 0)
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 1, 1, &globalSet);
+                if (shadowSet.Handle != 0)
+                    BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, pipeline, 2, 1, &shadowSet);
                 SetGraphicsDepthCullState(
                     cmd,
                     true,
@@ -676,7 +705,7 @@ namespace Virtual3D.Draw
                         AlbedoColor = pbr.AlbedoColor,
                         MapIndices = new Vector4(albedoIdx, lmIdx[0], lmIdx[1], lmIdx[2]),
                         MapIndices2 = new Vector4(lmIdx[3], lmIdx[4], lmIdx[5], lmIdx[6]),
-                        MapIndices3 = new Vector4(lmIdx[7], count, batch, 0f)
+                        MapIndices3 = new Vector4(lmIdx[7], count, batch, shadowLightCount)
                     };
                     Hal(cmd).PushConstants(
                         pipeline,
@@ -695,11 +724,23 @@ namespace Virtual3D.Draw
             string vertSpv = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.vert.spv");
             string fragSrc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.frag");
             string vertSrc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_forward.vert");
+            string shadowInc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "lightmap_rt_shadow.glsl");
+            string pcssInc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "soft_shadow_pcss.glsl");
+            string pointInc = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "point_shadow_sample.glsl");
             if (!File.Exists(fragSpv) || !File.Exists(vertSpv))
                 return true;
-            if (File.Exists(fragSrc) && File.GetLastWriteTimeUtc(fragSrc) > File.GetLastWriteTimeUtc(fragSpv))
+            DateTime spvTime = File.GetLastWriteTimeUtc(fragSpv);
+            if (File.GetLastWriteTimeUtc(vertSpv) < spvTime)
+                spvTime = File.GetLastWriteTimeUtc(vertSpv);
+            if (File.Exists(fragSrc) && File.GetLastWriteTimeUtc(fragSrc) > spvTime)
                 return true;
-            if (File.Exists(vertSrc) && File.GetLastWriteTimeUtc(vertSrc) > File.GetLastWriteTimeUtc(vertSpv))
+            if (File.Exists(vertSrc) && File.GetLastWriteTimeUtc(vertSrc) > spvTime)
+                return true;
+            if (File.Exists(shadowInc) && File.GetLastWriteTimeUtc(shadowInc) > spvTime)
+                return true;
+            if (File.Exists(pcssInc) && File.GetLastWriteTimeUtc(pcssInc) > spvTime)
+                return true;
+            if (File.Exists(pointInc) && File.GetLastWriteTimeUtc(pointInc) > spvTime)
                 return true;
             return false;
         }
@@ -722,7 +763,8 @@ namespace Virtual3D.Draw
             return CreateGraphicsPipeline(
                 File.ReadAllBytes(vertSpv),
                 File.ReadAllBytes(fragSpv),
-                new[] { _rt.TextureDescriptorSetLayout },
+                // set0 bindless textures, set1 lights (global), set2 shadows — same as MaterialForward.
+                new[] { _rt.TextureDescriptorSetLayout, _globalDescriptorSetLayout, _shadowDescriptorSetLayout },
                 1,
                 depthTest: true,
                 depthWrite: true,

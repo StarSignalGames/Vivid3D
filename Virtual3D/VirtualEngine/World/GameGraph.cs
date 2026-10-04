@@ -2616,6 +2616,7 @@ namespace Virtual3D.World
                 r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
                 r.IsSkeletal = false;
                 r.IsMoving = smc.Owner.Moving;
+                r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
                     r.WorldAABB = smc.Mesh.LocalAABB.Transform(smc.Owner.WorldMatrix);
@@ -2639,6 +2640,7 @@ namespace Virtual3D.World
                 r.EnvironmentMapping = skRoot.EnvironmentMapping;
                 r.IsSkeletal = true;
                 r.IsMoving = skRoot.Moving;
+                r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
                 r.BoneOffset = sk.BoneOffset;
                 r.SkeletalComp = sk;
                 r.CastShadows = skRoot.CastShadows;
@@ -2673,6 +2675,7 @@ namespace Virtual3D.World
                 r.EnvironmentMapping = smc.Owner.EnvironmentMapping;
                 r.IsSkeletal = false;
                 r.IsMoving = smc.Owner.Moving;
+                r.IsStatic = smc.Owner.IsStatic || smc.Owner.PhysicsType == PhysicsType.Terrain;
                 r.SkeletalComp = null;
                 r.CastShadows = smc.CastShadows && smc.Owner.CastShadows;
                 if (smc.Mesh != null && (smc.Owner.HasMoved || structureDirty))
@@ -2700,6 +2703,7 @@ namespace Virtual3D.World
                 r.EnvironmentMapping = skRoot.EnvironmentMapping;
                 r.IsSkeletal = true;
                 r.IsMoving = skRoot.Moving;
+                r.IsStatic = skRoot.IsStatic || skRoot.PhysicsType == PhysicsType.Terrain;
                 r.BoneOffset = sk.BoneOffset;
                 r.SkeletalComp = sk;
                 r.CastShadows = skRoot.CastShadows;

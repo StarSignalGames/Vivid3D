@@ -86,6 +86,8 @@ namespace Virtual3D.World
             public required GPUBuffer BvhBuffer;
             public required GPUBuffer TriIndexBuffer;
             public int TriangleCount;
+            public int SourceVertexCount;
+            public int SourceIndexCount;
         }
 
         private struct Collidable
@@ -146,7 +148,23 @@ namespace Virtual3D.World
         public void InvalidateStructure()
         {
             lock (_gate)
+            {
                 _structureDirty = true;
+                // Drop GPU pick BLAS caches — lightmap unwrap / ReplaceGeometry changes topology.
+                DisposeMeshBuffersUnlocked();
+            }
+        }
+
+        private void DisposeMeshBuffersUnlocked()
+        {
+            foreach (var m in _meshBuffers.Values)
+            {
+                m.VertexBuffer.Dispose();
+                m.IndexBuffer.Dispose();
+                m.BvhBuffer.Dispose();
+                m.TriIndexBuffer.Dispose();
+            }
+            _meshBuffers.Clear();
         }
 
         /// <summary>Rebuild instance list when graph structure/meshes change; refresh transforms for movers.</summary>
@@ -546,12 +564,15 @@ namespace Virtual3D.World
                     try { inv = Matrix4.Invert(world); }
                     catch { continue; }
 
+                    // Always derive static-mesh pick bounds from the live world matrix.
+                    // Preferring NodeComponent.WorldAABB is unsafe: default (0,0)-(0,0) passes
+                    // Max>=Min and culls moved/dynamic props before the GPU triangle test.
+                    // Skeletal keeps the bone-expanded component AABB when valid.
                     BoundingBox aabb = mesh.LocalAABB.Transform(world);
-                    if (c is StaticMeshComponent or SkeletalMeshComponent)
+                    if (c is SkeletalMeshComponent
+                        && c.WorldAABB.Max.X > c.WorldAABB.Min.X + 1e-6f)
                     {
-                        // Prefer component WorldAABB when already refreshed.
-                        if (c.WorldAABB.Max.X >= c.WorldAABB.Min.X)
-                            aabb = c.WorldAABB;
+                        aabb = c.WorldAABB;
                     }
 
                     int id = _nextInstanceId++;
@@ -588,8 +609,11 @@ namespace Virtual3D.World
                 catch { continue; }
 
                 BoundingBox aabb = inst.Mesh.LocalAABB.Transform(world);
-                if (inst.Comp.WorldAABB.Max.X >= inst.Comp.WorldAABB.Min.X)
+                if (inst.Comp is SkeletalMeshComponent
+                    && inst.Comp.WorldAABB.Max.X > inst.Comp.WorldAABB.Min.X + 1e-6f)
+                {
                     aabb = inst.Comp.WorldAABB;
+                }
 
                 inst.World = world;
                 inst.InvWorld = inv;
@@ -826,10 +850,24 @@ namespace Virtual3D.World
 
         private MeshGpu? GetOrCreateMeshGpu(Mesh mesh)
         {
-            if (_meshBuffers.TryGetValue(mesh.MeshId, out var existing))
-                return existing;
             if (mesh.Vertices == null || mesh.Indices == null || mesh.Indices.Length < 3)
                 return null;
+
+            if (_meshBuffers.TryGetValue(mesh.MeshId, out var existing))
+            {
+                // Geometry changed (e.g. lightmap unwrap) but MeshId stayed the same.
+                if (existing.SourceVertexCount == mesh.Vertices.Length
+                    && existing.SourceIndexCount == mesh.Indices.Length)
+                    return existing;
+
+                existing.VertexBuffer.Dispose();
+                existing.IndexBuffer.Dispose();
+                existing.BvhBuffer.Dispose();
+                existing.TriIndexBuffer.Dispose();
+                _meshBuffers.Remove(mesh.MeshId);
+                // Force CPU BLAS rebuild — stale FlatBVH after unwrap fails EnsureBVH early.
+                mesh.ReplaceGeometry(mesh.Vertices, mesh.Indices);
+            }
 
             mesh.EnsureBVH();
             if (mesh.FlatBVH == null || mesh.TriIndices == null)
@@ -857,7 +895,9 @@ namespace Virtual3D.World
                     IndexBuffer = ib,
                     BvhBuffer = bb,
                     TriIndexBuffer = tb,
-                    TriangleCount = mesh.Indices.Length / 3
+                    TriangleCount = mesh.Indices.Length / 3,
+                    SourceVertexCount = mesh.Vertices.Length,
+                    SourceIndexCount = mesh.Indices.Length
                 };
                 _meshBuffers[mesh.MeshId] = gpu;
                 return gpu;
@@ -909,14 +949,7 @@ namespace Virtual3D.World
             _disposed = true;
             lock (_gate)
             {
-                foreach (var m in _meshBuffers.Values)
-                {
-                    m.VertexBuffer.Dispose();
-                    m.IndexBuffer.Dispose();
-                    m.BvhBuffer.Dispose();
-                    m.TriIndexBuffer.Dispose();
-                }
-                _meshBuffers.Clear();
+                DisposeMeshBuffersUnlocked();
                 _instBuffer?.Dispose();
                 _outTBuffer?.Dispose();
                 _outNodeBuffer?.Dispose();

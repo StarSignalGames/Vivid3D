@@ -491,11 +491,8 @@ namespace Virtual3D.World
             if (splits == 0)
                 return 0;
 
-            var type = typeof(Mesh);
-            type.GetProperty("Vertices")?.SetValue(mesh, verts.ToArray());
-            type.GetProperty("Indices")?.SetValue(mesh, inds.ToArray());
-            type.GetField("_indexCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.SetValue(mesh, inds.Count);
+            // ReplaceGeometry clears FlatBVH — required so scene pick / BLAS rebuild.
+            mesh.ReplaceGeometry(verts.ToArray(), inds.ToArray());
             EngineDiagnostics.Log(
                 $"[NGLightMapper] '{label}': subdivided {splits} edges (maxEdge={maxEdgeWorld:F1}) -> tris={inds.Count / 3}");
             return splits;
@@ -806,14 +803,9 @@ namespace Virtual3D.World
                 for (uint i = 0; i < outMesh.indexCount; i++)
                     newIndices[i] = outMesh.indexArray[i];
 
-                var type = typeof(Mesh);
-                var vertsField = type.GetProperty("Vertices");
-                var indsField = type.GetProperty("Indices");
-                var countField = type.GetField("_indexCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-
-                vertsField?.SetValue(mesh, newVertices);
-                indsField?.SetValue(mesh, newIndices);
-                countField?.SetValue(mesh, newIndices.Length);
+                // Must clear FlatBVH/LocalAABB — reflection SetValue left stale pick BVH so
+                // nested props inside large rooms failed GPU triangle tests (room stole hits).
+                mesh.ReplaceGeometry(newVertices, newIndices);
 
                 xatlasDestroy(atlas);
                 sw.Stop();
@@ -1053,11 +1045,7 @@ namespace Virtual3D.World
             if (finalVerts.Count < 3)
                 return false;
 
-            var type = typeof(Mesh);
-            type.GetProperty("Vertices")?.SetValue(mesh, finalVerts.ToArray());
-            type.GetProperty("Indices")?.SetValue(mesh, finalInds.ToArray());
-            type.GetField("_indexCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.SetValue(mesh, finalInds.Count);
+            mesh.ReplaceGeometry(finalVerts.ToArray(), finalInds.ToArray());
             return true;
         }
 
@@ -1776,11 +1764,44 @@ namespace Virtual3D.World
 
             var meshUse = new Dictionary<Mesh, int>();
             var matUse = new Dictionary<MaterialPBR, int>();
+            var bakeMeshSet = new HashSet<Mesh>();
             for (int i = 0; i < targets.Count; i++)
             {
                 var t = targets[i];
                 meshUse[t.Mesh] = meshUse.TryGetValue(t.Mesh, out int mc) ? mc + 1 : 1;
                 matUse[t.Material] = matUse.TryGetValue(t.Material, out int ac) ? ac + 1 : 1;
+                bakeMeshSet.Add(t.Mesh);
+            }
+
+            // Meshes / materials also referenced by non-bake (dynamic) components must be
+            // cloned — in-place unwrap would corrupt pick/render geometry, and assigning
+            // LightmapMap to a shared material would pull dynamics onto the baked path.
+            var sharedWithNonBake = new HashSet<Mesh>();
+            var matSharedWithNonBake = new HashSet<MaterialPBR>();
+            if (targets[0].Owner?.Graph is GameGraph graph)
+            {
+                void Scan(GraphNode node)
+                {
+                    if (!GraphNode.IsEffectivelyVisible(node)) return;
+                    foreach (var comp in node.Components)
+                    {
+                        if (comp is StaticMeshComponent smc && !IsLightmapBakeNode(node))
+                        {
+                            if (smc.Mesh != null && bakeMeshSet.Contains(smc.Mesh))
+                                sharedWithNonBake.Add(smc.Mesh);
+                            if (smc.Material is MaterialPBR dynMat && matUse.ContainsKey(dynMat))
+                                matSharedWithNonBake.Add(dynMat);
+                        }
+                    }
+                    foreach (var child in node.Children)
+                    {
+                        if (child is GraphNode gn) Scan(gn);
+                    }
+                }
+                foreach (var r in graph.Roots)
+                {
+                    if (r is GraphNode gn) Scan(gn);
+                }
             }
 
             int expanded = 0;
@@ -1789,8 +1810,8 @@ namespace Virtual3D.World
                 var t = targets[i];
                 Mesh origMesh = t.Mesh;
                 MaterialPBR origMat = t.Material;
-                bool sharedMesh = meshUse[origMesh] > 1;
-                bool sharedMat = matUse[origMat] > 1;
+                bool sharedMesh = meshUse[origMesh] > 1 || sharedWithNonBake.Contains(origMesh);
+                bool sharedMat = matUse[origMat] > 1 || matSharedWithNonBake.Contains(origMat);
                 // Also force unique copies under NodeInstance even if counts look unique
                 // (e.g. source temporarily hidden / not collected).
                 bool underInstance = t.Owner is NodeInstance || OwnerIsUnderNodeInstance(t.Owner);
@@ -1836,15 +1857,38 @@ namespace Virtual3D.World
         }
 
         /// <summary>
-        /// Nodes that receive/cast baked lightmaps. Dynamic colliders (!IsStatic with a
-        /// physics shape) stay real-time; PhysicsType.None matches typical authored props
-        /// where IsStatic was never toggled.
+        /// Only <see cref="GraphNode.IsStatic"/> nodes receive/cast baked lightmaps.
+        /// Terrain colliders are always static (IsStatic toggle is hidden in the editor).
+        /// Non-static nodes stay fully dynamic (realtime lighting + shadows).
         /// </summary>
-        private static bool IsLightmapBakeNode(GraphNode node)
+        private static bool IsLightmapBakeNode(GraphNode node) =>
+            node.IsStatic || node.PhysicsType == PhysicsType.Terrain;
+
+        /// <summary>Drop leftover LM textures on dynamic nodes so they never stay on the baked path.</summary>
+        private static void ClearLightmapsOnNonStaticNodes(GameGraph graph)
         {
-            if (node.IsStatic || node.PhysicsType == PhysicsType.Terrain)
-                return true;
-            return node.PhysicsType == PhysicsType.None;
+            void Traverse(GraphNode node)
+            {
+                if (!node.IsStatic)
+                {
+                    foreach (var comp in node.Components)
+                    {
+                        if (comp is StaticMeshComponent smc && smc.Material is MaterialPBR pbr)
+                        {
+                            pbr.LightmapMap = null;
+                            pbr.LightmapMaps = null;
+                        }
+                    }
+                }
+                foreach (var child in node.Children)
+                {
+                    if (child is GraphNode gn) Traverse(gn);
+                }
+            }
+            foreach (var r in graph.Roots)
+            {
+                if (r is GraphNode gn) Traverse(gn);
+            }
         }
 
         /// <summary>
@@ -1882,8 +1926,7 @@ namespace Virtual3D.World
                         continue;
                     }
 
-                    // Dynamic rigidbodies stay real-time. IsStatic, Terrain, or PhysicsType.None
-                    // (authoring default — IsStatic is often still false) are bakeable.
+                    // Non-IsStatic stay realtime deferred; only IsStatic meshes bake.
                     if (!IsLightmapBakeNode(node))
                         continue;
 
@@ -1930,9 +1973,12 @@ namespace Virtual3D.World
                 if (r is GraphNode gn) Traverse(gn);
             }
 
+            // Strip any prior LM from dynamic nodes so they cannot look baked.
+            ClearLightmapsOnNonStaticNodes(ctx.Graph);
+
             if (targets.Count == 0)
             {
-                ctx.LastError = "No meshes found to bake (need opaque StaticMesh + IsStatic, or PhysicsType=None)";
+                ctx.LastError = "No meshes found to bake (need opaque StaticMesh on IsStatic nodes)";
                 progressCallback(0.0f, "Error: " + ctx.LastError);
                 EngineDiagnostics.Log("[NGLightMapper] " + ctx.LastError);
                 return false;
@@ -2343,10 +2389,22 @@ namespace Virtual3D.World
                                 localMaterial.LightmapMaps = ordered;
                                 localMaterial.LightmapMap = first;
                                 VulkanRTManager.Current?.InvalidateMesh(localMesh);
+                                // Queue bindless imports now so the first post-bake Render's
+                                // ProcessPendingTextureImports binds real maps (not Dummy2D).
+                                var rtImport = VulkanRTManager.Current;
+                                if (rtImport != null)
+                                {
+                                    for (int ai = 0; ai < ordered.Length; ai++)
+                                    {
+                                        if (ordered[ai] != null)
+                                            rtImport.GetOrImportTexture(ordered[ai]);
+                                    }
+                                }
                             }
 
                             graph.IsDirty = true;
                             graph.StructureDirty = true;
+                            graph.ScenePick.InvalidateStructure();
                             GameRenderer.ForceDirtyBakeFramesAll(3);
                         }
                         finally

@@ -1070,7 +1070,7 @@ namespace Virtual3D.Core
             // Save render settings
             scene.RenderSettings = new RenderSettingsData
             {
-                EnableVirtualShadowMaps = GameRenderer.EnableVirtualShadowMapsPref,
+                EnableVirtualShadowMaps = false,
                 VsmPointLightsOnly = GameRenderer.VsmPointLightsOnly,
                 VsmDebugVisualize = GameRenderer.VsmDebugVisualize,
                 VsmDebugShowAtlasDepth = GameRenderer.VsmDebugShowAtlasDepth,
@@ -1501,7 +1501,8 @@ namespace Virtual3D.Core
                 if (options?.GraphOnly != true && scene.RenderSettings != null)
                 {
                     // Atlas VSM is forced off at runtime; restore the preference only so it round-trips.
-                    GameRenderer.EnableVirtualShadowMapsPref = scene.RenderSettings.EnableVirtualShadowMaps;
+                    // VSM permanently disabled — ignore scene flag (always store/load as off).
+                    GameRenderer.EnableVirtualShadowMapsPref = false;
                     GameRenderer.VsmPointLightsOnly = scene.RenderSettings.VsmPointLightsOnly;
                     GameRenderer.VsmDebugVisualize = scene.RenderSettings.VsmDebugVisualize;
                     GameRenderer.VsmDebugShowAtlasDepth = scene.RenderSettings.VsmDebugShowAtlasDepth;

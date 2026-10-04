@@ -36,7 +36,7 @@ namespace Virtual3D.World
 
         [ShowInEditor]
         [Category("Shadows")]
-        [Description("Physical radius of the light source in world units. Controls penumbra width (contact-hardening). Try 0.1–1 for subtle softness, 1–2 for wide lights.")]
+        [Description("Physical radius of the light source in world units (PCSS contact-hardening). 0 = engine default soft penumbra (~2.5% of Range). Try 0.15–0.5 for soft area lights.")]
         public float SourceRadius { get; set; } = 0.0f;
 
         [ShowInEditor]

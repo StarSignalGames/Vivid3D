@@ -50,12 +50,13 @@ float VEForwardTraditionalShadow(vec3 worldPos, vec3 normal, vec3 lightDirection
     if (light.Type == 0) {
         float invResolution = max(light.ShadowTexelSizeX, 1.0 / 8192.0);
         float range = max(light.Range, 0.01);
+        float shadowFar = SoftShadowPointCubeFar(range);
         vec3 fromLight = worldPos - light.Position;
         float receiverDistance = length(fromLight);
-        if (receiverDistance <= 1e-5 || receiverDistance >= range) return 1.0;
+        if (receiverDistance <= 1e-5 || receiverDistance >= shadowFar) return 1.0;
         vec3 dir = PointShadowFaceDir(fromLight / receiverDistance, invResolution);
         float biasWorld = PointShadowBias(fromLight, receiverDistance, invResolution);
-        float referenceDepth = max(receiverDistance - biasWorld, 0.0) / range;
+        float referenceDepth = max(receiverDistance - biasWorld, 0.0) / shadowFar;
         vec3 helper = abs(dir.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 tangent = normalize(cross(helper, dir));
         vec3 bitangent = cross(dir, tangent);

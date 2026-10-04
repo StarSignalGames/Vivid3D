@@ -68,7 +68,7 @@ namespace VirtualEditor.UI
             _txtTexelDensity = AddNumericField(root, Loc.T("Texel Density"), 1.0f, 1.0f, 4.0f);
             root.AddChild(new TextLabel
             {
-                Text = Loc.T("Leave at 1 — one lightmap atlas per mesh"),
+                Text = Loc.T("Bakes IsStatic meshes only — leave Density at 1 (one atlas / mesh)"),
                 Size = new Vector2(0, 18),
                 TextScale = 0.55f,
                 LabelTextStyle = LabelTextStyle.Hint

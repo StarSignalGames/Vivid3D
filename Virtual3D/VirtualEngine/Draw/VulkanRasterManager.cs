@@ -160,6 +160,11 @@ namespace Virtual3D.Draw
         private const int MaxShadowSlots = (int)VsmSettings.MaxLights;
         /// <summary>Perspective near for point-light cube faces. Keep in sync with shadow_*.vert.</summary>
         private const float PointShadowNearPlane = 0.05f;
+        /// <summary>
+        /// Point cube depth far = light.Range * this. Must match SoftShadowPointCubeFar in
+        /// point_shadow_sample.glsl and CreatePerspectiveFieldOfView far for cubes.
+        /// </summary>
+        private const float PointShadowFarScale = 1.5f;
         private Vector3[] _lastShadowLightPos = new Vector3[MaxShadowSlots];
         private float[] _lastShadowLightRange = new float[MaxShadowSlots];
         private uint[] _lastShadowLightRes = new uint[MaxShadowSlots];
@@ -176,8 +181,8 @@ namespace Virtual3D.Draw
         private bool[] _lastCsmCameraValid = new bool[MaxShadowSlots];
         private bool[] _shadowMapValid = new bool[MaxShadowSlots];
         /// <summary>Bumped when 2D shadow raster Y convention changes; forces remap rebuild.</summary>
-        // 3: point-cube radial slope is stored in world units. Bump forces a cube rebuild.
-        private const int Shadow2DViewportConvention = 3;
+        // 4: point-cube FarPlane = range*1.5 (match proj + PCSS SoftShadowPointCubeFar).
+        private const int Shadow2DViewportConvention = 4;
         private int _appliedShadow2DViewportConvention;
         private uint _shadowGeometryEpoch = 0;
         private uint[] _shadowGeometryEpochAtRender = new uint[MaxShadowSlots];
@@ -843,6 +848,11 @@ namespace Virtual3D.Draw
                 return false;
             if (IsExcludedFromShadowCasting(renderable.Mesh))
                 return false;
+            // Lightmapped statics already bake their shadows into the LM. If they also cast
+            // into realtime maps, lightmap_forward multiplies those hard RT umbras over the
+            // bake and every shadow looks realtime (even in an all-static LM scene).
+            if (IsLightmappedPbrMaterial(renderable))
+                return false;
 
             return IsRasterVisibleKind(renderable.RenderKind);
         }
@@ -928,6 +938,12 @@ namespace Virtual3D.Draw
 
         private static BoundingBox ResolveShadowCasterWorldAabb(in ERenderable renderable, in ETransform transform)
         {
+            // Non-skeletal: always pose from the live transform. Cached WorldAABB can lag
+            // (HasMoved cleared / structure-only refreshes) and cull dynamic casters out of
+            // point-light range — then lightmap_forward never sees their cubemap umbra.
+            if (!renderable.IsSkeletal && renderable.Mesh != null)
+                return renderable.Mesh.LocalAABB.Transform(transform.WorldMatrix);
+
             var worldAabb = renderable.WorldAABB;
             bool invalid = (worldAabb.Min == Vector3.Zero && worldAabb.Max == Vector3.Zero)
                 || worldAabb.Min.X > worldAabb.Max.X
@@ -937,16 +953,13 @@ namespace Virtual3D.Draw
             {
                 // BakeToECS already writes posed/bone AABBs for skeletal — keep them.
                 // A tiny extra pad covers hands/feet beyond joint centers.
-                if (renderable.IsSkeletal)
-                {
-                    worldAabb.Min -= new Vector3(0.35f);
-                    worldAabb.Max += new Vector3(0.35f);
-                }
+                worldAabb.Min -= new Vector3(0.35f);
+                worldAabb.Max += new Vector3(0.35f);
                 return worldAabb;
             }
 
             // Fallback only when bake hasn't written bounds yet.
-            if (renderable.IsSkeletal && renderable.SkeletalComp != null)
+            if (renderable.SkeletalComp != null)
                 return MeshPickUtility.ComputeApproxWorldBoundsFromBones(renderable.SkeletalComp, renderable.Mesh);
 
             if (renderable.Mesh != null)
@@ -9866,7 +9879,7 @@ namespace Virtual3D.Draw
                     0, 0, 0.5f, 0,
                     0, 0, 0.5f, 1
                 );
-                var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, PointShadowNearPlane, far * 1.5f) * zRemap;
+                var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, PointShadowNearPlane, far * PointShadowFarScale) * zRemap;
 
                 Vector3[] targets = { 
                     lightPos + Vector3.UnitX, lightPos - Vector3.UnitX, 
@@ -9882,7 +9895,7 @@ namespace Virtual3D.Draw
                 for (int f = 0; f < 6; f++)
                 {
                     var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
-                    var push = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far };
+                    var push = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far * PointShadowFarScale };
                     var viewport = new Viewport(0, 0, 1024, 1024, 0, 1);
                     var scissor = new Rect2D(new Offset2D(0, 0), new Extent2D(1024, 1024));
 
@@ -10578,7 +10591,7 @@ namespace Virtual3D.Draw
                     _shadowCubemapLayouts[slot] = ImageLayout.DepthStencilAttachmentOptimal;
 
                     // No Transparent Path casters: one white clear for the whole cube, skip 6 color passes.
-                    bool needTranslucentFaces = GameRenderer.ForceTraditionalPointShadowCubes;
+                    bool needTranslucentFaces = HasTranslucentShadowCasters(registry);
                     if (needTranslucentFaces)
                     {
                         var colorOldLayout = _shadowColorCubemapLayouts[slot];
@@ -10594,7 +10607,8 @@ namespace Virtual3D.Draw
                         _shadowColorCubemapLayouts[slot] = ImageLayout.ShaderReadOnlyOptimal;
                     }
 
-                    var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, PointShadowNearPlane, far * 1.5f) * zRemap;
+                    float shadowFar = far * PointShadowFarScale;
+                    var proj = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1.0f, PointShadowNearPlane, shadowFar) * zRemap;
                     Vector3[] targets = { lightPos + Vector3.UnitX, lightPos - Vector3.UnitX, lightPos + Vector3.UnitY, lightPos - Vector3.UnitY, lightPos + Vector3.UnitZ, lightPos - Vector3.UnitZ };
                     Vector3[] ups = { -Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitY, -Vector3.UnitY };
 
@@ -10606,7 +10620,7 @@ namespace Virtual3D.Draw
                     for (int f = 0; f < 6; f++)
                     {
                         var view = Matrix4.LookAt(lightPos, targets[f], ups[f]);
-                        var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = far, LightType = 0 };
+                        var push2 = new ShadowPushConstants { Model = Matrix4.Identity, View = view, Proj = proj, LightPos = lightPos, FarPlane = shadowFar, LightType = 0 };
 
                         // Pass 1 — canonical six-pass omnidirectional depth cube.
                         // Submit every in-range opaque caster; projection clipping owns
@@ -10813,8 +10827,8 @@ namespace Virtual3D.Draw
             bool mixedMode = vsmEnabled && GameRenderer.VsmPointLightsOnly;
             int maxSlots = vsmEnabled ? (int)VsmSettings.MaxLights : 16;
 
-            // Transparent Path materials need colored cubemap point shadows (VSM is depth-only).
-            GameRenderer.ForceTraditionalPointShadowCubes = HasTranslucentShadowCasters(registry);
+            // VSM permanently off — point lights always use traditional cubemaps.
+            _vsmShadowLightCount = 0;
 
             for (int i = 0; i < lightIndices.Count; i++)
             {
@@ -10826,15 +10840,7 @@ namespace Virtual3D.Draw
                 light.ShadowProj = Matrix4.Identity;
 
                 if (light.CastShadows && shadowIdx < maxSlots)
-                {
                     light.ShadowMapIdx = shadowIdx++;
-                    // In mixed mode only point lights go through VSM;
-                    // directional/spot use the traditional shadow map path.
-                    bool pointUsesCubemap = GameRenderer.ForceTraditionalPointShadowCubes
-                        && light.Type == Light3DType.Point;
-                    if (vsmEnabled && !pointUsesCubemap && (!mixedMode || light.Type == Light3DType.Point))
-                        _vsmShadowLightCount++;
-                }
 
                 registry.Lights[entityIdx] = light;
             }

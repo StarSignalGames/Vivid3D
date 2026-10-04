@@ -19,7 +19,7 @@ using GraphicsHal = Virtual3D.Graphics.Graphics;
 
 namespace Virtual3D.Draw
 {
-    [StructLayout(LayoutKind.Explicit, Size = 208)]
+    [StructLayout(LayoutKind.Explicit, Size = 224)]
     public struct RTLight
     {
         [FieldOffset(0)] public Matrix4 ShadowView;
@@ -40,6 +40,11 @@ namespace Virtual3D.Draw
         [FieldOffset(196)] public float ShadowTexelSizeX;  // 1.0 / shadow_map_width
         [FieldOffset(200)] public float ShadowTexelSizeY;  // 1.0 / shadow_map_height
         [FieldOffset(204)] public int Pad2;
+        /// <summary>World-space light radius for PCSS / contact-hardening penumbra.</summary>
+        [FieldOffset(208)] public float SourceRadius;
+        [FieldOffset(212)] public float PadRadius;
+        [FieldOffset(216)] public float PadRadius2;
+        [FieldOffset(220)] public float PadRadius3;
     }
 
     [StructLayout(LayoutKind.Sequential, Size = 256, Pack = 8)]
@@ -431,9 +436,16 @@ namespace Virtual3D.Draw
             _pendingMainThreadActions.Enqueue(action);
         }
 
-        /// <summary>True when bake/import work is waiting for the main-thread drain (idle SceneView must kick).</summary>
+        /// <summary>
+        /// True when bake/import work is waiting for the main-thread drain (idle SceneView must kick).
+        /// Includes deferred bindless texture imports — lightmaps queue Dummy2D on first draw and
+        /// only become real in the next <see cref="ProcessPendingTextureImports"/>; without this,
+        /// idle SceneView never schedules that second frame (LM looks wrong until the camera moves).
+        /// </summary>
         public bool HasPendingMainThreadWork =>
-            !_pendingMainThreadActions.IsEmpty || !_pendingMeshInvalidations.IsEmpty;
+            !_pendingMainThreadActions.IsEmpty
+            || !_pendingMeshInvalidations.IsEmpty
+            || !_pendingImports.IsEmpty;
         private Dictionary<(Mesh, bool), VulkanMeshResource> _meshCache = new Dictionary<(Mesh, bool), VulkanMeshResource>();
         private Dictionary<Tex2D, int> _textureCache = new Dictionary<Tex2D, int>();
         private List<VulkanTextureResource> _vulkanTextures = new List<VulkanTextureResource>();
@@ -3981,7 +3993,8 @@ namespace Virtual3D.Draw
                     Matrix4.Identity,
                     l.EnableVolumetric,
                     l.HasSpecular,
-                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0);
+                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                    l.SourceRadius);
             }
             ClearUnusedLights(lightCount);
             UploadLightBuffer();
@@ -4021,7 +4034,8 @@ namespace Virtual3D.Draw
                         l.ShadowProj,
                         l.EnableVolumetric,
                         l.HasSpecular,
-                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0);
+                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                        l.SourceRadius);
                     count++;
                 }
             }
@@ -4073,7 +4087,8 @@ namespace Virtual3D.Draw
             Matrix4 shadowProj,
             bool enableVolumetric,
             bool hasSpecular,
-            int shadowResolution = 0)
+            int shadowResolution = 0,
+            float sourceRadius = 0f)
         {
             float invRes = shadowResolution > 0 ? 1.0f / shadowResolution : 0.0f;
             int pad2 = ComputeShadowPad2(type, shadowMapIdx);
@@ -4089,6 +4104,8 @@ namespace Virtual3D.Draw
             float dirLenSq = dir.LengthSquared;
             if (dirLenSq > 1e-12f)
                 dir *= 1f / MathF.Sqrt(dirLenSq);
+            // Celestial sentinel must not become a penumbra radius.
+            float radius = sourceRadius > 0f && sourceRadius < 1000f ? sourceRadius : 0f;
             return new RTLight
             {
                 ShadowView = shadowView,
@@ -4107,6 +4124,7 @@ namespace Virtual3D.Draw
                 ShadowTexelSizeX = invRes,
                 ShadowTexelSizeY = invRes,
                 Pad2 = pad2,
+                SourceRadius = radius,
             };
         }
 
@@ -4310,7 +4328,8 @@ namespace Virtual3D.Draw
                     Matrix4.Identity,
                     l.EnableVolumetric,
                     l.HasSpecular,
-                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0);
+                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                    l.SourceRadius);
             }
             ClearUnusedLights(lightCount);
             UploadLightBuffer();
@@ -4954,7 +4973,8 @@ namespace Virtual3D.Draw
                         l.ShadowProj,
                         l.EnableVolumetric,
                         l.HasSpecular,
-                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0));
+                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                        l.SourceRadius));
                 }
             }
 

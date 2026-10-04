@@ -295,26 +295,28 @@ namespace Virtual3D.Draw
         public static bool EnableShadowMapCache { get; set; } = true;
 
         /// <summary>
-        /// When true, point lights use traditional depth+color cubemaps instead of VSM.
-        /// Set automatically when translucent (Transparent Path) shadow casters are present.
+        /// Point lights always use traditional depth(+color) cubemaps. VSM is permanently off.
         /// </summary>
-        public static bool ForceTraditionalPointShadowCubes { get; set; }
+        public static bool ForceTraditionalPointShadowCubes
+        {
+            get => true;
+            set { /* ignored — cubemaps are mandatory for point lights */ }
+        }
 
         /// <summary>
-        /// Scene/editor preference for atlas VSM. Runtime currently ignores this
-        /// (<see cref="EnableVirtualShadowMaps"/> is forced off) so traditional CSM (directional),
-        /// 2D maps (spot), and cubemaps (point) stay in use. Kept so serialized scenes can round-trip.
+        /// Serialized scene preference only. Runtime VSM is permanently disabled
+        /// (<see cref="EnableVirtualShadowMaps"/> always false). Round-trips as false.
         /// </summary>
         public static bool EnableVirtualShadowMapsPref { get; set; } = false;
 
         /// <summary>
-        /// Atlas VSM is temporarily disabled. Setter stores <see cref="EnableVirtualShadowMapsPref"/>
-        /// only; do not delete the VSM pipelines.
+        /// Atlas VSM permanently disabled. Always false; setter is a no-op (cannot re-enable).
+        /// Point lights use cubemaps; directional uses CSM; spot uses 2D maps.
         /// </summary>
         public static bool EnableVirtualShadowMaps
         {
             get => false;
-            set => EnableVirtualShadowMapsPref = value;
+            set => EnableVirtualShadowMapsPref = false;
         }
 
         /// <summary>
@@ -1555,7 +1557,12 @@ namespace Virtual3D.Draw
                 // Maps that finished VFS→GPU upload must rebuild resolve materials so
                 // Normal/Metallic leave the -1 (scalar) path and bind real indices.
                 if (rt != null && rt.ConsumeMaterialTexturesBecameReady())
+                {
                     Rm?.InvalidateResolveCaches();
+                    // Bindless lightmaps just left Dummy2D — force another record so idle
+                    // SceneView does not keep presenting the first post-bake wrong frame.
+                    ForceDirtyBakeFrames(1);
+                }
                 if (rt != null && rt.DescriptorDirty)
                     rt.UpdateDescriptors();
             }

@@ -171,4 +171,8 @@ struct RTLight {
     float ShadowTexelSizeX;  // 1.0 / shadow_map_width  (offset 196)
     float ShadowTexelSizeY;  // 1.0 / shadow_map_height (offset 200)
     int   Pad2;
+    float SourceRadius;      // world units — PCSS / contact-hardening (offset 208)
+    float _padRadius0;
+    float _padRadius1;
+    float _padRadius2;
 };

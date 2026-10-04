@@ -29,6 +29,8 @@ namespace Virtual3D.ECS
         public bool IsSkeletal;
         /// <summary>True when the owning node's world pose moved this frame (rain height skips these).</summary>
         public bool IsMoving;
+        /// <summary>GraphNode.IsStatic — lightmap path only when static + has LM; else deferred realtime.</summary>
+        public bool IsStatic;
         public int BoneOffset;
         public SkeletalMeshComponent? SkeletalComp;
     }

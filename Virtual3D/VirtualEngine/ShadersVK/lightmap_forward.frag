@@ -1,10 +1,15 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
+
+#include "lightmap_rt_shadow.glsl"
 
 layout(location = 0) in vec2 vAlbedoUv;
 layout(location = 1) in vec2 vLightmapUv;
 layout(location = 2) in vec4 vColor;
 layout(location = 3) in flat int vAtlasIndex;
+layout(location = 4) in vec3 vWorldPos;
+layout(location = 5) in vec3 vWorldNormal;
 
 layout(location = 0) out vec4 outColor;
 
@@ -17,7 +22,8 @@ layout(push_constant) uniform Constants {
     vec4 uAlbedoColor;
     vec4 uMapIndices;   // x = albedoIdx, y = lightmap0, z = lightmap1, w = lightmap2
     vec4 uMapIndices2;  // lightmap3..6
-    // x = lightmap7, y = atlasCountInBatch (1..8), z = atlasIndexBias, w = unused
+    // x = lightmap7, y = atlasCountInBatch (1..8), z = atlasIndexBias,
+    // w = realtime shadow light count (0 disables RT shadow multiply)
     vec4 uMapIndices3;
 } push;
 
@@ -53,6 +59,15 @@ void main() {
     if (lightmapIdx >= 0)
         lightmap = texture(uTextures[nonuniformEXT(lightmapIdx)], vLightmapUv).rgb;
 
-    // Already-lit: irradiance (lightmap) * albedo. No deferred resolve / clustered lights.
-    outColor = vec4(albedo * lightmap, 1.0);
+    // Baked irradiance * albedo. Dynamic casters apply PCSS soft shadows (contact-hardening);
+    // lightmapped statics are excluded from RT maps so baked umbras stay in the LM.
+    vec3 lit = albedo * lightmap;
+    int lightCount = int(push.uMapIndices3.w + 0.5);
+    if (lightCount > 0) {
+        vec3 N = normalize(vWorldNormal);
+        float sh = LmCombinedShadowVisibility(vWorldPos, N, push.uView, lightCount);
+        lit *= sh;
+    }
+
+    outColor = vec4(lit, 1.0);
 }

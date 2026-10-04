@@ -5,6 +5,7 @@
 #include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
 #include "point_shadow_sample.glsl"
+#include "soft_shadow_pcss.glsl"
 layout(location = 0) out vec4 outColor;
 
 float interleaved_gradient_noise(vec2 uv) {
@@ -284,35 +285,17 @@ vec3 ShadowPoint(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float range = max(light.Range, 0.01);
     vec3 fromLight = fragWorldPos - light.Position;
     float receiverDistance = length(fromLight);
-    if (receiverDistance <= 1e-5 || receiverDistance >= range)
+    if (receiverDistance <= 1e-5 || receiverDistance >= SoftShadowPointCubeFar(range))
         return vec3(1.0);
     vec3 dir = PointShadowFaceDir(fromLight / receiverDistance, invResolution);
-
-    float biasWorld = PointShadowBias(fromLight, receiverDistance, invResolution);
-    float referenceDepth = max(receiverDistance - biasWorld, 0.0) / range;
-
     int sm = light.ShadowMapIdx;
-    vec3 helper = abs(dir.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 tangent = normalize(cross(helper, dir));
-    vec3 bitangent = cross(dir, tangent);
-    const vec2 kernel[9] = vec2[9](
-        vec2(0.0, 0.0),
-        vec2(1.0, 0.0), vec2(0.7071, 0.7071),
-        vec2(0.0, 1.0), vec2(-0.7071, 0.7071),
-        vec2(-1.0, 0.0), vec2(-0.7071, -0.7071),
-        vec2(0.0, -1.0), vec2(0.7071, -0.7071));
-    // Small angular offsets: cube face select uses major axis — skip per-tap normalize.
-    float angularRadius = 1.25 * invResolution;
-    float visible = 0.0;
-    for (int i = 0; i < 9; ++i) {
-        vec3 tapDir = dir
-            + tangent * (kernel[i].x * angularRadius)
-            + bitangent * (kernel[i].y * angularRadius);
-        float storedDepth = textureLod(uShadowMaps[nonuniformEXT(sm)], tapDir, 0.0).r;
-        visible += referenceDepth <= storedDepth ? 1.0 : 0.0;
-    }
-    float opaqueVis = visible / 9.0;
-    if (opaqueVis <= 0.0)
+
+    float lightRadius = SoftShadowEffectiveLightRadius(light.SourceRadius, range);
+    float opaqueVis = SoftShadowPointCubePcss(
+        uShadowMaps[nonuniformEXT(sm)], fromLight, range, invResolution, lightRadius);
+    // Keep a soft ambient floor in deep umbra (matches lightmap hybrid + IBL fill feel).
+    opaqueVis = mix(0.12, 1.0, opaqueVis);
+    if (opaqueVis <= 0.001)
         return vec3(0.0);
 
     vec3 T = texture(uShadowColorMaps[nonuniformEXT(sm)], dir).rgb;
@@ -330,8 +313,6 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     float cosTheta = clamp(dot(N, L_world), 0.0, 1.0);
     vec3 samplePos = fragWorldPos;
     if (light.Type == 2) {
-        // Grazing spots: depth error along the road is larger than the old
-        // viewDepth^2 bias, so the whole pool flips when the camera nudges.
         float lift = mix(0.012, 0.08, 1.0 - cosTheta);
         samplePos += N * lift;
     }
@@ -342,25 +323,20 @@ float Shadow2D(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
     if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0) return 1.0;
 
     float bias;
+    float viewDepth = max(abs(lightSpace.w), 0.1);
     if (light.Type == 2) {
-        // Perspective depth is non-linear — fixed depth bias opens a growing contact gap.
         const float spotNear = 0.1;
-        float viewDepth = max(abs(lightSpace.w), spotNear);
         float worldBias = max(0.04 * (1.0 - cosTheta), 0.003);
         bias = max(worldBias * spotNear / (viewDepth * viewDepth), 1e-7);
     } else {
         bias = max(0.002 * (1.0 - cosTheta), 0.0005);
     }
-    float shadow = 0.0;
-    // Use CPU-precomputed texel size — avoids dynamic textureSize() query inside the per-light loop
     vec2 texelSize = vec2(light.ShadowTexelSizeX, light.ShadowTexelSizeY);
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float pcfDepth = texture(uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)], projCoords.xy + vec2(x, y) * texelSize).r;
-            shadow += (projCoords.z - bias > pcfDepth) ? 1.0 : 0.0;
-        }
-    }
-    return 1.0 - (shadow / 9.0);
+    float lightRadius = SoftShadowEffectiveLightRadius(light.SourceRadius, max(light.Range, 1.0));
+    float vis = SoftShadowMap2DPcss(
+        uShadowMaps2D[nonuniformEXT(light.ShadowMapIdx)],
+        projCoords, bias, texelSize, lightRadius, viewDepth);
+    return mix(0.12, 1.0, vis);
 }
 
 vec3 ShadowForLight(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light, bool isPoint, float viewDepth) {

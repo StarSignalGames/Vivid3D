@@ -388,20 +388,26 @@ float ShadowVsm(vec3 fragWorldPos, vec3 N, vec3 L_world, RTLight light) {
         return vsmShadowCompare(receiverZ, closest, bias);
     }
 
+    // PCSS contact-hardening for point + 2D (also used by lightmap_forward dynamic receive).
+    // Default a readable source radius when unset.
+    VsmLightDesc ldSoft = ld;
+    if (ldSoft.sourceRadius <= 1e-6)
+        ldSoft.sourceRadius = clamp(max(ld.range, 1.0) * 0.05, 0.18, 0.85);
+
     float soft = (ld.lightType == VSM_LIGHT_POINT)
-        ? -1.0
-        : vsm2DSoftShadow(biasedWorldPos, ld, virtualRes, receiverZ, bias, map);
+        ? vsmPointSoftShadow(biasedWorldPos, ldSoft, virtualRes, receiverZ, bias, map)
+        : vsm2DSoftShadow(biasedWorldPos, ldSoft, virtualRes, receiverZ, bias, map);
     if (soft >= 0.0)
-        return soft;
+        return mix(0.12, 1.0, soft); // ambient floor in deep umbra
 
     if (ld.lightType == VSM_LIGHT_POINT) {
         float pcf = vsmPointHardPcf(biasedWorldPos, ld, virtualRes, receiverZ, bias, map);
         if (pcf >= 0.0)
-            return pcf;
-        return vsmPointShadowMain(biasedWorldPos, ld, virtualRes, receiverZ, bias);
+            return mix(0.12, 1.0, pcf);
+        return mix(0.12, 1.0, vsmPointShadowMain(biasedWorldPos, ld, virtualRes, receiverZ, bias));
     }
 
-    return vsmPcfAtlas(map.atlasUv, receiverZ, vsmGlobals, bias);
+    return mix(0.12, 1.0, vsmPcfAtlas(map.atlasUv, receiverZ, vsmGlobals, bias));
 }
 
 #endif

@@ -12,6 +12,8 @@ layout(location = 0) out vec2 vAlbedoUv;
 layout(location = 1) out vec2 vLightmapUv;
 layout(location = 2) out vec4 vColor;
 layout(location = 3) out flat int vAtlasIndex;
+layout(location = 4) out vec3 vWorldPos;
+layout(location = 5) out vec3 vWorldNormal;
 
 layout(push_constant) uniform Constants {
     mat4 uModel;
@@ -20,7 +22,7 @@ layout(push_constant) uniform Constants {
     vec4 uAlbedoColor;
     vec4 uMapIndices;   // x = albedoIdx, y = lightmap0, z = lightmap1, w = lightmap2
     vec4 uMapIndices2;  // x..w = lightmap3..6
-    // x = lightmap7, y = atlasCountInBatch, z = atlasIndexBias, w = unused
+    // x = lightmap7, y = atlasCountInBatch, z = atlasIndexBias, w = lightCount (0 = no RT shadows)
     vec4 uMapIndices3;
 } push;
 
@@ -32,5 +34,10 @@ void main() {
     vColor = aColor;
 
     vec4 worldPos = push.uModel * vec4(aPos, 1.0);
+    vWorldPos = worldPos.xyz;
+
+    vec3 normal = aNormal * 2.0 - 1.0;
+    vWorldNormal = normalize(mat3(push.uModel) * normal);
+
     gl_Position = push.uProj * push.uView * worldPos;
 }
