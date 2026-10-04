@@ -46,6 +46,10 @@ namespace VirtualEditor.UI
         private TextLabel _lblSceneMsaa = null!;
         private EnumSelector _selectOverlayMsaa = null!;
         private TextLabel _lblOverlayMsaa = null!;
+        private EnumSelector _selectEditorGuiMsaa = null!;
+        private TextLabel _lblEditorGuiMsaa = null!;
+        private EnumSelector _selectGameGuiMsaa = null!;
+        private TextLabel _lblGameGuiMsaa = null!;
         private ICheckbox _chkGpuDrivenInstances = null!;
         private ICheckbox _chkEditorGpuCull = null!;
         private ICheckbox _chkShowViewportGrid = null!;
@@ -934,6 +938,29 @@ namespace VirtualEditor.UI
                     GameRenderer.OverlayMsaaQuality = q;
                 InvalidateRenderer();
             };
+            _ = AddEnumSelectorRow(performance, "Editor GUI MSAA", typeof(GameRenderer.MsaaQuality),
+                GameRenderer.EditorGuiMsaaQuality, out _selectEditorGuiMsaa, out _lblEditorGuiMsaa);
+            _selectEditorGuiMsaa.OnValueChanged = _ =>
+            {
+                if (_selectEditorGuiMsaa.SelectedValue is GameRenderer.MsaaQuality q)
+                    GameRenderer.EditorGuiMsaaQuality = q;
+                InvalidateRenderer();
+            };
+            _ = AddEnumSelectorRow(performance, "Game GUI MSAA", typeof(GameRenderer.MsaaQuality),
+                GameRenderer.GameGuiMsaaQuality, out _selectGameGuiMsaa, out _lblGameGuiMsaa);
+            _selectGameGuiMsaa.OnValueChanged = _ =>
+            {
+                if (_selectGameGuiMsaa.SelectedValue is GameRenderer.MsaaQuality q)
+                    GameRenderer.GameGuiMsaaQuality = q;
+                InvalidateRenderer();
+            };
+            performance.AddChild(new TextLabel
+            {
+                Text = "GUI MSAA is Vulkan-only. DX12 has been deprecated.",
+                Size = new Vector2(_formWidth, 22),
+                TextScale = 0.62f,
+                TextColor = new Vector4(0.72f, 0.72f, 0.55f, 1f)
+            });
 
             performance.AddChild(SectionLabel("Resolution Paths"));
             _chkHalfResShading = AddCheckbox(performance, "Half-Res Deferred Shading", GameRenderer.HalfResShading);
@@ -1126,6 +1153,10 @@ namespace VirtualEditor.UI
                 _selectSceneMsaa.SelectedValue = GameRenderer.SceneMsaaQuality;
             if (!Equals(_selectOverlayMsaa.SelectedValue, GameRenderer.OverlayMsaaQuality))
                 _selectOverlayMsaa.SelectedValue = GameRenderer.OverlayMsaaQuality;
+            if (!Equals(_selectEditorGuiMsaa.SelectedValue, GameRenderer.EditorGuiMsaaQuality))
+                _selectEditorGuiMsaa.SelectedValue = GameRenderer.EditorGuiMsaaQuality;
+            if (!Equals(_selectGameGuiMsaa.SelectedValue, GameRenderer.GameGuiMsaaQuality))
+                _selectGameGuiMsaa.SelectedValue = GameRenderer.GameGuiMsaaQuality;
             _chkGpuDrivenInstances.IsChecked = GameRenderer.GpuDrivenInstances;
             _chkEditorGpuCull.IsChecked = GameRenderer.EnableEditorGpuCull;
             _chkShowViewportGrid.IsChecked = EditorGlobals.ShowViewportGrid;

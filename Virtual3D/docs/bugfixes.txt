@@ -1,3 +1,8 @@
+04/10/2026 - Draw2D: global thin-stroke boost under TDRotation / diagonal edges (not MSAA-only; tilted screens kept outlines visible)
+04/10/2026 - GUI MSAA: thicken/boost thin strokes under MSAA (resolve fades 1px outlines; higher sample count does not fix)
+04/10/2026 - GUI MSAA: scene→MSAA seed + resolve copy-back (no SrcAlpha re-composite) so 4x/8x alpha matches MSAA off
+04/10/2026 - GUI MSAA: stamp GameVideo via 1× resolve into MSAA so menu bg stays opaque (parity with MSAA off)
+04/10/2026 - GUI MSAA: GameVideo YUV pipeline matches GUI MSAA samples (menu video/bg no longer dropped over the 3D scene)
 04/10/2026 - ICheckbox labels: theme.TextColor (not ButtonTextColor) so they stay readable on dark panels
 04/10/2026 - Console Errors/Warnings toggles: severity-colored labels (readable on console chrome)
 04/10/2026 - ScriptManager: nullable enable + SDK-like global usings so project scripts match Game.csproj (fixes CS8632 / missing Console)

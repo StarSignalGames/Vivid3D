@@ -751,10 +751,20 @@ namespace VirtualEditor.UI
 
             float titleHeight = GetPlayTitleHeight();
             renderer.PushTransform(Matrix4.CreateTranslation(0f, titleHeight, 0f));
-            _playHudUi.Render(renderer, includePlayOverlays: false);
-            _activeHud?.DrawFrame(renderer);
-            // Fade after HUD so Fade Out covers crosshair / HUD chrome too.
-            _playHudUi.RenderPlayOverlays(renderer);
+            // One GUI MSAA scope for play HUD + HudBase chrome (nested GameUI.Render shares it).
+            bool guiMsaa = GuiMsaaPass.TryBegin(renderer, _playHudUi);
+            try
+            {
+                _playHudUi.Render(renderer, includePlayOverlays: false);
+                _activeHud?.DrawFrame(renderer);
+                // Fade after HUD so Fade Out covers crosshair / HUD chrome too.
+                _playHudUi.RenderPlayOverlays(renderer);
+            }
+            finally
+            {
+                if (guiMsaa)
+                    GuiMsaaPass.End(renderer);
+            }
             renderer.PopTransform();
         }
 

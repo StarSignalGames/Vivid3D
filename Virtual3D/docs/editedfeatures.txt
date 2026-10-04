@@ -1,3 +1,6 @@
+04/10/2026 - Draw2D thin-stroke boost: light nudge only (no heavy thicken on PlayerMenu edges)
+04/10/2026 - Draw2D thin-stroke boost: global under TDRotation / diagonal edges (MSAA on or off)
+04/10/2026 - GUI MSAA composite: premultiplied blit (One/OneMinusSrcAlpha) restores correct UI alpha; scissor snap under TDRotation
 04/10/2026 - HudBase: OnUpdate keeps running under ActiveUI (toasts multitask); chrome/crosshair still hide
 04/10/2026 - IWindow.CreateLabel: TextColor from theme (fixes invisible muted status text on light themes)
 04/10/2026 - IWindow: MinSize (resize drag + external float honor it) + EnforceMinSize() for floating windows
