@@ -197,14 +197,12 @@ namespace Virtual3D.World
 
         /// <summary>
         /// Host update entry: hides play HUD chrome while a cinematic or
-        /// <see cref="GameManager.ActiveUI"/> overlay is up, then runs
-        /// <see cref="OnUpdate"/> when the HUD should be live.
+        /// <see cref="GameManager.ActiveUI"/> overlay is up, then always runs
+        /// <see cref="OnUpdate"/> so systems like toasts keep multitasking over menus.
         /// </summary>
         public void UpdateFrame(float dt)
         {
             SyncMountedChromeVisibility();
-            if (_chromeSuppressed && !ConversationRuntime.IsActive)
-                return;
             OnUpdate(dt);
         }
 

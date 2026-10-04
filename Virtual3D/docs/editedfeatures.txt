@@ -1,3 +1,4 @@
+04/10/2026 - HudBase: OnUpdate keeps running under ActiveUI (toasts multitask); chrome/crosshair still hide
 04/10/2026 - IWindow.CreateLabel: TextColor from theme (fixes invisible muted status text on light themes)
 04/10/2026 - IWindow: MinSize (resize drag + external float honor it) + EnforceMinSize() for floating windows
 04/10/2026 - Console: Errors/Warnings toggles; Print/PrintError/PrintWarning (white/red/blue); filter hides lines dynamically
