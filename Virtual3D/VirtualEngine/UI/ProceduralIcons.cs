@@ -86,6 +86,7 @@ namespace Virtual3D.UI
         private static Tex2D? _window32;
         private static Tex2D? _logicGraph32;
         private static Tex2D? _postProcess32;
+        private static Tex2D? _being32;
         private static Tex2D? _pinned;
         private static Tex2D? _pinned32;
 
@@ -246,6 +247,8 @@ namespace Virtual3D.UI
         public static Tex2D Window32 => _window32 ??= CreateWindowIcon32();
         public static Tex2D LogicGraph32 => _logicGraph32 ??= CreateLogicGraphIcon32();
         public static Tex2D PostProcess32 => _postProcess32 ??= CreatePostProcessIcon32();
+        /// <summary>Being procedural character editor — human/android silhouette.</summary>
+        public static Tex2D Being32 => _being32 ??= CreateBeingIcon32();
         public static Tex2D Pinned => _pinned ??= CreatePinnedIcon();
         public static Tex2D Pinned32 => _pinned32 ??= CreatePinnedIcon32();
 
@@ -1506,6 +1509,43 @@ namespace Virtual3D.UI
                 DrawRectFilled32(data, 15, 12, 4, 4, 255, 210, 50, 200); // Small yellow grid block
                 DrawRectFilled32(data, 22, 12, 4, 4, 50, 220, 80, 200);  // Small green grid block
             }, 255, 255, 255);
+        }
+
+        private static Tex2D CreateBeingIcon32()
+        {
+            return CreateIcon32(data =>
+            {
+                // Procedural human / android silhouette for the Being editor.
+                // Head
+                DrawFilledDisc32(data, 16, 6, 4, 90, 200, 255, 255);
+                // Neck
+                DrawRectFilled32(data, 15, 10, 3, 2, 90, 200, 255, 220);
+                // Torso
+                DrawRectFilled32(data, 11, 12, 11, 9, 70, 170, 230, 255);
+                // Shoulders / arms
+                DrawRectFilled32(data, 7, 12, 4, 3, 70, 170, 230, 230);
+                DrawRectFilled32(data, 22, 12, 4, 3, 70, 170, 230, 230);
+                DrawRectFilled32(data, 6, 15, 3, 7, 55, 140, 200, 210);
+                DrawRectFilled32(data, 24, 15, 3, 7, 55, 140, 200, 210);
+                // Hips / legs
+                DrawRectFilled32(data, 12, 21, 4, 8, 50, 130, 190, 240);
+                DrawRectFilled32(data, 17, 21, 4, 8, 50, 130, 190, 240);
+                // Soft panel accent (android cue)
+                DrawRectFilled32(data, 14, 14, 5, 2, 180, 240, 255, 200);
+            }, 255, 255, 255);
+        }
+
+        private static void DrawFilledDisc32(byte[] data, int cx, int cy, int radius, byte r, byte g, byte b, byte alpha)
+        {
+            int r2 = radius * radius;
+            for (int y = -radius; y <= radius; y++)
+            {
+                for (int x = -radius; x <= radius; x++)
+                {
+                    if (x * x + y * y <= r2)
+                        PutPixel32(data, cx + x, cy + y, r, g, b, alpha);
+                }
+            }
         }
 
         private static Tex2D CreateLogicGraphIcon32()

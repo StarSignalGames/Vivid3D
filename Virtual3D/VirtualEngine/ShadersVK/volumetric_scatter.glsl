@@ -1,8 +1,9 @@
 // Per-light volumetric scatter source (no shadow). Include after LightBuffer is declared.
 //
-// Froxel shafts (Frostbite / Enshrouded style):
-//   inject stores unshadowed σs·L·phase, blur that field, then integrate × cloud cookie.
-//   Cookie must NOT be applied before blur or shafts wash into mild sky darken.
+// Froxel shafts (Frostbite / Hillaire hybrid):
+//   inject stores unshadowed scatter; temporal EMA + blur smooth the cone;
+//   deferred composites with a pixel-XY inject×soft-shadow raymarch so umbras
+//   are not quantized to the froxel grid (Unity VolumetricLighting / Nyquist note).
 
 // Peak ≈1 when looking away from sun; rises with HG when looking into the beam.
 const float VOLUMETRIC_DIRECTIONAL_SCALE = 0.45;

@@ -360,10 +360,13 @@ namespace Virtual3D.Draw
         private Pipeline _clusterCullPipeline;
         private PipelineLayout _clusterLightLayout;
         private Pipeline _clusterLightPipeline;
+        private Pipeline _clusterLightPipelineVol;
         private Virtual3D.Graphics.PipelineState _halClusterGenPipeline = null!;
         private Virtual3D.Graphics.PipelineState _halClusterCullPipeline = null!;
         private Virtual3D.Graphics.PipelineState _halClusterLightPipeline = null!;
+        private Virtual3D.Graphics.PipelineState? _halClusterLightPipelineVol;
         private long _clusterLightFragSpvMtime;
+        private long _clusterLightVolFragSpvMtime;
 
         private DescriptorSetLayout _clusterDataLayout; // Set 0/1 for compute/frag
         private DescriptorSet[]     _clusterDescriptorSets = new DescriptorSet[2];
@@ -411,6 +414,7 @@ namespace Virtual3D.Draw
         private bool _volLastCamValid;
         private bool _volCameraCutThisFrame;
         private bool _volHoldJitter;
+        private float _volCameraMotion;
         private Vector3 _volLastCamPos;
         private Vector3 _volLastCamFwd;
         private bool _volFroxelClearPending = true;
@@ -781,12 +785,16 @@ namespace Virtual3D.Draw
         private DescriptorPool _hiZDescriptorPool;
         private DescriptorSet[] _hiZDescriptorSets = new DescriptorSet[16];
 
-        // Skybox Pass
+        // Skybox Pass (lean = no froxel 5×5; vol = sampleFroxelMatched when fog active)
         private Pipeline            _skyboxPipeline;
+        private Pipeline            _skyboxPipelineVol;
         private PipelineLayout      _skyboxLayout;
         private Virtual3D.Graphics.PipelineState _halSkyboxPipeline = null!;
+        private Virtual3D.Graphics.PipelineState? _halSkyboxPipelineVol;
         private DescriptorSetLayout _skyboxDescriptorLayout;
         private DescriptorSet[]     _skyboxDescriptorSets = new DescriptorSet[2];
+        private long _skyboxFragSpvMtime;
+        private long _skyboxVolFragSpvMtime;
 
         private Pipeline            _gridPipeline;
         private PipelineLayout      _gridLayout;
@@ -1138,6 +1146,45 @@ namespace Virtual3D.Draw
             public bool HasUniforms;
         }
 
+        private void EnsureSkyboxSpvs()
+        {
+            string src = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "skybox.frag");
+            string lean = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "skybox.frag.spv");
+            string vol = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "skybox_vol.frag.spv");
+            if (!File.Exists(src))
+                return;
+
+            long srcTicks = File.GetLastWriteTimeUtc(src).Ticks;
+            // Includes (rt_light / volumetric_common / atmosphere) — treat any newer .glsl as dirty.
+            string? dir = Path.GetDirectoryName(src);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                foreach (string inc in Directory.GetFiles(dir, "*.glsl"))
+                {
+                    long t = File.GetLastWriteTimeUtc(inc).Ticks;
+                    if (t > srcTicks) srcTicks = t;
+                }
+            }
+
+            bool needLean = !File.Exists(lean) || File.GetLastWriteTimeUtc(lean).Ticks < srcTicks;
+            bool needVol = !File.Exists(vol) || File.GetLastWriteTimeUtc(vol).Ticks < srcTicks;
+            if (needLean)
+            {
+                if (!VulkanShaderCompiler.CompileShader(src, lean, out string errLean))
+                    throw new InvalidOperationException($"skybox.frag: {errLean}");
+            }
+            if (needVol)
+            {
+                if (!VulkanShaderCompiler.CompileShader(src, vol, out string errVol, null, "VOLUMETRIC_SKYBOX=1"))
+                    throw new InvalidOperationException($"skybox_vol: {errVol}");
+            }
+        }
+
+        private Virtual3D.Graphics.PipelineState ActiveSkyboxHalPipeline =>
+            _volumetricFogActiveThisFrame && GameRenderer.EnableVolumetricFog && _halSkyboxPipelineVol != null
+                ? _halSkyboxPipelineVol
+                : _halSkyboxPipeline;
+
         private void InitSkyboxPipeline()
         {
             // Descriptor Set Layout for Skybox (Set 0): cube, froxel, transmittance, multi-scatter, depth1x, depthMS
@@ -1163,13 +1210,29 @@ namespace Virtual3D.Draw
                 _vk.AllocateDescriptorSets(_device, &allocInfo, sets);
             }
 
+            EnsureSkyboxSpvs();
             var vertCode = VulkanShaderCompiler.LoadShaderBytes("skybox.vert.spv");
             var fragCode = VulkanShaderCompiler.LoadShaderBytes("skybox.frag.spv");
-            _halSkyboxPipeline = CreateGraphicsPipeline(vertCode, fragCode, new[] { _skyboxDescriptorLayout }, 1, false, false,
-                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(SkyboxPushConstants) } },
-                writeAlpha: true, additiveBlend: false, hasDepthAttachment: false,
+            var skyPush = new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Vertex | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(SkyboxPushConstants) } };
+            var skyLayouts = new[] { _skyboxDescriptorLayout };
+            _halSkyboxPipeline = CreateGraphicsPipeline(vertCode, fragCode, skyLayouts, 1, false, false,
+                skyPush, writeAlpha: true, additiveBlend: false, hasDepthAttachment: false,
                 colorBlends: new[] { Virtual3D.Graphics.BlendState.Alpha });
             _skyboxPipeline = ((PipelineStateVK)_halSkyboxPipeline).VkPipeline;
+
+            string volPath = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "skybox_vol.frag.spv");
+            if (File.Exists(volPath))
+            {
+                var fragVol = VulkanShaderCompiler.LoadShaderBytes("skybox_vol.frag.spv");
+                _halSkyboxPipelineVol = CreateGraphicsPipeline(vertCode, fragVol, skyLayouts, 1, false, false,
+                    skyPush, writeAlpha: true, additiveBlend: false, hasDepthAttachment: false,
+                    colorBlends: new[] { Virtual3D.Graphics.BlendState.Alpha });
+                _skyboxPipelineVol = ((PipelineStateVK)_halSkyboxPipelineVol).VkPipeline;
+            }
+
+            string leanPath = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "skybox.frag.spv");
+            _skyboxFragSpvMtime = File.Exists(leanPath) ? File.GetLastWriteTimeUtc(leanPath).Ticks : 0;
+            _skyboxVolFragSpvMtime = File.Exists(volPath) ? File.GetLastWriteTimeUtc(volPath).Ticks : 0;
         }
 
         private void InitGridPipeline()
@@ -2011,7 +2074,8 @@ namespace Virtual3D.Draw
             };
 
             BeginHalRendering(cmd, &renderingInfo);
-            Hal(cmd).BindPipeline(_halSkyboxPipeline);
+            var skyPipe = ActiveSkyboxHalPipeline;
+            Hal(cmd).BindPipeline(skyPipe);
 
             // Same Y-flipped viewport as mesh/terrain so TAA projection jitter matches the scene.
             var viewport = new Viewport(0, renderHeight, renderWidth, -renderHeight, 0, 1);
@@ -2020,7 +2084,7 @@ namespace Virtual3D.Draw
             SetScissor(cmd, in scissor);
 
             var ds = _skyboxDescriptorSets[_frameIndex];
-            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halSkyboxPipeline, 0, 1, &ds);
+            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, skyPipe, 0, 1, &ds);
 
             bool colorSky = Renderer.ActiveEnvironmentType == EnvironmentType.Color;
             bool pbrSky = Renderer.UsesPbrSky;
@@ -2094,7 +2158,10 @@ namespace Virtual3D.Draw
         private static bool MaterialHasEmissive(MaterialPBR pbr)
         {
             var e = pbr.EmissiveColor;
-            return e.X > 0.001f || e.Y > 0.001f || e.Z > 0.001f;
+            if (e.X > 0.001f || e.Y > 0.001f || e.Z > 0.001f)
+                return true;
+            // Resolve can light from emissive maps even when factor colour is ~0.
+            return pbr.EmissiveMap != null;
         }
 
         private static bool UserMaterialHasEmissive(CachedUserMaterialProps props)
@@ -2105,7 +2172,7 @@ namespace Virtual3D.Draw
 
         private void EnsureParticlePipelines()
         {
-            if (_particleSystem == null)
+            if (_particleSystem == null || _rt == null || _rt.IsDisposing)
                 return;
 
             // Always rebind bindless resolve to *this* RT. Export / tool previews stomp the
@@ -2145,17 +2212,24 @@ namespace Virtual3D.Draw
         /// </summary>
         public void BindParticleTextureResolve()
         {
-            if (_particleSystem == null)
+            if (_particleSystem == null || _rt == null || _rt.IsDisposing)
                 return;
 
             _particleSystem.ConfigureTextureSet(_rt.TextureDescriptorSetLayout, _rt.TextureDescriptorSet);
             _particleSystem.ConfigureSceneDepth(_rt.MainDepthView);
-            _particleFallbackTex ??= LoadDefaultParticleSprite();
+            // Never LoadTexture during RT teardown — that raced SceneView.Dispose (0xc0000409).
+            if (_particleFallbackTex == null && !_rt.IsDisposing)
+                _particleFallbackTex = LoadDefaultParticleSprite();
+            if (_particleFallbackTex == null)
+                return;
             int particleTexIdx = _rt.GetOrImportTexture(_particleFallbackTex);
-            _particleSystem.ParticleTextureIndex = (uint)Math.Max(0, particleTexIdx);
+            if (particleTexIdx < 0)
+                return;
+            _particleSystem.ParticleTextureIndex = (uint)particleTexIdx;
             ParticleTextureGpu.DefaultGpuIndex = _particleSystem.ParticleTextureIndex;
             var rt = _rt;
-            ParticleTextureGpu.ResolveIndex = tex => rt.GetOrImportTexture(tex);
+            ParticleTextureGpu.ResolveIndex = tex =>
+                rt.IsDisposing ? -1 : rt.GetOrImportTexture(tex);
         }
 
         /// <summary>
@@ -3047,17 +3121,28 @@ namespace Virtual3D.Draw
             UpdateVRSDescriptorSet(0);
             UpdateVRSDescriptorSet(1);
             
-            CompileHalfResShaderIfNeeded("deferred_light_clustered.frag");
+            // Never force-recompile deferred here — CompileHalfResShaderIfNeeded used to
+            // glslang every InitClusteredPipelines (incl. resize thrash) and overwrite the
+            // lean SPV, destroying play FPS. Lean+vol SPVs come only from EnsureDeferred*.
+            EnsureDeferredLightClusteredSpvs();
             var fragCode = VulkanShaderCompiler.LoadShaderBytes("deferred_light_clustered.frag.spv");
             var pipelineFlags = PipelineCreateFlags.None;
             if (_rt.Context.VRSSupported)
             {
                 pipelineFlags |= (PipelineCreateFlags)0x00200000; // VK_PIPELINE_CREATE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR
             }
+            var lightPush = new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Compute | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ClusterPushConstants) } };
+            var lightLayouts = new[] { _clusteredGLayout, _clusterDataLayout, _shadowDescriptorSetLayout };
             _halClusterLightPipeline = CreateGraphicsPipeline(VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"), fragCode,
-                new[] { _clusteredGLayout, _clusterDataLayout, _shadowDescriptorSetLayout }, 1, false, false,
-                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Compute | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ClusterPushConstants) } });
+                lightLayouts, 1, false, false, lightPush);
             _clusterLightPipeline = ((PipelineStateVK)_halClusterLightPipeline).VkPipeline;
+
+            // Fat pixel-march variant — only bound while volumetric fog is active this frame.
+            // Keeping the march out of the default shader restores occupancy (~2× FPS) when vol is off.
+            var fragVol = VulkanShaderCompiler.LoadShaderBytes("deferred_light_clustered_vol.frag.spv");
+            _halClusterLightPipelineVol = CreateGraphicsPipeline(VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"), fragVol,
+                lightLayouts, 1, false, false, lightPush);
+            _clusterLightPipelineVol = ((PipelineStateVK)_halClusterLightPipelineVol).VkPipeline;
             TouchClusterLightFragSpvMtime();
 
             InitSkyboxPipeline();
@@ -3237,34 +3322,109 @@ namespace Virtual3D.Draw
         {
             string path = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered.frag.spv");
             _clusterLightFragSpvMtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+            string volPath = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered_vol.frag.spv");
+            _clusterLightVolFragSpvMtime = File.Exists(volPath) ? File.GetLastWriteTimeUtc(volPath).Ticks : 0;
         }
+
+        /// <summary>
+        /// Lean deferred SPV (no pixel march) + vol variant with VOLUMETRIC_PIXEL_MARCH=1.
+        /// </summary>
+        private static void EnsureDeferredLightClusteredSpvs()
+        {
+            string src = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered.frag");
+            string lean = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered.frag.spv");
+            string vol = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered_vol.frag.spv");
+            if (!File.Exists(src))
+                return;
+
+            long srcTicks = File.GetLastWriteTimeUtc(src).Ticks;
+            bool needLean = !File.Exists(lean) || File.GetLastWriteTimeUtc(lean).Ticks < srcTicks;
+            bool needVol = !File.Exists(vol) || File.GetLastWriteTimeUtc(vol).Ticks < srcTicks;
+            if (!needLean && !needVol)
+                return;
+
+            if (needLean)
+            {
+                if (!VulkanShaderCompiler.CompileShader(src, lean, out string errLean))
+                    throw new InvalidOperationException($"deferred_light_clustered.frag: {errLean}");
+            }
+            if (needVol)
+            {
+                if (!VulkanShaderCompiler.CompileShader(src, vol, out string errVol, null, "VOLUMETRIC_PIXEL_MARCH=1"))
+                    throw new InvalidOperationException($"deferred_light_clustered_vol: {errVol}");
+            }
+        }
+
+        private Virtual3D.Graphics.PipelineState ActiveClusterLightHalPipeline =>
+            _volumetricFogActiveThisFrame && GameRenderer.EnableVolumetricFog && _halClusterLightPipelineVol != null
+                ? _halClusterLightPipelineVol
+                : _halClusterLightPipeline;
+
+        private Pipeline ActiveClusterLightPipeline =>
+            _volumetricFogActiveThisFrame && GameRenderer.EnableVolumetricFog && _clusterLightPipelineVol.Handle != 0
+                ? _clusterLightPipelineVol
+                : _clusterLightPipeline;
 
         private void EnsureClusterLightPipelineUpToDate()
         {
             if (!_clusteredPipelinesInitialized || _clusterLightLayout.Handle == 0)
                 return;
 
+            // Cheap mtime check FIRST — do not compile before comparing, or a rewrite
+            // dirties the snapshot and rebuilds pipelines every lighting pass.
             string path = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered.frag.spv");
+            string volPath = Path.Combine(VulkanShaderCompiler.SHADER_DIR, "deferred_light_clustered_vol.frag.spv");
             if (!File.Exists(path))
                 return;
 
             long mtime = File.GetLastWriteTimeUtc(path).Ticks;
-            if (mtime == _clusterLightFragSpvMtime && _clusterLightPipeline.Handle != 0)
-                return;
+            long volMtime = File.Exists(volPath) ? File.GetLastWriteTimeUtc(volPath).Ticks : 0;
+            bool leanOk = mtime == _clusterLightFragSpvMtime && _clusterLightPipeline.Handle != 0;
+            // When fog is off we only bind lean — skip vol rebuild work entirely.
+            if (!_volumetricFogActiveThisFrame)
+            {
+                if (leanOk)
+                    return;
+            }
+            else
+            {
+                bool volOk = !File.Exists(volPath)
+                    ? _clusterLightVolFragSpvMtime == 0
+                    : volMtime == _clusterLightVolFragSpvMtime && _clusterLightPipelineVol.Handle != 0;
+                if (leanOk && volOk)
+                    return;
+            }
 
-            _clusterLightFragSpvMtime = mtime;
+            EnsureDeferredLightClusteredSpvs();
+            // Re-read after possible compile.
+            mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+            volMtime = File.Exists(volPath) ? File.GetLastWriteTimeUtc(volPath).Ticks : 0;
+
             _halClusterLightPipeline?.Dispose();
+            _halClusterLightPipelineVol?.Dispose();
+            _halClusterLightPipelineVol = null;
+            _clusterLightPipelineVol = default;
 
-            CompileHalfResShaderIfNeeded("deferred_light_clustered.frag");
             var fragCode = VulkanShaderCompiler.LoadShaderBytes("deferred_light_clustered.frag.spv");
-            var pipelineFlags = PipelineCreateFlags.None;
-            if (_rt.Context.VRSSupported)
-                pipelineFlags |= (PipelineCreateFlags)0x00200000;
+            var lightPush = new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Compute | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ClusterPushConstants) } };
+            var lightLayouts = new[] { _clusteredGLayout, _clusterDataLayout, _shadowDescriptorSetLayout };
             _halClusterLightPipeline = CreateGraphicsPipeline(
                 VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"), fragCode,
-                new[] { _clusteredGLayout, _clusterDataLayout, _shadowDescriptorSetLayout }, 1, false, false,
-                new[] { new Virtual3D.Graphics.PushConstantRangeDesc { Stages = Virtual3D.Graphics.ShaderStage.Compute | Virtual3D.Graphics.ShaderStage.Fragment, Offset = 0, Size = (uint)sizeof(ClusterPushConstants) } });
+                lightLayouts, 1, false, false, lightPush);
             _clusterLightPipeline = ((PipelineStateVK)_halClusterLightPipeline).VkPipeline;
+
+            if (File.Exists(volPath))
+            {
+                var fragVol = VulkanShaderCompiler.LoadShaderBytes("deferred_light_clustered_vol.frag.spv");
+                _halClusterLightPipelineVol = CreateGraphicsPipeline(
+                    VulkanShaderCompiler.LoadShaderBytes("fullscreen.vert.spv"), fragVol,
+                    lightLayouts, 1, false, false, lightPush);
+                _clusterLightPipelineVol = ((PipelineStateVK)_halClusterLightPipelineVol).VkPipeline;
+            }
+
+            // Snapshot after loads — Compile/Load rewrite the SPV and must not look dirty next frame.
+            _clusterLightFragSpvMtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+            _clusterLightVolFragSpvMtime = File.Exists(volPath) ? File.GetLastWriteTimeUtc(volPath).Ticks : 0;
         }
 
         private int _lastWidth, _lastHeight;
@@ -3572,6 +3732,12 @@ namespace Virtual3D.Draw
                 snapshot = _instances.ToArray();
             foreach (var rm in snapshot)
                 rm.RebindEnvironmentDescriptorsToDummyInstance();
+        }
+
+        /// <summary>Stop VirtualRender.dll recording before SceneView / raster dispose.</summary>
+        public static void SuspendNativeRasterForTeardown()
+        {
+            try { VirtualRenderNative.SuspendForTeardown(); } catch { }
         }
 
         private void RebindEnvironmentDescriptorsToDummyInstance()
@@ -3917,6 +4083,10 @@ namespace Virtual3D.Draw
             }
             InitClusteredPipelines();
             MemDiag.Checkpoint("RasterManager after InitClusteredPipelines");
+            // Cold start has no previous-frame Hi-Z. Without a bypass window, GPU cull can
+            // incorrectly reject large floor/plane triangles as screen-space tiles until the
+            // user moves the camera (which sets BypassDepthFilter).
+            _bypassHiZFrames = Math.Max(_bypassHiZFrames, 8);
             if (!_minimalToolPreview)
             {
                 InitGtaoPipeline();
@@ -4856,9 +5026,11 @@ namespace Virtual3D.Draw
                 ScreenSize = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
                 MaxMip = _rt.MainLinearDepthMipLevels - 1.0f,
                 InstanceCount = instanceCount,
-                // Bypass only while camera is moving (prev-frame Hi-Z unstable). Soft two-pass
-                // history covers mild motion; editor GPU cull no longer forces frustum-only.
-                BypassDepthFilter = _bypassHiZFrames > 0 ? 1u : 0u
+                // Bypass while camera is moving (prev-frame Hi-Z unstable). Tool previews
+                // (Being / FX / material) must always bypass: cold-start Hi-Z is empty and
+                // large floor planes get rejected as blocky screen tiles until the user orbits
+                // (orbit is what normally sets BypassDepthFilter via view != _prevView).
+                BypassDepthFilter = (_bypassHiZFrames > 0 || _minimalToolPreview) ? 1u : 0u
             };
 
             Hal(cmd).BindComputePipeline(_halCullPipeline);
@@ -5942,6 +6114,7 @@ namespace Virtual3D.Draw
             ClearOdoCandidates();
             InvalidateVolumetricState();
             ClearCullVisibilityHistory();
+            _bypassHiZFrames = Math.Max(_bypassHiZFrames, 4);
         }
 
         /// <summary>
@@ -5952,6 +6125,7 @@ namespace Virtual3D.Draw
         {
             _volHistoryValid = false;
             _volLastCamValid = false;
+            _volCameraMotion = 0f;
             _volFroxelClearPending = true;
         }
 
@@ -5972,20 +6146,22 @@ namespace Virtual3D.Draw
 
             _volCameraCutThisFrame = false;
             _volHoldJitter = false;
+            _volCameraMotion = 0f;
             if (_volLastCamValid)
             {
                 float move = Vector3.Distance(pos, _volLastCamPos);
                 float turn = 1f - Math.Clamp(Vector3.Dot(fwd, _volLastCamFwd), -1f, 1f);
-                // Held shot: keep the froxel Halton sample put. A new jitter every
-                // frame shimmers the bridge even when history reprojection matches.
-                _volHoldJitter = move < 0.03f && turn < 0.0015f;
-                if (move > 8f || turn > 0.25f)
+                // Deadzone: RMB-hold / float noise must not count as motion.
+                if (move < 0.001f) move = 0f;
+                if (turn < 0.00008f) turn = 0f;
+                float turnMotion = Math.Clamp(turn / 0.02f, 0f, 1f);
+                float moveMotion = Math.Clamp(move / 0.75f, 0f, 1f);
+                _volCameraMotion = Math.Max(turnMotion, moveMotion);
+                if (move > 6f || turn > 0.12f)
                 {
                     _volHistoryValid = false;
                     _volCameraCutThisFrame = true;
-                    // Keep the held-shot jitter. A fresh Halton sample on this one
-                    // frame is an unsmoothed sun spike and the sky goes white.
-                    _volHoldJitter = true;
+                    _volCameraMotion = 1f;
                 }
             }
 
@@ -6015,7 +6191,13 @@ namespace Virtual3D.Draw
         {
             _volumetricFogActiveThisFrame = false;
             if (!Renderer.EnableVolumetricFog || _minimalToolPreview)
+            {
+                // Pending clear used to stay true forever with fog off, so every frame
+                // rewrote the volumetric descriptor sets on the lighting path.
+                _volFroxelClearPending = false;
+                _volHistoryValid = false;
                 return;
+            }
             if (activeLightIndices == null || registry == null)
                 return;
 
@@ -6102,6 +6284,11 @@ namespace Virtual3D.Draw
         private void InvalidateTraditionalShadowMapsIfCastersMoved(ECSRegistry registry)
         {
             if (!GameRenderer.EnableShadowMapCache)
+                return;
+
+            // Translate/scale/rotate drag: do not wipe all shadow maps every mouse move.
+            // Pose cache stays stale so releasing the gizmo triggers one rebuild.
+            if (GameRenderer.FreezeTraditionalShadowCache)
                 return;
 
             EnsureShadowCasterEntityList(registry);
@@ -6400,8 +6587,9 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// CSM depends on the camera frustum. Reuse when position and look stay put
-        /// so a standing player (or idle editor camera) does not redraw four cascades every frame.
+        /// CSM depends on the camera frustum. Reuse only when the view is effectively still —
+        /// any walk/look must rebuild. Caching across motion left cascades fixed in world space
+        /// while the camera moved, which reads as jittery camera movement with shadow cache on.
         /// </summary>
         private bool TryReuseDirectionalCsmView(int slot)
         {
@@ -6409,19 +6597,20 @@ namespace Virtual3D.Draw
                 return false;
 
             Vector3 camPos = _rt.CurrentCamPos;
-            if ((camPos - _lastCsmCamPos[slot]).LengthSquared > 0.04f * 0.04f)
+            // ~2.5 mm — standing micro-jitter only; walking must redraw every frame.
+            if ((camPos - _lastCsmCamPos[slot]).LengthSquared > 0.0025f * 0.0025f)
                 return false;
 
             // View -Z is camera forward with our row-vector convention.
             Vector3 forward = new(-_currentView.M13, -_currentView.M23, -_currentView.M33);
             Vector3 lastForward = _lastCsmCamForward[slot];
             if (forward.LengthSquared < 1e-8f || lastForward.LengthSquared < 1e-8f)
-                return MatrixNearlyEqual(_currentView, _lastCsmCameraView[slot], 1e-3f);
+                return MatrixNearlyEqual(_currentView, _lastCsmCameraView[slot], 1e-4f);
 
             forward.Normalize();
             lastForward.Normalize();
-            // ~2.5° — small look noise must not force a full cascade redraw.
-            return Vector3.Dot(forward, lastForward) > 0.999f;
+            // ~0.25° — small look noise must not force a full cascade redraw.
+            return Vector3.Dot(forward, lastForward) > 0.99999f;
         }
 
         private static bool MatrixNearlyEqual(Matrix4 a, Matrix4 b, float eps)
@@ -8434,7 +8623,7 @@ namespace Virtual3D.Draw
                 Near = _currentNear,
                 Far = _currentFar,
                 GridSize = _waterPlanarPassActive ? ActiveClusterGrid : _gridSize,
-                FroxelGridZ = (!_waterPlanarPassActive) ? EffectiveFroxelGridZ() : 0,
+                FroxelGridZ = PackVolumetricDeferredFroxelGridZ(),
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
                 EnvironmentIntensity = Renderer.LightingEnvironmentIntensityPush,
@@ -8483,7 +8672,8 @@ namespace Virtual3D.Draw
             };
 
             BeginHalRendering(cmd, &renderingInfo);
-            Hal(cmd).BindPipeline(_halClusterLightPipeline);
+            var lightPipe = ActiveClusterLightHalPipeline;
+            Hal(cmd).BindPipeline(lightPipe);
 
             var viewport = new Viewport(0, (float)passH, (float)passW, -(float)passH, 0, 1);
             SetViewport(cmd, in viewport);
@@ -8495,7 +8685,7 @@ namespace Virtual3D.Draw
             dsArr[0] = _clusteredGDescriptorSets[_frameIndex];
             dsArr[1] = _clusterDescriptorSets[_frameIndex];
             dsArr[2] = _shadowDescriptorSet;
-            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, _halClusterLightPipeline, 0, 3, dsArr);
+            BindHalDescriptorSets(cmd, PipelineBindPoint.Graphics, lightPipe, 0, 3, dsArr);
 
             Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Compute | Virtual3D.Graphics.ShaderStage.Fragment, 0, (uint)sizeof(ClusterPushConstants), &push);
 
@@ -8779,6 +8969,15 @@ namespace Virtual3D.Draw
             if (!_minimalToolPreview)
                 RecordPbrSkyDiffuseSh(computeCmd);
 
+            // Cluster AABBs read Near/Far from these fields. They used to be latched at the
+            // end of the previous frame, so the first compute (default far = 1000) was cached
+            // under this frame's real far plane and never rebuilt until the view changed
+            // (LMB orbit). Latch before the dispatch so the first frame matches the camera.
+            _currentNear = near;
+            _currentFar = far;
+            _currentView = view;
+            _currentProj = proj;
+
             uint clusterLightHash = ComputeActiveLightHash(registry, activeLightIndices);
             if (hasSceneGeo && !CanSkipClusterCompute(_frameIndex, view, vulkanProj, near, far, clusterLightHash))
             {
@@ -8963,11 +9162,8 @@ namespace Virtual3D.Draw
             bool terrainHalfResResolve = GameRenderer.HalfResResolve && GameRenderer.HalfResShading && _gbufferUpsampleReady && !_rt.HasSceneMsaa;
             RenderTerrainPass(cmd, registry, view, proj, vulkanProj, terrainHalfResResolve);
 
-            if (!Renderer.EnableVolumetricFog || minimalPreview)
-            {
-                if (_rt.FroxelImage.Handle != 0)
-                    TransitionTrackedLayout(cmd, _rt.FroxelImage, Format.R16G16B16A16Sfloat, ref _froxelImageLayout, ImageLayout.ShaderReadOnlyOptimal);
-            }
+            // Vol off: do not touch froxel layouts every frame (was a free barrier on the graphics queue).
+            // Placeholders stay ShaderReadOnly from allocate/clear.
 
             // G-buffer samplers must be updated before any pass binds _clusteredGDescriptorSets this frame.
             UpdateClusteredGDescriptors(_frameIndex);
@@ -8983,7 +9179,10 @@ namespace Virtual3D.Draw
 
             if (!minimalPreview && _volumetricFogActiveThisFrame)
             {
-                RenderVolumetricFogECS(cmd, view, proj, vulkanProj, invProj, invView, invView.ExtractTranslation());
+                // Froxels must use the unjittered camera — TAA Halton on proj made the
+                // volume jump every frame while RMB held (continuous renders, zero look delta).
+                var volInvProj = vulkanProjBase.Inverted();
+                RenderVolumetricFogECS(cmd, view, proj, vulkanProjBase, volInvProj, invView, invView.ExtractTranslation());
             }
             else
             {
@@ -10609,16 +10808,14 @@ namespace Virtual3D.Draw
                 float far = light.Type == Light3DType.Directional
                     ? Math.Max(light.Range, 100f)
                     : Math.Max(light.Range, 0.11f);
-                uint shadowRes = (uint)Math.Clamp(light.ShadowResolution > 0 ? light.ShadowResolution : 1024, 256, 8192);
-                if (light.Type == Light3DType.Directional && !_minimalToolPreview && GameRenderer.EnableDirectionalCSM)
-                {
-                    uint atlas = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
-                    shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlas), 2048, 8192);
-                }
+                uint shadowRes = (uint)EngineSettings.ResolveShadowMapPixels(
+                    light.Type,
+                    light.ShadowResolution > 0 ? light.ShadowResolution : LightShadowQualityUtil.MidPixels);
+                // Directional CSM atlas size follows Settings Shadow Quality (Ultra=8K … Low=1K).
                 int slot = light.ShadowMapIdx;
 
-                // CSM reuses when the camera focus + view stay put (standing still in play /
-                // idle editor). Walking or looking still rebuilds cascades.
+                // CSM reuses only when the camera is effectively still. Walking/looking rebuilds
+                // every frame so cascades do not swim (that read as jittery camera with cache on).
                 if (TryReuseShadowMap(slot, light, transform, shadowRes)
                     && (light.Type != Light3DType.Directional
                         || _minimalToolPreview
@@ -11189,10 +11386,10 @@ namespace Virtual3D.Draw
             // BRDF LUT must clamp — repeat would smear the integration edges
             var brdfSampler = _rt.BloomSampler.Handle != 0 ? _rt.BloomSampler : _rt.Sampler;
             imageInfos[6] = new DescriptorImageInfo { Sampler = brdfSampler, ImageView = brdfView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
-            // Froxel volume is sampler3D — never fall back to Dummy2DView (wrong view type → black).
-            var froxelView = GetFroxelSampleView();
+            // Froxel inject (unshadowed) for deferred pixel-XY shadow march — never Dummy2DView.
+            var froxelView = GetFroxelInjectView();
             if (froxelView.Handle == 0)
-                froxelView = _rt.FroxelBlurredView.Handle != 0 ? _rt.FroxelBlurredView : _rt.FroxelView;
+                froxelView = _rt.FroxelView.Handle != 0 ? _rt.FroxelView : _rt.FroxelBlurredView;
             imageInfos[7] = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = froxelView, ImageLayout = ImageLayout.ShaderReadOnlyOptimal };
             imageInfos[8] = new DescriptorImageInfo { Sampler = _rt.Sampler, ImageView = Sampled2DView(HalImageView(GBuffer.GtaoView), _rt.Dummy2DView), ImageLayout = ImageLayout.General };
 
@@ -11266,8 +11463,7 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// Returns the integrated froxel 3D volume for sampler3D bindings. Must stay Type3D
-        /// to match uFroxelVolume in deferred/skybox shaders.
+        /// Integrated froxel volume (rgb=inscatter, a=T) for skybox composite.
         /// </summary>
         private ImageView GetFroxelSampleView()
         {
@@ -11278,6 +11474,31 @@ namespace Virtual3D.Draw
                 return _rt.FroxelView;
 
             return _rt.FroxelBlurredView;
+        }
+
+        /// <summary>
+        /// Blurred unshadowed inject field for deferred pixel-rate shadow march.
+        /// After the volumetric pass, FroxelImage holds Z-blurred inject; FroxelBlurred is integrated.
+        /// </summary>
+        private ImageView GetFroxelInjectView()
+        {
+            if (_volumetricFogActiveThisFrame && _rt.FroxelView.Handle != 0)
+                return _rt.FroxelView;
+            return GetFroxelSampleView();
+        }
+
+        /// <summary>
+        /// Pack froxel Z + volumetric light count + shadow softness into FroxelGridZ for deferred.
+        /// bits 0-7 = froxel Z (≤128), 8-15 = lightCount, 16-23 = soft×255 — bit 31 stays clear
+        /// so signed GLSL shifts don't corrupt the soft byte.
+        /// </summary>
+        private int PackVolumetricDeferredFroxelGridZ()
+        {
+            int froxelZ = (!_waterPlanarPassActive) ? EffectiveFroxelGridZ() : 0;
+            if (froxelZ <= 0) return 0;
+            int lightCount = Math.Clamp(_currentLightCount, 0, 255);
+            int softI = (int)(Math.Clamp(GameRenderer.VolumetricShadowSoftness, 0f, 1f) * 255f + 0.5f);
+            return (froxelZ & 0xFF) | ((lightCount & 0xFF) << 8) | ((softI & 0xFF) << 16);
         }
 
         private void InitVRSPipeline()
@@ -11563,7 +11784,7 @@ namespace Virtual3D.Draw
                 MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
         }
 
-        private void UpdateVolumetricTemporalDescriptorSet(int frameIdx, Matrix4 invProj, Matrix4 invView, Matrix4 view, Matrix4 vulkanProj)
+        private void UpdateVolumetricTemporalDescriptorSet(int frameIdx, Matrix4 invProj, Matrix4 invView, Matrix4 view, Matrix4 vulkanProj, int jitterFrame)
         {
             EnsureVolumetricTemporalParamBuffer(frameIdx);
             var paramsBuffer = _volumetricTemporalParamBuffers[frameIdx]!;
@@ -11579,7 +11800,8 @@ namespace Virtual3D.Draw
                     EffectiveVolFar(),
                     blend,
                     _volHistoryValid && GameRenderer.EnableVolumetricTemporal ? 1f : 0f),
-                ResolutionFrame = new Vector4(_rt.RenderWidth, _rt.RenderHeight, _volHoldJitter ? 0f : _volumetricFrameIndex, 0f)
+                // .z must match inject Halton frame or temporal cannot converge.
+                ResolutionFrame = new Vector4(_rt.RenderWidth, _rt.RenderHeight, jitterFrame, _volCameraMotion)
             };
             paramsBuffer.Write(0, &ubo, (ulong)sizeof(VolumetricTemporalUBO));
 
@@ -11630,7 +11852,9 @@ namespace Virtual3D.Draw
             }
 
             int volFrame = unchecked(_volumetricFrameIndex++) & 0xFFFF;
-            int jitterFrame = _volHoldJitter ? 0 : volFrame;
+            // Always advance Halton — Frostbite temporal froxel AA needs a new sample
+            // every frame so froxel columns dissolve under EMA (holding jitter = permanent banding).
+            int jitterFrame = volFrame;
             float contrast = Math.Clamp(GameRenderer.VolumetricShadowContrast, 0.5f, 4f);
             var push = new ClusterPushConstants
             {
@@ -11642,7 +11866,9 @@ namespace Virtual3D.Draw
                 Far = Math.Clamp(GameRenderer.VolumetricScatteringScale, 0.05f, 8f),
                 LightCount = _currentLightCount,
                 Resolution = new Vector2(_rt.RenderWidth, _rt.RenderHeight),
-                Jitter = new Vector2(contrast, Math.Clamp(GameRenderer.VolumetricShadowSoftness, 0f, 1f)),
+                Jitter = new Vector2(
+                    (_volHistoryValid && GameRenderer.EnableVolumetricTemporal) ? 1f : 0f,
+                    Math.Clamp(GameRenderer.VolumetricShadowSoftness, 0f, 1f)),
                 FroxelGridZ = VulkanRTManager.FroxelDepth,
                 VolNear = VulkanRTManager.VolNear,
                 VolFar = EffectiveVolFar(),
@@ -11659,7 +11885,7 @@ namespace Virtual3D.Draw
             uint dispatchX = (uint)Math.Ceiling(froxelW / 8.0);
             uint dispatchY = (uint)Math.Ceiling(froxelH / 8.0);
 
-            UpdateVolumetricTemporalDescriptorSet(_frameIndex, invProj, invView, view, vulkanProj);
+            UpdateVolumetricTemporalDescriptorSet(_frameIndex, invProj, invView, view, vulkanProj, jitterFrame);
             UpdateVolumetricBlurDescriptorSet(_frameIndex);
             UpdateVolumetricIntegrateDescriptorSet(_frameIndex);
 
@@ -11704,7 +11930,9 @@ namespace Virtual3D.Draw
                 Hal(cmd).PushConstants(Virtual3D.Graphics.ShaderStage.Compute, 0, (uint)sizeof(VolumetricBlurPushConstants), &histCopyPush);
                 Hal(cmd).Dispatch(dispatchX, dispatchY, (uint)froxelD);
                 TransitionTrackedLayout(cmd, _rt.FroxelHistoryImage, Format.R16G16B16A16Sfloat, ref _froxelHistoryLayout, ImageLayout.ShaderReadOnlyOptimal);
-                _volHistoryValid = true;
+                // History is always written; mark valid unless this was a hard cut.
+                // (Previously required motion≈0 which fought RMB-hold float noise.)
+                _volHistoryValid = !_volCameraCutThisFrame;
 
                 // Copy blended inject → Blurred (blur chain input)
                 TransitionTrackedLayout(cmd, _rt.FroxelBlurredImage, Format.R16G16B16A16Sfloat, ref _froxelBlurredLayout, ImageLayout.General);
@@ -12566,6 +12794,12 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
+            Console.WriteLine("[VulkanRaster] Dispose begin");
+            // Drop static resolve hooks before destroying GPU objects (SceneView exit).
+            ParticleTextureGpu.ResolveIndex = null;
+            ParticleTextureGpu.DefaultGpuIndex = 0;
+            try { VirtualRenderNative.SuspendForTeardown(); } catch { }
+
             lock (_instances)
             {
                 _instances.Remove(this);
@@ -12586,253 +12820,320 @@ namespace Virtual3D.Draw
                     }
                 }
             }
-            if (_device.Handle != 0)
+            if (_device.Handle == 0)
             {
-                // Secondary tool-preview managers share the device with SceneView.
-                // DeviceWaitIdle here permanently wrecks SceneView frame cadence (~8 FPS after close).
-                // Wait only this manager's fences so our command buffers are idle before destroy.
-                if (_minimalToolPreview)
-                {
-                    try
-                    {
-                        WaitForFrameGpuComplete(0);
-                        WaitForFrameGpuComplete(1);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"[VulkanRaster] Minimal preview fence wait on dispose: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    // Prefer context helper so FrameSync slot bookkeeping is cleared after idle.
-                    // Raw DeviceWaitIdle left stale timeline waits → permanent ~4–8 FPS.
-                    try
-                    {
-                        _rt.Context.SafeDeviceWaitIdle();
-                    }
-                    catch
-                    {
-                        try { _vk.DeviceWaitIdle(_device); } catch { }
-                        try { _rt.Context.FrameSync.ResetSlotBookkeeping(); } catch { }
-                    }
-                }
+                Console.WriteLine("[VulkanRaster] Dispose: device already null");
+                return;
+            }
 
+            // Never SafeDeviceWaitIdle here during SceneView exit — that + FrameSync reset
+            // raced VirtualRender/native resolve and aborted with 0xc0000409. Fence waits only.
+            Console.WriteLine("[VulkanRaster] Dispose: waiting frame fences");
+            try
+            {
+                WaitForFrameGpuComplete(0);
+                WaitForFrameGpuComplete(1);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRaster] Fence wait on dispose: {ex.Message}");
+            }
+
+            try
+            {
+                Console.WriteLine("[VulkanRaster] Dispose: HAL command buffers");
                 for (int i = 0; i < 2; i++)
                 {
-                    _halCommandBuffers[i]?.Dispose();
-                    _halShadowCommandBuffers[i]?.Dispose();
-                    _halShadowFences[i]?.Dispose();
-                    _halComputeCommandBuffers[i]?.Dispose();
-                    _halRenderFences[i]?.Dispose();
-                    _halComputeFences[i]?.Dispose();
+                    try { _halCommandBuffers[i]?.Dispose(); } catch { }
+                    try { _halShadowCommandBuffers[i]?.Dispose(); } catch { }
+                    try { _halShadowFences[i]?.Dispose(); } catch { }
+                    try { _halComputeCommandBuffers[i]?.Dispose(); } catch { }
+                    try { _halRenderFences[i]?.Dispose(); } catch { }
+                    try { _halComputeFences[i]?.Dispose(); } catch { }
                     _shadowCbRecorded[i] = false;
                 }
-                _halCommandPool?.Dispose();
-                _halShadowCommandPool?.Dispose();
-                _halComputeCommandPool?.Dispose();
+                try { _halCommandPool?.Dispose(); } catch { }
+                try { _halShadowCommandPool?.Dispose(); } catch { }
+                try { _halComputeCommandPool?.Dispose(); } catch { }
                 foreach (var wrapper in _externalHalCommandBuffers.Values)
-                    wrapper.Dispose();
+                {
+                    try { wrapper.Dispose(); } catch { }
+                }
                 _externalHalCommandBuffers.Clear();
-                ReleaseTransientExternalHal();
+                try { ReleaseTransientExternalHal(); } catch { }
 
-                CleanupCustomResolveResources();
-                _rainSystem?.Unregister();
+                Console.WriteLine("[VulkanRaster] Dispose: custom resolve + particles");
+                try { CleanupCustomResolveResources(); } catch (Exception ex) { Console.WriteLine($"[VulkanRaster] CleanupCustomResolve: {ex.Message}"); }
+                try { _rainSystem?.Unregister(); } catch { }
                 if (_ownsRainGpu)
                 {
                     try { _rainGpu?.Dispose(); } catch { }
                 }
                 _rainGpu = null;
                 _ownsRainGpu = true;
-                _particleSystem?.Dispose();
+                try { _particleSystem?.Dispose(); } catch { }
                 _particleSystem = null;
-                DisposeForwardResources();
-                DestroyEmissiveBloomResources();
-                DestroyToneMapResources();
-                
-                // Render/compute fences are owned by _halRenderFences / _halComputeFences (disposed above).
+                try { DisposeForwardResources(); } catch { }
+                try { DestroyEmissiveBloomResources(); } catch { }
+                try { DestroyToneMapResources(); } catch { }
 
-                foreach (var cube in _shadowCubemaps) cube.Dispose();
-                foreach (var map in _shadow2DMaps) map.Dispose();
-                _dummyShadowCubemap?.Dispose();
-                _dummyShadow2D?.Dispose();
-                _directionalCsmBuffer?.Dispose();
+                Console.WriteLine("[VulkanRaster] Dispose: shadows + buffers");
+                foreach (var cube in _shadowCubemaps)
+                {
+                    try { cube.Dispose(); } catch { }
+                }
+                foreach (var map in _shadow2DMaps)
+                {
+                    try { map.Dispose(); } catch { }
+                }
+                try { _dummyShadowCubemap?.Dispose(); } catch { }
+                try { _dummyShadow2D?.Dispose(); } catch { }
+                try { _directionalCsmBuffer?.Dispose(); } catch { }
 
                 for (int i = 0; i < 2; i++)
                 {
-                    _instanceDataBuffers[i]?.Dispose();
-                    _instanceVertexBuffers[i]?.Dispose();
-                    _culledInstanceBuffers[i]?.Dispose();
-                    _indirectDrawBuffers[i]?.Dispose();
-                    _meshBoundsBuffers[i]?.Dispose();
-                    _meshletSphereBuffers[i]?.Dispose();
-                    _materialDataBuffers[i]?.Dispose();
-                    _resolveDataBuffers[i]?.Dispose();
-                    _clusterAABBBuffers[i]?.Dispose();
-                    _lightIndexListBuffers[i]?.Dispose();
-                    _clusterLightListBuffers[i]?.Dispose();
-                    _globalCounterBuffers[i]?.Dispose();
-                    _cullCounterBuffers[i]?.Dispose();
-                    _noCullInstanceVertexBuffers[i]?.Dispose();
-                    _noCullIndirectDrawBuffers[i]?.Dispose();
-                    _odoCandidateBuffers[i]?.Dispose();
-                    _odoVisibleClusterBuffers[i]?.Dispose();
-                    _odoDrawBuffers[i]?.Dispose();
-                    _odoDrawCountBuffers[i]?.Dispose();
-                    _odoMeshTaskDispatchBuffers[i]?.Dispose();
+                    try { _instanceDataBuffers[i]?.Dispose(); } catch { }
+                    try { _instanceVertexBuffers[i]?.Dispose(); } catch { }
+                    try { _culledInstanceBuffers[i]?.Dispose(); } catch { }
+                    try { _indirectDrawBuffers[i]?.Dispose(); } catch { }
+                    try { _meshBoundsBuffers[i]?.Dispose(); } catch { }
+                    try { _meshletSphereBuffers[i]?.Dispose(); } catch { }
+                    try { _materialDataBuffers[i]?.Dispose(); } catch { }
+                    try { _resolveDataBuffers[i]?.Dispose(); } catch { }
+                    try { _clusterAABBBuffers[i]?.Dispose(); } catch { }
+                    try { _lightIndexListBuffers[i]?.Dispose(); } catch { }
+                    try { _clusterLightListBuffers[i]?.Dispose(); } catch { }
+                    try { _globalCounterBuffers[i]?.Dispose(); } catch { }
+                    try { _cullCounterBuffers[i]?.Dispose(); } catch { }
+                    try { _noCullInstanceVertexBuffers[i]?.Dispose(); } catch { }
+                    try { _noCullIndirectDrawBuffers[i]?.Dispose(); } catch { }
+                    try { _odoCandidateBuffers[i]?.Dispose(); } catch { }
+                    try { _odoVisibleClusterBuffers[i]?.Dispose(); } catch { }
+                    try { _odoDrawBuffers[i]?.Dispose(); } catch { }
+                    try { _odoDrawCountBuffers[i]?.Dispose(); } catch { }
+                    try { _odoMeshTaskDispatchBuffers[i]?.Dispose(); } catch { }
                 }
-                _cullVisibilityHistoryBuffer?.Dispose();
+                try { _cullVisibilityHistoryBuffer?.Dispose(); } catch { }
                 _cullVisibilityHistoryBuffer = null;
                 _cullVisibilityHistoryCapacity = 0;
 
-                _globalVertexBuffer?.Dispose();
-                _globalIndexBuffer?.Dispose();
-                _meshDataBuffer?.Dispose();
-                _odoGroupDataBuffer?.Dispose();
-                _odoClusterDataBuffer?.Dispose();
-                _odoClusterVertexBuffer?.Dispose();
-                _odoIndexBuffer?.Dispose();
-                DisposeOdoGpuProfiling();
+                try { _globalVertexBuffer?.Dispose(); } catch { }
+                try { _globalIndexBuffer?.Dispose(); } catch { }
+                try { _meshDataBuffer?.Dispose(); } catch { }
+                try { _odoGroupDataBuffer?.Dispose(); } catch { }
+                try { _odoClusterDataBuffer?.Dispose(); } catch { }
+                try { _odoClusterVertexBuffer?.Dispose(); } catch { }
+                try { _odoIndexBuffer?.Dispose(); } catch { }
+                try { DisposeOdoGpuProfiling(); } catch { }
                 for (int i = 0; i < _sceneGpuQueryPools.Length; i++)
                 {
                     if (_sceneGpuQueryPools[i].Handle != 0)
-                        _vk.DestroyQueryPool(_device, _sceneGpuQueryPools[i], null);
+                    {
+                        try { _vk.DestroyQueryPool(_device, _sceneGpuQueryPools[i], null); } catch { }
+                        _sceneGpuQueryPools[i] = default;
+                    }
                 }
 
-                if (_skyboxPipeline.Handle != 0) _vk.DestroyPipeline(_device, _skyboxPipeline, null);
-                if (_skyboxLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _skyboxLayout, null);
-                if (_skyboxDescriptorLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _skyboxDescriptorLayout, null);
+                // HAL PipelineState owns the VkPipeline. Never DestroyPipeline the Silk aliases
+                // and then Dispose the HAL wrapper — that double-free was 0xc0000409 on exit.
+                Console.WriteLine("[VulkanRaster] Dispose: HAL pipelines");
+                _halSkyboxPipeline = DisposeHalPipeline(_halSkyboxPipeline, ref _skyboxPipeline)!;
+                _halSkyboxPipelineVol = DisposeHalPipeline(_halSkyboxPipelineVol, ref _skyboxPipelineVol);
+                SafeDestroyPipelineLayout(ref _skyboxLayout);
+                SafeDestroyDescriptorSetLayout(ref _skyboxDescriptorLayout);
 
-                DestroyOverlayMsaaResources();
-                DestroyTerrainMsaaResources();
-                DestroyForwardMsaaResources();
-                DestroyRefractionGrabResources();
-                DestroyWaterPipeline();
+                try { DestroyOverlayMsaaResources(); } catch { }
+                try { DestroyTerrainMsaaResources(); } catch { }
+                try { DestroyForwardMsaaResources(); } catch { }
+                try { DestroyRefractionGrabResources(); } catch { }
+                try { DestroyWaterPipeline(); } catch { }
 
-                if (_gridPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gridPipeline, null);
-                if (_gizmoPipeline.Handle != 0) _vk.DestroyPipeline(_device, _gizmoPipeline, null);
-                try { _halNotesPipeline?.Dispose(); } catch { }
-                _halNotesPipeline = null;
-                if (_gridLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _gridLayout, null);
+                _halGridPipeline = DisposeHalPipeline(_halGridPipeline, ref _gridPipeline)!;
+                _halGizmoPipeline = DisposeHalPipeline(_halGizmoPipeline, ref _gizmoPipeline)!;
+                _halNotesPipeline = DisposeHalPipeline(_halNotesPipeline);
+                _halMeshEditWirePipeline = DisposeHalPipeline(_halMeshEditWirePipeline);
+                _halMeshEditLinePipeline = DisposeHalPipeline(_halMeshEditLinePipeline);
+                _halMeshEditPointPipeline = DisposeHalPipeline(_halMeshEditPointPipeline);
+                _halMeshEditSolidPipeline = DisposeHalPipeline(_halMeshEditSolidPipeline);
+                SafeDestroyPipelineLayout(ref _gridLayout);
 
-                _vk.DestroySampler(_device, _shadowSampler, null);
-                if (_visMsaaNearestSampler.Handle != 0)
-                {
-                    _vk.DestroySampler(_device, _visMsaaNearestSampler, null);
-                    _visMsaaNearestSampler = default;
-                }
+                SafeDestroySampler(ref _shadowSampler);
+                SafeDestroySampler(ref _visMsaaNearestSampler);
                 if (_dummyVisMsaaView.Handle != 0)
                 {
-                    _rt.DestroyPublicImage(_dummyVisMsaaImage, _dummyVisMsaaMemory, _dummyVisMsaaView);
+                    try { _rt.DestroyPublicImage(_dummyVisMsaaImage, _dummyVisMsaaMemory, _dummyVisMsaaView); } catch { }
                     _dummyVisMsaaView = default;
                     _dummyVisMsaaImage = default;
                     _dummyVisMsaaMemory = default;
                 }
                 if (_dummyDepthMsaaView.Handle != 0)
                 {
-                    _rt.DestroyPublicImage(_dummyDepthMsaaImage, _dummyDepthMsaaMemory, _dummyDepthMsaaView);
+                    try { _rt.DestroyPublicImage(_dummyDepthMsaaImage, _dummyDepthMsaaMemory, _dummyDepthMsaaView); } catch { }
                     _dummyDepthMsaaView = default;
                     _dummyDepthMsaaImage = default;
                     _dummyDepthMsaaMemory = default;
                 }
-                _vk.DestroyPipeline(_device, _shadowPipeline, null);
-                _vk.DestroyPipeline(_device, _shadow2DPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _shadowPipelineLayout, null);
+                _halShadowPipeline = DisposeHalPipeline(_halShadowPipeline, ref _shadowPipeline)!;
+                _halShadow2DPipeline = DisposeHalPipeline(_halShadow2DPipeline, ref _shadow2DPipeline)!;
+                _halRainHeightPipeline = DisposeHalPipeline(_halRainHeightPipeline)!;
+                _halShadowCubeColorPipeline = DisposeHalPipeline(_halShadowCubeColorPipeline)!;
+                _halShadowCubeTranslucentPipeline = DisposeHalPipeline(_halShadowCubeTranslucentPipeline)!;
+                _halShadowIndirectPipeline = DisposeHalPipeline(_halShadowIndirectPipeline, ref _shadowIndirectPipeline)!;
+                SafeDestroyPipelineLayout(ref _shadowPipelineLayout);
 
-                if (_editorSelectionDepthPipeline.Handle != 0) _vk.DestroyPipeline(_device, _editorSelectionDepthPipeline, null);
-                if (_editorSelectionDepthPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _editorSelectionDepthPipelineLayout, null);
+                _halEditorSelectionDepthPipeline = DisposeHalPipeline(_halEditorSelectionDepthPipeline, ref _editorSelectionDepthPipeline)!;
+                SafeDestroyPipelineLayout(ref _editorSelectionDepthPipelineLayout);
                 for (int i = 0; i < 2; i++)
                 {
-                    _editorSelInstanceDataBuffers[i]?.Dispose();
-                    _editorSelCulledBuffers[i]?.Dispose();
-                    _editorSelNoCullBuffers[i]?.Dispose();
-                    _editorSelIndirectBuffers[i]?.Dispose();
-                    _editorSelNoCullIndirectBuffers[i]?.Dispose();
+                    try { _editorSelInstanceDataBuffers[i]?.Dispose(); } catch { }
+                    try { _editorSelCulledBuffers[i]?.Dispose(); } catch { }
+                    try { _editorSelNoCullBuffers[i]?.Dispose(); } catch { }
+                    try { _editorSelIndirectBuffers[i]?.Dispose(); } catch { }
+                    try { _editorSelNoCullIndirectBuffers[i]?.Dispose(); } catch { }
                 }
 
-                _vk.DestroyPipeline(_device, _visPipeline, null);
-                if (_visPipelineNoCull.Handle != 0) _vk.DestroyPipeline(_device, _visPipelineNoCull, null);
-                _vk.DestroyPipelineLayout(_device, _visPipelineLayout, null);
-                _vk.DestroyPipeline(_device, _resolvePipeline, null);
-                _vk.DestroyPipelineLayout(_device, _resolvePipelineLayout, null);
-                if (_terrainPipeline.Handle != 0) _vk.DestroyPipeline(_device, _terrainPipeline, null);
-                if (_terrainPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _terrainPipelineLayout, null);
-                if (_terrainDescriptorLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _terrainDescriptorLayout, null);
+                _halVisPipeline = DisposeHalPipeline(_halVisPipeline, ref _visPipeline)!;
+                _halVisPipelineNoCull = DisposeHalPipeline(_halVisPipelineNoCull, ref _visPipelineNoCull)!;
+                _halVisWireframePipeline = DisposeHalPipeline(_halVisWireframePipeline, ref _visWireframePipeline);
+                _halVisWireframePipelineNoCull = DisposeHalPipeline(_halVisWireframePipelineNoCull, ref _visWireframePipelineNoCull);
+                SafeDestroyPipelineLayout(ref _visPipelineLayout);
+                _halResolvePipeline = DisposeHalPipeline(_halResolvePipeline, ref _resolvePipeline)!;
+                SafeDestroyPipelineLayout(ref _resolvePipelineLayout);
+                SafeDestroyPipeline(ref _terrainPipeline);
+                SafeDestroyPipelineLayout(ref _terrainPipelineLayout);
+                SafeDestroyDescriptorSetLayout(ref _terrainDescriptorLayout);
                 for (int i = 0; i < 2; i++)
                 {
-                    _terrainLayerUniformBuffers[i]?.Dispose();
-                    _terrainFrameUniformBuffers[i]?.Dispose();
+                    try { _terrainLayerUniformBuffers[i]?.Dispose(); } catch { }
+                    try { _terrainFrameUniformBuffers[i]?.Dispose(); } catch { }
                 }
 
-                _vk.DestroyDescriptorSetLayout(_device, _resolveDescriptorSetLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _visBufferDescriptorSetLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _clusterDataLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _clusteredGLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _shadowDescriptorSetLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _volumetricLightDescriptorSetLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _volumetricDescriptorSetLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _volumetricIntegrateDescriptorSetLayout, null);
+                SafeDestroyDescriptorSetLayout(ref _resolveDescriptorSetLayout);
+                SafeDestroyDescriptorSetLayout(ref _visBufferDescriptorSetLayout);
+                SafeDestroyDescriptorSetLayout(ref _clusterDataLayout);
+                SafeDestroyDescriptorSetLayout(ref _clusteredGLayout);
+                SafeDestroyDescriptorSetLayout(ref _shadowDescriptorSetLayout);
+                SafeDestroyDescriptorSetLayout(ref _volumetricLightDescriptorSetLayout);
+                SafeDestroyDescriptorSetLayout(ref _volumetricDescriptorSetLayout);
+                SafeDestroyDescriptorSetLayout(ref _volumetricIntegrateDescriptorSetLayout);
 
-                DestroyVsmResources();
-                DisposePbrSky();
+                try { DestroyVsmResources(); } catch { }
+                try { DisposePbrSky(); } catch { }
 
-                _vk.DestroyPipeline(_device, _clusterGenPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _clusterGenLayout, null);
-                _vk.DestroyPipeline(_device, _clusterCullPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _clusterCullLayout, null);
-                _vk.DestroyPipeline(_device, _clusterLightPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _clusterLightLayout, null);
-                _vk.DestroyPipeline(_device, _volumetricInjectPipeline, null);
-                _vk.DestroyPipeline(_device, _volumetricIntegratePipeline, null);
-                _vk.DestroyPipelineLayout(_device, _volumetricPipelineLayout, null);
-                _vk.DestroyPipelineLayout(_device, _volumetricIntegratePipelineLayout, null);
-                _vk.DestroyPipeline(_device, _volumetricBlurPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _volumetricBlurPipelineLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _volumetricBlurDescriptorSetLayout, null);
-                if (_volumetricTemporalPipeline.Handle != 0) _vk.DestroyPipeline(_device, _volumetricTemporalPipeline, null);
-                if (_volumetricTemporalPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _volumetricTemporalPipelineLayout, null);
-                if (_volumetricTemporalDescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _volumetricTemporalDescriptorSetLayout, null);
+                _halClusterGenPipeline = DisposeHalPipeline(_halClusterGenPipeline, ref _clusterGenPipeline)!;
+                SafeDestroyPipelineLayout(ref _clusterGenLayout);
+                _halClusterCullPipeline = DisposeHalPipeline(_halClusterCullPipeline, ref _clusterCullPipeline)!;
+                SafeDestroyPipelineLayout(ref _clusterCullLayout);
+                _halClusterLightPipeline = DisposeHalPipeline(_halClusterLightPipeline, ref _clusterLightPipeline)!;
+                _halClusterLightPipelineVol = DisposeHalPipeline(_halClusterLightPipelineVol, ref _clusterLightPipelineVol);
+                SafeDestroyPipelineLayout(ref _clusterLightLayout);
+                _halVolumetricInjectPipeline = DisposeHalPipeline(_halVolumetricInjectPipeline, ref _volumetricInjectPipeline)!;
+                _halVolumetricIntegratePipeline = DisposeHalPipeline(_halVolumetricIntegratePipeline, ref _volumetricIntegratePipeline)!;
+                SafeDestroyPipelineLayout(ref _volumetricPipelineLayout);
+                SafeDestroyPipelineLayout(ref _volumetricIntegratePipelineLayout);
+                _halVolumetricBlurPipeline = DisposeHalPipeline(_halVolumetricBlurPipeline, ref _volumetricBlurPipeline)!;
+                SafeDestroyPipelineLayout(ref _volumetricBlurPipelineLayout);
+                SafeDestroyDescriptorSetLayout(ref _volumetricBlurDescriptorSetLayout);
+                _halVolumetricTemporalPipeline = DisposeHalPipeline(_halVolumetricTemporalPipeline, ref _volumetricTemporalPipeline)!;
+                SafeDestroyPipelineLayout(ref _volumetricTemporalPipelineLayout);
+                SafeDestroyDescriptorSetLayout(ref _volumetricTemporalDescriptorSetLayout);
                 for (int i = 0; i < _volumetricTemporalParamBuffers.Length; i++)
                 {
-                    _volumetricTemporalParamBuffers[i]?.Dispose();
+                    try { _volumetricTemporalParamBuffers[i]?.Dispose(); } catch { }
                     _volumetricTemporalParamBuffers[i] = null;
                 }
 
-                _vk.DestroyPipeline(_device, _cullPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _cullPipelineLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _cullDescriptorSetLayout, null);
-                if (_odoVisPipeline.Handle != 0) _vk.DestroyPipeline(_device, _odoVisPipeline, null);
-                if (_odoVisWireframePipeline.Handle != 0) _vk.DestroyPipeline(_device, _odoVisWireframePipeline, null);
-                if (_odoVisMeshPipeline.Handle != 0) _vk.DestroyPipeline(_device, _odoVisMeshPipeline, null);
-                if (_odoCullPipeline.Handle != 0) _vk.DestroyPipeline(_device, _odoCullPipeline, null);
-                if (_odoCullPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _odoCullPipelineLayout, null);
-                if (_odoCullDescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _odoCullDescriptorSetLayout, null);
+                _halCullPipeline = DisposeHalPipeline(_halCullPipeline, ref _cullPipeline)!;
+                SafeDestroyPipelineLayout(ref _cullPipelineLayout);
+                SafeDestroyDescriptorSetLayout(ref _cullDescriptorSetLayout);
+                // ODO vis pipelines may be raw or HAL depending on path — destroy safely once.
+                SafeDestroyPipeline(ref _odoVisPipeline);
+                SafeDestroyPipeline(ref _odoVisWireframePipeline);
+                SafeDestroyPipeline(ref _odoVisMeshPipeline);
+                SafeDestroyPipeline(ref _odoCullPipeline);
+                SafeDestroyPipelineLayout(ref _odoCullPipelineLayout);
+                SafeDestroyDescriptorSetLayout(ref _odoCullDescriptorSetLayout);
 
-                _vk.DestroyPipeline(_device, _hiZPipeline, null);
-                _vk.DestroyPipelineLayout(_device, _hiZPipelineLayout, null);
-                _vk.DestroyDescriptorSetLayout(_device, _hiZDescriptorSetLayout, null);
-                _vk.DestroyDescriptorPool(_device, _hiZDescriptorPool, null);
+                _halHiZPipeline = DisposeHalPipeline(_halHiZPipeline, ref _hiZPipeline)!;
+                SafeDestroyPipelineLayout(ref _hiZPipelineLayout);
+                SafeDestroyDescriptorSetLayout(ref _hiZDescriptorSetLayout);
+                SafeDestroyDescriptorPool(ref _hiZDescriptorPool);
 
-                if (_rt.Context.VRSSupported)
+                if (_rt != null && _rt.Context != null && _rt.Context.VRSSupported)
                 {
-                    if (_vrsPipeline.Handle != 0) _vk.DestroyPipeline(_device, _vrsPipeline, null);
-                    if (_vrsPipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, _vrsPipelineLayout, null);
-                    if (_vrsDescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, _vrsDescriptorSetLayout, null);
+                    _halVrsPipeline = DisposeHalPipeline(_halVrsPipeline, ref _vrsPipeline)!;
+                    SafeDestroyPipelineLayout(ref _vrsPipelineLayout);
+                    SafeDestroyDescriptorSetLayout(ref _vrsDescriptorSetLayout);
                 }
 
-
-                _vk.DestroyDescriptorPool(_device, _descriptorPool, null);
+                _halPipeline = DisposeHalPipeline(_halPipeline)!;
+                SafeDestroyDescriptorPool(ref _descriptorPool);
                 if (_dummySkyShBuffer.Handle != 0)
                 {
-                    _vk.DestroyBuffer(_device, _dummySkyShBuffer, null);
+                    try { _vk.DestroyBuffer(_device, _dummySkyShBuffer, null); } catch { }
                     _dummySkyShBuffer = default;
                 }
                 if (_dummySkyShMemory.Handle != 0)
                 {
-                    _vk.FreeMemory(_device, _dummySkyShMemory, null);
+                    try { _vk.FreeMemory(_device, _dummySkyShMemory, null); } catch { }
                     _dummySkyShMemory = default;
                 }
             }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VulkanRaster] Dispose failed: {ex}");
+            }
+
+            Console.WriteLine("[VulkanRaster] Dispose done");
+        }
+
+        private void SafeDestroyPipeline(ref Pipeline pipeline)
+        {
+            if (pipeline.Handle == 0) return;
+            try { _vk.DestroyPipeline(_device, pipeline, null); } catch { }
+            pipeline = default;
+        }
+
+        // NRT: PipelineState vs PipelineState? are not distinct overloads — take by value, return null.
+        private static Virtual3D.Graphics.PipelineState? DisposeHalPipeline(Virtual3D.Graphics.PipelineState? hal)
+        {
+            try { hal?.Dispose(); } catch { }
+            return null;
+        }
+
+        private static Virtual3D.Graphics.PipelineState? DisposeHalPipeline(Virtual3D.Graphics.PipelineState? hal, ref Pipeline alias)
+        {
+            try { hal?.Dispose(); } catch { }
+            alias = default;
+            return null;
+        }
+
+        private void SafeDestroyPipelineLayout(ref PipelineLayout layout)
+        {
+            if (layout.Handle == 0) return;
+            try { _vk.DestroyPipelineLayout(_device, layout, null); } catch { }
+            layout = default;
+        }
+
+        private void SafeDestroyDescriptorSetLayout(ref DescriptorSetLayout layout)
+        {
+            if (layout.Handle == 0) return;
+            try { _vk.DestroyDescriptorSetLayout(_device, layout, null); } catch { }
+            layout = default;
+        }
+
+        private void SafeDestroyDescriptorPool(ref DescriptorPool pool)
+        {
+            if (pool.Handle == 0) return;
+            try { _vk.DestroyDescriptorPool(_device, pool, null); } catch { }
+            pool = default;
+        }
+
+        private void SafeDestroySampler(ref Sampler sampler)
+        {
+            if (sampler.Handle == 0) return;
+            try { _vk.DestroySampler(_device, sampler, null); } catch { }
+            sampler = default;
         }
 
         public unsafe void SetCustomResolveShader(string? spvPath, UserMaterial? userMat)
@@ -13016,56 +13317,55 @@ namespace Virtual3D.Draw
             }
         }
 
+        private void DestroyCustomResolvePipelineData(CustomResolvePipelineData data)
+        {
+            // HalPipeline owns the VkPipeline — do not DestroyPipeline(data.Pipeline) as well.
+            try { data.HalPipeline?.Dispose(); } catch { }
+            data.HalPipeline = null!;
+            data.Pipeline = default;
+            if (data.PipelineLayout.Handle != 0)
+            {
+                try { _vk.DestroyPipelineLayout(_device, data.PipelineLayout, null); } catch { }
+                data.PipelineLayout = default;
+            }
+            if (data.DescriptorSetLayout.Handle != 0)
+            {
+                try { _vk.DestroyDescriptorSetLayout(_device, data.DescriptorSetLayout, null); } catch { }
+                data.DescriptorSetLayout = default;
+            }
+            if (data.UniformBuffers != null)
+            {
+                for (int i = 0; i < data.UniformBuffers.Length; i++)
+                {
+                    try { data.UniformBuffers[i]?.Dispose(); } catch { }
+                    data.UniformBuffers[i] = null;
+                }
+            }
+        }
+
         private unsafe void CleanupCustomResolveResources()
         {
             // Flush deferred destroy queue immediately
             while (_deferredDestroyQueue.Count > 0)
             {
                 var (_, data) = _deferredDestroyQueue.Dequeue();
-                if (data.Pipeline.Handle != 0) _vk.DestroyPipeline(_device, data.Pipeline, null);
-                if (data.PipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, data.PipelineLayout, null);
-                if (data.DescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, data.DescriptorSetLayout, null);
-                if (data.UniformBuffers != null)
-                {
-                    for (int j = 0; j < 2; j++)
-                    {
-                        data.UniformBuffers[j]?.Dispose();
-                    }
-                }
+                DestroyCustomResolvePipelineData(data);
             }
 
             // Discard any pending build requests since we are cleaning up/disposing
             while (_pendingCustomPipelineBuilds.TryDequeue(out _)) { }
 
             foreach (var kvp in _customResolvePipelines)
-            {
-                var data = kvp.Value;
-                if (data.Pipeline.Handle != 0) _vk.DestroyPipeline(_device, data.Pipeline, null);
-                if (data.PipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, data.PipelineLayout, null);
-                if (data.DescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, data.DescriptorSetLayout, null);
-                if (data.UniformBuffers != null)
-                {
-                    for (int i = 0; i < 2; i++)
-                    {
-                        data.UniformBuffers[i]?.Dispose();
-                    }
-                }
-            }
+                DestroyCustomResolvePipelineData(kvp.Value);
             _customResolvePipelines.Clear();
 
             foreach (var kvp in _customForwardAlphaPipelines)
-            {
-                var data = kvp.Value;
-                if (data.Pipeline.Handle != 0) _vk.DestroyPipeline(_device, data.Pipeline, null);
-                if (data.PipelineLayout.Handle != 0) _vk.DestroyPipelineLayout(_device, data.PipelineLayout, null);
-                if (data.DescriptorSetLayout.Handle != 0) _vk.DestroyDescriptorSetLayout(_device, data.DescriptorSetLayout, null);
-                if (data.UniformBuffers != null)
-                {
-                    for (int i = 0; i < 2; i++)
-                        data.UniformBuffers[i]?.Dispose();
-                }
-            }
+                DestroyCustomResolvePipelineData(kvp.Value);
             _customForwardAlphaPipelines.Clear();
+
+            foreach (var kvp in _customShadowColorPipelines)
+                DestroyCustomResolvePipelineData(kvp.Value);
+            _customShadowColorPipelines.Clear();
 
             for (int i = 0; i < 2; i++)
             {
@@ -13157,6 +13457,11 @@ namespace Virtual3D.Draw
             if (string.IsNullOrEmpty(spvPath))
                 return "";
 
+            // Disk first, then extract packed project SPIR-V from data.content (GamePlayer).
+            string materialized = ResourceManager.MaterializeProjectAssetPath(spvPath);
+            if (!string.IsNullOrEmpty(materialized) && File.Exists(materialized))
+                return materialized;
+
             string resolved = ResourceManager.GetPath(spvPath);
             if (File.Exists(resolved))
                 return resolved;
@@ -13187,9 +13492,13 @@ namespace Virtual3D.Draw
 
         private static ShaderBindings ParseShaderBindings(string fragPath, UserMaterial userMat)
         {
-            string resolvedFragPath = ResourceManager.GetPath(fragPath);
-            if (!File.Exists(resolvedFragPath) && File.Exists(fragPath))
-                resolvedFragPath = fragPath;
+            string resolvedFragPath = ResourceManager.MaterializeProjectAssetPath(fragPath);
+            if (string.IsNullOrEmpty(resolvedFragPath) || !File.Exists(resolvedFragPath))
+            {
+                resolvedFragPath = ResourceManager.GetPath(fragPath);
+                if (!File.Exists(resolvedFragPath) && File.Exists(fragPath))
+                    resolvedFragPath = fragPath;
+            }
 
             if (File.Exists(resolvedFragPath))
             {

@@ -145,6 +145,7 @@ namespace VirtualEditor.States
             ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Logic Graph Editor"), Action = () => Window.PushState(new SLogicGraphEditor()) });
             ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to 3D Scene Editor"), Action = () => Window.PushState(new S3DEditor()) });
             ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Code Editor"), Action = () => Window.PushState(new SCodeEditor()) });
+            ICommandPalette.GlobalCommands.Add(new CommandItem { Name = Loc.T("Workspace: Go to Being"), Action = () => Window.PushState(new SBeingEditor()) });
         }
 
         private static void LoadSavedTheme()

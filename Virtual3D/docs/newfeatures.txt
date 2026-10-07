@@ -1,3 +1,19 @@
+10/2026 - Project Manager: Rebuild — incremental data.content + refresh GamePlayer/launcher/Settings/branding on last Create Build folder
+10/2026 - Settings.exe: full EngineSettings parity (presets/display/quality/AA/post); embeds build icon; writes game/engineSettings.json + Fullscreen
+10/2026 - Game cursor: engine .ani importer (RIFF ACON → Draw2D frames); browser BMP/PNG/JPG/JPEG/ANI
+10/2026 - Project Manager: Game Cursor branding (64×64 custom cursor in Test Project / GamePlayer; empty = OS arrow)
+10/2026 - Project Manager: Compress build / Encrypt build toggles (Create Content + Create Build; project.settings.json)
+10/2026 - EngineSettings: GpuGraphicsCaps from Vulkan (max 2D/cube dims + VRAM); clamps unsupported Shadow/AA
+10/2026 - EngineSettings: GraphicsPreset (Ultra/High/Mid/Low/Custom); ApplyGraphicsPreset bundles quality options; defaults Custom
+10/2026 - EngineSettings: Bloom/LensFlare quality + VolumetricLighting; ApplyPostProcessing on load/change
+10/2026 - EngineSettings: AiScaling (None/FSR3/TSR) + RenderScale; ApplyUpscaling to play renderer
+10/2026 - EngineSettings: ShadowQuality (Ultra–Low) caps live shadow-map resolution in editor/Test/GamePlayer
+10/2026 - EngineSettings: Resolution, ShaderQuality, Scene/GUI AntiAliasing (+ ApplyAntiAliasing / TryApplyResolution); GamePlayer boots from saved size
+10/2026 - S3DEditor: reopen last .scene on boot (editor_config LastScenePath; New Scene clears it)
+10/2026 - Being Preview: toolbar builds a skeletal mesh (no clips) from the selected torso chunk and shows it in the view
+10/2026 - Being chunks: .chunk files live in the body folder (Male Human/torso1.chunk); mesh + PBR + sockets
+10/2026 - Being: Beings/ folder (per-type subfolders, seed Male Human); New Being dialog lists scanned types
+10/2026 - Being: Procedural Editors hub card; docked Tree | View | Generation scaffold for procedural humans/androids
 10/2026 - GUI MSAA (Vulkan): per-GameUI override; Editor/Game defaults in Performance (Off / X4); MSAA→resolve→blend; tilt/look unchanged; DX12 deprecated note
 10/2026 - HudBase.AddHudRoot/RemoveHudRoot: code-built HUD controls (scaled with play UI; hide with cinematic/ActiveUI)
 10/2026 - GameGlobal: project-scoped session class (Tools → Project Settings); survives scene loads; GameGlobalRuntime start/stop/tick

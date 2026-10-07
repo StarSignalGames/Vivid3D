@@ -1,3 +1,98 @@
+07/10/2026 - GamePlayer: pack+load custom material SPIR-V (project .frag→.spv at Create Build; VFS materialize) — fixes black LadderMat
+07/10/2026 - NegPlus Quests: GamePlayer VFS load for quest JSON + empty Quests panel text overlap
+07/10/2026 - GamePlayer: company/team intro video plays in builds (copy company.* + VFS fallback; was Test Project only)
+07/10/2026 - Create Build: revert icon injector clear/MAINICON changes that broke EXE embed; keep ReadOnly clear + Settings.exe embed
+07/10/2026 - Create Build: Settings.exe gets the same embedded build icon as launcher/GamePlayer (clear ReadOnly + replace existing PE icons)
+07/10/2026 - Game cursor: pack .ani/.cur into data.content; Create Build copies gamecursor.*; load shipped/VFS + hide OS cursor
+07/10/2026 - Settings → Back on main menu: restore saved mouse mode (was forcing Game/grabbed, hiding cursor)
+07/10/2026 - GamePlayer: show splash while scripts compile; skip Code/Editor scripts (EditorGlobals CS0103); splash from game/splash.png or VFS
+07/10/2026 - Create Build: skip OpenGL-only depth_pyramid.frag in ShadersVK SPIR-V compile (use hiz/ssr compute paths)
+07/10/2026 - Project Manager: SaveProjectBranding CS0165 when _home null (guard before GetBranding out vars)
+07/10/2026 - Draw2D: tilted ClipsContent uses the projected quad (convex clip), not the corner AABB
+06/10/2026 - Draw2D: revert TDRotation inscribed-scissor shrink (over-culled Settings); keep corner AABB + list/scroll local cull
+06/10/2026 - Draw2D scissor under TDRotation: inscribed AABB (no parallelogram “ears”); IScrollContainer always viewport-clips with flush
+06/10/2026 - GameVideo: seamless IsLooping seek-to-0 (no re-prebuffer pause; snap clock on first new frame)
+06/10/2026 - ResourceManager: remove duplicate return/brace left after QualityScaledTextureRebuild merge (CS1519)
+06/10/2026 - EngineSettings: Shadow Ultra clamps dir/point/spot independently (8K CSM OK without 8K cubes)
+06/10/2026 - EngineSettings: point/spot shadow caps separate from directional 8K (fixes Ultra 8K cubemap crash)
+06/10/2026 - Directional CSM: Ultra 8K atlas / tight near splits / full cascade updates; Low=1K 2-cascade; forward Vogel PCF
+06/10/2026 - Dropdown: OnClosed callback when dismissed (selection, outside click, or Close)
+06/10/2026 - Script compile: include all States in CollectGameCompileFiles; GetState full-project fallback; ScriptRuntimeErrors closes Test + clipboard
+06/10/2026 - Save load: stop SceneHud during BeginLoadingScreen; RestartPlayHud after (no quickslots/compass on loader)
+06/10/2026 - GameUI: disable Space panel-solo while Playing (Test Project Jump no longer fills dock / looks fullscreen)
+06/10/2026 - GameState: BeginLoadingScreen/Report/End for mid-play loads (save restore uses loading.ui + progress)
+06/10/2026 - Test Project: pipeline 3D like SceneView (no UI-thread WaitForRender/RenderIsolated Wait — was ~110 vs ~400 FPS)
+06/10/2026 - IGamePreview: keep PlayViewportSize as content rect while running (Esc PauseMenu no longer half-height intermittently)
+06/10/2026 - GameState: AdoptPlayCamera + prefer live CurrentScene camera after mid-play save load
+06/10/2026 - CopySdrToUiStable: GENERAL layout copy + one-time lock around Ensure (TransferDst vs Undefined submit crash)
+06/10/2026 - CineTextOverlay blur RT: match Draw2D/swapchain color format (R8 vs B8 VUID-vkCmdDraw-dynamicRenderingUnusedAttachments-08910)
+06/10/2026 - ExecuteOneTimeCommands: serialize shared one-time fence (CopySdrToUiStable vs uploads no longer Wait+Submit THREADING ERROR)
+06/10/2026 - Water planar ambient/light pipelines: dynamicDepthCull (SetCullMode/Depth* after bind no longer VUID-vkCmdDrawIndexed-None-08608)
+06/10/2026 - Vulkan device: enable shaderDrawParameters when supported (shadow_indirect.vert DrawParameters / gl_DrawIDARB)
+06/10/2026 - VulkanTransfer/CommandPool: serialize allocate/free + one-time submits (TP texture upload vs render-thread swapchain transition THREADING ERROR)
+06/10/2026 - VulkanSwapchain: request TRANSFER_SRC when supported (DigitalGlitch/IBlurBG capture no longer hits VUID-oldLayout-01212 in debug)
+06/10/2026 - Game GUI MSAA default Off (was X4); free MSAA targets when Off; IImage aspect/cover uses opaque-replace (TitleScreen); drop texture CPU mirrors in Test Project
+06/10/2026 - IImage/ResourceManager: sync GUI disk LoadTexture (TitleScreen no longer stuck async/1×1); InvalidateGuiTexture + keep retrying
+06/10/2026 - ResourceManager: prefer disk PNG/.tex over dataless VFS stubs (TitleScreen GUI was poisoned 1×1)
+06/10/2026 - DigitalGlitchFilter: exact-size swapchain capture (IBlurBG bucketed targets made select tear left/small)
+06/10/2026 - DigitalGlitchFilter: local-space blit again (screen AABB was left/small under menu TDRotation)
+06/10/2026 - IImage/ResourceManager: GUI TitleScreen load — drop poisoned 1×1 cache, GetPath via GameManager.ProjectPath, disk PNG fallback
+06/10/2026 - Draw2D.ProjectToScreen: Vulkan Y+ down (was OpenGL-inverted → glitch/IBlurBG blit at top of screen)
+06/10/2026 - VulkanRasterManager: DisposeHalPipeline overloads fixed (PipelineState vs PipelineState? CS0111)
+06/10/2026 - S3DEditor exit: dispose HAL pipelines once (Silk alias + HalPipeline.Dispose was double-free → 0xc0000409)
+06/10/2026 - S3DEditor exit: suspend VirtualRender + fence-only raster dispose (no SafeDeviceWaitIdle/rebind mid-teardown → 0xc0000409)
+06/10/2026 - S3DEditor exit: freeze RT bindless imports before SceneView dispose (no particle.png LoadTexture mid-teardown → 0xc0000409)
+06/10/2026 - IBlurBG + DigitalGlitchFilter: screen-space AABB capture/blit (no extra Y flip)
+06/10/2026 - S3DEditor exit: cancel/wait async scene load + flush UI posts; clear graph + ReleaseSceneGpuResources before SceneView dispose (NYBridge auto-restore exit)
+06/10/2026 - GameUI.FlushPostedActions for teardown waits
+05/10/2026 - Save load: restore FPS look via SetLookAngles (apply transforms); ThemeMusic path+position (format v3)
+05/10/2026 - FPSController: LookYaw/LookPitch apply transforms; SetLookAngles for save/load
+05/10/2026 - GameMusic.Play(..., startSeconds) + CurrentPath for mid-track resume
+05/10/2026 - EventRunner snapshot: use WaitUntilInteraction (not WaitForInteraction) for resume
+05/10/2026 - EventRunner: ExportActiveSnapshots / RestoreSnapshots for mid-play save/load
+05/10/2026 - GameGraph.Play(fireStartEvent, fireBeginPlayLogic): save load can skip both intro hooks
+05/10/2026 - GameGraph.Play(fireStartEvent): save load skips StartEvent so opening cinematic does not replay
+05/10/2026 - ScriptManager: PortableExecutableReference.FilePath when deduping compression assembly ref
+05/10/2026 - Clustered lighting: latch camera near/far before the first cluster dispatch (Being floor stayed blocky until LMB orbit rebuilt clusters)
+05/10/2026 - LensFlare: own descriptor pool + larger RT pool (no more ErrorOutOfPoolMemory spam fighting Bloom for StorageImage slots)
+05/10/2026 - Bloom: never sample live MainLinearDepth for sky reject (overlapped clear made bloom flicker); disable reject until PP depth snapshot exists
+05/10/2026 - Cinematic motion blur: clamp Strength 0–4 + SceneView settle kicks after camera stops (idle-skip no longer freezes last streak; Strength 90+ left residual blur)
+05/10/2026 - Shadow map cache: CSM reuse only when camera is still (~2.5mm / 0.25°) — moving no longer swims cascades (felt like jittery camera)
+05/10/2026 - FPS: lean skybox (no froxel 5×5 in SPIR-V) + deferred uses rt_light.glsl only — vol-off path no longer carries sampleFroxelMatched register pressure
+05/10/2026 - FPS: stop force-recompiling deferred_light_clustered on every clustered/half-res init (glslang overwrite of lean SPV); mtime-check pipelines before compile; skip froxel barrier when vol off
+05/10/2026 - Deferred: stop rebuilding lighting pipelines every frame when volumetrics are off (timestamp was captured before a forced shader recompile)
+05/10/2026 - Deferred lighting: lean + vol pipeline variants — pixel march only when volumetrics active (restores FPS with vol off)
+05/10/2026 - Volumetrics: march inside light-range spheres with fixed metre steps (removes camera-distance spherical cutoff and far volume dropout)
+05/10/2026 - Volumetrics: pixel-rate analytical scatter×soft-shadow march (not froxel inject×shadow) — kills vertical froxel-column umbras
+05/10/2026 - Volumetrics: unshadowed froxel inject + pixel-XY soft-shadow raymarch at deferred composite (smooth umbras; froxel-baked shadows were Nyquist-blocky)
+05/10/2026 - Volumetrics: Godot-style temporal (no variance clip; jitter only with history) + 7-tap XYZ filter — fixes RMB-hold flicker and froxel banding
+05/10/2026 - Volumetrics: unjittered froxel camera + cell-center temporal reprojection (fixes RMB-hold jumping); synced Halton frame index
+05/10/2026 - Volumetrics: Frostbite shadowed-inject + always-on Halton temporal (smooth cones/umbras); history only seeds when camera still (no stop-orbit flash)
+05/10/2026 - Volumetrics: half-res froxels + 5×5 depth-aware upsample (smooth cones); kill inject history on orbit (no cube-umbra flash)
+05/10/2026 - Volumetrics: froxel XY always ÷4 + imageSize UVs (fixes right-side staggered cone); wider inject blur; motion-adaptive temporal (no orbit flash)
+05/10/2026 - GameRenderer: rename UiStable RT capture (CS0136 capturedRt scope clash with preview path)
+05/10/2026 - Post Process Bloom/LensFlare: enable + property edits invalidate SceneView (idle skip no longer hides them)
+05/10/2026 - Emissive Bloom: treat emissive maps as scene emissive (not colour-factor only)
+05/10/2026 - Editor camera: UiStable copy no longer blocks next 3D kick; present paced 1 frame back (smooth orbit at high UI FPS)
+05/10/2026 - Volumetrics: harder umbra (contrast floor + occMin) + nearest froxel Z so head-on blockers fully obscure shafts
+05/10/2026 - SceneView: switching Translate/Rotate/Scale refreshes gizmo immediately (idle skip no longer keeps old handles)
+05/10/2026 - Editor gizmo drag: skip Vulkan axis-probe RayCastBatch + freeze traditional shadow rebuilds (no more jerky translate)
+05/10/2026 - Volumetrics: integrate clamps to scene depth so head-on occluders block shafts (side views already worked)
+05/10/2026 - Navigation: scene load/reload no longer auto-enables cyan nav preview (toggle via dialog/Bake)
+05/10/2026 - Directional CSM: honor per-light Shadow Quality (Mid/Low/Retro no longer forced to 4K High atlas)
+05/10/2026 - ScenePickSystem.RayCastBatch: real Vulkan compute multi-ray (scene_pick_batch) instead of sequential singles — nav bake no longer hangs
+05/10/2026 - NavMesh.FindPath: grid A* on walkability bitmap (rebuild from mesh if missing) — Q-path no longer freezes on large vertex graphs
+05/10/2026 - DebugDraw: clear one-frame prims when Scene View skipped render (inactive tab); cap prim list — untab no longer overflows Draw2D
+05/10/2026 - Draw2D: soft-skip when command buffer full (log once/frame) instead of throwing
+05/10/2026 - NavMeshBaker: use namespace RayCastQuery.NavBake (not GameGraph.RayCastQuery) so bake compiles
+05/10/2026 - NavMeshBaker: editor bake uses Vulkan mesh pick (Jolt misses without PhysicsSystem); IsStatic/Terrain casters only; adaptive cell size cap
+05/10/2026 - Navigation preview: opaque emissive overlay + full-grid Scene View wires; SyncFromGraph + deferred Bake
+05/10/2026 - NavMeshBaker: skip NavMesh_Debug when collecting bake geometry; richer console voxel/pass stats
+05/10/2026 - Navigation: deferred SceneView bake after overlay change (sync Bake no-ops in-flight)
+05/10/2026 - Navigation overlays (wire/influences/path) draw in Play as well as edit
+05/10/2026 - Navigation load: auto-enable preview when nav data is present
+05/10/2026 - Navigation preview: force ECS rebind on overlay rebuild + Scene View boundary wire overlay
+05/10/2026 - Navigation: opening Tools→Navigation auto-enables preview when nav data exists
 04/10/2026 - IWindow: drop shadow is bottom/right overhang only (full offset Size filled BR rounded notch)
 04/10/2026 - IWindow: title bar uses scissored rounded gradient (no sharp white pixels past top corner radius)
 04/10/2026 - Draw2D: global thin-stroke boost under TDRotation / diagonal edges (not MSAA-only; tilted screens kept outlines visible)

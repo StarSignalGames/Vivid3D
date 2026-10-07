@@ -268,6 +268,13 @@ namespace Virtual3D.Core
                 Console.WriteLine($"[ResourceManager] VFS Initialization: Found packages at {contentPath}");
                 try
                 {
+                    // Load project pack key when present (encrypted Create Content / game data).
+                    string keyBesideContent = Path.Combine(
+                        Path.GetDirectoryName(contentPath) ?? dataDir,
+                        ContentKeyStore.ProjectContentKeyFileName);
+                    if (ContentKeyStore.TryLoadProjectContentKeyFile(keyBesideContent, out byte[]? projectKey) && projectKey != null)
+                        ContentKeyStore.SetProjectContentKey(projectKey);
+
                     _vfsContentPath = contentPath; // SET THE PATH
                     using (FileStream fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read))
                     using (BinaryReader br = new BinaryReader(fs, Encoding.UTF8))
@@ -397,14 +404,30 @@ namespace Virtual3D.Core
         /// </summary>
         public static IEnumerable<string> GetAssetSearchRoots()
         {
-            if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
-                yield break;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var roots = new List<string>();
+            void Add(string? root)
+            {
+                if (string.IsNullOrEmpty(root))
+                    return;
+                try
+                {
+                    string full = Path.GetFullPath(root);
+                    if (seen.Add(full))
+                        roots.Add(full);
+                }
+                catch { }
+            }
 
-            yield return ProjectInfo.CurrentProjectPath;
+            Add(ProjectInfo.CurrentProjectPath);
+            Add(GameManager.ProjectPath);
+            if (!string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                Add(TryGetParentProjectAssetRoot(ProjectInfo.CurrentProjectPath));
+            if (!string.IsNullOrEmpty(GameManager.ProjectPath))
+                Add(TryGetParentProjectAssetRoot(GameManager.ProjectPath));
 
-            string? parentRoot = TryGetParentProjectAssetRoot(ProjectInfo.CurrentProjectPath);
-            if (!string.IsNullOrEmpty(parentRoot))
-                yield return parentRoot;
+            foreach (string r in roots)
+                yield return r;
         }
 
         private static string? TryGetParentProjectAssetRoot(string projectPath)
@@ -649,6 +672,17 @@ namespace Virtual3D.Core
                         return projectRelative;
                 }
             }
+
+            // Test Project / early boot: GameManager.ProjectPath may be set before ProjectInfo.
+            if (!VirtualInstall.IsInstallerRuntime && !string.IsNullOrEmpty(GameManager.ProjectPath))
+            {
+                foreach (string candidate in EnumerateProjectRelativePathCandidates(relativePath))
+                {
+                    string gameRelative = Path.Combine(GameManager.ProjectPath, candidate);
+                    if (File.Exists(gameRelative) || Directory.Exists(gameRelative))
+                        return gameRelative;
+                }
+            }
             
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, relativePath);
         }
@@ -813,6 +847,38 @@ namespace Virtual3D.Core
         }
 
         /// <summary>
+        /// Drops the GUI-preview cache entry for <paramref name="relativePath"/> so the next
+        /// <see cref="LoadTexture"/>(..., forGuiPreview: true) reloads from disk/VFS.
+        /// Used when an async GUI load stays stuck in <see cref="Tex2D.IsLoading"/>.
+        /// </summary>
+        public static void InvalidateGuiTexture(string relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath))
+                return;
+            string key = NormalizePath(relativePath) + "\0gui";
+            _texCache.TryRemove(key, out _);
+        }
+
+        /// <summary>
+        /// Drop retained CPU RGBA mirrors for cached textures that already have a GPU image.
+        /// Call when entering Test Project / play so the open scene does not keep multi-GB copies.
+        /// </summary>
+        public static void ReleaseRetainedTextureCpuPixels()
+        {
+            foreach (var tex in _texCache.Values)
+            {
+                try
+                {
+                    if (tex == null)
+                        continue;
+                    if (tex.VulkanTexture != null || tex.HalTexture != null)
+                        tex.ReleaseRetainedCpuPixels();
+                }
+                catch { /* ignore */ }
+            }
+        }
+
+        /// <summary>
         /// Loads a texture from the given path, checking VFS first, then resolving against the project directory.
         /// Throws <see cref="ImageLoadException"/> if the source file is missing or cannot be decoded.
         /// </summary>
@@ -852,7 +918,16 @@ namespace Virtual3D.Core
 
             if (_texCache.TryGetValue(cacheKey, out var cachedTex))
             {
-                return cachedTex;
+                // A prior decode failure leaves a 1×1 transparent placeholder forever under this key.
+                // Drop it so the next request can reload (GUI TitleScreen etc. after a bad Ultra/.tex miss).
+                if (!cachedTex.IsLoading && cachedTex.Width <= 1 && cachedTex.Height <= 1)
+                {
+                    _texCache.TryRemove(cacheKey, out _);
+                }
+                else
+                {
+                    return cachedTex;
+                }
             }
 
             Console.WriteLine($"[ResourceManager] Requesting Texture: {relativePath} (Normalized: {normalizedPath}, GuiPreview: {forGuiPreview}, Quality: {(applyTextureQuality ? requiredQuality.ToString() : "n/a")})");
@@ -863,7 +938,35 @@ namespace Virtual3D.Core
             loadingTex.IsGuiPreview = forGuiPreview;
             loadingTex.UsesTextureQuality = applyTextureQuality;
             loadingTex.LoadedTextureQuality = applyTextureQuality ? requiredQuality : null;
+            // HUD/menu images do not need mip chains — skip to keep sync GUI upload cheap/reliable.
+            if (forGuiPreview)
+                loadingTex.GenerateMipmaps = false;
             ResourceLoadTrace.NoteTextureCpu(normalizedPath, 0, 0, 0, forGuiPreview, "request");
+
+            // Prefer on-disk pixels when present. VFS may only have a dataless png stub
+            // (index entry, empty payload) which would otherwise poison the GUI cache as 1×1.
+            string diskPathEarly = ResolveTextureDiskPath(normalizedPath);
+            bool hasDiskImage = !string.IsNullOrEmpty(diskPathEarly) && File.Exists(diskPathEarly);
+
+            // GUI TitleScreen / HUD: decode on the calling thread so IImage can draw immediately.
+            // Async Task.Run left menus on a stuck IsLoading / 1×1 placeholder in Test Project.
+            if (forGuiPreview
+                && TryLoadTexturePixelsFromDisk(normalizedPath, applyQuality: false,
+                    TextureQuality.Ultra, diskRequiredQuality,
+                    out int guiW, out int guiH, out byte[] guiRgba, out string guiSrc))
+            {
+                loadingTex.SetLoadingData(guiW, guiH, guiRgba);
+                _texCache[cacheKey] = loadingTex;
+                // Upload + drop CPU mirror immediately so menus do not keep 1536² RGBA twice.
+                try
+                {
+                    loadingTex.EnsureGpuUpload();
+                    loadingTex.ReleaseRetainedCpuPixels();
+                }
+                catch { /* GPU may not be ready yet — IImage.EnsureGpuUpload retries */ }
+                Console.WriteLine($"[ResourceManager] Sync GUI texture: {normalizedPath} ({guiW}x{guiH}) via {guiSrc}");
+                return loadingTex;
+            }
 
             // VFS: packed .tex sidecar + optional dataless png/jpg stub under the original key.
             string texKey = GetVfsTexSidecarKey(normalizedPath);
@@ -872,7 +975,7 @@ namespace Virtual3D.Core
                 && !texKey.Equals(normalizedPath, StringComparison.OrdinalIgnoreCase)
                 && FileExistsInVFS(texKey);
 
-            if (vfsHasImage || vfsHasTex)
+            if ((vfsHasImage || vfsHasTex) && !hasDiskImage)
             {
                 bool applyQuality = applyTextureQuality;
                 TextureQuality quality = requiredQuality ?? TextureQuality.Ultra;
@@ -884,6 +987,15 @@ namespace Virtual3D.Core
                         {
                             loadingTex.SetLoadingData(w, h, rgba);
                             Console.WriteLine($"[ResourceManager] Loaded VFS texture: {normalizedPath} ({w}x{h}) via {source}");
+                            return;
+                        }
+
+                        // VFS stub/empty — try disk via asset search roots before giving up.
+                        if (TryLoadTexturePixelsFromDisk(normalizedPath, applyTextureQuality, requiredQuality ?? TextureQuality.Ultra,
+                                diskRequiredQuality, out int dw, out int dh, out byte[] drgba, out string dsrc))
+                        {
+                            loadingTex.SetLoadingData(dw, dh, drgba);
+                            Console.WriteLine($"[ResourceManager] VFS miss → disk texture: {normalizedPath} ({dw}x{dh}) via {dsrc}");
                             return;
                         }
 
@@ -902,57 +1014,69 @@ namespace Virtual3D.Core
             // Otherwise, load from disk as a standard encoded image (PNG/JPG/HDR),
             // preferring a sidecar .tex cache when present at the required quality.
             bool isHDR = normalizedPath.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase);
-            string diskPath = ResolveTextureDiskPath(normalizedPath);
+            string diskPath = hasDiskImage ? diskPathEarly : ResolveTextureDiskPath(normalizedPath);
             bool applyQualityDisk = applyTextureQuality;
             TextureQuality qualityDisk = requiredQuality ?? TextureQuality.Ultra;
+
+            // Non-GUI disk: still async (models/particles). GUI already returned above on success;
+            // if we reach here for GUI, disk sync missed — try once more on this thread before async.
+            if (forGuiPreview)
+            {
+                try
+                {
+                    if (TryLoadTexturePixelsFromDisk(normalizedPath, applyQualityDisk, qualityDisk, diskRequiredQuality,
+                            out int outW, out int outH, out byte[] pixels, out string source))
+                    {
+                        loadingTex.SetLoadingData(outW, outH, pixels);
+                        _texCache[cacheKey] = loadingTex;
+                        try
+                        {
+                            loadingTex.EnsureGpuUpload();
+                            loadingTex.ReleaseRetainedCpuPixels();
+                        }
+                        catch { /* retry on draw */ }
+                        Console.WriteLine($"[ResourceManager] Sync GUI texture (retry): {normalizedPath} ({outW}x{outH}) via {source}");
+                        return loadingTex;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ResourceManager] Sync GUI texture failed: {normalizedPath} — {ex.Message}");
+                }
+            }
 
             System.Threading.Tasks.Task.Run(() => {
                 try
                 {
-                    if (!isHDR
-                        && !string.IsNullOrEmpty(diskPath)
-                        && TexDiskCache.TryLoad(diskPath, out int cacheW, out int cacheH, out byte[] cacheRgba, diskRequiredQuality))
+                    if (TryLoadTexturePixelsFromDisk(normalizedPath, applyQualityDisk, qualityDisk, diskRequiredQuality,
+                            out int outW, out int outH, out byte[] pixels, out string source))
                     {
-                        loadingTex.SetLoadingData(cacheW, cacheH, cacheRgba);
-                        Console.WriteLine($"[ResourceManager] Loaded .tex cache: {normalizedPath} ({cacheW}x{cacheH}, quality={diskRequiredQuality})");
+                        loadingTex.SetLoadingData(outW, outH, pixels);
+                        Console.WriteLine($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({outW}x{outH}) via {source}");
                         return;
                     }
 
-                    byte[]? diskData = LoadVFileData(normalizedPath);
-                    if (diskData == null || diskData.Length == 0)
+                    // HDR float path (not handled by TryLoadTexturePixelsFromDisk RGBA helper).
+                    if (isHDR)
                     {
-                        MarkTextureLoadFailed(loadingTex, relativePath, "File data was empty.");
-                        return;
-                    }
-
-                    using (var ms = new MemoryStream(diskData))
-                    {
-                        if (isHDR)
+                        byte[]? diskData = LoadVFileData(normalizedPath);
+                        if ((diskData == null || diskData.Length == 0)
+                            && !string.IsNullOrEmpty(diskPath)
+                            && File.Exists(diskPath))
                         {
+                            diskData = File.ReadAllBytes(diskPath);
+                        }
+                        if (diskData != null && diskData.Length > 0)
+                        {
+                            using var ms = new MemoryStream(diskData);
                             var image = StbImageSharp.ImageResultFloat.FromStream(ms, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
                             loadingTex.SetLoadingData(image.Width, image.Height, image.Data);
+                            Console.WriteLine($"[ResourceManager] Successfully background loaded HDR: {normalizedPath} ({image.Width}x{image.Height})");
+                            return;
                         }
-                        else
-                        {
-                            var image = StbImageSharp.ImageResult.FromStream(ms, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
-                            byte[] pixels = image.Data;
-                            int outW = image.Width;
-                            int outH = image.Height;
-                            if (applyQualityDisk)
-                            {
-                                pixels = TexDiskCache.CookRgba8(image.Data, image.Width, image.Height, qualityDisk, out outW, out outH);
-                                if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
-                                    TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data, qualityDisk);
-                            }
-                            else if (!string.IsNullOrEmpty(diskPath) && File.Exists(diskPath))
-                            {
-                                TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data, TextureQuality.Ultra);
-                            }
-
-                            loadingTex.SetLoadingData(outW, outH, pixels);
-                        }
-                        Console.WriteLine($"[ResourceManager] Successfully background loaded texture: {normalizedPath} ({loadingTex.Width}x{loadingTex.Height})");
                     }
+
+                    MarkTextureLoadFailed(loadingTex, relativePath, "File data was empty.");
                 }
                 catch (Exception ex)
                 {
@@ -963,17 +1087,103 @@ namespace Virtual3D.Core
             return loadingTex;
         }
 
+        /// <summary>
+        /// Loads RGBA8 pixels from .tex sidecar or PNG/JPG on disk (project + parent-of-game roots).
+        /// </summary>
+        private static bool TryLoadTexturePixelsFromDisk(
+            string normalizedPath,
+            bool applyQuality,
+            TextureQuality quality,
+            TextureQuality? diskRequiredQuality,
+            out int width,
+            out int height,
+            out byte[] rgba,
+            out string source)
+        {
+            width = 0;
+            height = 0;
+            rgba = Array.Empty<byte>();
+            source = "";
+
+            string diskPath = ResolveTextureDiskPath(normalizedPath);
+            if (string.IsNullOrEmpty(diskPath) || !File.Exists(diskPath))
+                return false;
+
+            bool isHDR = normalizedPath.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase);
+            if (isHDR)
+                return false;
+
+            if (TexDiskCache.TryLoad(diskPath, out width, out height, out rgba, diskRequiredQuality))
+            {
+                if (!applyQuality)
+                    EnsureOpaqueAlphaIfFullyTransparent(rgba);
+                source = $".tex/{diskRequiredQuality}";
+                return true;
+            }
+
+            byte[]? diskData = null;
+            try { diskData = File.ReadAllBytes(diskPath); }
+            catch { return false; }
+            if (diskData == null || diskData.Length == 0)
+                return false;
+
+            using var ms = new MemoryStream(diskData);
+            var image = ImageResult.FromStream(ms, ColorComponents.RedGreenBlueAlpha);
+            if (image == null)
+                return false;
+
+            if (applyQuality)
+            {
+                rgba = TexDiskCache.CookRgba8(image.Data, image.Width, image.Height, quality, out width, out height);
+                TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data, quality);
+                source = $"decoded+{quality}";
+            }
+            else
+            {
+                width = image.Width;
+                height = image.Height;
+                rgba = image.Data;
+                // 24bpp PNG via Stb should already be opaque; if every A is 0 the SrcAlpha UI
+                // path draws nothing (TitleScreen black while text still shows).
+                EnsureOpaqueAlphaIfFullyTransparent(rgba);
+                TexDiskCache.SaveAsync(diskPath, image.Width, image.Height, image.Data, TextureQuality.Ultra);
+                source = "decoded";
+            }
+            return width > 0 && height > 0 && rgba.Length > 0;
+        }
+
+        /// <summary>If an RGBA buffer is fully A=0, force A=255 (opaque). No-op when any texel has alpha.</summary>
+        private static void EnsureOpaqueAlphaIfFullyTransparent(byte[] rgba)
+        {
+            if (rgba == null || rgba.Length < 4 || (rgba.Length & 3) != 0)
+                return;
+            for (int i = 3; i < rgba.Length; i += 4)
+            {
+                if (rgba[i] != 0)
+                    return;
+            }
+            for (int i = 3; i < rgba.Length; i += 4)
+                rgba[i] = 255;
+        }
+
         private static string ResolveTextureDiskPath(string normalizedPath)
         {
+            string? physical = ResolvePhysicalAssetPath(normalizedPath);
+            if (!string.IsNullOrEmpty(physical) && File.Exists(physical))
+                return physical;
+
             string diskPath = GetPath(normalizedPath);
             if (File.Exists(diskPath))
                 return diskPath;
 
             foreach (string candidate in EnumerateProjectRelativePathCandidates(normalizedPath))
             {
-                string alt = Path.Combine(ProjectInfo.CurrentProjectPath ?? "", candidate);
-                if (File.Exists(alt))
-                    return alt;
+                foreach (string root in GetAssetSearchRoots())
+                {
+                    string alt = Path.Combine(root, candidate);
+                    if (File.Exists(alt))
+                        return alt;
+                }
             }
 
             return diskPath;
@@ -1072,15 +1282,25 @@ namespace Virtual3D.Core
         /// </summary>
         public static void RebuildQualityScaledTextures(GameGraph? graph = null)
         {
+            var job = BeginQualityScaledTextureRebuild(graph);
+            while (!job.IsComplete)
+                job.Tick(int.MaxValue);
+        }
+
+        /// <summary>
+        /// Starts a chunkable texture-quality rebuild (for Settings Apply progress UI).
+        /// Call <see cref="QualityScaledTextureRebuild.Tick"/> each frame until <see cref="QualityScaledTextureRebuild.IsComplete"/>.
+        /// </summary>
+        public static QualityScaledTextureRebuild BeginQualityScaledTextureRebuild(GameGraph? graph = null)
+        {
             TextureQuality quality = EngineSettings.Current.TextureQuality;
             Console.WriteLine($"[ResourceManager] Rebuilding model textures for TextureQuality={quality}");
 
-            int rebuilt = 0;
+            var list = new List<Tex2D>(256);
             var seen = new HashSet<Tex2D>();
 
             foreach (var kv in _texCache.ToArray())
             {
-                // Skip GUI-only cache entries; keep quality-managed "\0tq" keys.
                 if (kv.Key.IndexOf("\0gui", StringComparison.Ordinal) >= 0)
                     continue;
 
@@ -1092,18 +1312,106 @@ namespace Virtual3D.Core
 
                 if (!seen.Add(tex))
                     continue;
-
-                if (TryReloadTexturePixelsInPlace(tex, quality))
-                    rebuilt++;
+                list.Add(tex);
             }
 
             if (graph != null)
             {
                 foreach (var root in graph.Roots)
-                    rebuilt += RebuildMaterialTexturesInNode(root, quality, seen);
+                    CollectMaterialTexturesInNode(root, seen, list);
             }
 
-            Console.WriteLine($"[ResourceManager] Quality rebuild finished: {rebuilt} texture(s) at {quality}");
+            return new QualityScaledTextureRebuild(list, quality);
+        }
+
+        private static void CollectMaterialTexturesInNode(GraphNode node, HashSet<Tex2D> seen, List<Tex2D> list)
+        {
+            foreach (var comp in node.Components)
+            {
+                if (comp is StaticMeshComponent sm)
+                    CollectMaterialTextures(sm.Material, seen, list);
+                else if (comp is SkeletalMeshComponent sk)
+                    CollectMaterialTextures(sk.Material, seen, list);
+            }
+
+            foreach (var child in node.Children.OfType<GraphNode>())
+                CollectMaterialTexturesInNode(child, seen, list);
+        }
+
+        private static void CollectMaterialTextures(Material? mat, HashSet<Tex2D> seen, List<Tex2D> list)
+        {
+            if (mat == null)
+                return;
+
+            void Consider(Tex2D? tex)
+            {
+                if (tex == null || string.IsNullOrEmpty(tex.Path) || tex.IsGuiPreview)
+                    return;
+                if (!seen.Add(tex))
+                    return;
+                tex.UsesTextureQuality = true;
+                list.Add(tex);
+            }
+
+            if (mat is MaterialPBR pbr)
+            {
+                Consider(pbr.AlbedoMap);
+                Consider(pbr.NormalMap);
+                Consider(pbr.MetallicMap);
+                Consider(pbr.RoughnessMap);
+                Consider(pbr.AOMap);
+                Consider(pbr.EmissiveMap);
+                Consider(pbr.HeightMap);
+                Consider(pbr.LightmapMap);
+            }
+            else if (mat is MaterialSimple simple)
+            {
+                Consider(simple.DiffuseTexture);
+                Consider(simple.NormalMap);
+            }
+            else if (mat is UserMaterial userMat)
+            {
+                foreach (var kvp in userMat.Textures)
+                    Consider(kvp.Value);
+            }
+        }
+
+        /// <summary>Chunkable quality-tier texture reload for Settings Apply progress.</summary>
+        public sealed class QualityScaledTextureRebuild
+        {
+            private readonly List<Tex2D> _textures;
+            private readonly TextureQuality _quality;
+            private int _index;
+            private int _rebuilt;
+
+            internal QualityScaledTextureRebuild(List<Tex2D> textures, TextureQuality quality)
+            {
+                _textures = textures;
+                _quality = quality;
+            }
+
+            public bool IsComplete => _index >= _textures.Count;
+            public int Total => _textures.Count;
+            public int Done => _index;
+            public float Progress01 => Total <= 0 ? 1f : Math.Clamp(Done / (float)Total, 0f, 1f);
+
+            /// <summary>Reload up to <paramref name="maxItems"/> textures. Returns true when finished.</summary>
+            public bool Tick(int maxItems)
+            {
+                if (IsComplete)
+                    return true;
+
+                int end = Math.Min(_textures.Count, _index + Math.Max(1, maxItems));
+                for (; _index < end; _index++)
+                {
+                    if (TryReloadTexturePixelsInPlace(_textures[_index], _quality))
+                        _rebuilt++;
+                }
+
+                if (IsComplete)
+                    Console.WriteLine($"[ResourceManager] Quality rebuild finished: {_rebuilt} texture(s) at {_quality}");
+                return IsComplete;
+            }
         }
 
         private static int RebuildMaterialTexturesInNode(GraphNode node, TextureQuality quality, HashSet<Tex2D> seen)
@@ -1272,7 +1580,19 @@ namespace Virtual3D.Core
             }
 
             string fullPath = GetPath(normalizedPath);
-            return File.Exists(fullPath);
+            if (File.Exists(fullPath))
+                return true;
+
+            foreach (string candidate in EnumerateProjectRelativePathCandidates(normalizedPath))
+            {
+                foreach (string root in GetAssetSearchRoots())
+                {
+                    if (File.Exists(Path.Combine(root, candidate)))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -1286,24 +1606,48 @@ namespace Virtual3D.Core
             return tex;
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _modelLoadLocks =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Returns the cached model prototype (shared meshes/materials). Use for scene
+        /// StaticMesh/SkeletalMesh references — do not clone a hierarchy per instance.
+        /// Thread-safe; concurrent callers for the same path share one load.
+        /// </summary>
+        public static ImportedModel? GetSharedModel(string relativePath, Shader? shaderBound = null)
+        {
+            string normalizedPath = NormalizePath(relativePath);
+            if (_modelCache.TryGetValue(normalizedPath, out var cached))
+                return cached;
+
+            object gate = _modelLoadLocks.GetOrAdd(normalizedPath, _ => new object());
+            lock (gate)
+            {
+                if (_modelCache.TryGetValue(normalizedPath, out cached))
+                    return cached;
+
+                ImportedModel? prototype = LoadModelPrototype(relativePath, normalizedPath, shaderBound);
+                if (prototype == null)
+                    return null;
+
+                _modelCache[normalizedPath] = prototype;
+                return prototype;
+            }
+        }
+
+        /// <summary>Ensure a model is in the shared cache (for parallel scene prewarm).</summary>
+        public static void PreloadModel(string relativePath) => GetSharedModel(relativePath);
+
         /// <summary>
         /// Loads a 3D model from the given path, checking VFS first, then resolving against the project directory.
-        /// Returns null if the file does not exist.
+        /// Returns a placement clone that shares GPU mesh/material assets with the cached prototype.
+        /// Prefer <see cref="GetSharedModel"/> when only mesh/material handles are needed (scene load).
         /// </summary>
         public static ImportedModel? LoadModel(string relativePath, Shader? shaderBound = null)
         {
-            string normalizedPath = NormalizePath(relativePath);
-            if (_modelCache.TryGetValue(normalizedPath, out var cachedPrototype))
-            {
-                Console.WriteLine($"[ResourceManager] Instantiating cached model: {normalizedPath}");
-                return CloneImportedModelForPlacement(cachedPrototype);
-            }
-
-            ImportedModel? prototype = LoadModelPrototype(relativePath, normalizedPath, shaderBound);
+            var prototype = GetSharedModel(relativePath, shaderBound);
             if (prototype == null)
                 return null;
-
-            _modelCache[normalizedPath] = prototype;
             return CloneImportedModelForPlacement(prototype);
         }
 
@@ -1915,22 +2259,106 @@ namespace Virtual3D.Core
         }
 
         /// <summary>
+        /// Resolves a project asset to a real on-disk path. Prefer existing disk files; otherwise
+        /// extract from packed VFS into a writable cache (GamePlayer builds).
+        /// </summary>
+        public static string MaterializeProjectAssetPath(string? pathOrRelative)
+        {
+            if (string.IsNullOrWhiteSpace(pathOrRelative))
+                return "";
+
+            string trimmed = pathOrRelative.Trim().Replace('\\', '/');
+            string disk = GetPath(trimmed);
+            if (File.Exists(disk))
+                return disk;
+            if (Path.IsPathRooted(pathOrRelative) && File.Exists(pathOrRelative))
+                return Path.GetFullPath(pathOrRelative);
+
+            string vfsKey = ToProjectVfsKey(trimmed);
+            byte[]? bytes = LoadVFileData(vfsKey);
+            if ((bytes == null || bytes.Length == 0) && !string.Equals(vfsKey, NormalizePath(trimmed), StringComparison.OrdinalIgnoreCase))
+                bytes = LoadVFileData(NormalizePath(trimmed));
+            if (bytes == null || bytes.Length == 0)
+                return "";
+
+            try
+            {
+                string cacheDir = Path.Combine(VirtualInstall.ResolveWritableCacheDirectory("project_spv"), "materials");
+                Directory.CreateDirectory(cacheDir);
+                string safeName = vfsKey.Replace('/', '_').Replace('\\', '_');
+                string cachePath = Path.Combine(cacheDir, safeName);
+                if (!File.Exists(cachePath) || new FileInfo(cachePath).Length != bytes.Length)
+                    File.WriteAllBytes(cachePath, bytes);
+                return cachePath;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ResourceManager] MaterializeProjectAssetPath failed for '{vfsKey}': {ex.Message}");
+                return "";
+            }
+        }
+
+        /// <summary>Convert an absolute-under-project or relative path to a VFS key (forward slashes).</summary>
+        public static string ToProjectVfsKey(string pathOrRelative)
+        {
+            string trimmed = (pathOrRelative ?? "").Trim().Replace('\\', '/');
+            if (string.IsNullOrEmpty(trimmed))
+                return "";
+
+            if (!Path.IsPathRooted(trimmed))
+                return NormalizePath(trimmed);
+
+            try
+            {
+                string full = Path.GetFullPath(trimmed);
+                foreach (string? root in new[] { ProjectInfo.CurrentProjectPath, GameManager.ProjectPath })
+                {
+                    if (string.IsNullOrEmpty(root))
+                        continue;
+                    string rootFull = Path.GetFullPath(root)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string rel = full.Substring(rootFull.Length).TrimStart('\\', '/');
+                        return NormalizePath(rel);
+                    }
+                }
+            }
+            catch { /* fall through */ }
+
+            return NormalizePath(trimmed);
+        }
+
+        /// <summary>
         /// Resolves a custom material SPIR-V path against the project root and compiles .frag when stale or missing.
+        /// GamePlayer: loads packed <c>.spv</c> from VFS when loose files are absent.
         /// </summary>
         public static void PrepareUserMaterialForVulkan(UserMaterial material)
         {
             if (!string.IsNullOrEmpty(material.VulkanResolveSpvPath))
             {
-                string spvPath = GetPath(material.VulkanResolveSpvPath);
-                string fragPath = spvPath.EndsWith(".frag.spv", StringComparison.OrdinalIgnoreCase)
-                    ? spvPath[..^4]
-                    : Path.ChangeExtension(spvPath, ".frag");
+                string authored = material.VulkanResolveSpvPath.Replace('\\', '/');
+                string fragKey = authored.EndsWith(".frag.spv", StringComparison.OrdinalIgnoreCase)
+                    ? authored[..^4]
+                    : Path.ChangeExtension(authored, ".frag")?.Replace('\\', '/') ?? "";
 
-                if (File.Exists(fragPath))
+                string fragPath = MaterializeProjectAssetPath(fragKey);
+                string spvPath = MaterializeProjectAssetPath(authored);
+
+                if (!string.IsNullOrEmpty(fragPath) && File.Exists(fragPath))
                 {
+                    // Prefer writing SPIR-V beside the frag (editor / Test Project); else beside cache.
+                    if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                    {
+                        spvPath = Path.Combine(
+                            Path.GetDirectoryName(fragPath)!,
+                            Path.GetFileName(authored.Replace('/', Path.DirectorySeparatorChar)));
+                    }
+
                     bool patched = TryPatchLegacyResolveFrag(fragPath);
                     bool upgraded = MaterialCompiler.TryUpgradeResolveFragForOdo(fragPath);
-                    if (!File.Exists(spvPath) || patched || upgraded || File.GetLastWriteTimeUtc(spvPath) < File.GetLastWriteTimeUtc(fragPath))
+                    if (!File.Exists(spvPath) || patched || upgraded
+                        || File.GetLastWriteTimeUtc(spvPath) < File.GetLastWriteTimeUtc(fragPath))
                     {
                         if (VulkanShaderCompiler.CompileShader(fragPath, spvPath, out string errors))
                         {
@@ -1943,7 +2371,15 @@ namespace Virtual3D.Core
                     }
                 }
 
-                material.VulkanResolveSpvPath = spvPath;
+                if (string.IsNullOrEmpty(spvPath) || !File.Exists(spvPath))
+                {
+                    Console.WriteLine($"[ResourceManager] User material SPIR-V missing (disk/VFS): {authored}");
+                }
+                else
+                {
+                    material.VulkanResolveSpvPath = spvPath;
+                }
+
                 VulkanRasterManager.QueueUserMaterialPipelineBuildAll(material);
             }
 
@@ -2190,28 +2626,62 @@ namespace Virtual3D.Core
 
         /// <summary>
         /// Loads navigation JSON from local project disk first, then packed content (VFS).
+        /// Prefer <see cref="LoadNavigationBytes"/> for binary V3DN sidecars.
         /// </summary>
         public static string? LoadNavigationJson(string path)
+        {
+            byte[]? bytes = LoadNavigationBytes(path);
+            if (bytes == null || bytes.Length == 0)
+                return null;
+            if (NavigationSerializer.IsBinary(bytes))
+                return null;
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        /// <summary>
+        /// Raw .navigation bytes (binary V3DN or legacy JSON) from disk, then VFS.
+        /// </summary>
+        public static byte[]? LoadNavigationBytes(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
                 return null;
 
             string normalizedPath = NormalizePath(path);
-            string? json = TryReadNavigationFromDisk(normalizedPath);
-            if (!string.IsNullOrEmpty(json))
-                return json;
+            byte[]? bytes = TryReadNavigationBytesFromDisk(normalizedPath);
+            if (bytes != null)
+                return bytes;
 
             if (Path.IsPathRooted(path))
             {
-                json = TryReadNavigationFromDisk(path);
-                if (!string.IsNullOrEmpty(json))
-                    return json;
+                bytes = TryReadNavigationBytesFromDisk(path);
+                if (bytes != null)
+                    return bytes;
             }
 
-            return LoadVFileText(normalizedPath);
+            return LoadVFileData(normalizedPath);
         }
 
-        private static string? TryReadNavigationFromDisk(string filePath)
+        /// <summary>Absolute disk path for a project-relative .navigation file, if writable.</summary>
+        public static string? ResolveNavigationDiskPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+
+            string normalizedPath = NormalizePath(path);
+            if (Path.IsPathRooted(normalizedPath))
+                return File.Exists(normalizedPath) || Directory.Exists(Path.GetDirectoryName(normalizedPath) ?? "")
+                    ? normalizedPath
+                    : normalizedPath;
+
+            if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                return null;
+
+            return Path.Combine(
+                ProjectInfo.CurrentProjectPath,
+                normalizedPath.Replace('/', Path.DirectorySeparatorChar));
+        }
+
+        private static byte[]? TryReadNavigationBytesFromDisk(string filePath)
         {
             string normalizedPath = NormalizePath(filePath);
             string localPath = Path.IsPathRooted(normalizedPath)
@@ -2227,7 +2697,7 @@ namespace Virtual3D.Core
 
             try
             {
-                return File.ReadAllText(localPath);
+                return File.ReadAllBytes(localPath);
             }
             catch (Exception ex)
             {
@@ -2247,6 +2717,8 @@ namespace Virtual3D.Core
 
             if (!NavigationSerializer.ApplyToGraph(graph, data))
                 return false;
+
+            NavigationSerializer.PersistBinaryUpgradeIfNeeded(path, graph, data);
 
             OnNavigationLoaded?.Invoke(graph, data);
             Console.WriteLine($"[ResourceManager] Loaded navigation from: {path}");
@@ -2481,10 +2953,36 @@ namespace Virtual3D.Core
             if (type == null)
             {
                 string? source = LoadVFileText(name + ".cs");
+                if (string.IsNullOrEmpty(source))
+                {
+                    // Common layout: Code/States/.../SMainMenu.cs
+                    string projectDir = ProjectInfo.CurrentProjectPath ?? "";
+                    if (!string.IsNullOrEmpty(projectDir))
+                    {
+                        try
+                        {
+                            foreach (string file in Directory.GetFiles(projectDir, name + ".cs", SearchOption.AllDirectories))
+                            {
+                                source = File.ReadAllText(file);
+                                break;
+                            }
+                        }
+                        catch { /* ignore */ }
+                    }
+                }
+
                 if (!string.IsNullOrEmpty(source))
                 {
                     Console.WriteLine($"[ResourceManager] State type '{name}' not found. Attempting on-the-fly compilation...");
                     type = scriptManager.AddAndCompileSource(source, name);
+                    if (type == null)
+                    {
+                        string details = string.IsNullOrWhiteSpace(scriptManager.LastCompilationError)
+                            ? $"Could not compile state '{name}'."
+                            : scriptManager.LastCompilationError;
+                        Virtual3D.Scripting.ScriptRuntimeErrors.Present($"State compile failed: {name}", details);
+                        return null;
+                    }
                 }
             }
 
@@ -2493,6 +2991,10 @@ namespace Virtual3D.Core
                 return (Virtual3D.States.State?)Activator.CreateInstance(type);
             }
 
+            string failDetails = string.IsNullOrWhiteSpace(scriptManager.LastCompilationError)
+                ? $"State type '{name}' was not found in the compiled game scripts. List all States in Project Manager / game.info, or ensure Code/States is compiled."
+                : scriptManager.LastCompilationError;
+            Virtual3D.Scripting.ScriptRuntimeErrors.Present($"GetState failed: {name}", failDetails);
             Console.WriteLine($"[ResourceManager] ERROR: GetState failed to load or compile state '{name}'");
             return null;
         }

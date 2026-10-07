@@ -1,6 +1,14 @@
-Vulkan shader build started 2026-07-15T10:40:04.2158137Z
+Vulkan shader build started 2026-10-05T08:57:17.0858947Z
 
-[ShadersVK] Compiler: C:\VulkanSDK\1.4.350.0\Bin\glslangValidator.exe
+[ShadersVK] Compiler: C:\VulkanSDK\1.4.357.0\Bin\glslangValidator.exe
+[ShadersVK] atmosphere_multiscatter.comp -> atmosphere_multiscatter.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\atmosphere_multiscatter.comp
+[ShadersVK] atmosphere_sky_cube.comp -> atmosphere_sky_cube.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\atmosphere_sky_cube.comp
+[ShadersVK] atmosphere_sky_sh.comp -> atmosphere_sky_sh.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\atmosphere_sky_sh.comp
+[ShadersVK] atmosphere_transmittance.comp -> atmosphere_transmittance.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\atmosphere_transmittance.comp
 [ShadersVK] bloom_apply.comp -> bloom_apply.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\bloom_apply.comp
 [ShadersVK] bloom_blur.comp -> bloom_blur.comp.spv
@@ -29,6 +37,28 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\camera_dof_composite.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\camera_dof_prefilter.comp
 [ShadersVK] cinematic_ssr.comp -> cinematic_ssr.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cinematic_ssr.comp
+[ShadersVK] cloud_composite.comp -> cloud_composite.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_composite.comp
+[ShadersVK] cloud_density_bake.comp -> cloud_density_bake.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_density_bake.comp
+[ShadersVK] cloud_godrays_composite.comp -> cloud_godrays_composite.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_godrays_composite.comp
+[ShadersVK] cloud_godrays_occlusion.comp -> cloud_godrays_occlusion.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_godrays_occlusion.comp
+[ShadersVK] cloud_godrays_radial.comp -> cloud_godrays_radial.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_godrays_radial.comp
+[ShadersVK] cloud_raymarch.comp -> cloud_raymarch.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_raymarch.comp
+[ShadersVK] cloud_shadow_apply.comp -> cloud_shadow_apply.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_shadow_apply.comp
+[ShadersVK] cloud_shadow_project.comp -> cloud_shadow_project.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_shadow_project.comp
+[ShadersVK] cloud_shaft_march.comp -> cloud_shaft_march.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_shaft_march.comp
+[ShadersVK] cloud_shaft_resolve.comp -> cloud_shaft_resolve.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_shaft_resolve.comp
+[ShadersVK] cloud_temporal.comp -> cloud_temporal.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cloud_temporal.comp
 [ShadersVK] cluster_cull.comp -> cluster_cull.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\cluster_cull.comp
 [ShadersVK] cluster_generate.comp -> cluster_generate.comp.spv
@@ -43,42 +73,6 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\combine.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\default.frag
 [ShadersVK] default.vert -> default.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\default.vert
-[ShadersVK] deferred_geom.frag -> deferred_geom.frag.spv
-C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.frag
-ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.frag:6: 'location' : SPIR-V requires location for user input/output 
-ERROR: 1 compilation errors.  No code generated.
-
-
-ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
-
-SPIR-V is not generated for failed compile or link
-[ShadersVK] deferred_geom.vert -> deferred_geom.vert.spv
-C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.vert
-ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.vert:12: 'location' : SPIR-V requires location for user input/output 
-ERROR: 1 compilation errors.  No code generated.
-
-
-ERROR: Linking vertex stage: Missing entry point: Each stage requires one entry point
-
-SPIR-V is not generated for failed compile or link
-[ShadersVK] deferred_light.frag -> deferred_light.frag.spv
-C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.frag
-ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.frag:5: 'binding' : sampler/texture/image requires layout(binding=X) 
-ERROR: 1 compilation errors.  No code generated.
-
-
-ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
-
-SPIR-V is not generated for failed compile or link
-[ShadersVK] deferred_light.vert -> deferred_light.vert.spv
-C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.vert
-ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.vert:2: 'location' : SPIR-V requires location for user input/output 
-ERROR: 1 compilation errors.  No code generated.
-
-
-ERROR: Linking vertex stage: Missing entry point: Each stage requires one entry point
-
-SPIR-V is not generated for failed compile or link
 [ShadersVK] deferred_light_clustered.frag -> deferred_light_clustered.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light_clustered.frag
 [ShadersVK] denoise.comp -> denoise.comp.spv
@@ -92,6 +86,10 @@ ERROR: 1 compilation errors.  No code generated.
 ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point
 
 SPIR-V is not generated for failed compile or link
+[ShadersVK] epipolar_shaft_march.comp -> epipolar_shaft_march.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\epipolar_shaft_march.comp
+[ShadersVK] epipolar_shaft_resolve.comp -> epipolar_shaft_resolve.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\epipolar_shaft_resolve.comp
 [ShadersVK] equi_to_cube.comp -> equi_to_cube.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\equi_to_cube.comp
 [ShadersVK] fullscreen.vert -> fullscreen.vert.spv
@@ -102,6 +100,8 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\gbuffer_upsample.frag
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\gizmo.frag
 [ShadersVK] gizmo.vert -> gizmo.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\gizmo.vert
+[ShadersVK] glitch.frag -> glitch.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\glitch.frag
 [ShadersVK] grid.frag -> grid.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\grid.frag
 [ShadersVK] grid.vert -> grid.vert.spv
@@ -118,6 +118,10 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\instance_cull.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\irradiance.comp
 [ShadersVK] lighting_upsample.frag -> lighting_upsample.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\lighting_upsample.frag
+[ShadersVK] lightmap_forward.frag -> lightmap_forward.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\lightmap_forward.frag
+[ShadersVK] lightmap_forward.vert -> lightmap_forward.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\lightmap_forward.vert
 [ShadersVK] odo_instance_cull.comp -> odo_instance_cull.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\odo_instance_cull.comp
 [ShadersVK] odo_vis_buffer.frag -> odo_vis_buffer.frag.spv
@@ -126,6 +130,22 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\odo_vis_buffer.frag
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\odo_vis_buffer.mesh
 [ShadersVK] odo_vis_buffer.vert -> odo_vis_buffer.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\odo_vis_buffer.vert
+[ShadersVK] overlay_blend.frag -> overlay_blend.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\overlay_blend.frag
+[ShadersVK] overlay_depth_replicate.frag -> overlay_depth_replicate.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\overlay_depth_replicate.frag
+[ShadersVK] overlay_edit.vert -> overlay_edit.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\overlay_edit.vert
+[ShadersVK] overlay_edit_hl.frag -> overlay_edit_hl.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\overlay_edit_hl.frag
+[ShadersVK] overlay_gizmo.frag -> overlay_gizmo.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\overlay_gizmo.frag
+[ShadersVK] overlay_grid.frag -> overlay_grid.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\overlay_grid.frag
+[ShadersVK] particle_afterburner.frag -> particle_afterburner.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_afterburner.frag
+[ShadersVK] particle_afterburner.vert -> particle_afterburner.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_afterburner.vert
 [ShadersVK] particle_billboard.frag -> particle_billboard.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_billboard.frag
 [ShadersVK] particle_billboard.vert -> particle_billboard.vert.spv
@@ -140,6 +160,8 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_forcefield.frag
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_forcefield.vert
 [ShadersVK] particle_forcefield_mesh.vert -> particle_forcefield_mesh.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_forcefield_mesh.vert
+[ShadersVK] particle_hybrid_overlay.comp -> particle_hybrid_overlay.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_hybrid_overlay.comp
 [ShadersVK] particle_lightning.frag -> particle_lightning.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_lightning.frag
 [ShadersVK] particle_lightning.vert -> particle_lightning.vert.spv
@@ -148,16 +170,78 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_lightning.vert
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_ribbon.frag
 [ShadersVK] particle_ribbon.vert -> particle_ribbon.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_ribbon.vert
+[ShadersVK] particle_rt_reflection_build.comp -> particle_rt_reflection_build.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_rt_reflection_build.comp
 [ShadersVK] particle_simulate.comp -> particle_simulate.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_simulate.comp
 [ShadersVK] particle_spawn.comp -> particle_spawn.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\particle_spawn.comp
+[ShadersVK] pbr_forward_alpha.frag -> pbr_forward_alpha.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pbr_forward_alpha.frag
+[ShadersVK] pbr_forward_alpha.vert -> pbr_forward_alpha.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pbr_forward_alpha.vert
 [ShadersVK] pbrbf.frag -> pbrbf.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pbrbf.frag
 [ShadersVK] pbrbf.vert -> pbrbf.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pbrbf.vert
+[ShadersVK] pp_bloom_anamorphic.comp -> pp_bloom_anamorphic.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_bloom_anamorphic.comp
+[ShadersVK] pp_bloom_composite.comp -> pp_bloom_composite.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_bloom_composite.comp
+[ShadersVK] pp_bloom_downsample.comp -> pp_bloom_downsample.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_bloom_downsample.comp
+[ShadersVK] pp_bloom_prefilter.comp -> pp_bloom_prefilter.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_bloom_prefilter.comp
+[ShadersVK] pp_bloom_threshold.comp -> pp_bloom_threshold.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_bloom_threshold.comp
+[ShadersVK] pp_bloom_upsample.comp -> pp_bloom_upsample.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_bloom_upsample.comp
+[ShadersVK] pp_lensflare_blur.comp -> pp_lensflare_blur.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_blur.comp
+[ShadersVK] pp_lensflare_composite.comp -> pp_lensflare_composite.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_composite.comp
+[ShadersVK] pp_lensflare_gen.comp -> pp_lensflare_gen.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_gen.comp
+[ShadersVK] pp_lensflare_sizegate.comp -> pp_lensflare_sizegate.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_sizegate.comp
+[ShadersVK] pp_lensflare_starburst.comp -> pp_lensflare_starburst.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_starburst.comp
+[ShadersVK] pp_lensflare_streak.comp -> pp_lensflare_streak.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_streak.comp
+[ShadersVK] pp_lensflare_threshold.comp -> pp_lensflare_threshold.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_lensflare_threshold.comp
+[ShadersVK] pp_streak_down.comp -> pp_streak_down.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_streak_down.comp
+[ShadersVK] pp_streak_prefilter.comp -> pp_streak_prefilter.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_streak_prefilter.comp
+[ShadersVK] pp_streak_up.comp -> pp_streak_up.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\pp_streak_up.comp
 [ShadersVK] prefilter.comp -> prefilter.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\prefilter.comp
+[ShadersVK] rain_height.frag -> rain_height.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_height.frag
+[ShadersVK] rain_height.vert -> rain_height.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_height.vert
+[ShadersVK] rain_height_clear.comp -> rain_height_clear.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_height_clear.comp
+[ShadersVK] rain_height_prepare.comp -> rain_height_prepare.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_height_prepare.comp
+[ShadersVK] rain_height_splat.comp -> rain_height_splat.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_height_splat.comp
+[ShadersVK] rain_lens.comp -> rain_lens.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_lens.comp
+[ShadersVK] rain_lens_ripple.comp -> rain_lens_ripple.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_lens_ripple.comp
+[ShadersVK] rain_puddle.comp -> rain_puddle.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_puddle.comp
+[ShadersVK] rain_puddle_resolve.comp -> rain_puddle_resolve.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_puddle_resolve.comp
+[ShadersVK] rain_volume.comp -> rain_volume.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_volume.comp
+[ShadersVK] rain_wave_sim.comp -> rain_wave_sim.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_wave_sim.comp
+[ShadersVK] rain_wet_sim.comp -> rain_wet_sim.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rain_wet_sim.comp
 [ShadersVK] rounded_rect.frag -> rounded_rect.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rounded_rect.frag
 [ShadersVK] rt_chit.rchit -> rt_chit.rchit.spv
@@ -166,6 +250,8 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_chit.rchit
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_gen.rgen
 [ShadersVK] rt_miss.rmiss -> rt_miss.rmiss.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_miss.rmiss
+[ShadersVK] rt_particle.rchit -> rt_particle.rchit.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_particle.rchit
 [ShadersVK] rt_shadow.rmiss -> rt_shadow.rmiss.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_shadow.rmiss
 [ShadersVK] rt_shadow_miss.rmiss -> rt_shadow_miss.rmiss.spv
@@ -174,12 +260,24 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_shadow_miss.rmiss
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_skel.rchit
 [ShadersVK] rt_skel.rint -> rt_skel.rint.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\rt_skel.rint
+[ShadersVK] scene_pick.comp -> scene_pick.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\scene_pick.comp
+[ShadersVK] scene_pick_batch.comp -> scene_pick_batch.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\scene_pick_batch.comp
+[ShadersVK] sh_to_irradiance.comp -> sh_to_irradiance.comp.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\sh_to_irradiance.comp
 [ShadersVK] shadow_bf.frag -> shadow_bf.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_bf.frag
 [ShadersVK] shadow_bf.vert -> shadow_bf.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_bf.vert
 [ShadersVK] shadow_bf_2d.vert -> shadow_bf_2d.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_bf_2d.vert
+[ShadersVK] shadow_bf_color.frag -> shadow_bf_color.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_bf_color.frag
+[ShadersVK] shadow_indirect.frag -> shadow_indirect.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_indirect.frag
+[ShadersVK] shadow_indirect.vert -> shadow_indirect.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\shadow_indirect.vert
 [ShadersVK] skinning.comp -> skinning.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\skinning.comp
 [ShadersVK] skybox.frag -> skybox.frag.spv
@@ -200,10 +298,14 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\temporal_accumulate.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\terrain.frag
 [ShadersVK] terrain.vert -> terrain.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\terrain.vert
+[ShadersVK] terrain_msaa_resolve.frag -> terrain_msaa_resolve.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\terrain_msaa_resolve.frag
 [ShadersVK] tonemap.frag -> tonemap.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\tonemap.frag
 [ShadersVK] tsr_accumulate.comp -> tsr_accumulate.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\tsr_accumulate.comp
+[ShadersVK] user_mat_forward_alpha.vert -> user_mat_forward_alpha.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\user_mat_forward_alpha.vert
 [ShadersVK] video_yuv.frag -> video_yuv.frag.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\video_yuv.frag
 [ShadersVK] vis_buffer.frag -> vis_buffer.frag.spv
@@ -222,6 +324,16 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_blur.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_froxel.comp
 [ShadersVK] volumetric_inject.comp -> volumetric_inject.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_inject.comp
+ERROR: C:/GameProjects/Virtual3D/VirtualEngine/ShadersVK/volumetric_scatter.glsl:29: 'lights' : undeclared identifier 
+ERROR: C:/GameProjects/Virtual3D/VirtualEngine/ShadersVK/volumetric_scatter.glsl:29: 'lights' :  left of '[' is not of type array, matrix, or vector  
+ERROR: C:/GameProjects/Virtual3D/VirtualEngine/ShadersVK/volumetric_scatter.glsl:29: '=' :  cannot convert from ' const float' to ' temp structure{ global highp 4X4 matrix of float ShadowView,  global highp 4X4 matrix of float ShadowProj,  global highp 3-component vector of float Position,  global highp float Intensity,  global highp 3-component vector of float Color,  global highp float Range,  global highp 3-component vector of float Direction,  global highp int Type,  global highp float InnerAngle,  global highp float OuterAngle,  global highp int ShadowMapIdx,  global highp int IsVolumetric,  global highp int HasSpecular,  global highp float ShadowTexelSizeX,  global highp float ShadowTexelSizeY,  global highp int Pad2,  global highp float SourceRadius,  global highp float _padRadius0,  global highp float _padRadius1,  global highp float _padRadius2}'
+ERROR: C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_inject.comp:10: '' : compilation terminated 
+ERROR: 4 compilation errors.  No code generated.
+
+
+ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point
+
+SPIR-V is not generated for failed compile or link
 [ShadersVK] volumetric_integrate.comp -> volumetric_integrate.comp.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_integrate.comp
 [ShadersVK] volumetric_temporal.comp -> volumetric_temporal.comp.spv
@@ -232,10 +344,15 @@ C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vrs_generate.comp
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vsm_mark.comp
 [ShadersVK] vsm_tile_depth.vert -> vsm_tile_depth.vert.spv
 C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\vsm_tile_depth.vert
-[ShadersVK] Compiled 93 shader(s) with C:\VulkanSDK\1.4.350.0\Bin\glslangValidator.exe
+[ShadersVK] water.frag -> water.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water.frag
+[ShadersVK] water.vert -> water.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water.vert
+[ShadersVK] water_planar.frag -> water_planar.frag.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water_planar.frag
+[ShadersVK] water_planar.vert -> water_planar.vert.spv
+C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\water_planar.vert
+[ShadersVK] Compiled 165 shader(s) with C:\VulkanSDK\1.4.357.0\Bin\glslangValidator.exe
 [ShadersVK] FAILED: Shader compilation failed for:
- - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.frag (exit 2)
- - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_geom.vert (exit 2)
- - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.frag (exit 2)
- - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\deferred_light.vert (exit 2)
  - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\depth_pyramid.frag (exit 2)
+ - C:\GameProjects\Virtual3D\VirtualEngine\ShadersVK\volumetric_inject.comp (exit 2)

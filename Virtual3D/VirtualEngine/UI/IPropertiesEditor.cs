@@ -104,6 +104,10 @@ namespace Virtual3D.UI
                     gn.Graph.IsDirty = true;
                     GameRenderer.InvalidateAllCaches();
                 }
+                else if (actualTarget is Virtual3D.World.PostProcess)
+                {
+                    GameRenderer.InvalidateAllCaches();
+                }
                 else if (actualTarget is NodeInteraction nix && nix.Node?.Graph != null)
                 {
                     nix.Node.Graph.IsDirty = true;

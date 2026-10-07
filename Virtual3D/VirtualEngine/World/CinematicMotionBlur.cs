@@ -26,7 +26,7 @@ namespace Virtual3D.World
         public int SampleCount { get; set; } = 64;
 
         [Category("Motion Blur")]
-        [Description("Scales perceived motion intensity.")]
+        [Description("Scales perceived motion intensity (clamped 0–4; higher values stick after the camera stops).")]
         public float Strength { get; set; } = 1.0f;
 
         public enum CMBlurDebugMode
@@ -178,6 +178,11 @@ namespace Virtual3D.World
 
             float near = camera?.NearPlane ?? 0.1f;
             float far  = camera?.FarPlane  ?? 1000.0f;
+            // Scene files / property drag could leave Strength at 90+ — that amplifies float
+            // residual velocity so blur never settles when the camera stops.
+            float shutter = Math.Clamp(ShutterAngle, 0f, 1f);
+            float strength = Math.Clamp(Strength, 0f, 4f);
+            int samples = Math.Clamp(SampleCount, 8, 64);
 
             if (VirtualRustIO.IsAvailable && GameRendererRust.Current != null)
             {
@@ -213,9 +218,9 @@ namespace Virtual3D.World
                     },
                     ReconstructPush = new VirtualRustIO.CMBlurReconstructPushRust
                     {
-                        ShutterAngle = ShutterAngle,
-                        Strength     = Strength,
-                        SampleCount  = SampleCount,
+                        ShutterAngle = shutter,
+                        Strength     = strength,
+                        SampleCount  = samples,
                         Near         = near,
                         Far          = far,
                         FpsScale     = fpsScale,
@@ -258,7 +263,7 @@ namespace Virtual3D.World
             rt.Context.Vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _reconstructPipelineLayout, 0, 1, &dsRecon, 0, null);
 
             var reconConsts = new ReconstructConstants {
-                uShutterAngle = ShutterAngle, uStrength = Strength, uSampleCount = SampleCount,
+                uShutterAngle = shutter, uStrength = strength, uSampleCount = samples,
                 uNear = near, uFar = far, uFpsScale = fpsScale,
                 uTexelSize = new Vector2(1.0f / width, 1.0f / height),
                 uDebugMode = (int)DebugMode

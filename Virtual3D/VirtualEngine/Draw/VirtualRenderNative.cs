@@ -197,6 +197,25 @@ namespace Virtual3D.Draw
             }
         }
 
+        /// <summary>
+        /// Stop native recording before SceneView / raster dispose (avoids C++ touching
+        /// command buffers while C# destroys pipelines — exit was 0xc0000409).
+        /// </summary>
+        public static void SuspendForTeardown()
+        {
+            if (_loadState <= 0 || _boundDevice == 0)
+                return;
+            try
+            {
+                vr_set_pass_mask(0);
+                Console.WriteLine("[VirtualRender] Suspended for teardown (pass mask 0).");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[VirtualRender] SuspendForTeardown: {ex.Message}");
+            }
+        }
+
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int vr_record_vis_buffer(ref VisBufferPass pass);
 

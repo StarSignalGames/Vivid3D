@@ -2,7 +2,12 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "atmosphere_common.glsl"
+#ifndef VOLUMETRIC_SKYBOX
+#define VOLUMETRIC_SKYBOX 0
+#endif
+#if VOLUMETRIC_SKYBOX
 #include "volumetric_common.glsl"
+#endif
 
 layout (location = 0) noperspective in vec3 vRayDir;
 layout (location = 0) out vec4 outColor;
@@ -94,6 +99,7 @@ void main()
 
     vec3 volumetricLight = vec3(0.0);
     float transmittance = 1.0;
+#if VOLUMETRIC_SKYBOX
     if (push.uFroxelGridZ > 0) {
         vec2 froxelUV = gl_FragCoord.xy / push.uResolution;
         // This pixel is sky. A mesh-centered froxel stops its ray early and leaves
@@ -130,6 +136,7 @@ void main()
                 volumetricLight *= skyL / volL;
         }
     }
+#endif
 
     float skyW = SkyCoverage();
     if (skyW < 1e-4)

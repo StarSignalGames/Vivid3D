@@ -18,10 +18,11 @@ namespace VirtualEditor
         {
             BaseTitle = ProductInfo.Title;
             Editor.ActiveWindow = this;
-            // Uncapped present (Mailbox/Immediate). Do not clamp to monitor Hz.
+            // Uncapped present (Mailbox/Immediate) but pace 1 frame back so UI doesn't
+            // spin at 250+ identical SDR blits while 3D updates at a lower rate (choppy orbit).
             ProjectInfo.Mode = EngineMode.Editor;
             Virtual3D.Vulkan.VulkanSwapchain.PreferUncappedPresent = true;
-            Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack = 0;
+            Virtual3D.Vulkan.VulkanSwapchain.PresentPacingFramesBack = 1;
         }
 
         protected override void OnLoad()

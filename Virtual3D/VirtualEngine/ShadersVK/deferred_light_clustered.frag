@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
-#include "volumetric_common.glsl"
+#include "rt_light.glsl"
 #include "vsm_shadow.glsl"
 #include "directional_csm.glsl"
 #include "point_shadow_sample.glsl"
@@ -78,6 +78,171 @@ layout(set = 2, binding = 10) uniform samplerCube uShadowColorMaps[16];
 
 #include "cloud_shadow_cookie.glsl"
 
+#ifndef VOLUMETRIC_PIXEL_MARCH
+#define VOLUMETRIC_PIXEL_MARCH 0
+#endif
+
+#if VOLUMETRIC_PIXEL_MARCH
+#include "volumetric_common.glsl"
+#include "volumetric_scatter.glsl"
+
+// --- Pixel-rate volumetric soft shadows (set 2) --------------------------------
+// Froxel inject is unshadowed; this march applies soft PCF at full fragment XY so
+// umbras are not quantized to the froxel grid (Hillaire / Unity VolumetricLighting).
+float volShadowPoint(vec3 worldPos, RTLight light) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
+    float lightFar = max(light.Range, 0.11);
+    vec3 toLight = normalize(light.Position - worldPos);
+    const float biasWorld = 0.05;
+    vec3 biasedPos = worldPos + toLight * biasWorld;
+    vec3 fragToLight = biasedPos - light.Position;
+    float currentDepth = length(fragToLight) / lightFar;
+    float closestDepth = texture(uShadowMaps[light.ShadowMapIdx], normalize(fragToLight)).r;
+    float bias = max(biasWorld / lightFar, 0.0002);
+    return (currentDepth - bias > closestDepth) ? 0.0 : 1.0;
+}
+
+float volShadow2D(vec3 worldPos, vec3 L_world, RTLight light, vec2 dither, float soft) {
+    if (light.ShadowMapIdx < 0 || light.ShadowMapIdx >= 16) return 1.0;
+    vec3 toLight = normalize(L_world);
+    const float biasWorld = 0.035;
+    vec3 biasedPos = worldPos + toLight * biasWorld;
+    vec4 lightSpace = light.ShadowProj * light.ShadowView * vec4(biasedPos, 1.0);
+    vec3 projCoords = lightSpace.xyz / max(lightSpace.w, 0.00001);
+    projCoords.xy = projCoords.xy * 0.5 + 0.5;
+    projCoords.z = clamp(projCoords.z, 0.0, 1.0);
+    if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0)
+        return 1.0;
+    const float spotNear = 0.1;
+    float viewDepth = max(abs(lightSpace.w), spotNear);
+    float bias = max(0.003 * spotNear / (viewDepth * viewDepth), 1e-6);
+    vec2 texel = 1.0 / vec2(textureSize(uShadowMaps2D[light.ShadowMapIdx], 0));
+    soft = clamp(soft, 0.0, 1.0);
+    float penumbraZ = mix(1e-5, mix(0.0015, 0.012, soft), soft) * (1.0 + viewDepth * 0.015);
+    float ang = dither.x * 6.2831853;
+    float radius = mix(0.4, 3.0, soft) * (1.0 + soft * dither.y * 0.4);
+    int taps = soft < 0.08 ? 1 : (soft < 0.35 ? 4 : 8);
+    float shadow = 0.0;
+    for (int i = 0; i < taps; i++) {
+        float fi = float(i) + 0.5;
+        float r = sqrt(fi / float(taps));
+        float theta = fi * 2.39996323 + ang;
+        vec2 rot = vec2(cos(theta), sin(theta)) * r;
+        vec2 uv = projCoords.xy + rot * texel * radius;
+        float closest = texture(uShadowMaps2D[light.ShadowMapIdx], uv).r;
+        float z = projCoords.z - bias;
+        shadow += 1.0 - smoothstep(closest, closest + penumbraZ, z);
+    }
+    return shadow / float(taps);
+}
+
+float volShadowAt(vec3 worldPos, RTLight light, vec2 dither, float soft) {
+    if (light.Type == 2) {
+        vec3 lightVec = light.Position - worldPos;
+        float dist = length(lightVec);
+        if (dist < 1e-4) return 1.0;
+        return volShadow2D(worldPos, lightVec / dist, light, dither, soft);
+    }
+    if (light.Type == 0) return volShadowPoint(worldPos, light);
+    if (light.Type == 1) return SampleCloudShadowCookie(worldPos);
+    return 1.0;
+}
+
+float volShadowContrast(float occ, float contrast, float floorOcc) {
+    occ = clamp(occ, 0.0, 1.0);
+    float t = clamp((contrast - 0.5) / 1.35, 0.0, 1.0);
+    float dark = mix(max(floorOcc, 0.38), floorOcc, t);
+    float p = mix(1.0, 3.5, t);
+    return mix(dark, 1.0, pow(occ, p));
+}
+
+// Ray vs sphere. t is distance along a unit ray.
+bool volRaySphere(vec3 ro, vec3 rd, vec3 center, float radius, out float tEnter, out float tExit) {
+    vec3 oc = ro - center;
+    float b = dot(oc, rd);
+    float c = dot(oc, oc) - radius * radius;
+    float h = b * b - c;
+    if (h < 0.0) return false;
+    h = sqrt(h);
+    tEnter = -b - h;
+    tExit = -b + h;
+    return tExit > 0.0;
+}
+
+// World-space march inside each light's range sphere (Kronnect / Cupisz).
+// A camera-ray midpoint test is itself a sphere: it drew a round cutoff on the
+// cube and rejected the whole shaft once the camera pulled the midpoint out of
+// the light. Step size stays in metres so distance cannot skip the volume.
+vec4 marchVolumetricPixelShadowed(vec3 surfaceWorld, int lightCount, float soft) {
+    vec3 origin = push.uCamPos;
+    vec3 toSurf = surfaceWorld - origin;
+    float sceneDist = length(toSurf);
+    if (sceneDist < 1e-3 || lightCount <= 0)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    vec3 rayDir = toSurf / sceneDist;
+    // Keep the last sample in the air in front of the receiver.
+    float tSurface = max(sceneDist - 0.05, push.uVolNear + 0.01);
+
+    float t0 = tSurface;
+    float t1 = 0.0;
+    bool any = false;
+    for (int i = 0; i < lightCount; i++) {
+        RTLight light = lights[i];
+        if (light.IsVolumetric == 0 || light.Type == 1) continue;
+        float radius = light.Type == 2 ? max(light.Range, 0.25) : max(push.uVolFar, 0.25);
+        float enter, exit;
+        if (!volRaySphere(origin, rayDir, light.Position, radius, enter, exit))
+            continue;
+        enter = max(enter, push.uVolNear);
+        exit = min(exit, tSurface);
+        if (exit <= enter + 1e-3) continue;
+        t0 = min(t0, enter);
+        t1 = max(t1, exit);
+        any = true;
+    }
+    if (!any || t1 <= t0 + 1e-3)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+
+    soft = max(soft, 0.55);
+    const float maxStep = 0.45;
+    const int maxSteps = 48;
+    float span = t1 - t0;
+    int steps = int(clamp(ceil(span / maxStep), 8.0, float(maxSteps)));
+    float ds = span / float(steps);
+    float jitter = interleaved_gradient_noise(gl_FragCoord.xy);
+
+    vec3 accumLight = vec3(0.0);
+    float transmittance = 1.0;
+    for (int i = 0; i < maxSteps; i++) {
+        if (i >= steps) break;
+        float t = t0 + (float(i) + jitter) * ds;
+        if (t >= t1) break;
+        vec3 worldPos = origin + rayDir * t;
+        float bn = interleaved_gradient_noise(gl_FragCoord.xy + vec2(float(i) * 19.0, float(i) * 7.0));
+        vec2 dither = vec2(bn, fract(bn * 7.13 + float(i) * 0.11));
+
+        vec3 S = vec3(0.0);
+        for (int li = 0; li < lightCount; li++) {
+            RTLight light = lights[li];
+            if (light.IsVolumetric == 0) continue;
+            vec3 contrib = evalVolumetricScatter(worldPos, push.uCamPos, lightCount, push.uVolFar, li);
+            if (dot(contrib, contrib) <= 0.0) continue;
+            float sh = volShadowAt(worldPos, light, dither, soft);
+            sh = volShadowContrast(sh, 1.85, 0.04);
+            S += contrib * sh;
+        }
+
+        float sigmaT = VOLUMETRIC_EXTINCTION * ds;
+        float sliceT = exp(-sigmaT);
+        accumLight += S * (1.0 - sliceT) / max(VOLUMETRIC_EXTINCTION, 1e-4) * transmittance;
+        transmittance *= sliceT;
+        if (transmittance < 0.02) break;
+    }
+    return vec4(accumLight, transmittance);
+}
+
+
+#endif // VOLUMETRIC_PIXEL_MARCH
 mat4 csmSelectMatrix(DirectionalCsmEntry entry, int cascade) {
     if (cascade == 0) return entry.cascadeViewProj0;
     if (cascade == 1) return entry.cascadeViewProj1;
@@ -583,16 +748,17 @@ void main()
     vec3 volumetricLight = vec3(0.0);
     float transmittance = 1.0;
 
-    if (push.uFroxelGridZ > 0) {
-        vec2 froxelUV = vec2(depthCoord) / vec2(fullResX, fullResY);
-        float sliceZ  = froxelLinearDepthToSliceZ(stableZ, push.uVolNear, push.uVolFar);
-        // Cell-center occlusion is one depth for the whole froxel. At a silhouette
-        // that depth is the other side, which draws a low-res outline. Matching
-        // taps leave interior fog and lighting on the same bilinear sample.
-        vec4 froxelSample = sampleFroxelMatched(uFroxelVolume, uGDepth, froxelUV, sliceZ, depth);
+#if VOLUMETRIC_PIXEL_MARCH
+    // Pack: bits0-7 = froxel Z, 8-15 = lightCount, 16-23 = soft*255 (keep bit31 clear)
+    int froxelGridZ = push.uFroxelGridZ & 0xFF;
+    if (froxelGridZ > 0) {
+        int volLightCount = (push.uFroxelGridZ >> 8) & 0xFF;
+        float volSoft = float((push.uFroxelGridZ >> 16) & 0xFF) / 255.0;
+        vec4 froxelSample = marchVolumetricPixelShadowed(vWorldPos, volLightCount, volSoft);
         volumetricLight = froxelSample.rgb;
         transmittance   = froxelSample.a;
     }
+#endif
 
     vec3 finalColor = volumetricLight;
     if (skipLighting) {

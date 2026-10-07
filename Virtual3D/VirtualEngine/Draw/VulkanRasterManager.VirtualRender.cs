@@ -402,7 +402,7 @@ namespace Virtual3D.Draw
         {
             if (!VirtualRenderNative.UsesNative(VirtualRenderNative.PassDeferred))
                 return false;
-            if (_halClusterLightPipeline == null || _clusterLightPipeline.Handle == 0 || litView.Handle == 0 || passW <= 0 || passH <= 0)
+            if (_halClusterLightPipeline == null || ActiveClusterLightPipeline.Handle == 0 || litView.Handle == 0 || passW <= 0 || passH <= 0)
                 return false;
 
             uint pushSize = (uint)sizeof(ClusterPushConstants);
@@ -412,8 +412,8 @@ namespace Virtual3D.Draw
             var pass = new VirtualRenderNative.DeferredPass
             {
                 Cmd = (ulong)cmd.Handle,
-                Pipeline = (ulong)_clusterLightPipeline.Handle,
-                PipelineLayout = (ulong)(long)_halClusterLightPipeline.NativeLayoutHandle,
+                Pipeline = (ulong)ActiveClusterLightPipeline.Handle,
+                PipelineLayout = (ulong)(long)ActiveClusterLightHalPipeline.NativeLayoutHandle,
                 ColorView = litView.Handle,
                 Width = (uint)passW,
                 Height = (uint)passH,

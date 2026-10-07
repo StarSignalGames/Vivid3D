@@ -691,6 +691,13 @@ namespace Virtual3D.World
         private DescriptorSet[] _sizeGateSets = new DescriptorSet[2];
         private DescriptorSet[] _compositeSets = new DescriptorSet[2];
         private Sampler _sampler;
+        /// <summary>
+        /// Dedicated pool — LensFlare must not share VulkanRTManager's RT pool (MaxSets/StorageImage
+        /// are already claimed by Bloom/MBlur; failed shared allocs leaked every frame and spammed).
+        /// </summary>
+        private DescriptorPool _localDescriptorPool;
+        private bool _pipelineInitGaveUp;
+        private int _pipelineInitFailCount;
 
         // Dual-buffered quarter-res intermediates [frame]
         private Image[] _vkThreshold = new Image[2];
@@ -1146,6 +1153,15 @@ namespace Virtual3D.World
 
         private unsafe bool EnsureVulkanPipelines(VulkanRTManager rt, int otherFrameIdx)
         {
+            // After repeated failures, only retry every ~120 frames so the console is not flooded.
+            if (_pipelineInitGaveUp)
+            {
+                _pipelineInitFailCount++;
+                if ((_pipelineInitFailCount % 120) != 0)
+                    return false;
+                _pipelineInitGaveUp = false;
+            }
+
             try
             {
                 CompileIfNeeded("pp_lensflare_threshold.comp");
@@ -1188,11 +1204,19 @@ namespace Virtual3D.World
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[LensFlare] Pipeline init failed: {ex.Message}");
+                _pipelineInitFailCount++;
+                // Log first failures, then occasionally — never spam every frame.
+                if (_pipelineInitFailCount <= 3 || (_pipelineInitFailCount % 120) == 0)
+                    Console.WriteLine($"[LensFlare] Pipeline init failed: {ex.Message}");
+                // Back off hard after repeated failures; still retry every ~2s at 60 FPS.
+                if (_pipelineInitFailCount >= 3)
+                    _pipelineInitGaveUp = true;
                 DestroyVulkanPipelines(rt);
                 return false;
             }
 
+            _pipelineInitFailCount = 0;
+            _pipelineInitGaveUp = false;
             _loadedThresholdTicks = th;
             _loadedGenTicks = ge;
             _loadedStreakTicks = st;
@@ -1236,8 +1260,50 @@ namespace Virtual3D.World
             return null;
         }
 
+        private unsafe void EnsureLocalDescriptorPool(VulkanRTManager rt)
+        {
+            if (_localDescriptorPool.Handle != 0)
+                return;
+
+            // 16 working sets (8 passes × 2 frames) + headroom for one rebuild attempt.
+            const uint maxSets = 48;
+            var poolSizes = stackalloc DescriptorPoolSize[2];
+            poolSizes[0] = new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = maxSets * 2 };
+            poolSizes[1] = new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = maxSets };
+            var poolInfo = new DescriptorPoolCreateInfo
+            {
+                SType = StructureType.DescriptorPoolCreateInfo,
+                Flags = DescriptorPoolCreateFlags.FreeDescriptorSetBit,
+                MaxSets = maxSets,
+                PoolSizeCount = 2,
+                PPoolSizes = poolSizes
+            };
+            var res = rt.Context.Vk.CreateDescriptorPool(rt.Context.Device, &poolInfo, null, out _localDescriptorPool);
+            if (res != Result.Success || _localDescriptorPool.Handle == 0)
+                throw new Exception($"Failed to create LensFlare descriptor pool: {res}");
+        }
+
+        private unsafe DescriptorSet AllocateLocalSet(VulkanRTManager rt, DescriptorSetLayout layout)
+        {
+            EnsureLocalDescriptorPool(rt);
+            var allocInfo = new DescriptorSetAllocateInfo
+            {
+                SType = StructureType.DescriptorSetAllocateInfo,
+                DescriptorPool = _localDescriptorPool,
+                DescriptorSetCount = 1,
+                PSetLayouts = &layout
+            };
+            DescriptorSet set;
+            var res = rt.Context.Vk.AllocateDescriptorSets(rt.Context.Device, &allocInfo, out set);
+            if (res != Result.Success)
+                throw new Exception($"Failed to allocate LensFlare descriptor set: {res}");
+            return set;
+        }
+
         private unsafe void InitVulkanPipelines(VulkanRTManager rt)
         {
+            EnsureLocalDescriptorPool(rt);
+
             var samplerInfo = new SamplerCreateInfo
             {
                 SType = StructureType.SamplerCreateInfo,
@@ -1270,10 +1336,10 @@ namespace Virtual3D.World
             CreatePipe(rt, "pp_lensflare_streak.comp.spv", (uint)sizeof(StreakPush), _twoBindingDsLayout, out _streakLayout, out _streakPipeline, _streakSets);
             CreatePipe(rt, "pp_lensflare_starburst.comp.spv", (uint)sizeof(IrisPush), _twoBindingDsLayout, out _irisLayout, out _irisPipeline, _irisSets);
             CreatePipe(rt, "pp_lensflare_blur.comp.spv", (uint)sizeof(BlurPush), _twoBindingDsLayout, out _blurLayout, out _blurPipeline, null);
-            _blurHSets[0] = rt.AllocatePublicSet(_twoBindingDsLayout);
-            _blurHSets[1] = rt.AllocatePublicSet(_twoBindingDsLayout);
-            _blurVSets[0] = rt.AllocatePublicSet(_twoBindingDsLayout);
-            _blurVSets[1] = rt.AllocatePublicSet(_twoBindingDsLayout);
+            _blurHSets[0] = AllocateLocalSet(rt, _twoBindingDsLayout);
+            _blurHSets[1] = AllocateLocalSet(rt, _twoBindingDsLayout);
+            _blurVSets[0] = AllocateLocalSet(rt, _twoBindingDsLayout);
+            _blurVSets[1] = AllocateLocalSet(rt, _twoBindingDsLayout);
 
             // Composite: 2 sampled + 1 storage
             {
@@ -1329,8 +1395,8 @@ namespace Virtual3D.World
 
             if (sets != null)
             {
-                sets[0] = rt.AllocatePublicSet(dsLayout);
-                sets[1] = rt.AllocatePublicSet(dsLayout);
+                sets[0] = AllocateLocalSet(rt, dsLayout);
+                sets[1] = AllocateLocalSet(rt, dsLayout);
             }
         }
 
@@ -1366,10 +1432,18 @@ namespace Virtual3D.World
             KillLayout(ref _blurLayout);
             KillLayout(ref _sizeGateLayout);
             KillLayout(ref _compositeLayout);
-            KillDs(ref _twoBindingDsLayout);
-            KillDs(ref _compositeDsLayout);
 
             if (_sampler.Handle != 0) { vk.DestroySampler(device, _sampler, null); _sampler = default; }
+
+            // Pool first — frees every set — then set layouts are safe to destroy.
+            if (_localDescriptorPool.Handle != 0)
+            {
+                vk.DestroyDescriptorPool(device, _localDescriptorPool, null);
+                _localDescriptorPool = default;
+            }
+
+            KillDs(ref _twoBindingDsLayout);
+            KillDs(ref _compositeDsLayout);
 
             Array.Clear(_thresholdSets);
             Array.Clear(_genSets);

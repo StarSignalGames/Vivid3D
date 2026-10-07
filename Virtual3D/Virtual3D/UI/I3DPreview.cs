@@ -28,8 +28,8 @@ namespace VirtualEditor.UI
 
         private VulkanRTManager? _rt;
 
-        private GraphNode? _cameraNode;
-        private GraphNode? _floorNode;
+        protected GraphNode? _cameraNode;
+        protected GraphNode? _floorNode;
         protected GraphNode[]? _previewLights;
         private GraphNode? _targetNode;
 
@@ -70,7 +70,7 @@ namespace VirtualEditor.UI
         public GameGraph Graph { get; } = new GameGraph();
         public IGameRenderer? GameRenderer { get; private set; }
         public VulkanRTManager? RenderTarget => _rt;
-        public CameraComponent? Camera { get; private set; }
+        public CameraComponent? Camera { get; protected set; }
         public GraphNode? TargetNode => _targetNode;
 
         public float FOV { get; set; } = 45.0f;

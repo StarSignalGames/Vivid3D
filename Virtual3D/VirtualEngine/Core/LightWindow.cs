@@ -37,6 +37,7 @@ namespace Virtual3D.Core
         private int _cachedOverlayFps = int.MinValue;
         private string? _cachedFpsOverlayText;
         public double SplashElapsed => _splashElapsed;
+        public bool IsSplashActive => _isSplashActive;
 
         /// <summary>
         /// Editor 3D must submit after swapchain present. If SceneView records onto the
@@ -45,12 +46,25 @@ namespace Virtual3D.Core
         /// </summary>
         public static Action? AfterSwapchainPresent;
 
+        /// <summary>Standalone GamePlayer: resize to game resolution immediately before the project splash ends.</summary>
+        public Action? OnBeforeEndProjectSplash { get; set; }
+
+        /// <summary>Standalone GamePlayer: optional company video before the initial State (drawn on the swapchain).</summary>
+        public ProjectIntroVideoPlayer? ActiveIntroVideo { get; set; }
+
+        /// <summary>Invoked when <see cref="ActiveIntroVideo"/> finishes or is skipped.</summary>
+        public Action? OnStandaloneIntroFinished { get; set; }
+
+        /// <summary>Invoked after the project splash closes (standalone only).</summary>
+        public Action? OnProjectSplashEnded { get; set; }
+
         private Draw.Tex2D? _splashImage;
         private bool _isSplashActive = false;
         private bool _isSplashInitComplete = false;
         private bool _hasShownSplash = false;
         private double _splashElapsed = 0;
         private WindowState _preSplashState = WindowState.Maximized;
+        private bool _splashRestoresEditorChrome;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct MARGINS
@@ -231,6 +245,7 @@ namespace Virtual3D.Core
             Console.WriteLine("[Splash] Starting Splash Screen...");
             Virtual3D.Core.ResourceLoadTrace.SetSection("Splash");
             _preSplashState = WindowState;
+            _splashRestoresEditorChrome = true;
             _splashElapsed = 0;
             _isSplashInitComplete = false;
             _isSplashActive = true;
@@ -257,17 +272,76 @@ namespace Virtual3D.Core
                 Console.WriteLine($"[Splash] Warning: Could not center window: {ex.Message}");
             }
 
-            string imagePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor/splash.png");
+            string? imagePath = ProjectBuildBranding.ResolveSplashAbsolutePath();
+            if (string.IsNullOrEmpty(imagePath))
+                imagePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor/splash.png");
+
             Console.WriteLine($"[Splash] Loading image: {imagePath}");
 
             try
             {
-                _splashImage = new Draw.Tex2D(imagePath);
+                if (File.Exists(imagePath))
+                    _splashImage = new Draw.Tex2D(imagePath);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Splash] Exception loading splash.png: {ex.Message}");
+                Console.WriteLine($"[Splash] Exception loading splash: {ex.Message}");
             }
+        }
+
+        /// <summary>Standalone GamePlayer: brief splash from project branding before the first state.</summary>
+        public void StartProjectSplash(string? imagePath)
+        {
+            if (DisableSplash || string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+                return;
+            if (_isSplashActive || _hasShownSplash)
+                return;
+
+            Console.WriteLine($"[Splash] Project splash: {imagePath}");
+            try
+            {
+                BeginProjectSplash(new Draw.Tex2D(imagePath));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Splash] Project splash load failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>Standalone GamePlayer: splash from encoded image bytes (disk or VFS).</summary>
+        public void StartProjectSplash(byte[]? imageBytes)
+        {
+            if (DisableSplash || imageBytes == null || imageBytes.Length < 16)
+                return;
+            if (_isSplashActive || _hasShownSplash)
+                return;
+
+            Console.WriteLine($"[Splash] Project splash from bytes ({imageBytes.Length})");
+            try
+            {
+                BeginProjectSplash(new Draw.Tex2D(imageBytes));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Splash] Project splash bytes load failed: {ex.Message}");
+            }
+        }
+
+        private void BeginProjectSplash(Draw.Tex2D image)
+        {
+            _splashRestoresEditorChrome = false;
+            _splashElapsed = 0;
+            _isSplashInitComplete = false;
+            _isSplashActive = true;
+            _splashImage = image;
+        }
+
+        /// <summary>Call when standalone boot (engine + initial state) finished loading; allows splash to dismiss.</summary>
+        public void SignalProjectSplashBootComplete()
+        {
+            if (!_isSplashActive || _splashRestoresEditorChrome)
+                return;
+            _isSplashInitComplete = true;
         }
 
         public void EndSplash()
@@ -298,14 +372,26 @@ namespace Virtual3D.Core
                 catch (Exception ex) { Console.WriteLine($"[Splash] DX12 WaitIdle: {ex.Message}"); }
             }
 
+            if (!_splashRestoresEditorChrome)
+            {
+                try { OnBeforeEndProjectSplash?.Invoke(); }
+                catch (Exception ex) { Console.WriteLine($"[Splash] OnBeforeEndProjectSplash: {ex.Message}"); }
+
+                try { OnProjectSplashEnded?.Invoke(); }
+                catch (Exception ex) { Console.WriteLine($"[Splash] OnProjectSplashEnded: {ex.Message}"); }
+            }
+
             _splashImage?.Dispose();
             _splashImage = null;
 
             // Warm VRAM overlay off-thread before the first post-splash FPS draw.
             try { Virtual3D.Graphics.GpuVramMonitor.TryFormatOverlayLine(); } catch { }
 
-            WindowState = WindowState.Maximized;
-            WindowBorder = WindowBorder.Resizable;
+            if (_splashRestoresEditorChrome)
+            {
+                WindowState = WindowState.Maximized;
+                WindowBorder = WindowBorder.Resizable;
+            }
         }
 
         public void PushState(State state)
@@ -426,10 +512,11 @@ namespace Virtual3D.Core
 
                 bool skipRequested = KeyboardState.IsAnyKeyDown || MouseState.IsAnyButtonDown;
 
-                if ((_splashElapsed >= 10.0 || skipRequested) && _isSplashInitComplete)
-                {
+                bool standalone = ProjectInfo.IsStandaloneGamePlayer && !_splashRestoresEditorChrome;
+                bool canEnd = _isSplashInitComplete
+                    && (_splashElapsed >= 10.0 || skipRequested || (standalone && _splashElapsed >= 0.35));
+                if (canEnd)
                     EndSplashInternal();
-                }
 
                 // FPS Calculation
                 _fpsTimer += args.Time;
@@ -444,6 +531,17 @@ namespace Virtual3D.Core
                 EditorPerfSample.OnFrame(args.Time, _currentFps);
                 EditorProfilerCapture.OnFrame(args.Time, _currentFps);
                 return;
+            }
+
+            if (ProjectInfo.IsStandaloneGamePlayer && ActiveIntroVideo is { IsActive: true } intro)
+            {
+                intro.UpdateFromHost(this);
+                if (!intro.IsActive)
+                {
+                    ActiveIntroVideo = null;
+                    try { OnStandaloneIntroFinished?.Invoke(); }
+                    catch (Exception ex) { Console.WriteLine($"[IntroVideo] OnStandaloneIntroFinished: {ex.Message}"); }
+                }
             }
 
             // Cursor visibility is managed by Win32 (SystemCursor.ApplyForUi).
@@ -677,9 +775,14 @@ namespace Virtual3D.Core
                         Draw.Draw2D.SetDefaultEndSignal(swapchain.UiDrawFinishedSemaphore);
 
                     Profiler.BeginSampleIfCapturing("Window: RenderState");
-                    GetCurrentState()?.RenderState(args);
-                    if (asyncGamePresent && Draw.Draw2D.TakeDefaultEndSignalUsed())
-                        swapchainUiSignaled = true;
+                    bool drewStandaloneIntro = TryRenderStandaloneIntroVideo(
+                        asyncGamePresent, ref swapchainUiSignaled, swapchain, args);
+                    if (!drewStandaloneIntro)
+                    {
+                        GetCurrentState()?.RenderState(args);
+                        if (asyncGamePresent && Draw.Draw2D.TakeDefaultEndSignalUsed())
+                            swapchainUiSignaled = true;
+                    }
 
                     if (!ProjectInfo.IsStandaloneGamePlayer && ProjectInfo.Mode != EngineMode.Game)
                         FloatingWindowManager.Render();
@@ -760,6 +863,46 @@ namespace Virtual3D.Core
             if (!_isSplashActive)
                 NotificationManager.Render();
 
+        }
+
+        private bool TryRenderStandaloneIntroVideo(
+            bool asyncGamePresent,
+            ref bool swapchainUiSignaled,
+            Virtual3D.Vulkan.VulkanSwapchain swapchain,
+            FrameEventArgs args)
+        {
+            if (!ProjectInfo.IsStandaloneGamePlayer || ActiveIntroVideo is not { IsActive: true } intro)
+                return false;
+
+            var renderer = GameManager.Renderer;
+            if (renderer == null)
+                return false;
+
+            if (asyncGamePresent)
+                Draw.Draw2D.SetDefaultEndSignal(swapchain.UiDrawFinishedSemaphore);
+
+            try
+            {
+                renderer.Begin();
+                intro.Render(renderer, new Vector2(ClientSize.X, ClientSize.Y));
+                if (asyncGamePresent)
+                {
+                    renderer.End(signalSemaphore: swapchain.UiDrawFinishedSemaphore);
+                    swapchainUiSignaled = true;
+                    Draw.Draw2D.TakeDefaultEndSignalUsed();
+                }
+                else
+                {
+                    renderer.End();
+                }
+            }
+            finally
+            {
+                if (asyncGamePresent)
+                    Draw.Draw2D.SetDefaultEndSignal(default);
+            }
+
+            return true;
         }
 
         /// <summary>DX12 present path: HAL BeginFrame → UI/scene → EndFrame.</summary>

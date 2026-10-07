@@ -64,6 +64,36 @@ try {
             continue
         }
         $compiled++
+
+        # Lean deferred omits the pixel march; also emit the fat volumetric variant.
+        if ($source.Name -eq 'deferred_light_clustered.frag') {
+            $volOut = Join-Path $source.DirectoryName 'deferred_light_clustered_vol.frag.spv'
+            Write-ShaderLog "[ShadersVK] $($source.Name) -DVOLUMETRIC_PIXEL_MARCH=1 -> deferred_light_clustered_vol.frag.spv"
+            $volOutput = & $compiler '--target-env' 'spirv1.6' "-I$shaderDir" '-DVOLUMETRIC_PIXEL_MARCH=1' '-V' $source.FullName '-o' $volOut 2>&1
+            if ($volOutput) {
+                $volOutput | ForEach-Object { Add-Content -Path $logPath -Value $_ }
+            }
+            if ($LASTEXITCODE -ne 0) {
+                $failedShaders.Add("$($source.FullName) volumetric variant (exit $LASTEXITCODE)")
+            } else {
+                $compiled++
+            }
+        }
+
+        # Lean skybox omits froxel 5×5 upsample; vol variant composites shafts on sky.
+        if ($source.Name -eq 'skybox.frag') {
+            $volOut = Join-Path $source.DirectoryName 'skybox_vol.frag.spv'
+            Write-ShaderLog "[ShadersVK] $($source.Name) -DVOLUMETRIC_SKYBOX=1 -> skybox_vol.frag.spv"
+            $volOutput = & $compiler '--target-env' 'spirv1.6' "-I$shaderDir" '-DVOLUMETRIC_SKYBOX=1' '-V' $source.FullName '-o' $volOut 2>&1
+            if ($volOutput) {
+                $volOutput | ForEach-Object { Add-Content -Path $logPath -Value $_ }
+            }
+            if ($LASTEXITCODE -ne 0) {
+                $failedShaders.Add("$($source.FullName) volumetric variant (exit $LASTEXITCODE)")
+            } else {
+                $compiled++
+            }
+        }
     }
 
     Write-ShaderLog "[ShadersVK] Compiled $compiled shader(s) with $compiler"

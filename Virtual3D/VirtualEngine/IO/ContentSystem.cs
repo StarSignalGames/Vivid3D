@@ -45,23 +45,542 @@ namespace Virtual3D.IO
             string indexPath = Path.Combine(outputDir, "data.index");
             string logPath = Path.Combine(outputDir, "buildlog.txt");
 
+            // GamePlayer only loads packed .spv for custom materials — compile beside GLSL before pack.
+            EnsureProjectMaterialSpvMatchesSources(sourceDir);
+
             var packItems = BuildProjectPackItems(sourceDir, contentPath, indexPath);
 
             var buildLog = PackItemList(
                 packItems,
                 contentPath,
                 indexPath,
-                lastWriteFactory: item =>
-                {
-                    if (item.DataLess || string.IsNullOrEmpty(item.SourcePath) || !File.Exists(item.SourcePath))
-                        return DateTime.UtcNow.Ticks;
-                    return File.GetLastWriteTimeUtc(item.SourcePath).Ticks;
-                },
+                lastWriteFactory: GetPackItemLastWriteTicks,
                 payloadFactory: ReadProjectPackItemPayload,
                 options: options ?? ContentPackOptions.Plaintext,
                 onProgress: onProgress);
 
             WriteBuildLog(logPath, buildLog, outputDir, packItems.Count);
+        }
+
+        /// <summary>Result of an incremental content pack (Rebuild).</summary>
+        public sealed class IncrementalPackResult
+        {
+            public int Total { get; init; }
+            public int Reused { get; init; }
+            public int Rebuilt { get; init; }
+            public bool FellBackToFull { get; init; }
+            public string OutputDir { get; init; } = "";
+        }
+
+        /// <summary>
+        /// Incremental pack into an existing <paramref name="outputDir"/> that already has
+        /// <c>data.content</c> / <c>data.index</c>. Unchanged entries keep their bytes in place;
+        /// only changed/new payloads are written (overwrite slot, reuse holes, or append). The
+        /// index is rewritten. Falls back to a full <see cref="PackDirectory"/> when the old
+        /// pack is missing or incompatible (YPAK version / encrypt mode).
+        /// </summary>
+        public static IncrementalPackResult PackDirectoryIncremental(
+            string sourceDir,
+            string outputDir,
+            Action<int, int, string>? onProgress,
+            ContentPackOptions? options)
+        {
+            if (!Directory.Exists(outputDir))
+                Directory.CreateDirectory(outputDir);
+
+            EngineSettings.Load(sourceDir);
+            string settingsPath = Path.Combine(sourceDir, EngineSettings.FileName);
+            if (!File.Exists(settingsPath))
+                EngineSettings.Save(sourceDir);
+
+            ContentPackOptions packOptions = options ?? ContentPackOptions.Plaintext;
+            string contentPath = Path.Combine(outputDir, "data.content");
+            string indexPath = Path.Combine(outputDir, "data.index");
+            string logPath = Path.Combine(outputDir, "buildlog.txt");
+
+            int wantVersion = packOptions.Encrypt && packOptions.EncryptionKey != null
+                && packOptions.EncryptionKey.Length == ContentEncryption.KeySize
+                ? ContentEncryption.YpakVersionEncrypted
+                : ContentEncryption.YpakVersionPlain;
+
+            if (!TryLoadExistingPackIndex(indexPath, contentPath, wantVersion,
+                    out Dictionary<string, YpakEntry> oldEntries, out string? fallbackReason))
+            {
+                Console.WriteLine($"[ContentSystem] Incremental pack falling back to full pack: {fallbackReason}");
+                PackDirectory(sourceDir, outputDir, onProgress, packOptions);
+                var items = BuildProjectPackItems(sourceDir, contentPath, indexPath);
+                return new IncrementalPackResult
+                {
+                    Total = items.Count,
+                    Reused = 0,
+                    Rebuilt = items.Count,
+                    FellBackToFull = true,
+                    OutputDir = outputDir
+                };
+            }
+
+            EnsureProjectMaterialSpvMatchesSources(sourceDir);
+
+            var packItems = BuildProjectPackItems(sourceDir, contentPath, indexPath);
+            bool encrypt = wantVersion >= ContentEncryption.YpakVersionEncrypted;
+            byte[]? encryptionKey = encrypt ? packOptions.EncryptionKey : null;
+
+            long contentLength;
+            try
+            {
+                contentLength = new FileInfo(contentPath).Length;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ContentSystem] Incremental in-place failed ({ex.Message}); falling back to full pack.");
+                PackDirectory(sourceDir, outputDir, onProgress, packOptions);
+                return new IncrementalPackResult
+                {
+                    Total = packItems.Count,
+                    Reused = 0,
+                    Rebuilt = packItems.Count,
+                    FellBackToFull = true,
+                    OutputDir = outputDir
+                };
+            }
+
+            var newPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var kept = new Dictionary<string, YpakEntry>(StringComparer.OrdinalIgnoreCase);
+            var dirty = new List<(ProjectPackItem Item, long SourceWrite)>();
+            int reused = 0;
+
+            foreach (ProjectPackItem item in packItems)
+            {
+                string relativePath = item.RelativePath.Replace('\\', '/');
+                newPaths.Add(relativePath);
+                long sourceWrite = GetPackItemLastWriteTicks(item);
+
+                bool canReuse = oldEntries.TryGetValue(relativePath, out YpakEntry oldEntry)
+                    && oldEntry.LastWriteTime == sourceWrite
+                    && oldEntry.SizeOnDisk >= 0
+                    && oldEntry.Offset >= 0
+                    && oldEntry.Offset + (long)oldEntry.SizeOnDisk <= contentLength
+                    && (!oldEntry.IsEncrypted
+                        || (oldEntry.Nonce != null && oldEntry.Nonce.Length == ContentEncryption.NonceSize
+                            && oldEntry.Tag != null && oldEntry.Tag.Length == ContentEncryption.TagSize));
+
+                if (canReuse)
+                {
+                    kept[relativePath] = oldEntry;
+                    reused++;
+                }
+                else
+                {
+                    dirty.Add((item, sourceWrite));
+                }
+            }
+
+            // Free space from removed entries + slots about to be rewritten.
+            var free = new List<FreeRegion>();
+            foreach (var kv in oldEntries)
+            {
+                if (kv.Value.SizeOnDisk <= 0 || kv.Value.Offset < 0)
+                    continue;
+                if (kv.Value.Offset + (long)kv.Value.SizeOnDisk > contentLength)
+                    continue;
+                if (kept.ContainsKey(kv.Key))
+                    continue;
+                AddFreeRegion(free, kv.Value.Offset, kv.Value.SizeOnDisk);
+            }
+
+            var buildLog = new List<string>();
+            var finalByPath = new Dictionary<string, YpakEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in kept)
+                finalByPath[kv.Key] = kv.Value;
+
+            int rebuilt = 0;
+            string indexTmp = indexPath + ".tmp";
+            TryDeleteQuiet(indexTmp);
+
+            try
+            {
+                using (FileStream contentStream = new FileStream(
+                    contentPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+                {
+                    int dirtyDone = 0;
+                    int dirtyTotal = Math.Max(1, dirty.Count);
+                    onProgress?.Invoke(0, dirtyTotal, dirty.Count == 0 ? "(no content changes)" : "patching...");
+
+                    foreach (var (item, sourceWrite) in dirty)
+                    {
+                        dirtyDone++;
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        string relativePath = item.RelativePath.Replace('\\', '/');
+                        onProgress?.Invoke(dirtyDone, dirtyTotal, relativePath);
+
+                        StoredPayload cooked = CookStoredPayload(
+                            item, relativePath, packOptions, encrypt, encryptionKey);
+
+                        // Prefer overwriting the previous slot when the new blob fits.
+                        long writeOffset;
+                        bool usedOldSlot = false;
+                        if (oldEntries.TryGetValue(relativePath, out YpakEntry prev)
+                            && prev.SizeOnDisk >= cooked.Stored.Length
+                            && prev.Offset >= 0
+                            && prev.Offset + (long)prev.SizeOnDisk <= contentStream.Length)
+                        {
+                            writeOffset = prev.Offset;
+                            usedOldSlot = true;
+                            // Slot was reserved in the free list — claim it back, leave slack free.
+                            RemoveFreeRegionExact(free, prev.Offset, prev.SizeOnDisk);
+                            int slack = prev.SizeOnDisk - cooked.Stored.Length;
+                            if (slack > 0)
+                                AddFreeRegion(free, prev.Offset + cooked.Stored.Length, slack);
+                        }
+                        else
+                        {
+                            if (oldEntries.TryGetValue(relativePath, out YpakEntry relocating)
+                                && relocating.SizeOnDisk > 0)
+                            {
+                                // Already in free list from the removed/dirty pass.
+                            }
+
+                            if (cooked.Stored.Length == 0)
+                            {
+                                writeOffset = 0;
+                            }
+                            else if (TryAllocFreeRegion(free, cooked.Stored.Length, out writeOffset))
+                            {
+                                // allocated from hole
+                            }
+                            else
+                            {
+                                writeOffset = contentStream.Length;
+                                contentStream.SetLength(writeOffset + cooked.Stored.Length);
+                            }
+                        }
+
+                        if (cooked.Stored.Length > 0)
+                        {
+                            contentStream.Seek(writeOffset, SeekOrigin.Begin);
+                            contentStream.Write(cooked.Stored, 0, cooked.Stored.Length);
+                            if (!usedOldSlot && writeOffset + cooked.Stored.Length > contentStream.Length)
+                                contentStream.SetLength(writeOffset + cooked.Stored.Length);
+                        }
+
+                        sw.Stop();
+                        rebuilt++;
+                        string buildStatus = string.IsNullOrWhiteSpace(cooked.BuildStatus)
+                            ? "patched"
+                            : cooked.BuildStatus;
+                        buildLog.Add(FormatBuildLogLine(
+                            relativePath,
+                            cooked.OriginalLength,
+                            cooked.Stored.Length,
+                            sw.Elapsed.TotalMilliseconds,
+                            (cooked.Flags & ContentEncryption.FlagEncrypted) != 0,
+                            buildStatus));
+
+                        finalByPath[relativePath] = new YpakEntry
+                        {
+                            RelativePath = relativePath,
+                            Offset = cooked.Stored.Length == 0 ? 0 : writeOffset,
+                            SizeOnDisk = cooked.Stored.Length,
+                            OriginalSize = cooked.OriginalLength,
+                            Flags = cooked.Flags,
+                            LastWriteTime = sourceWrite,
+                            Nonce = cooked.Nonce,
+                            Tag = cooked.Tag,
+                        };
+                    }
+
+                    // Truncate trailing unused bytes when the last payloads shrank / moved.
+                    long maxEnd = 0;
+                    foreach (var e in finalByPath.Values)
+                    {
+                        if (e.SizeOnDisk <= 0)
+                            continue;
+                        long end = e.Offset + e.SizeOnDisk;
+                        if (end > maxEnd)
+                            maxEnd = end;
+                    }
+                    if (maxEnd > 0 && maxEnd < contentStream.Length)
+                        contentStream.SetLength(maxEnd);
+                }
+
+                // Rewrite index only (small); content was patched in place.
+                using (FileStream indexStream = new FileStream(indexTmp, FileMode.Create, FileAccess.Write))
+                using (BinaryWriter indexWriter = new BinaryWriter(indexStream, Encoding.UTF8))
+                {
+                    YpakIndexIO.WriteHeader(indexWriter, wantVersion, packItems.Count);
+                    foreach (ProjectPackItem item in packItems)
+                    {
+                        string relativePath = item.RelativePath.Replace('\\', '/');
+                        if (!finalByPath.TryGetValue(relativePath, out YpakEntry entry))
+                            throw new InvalidOperationException($"Missing packed entry for '{relativePath}'");
+                        YpakIndexIO.WriteEntry(indexWriter, entry, wantVersion);
+
+                        if (kept.ContainsKey(relativePath))
+                        {
+                            buildLog.Add(FormatBuildLogLine(
+                                relativePath,
+                                entry.OriginalSize,
+                                entry.SizeOnDisk,
+                                0,
+                                entry.IsEncrypted,
+                                "reused-inplace"));
+                        }
+                    }
+                }
+
+                ReplaceFile(indexTmp, indexPath);
+            }
+            catch (Exception ex)
+            {
+                TryDeleteQuiet(indexTmp);
+                Console.WriteLine(
+                    $"[ContentSystem] In-place patch failed ({ex.Message}); falling back to full pack.");
+                PackDirectory(sourceDir, outputDir, onProgress, packOptions);
+                return new IncrementalPackResult
+                {
+                    Total = packItems.Count,
+                    Reused = 0,
+                    Rebuilt = packItems.Count,
+                    FellBackToFull = true,
+                    OutputDir = outputDir
+                };
+            }
+
+            buildLog.Insert(0,
+                $"# incremental-inplace reused={reused} patched={rebuilt} total={packItems.Count}");
+            WriteBuildLog(logPath, buildLog, outputDir, packItems.Count);
+            EngineDiagnostics.LogVerbose(
+                $"[ContentSystem] Incremental in-place: reused={reused}, patched={rebuilt}, total={packItems.Count} -> {outputDir}");
+
+            return new IncrementalPackResult
+            {
+                Total = packItems.Count,
+                Reused = reused,
+                Rebuilt = rebuilt,
+                FellBackToFull = false,
+                OutputDir = outputDir
+            };
+        }
+
+        private readonly struct StoredPayload
+        {
+            public byte[] Stored { get; init; }
+            public int OriginalLength { get; init; }
+            public byte Flags { get; init; }
+            public byte[] Nonce { get; init; }
+            public byte[] Tag { get; init; }
+            public string? BuildStatus { get; init; }
+        }
+
+        private static StoredPayload CookStoredPayload(
+            ProjectPackItem item,
+            string relativePath,
+            ContentPackOptions packOptions,
+            bool encrypt,
+            byte[]? encryptionKey)
+        {
+            PayloadReadResult payloadResult = ReadProjectPackItemPayload(item);
+            byte[] payload = payloadResult.Payload ?? Array.Empty<byte>();
+            int originalLength = payload.Length;
+            string ext = Path.GetExtension(relativePath).ToLowerInvariant();
+
+            byte[] storedPayload;
+            bool compressed = false;
+            if (item.DataLess || payload.Length == 0)
+            {
+                storedPayload = Array.Empty<byte>();
+            }
+            else if (packOptions.Compress)
+            {
+                storedPayload = ContentEncryption.CompressIfBeneficial(payload, ext, out compressed);
+            }
+            else
+            {
+                storedPayload = payload;
+            }
+
+            byte flags = compressed ? ContentEncryption.FlagCompressed : (byte)0;
+            byte[] nonce = Array.Empty<byte>();
+            byte[] tag = Array.Empty<byte>();
+
+            if (encrypt && storedPayload.Length > 0)
+            {
+                var encrypted = ContentEncryption.Encrypt(storedPayload, relativePath, encryptionKey!);
+                storedPayload = encrypted.Ciphertext;
+                nonce = encrypted.Nonce;
+                tag = encrypted.Tag;
+                flags |= ContentEncryption.FlagEncrypted;
+            }
+
+            return new StoredPayload
+            {
+                Stored = storedPayload,
+                OriginalLength = originalLength,
+                Flags = flags,
+                Nonce = nonce,
+                Tag = tag,
+                BuildStatus = payloadResult.BuildStatus
+            };
+        }
+
+        private struct FreeRegion
+        {
+            public long Offset;
+            public int Size;
+        }
+
+        private static void AddFreeRegion(List<FreeRegion> free, long offset, int size)
+        {
+            if (size <= 0 || offset < 0)
+                return;
+
+            free.Add(new FreeRegion { Offset = offset, Size = size });
+            free.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+
+            // Merge adjacent / overlapping.
+            for (int i = 0; i < free.Count - 1;)
+            {
+                FreeRegion a = free[i];
+                FreeRegion b = free[i + 1];
+                long aEnd = a.Offset + a.Size;
+                if (b.Offset <= aEnd)
+                {
+                    long newEnd = Math.Max(aEnd, b.Offset + b.Size);
+                    free[i] = new FreeRegion { Offset = a.Offset, Size = (int)(newEnd - a.Offset) };
+                    free.RemoveAt(i + 1);
+                }
+                else
+                {
+                    i++;
+                }
+            }
+        }
+
+        private static void RemoveFreeRegionExact(List<FreeRegion> free, long offset, int size)
+        {
+            if (size <= 0)
+                return;
+
+            for (int i = 0; i < free.Count; i++)
+            {
+                FreeRegion r = free[i];
+                long rEnd = r.Offset + r.Size;
+                long cutEnd = offset + size;
+                if (cutEnd <= r.Offset || offset >= rEnd)
+                    continue;
+
+                free.RemoveAt(i);
+
+                // Left remainder
+                if (offset > r.Offset)
+                    AddFreeRegion(free, r.Offset, (int)(offset - r.Offset));
+                // Right remainder
+                if (cutEnd < rEnd)
+                    AddFreeRegion(free, cutEnd, (int)(rEnd - cutEnd));
+                return;
+            }
+        }
+
+        private static bool TryAllocFreeRegion(List<FreeRegion> free, int size, out long offset)
+        {
+            offset = 0;
+            if (size <= 0)
+                return false;
+
+            for (int i = 0; i < free.Count; i++)
+            {
+                FreeRegion r = free[i];
+                if (r.Size < size)
+                    continue;
+
+                offset = r.Offset;
+                free.RemoveAt(i);
+                int rem = r.Size - size;
+                if (rem > 0)
+                    AddFreeRegion(free, r.Offset + size, rem);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static long GetPackItemLastWriteTicks(ProjectPackItem item)
+        {
+            // Dataless stubs track the source image mtime so incremental rebuild can reuse them.
+            if (string.IsNullOrEmpty(item.SourcePath) || !File.Exists(item.SourcePath))
+                return item.DataLess ? 0L : DateTime.UtcNow.Ticks;
+            return File.GetLastWriteTimeUtc(item.SourcePath).Ticks;
+        }
+
+        private static bool TryLoadExistingPackIndex(
+            string indexPath,
+            string contentPath,
+            int wantVersion,
+            out Dictionary<string, YpakEntry> entries,
+            out string? fallbackReason)
+        {
+            entries = new Dictionary<string, YpakEntry>(StringComparer.OrdinalIgnoreCase);
+            fallbackReason = null;
+
+            if (!File.Exists(indexPath) || !File.Exists(contentPath))
+            {
+                fallbackReason = "missing data.content/data.index";
+                return false;
+            }
+
+            try
+            {
+                using var fs = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var br = new BinaryReader(fs, Encoding.UTF8);
+                var (version, fileCount) = YpakIndexIO.ReadHeader(br);
+                if (version != wantVersion)
+                {
+                    fallbackReason = $"YPAK version {version} != wanted {wantVersion}";
+                    return false;
+                }
+
+                for (int i = 0; i < fileCount; i++)
+                {
+                    var entry = YpakIndexIO.ReadEntry(br, version);
+                    entries[entry.RelativePath] = entry;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                fallbackReason = ex.Message;
+                entries.Clear();
+                return false;
+            }
+        }
+
+        private static void ReplaceFile(string sourceTemp, string destination)
+        {
+            if (File.Exists(destination))
+            {
+                try
+                {
+                    File.Replace(sourceTemp, destination, null);
+                    return;
+                }
+                catch
+                {
+                    File.Delete(destination);
+                }
+            }
+
+            File.Move(sourceTemp, destination);
+        }
+
+        private static void TryDeleteQuiet(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch { /* ignore */ }
         }
 
         private readonly struct ProjectPackItem
@@ -351,12 +870,34 @@ namespace Virtual3D.IO
         /// Recompile stale/missing SPIR-V beside GLSL sources before packing engine.content.
         /// Create Build / GamePlayer only load packed .spv — live editor compile does not help them.
         /// </summary>
-        private static void EnsurePackedSpvMatchesSources(string shadersDir)
+        private static void EnsurePackedSpvMatchesSources(string shadersDir) =>
+            EnsureGlslSpvBesideSources(shadersDir, logPrefix: "engine");
+
+        /// <summary>
+        /// Compile project custom-material GLSL (<c>.frag</c>/<c>.vert</c>/…) to sibling <c>.spv</c>
+        /// so Create Build packs them into <c>data.content</c> for GamePlayer.
+        /// </summary>
+        private static void EnsureProjectMaterialSpvMatchesSources(string projectDir)
         {
-            foreach (string src in Directory.GetFiles(shadersDir, "*.*", SearchOption.AllDirectories))
+            if (string.IsNullOrWhiteSpace(projectDir) || !Directory.Exists(projectDir))
+                return;
+            EnsureGlslSpvBesideSources(projectDir, logPrefix: "project material");
+        }
+
+        private static void EnsureGlslSpvBesideSources(string rootDir, string logPrefix)
+        {
+            foreach (string src in Directory.GetFiles(rootDir, "*.*", SearchOption.AllDirectories))
             {
                 string ext = Path.GetExtension(src);
                 if (ext is not (".vert" or ".frag" or ".comp" or ".task" or ".mesh" or ".rgen" or ".rchit" or ".rmiss" or ".rahit" or ".rint"))
+                    continue;
+
+                // Skip engine shader trees when scanning a whole project (handled separately).
+                string rel = src.Replace('\\', '/');
+                if (logPrefix.StartsWith("project", StringComparison.OrdinalIgnoreCase)
+                    && (rel.Contains("/ShadersVK/", StringComparison.OrdinalIgnoreCase)
+                        || rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
+                        || rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase)))
                     continue;
 
                 string spv = Path.Combine(Path.GetDirectoryName(src)!,
@@ -367,7 +908,7 @@ namespace Virtual3D.IO
                     continue;
 
                 string reason = missing ? "missing" : "stale";
-                Console.WriteLine($"[ContentSystem] Recompiling {reason} SPIR-V for {Path.GetFileName(src)}...");
+                Console.WriteLine($"[ContentSystem] Recompiling {reason} {logPrefix} SPIR-V for {Path.GetFileName(src)}...");
                 if (!Virtual3D.Draw.VulkanShaderCompiler.CompileShader(src, spv, out string errors))
                 {
                     Console.WriteLine($"[ContentSystem] WARNING: Failed to compile {src}: {errors}");
@@ -461,9 +1002,13 @@ namespace Virtual3D.IO
                     {
                         storedPayload = Array.Empty<byte>();
                     }
-                    else
+                    else if (options.Compress)
                     {
                         storedPayload = ContentEncryption.CompressIfBeneficial(payload, ext, out compressed);
+                    }
+                    else
+                    {
+                        storedPayload = payload;
                     }
 
                     byte flags = compressed ? ContentEncryption.FlagCompressed : (byte)0;
@@ -682,6 +1227,8 @@ namespace Virtual3D.IO
             ".fbx", ".obj", ".v3d", ".v3dmesh", ".pk3",
             // Textures / images / HDR (.tex sidecars are packed instead of png/jpg when present)
             ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".dds", ".hdr", ".exr",
+            // Project game cursor (static + engine-decoded animated)
+            ".ani", ".cur",
             // Audio / video
             ".wav", ".mp3", ".ogg", ".flac",
             ".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".wmv",

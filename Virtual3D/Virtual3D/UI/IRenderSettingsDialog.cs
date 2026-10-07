@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.UI;
 using VirtualEditor;
@@ -930,7 +931,10 @@ namespace VirtualEditor.UI
             _selectSceneMsaa.OnValueChanged = _ =>
             {
                 if (_selectSceneMsaa.SelectedValue is GameRenderer.MsaaQuality q)
+                {
                     GameRenderer.SceneMsaaQuality = q;
+                    EngineSettings.Current.SceneAntiAliasing = EngineSettings.FromMsaa(q);
+                }
                 InvalidateRenderer();
             };
             var overlayMsaaRow = AddEnumSelectorRow(performance, "Overlay MSAA", typeof(GameRenderer.MsaaQuality),
@@ -955,7 +959,10 @@ namespace VirtualEditor.UI
             _selectGameGuiMsaa.OnValueChanged = _ =>
             {
                 if (_selectGameGuiMsaa.SelectedValue is GameRenderer.MsaaQuality q)
+                {
                     GameRenderer.GameGuiMsaaQuality = q;
+                    EngineSettings.Current.GuiAntiAliasing = EngineSettings.FromMsaa(q);
+                }
                 InvalidateRenderer();
             };
             performance.AddChild(new TextLabel
@@ -992,8 +999,11 @@ namespace VirtualEditor.UI
             };
             _upscaleSelector.OnValueChanged = v =>
             {
-                if (GameRenderer.Current != null)
-                    GameRenderer.Current.Upscaling = (GameRenderer.UpScalingType)v;
+                if (GameRenderer.Current != null && v is GameRenderer.UpScalingType t)
+                {
+                    GameRenderer.Current.Upscaling = t;
+                    EngineSettings.Current.AiScaling = EngineSettings.FromUpscaling(t);
+                }
                 InvalidateRenderer();
             };
             upscaleRow.AddChild(_upscaleSelector);
@@ -1491,7 +1501,11 @@ namespace VirtualEditor.UI
         {
             _txtRenderScale.CommitPendingEdit();
             if (GameRenderer.Current != null)
-                GameRenderer.Current.RenderScale = (float)_txtRenderScale.Value;
+            {
+                float scale = (float)_txtRenderScale.Value;
+                GameRenderer.Current.RenderScale = scale;
+                EngineSettings.Current.RenderScale = scale;
+            }
             InvalidateRenderer();
         }
 

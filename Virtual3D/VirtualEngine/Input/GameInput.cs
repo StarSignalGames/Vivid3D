@@ -69,7 +69,7 @@ namespace Virtual3D.Input
         public static void SyncHostCursor(IStateHost? host)
         {
             if (host == null) return;
-            CursorState desired = IsGameMouseLocked ? CursorState.Grabbed : CursorState.Normal;
+            CursorState desired = GameCursorOverlay.DesiredHostCursorState();
             if (host.CursorState != desired)
                 host.CursorState = desired;
         }
@@ -352,6 +352,7 @@ namespace Virtual3D.Input
                     case "Jump": return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space);
                     case "Fire": return IsButtonDown((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
                     case "Interact": return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.E);
+                    case "ShowQuestPath": return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Q);
                     case "Sprint":
                         return IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
                             || IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
@@ -374,6 +375,7 @@ namespace Virtual3D.Input
                     case "Jump": return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space);
                     case "Fire": return IsButtonPressed((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
                     case "Interact": return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.E);
+                    case "ShowQuestPath": return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Q);
                     case "Sprint":
                         return IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
                             || IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift);
@@ -396,6 +398,7 @@ namespace Virtual3D.Input
                     case "Jump": return !IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.Space];
                     case "Fire": return IsButtonReleased((int)OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left);
                     case "Interact": return !IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.E) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.E];
+                    case "ShowQuestPath": return !IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Q) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.Q];
                     case "Sprint":
                         return (!IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift])
                             || (!IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift) && _prevKeys[(int)OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift]);

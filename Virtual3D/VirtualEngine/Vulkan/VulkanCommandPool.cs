@@ -7,6 +7,11 @@ namespace Virtual3D.Vulkan
     {
         private Draw.VulkanRTContext _ctx;
         private CommandPool _pool;
+        /// <summary>
+        /// VkCommandPool is not externally synchronized — allocate/free from the render
+        /// thread and ThreadPool texture uploads must not overlap (debug THREADING ERROR).
+        /// </summary>
+        private readonly object _lock = new object();
 
         public CommandPool Handle => _pool;
 
@@ -29,15 +34,30 @@ namespace Virtual3D.Vulkan
 
         public VulkanCommandBuffer AllocateCommandBuffer(CommandBufferLevel level = CommandBufferLevel.Primary)
         {
-            return new VulkanCommandBuffer(_ctx, this, level);
+            lock (_lock)
+                return new VulkanCommandBuffer(_ctx, this, level);
+        }
+
+        internal void FreeCommandBuffer(CommandBuffer commandBuffer)
+        {
+            if (commandBuffer.Handle == 0 || _pool.Handle == 0)
+                return;
+            lock (_lock)
+            {
+                var cb = commandBuffer;
+                _ctx.Vk.FreeCommandBuffers(_ctx.Device, _pool, 1, &cb);
+            }
         }
 
         public void Dispose()
         {
-            if (_pool.Handle != 0)
+            lock (_lock)
             {
-                _ctx.Vk.DestroyCommandPool(_ctx.Device, _pool, null);
-                _pool = default;
+                if (_pool.Handle != 0)
+                {
+                    _ctx.Vk.DestroyCommandPool(_ctx.Device, _pool, null);
+                    _pool = default;
+                }
             }
         }
     }
@@ -65,6 +85,7 @@ namespace Virtual3D.Vulkan
                 CommandBufferCount = 1
             };
 
+            // Caller (AllocateCommandBuffer) already holds _pool._lock.
             if (_ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out _commandBuffer) != Result.Success)
             {
                 throw new Exception("Failed to allocate command buffer.");
@@ -131,8 +152,8 @@ namespace Virtual3D.Vulkan
             if (_ownsCommandBuffer && _commandBuffer.Handle != 0)
             {
                 var cb = _commandBuffer;
-                _ctx.Vk.FreeCommandBuffers(_ctx.Device, _pool.Handle, 1, &cb);
                 _commandBuffer = default;
+                _pool?.FreeCommandBuffer(cb);
             }
         }
     }

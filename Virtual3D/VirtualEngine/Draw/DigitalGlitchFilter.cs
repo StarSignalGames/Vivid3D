@@ -76,6 +76,8 @@ namespace Virtual3D.Draw
         /// <summary>
         /// After the menu/logo has been drawn, capture that rect and blit it through
         /// the glitch shader if a burst is active. No-op between bursts.
+        /// Capture uses the current UI transform (incl. TDRotation / Test Project offset);
+        /// blit stays in that same local space so the tear matches the control.
         /// </summary>
         public void Apply(Draw2D renderer, Vector2 localPos, Vector2 localSize, float minIntensity = 0f)
         {
@@ -91,6 +93,8 @@ namespace Virtual3D.Draw
             if (!TryCapture(renderer, localPos, localSize) || _capture == null)
                 return;
 
+            // Local blit under the caller's transform (SMainMenu pushes button world matrix).
+            // Screen-space AABB blit mis-sizes/offsets under TDRotation + Test Project offset.
             renderer.DrawGlitched(
                 localPos, localSize, _capture,
                 env, _time, RgbSplit, BandCount, BlockPx);
@@ -143,27 +147,17 @@ namespace Virtual3D.Draw
 
         private bool TryCapture(Draw2D renderer, Vector2 localPos, Vector2 localSize)
         {
-            Vector2 p0 = renderer.ProjectToScreen(localPos.X, localPos.Y);
-            Vector2 p1 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y);
-            Vector2 p2 = renderer.ProjectToScreen(localPos.X, localPos.Y + localSize.Y);
-            Vector2 p3 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y + localSize.Y);
+            renderer.GetScreenPixelAabb(localPos, localSize, out Vector2 screenPos, out Vector2 screenSize);
 
-            float minX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
-            float minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
-            float maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
-            float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
-
-            int x = (int)MathF.Floor(minX);
-            int y = (int)MathF.Floor(minY);
-            int w = Math.Max(1, (int)MathF.Ceiling(maxX - minX));
-            int h = Math.Max(1, (int)MathF.Ceiling(maxY - minY));
-
-            int fbH = renderer.CurrentHeight;
-            if (fbH > 0)
-                y = fbH - y - h;
+            int x = (int)MathF.Floor(screenPos.X);
+            int y = (int)MathF.Floor(screenPos.Y);
+            int w = Math.Max(1, (int)MathF.Ceiling(screenSize.X));
+            int h = Math.Max(1, (int)MathF.Ceiling(screenSize.Y));
 
             _capture ??= new Tex2D();
-            return renderer.TryCaptureSwapchainRegion(x, y, w, h, _capture);
+            // Exact-size capture: IBlurBG buckets larger targets and maps content UVs; glitch
+            // samples UV 0–1, so a bucketed tex makes the tear look left/small.
+            return renderer.TryCaptureSwapchainRegion(x, y, w, h, _capture, allowBucket: false);
         }
 
         private static float Lerp(float a, float b, float t) => a + (b - a) * Math.Clamp(t, 0f, 1f);

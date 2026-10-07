@@ -1,21 +1,16 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Integrate blurred unshadowed inject; apply per-segment shadow occlusion in world space.
+// Integrate unshadowed inject (smooth cone). Pixel-rate soft shadows are applied
+// in deferred_light_clustered.frag via inject×shadow march — froxel umbras stay blocky.
+// Depth clamp still stops accumulation behind opaque surfaces.
 #include "volumetric_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) uniform samplerCube uShadowMaps[16];
-layout(set = 0, binding = 1) uniform sampler2D uShadowMaps2D[16];
-layout(std430, set = 1, binding = 0) readonly buffer LightBuffer { RTLight lights[]; };
-
 layout(set = 2, binding = 0, rgba16f) uniform image3D uIntegratedVolume;
 layout(set = 2, binding = 1) uniform sampler2D uDepthMap;
 layout(set = 2, binding = 2) uniform sampler3D uInjectVolume;
-layout(set = 2, binding = 3) uniform sampler2D uBlueNoise;
-
-#define VOLUMETRIC_HAS_BLUE_NOISE 1
 
 layout(push_constant) uniform Constants {
     mat4 uInverseProjection;
@@ -26,14 +21,12 @@ layout(push_constant) uniform Constants {
     float uFar;              // volumetric: scattering scale
     int uLightCount;
     vec2 uResolution;
-    vec2 uJitter;            // .y = shadowSoftness (contrast packed in uGridSize.y)
+    vec2 uJitter;
     layout(offset = 232) float uVolNear;
     layout(offset = 236) float uVolFar;
-    layout(offset = 240) ivec3 uGridSize; // .x=frame .y=contrast*100 .z=floor*1000
+    layout(offset = 240) ivec3 uGridSize;
     layout(offset = 252) int uFroxelGridZ;
 } push;
-
-#include "volumetric_lights.glsl"
 
 vec4 sampleInjectSegment(vec2 uv, float linearStart, float linearEnd, float linearMid) {
     float t0 = linearDepthToFroxelT(linearStart, push.uVolNear, push.uVolFar);
@@ -45,41 +38,21 @@ vec4 sampleInjectSegment(vec2 uv, float linearStart, float linearEnd, float line
     return (i0 + i1 + im) / 3.0;
 }
 
-float segmentOcclusion(vec2 uv, float linearStart, float linearEnd, float linearMid, ivec2 froxelCoord, int sliceZ) {
-    float contrast = float(push.uGridSize.y) * 0.01;
-    contrast = clamp(contrast, 0.5, 4.0);
-    float soft = clamp(push.uJitter.y, 0.0, 1.0);
-    float floorOcc = clamp(float(push.uGridSize.z) / 1000.0, 0.0, 0.15);
-    uint frameIndex = uint(max(push.uGridSize.x, 0));
-
-    // 5 stratified samples along the froxel Z slab (Halton + blue noise).
-    // More depth samples = smoother shaft interiors (Wronski / Frostbite advice).
-    float occSum = 0.0;
-    float occMin = 1.0;
-    const int N = 5;
-    for (int s = 0; s < N; s++) {
-        float h = volumetricHalton(frameIndex * 5u + uint(s) + 1u, 2u);
-        float bn = volumetricBlueNoise(froxelCoord + ivec2(s * 19, sliceZ), int(frameIndex), sliceZ + s);
-        float t = clamp((float(s) + mix(0.15, 0.85, bn)) / float(N), 0.05, 0.95);
-        t = mix(t, h, 0.35);
-        float z = mix(linearStart, linearEnd, t);
-        vec3 w = froxelViewToWorld(push.uInverseProjection, push.uInverseView, uv, z);
-        vec2 d = vec2(bn, fract(bn * 7.13 + float(s) * 0.17));
-        float o = volumetricOcclusionAt(w, push.uCamPos, push.uLightCount, push.uVolFar, d, soft, contrast, floorOcc);
-        occSum += o;
-        occMin = min(occMin, o);
-    }
-    float avg = occSum / float(N);
-    // Softness favors average (solid fill); low soft keeps sharper min for crisp shafts.
-    return mix(occMin, avg, mix(0.25, 0.85, soft));
-}
-
 void main() {
-    ivec2 grid = froxelGridXY(push.uResolution);
+    ivec3 volSize = imageSize(uIntegratedVolume);
+    ivec2 grid = volSize.xy;
     ivec2 froxelCoord = ivec2(gl_GlobalInvocationID.xy);
     if (froxelCoord.x >= grid.x || froxelCoord.y >= grid.y) return;
 
     vec2 uv = (vec2(froxelCoord.xy) + vec2(0.5)) / vec2(grid);
+
+    float rawDepth = textureLod(uDepthMap, uv, 0.0).r;
+    float sceneZ = push.uVolFar;
+    if (rawDepth < 0.999999) {
+        vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        vec4 depthView = push.uInverseProjection * vec4(ndc, rawDepth, 1.0);
+        sceneZ = max(-depthView.z / max(depthView.w, 1e-6), push.uVolNear + 0.01);
+    }
 
     float logNear = log(push.uVolNear);
     float logFar  = log(push.uVolFar);
@@ -89,12 +62,10 @@ void main() {
     float accumTransmittance = 1.0;
     float scatterScale = max(push.uFar, 0.05);
 
-    // Do not stop the ray on the cell-center depth. That one sample is a mesh for
-    // some pixels in the cell and sky for others, which is the low-res silhouette.
-    // Each slice stores the integral up to that slice; the pixel samples its own depth.
-    for (int z = 0; z < push.uFroxelGridZ; z++) {
-        float nextZ = exp(logNear + (float(z + 1) / float(push.uFroxelGridZ)) * (logFar - logNear));
-        float visibleEnd = nextZ;
+    int sliceCount = min(push.uFroxelGridZ, volSize.z);
+    for (int z = 0; z < sliceCount; z++) {
+        float nextZ = exp(logNear + (float(z + 1) / float(sliceCount)) * (logFar - logNear));
+        float visibleEnd = min(nextZ, sceneZ);
         float visibleDs = max(0.0, visibleEnd - lastZ);
 
         vec3 voxelScattering = vec3(0.0);
@@ -103,12 +74,12 @@ void main() {
         if (visibleDs > 0.0) {
             float midLinearZ = lastZ + visibleDs * 0.5;
             vec4 inject = sampleInjectSegment(uv, lastZ, visibleEnd, midLinearZ);
-            float occ = segmentOcclusion(uv, lastZ, visibleEnd, midLinearZ, froxelCoord, z);
 
             float sigmaT = inject.a * visibleDs;
             float sliceT = exp(-sigmaT);
 
-            vec3 S = inject.rgb * scatterScale * occ;
+            // Inject.rgb is unshadowed + temporally smoothed (shadows at composite).
+            vec3 S = inject.rgb * scatterScale;
             voxelScattering = S * (1.0 - sliceT) / max(inject.a, 1e-4);
             sampleExtinction = sigmaT;
         }

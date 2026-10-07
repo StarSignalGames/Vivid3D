@@ -25,8 +25,11 @@ namespace VirtualEditor.Runtime
         private Assembly? _compiledAssembly;
         private Assembly? _previousScriptAssembly;
         private bool _isFirstFrame = true;
+        private State? _pendingInitialState;
+        private readonly ProjectIntroVideoPlayer _intro = new();
 
-        public bool IsRunning => _stateStack.Count > 0;
+        public bool IsIntroPlaying => _intro.IsActive;
+        public bool IsRunning => _stateStack.Count > 0 || _intro.IsActive || _pendingInitialState != null;
         public string StatusMessage { get; private set; } = "";
 
         // IStateHost implementation
@@ -72,12 +75,20 @@ namespace VirtualEditor.Runtime
         {
             Stop();
             _isFirstFrame = true;
+            _pendingInitialState = null;
+            _intro.Dispose();
             // Same project re-run (path unchanged) still needs a blank register for a fresh session.
             Register.Clear();
             ProjectInfo.CurrentRunMode = RunMode.Playing;
+            ProjectInfo.UseProjectGameCursor = true;
             // Default to GUI until we know the state type; GameState switches to Game below.
             Virtual3D.Input.GameInput.SuppressHostCursorGrab = true;
             Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, this);
+
+            // Open scene may still hold material CPU mirrors (Mode=Editor). Drop them now —
+            // GPU images stay; Test Project menus must not inherit multi-GB Working Sets.
+            try { Virtual3D.Core.ResourceManager.ReleaseRetainedTextureCpuPixels(); }
+            catch { /* ignore */ }
 
             // Ensure isolated renderer is ready
             if (_renderer == null)
@@ -158,6 +169,14 @@ namespace VirtualEditor.Runtime
                 // Sync renderer early so InitState can use it
                 GameManager.Renderer = _renderer;
                 Virtual3D.Core.GameManager.StateHost = this;
+
+                if (_intro.TryBegin(ProjectSettings.Current.IntroVideoPath, projectDir))
+                {
+                    _pendingInitialState = state;
+                    StatusMessage = "Playing company video (click to skip)";
+                    Console.WriteLine($"[GameRunner] Intro video before: {initialClassName}");
+                    return true;
+                }
 
                 PushState(state);
 
@@ -336,29 +355,56 @@ namespace VirtualEditor.Runtime
 
             args = new FrameEventArgs(dt);
             ThemeMusic.Update((float)args.Time);
+
+            if (_intro.IsActive)
+            {
+                _intro.UpdateFromHost(this);
+                if (!_intro.IsActive && _pendingInitialState != null)
+                {
+                    var pending = _pendingInitialState;
+                    _pendingInitialState = null;
+                    PushState(pending);
+                    CurrentFont = Virtual3D.UI.GameUI.CurrentFont;
+                    CurrentTheme = Virtual3D.UI.GameUI.CurrentTheme;
+                    StatusMessage = $"Running: {pending.GetType().Name}";
+                }
+
+                return;
+            }
+
             GetCurrentState()?.UpdateState(args);
         }
 
         public void Render(Draw2D renderer)
         {
-            var state = GetCurrentState();
-            if (state == null) return;
-
-            // Ensure GameManager is using the correct renderer for this preview
             GameManager.Renderer = renderer;
 
-            // The state renders its own content (including UI, shadows, etc.)
+            if (_intro.IsActive)
+            {
+                renderer.Begin();
+                _intro.Render(renderer, new Vector2(renderer.ScreenWidth, renderer.ScreenHeight));
+                renderer.End();
+                return;
+            }
+
+            var state = GetCurrentState();
+            if (state == null)
+                return;
+
             state.RenderState(args: new FrameEventArgs(0));
         }
 
         public void Stop()
         {
+            _intro.Dispose();
+            _pendingInitialState = null;
             ThemeMusic.StopImmediate();
             Virtual3D.World.CineAudioTrack.StopAllActive();
             Virtual3D.World.CineVideoTrack.StopAllActive();
             Virtual3D.World.CineScreenColorTrack.StopAllActive();
             Virtual3D.World.CineTextTrack.StopAllActive();
             ProjectInfo.CurrentRunMode = RunMode.Stopped;
+            ProjectInfo.UseProjectGameCursor = false;
             Virtual3D.Input.GameInput.SuppressHostCursorGrab = false;
             Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, _window);
             Virtual3D.Core.GameManager.StateHost = _window;

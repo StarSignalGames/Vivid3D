@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Tasks;
 using Virtual3D.World;
 using Virtual3D.World.Modifiers;
 using Virtual3D.Core;
@@ -199,8 +201,8 @@ namespace Virtual3D.Core
             public int OverlayMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
             /// <summary>Editor chrome GUI MSAA (Vulkan). Default Off.</summary>
             public int EditorGuiMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
-            /// <summary>Game/play chrome GUI MSAA (Vulkan). Default X4.</summary>
-            public int GameGuiMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.X4;
+            /// <summary>Game/play chrome GUI MSAA (Vulkan). Default Off.</summary>
+            public int GameGuiMsaaQuality { get; set; } = (int)GameRenderer.MsaaQuality.Off;
             public bool EnableCinematicSSR { get; set; }
             public bool EnableGtao { get; set; }
             public float GtaoRadius { get; set; } = 1.25f;
@@ -1847,7 +1849,10 @@ namespace Virtual3D.Core
                 });
 
                 var loadedRoots = new List<GraphNode>(scene.Roots.Count);
-                ReportProgress(options, 0.18f, "Loading resources...");
+                ReportProgress(options, 0.18f, "Preloading meshes...");
+                PrewarmUniqueModels(scene.Roots, options);
+
+                ReportProgress(options, 0.28f, "Loading resources...");
                 foreach (var nodeData in scene.Roots)
                     loadedRoots.Add(DeserializeNode(nodeData));
 
@@ -2543,6 +2548,7 @@ namespace Virtual3D.Core
                 data.Properties["OuterAngle"] = light.OuterAngle;
                 data.Properties["CastShadows"] = light.CastShadows;
                 data.Properties["HasSpecular"] = light.HasSpecular;
+                data.Properties["ShadowQuality"] = light.ShadowQuality.ToString();
                 data.Properties["ShadowResolution"] = light.ShadowResolution;
                 data.Properties["ShadowBias"] = light.ShadowBias;
                 data.Properties["SourceRadius"] = light.SourceRadius;
@@ -3605,7 +3611,17 @@ namespace Virtual3D.Core
                             comp.OuterAngle = GetPropFloat(data.Properties, "OuterAngle", legacySpotAngle > 0 ? legacySpotAngle : 35.0f);
                             comp.CastShadows = GetPropBool(data.Properties, "CastShadows", true);
                             comp.HasSpecular = GetPropBool(data.Properties, "HasSpecular", true);
-                            comp.ShadowResolution = GetPropInt(data.Properties, "ShadowResolution", 4096);
+                            if (data.Properties.TryGetValue("ShadowQuality", out var qualityObj)
+                                && Enum.TryParse(qualityObj?.ToString(), ignoreCase: true, out LightShadowQuality quality))
+                            {
+                                comp.ShadowQuality = quality;
+                            }
+                            else
+                            {
+                                // Legacy scenes: snap stored pixel size to nearest quality tier (default Mid=2K).
+                                int legacyRes = GetPropInt(data.Properties, "ShadowResolution", LightShadowQualityUtil.MidPixels);
+                                comp.ShadowResolution = legacyRes;
+                            }
                             comp.ShadowBias = GetPropFloat(data.Properties, "ShadowBias", 0.005f);
                             comp.SourceRadius = GetPropFloat(data.Properties, "SourceRadius", 0.0f);
                             comp.EnableVolumetric = GetPropBool(data.Properties, "EnableVolumetric", true);
@@ -4076,26 +4092,97 @@ namespace Virtual3D.Core
                 comp.Material = ResolveDefaultMaterialFromModel(model, validIdx) ?? new MaterialPBR();
         }
 
-        private static ImportedModel? TryLoadModelForScene(string modelPath)
+        /// <summary>
+        /// Parallel-prewarm unique ModelPaths into the shared model cache (modern dependency fan-out).
+        /// Scene StaticMesh instances then bind mesh/material handles without per-instance hierarchy clones.
+        /// </summary>
+        private static void PrewarmUniqueModels(List<NodeData> roots, SceneLoadOptions? options)
         {
-            var model = ResourceManager.LoadModel(modelPath);
+            if (options?.GraphOnly == true || roots == null || roots.Count == 0)
+                return;
+
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CollectModelPaths(roots, paths);
+            if (paths.Count == 0)
+                return;
+
+            var sw = Stopwatch.StartNew();
+            var list = paths.ToList();
+            Parallel.ForEach(
+                list,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) },
+                path =>
+                {
+                    try { ResolveSharedModelForScene(path); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[SceneSerializer] Prewarm '{path}': {ex.Message}");
+                    }
+                });
+
+            Console.WriteLine(
+                $"[SceneSerializer] Prewarmed {list.Count} unique model(s) in {sw.Elapsed.TotalMilliseconds:F0}ms");
+        }
+
+        private static void CollectModelPaths(List<NodeData> nodes, HashSet<string> paths)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.Components != null)
+                {
+                    foreach (var comp in node.Components)
+                    {
+                        if (comp?.Properties == null) continue;
+                        if (!comp.Properties.TryGetValue("ModelPath", out var mp) || mp == null)
+                            continue;
+                        string path = mp is JsonElement je
+                            ? (je.ValueKind == JsonValueKind.String ? je.GetString() ?? "" : je.ToString())
+                            : mp.ToString() ?? "";
+                        if (string.IsNullOrWhiteSpace(path) || IsV3dPath(path))
+                            continue;
+                        paths.Add(path);
+                    }
+                }
+
+                if (node.Children != null && node.Children.Count > 0)
+                    CollectModelPaths(node.Children, paths);
+
+                if (node.MeshAttachments != null)
+                {
+                    foreach (var att in node.MeshAttachments)
+                    {
+                        if (att?.Node != null)
+                            CollectModelPaths(new List<NodeData> { att.Node }, paths);
+                    }
+                }
+            }
+        }
+
+        private static ImportedModel? TryLoadModelForScene(string modelPath)
+            => ResolveSharedModelForScene(modelPath);
+
+        private static ImportedModel? ResolveSharedModelForScene(string modelPath)
+        {
+            var model = ResourceManager.GetSharedModel(modelPath);
             if (model != null) return model;
 
             if (string.IsNullOrEmpty(_currentSceneDirectory))
-                return null;
+                return TryProjectRelativeShared(modelPath);
 
             string sceneRelative = Path.Combine(_currentSceneDirectory, modelPath).Replace('\\', '/');
-            model = ResourceManager.LoadModel(sceneRelative);
+            model = ResourceManager.GetSharedModel(sceneRelative);
             if (model != null)
                 return model;
 
-            if (!string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
-            {
-                string projectRelative = Path.Combine(ProjectInfo.CurrentProjectPath, modelPath).Replace('\\', '/');
-                return ResourceManager.LoadModel(projectRelative);
-            }
+            return TryProjectRelativeShared(modelPath);
+        }
 
-            return null;
+        private static ImportedModel? TryProjectRelativeShared(string modelPath)
+        {
+            if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+                return null;
+            string projectRelative = Path.Combine(ProjectInfo.CurrentProjectPath, modelPath).Replace('\\', '/');
+            return ResourceManager.GetSharedModel(projectRelative);
         }
 
         private static void ApplySkeletalMeshReference(

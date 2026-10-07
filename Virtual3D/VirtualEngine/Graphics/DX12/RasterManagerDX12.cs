@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.ECS;
 using Virtual3D.Graphics;
@@ -1249,7 +1250,9 @@ namespace Virtual3D.Graphics.DX12
 
                 if (l.CastShadows && shadowIdx >= 0)
                 {
-                    uint res = (uint)Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192);
+                    uint res = (uint)EngineSettings.ResolveShadowMapPixels(
+                        l.Type,
+                        l.ShadowResolution > 0 ? l.ShadowResolution : 1024);
                     Vector3 lightDir = l.Direction.LengthSquared > 1e-6f ? Vector3.Normalize(l.Direction) : -Vector3.UnitZ;
                     Vector3 up = Math.Abs(Vector3.Dot(lightDir, Vector3.UnitY)) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
                     float range = Math.Max(l.Range, 50f);
@@ -1270,8 +1273,10 @@ namespace Virtual3D.Graphics.DX12
                     }
                     else if (l.Type == Light3DType.Directional && GameRenderer.EnableDirectionalCSM)
                     {
-                        uint atlas = 4096u;
-                        res = (uint)Math.Clamp((int)Math.Max(res, atlas), 4096, 4096);
+                        res = (uint)Math.Clamp(
+                            (int)res,
+                            LightShadowQualityUtil.RetroPixels,
+                            LightShadowQualityUtil.UltraPixels);
                         invRes = 1f / res;
                         RecordDirectionalCsm(cmd, registry, shadowIdx, res, lightDir, up, zR, near, far);
                         shadowView = _csmCpu[shadowIdx].CascadeViewProj0;

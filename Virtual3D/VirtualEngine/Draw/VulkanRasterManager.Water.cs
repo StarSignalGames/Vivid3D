@@ -354,7 +354,8 @@ namespace Virtual3D.Draw
                 cull: Virtual3D.Graphics.CullMode.None,
                 colorBlends: [Virtual3D.Graphics.BlendState.Opaque],
                 depthCompare: Virtual3D.Graphics.CompareOp.Less,
-                hasDepthAttachment: true);
+                hasDepthAttachment: true,
+                dynamicDepthCull: true);
 
             _halWaterPlanarLight = CreateGraphicsPipeline(
                 vertCode, fragCode, layouts, 1,
@@ -364,7 +365,8 @@ namespace Virtual3D.Draw
                 cull: Virtual3D.Graphics.CullMode.None,
                 colorBlends: [Virtual3D.Graphics.BlendState.Additive],
                 depthCompare: Virtual3D.Graphics.CompareOp.LessOrEqual,
-                hasDepthAttachment: true);
+                hasDepthAttachment: true,
+                dynamicDepthCull: true);
         }
 
         private void EnsureWaterPlanarResources()

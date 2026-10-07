@@ -662,13 +662,13 @@ namespace Virtual3D.World
                 {
                     _blurRt?.Dispose();
                     _blurRt = new Tex2D();
-                    _blurRt.EnsureGpuColorTarget((uint)rtW, (uint)rtH);
+                    _blurRt.EnsureGpuColorTarget((uint)rtW, (uint)rtH, renderer.CurrentColorFormat);
                     _blurRtW = rtW;
                     _blurRtH = rtH;
                 }
                 else
                 {
-                    _blurRt.EnsureGpuColorTarget((uint)rtW, (uint)rtH);
+                    _blurRt.EnsureGpuColorTarget((uint)rtW, (uint)rtH, renderer.CurrentColorFormat);
                 }
 
                 if (_blurRt.VulkanTexture == null)

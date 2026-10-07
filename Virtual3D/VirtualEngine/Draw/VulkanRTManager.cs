@@ -410,6 +410,11 @@ namespace Virtual3D.Draw
         private Fence[] _postProcessFences = new Fence[2];
         public Fence[] PostProcessFences => _postProcessFences;
         private Fence _oneTimeCommandFence;
+        /// <summary>
+        /// Serializes all host use of <see cref="_oneTimeCommandFence"/> (wait/reset/submit).
+        /// Must not hold <see cref="VulkanRTContext.QueueLock"/> across the long waits.
+        /// </summary>
+        private readonly object _oneTimeCommandLock = new();
         [ThreadStatic] private static CommandBuffer? t_recordingOneTimeCmd;
 
         /// <summary>Frame timeline semaphore — UI and upscalers wait on monotonic values, not binary re-signals.</summary>
@@ -427,6 +432,16 @@ namespace Virtual3D.Draw
         private readonly object _textureLock = new object();
         private readonly object _meshLock = new object();
         private int _mainThreadId;
+        /// <summary>Set before GPU teardown — blocks new bindless imports (exit/teardown).</summary>
+        public bool IsDisposing { get; private set; }
+
+        /// <summary>Mark this RT dead for imports before waits/rebinds during SceneView exit.</summary>
+        public void BeginDispose()
+        {
+            IsDisposing = true;
+            _pendingImports.Clear();
+            while (_pendingMainThreadActions.TryDequeue(out _)) { }
+        }
         private readonly System.Collections.Concurrent.ConcurrentDictionary<Tex2D, int> _pendingImports = new System.Collections.Concurrent.ConcurrentDictionary<Tex2D, int>();
         private readonly System.Collections.Concurrent.ConcurrentQueue<Mesh> _pendingMeshInvalidations = new System.Collections.Concurrent.ConcurrentQueue<Mesh>();
         private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _pendingMainThreadActions = new System.Collections.Concurrent.ConcurrentQueue<Action>();
@@ -511,16 +526,15 @@ namespace Virtual3D.Draw
 
         public const int FroxelMinWidth = 320;
         public const int FroxelMinHeight = 180;
-        public const int FroxelMaxWidth = 640;
-        public const int FroxelMaxHeight = 360;
+        public const int FroxelMaxWidth = 960;
+        public const int FroxelMaxHeight = 540;
         public const int FroxelDepthHigh = 128;
         public const int FroxelDepthMedium = 64;
         /// <summary>
-        /// Active froxel Z slices. Temporal on (default) uses the cheaper 64-slice grid;
-        /// temporal off keeps the denser 128-slice single-frame resolve.
+        /// Active froxel Z slices. Always use the dense grid — temporal EMA needs
+        /// enough Z samples for Halton to dissolve slice banding (Hillaire / Godot).
         /// </summary>
-        public static int FroxelDepth =>
-            GameRenderer.EnableVolumetricTemporal ? FroxelDepthMedium : FroxelDepthHigh;
+        public static int FroxelDepth => FroxelDepthHigh;
 
         public const float VolNear = 0.5f;
         /// <summary>
@@ -540,8 +554,9 @@ namespace Virtual3D.Draw
 
         public static void ComputeFroxelDimensions(int renderWidth, int renderHeight, out int width, out int height)
         {
-            // Temporal fills history — prefer coarser XY (÷8) vs single-frame ÷4.
-            int div = GameRenderer.EnableVolumetricTemporal ? 8 : 4;
+            // ÷2 for smooth cone edges (÷4 looked blocky even with blur/temporal).
+            // Caps keep 4K from allocating a full half-res volume.
+            const int div = 2;
             width = Math.Clamp((renderWidth + div - 1) / div, FroxelMinWidth, FroxelMaxWidth);
             height = Math.Clamp((renderHeight + div - 1) / div, FroxelMinHeight, FroxelMaxHeight);
         }
@@ -590,12 +605,26 @@ namespace Virtual3D.Draw
         public int PostProcessFrameIndex { get; private set; }
 
         /// <summary>Stable linear-depth mip0 for the current PP slot (Bloom sky reject).</summary>
+        /// <remarks>
+        /// Never falls back to live <see cref="MainLinearDepthView"/> — overlapped raster can
+        /// clear that image under the PP CB and make bloom/sky-reject flicker on/off.
+        /// </remarks>
         public ImageView PostProcessLinearDepthView
         {
             get
             {
                 int i = PostProcessFrameIndex & 1;
-                return _ppLinearDepthValid[i] ? _ppLinearDepthView[i] : _renderLinearDepthView;
+                return _ppLinearDepthValid[i] ? _ppLinearDepthView[i] : default;
+            }
+        }
+
+        /// <summary>True when <see cref="PostProcessLinearDepthView"/> holds a frozen mip0 for this PP slot.</summary>
+        public bool HasPostProcessLinearDepthSnapshot
+        {
+            get
+            {
+                int i = PostProcessFrameIndex & 1;
+                return _ppLinearDepthValid[i] && _ppLinearDepthView[i].Handle != 0;
             }
         }
         public Image MainNormalImage => _renderNormalImage;
@@ -880,69 +909,88 @@ namespace Virtual3D.Draw
             if (_mainSdrColorImage.Handle == 0 || _width <= 0 || _height <= 0)
                 return;
 
-            // Copy whatever the UI is presenting — with TSR that is the display-res upscale output.
-            var srcImage = PresentImage;
-            uint srcW = (uint)Math.Max(1, PresentWidth);
-            uint srcH = (uint)Math.Max(1, PresentHeight);
-            EnsureUiStableSdrImage(srcW, srcH, PresentImageFormat);
-
-            ExecuteOneTimeCommands(cmd =>
+            // Ensure+copy under the one-time lock so resize/DestroyUiStableSdr cannot free the
+            // destination (or swap PresentImage) between allocate and QueueSubmit.
+            lock (_oneTimeCommandLock)
             {
-                var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
-                var barriers = stackalloc ImageMemoryBarrier[2];
-                barriers[0] = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    OldLayout = ImageLayout.General,
-                    NewLayout = ImageLayout.TransferSrcOptimal,
-                    Image = srcImage,
-                    SubresourceRange = range,
-                    SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit,
-                    DstAccessMask = AccessFlags.TransferReadBit
-                };
-                barriers[1] = new ImageMemoryBarrier
-                {
-                    SType = StructureType.ImageMemoryBarrier,
-                    OldLayout = ImageLayout.Undefined,
-                    NewLayout = ImageLayout.TransferDstOptimal,
-                    Image = _uiStableSdrImage,
-                    SubresourceRange = range,
-                    SrcAccessMask = AccessFlags.None,
-                    DstAccessMask = AccessFlags.TransferWriteBit
-                };
-                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+                var srcImage = PresentImage;
+                if (srcImage.Handle == 0)
+                    return;
 
-                var region = new ImageCopy
-                {
-                    SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                    DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-                    Extent = new Extent3D(srcW, srcH, 1)
-                };
-                _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.TransferSrcOptimal,
-                    _uiStableSdrImage, ImageLayout.TransferDstOptimal, 1, &region);
+                uint srcW = (uint)Math.Max(1, PresentWidth);
+                uint srcH = (uint)Math.Max(1, PresentHeight);
+                EnsureUiStableSdrImage(srcW, srcH, PresentImageFormat);
+                if (_uiStableSdrImage.Handle == 0)
+                    return;
 
-                barriers[0] = new ImageMemoryBarrier
+                var dstImage = _uiStableSdrImage;
+                ExecuteOneTimeCommands(cmd =>
                 {
-                    SType = StructureType.ImageMemoryBarrier,
-                    OldLayout = ImageLayout.TransferSrcOptimal,
-                    NewLayout = ImageLayout.General,
-                    Image = srcImage,
-                    SubresourceRange = range,
-                    SrcAccessMask = AccessFlags.TransferReadBit,
-                    DstAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit
-                };
-                barriers[1] = new ImageMemoryBarrier
+                    var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+                    var barriers = stackalloc ImageMemoryBarrier[2];
+                    // Present targets stay in GENERAL (tonemap/upscale). Do not bounce through
+                    // TransferSrc/Dst — unified-layout barriers collapse those to GENERAL while
+                    // CmdCopyImage still named Transfer*, which trips layout validation.
+                    barriers[0] = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.General,
+                        NewLayout = ImageLayout.General,
+                        Image = srcImage,
+                        SubresourceRange = range,
+                        SrcAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit,
+                        DstAccessMask = AccessFlags.TransferReadBit
+                    };
+                    barriers[1] = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.Undefined,
+                        NewLayout = ImageLayout.General,
+                        Image = dstImage,
+                        SubresourceRange = range,
+                        SrcAccessMask = AccessFlags.None,
+                        DstAccessMask = AccessFlags.TransferWriteBit
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+
+                    var region = new ImageCopy
+                    {
+                        SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                        DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                        Extent = new Extent3D(srcW, srcH, 1)
+                    };
+                    _ctx.Vk.CmdCopyImage(cmd, srcImage, ImageLayout.General,
+                        dstImage, ImageLayout.General, 1, &region);
+
+                    barriers[0] = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.General,
+                        NewLayout = ImageLayout.General,
+                        Image = srcImage,
+                        SubresourceRange = range,
+                        SrcAccessMask = AccessFlags.TransferReadBit,
+                        DstAccessMask = AccessFlags.ColorAttachmentWriteBit | AccessFlags.ShaderWriteBit | AccessFlags.ShaderReadBit
+                    };
+                    barriers[1] = new ImageMemoryBarrier
+                    {
+                        SType = StructureType.ImageMemoryBarrier,
+                        OldLayout = ImageLayout.General,
+                        NewLayout = ImageLayout.General,
+                        Image = dstImage,
+                        SubresourceRange = range,
+                        SrcAccessMask = AccessFlags.TransferWriteBit,
+                        DstAccessMask = AccessFlags.ShaderReadBit
+                    };
+                    VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
+                });
+
+                if (_uiStableSdrTex?.VulkanTexture != null)
                 {
-                    SType = StructureType.ImageMemoryBarrier,
-                    OldLayout = ImageLayout.TransferDstOptimal,
-                    NewLayout = ImageLayout.General,
-                    Image = _uiStableSdrImage,
-                    SubresourceRange = range,
-                    SrcAccessMask = AccessFlags.TransferWriteBit,
-                    DstAccessMask = AccessFlags.ShaderReadBit
-                };
-                VulkanSync.SubmitBarriers(_ctx.Vk, cmd, 0, 0, null, 0, null, 2, barriers);
-            });
+                    _uiStableSdrTex.VulkanTexture.CachedLayout = ImageLayout.General;
+                    _uiStableSdrTex.VulkanTexture.PreferredLayout = ImageLayout.General;
+                }
+            }
         }
 
         private void EnsureUiStableSdrImage(uint width, uint height, Format format)
@@ -955,7 +1003,7 @@ namespace Virtual3D.Draw
                 && _uiStableSdrFormat == fmt)
                 return;
 
-            DestroyUiStableSdr();
+            DestroyUiStableSdrUnlocked();
             _uiStableSdrFormat = fmt;
             (_uiStableSdrImage, _uiStableSdrMemory, _) = CreateInternalImage(
                 width, height, fmt,
@@ -972,10 +1020,17 @@ namespace Virtual3D.Draw
             var vkTex = new Virtual3D.Vulkan.VulkanTexture(
                 _ctx, width, height, _uiStableSdrImage, _uiStableSdrView, _sampler, fmt);
             vkTex.PreferredLayout = ImageLayout.General;
+            vkTex.CachedLayout = ImageLayout.Undefined;
             _uiStableSdrTex = new Tex2D(vkTex);
         }
 
         private void DestroyUiStableSdr()
+        {
+            lock (_oneTimeCommandLock)
+                DestroyUiStableSdrUnlocked();
+        }
+
+        private void DestroyUiStableSdrUnlocked()
         {
             _uiStableSdrTex?.Dispose();
             _uiStableSdrTex = null;
@@ -1530,12 +1585,21 @@ namespace Virtual3D.Draw
 
             var poolSizes = new DescriptorPoolSize[] { 
                 new DescriptorPoolSize { Type = DescriptorType.AccelerationStructureKhr, DescriptorCount = 1 }, 
-                new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 128 }, 
-                new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = MAX_TEXTURES + 128 } 
+                // Bloom/MBlur/compose allocate many storage images from this pool; 128 was too tight
+                // once Bloom was on and LensFlare also tried to allocate (ErrorOutOfPoolMemory spam).
+                new DescriptorPoolSize { Type = DescriptorType.StorageImage, DescriptorCount = 512 }, 
+                new DescriptorPoolSize { Type = DescriptorType.CombinedImageSampler, DescriptorCount = MAX_TEXTURES + 256 } 
             };
             fixed (DescriptorPoolSize* pSizes = poolSizes) 
             { 
-                var poolInfo = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, Flags = DescriptorPoolCreateFlags.UpdateAfterBindBit, MaxSets = 256, PoolSizeCount = (uint)poolSizes.Length, PPoolSizes = pSizes }; 
+                var poolInfo = new DescriptorPoolCreateInfo
+                {
+                    SType = StructureType.DescriptorPoolCreateInfo,
+                    Flags = DescriptorPoolCreateFlags.UpdateAfterBindBit | DescriptorPoolCreateFlags.FreeDescriptorSetBit,
+                    MaxSets = 1024,
+                    PoolSizeCount = (uint)poolSizes.Length,
+                    PPoolSizes = pSizes
+                }; 
                 _ctx.Vk.CreateDescriptorPool(_ctx.Device, &poolInfo, null, out _descriptorPool); 
             }
             
@@ -3993,7 +4057,7 @@ namespace Virtual3D.Draw
                     Matrix4.Identity,
                     l.EnableVolumetric,
                     l.HasSpecular,
-                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                    l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
                     l.SourceRadius);
             }
             ClearUnusedLights(lightCount);
@@ -4034,7 +4098,7 @@ namespace Virtual3D.Draw
                         l.ShadowProj,
                         l.EnableVolumetric,
                         l.HasSpecular,
-                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                        l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
                         l.SourceRadius);
                     count++;
                 }
@@ -4094,8 +4158,9 @@ namespace Virtual3D.Draw
             int pad2 = ComputeShadowPad2(type, shadowMapIdx);
             if (pad2 == 2)
             {
-                int atlas = Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
-                invRes = 1.0f / Math.Max(shadowResolution, atlas);
+                // Match raster CSM: use this light's resolution capped by EngineSettings.ShadowQuality.
+                int res = EngineSettings.ResolveShadowMapPixels(Light3DType.Directional, shadowResolution);
+                invRes = 1.0f / res;
             }
             // Shaders expect cos(inner/outer) and a unit direction (spot cone + dir lights).
             float innerRad = innerAngle * (MathF.PI / 180f);
@@ -4328,7 +4393,7 @@ namespace Virtual3D.Draw
                     Matrix4.Identity,
                     l.EnableVolumetric,
                     l.HasSpecular,
-                    l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                    l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
                     l.SourceRadius);
             }
             ClearUnusedLights(lightCount);
@@ -4973,7 +5038,7 @@ namespace Virtual3D.Draw
                         l.ShadowProj,
                         l.EnableVolumetric,
                         l.HasSpecular,
-                        l.CastShadows ? Math.Clamp(l.ShadowResolution > 0 ? l.ShadowResolution : 1024, 256, 8192) : 0,
+                        l.CastShadows ? EngineSettings.ResolveShadowMapPixels(l.Type, l.ShadowResolution > 0 ? l.ShadowResolution : 1024) : 0,
                         l.SourceRadius));
                 }
             }
@@ -5593,9 +5658,10 @@ namespace Virtual3D.Draw
 
         public int GetOrImportTexture(Tex2D? tex) 
         { 
-            if (tex == null) return -1; 
+            if (tex == null || IsDisposing) return -1; 
             lock (_textureLock)
             {
+                if (IsDisposing) return -1;
                 // UI preview textures are loaded solely for 2-D GUI display.
                 // Reusing the same Tex2D/VkImageView for a 3-D material descriptor set
                 // causes layout/ownership conflicts that crash the AMD driver.
@@ -5653,6 +5719,7 @@ namespace Virtual3D.Draw
         {
             lock (_textureLock)
             {
+                if (IsDisposing) return -1;
                 int idx = _vulkanTextures.Count;
                 _vulkanTextures.Add(new VulkanTextureResource { ImageView = _dummy2DView }); // Placeholder until ProcessPendingTextureImports runs
                 _textureCache[tex] = idx;
@@ -5732,6 +5799,12 @@ namespace Virtual3D.Draw
 
         public void ProcessPendingTextureImports()
         {
+            if (IsDisposing)
+            {
+                _pendingImports.Clear();
+                return;
+            }
+
             if (System.Threading.Thread.CurrentThread.ManagedThreadId != _mainThreadId)
             {
                 throw new InvalidOperationException("ProcessPendingTextureImports must be called from the main thread.");
@@ -6141,39 +6214,44 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            EnsureOneTimeCommandFence();
-            // Wait OUTSIDE QueueLock — holding the lock across vkWaitForFences blocks every other
-            // submit (swapchain UI, tool-preview raster) for the duration of the wait.
-            if (waitForFenceBeforeSubmit is Fence waitFence && waitFence.Handle != 0)
-                _ctx.Vk.WaitForFences(_ctx.Device, 1, ref waitFence, true, ulong.MaxValue);
-
-            _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, ulong.MaxValue);
-            lock (_ctx.QueueLock)
+            // CopySdrToUiStable (TP worker) and scene/IBL one-time uploads race the same fence —
+            // concurrent WaitForFences + QueueSubmit2 is a Vulkan THREADING ERROR.
+            lock (_oneTimeCommandLock)
             {
-                _ctx.Vk.ResetFences(_ctx.Device, 1, ref _oneTimeCommandFence);
-            }
+                EnsureOneTimeCommandFence();
+                // Wait OUTSIDE QueueLock — holding the lock across vkWaitForFences blocks every other
+                // submit (swapchain UI, tool-preview raster) for the duration of the wait.
+                if (waitForFenceBeforeSubmit is Fence waitFence && waitFence.Handle != 0)
+                    _ctx.Vk.WaitForFences(_ctx.Device, 1, ref waitFence, true, ulong.MaxValue);
 
-            var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = _ctx.QueueFamilyIndex, Flags = CommandPoolCreateFlags.TransientBit };
-            _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out var pool);
-            var allocInfo = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, Level = CommandBufferLevel.Primary, CommandBufferCount = 1 };
-            _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out var cmd);
-            var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
-            _ctx.Vk.BeginCommandBuffer(cmd, &beginInfo);
-            t_recordingOneTimeCmd = cmd;
-            try
-            {
-                action(cmd);
-                _ctx.Vk.EndCommandBuffer(cmd);
-                _ctx.SafeSubmit(cmd, _oneTimeCommandFence);
-            }
-            finally
-            {
-                t_recordingOneTimeCmd = null;
-            }
+                _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, ulong.MaxValue);
+                lock (_ctx.QueueLock)
+                {
+                    _ctx.Vk.ResetFences(_ctx.Device, 1, ref _oneTimeCommandFence);
+                }
 
-            _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, ulong.MaxValue);
-            _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
-            _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+                var poolInfo = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = _ctx.QueueFamilyIndex, Flags = CommandPoolCreateFlags.TransientBit };
+                _ctx.Vk.CreateCommandPool(_ctx.Device, &poolInfo, null, out var pool);
+                var allocInfo = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, Level = CommandBufferLevel.Primary, CommandBufferCount = 1 };
+                _ctx.Vk.AllocateCommandBuffers(_ctx.Device, &allocInfo, out var cmd);
+                var beginInfo = new CommandBufferBeginInfo { SType = StructureType.CommandBufferBeginInfo, Flags = CommandBufferUsageFlags.OneTimeSubmitBit };
+                _ctx.Vk.BeginCommandBuffer(cmd, &beginInfo);
+                t_recordingOneTimeCmd = cmd;
+                try
+                {
+                    action(cmd);
+                    _ctx.Vk.EndCommandBuffer(cmd);
+                    _ctx.SafeSubmit(cmd, _oneTimeCommandFence);
+                }
+                finally
+                {
+                    t_recordingOneTimeCmd = null;
+                }
+
+                _ctx.Vk.WaitForFences(_ctx.Device, 1, ref _oneTimeCommandFence, true, ulong.MaxValue);
+                _ctx.Vk.FreeCommandBuffers(_ctx.Device, pool, 1, &cmd);
+                _ctx.Vk.DestroyCommandPool(_ctx.Device, pool, null);
+            }
         }
 
         private void EnsureOneTimeCommandFence()
@@ -6373,6 +6451,8 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
+            BeginDispose();
+
             // Tool previews share VulkanRTContext with SceneView — never DeviceWaitIdle here.
             // Caller (I3DPreview) already waited this preview's raster fences via GameRenderer.Dispose.
             if (_ownsContext)

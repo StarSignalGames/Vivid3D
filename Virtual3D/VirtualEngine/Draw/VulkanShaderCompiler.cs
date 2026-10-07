@@ -731,17 +731,18 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>
-        /// OpenGL 330 leftovers that used to sit in ShadersVK. They are not the Vulkan
-        /// deferred pipeline (that is deferred_light_clustered) and glslang rejects them.
+        /// OpenGL-only sources that must not be compiled to SPIR-V (Vulkan uses other paths:
+        /// deferred_light_clustered, hiz_downsample.comp, ssr_depth_pyramid.comp, etc.).
         /// </summary>
         private static bool IsLegacyUnusedDeferredShader(string src)
         {
             string name = Path.GetFileName(src);
             return name is "deferred_geom.vert" or "deferred_geom.frag"
-                or "deferred_light.vert" or "deferred_light.frag";
+                or "deferred_light.vert" or "deferred_light.frag"
+                or "depth_pyramid.frag";
         }
 
-        public static bool CompileShader(string src, string target, out string errors, string? additionalIncludeDir = null)
+        public static bool CompileShader(string src, string target, out string errors, string? additionalIncludeDir = null, params string[] macros)
         {
             errors = "";
             if (IsLegacyUnusedDeferredShader(src))
@@ -767,7 +768,16 @@ namespace Virtual3D.Draw
                 includePaths.Add(SHADER_DIR);
 
             string includeArgs = string.Concat(includePaths.Select(p => $" -I\"{p}\""));
-            string args = $"--target-env spirv1.6{includeArgs} -V \"{src}\" -o \"{target}\"";
+            string defineArgs = "";
+            if (macros != null)
+            {
+                foreach (string macro in macros)
+                {
+                    if (!string.IsNullOrWhiteSpace(macro))
+                        defineArgs += $" -D{macro.Trim()}";
+                }
+            }
+            string args = $"--target-env spirv1.6{includeArgs}{defineArgs} -V \"{src}\" -o \"{target}\"";
             
             var startInfo = new ProcessStartInfo
             {

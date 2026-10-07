@@ -63,7 +63,8 @@ namespace Virtual3D.World
 
                     while (startY > endY)
                     {
-                        var hit = scene.RayCast(new Vector3(x, startY, z), new Vector3(x, endY, z));
+                        var hit = scene.RayCast(new Vector3(x, startY, z), new Vector3(x, endY, z),
+                            onlyGizmos: false, ignoreNodes: null, ignoreSubtrees: true, RayCastQuery.NavBake);
                         if (!hit.Hit) break;
 
                         // Identify properties of the hit
@@ -83,7 +84,8 @@ namespace Virtual3D.World
                         // Let's assume most floors in the test model are flat.
 
                         // B) Headroom Check
-                        var headroomHit = scene.RayCast(hitPos + new Vector3(0, 0.05f, 0), hitPos + new Vector3(0, settings.AgentHeight, 0));
+                        var headroomHit = scene.RayCast(hitPos + new Vector3(0, 0.05f, 0), hitPos + new Vector3(0, settings.AgentHeight, 0),
+                            onlyGizmos: false, ignoreNodes: null, ignoreSubtrees: true, RayCastQuery.NavBake);
                         bool hasHeadroom = !headroomHit.Hit;
 
                         if (hasHeadroom)
@@ -163,10 +165,10 @@ namespace Virtual3D.World
         }
 
         // Wrapper to handle the registry
-        private static void BakeStitch(NavMesh nav, List<NavPoint>[,] grid, int gridX, int gridZ, NavMeshSettings settings)
+        private static void BakeStitch(NavMesh nav, List<NavPoint>[,] grid, int gridX, int gridZ, float cellSize)
         {
             var registry = new Dictionary<NavPoint, uint>();
-            float maxStep = Math.Max(0.5f, settings.CellSize * 1.5f);
+            float maxStep = Math.Max(0.5f, cellSize * 1.5f);
             int triangleCount = 0;
 
             for (int ix = 0; ix < gridX - 1; ix++)
@@ -189,6 +191,10 @@ namespace Virtual3D.World
             }
         }
 
+        /// <summary>
+        /// Walkable bake casters: enabled StaticMesh on IsStatic or Terrain nodes
+        /// (same rule as lightmap bake). Skips editor overlays.
+        /// </summary>
         private static List<NodeComponent> CollectStaticMeshes(GameGraph graph)
         {
             var results = new List<NodeComponent>();
@@ -199,14 +205,22 @@ namespace Virtual3D.World
             return results;
         }
 
+        private static bool IsNavBakeCaster(GraphNode node)
+            => node.IsStatic || node.PhysicsType == PhysicsType.Terrain;
+
         private static void CollectRecursive(GraphNode node, List<NodeComponent> results)
         {
             if (!node.IsActive) return;
-            foreach (var comp in node.Components)
+            // Never bake the editor nav overlay into itself.
+            if (node.IsEditorTransient || string.Equals(node.Name, "NavMesh_Debug", StringComparison.Ordinal))
+                return;
+
+            if (IsNavBakeCaster(node))
             {
-                if (comp.IsEnabled && comp is StaticMeshComponent)
+                foreach (var comp in node.Components)
                 {
-                    results.Add(comp);
+                    if (comp.IsEnabled && comp is StaticMeshComponent sm && sm.Mesh != null)
+                        results.Add(comp);
                 }
             }
             foreach (var child in node.Children)
@@ -214,16 +228,64 @@ namespace Virtual3D.World
                 if (child is GraphNode cn) CollectRecursive(cn, results);
             }
         }
+
+        /// <summary>Cap probe columns so sequential Vulkan picks stay usable on large levels.</summary>
+        private const int MaxProbeColumns = 200_000;
+
+        private static RayCastHit[] BakeRayBatch(GameGraph scene, Vector3[] starts, Vector3[] ends)
+        {
+            if (starts == null || ends == null || starts.Length == 0)
+                return Array.Empty<RayCastHit>();
+            return scene.RayCastBatch(starts, ends, ignoreNodes: null, ignoreSubtrees: true, RayCastQuery.NavBake);
+        }
+
+        private static void AdaptCellSize(BoundingBox bounds, ref float cellSize, out int gridX, out int gridZ)
+        {
+            float requested = cellSize;
+            gridX = Math.Max(1, (int)Math.Ceiling((bounds.Max.X - bounds.Min.X) / cellSize) + 1);
+            gridZ = Math.Max(1, (int)Math.Ceiling((bounds.Max.Z - bounds.Min.Z) / cellSize) + 1);
+            long probes = (long)gridX * gridZ;
+            if (probes <= MaxProbeColumns)
+                return;
+
+            float spanX = Math.Max(0.001f, bounds.Max.X - bounds.Min.X);
+            float spanZ = Math.Max(0.001f, bounds.Max.Z - bounds.Min.Z);
+            // Solve for cell so (spanX/c+1)*(spanZ/c+1) ≈ MaxProbeColumns
+            double area = (double)spanX * spanZ;
+            cellSize = Math.Max(requested, (float)Math.Sqrt(area / MaxProbeColumns));
+            for (int guard = 0; guard < 32; guard++)
+            {
+                gridX = Math.Max(1, (int)Math.Ceiling(spanX / cellSize) + 1);
+                gridZ = Math.Max(1, (int)Math.Ceiling(spanZ / cellSize) + 1);
+                if ((long)gridX * gridZ <= MaxProbeColumns)
+                    break;
+                cellSize *= 1.15f;
+            }
+            EngineDiagnostics.Print(
+                $"[NavMeshBaker] Cell size adapted {requested:F2} → {cellSize:F2} " +
+                $"(grid {gridX}×{gridZ}, cap {MaxProbeColumns} columns)");
+        }
         
         // Final public bake method using the corrected stitcher
-        public static NavMesh FullBake(GameGraph scene, NavMeshSettings settings)
+        public static NavMesh FullBake(GameGraph scene, NavMeshSettings settings, bool prepareScene = true)
         {
-            // CRITICAL: Force a BVH rebuild to ensure WorldAABB is updated before we collect bounds
-            scene.RebuildBVH();
+            if (prepareScene)
+            {
+                // CRITICAL: Force a BVH rebuild to ensure WorldAABB is updated before we collect bounds
+                scene.RebuildBVH();
+                scene.PreloadGpuPickMeshes();
+            }
+
+            EngineJobProgress.ReportCurrent(0.05f, "Collecting static casters…");
 
             var navMesh = new NavMesh();
             var staticMeshes = CollectStaticMeshes(scene);
-            if (staticMeshes.Count == 0) return navMesh;
+            if (staticMeshes.Count == 0)
+            {
+                EngineDiagnostics.Print(
+                    "[NavMeshBaker] No IsStatic/Terrain StaticMesh casters — mark floor nodes IsStatic and bake again.");
+                return navMesh;
+            }
 
             BoundingBox bounds = staticMeshes[0].WorldAABB;
             foreach (var sm in staticMeshes) bounds.Merge(sm.WorldAABB);
@@ -231,12 +293,17 @@ namespace Virtual3D.World
             var oldMode = scene.PickingMode;
             scene.PickingMode = settings.UseGPU ? PickingType.GPU : PickingType.MultiThreaded;
 
-            float cellSize = settings.CellSize;
-            int gridX = (int)Math.Ceiling((bounds.Max.X - bounds.Min.X) / cellSize) + 1;
-            int gridZ = (int)Math.Ceiling((bounds.Max.Z - bounds.Min.Z) / cellSize) + 1;
+            float cellSize = Math.Max(0.05f, settings.CellSize);
+            AdaptCellSize(bounds, ref cellSize, out int gridX, out int gridZ);
             var grid = new List<NavPoint>[gridX, gridZ];
 
-            Console.WriteLine($"[NavMeshBaker] Starting Batch Bake... Grid: {gridX}x{gridZ} | GPU: {settings.UseGPU}");
+            int probeCells = gridX * gridZ;
+            string pickBackend = GlobalPhysics.Current.PickBackend.ToString();
+            EngineDiagnostics.Print(
+                $"[NavMeshBaker] Bake start — grid {gridX}×{gridZ} ({probeCells} probe columns), " +
+                $"cell={cellSize:F2} (req {settings.CellSize:F2}), agentH={settings.AgentHeight:F2}, agentR={settings.AgentRadius:F2}, " +
+                $"GPU={settings.UseGPU}, pick=VulkanComputeBatch(NavBake; defaultBackend={pickBackend}), staticMeshes={staticMeshes.Count}, " +
+                $"bounds=({bounds.Min.X:F1},{bounds.Min.Y:F1},{bounds.Min.Z:F1})→({bounds.Max.X:F1},{bounds.Max.Y:F1},{bounds.Max.Z:F1})");
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
             // All cells initially active
@@ -257,6 +324,9 @@ namespace Virtual3D.World
             {
                 if (activeScanRays.Count == 0) break;
 
+                float passBase = 0.08f + pass * 0.20f;
+                EngineJobProgress.ReportCurrent(passBase, $"Pass {pass}: probing {activeScanRays.Count} columns…");
+
                 // 1. Prepare Primary Batch (Vertical Sky-Scan)
                 var starts = new Vector3[activeScanRays.Count];
                 var ends = new Vector3[activeScanRays.Count];
@@ -269,7 +339,7 @@ namespace Virtual3D.World
                     ends[i] = new Vector3(x, bounds.Min.Y - 1.0f, z);
                 }
 
-                var hits = scene.RayCastBatch(starts, ends);
+                var hits = BakeRayBatch(scene, starts, ends);
 
                 // 2. Prepare Secondary Batch (Headroom check for all hits)
                 var hrStarts = new List<Vector3>();
@@ -285,7 +355,7 @@ namespace Virtual3D.World
                     }
                 }
 
-                var hrHits = scene.RayCastBatch(hrStarts.ToArray(), hrEnds.ToArray());
+                var hrHits = BakeRayBatch(scene, hrStarts.ToArray(), hrEnds.ToArray());
 
                 // 3. Footprint Volume Scan (Robust AgentRadius Enforcement)
                 var footprintStarts = new List<Vector3>();
@@ -320,7 +390,7 @@ namespace Virtual3D.World
                     }
                 }
 
-                var footHits = scene.RayCastBatch(footprintStarts.ToArray(), footprintEnds.ToArray());
+                var footHits = BakeRayBatch(scene, footprintStarts.ToArray(), footprintEnds.ToArray());
 
                 // 4. Headroom Check for Footprint
                 var fpHrStarts = new List<Vector3>();
@@ -337,7 +407,7 @@ namespace Virtual3D.World
                         fpHrStarts.Add(Vector3.Zero); fpHrEnds.Add(Vector3.Zero);
                     }
                 }
-                var footHrHits = scene.RayCastBatch(fpHrStarts.ToArray(), fpHrEnds.ToArray());
+                var footHrHits = BakeRayBatch(scene, fpHrStarts.ToArray(), fpHrEnds.ToArray());
 
                 // 5. Final Decision Logic and Next Pass Prep
                 var nextScanRays = new List<(int ix, int iz)>();
@@ -384,25 +454,41 @@ namespace Virtual3D.World
                         nextScanRays.Add((ix, iz));
                     }
                 }
-                Console.WriteLine($"[NavMeshBaker] Pass {pass}: hits={passHits}, hrSafe={passHrSafe}, footSafe={passFootSafe}");
+                EngineDiagnostics.Print(
+                    $"[NavMeshBaker] Pass {pass}: hits={passHits}, headroomOK={passHrSafe}, footprintOK={passFootSafe}, nextColumns={nextScanRays.Count}");
+                EngineJobProgress.ReportCurrent(passBase + 0.18f, $"Pass {pass}: {passFootSafe} walkable samples");
                 activeScanRays = nextScanRays;
             }
 
-            BakeStitch(navMesh, grid, gridX, gridZ, settings);
+            EngineJobProgress.ReportCurrent(0.90f, "Stitching nav mesh…");
+            BakeStitch(navMesh, grid, gridX, gridZ, cellSize);
 
             // Export Walkability Bit-Map for sub-2ms Pathfinding
             bool[,] wMap = new bool[gridX, gridZ];
+            int walkableCells = 0;
+            int totalSamples = 0;
             for (int ix = 0; ix < gridX; ix++)
             {
                 for (int iz = 0; iz < gridZ; iz++)
-                    wMap[ix, iz] = grid[ix, iz].Count > 0;
+                {
+                    int n = grid[ix, iz].Count;
+                    totalSamples += n;
+                    wMap[ix, iz] = n > 0;
+                    if (n > 0)
+                        walkableCells++;
+                }
             }
-            navMesh.SetWalkabilityMap(wMap, new Vector2(bounds.Min.X, bounds.Min.Z), new Vector2(bounds.Max.X, bounds.Max.Z), settings.CellSize);
+            navMesh.SetWalkabilityMap(wMap, new Vector2(bounds.Min.X, bounds.Min.Z), new Vector2(bounds.Max.X, bounds.Max.Z), cellSize);
 
             navMesh.BuildAdjacency(); // Triggers spatial grid construction
             sw.Stop();
             scene.PickingMode = oldMode;
-            Console.WriteLine($"[NavMeshBaker] Total Time: {sw.Elapsed.TotalMilliseconds:F1}ms. Verts: {navMesh.Vertices.Count}");
+            int tris = navMesh.Indices.Count / 3;
+            EngineJobProgress.ReportCurrent(1f, $"Done — {walkableCells} walkable / {tris} tris");
+            EngineDiagnostics.Print(
+                $"[NavMeshBaker] Done in {sw.Elapsed.TotalMilliseconds:F1}ms — " +
+                $"walkableCells={walkableCells}/{probeCells}, samples={totalSamples}, " +
+                $"verts={navMesh.Vertices.Count}, tris={tris}");
             return navMesh;
         }
     }

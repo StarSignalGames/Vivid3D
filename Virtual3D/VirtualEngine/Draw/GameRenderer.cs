@@ -136,7 +136,7 @@ namespace Virtual3D.Draw
             SceneMsaaQuality = MsaaQuality.Off;
             OverlayMsaaQuality = MsaaQuality.Off;
             EditorGuiMsaaQuality = MsaaQuality.Off;
-            GameGuiMsaaQuality = MsaaQuality.X4;
+            GameGuiMsaaQuality = MsaaQuality.Off;
             GpuDrivenInstances = true;
             EnableEditorGpuCull = true;
             EnableVolumetricFog = false;
@@ -294,7 +294,14 @@ namespace Virtual3D.Draw
         /// <summary>When true, editor Scene View uses GPU instance culling instead of CPU-filled indirect draws.</summary>
         public static bool EnableEditorGpuCull { get; set; } = true;
         /// <summary>Skip shadow map re-render when light parameters and casters are unchanged.</summary>
+        /// <summary>When false, traditional shadow maps are rebuilt every frame for moving lights/casters.</summary>
         public static bool EnableShadowMapCache { get; set; } = true;
+
+        /// <summary>
+        /// Editor gizmo drag: keep last traditional shadow maps (skip caster-move invalidation).
+        /// Cleared on mouse-up so the next frame rebuilds once.
+        /// </summary>
+        public static bool FreezeTraditionalShadowCache { get; set; }
 
         /// <summary>
         /// Point lights always use traditional depth(+color) cubemaps. VSM is permanently off.
@@ -338,8 +345,8 @@ namespace Virtual3D.Draw
         public const int DirectionalCascadeCount = 4;
 
         /// <summary>
-        /// Full atlas size for directional CSM (2×2 cascade tiles). Each cascade is atlas/2.
-        /// Gameplay default is 4096 with four cascades (2048 per tile).
+        /// Fallback atlas size for directional CSM when a light has no ShadowResolution
+        /// (e.g. PBR sky celestial). Scene lights use their per-light Shadow Quality instead.
         /// </summary>
         public static int DirectionalCsmAtlasResolution { get; set; } = 4096;
 
@@ -434,9 +441,9 @@ namespace Virtual3D.Draw
 
         /// <summary>
         /// Default GUI MSAA for play/game chrome GameUI hosts (<see cref="UI.GameUI.UseGameChrome"/> true).
-        /// Vulkan-only; DX12 has been deprecated for this path. Default X4 (X8 selectable).
+        /// Vulkan-only; DX12 has been deprecated for this path. Off by default (X2/X4/X8 selectable).
         /// </summary>
-        public static MsaaQuality GameGuiMsaaQuality { get; set; } = MsaaQuality.X4;
+        public static MsaaQuality GameGuiMsaaQuality { get; set; } = MsaaQuality.Off;
 
         /// <summary>Resolved sample count for scene MSAA (1 when Off or unsupported).</summary>
         public static int SceneMsaaSampleCount => GetMsaaSampleCount(SceneMsaaQuality);
@@ -759,7 +766,7 @@ namespace Virtual3D.Draw
             {
                 if (_enableVolumetricTemporal == value) return;
                 _enableVolumetricTemporal = value;
-                // Temporal toggles froxel XY/Z density — rebuild volumes when fog is on.
+                // Temporal toggles froxel Z density — rebuild volumes when fog is on.
                 try { VulkanRTManager.SyncFroxelsOnAllRtsForVolumetricSetting(); }
                 catch (Exception ex)
                 {
@@ -1874,20 +1881,6 @@ namespace Virtual3D.Draw
                 try
                 {
                     ExecuteRenderPipeline(rt, cached!, camera, record, pinnedFrame);
-                    // Snapshot tonemap for Scene View UI blit — live SDR can be DontCare'd
-                    // while overlapped record races the next present (rain-off judder).
-                    if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass && !GameManager.CineExportInProgress)
-                    {
-                        try
-                        {
-                            WaitForPresentationComplete();
-                            rt.CopySdrToUiStable();
-                        }
-                        catch (Exception copyEx)
-                        {
-                            Console.WriteLine($"[GameRenderer] UiStable SDR copy: {copyEx.Message}");
-                        }
-                    }
                 }
                 catch (Exception ex)
                 {
@@ -1902,7 +1895,35 @@ namespace Virtual3D.Draw
                     FrameIndex = prevFrameIndex;
                 }
             });
-            _frameSlotTasks[submitFrameIdx] = _activeRenderTask;
+
+            // UiStable snapshot must not gate IsRenderTaskInFlight — that serialized every
+            // camera pose behind GPU wait+copy and made orbit feel choppy at 250 UI FPS.
+            // Keep Wait+Copy on the frame-slot task so the same swapchain slot cannot reuse
+            // until the snapshot finishes (overlapped N+1 can still kick on the other slot).
+            var submitDone = _activeRenderTask;
+            var uiStableRt = rt;
+            _frameSlotTasks[submitFrameIdx] = submitDone.ContinueWith(
+                t =>
+                {
+                    if (ProjectInfo.Mode == EngineMode.Editor && !SkipRaytracePass && !GameManager.CineExportInProgress)
+                    {
+                        try
+                        {
+                            WaitForPresentationComplete();
+                            uiStableRt.CopySdrToUiStable();
+                        }
+                        catch (Exception copyEx)
+                        {
+                            Console.WriteLine($"[GameRenderer] UiStable SDR copy: {copyEx.Message}");
+                        }
+                    }
+
+                    if (t.IsFaulted && t.Exception != null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(t.Exception.Flatten()).Throw();
+                },
+                System.Threading.CancellationToken.None,
+                System.Threading.Tasks.TaskContinuationOptions.None,
+                System.Threading.Tasks.TaskScheduler.Default);
         }
 
         private void ExecuteRenderPipeline(VulkanRTManager rt, RenderFrameSnapshot snapshot, CameraComponent camera, bool record, int submitFrameIdx)
@@ -2333,8 +2354,9 @@ namespace Virtual3D.Draw
 
         public void Dispose()
         {
-            _framePreWaitTask?.Wait();
-            _activeRenderTask?.Wait();
+            Console.WriteLine("[GameRenderer] Dispose begin");
+            try { _framePreWaitTask?.Wait(); } catch { }
+            try { _activeRenderTask?.Wait(); } catch { }
             try
             {
                 // Preview renderers must not wait on VulkanRTManager.Current's post-process fence
@@ -2358,15 +2380,21 @@ namespace Virtual3D.Draw
             {
                 _instances.Remove(this);
             }
-            _rasterManager?.Dispose();
+
+            // Freeze RT imports before raster dispose (may still touch bindless resolve).
+            try { _rasterManager?.BoundRt?.BeginDispose(); } catch { }
+            try { _isolatedRasterManager?.BoundRt?.BeginDispose(); } catch { }
+
+            Console.WriteLine("[GameRenderer] disposing raster managers");
+            try { _rasterManager?.Dispose(); } catch (Exception ex) { Console.WriteLine($"[GameRenderer] raster dispose: {ex.Message}"); }
             try { _isolatedRasterManager?.Dispose(); } catch { }
             _isolatedRasterManager = null;
-            _rasterManagerDx12?.Dispose();
-            _renderContextDx12?.Dispose();
+            try { _rasterManagerDx12?.Dispose(); } catch { }
+            try { _renderContextDx12?.Dispose(); } catch { }
             _rasterManager = null;
             _rasterManagerDx12 = null;
             _renderContextDx12 = null;
-            _rasterManager = null;
+            Console.WriteLine("[GameRenderer] Dispose done");
         }
     }
 

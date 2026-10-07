@@ -1,15 +1,17 @@
-// Shared volumetric froxel helpers (included by inject / integrate / composite)
+// Shared volumetric froxel helpers (included by inject / integrate / skybox-vol)
+
+#include "rt_light.glsl"
 
 const ivec2 FROXEL_GRID_MIN = ivec2(320, 180);
-const ivec2 FROXEL_GRID_MAX = ivec2(640, 360);
+const ivec2 FROXEL_GRID_MAX = ivec2(960, 540);
 
 const float VOLUMETRIC_ABSORPTION = 0.0018;
 const float VOLUMETRIC_SCATTERING = 0.012;
 const float VOLUMETRIC_EXTINCTION = VOLUMETRIC_ABSORPTION + VOLUMETRIC_SCATTERING;
-const float PI = 3.14159265359;
 
 ivec2 froxelGridXY(vec2 resolution) {
-    return clamp(ivec2(floor(resolution / 4.0 + 0.5)), FROXEL_GRID_MIN, FROXEL_GRID_MAX);
+    // Must match VulkanRTManager.ComputeFroxelDimensions (÷2). Prefer imageSize when available.
+    return clamp(ivec2((ivec2(resolution) + 1) / 2), FROXEL_GRID_MIN, FROXEL_GRID_MAX);
 }
 
 // Radical-inverse Halton (Frostbite / Flax froxel temporal jitter).
@@ -80,37 +82,63 @@ bool froxelCellMatchesPixel(float pixelRaw, float cellRaw) {
     float a = max(1.0 - pixelRaw, 1e-6);
     float b = max(1.0 - cellRaw, 1e-6);
     float ratio = a > b ? a / b : b / a;
-    return ratio < 1.8;
+    // Tight match — reject neighboring lit air cells bleeding onto head-on occluders.
+    return ratio < 1.25;
 }
 
-// Bilinear froxel sample that drops taps whose cell-center depth is a different
-// surface. Interior pixels (all four taps match) stay the hardware bilinear.
-// Silhouette pixels use only the matching cell, then a 5×5 search.
+float froxelLuma(vec4 s) {
+    return dot(s.rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Depth-aware 5×5 Gaussian upsample. Smooth cone gradients at full resolution;
+// silhouette taps that fail the depth match are dropped (never borrow bright air
+// into an occluder / umbra — that flashed full shafts when the camera turns).
 vec4 sampleFroxelMatched(sampler3D froxel, sampler2D depthTex, vec2 fragUV, float sliceZ, float pixelRaw) {
-    ivec2 grid = max(textureSize(froxel, 0).xy, ivec2(1));
+    ivec3 grid3 = max(textureSize(froxel, 0), ivec3(1));
+    ivec2 grid = grid3.xy;
     vec2 gridF = vec2(grid);
     vec2 tc = fragUV * gridF - 0.5;
     ivec2 base = ivec2(floor(tc));
     vec2 f = tc - vec2(base);
-    float z = clamp(sliceZ, 0.0, 1.0);
+    // Nearest Z slice — linear Z filtering pulls lit post-occluder energy onto the surface.
+    float zMax = float(max(grid3.z - 1, 1));
+    float z = clamp(floor(sliceZ * zMax + 0.5) / zMax, 0.0, 1.0);
+
+    ivec2 depthSize = textureSize(depthTex, 0);
 
     vec4 acc = vec4(0.0);
     float wsum = 0.0;
-    vec4 fallback = vec4(0.0);
-    float bestW = -1.0;
+    vec4 darkFallback = vec4(0.0, 0.0, 0.0, 1.0);
+    float darkLuma = 1e9;
+    bool anyDark = false;
 
-    for (int j = 0; j < 2; j++) {
-        for (int i = 0; i < 2; i++) {
+    // Separable-ish Gaussian weights for |offset| 0..2
+    float gw[3] = float[3](0.375, 0.25, 0.0625);
+
+    for (int j = -2; j <= 2; j++) {
+        for (int i = -2; i <= 2; i++) {
             ivec2 c = base + ivec2(i, j);
-            c = (c % grid + grid) % grid;
-            vec2 uv = (vec2(c) + 0.5) / gridF;
-            float w = (i == 0 ? (1.0 - f.x) : f.x) * (j == 0 ? (1.0 - f.y) : f.y);
+            // Clamp (not wrap) — wrap smeared opposite-edge fog across the screen.
+            c = clamp(c, ivec2(0), grid - ivec2(1));
+            vec2 uv = (vec2(c) + vec2(0.5)) / gridF;
+
+            float wx = gw[min(abs(i), 2)];
+            float wy = gw[min(abs(j), 2)];
+            // Sub-texel bilinear remnant so the kernel still tracks fragUV continuously.
+            float fx = 1.0 - abs((float(i) + 0.5) - f.x);
+            float fy = 1.0 - abs((float(j) + 0.5) - f.y);
+            fx = clamp(fx, 0.0, 1.0);
+            fy = clamp(fy, 0.0, 1.0);
+            float w = wx * wy * max(fx * fy, 0.05);
+
             vec4 s = textureLod(froxel, vec3(uv, z), 0.0);
-            if (w > bestW) {
-                bestW = w;
-                fallback = s;
+            float luma = froxelLuma(s);
+            if (luma < darkLuma) {
+                darkLuma = luma;
+                darkFallback = s;
+                anyDark = true;
             }
-            ivec2 depthSize = textureSize(depthTex, 0);
+
             ivec2 dp = ivec2(clamp(uv, vec2(0.0), vec2(0.999999)) * vec2(depthSize));
             dp = clamp(dp, ivec2(0), depthSize - ivec2(1));
             float cellRaw = texelFetch(depthTex, dp, 0).r;
@@ -123,56 +151,8 @@ vec4 sampleFroxelMatched(sampler3D froxel, sampler2D depthTex, vec2 fragUV, floa
     if (wsum > 1e-4)
         return acc / wsum;
 
-    vec4 found = fallback;
-    float bestD = 1e9;
-    for (int j = -2; j <= 2; j++) {
-        for (int i = -2; i <= 2; i++) {
-            ivec2 c = ivec2(round(tc)) + ivec2(i, j);
-            c = (c % grid + grid) % grid;
-            vec2 uv = (vec2(c) + 0.5) / gridF;
-            ivec2 depthSize = textureSize(depthTex, 0);
-            ivec2 dp = ivec2(clamp(uv, vec2(0.0), vec2(0.999999)) * vec2(depthSize));
-            dp = clamp(dp, ivec2(0), depthSize - ivec2(1));
-            float cellRaw = texelFetch(depthTex, dp, 0).r;
-            if (!froxelCellMatchesPixel(pixelRaw, cellRaw))
-                continue;
-            float d = float(i * i + j * j);
-            if (d < bestD) {
-                bestD = d;
-                found = textureLod(froxel, vec3(uv, z), 0.0);
-            }
-        }
-    }
-    return found;
+    // No depth-matched tap: prefer the darkest nearby froxel (keeps cube umbras)
+    // instead of the previous bright bilinear fallback that flashed full shafts.
+    return anyDark ? darkFallback : vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-// L_world: unit vector from sample position toward the light.
-// innerCos/outerCos are cos(cone angles) uploaded from CPU (not degrees).
-float spotConeAttenuation(vec3 L_world, vec3 lightDirection, float innerCos, float outerCos) {
-    float cosAngle = dot(-L_world, lightDirection);
-    return clamp((cosAngle - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);
-}
-
-// Must match RTLight struct in C# (layout sequential). Type: 0=Point, 1=Directional, 2=Spot
-struct RTLight {
-    mat4  ShadowView;
-    mat4  ShadowProj;
-    vec3  Position;
-    float Intensity;
-    vec3  Color;
-    float Range;
-    vec3  Direction;
-    int   Type;
-    float InnerAngle;   // cos(inner cone) — degrees converted on CPU upload
-    float OuterAngle;   // cos(outer cone)
-    int   ShadowMapIdx;
-    int   IsVolumetric;
-    int   HasSpecular;
-    float ShadowTexelSizeX;  // 1.0 / shadow_map_width  (offset 196)
-    float ShadowTexelSizeY;  // 1.0 / shadow_map_height (offset 200)
-    int   Pad2;
-    float SourceRadius;      // world units — PCSS / contact-hardening (offset 208)
-    float _padRadius0;
-    float _padRadius1;
-    float _padRadius2;
-};

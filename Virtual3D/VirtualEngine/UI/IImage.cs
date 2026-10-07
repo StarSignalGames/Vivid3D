@@ -18,6 +18,9 @@ namespace Virtual3D.UI
         }
 
         private string _texturePath = "";
+        private int _reloadAttempts;
+        private int _stuckLoadingFrames;
+        private int _framesSinceReload;
 
         [ShowInEditor]
         [Category("Appearance")]
@@ -27,13 +30,28 @@ namespace Virtual3D.UI
             get => _texturePath;
             set
             {
-                _texturePath = value;
-                if (!string.IsNullOrEmpty(_texturePath))
+                _texturePath = value ?? "";
+                _reloadAttempts = 0;
+                _stuckLoadingFrames = 0;
+                _framesSinceReload = 0;
+                if (string.IsNullOrWhiteSpace(_texturePath))
+                {
+                    Image = null;
+                    return;
+                }
+
+                try
                 {
                     Console.WriteLine($"[IImage] Loading TexturePath: {_texturePath}");
                     // Separate GUI cache entry — never mutate a shared material Tex2D.
                     Image = Core.ResourceManager.LoadTexture(_texturePath, forGuiPreview: true);
-                    Console.WriteLine($"[IImage] Successfully loaded texture: {Image.Width}x{Image.Height}");
+                    Console.WriteLine(
+                        $"[IImage] Loaded texture: {Image?.Width}x{Image?.Height} loading={Image?.IsLoading}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[IImage] TexturePath load failed '{_texturePath}': {ex.Message}");
+                    Image = null;
                 }
             }
         }
@@ -86,8 +104,66 @@ namespace Virtual3D.UI
         {
             // Using local coordinates (relative to Vector2.Zero)
             // because the renderer already has our world transform pushed.
-            
-            if (Image != null)
+
+            // Retry when deserialize left Image null, or a prior load poisoned the GUI cache (1×1).
+            // Keep retrying (throttled) — a hard 3-attempt cap burned out while ProjectPath settled.
+            if (!string.IsNullOrWhiteSpace(_texturePath)
+                && (Image == null || (!Image.IsLoading && Image.Width <= 1)))
+            {
+                _stuckLoadingFrames = 0;
+                _framesSinceReload++;
+                bool tryNow = Image == null || _reloadAttempts == 0 || _framesSinceReload >= 30;
+                if (tryNow)
+                {
+                    _framesSinceReload = 0;
+                    _reloadAttempts++;
+                    try
+                    {
+                        Image = Core.ResourceManager.LoadTexture(_texturePath, forGuiPreview: true);
+                        if (_reloadAttempts <= 3 || (_reloadAttempts % 10) == 0)
+                        {
+                            Console.WriteLine(
+                                $"[IImage] Reload '{_texturePath}' #{_reloadAttempts}: {Image?.Width}x{Image?.Height} loading={Image?.IsLoading}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[IImage] OnRender reload failed '{_texturePath}': {ex.Message}");
+                    }
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(_texturePath)
+                     && Image != null && Image.IsLoading && Image.Width <= 1)
+            {
+                // Stuck async placeholder — force a fresh LoadTexture after ~1.5s at 60fps.
+                _stuckLoadingFrames++;
+                if (_stuckLoadingFrames >= 90)
+                {
+                    _stuckLoadingFrames = 0;
+                    _reloadAttempts++;
+                    Console.WriteLine($"[IImage] Stuck loading '{_texturePath}' — forcing reload");
+                    try
+                    {
+                        Core.ResourceManager.InvalidateGuiTexture(_texturePath);
+                        Image = Core.ResourceManager.LoadTexture(_texturePath, forGuiPreview: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[IImage] Stuck reload failed '{_texturePath}': {ex.Message}");
+                    }
+                }
+            }
+            else
+            {
+                _stuckLoadingFrames = 0;
+                _framesSinceReload = 0;
+            }
+
+            // Finish async decode → GPU before sampling (safe no-op if still loading).
+            Image?.EnsureGpuUpload();
+
+            // Draw as soon as pixels exist. Width==0 while IsLoading; Width==1 is a failed placeholder.
+            if (Image != null && !Image.IsLoading && Image.Width > 1)
             {
                 Vector2 drawPos;
                 Vector2 drawSize;
@@ -132,7 +208,16 @@ namespace Virtual3D.UI
                 drawPos += TextureOffset - new Vector2(over, over);
                 drawSize += new Vector2(over * 2f, over * 2f);
 
-                renderer.DrawRect(drawPos, drawSize, Tint, Image);
+                // Full-bleed / letterboxed backgrounds: One/Zero replace. Default BlendMode.Solid
+                // still SrcAlpha-blends — zero texel alpha (24bpp PNG quirks) or swapchain a=0
+                // left TitleScreen invisible while TextButtons still drew.
+                bool opaqueBg = (KeepAspectRatio || CoverFill)
+                    && Tint.W >= 0.999f
+                    && Tint.X >= 0.999f && Tint.Y >= 0.999f && Tint.Z >= 0.999f;
+                if (opaqueBg)
+                    renderer.DrawOpaqueReplaceRect(drawPos, drawSize, Image);
+                else
+                    renderer.DrawRect(drawPos, drawSize, Tint, Image);
 
                 if (ShowDigitalField)
                     DigitalLinkHud.DrawScanField(renderer, Size, DigitalFieldTime, 0.22f);

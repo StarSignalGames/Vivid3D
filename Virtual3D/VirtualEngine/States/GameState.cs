@@ -19,6 +19,9 @@ namespace Virtual3D.States
     {
         protected Draw2D? UIRenderer;
         protected GameRenderer? Renderer;
+
+        /// <summary>Play-session 3D renderer (for engine settings / upscaling apply).</summary>
+        public GameRenderer? PlayRenderer => Renderer;
         public VulkanRTManager? RTManager;
         public RenderContextDX12? DxRenderContext;
         protected GameGraph SceneGraph;
@@ -48,6 +51,71 @@ namespace Virtual3D.States
         public void SetLoadingUI(string? path)
         {
             _loadingUiPath = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+        }
+
+        /// <summary>
+        /// Show the loading UI (custom <see cref="SetLoadingUI"/> or built-in) for mid-play
+        /// loads such as save-game restore. Pass scene display name / image / scenario from
+        /// the save payload when no <c>.scene</c> file path is available.
+        /// </summary>
+        public void BeginLoadingScreen(string displayName, string? sceneImagePath = null, string? sceneScenario = null)
+        {
+            if (UI == null || Window == null)
+                return;
+
+            _sceneLoadBusy = true;
+            _sceneLoadCancelled = false;
+
+            // Same as SetScene: tear down play HUD so quickslots/compass are not drawn
+            // on top of the loading UI.
+            SceneHudRuntime.Stop(ref _activeHud);
+
+            var ui = UI;
+            ui.Host = Window;
+            ui.UseGameChrome = true;
+            ui.AllowInputDuringPlay = true;
+            ui.HandleInputInUpdate = true;
+            var viewport = new Vector2(
+                Math.Max(1, Window.ClientSize.X), Math.Max(1, Window.ClientSize.Y));
+            ui.FadeOverlaySize = viewport;
+            GameManager.PlayUI = ui;
+
+            HideSceneLoadOverlay();
+            ShowSceneLoadUi(ui, viewport, scenePath: null, displayName, sceneImagePath, sceneScenario);
+        }
+
+        /// <summary>Update loading progress (0–1). Safe to call from a background load thread.</summary>
+        public void ReportLoadingProgress(float fraction)
+            => ReportSceneLoadProgress(fraction);
+
+        /// <summary>Hide the loading UI and clear the busy flag.</summary>
+        public void EndLoadingScreen()
+        {
+            HideSceneLoadOverlay();
+            _sceneLoadBusy = false;
+            _sceneLoadTask = null;
+        }
+
+        /// <summary>
+        /// Restart SceneHud after a mid-play save restore (HUD was stopped in
+        /// <see cref="BeginLoadingScreen"/>).
+        /// </summary>
+        public void RestartPlayHud()
+        {
+            if (UI == null || Window == null || SceneGraph == null)
+                return;
+
+            var viewport = new Vector2(
+                Math.Max(1, Window.ClientSize.X), Math.Max(1, Window.ClientSize.Y));
+            SceneHudRuntime.Stop(ref _activeHud);
+            UI.Host = Window;
+            UI.UseGameChrome = true;
+            UI.AllowInputDuringPlay = true;
+            UI.HandleInputInUpdate = true;
+            UI.FadeOverlaySize = viewport;
+            GameManager.PlayUI = UI;
+            SceneGuiSettings.Apply(SceneGraph);
+            _activeHud = SceneHudRuntime.TryStart(SceneGraph, UI, viewport);
         }
 
         /// <summary>Active play HUD (crosshair / conversation host), if started.</summary>
@@ -278,12 +346,26 @@ namespace Virtual3D.States
             });
         }
 
-        private void ShowSceneLoadUi(GameUI ui, Vector2 viewport, string scenePath)
+        private void ShowSceneLoadUi(
+            GameUI ui,
+            Vector2 viewport,
+            string? scenePath,
+            string? displayNameOverride = null,
+            string? sceneImageOverride = null,
+            string? sceneScenarioOverride = null)
         {
             _sceneLoadProgress = 0.01f;
-            _loadingSceneDisplayName = ResourceManager.ResolveSceneDisplayName(scenePath);
-            string? sceneImagePath = ResourceManager.PeekSceneImagePath(scenePath);
-            string? sceneScenario = ResourceManager.PeekSceneScenario(scenePath);
+            _loadingSceneDisplayName = !string.IsNullOrWhiteSpace(displayNameOverride)
+                ? displayNameOverride.Trim()
+                : (!string.IsNullOrWhiteSpace(scenePath)
+                    ? ResourceManager.ResolveSceneDisplayName(scenePath)
+                    : "Scene");
+            string? sceneImagePath = !string.IsNullOrWhiteSpace(sceneImageOverride)
+                ? sceneImageOverride
+                : (!string.IsNullOrWhiteSpace(scenePath) ? ResourceManager.PeekSceneImagePath(scenePath!) : null);
+            string? sceneScenario = !string.IsNullOrWhiteSpace(sceneScenarioOverride)
+                ? sceneScenarioOverride
+                : (!string.IsNullOrWhiteSpace(scenePath) ? ResourceManager.PeekSceneScenario(scenePath!) : null);
 
             // Popping the menu clears interaction statics but PlayFont must stay available for
             // LoadText / progress % (GamePlayer has no editor CurrentFont fallback).
@@ -459,6 +541,8 @@ namespace Virtual3D.States
                 // LoadScene SyncPostProcesses no-ops when Current is null (Create Build / Test Project).
                 RainWeatherSystem.SyncPostProcesses(Renderer.InstancePostProcesses);
             }
+            // Scene JSON can overwrite GameRenderer MSAA — restore player prefs (or seed first-run file).
+            EngineSettings.ApplyForPlaySession();
             Console.WriteLine($"[GameState] Scene ready: {path}");
         }
 
@@ -515,9 +599,26 @@ namespace Virtual3D.States
                 }
                 else if (RTManager != null)
                 {
-                    // Same sync path as Test Project (Wait inside RenderIsolated).
+                    // Test Project (GameRunner): pipeline like SceneView — kick without joining
+                    // GPU on the UI thread. RenderIsolated+Wait was the ~110 vs ~400 FPS gap.
                     bool previewHost = Window != null && Window.GetType().Name == "GameRunner";
-                    if (previewHost || ProjectInfo.IsStandaloneGamePlayer)
+                    if (previewHost)
+                    {
+                        if (!Renderer.IsRenderTaskInFlight)
+                        {
+                            GameRenderer.Current = Renderer;
+                            VulkanRTManager.Current = RTManager;
+                            if (Renderer.RasterManager != null)
+                                VulkanRasterManager.PromoteInstance(Renderer.RasterManager);
+                            recorded = Renderer.TryRender(RTManager, viewCam, drawGraph);
+                        }
+                        else
+                        {
+                            // Prior frame still recording — keep last prepared blit.
+                            recorded = _sceneRenderPrepared;
+                        }
+                    }
+                    else if (ProjectInfo.IsStandaloneGamePlayer)
                         recorded = Renderer.RenderIsolated(RTManager, viewCam, drawGraph);
                     else
                     {
@@ -674,10 +775,18 @@ namespace Virtual3D.States
             _iblHost.SetRenderContext(RTManager);
             _iblHost.Tick();
 
-            // Keep CurrentScene on the play camera except while a cinematic owns the view
-            // (ApplyCinematicCameraOverride writes CurrentScene.ActiveCamera).
-            if (ActiveCamera != null && !GameCine.IsAnyPlaying)
-                CurrentScene.SetActiveCamera(ActiveCamera);
+            // Keep CurrentScene / ActiveCamera aligned, but never re-force an orphaned
+            // pre-load camera after mid-play save load (LoadSceneFromJson clears roots).
+            if (!GameCine.IsAnyPlaying)
+            {
+                var sceneCam = CurrentScene.ActiveCamera;
+                bool activeLive = ActiveCamera?.Owner?.Graph != null;
+                bool sceneLive = sceneCam?.Owner?.Graph != null;
+                if (sceneLive && (!activeLive || !ReferenceEquals(ActiveCamera, sceneCam)))
+                    ActiveCamera = sceneCam;
+                else if (activeLive)
+                    CurrentScene.SetActiveCamera(ActiveCamera);
+            }
 
             float simDt = dt;
             if (_physicsWarmupFrames > 0)
@@ -771,6 +880,7 @@ namespace Virtual3D.States
         /// <summary>
         /// Camera used for rendering / prompts. Matches SceneView: while a cinematic plays,
         /// prefer <see cref="CurrentScene.ActiveCamera"/> (cinematic override) over the play FPS camera.
+        /// Also prefer a live <see cref="CurrentScene.ActiveCamera"/> after mid-play save load.
         /// </summary>
         protected CameraComponent? GetViewCamera()
         {
@@ -778,7 +888,24 @@ namespace Virtual3D.States
                 return CurrentScene.PreviewCamera;
             if (GameCine.IsAnyPlaying && CurrentScene.ActiveCamera != null)
                 return CurrentScene.ActiveCamera;
+            var sceneCam = CurrentScene.ActiveCamera;
+            if (sceneCam?.Owner?.Graph != null)
+                return sceneCam;
             return ActiveCamera;
+        }
+
+        /// <summary>
+        /// Point play rendering at <paramref name="cam"/> (e.g. after <c>GameSaveSystem.TryLoad</c>).
+        /// </summary>
+        public void AdoptPlayCamera(CameraComponent? cam)
+        {
+            ActiveCamera = cam;
+            if (cam != null)
+            {
+                CurrentScene.SetActiveCamera(cam);
+                if (Window != null && Window.FramebufferSize.X > 0 && Window.FramebufferSize.Y > 0)
+                    cam.AspectRatio = (float)Window.FramebufferSize.X / Window.FramebufferSize.Y;
+            }
         }
 
         private CameraComponent? FindCameraByName(GameGraph graph, string name)

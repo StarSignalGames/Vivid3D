@@ -69,6 +69,10 @@ namespace Virtual3D.UI
         /// <summary>Pick the cursor for the current UI hover / drag state.</summary>
         public static void ApplyForUi()
         {
+            // Project game cursor owns the pointer (drawn in Draw2D) — do not force a Win32 stock cursor.
+            if (Virtual3D.Core.GameCursorOverlay.IsActive)
+                return;
+
             if (GameUI.MouseLockedControl is IWindow lockedWindow && lockedWindow.IsResizing)
             {
                 ApplyResizeEdges(lockedWindow.GetActiveResizeEdges());

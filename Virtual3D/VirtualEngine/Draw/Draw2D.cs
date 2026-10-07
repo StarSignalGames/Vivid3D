@@ -963,6 +963,22 @@ namespace Virtual3D.Draw
             _cmdWriter.PushTransform(transform);
         }
 
+        /// <summary>
+        /// Push the inverse of the current UI transform so subsequent draws use screen pixels
+        /// (matches <see cref="ProjectToScreen"/>). Pair with <see cref="PopTransform"/>.
+        /// Used by IBlurBG / DigitalGlitchFilter so TDRotation parents do not warp AABB captures.
+        /// </summary>
+        public void PushScreenSpace()
+        {
+            Matrix4 inv = Matrix4.Identity;
+            if (_queryTransform != Matrix4.Identity)
+            {
+                try { inv = Matrix4.Invert(_queryTransform); }
+                catch { inv = Matrix4.Identity; }
+            }
+            PushTransform(inv);
+        }
+
         public void PushScissor(Vector4 scissor)
         {
             _cmdWriter.PushScissor(scissor.X, scissor.Y, scissor.Z, scissor.W);
@@ -1205,9 +1221,34 @@ namespace Virtual3D.Draw
 
             float ndcX = clip.X / clip.W;
             float ndcY = clip.Y / clip.W;
-            return new Vector2(
-                (ndcX + 1.0f) * 0.5f * _currentWidth,
-                (1.0f - ndcY) * 0.5f * _currentHeight);
+            // UI and Vulkan framebuffer: Y+ down, origin top-left.
+            // Vulkan NDC is also Y+ down. DX12 flips Y in SyncProjectionFromState, so it
+            // needs the classic (1-ndcY) mapping to land in the same pixel space.
+            float sx = (ndcX + 1.0f) * 0.5f * _currentWidth;
+            float sy = _api.Backend == Virtual3D.Graphics.GraphicsBackend.DX12
+                ? (1.0f - ndcY) * 0.5f * _currentHeight
+                : (ndcY + 1.0f) * 0.5f * _currentHeight;
+            return new Vector2(sx, sy);
+        }
+
+        /// <summary>
+        /// Axis-aligned pixel rect (UI/Vulkan Y+ down) for a local quad under the current transform.
+        /// Use for swapchain capture and <see cref="PushScreenSpace"/> blits.
+        /// </summary>
+        public void GetScreenPixelAabb(Vector2 localPos, Vector2 localSize, out Vector2 screenPos, out Vector2 screenSize)
+        {
+            Vector2 p0 = ProjectToScreen(localPos.X, localPos.Y);
+            Vector2 p1 = ProjectToScreen(localPos.X + localSize.X, localPos.Y);
+            Vector2 p2 = ProjectToScreen(localPos.X, localPos.Y + localSize.Y);
+            Vector2 p3 = ProjectToScreen(localPos.X + localSize.X, localPos.Y + localSize.Y);
+
+            float minX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
+            float minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
+            float maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
+            float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+
+            screenPos = new Vector2(minX, minY);
+            screenSize = new Vector2(Math.Max(1f, maxX - minX), Math.Max(1f, maxY - minY));
         }
 
         public void EnsureInsideRenderPass()
@@ -1291,9 +1332,18 @@ namespace Virtual3D.Draw
         }
 
         public bool CanCaptureSwapchainBackdrop =>
-            _swapchain != null && ReferenceEquals(_swapchain, VulkanEngine.Swapchain);
+            _swapchain != null
+            && ReferenceEquals(_swapchain, VulkanEngine.Swapchain)
+            && VulkanEngine.Swapchain.SupportsTransferSrc;
 
         public unsafe bool TryCaptureSwapchainRegion(int x, int y, int w, int h, Tex2D destination)
+            => TryCaptureSwapchainRegion(x, y, w, h, destination, allowBucket: true);
+
+        /// <param name="allowBucket">
+        /// False for DigitalGlitchFilter so the capture texture matches the region (UV 0–1).
+        /// True for IBlurBG (reuse larger targets; caller maps content UVs).
+        /// </param>
+        public unsafe bool TryCaptureSwapchainRegion(int x, int y, int w, int h, Tex2D destination, bool allowBucket)
         {
             if (!CanCaptureSwapchainBackdrop || !_isRecording || destination == null)
                 return false;
@@ -1309,7 +1359,7 @@ namespace Virtual3D.Draw
             if (w <= 0 || h <= 0)
                 return false;
 
-            destination.EnsureGpuCopyTarget((uint)w, (uint)h, _swapchain.ImageFormat);
+            destination.EnsureGpuCopyTarget((uint)w, (uint)h, _swapchain.ImageFormat, allowBucket);
             if (destination.VulkanTexture == null
                 || destination.VulkanTexture.Width < (uint)w
                 || destination.VulkanTexture.Height < (uint)h)

@@ -272,7 +272,7 @@ namespace Virtual3D.Draw
             var p = new VirtualRustIO.ClusteredLightingPassParams
             {
                 CmdBuffer      = (ulong)cmd.Handle,
-                Pipeline       = (ulong)_clusterLightPipeline.Handle,
+                Pipeline       = (ulong)ActiveClusterLightPipeline.Handle,
                 PipelineLayout = (ulong)_clusterLightLayout.Handle,
                 DsGBuffer      = (ulong)_clusteredGDescriptorSets[_frameIndex].Handle,
                 DsCluster      = (ulong)_clusterDescriptorSets[_frameIndex].Handle,
@@ -296,7 +296,7 @@ namespace Virtual3D.Draw
                     VolNear           = VulkanRTManager.VolNear,
                     VolFar            = EffectiveVolFar(),
                     GridSize          = _gridSize,
-                    FroxelGridZ       = EffectiveFroxelGridZ(),
+                    FroxelGridZ       = PackVolumetricDeferredFroxelGridZ(),
                 },
             };
             return VirtualRustIO.Raster_RecordClusteredLighting(&p) != 0;

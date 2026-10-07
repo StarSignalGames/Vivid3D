@@ -30,6 +30,10 @@ namespace Virtual3D.World
 
         private static readonly List<Prim> Prims = new();
         private static readonly object Gate = new();
+        /// <summary>One-frame prims are only cleared in <see cref="EndFrame"/> after overlay draw.
+        /// Inactive / tabbed-away Scene Views skip render — without this flag they pile up until untab.</summary>
+        private static bool _overlayRenderedSinceTick;
+        private const int MaxPrims = 512;
 
         public static void Line(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0f) =>
             Add(new Prim { Kind = PrimKind.Line, A = from, B = to, Color = color ?? Vector4.One, Remaining = duration });
@@ -98,14 +102,26 @@ namespace Virtual3D.World
 
         public static void Tick(float dt)
         {
-            if (dt <= 0f) return;
             lock (Gate)
             {
+                // Scene View hidden (inactive dock tab): never reached RenderOverlay/EndFrame.
+                // Drop one-frame prims so untabbing cannot flood Draw2D (command buffer overflow).
+                if (!_overlayRenderedSinceTick)
+                {
+                    for (int i = Prims.Count - 1; i >= 0; i--)
+                    {
+                        if (Prims[i].Remaining <= 0f)
+                            Prims.RemoveAt(i);
+                    }
+                }
+                _overlayRenderedSinceTick = false;
+
+                if (dt <= 0f) return;
                 for (int i = Prims.Count - 1; i >= 0; i--)
                 {
                     var p = Prims[i];
                     if (p.Remaining <= 0f)
-                        continue; // one-frame: cleared after RenderOverlay
+                        continue; // one-frame: cleared after RenderOverlay (or above if no draw)
                     p.Remaining -= dt;
                     if (p.Remaining <= 0f)
                         Prims.RemoveAt(i);
@@ -138,7 +154,11 @@ namespace Virtual3D.World
             Matrix4 vp = view * proj;
 
             List<Prim> snapshot;
-            lock (Gate) snapshot = new List<Prim>(Prims);
+            lock (Gate)
+            {
+                snapshot = new List<Prim>(Prims);
+                _overlayRenderedSinceTick = true;
+            }
 
             foreach (var p in snapshot)
             {
@@ -175,7 +195,23 @@ namespace Virtual3D.World
 
         private static void Add(Prim p)
         {
-            lock (Gate) Prims.Add(p);
+            lock (Gate)
+            {
+                if (Prims.Count >= MaxPrims)
+                {
+                    int drop = 0;
+                    for (int i = 0; i < Prims.Count; i++)
+                    {
+                        if (Prims[i].Remaining <= 0f)
+                        {
+                            drop = i;
+                            break;
+                        }
+                    }
+                    Prims.RemoveAt(drop);
+                }
+                Prims.Add(p);
+            }
         }
 
         private static void DrawSphereApprox(Draw2D r, Matrix4 vp, Vector2 vpSize, Vector3 c, float radius, Vector4 color)

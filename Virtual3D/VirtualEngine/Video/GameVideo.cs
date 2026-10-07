@@ -194,6 +194,8 @@ namespace Virtual3D.Video
         private const int MIN_VIDEO_PREBUFFER = 10;
         private bool _firstFrameUploaded = false;
         private bool _playbackArmed = false;
+        /// <summary>Set by decode thread at loop seek; Update snaps the presentation clock when the first new frame arrives.</summary>
+        private volatile bool _loopResyncPending = false;
         private int _planeYSize;
         private int _planeUvSize;
 
@@ -666,6 +668,7 @@ namespace Virtual3D.Video
             HasEnded = false;
             _shouldStop = false;
             _playbackArmed = false;
+            _loopResyncPending = false;
             _firstFrameUploaded = false;
             _masterClock.Reset();
             
@@ -703,6 +706,7 @@ namespace Virtual3D.Video
             HasEnded = false;
             _firstFrameUploaded = false;
             _playbackArmed = false;
+            _loopResyncPending = false;
 
             if (resumePlayback)
                 Play();
@@ -903,6 +907,20 @@ namespace Virtual3D.Video
         {
             // Keep draining after EOF so the last buffered frames still display.
             if (!IsPlaying && !HasEnded) return;
+
+            // Seamless loop: keep the last uploaded frame on screen while demux seeks to 0,
+            // then snap the clock as soon as the first new frame is queued (no re-prebuffer pause).
+            if (_loopResyncPending && _videoFrameQueue.TryPeek(out var loopFirst))
+            {
+                _startTimePts = loopFirst.Pts;
+                _masterClock.Restart();
+                if (_audioChannel != null)
+                {
+                    _audioChannel.Stop();
+                    _audioChannel.SetPlaybackOrigin(0f);
+                }
+                _loopResyncPending = false;
+            }
 
             // Hold presentation until we have a small lead-in so demux hitch can't underrun immediately.
             if (!_playbackArmed)
@@ -1239,12 +1257,24 @@ namespace Virtual3D.Video
                 {
                     if (IsLooping)
                     {
-                        ffmpeg.av_seek_frame(_pFormatContext, -1, 0, ffmpeg.AVSEEK_FLAG_BACKWARD);
+                        // Drop end-of-clip backlog so Update does not wait on stale high-PTS frames.
+                        ClearQueuedFrames();
+                        ClearQueuedAudio();
+
+                        // Seek to the first video keyframe (frame 0).
+                        if (_videoStreamIndex >= 0 && _videoTimeBase > 1e-9)
+                            ffmpeg.av_seek_frame(_pFormatContext, _videoStreamIndex, 0, ffmpeg.AVSEEK_FLAG_BACKWARD);
+                        else
+                            ffmpeg.av_seek_frame(_pFormatContext, -1, 0, ffmpeg.AVSEEK_FLAG_BACKWARD);
+
                         ffmpeg.avcodec_flush_buffers(_pVideoCodecContext);
                         if (_pAudioCodecContext != null)
                             ffmpeg.avcodec_flush_buffers(_pAudioCodecContext);
+
                         clockSeeded = false;
-                        _playbackArmed = false;
+                        // Keep _playbackArmed so we do not freeze waiting for a full re-prebuffer.
+                        // Update snaps the presentation clock when the first post-seek frame arrives.
+                        _loopResyncPending = true;
                         continue;
                     }
                     HasEnded = true;
@@ -1339,15 +1369,26 @@ namespace Virtual3D.Video
             _masterClock.Stop();
             IsPlaying = false;
             _playbackArmed = false;
-            
+            _loopResyncPending = false;
+
+            ClearQueuedFrames();
+            ClearQueuedAudio();
+            _audioChannel?.Stop();
+        }
+
+        private void ClearQueuedFrames()
+        {
             while (_videoFrameQueue.TryDequeue(out var packet))
                 ReturnPacket(packet);
+        }
+
+        private void ClearQueuedAudio()
+        {
             while (_audioPcmQueue.TryDequeue(out var pcm))
             {
                 if (pcm != null)
                     _poolPcm.Add(pcm);
             }
-            _audioChannel?.Stop();
         }
 
         public void Dispose()

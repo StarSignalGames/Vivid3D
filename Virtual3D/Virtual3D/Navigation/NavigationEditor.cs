@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using OpenTK.Mathematics;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.UI;
 using Virtual3D.World;
@@ -30,6 +32,9 @@ namespace VirtualEditor.Navigation
         public static bool ShowInfluences { get; set; } = true;
         public static bool ShowNavPath { get; set; } = true;
 
+        /// <summary>True while an editor Navigation Bake job is in flight (status bar).</summary>
+        public static bool IsBakeActive { get; private set; }
+
         private static GraphNode? _debugNode;
         private static StaticMeshComponent? _debugMeshComp;
         private static Mesh? _debugMesh;
@@ -53,16 +58,120 @@ namespace VirtualEditor.Navigation
 
         public static BakeResult Bake(GameGraph? graph)
         {
+            if (IsBakeActive)
+                return new BakeResult(false, "Bake already in progress.", 0, 0);
             if (graph == null)
                 return new BakeResult(false, "No scene graph loaded.", 0, 0);
 
             graph.UpdateAnimationMatrices();
+            var navMesh = NavMeshBaker.FullBake(graph, CloneSettings(Settings));
+            return ApplyBakeResult(graph, navMesh);
+        }
 
-            var navMesh = NavMeshBaker.FullBake(graph, Settings);
+        /// <summary>
+        /// Schedules nav bake as a tracked editor job (status bar). Overlay apply +
+        /// <paramref name="onComplete"/> run on the editor UI thread.
+        /// </summary>
+        public static bool ScheduleBake(GameGraph? graph, Action<BakeResult>? onComplete = null)
+        {
+            if (IsBakeActive)
+            {
+                onComplete?.Invoke(new BakeResult(false, "Bake already in progress.", 0, 0));
+                return false;
+            }
+
+            if (graph == null)
+            {
+                onComplete?.Invoke(new BakeResult(false, "No scene graph loaded.", 0, 0));
+                return false;
+            }
+
+            var settings = CloneSettings(Settings);
+            graph.UpdateAnimationMatrices();
+            try
+            {
+                graph.RebuildBVH();
+                graph.PreloadGpuPickMeshes();
+            }
+            catch (Exception ex)
+            {
+                EngineDiagnostics.PrintWarning($"[Navigation] Pre-bake GPU pick warm failed: {ex.Message}");
+            }
+
+            IsBakeActive = true;
+            NavMesh? baked = null;
+            Exception? bakeError = null;
+
+            var bakeHandle = EngineJobProgress.ScheduleEditor("Navigation Bake", () =>
+            {
+                EngineJobProgress.ReportCurrent(0.02f, "Collecting static casters…");
+                baked = NavMeshBaker.FullBake(graph, settings, prepareScene: false);
+            }, status: "Starting…");
+
+            EngineJobSystem.Schedule(() =>
+            {
+                void FinishOnUi()
+                {
+                    BakeResult result;
+                    try
+                    {
+                        if (bakeError != null || bakeHandle.IsFaulted)
+                        {
+                            string msg = bakeError?.Message
+                                         ?? bakeHandle.Fault?.Message
+                                         ?? "Bake failed.";
+                            EngineDiagnostics.PrintWarning($"[Navigation] Bake failed: {msg}");
+                            result = new BakeResult(false, msg, 0, 0);
+                        }
+                        else
+                        {
+                            result = ApplyBakeResult(graph, baked);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        result = new BakeResult(false, ex.Message, 0, 0);
+                    }
+                    finally
+                    {
+                        IsBakeActive = false;
+                    }
+
+                    try { onComplete?.Invoke(result); }
+                    catch { /* dialog may have closed */ }
+                }
+
+                if (bakeHandle.IsFaulted)
+                    bakeError = bakeHandle.Fault;
+
+                var ui = GameManager.CurrentUI;
+                if (ui != null)
+                    ui.Post(FinishOnUi);
+                else
+                    FinishOnUi();
+            }, bakeHandle, dependsOnSuccess: false);
+
+            return true;
+        }
+
+        private static NavMeshSettings CloneSettings(NavMeshSettings s) => new()
+        {
+            CellSize = s.CellSize,
+            AgentHeight = s.AgentHeight,
+            MaxSlope = s.MaxSlope,
+            UseGPU = s.UseGPU,
+            AgentRadius = s.AgentRadius,
+            OffsetY = s.OffsetY
+        };
+
+        private static BakeResult ApplyBakeResult(GameGraph graph, NavMesh? navMesh)
+        {
             if (navMesh == null || navMesh.Vertices.Count == 0)
             {
                 graph.NavMesh = null;
                 RemoveDebugOverlay(graph);
+                EngineDiagnostics.PrintWarning(
+                    "[Navigation] Bake produced no geometry — check static meshes, cell size, and agent radius/height.");
                 return new BakeResult(
                     false,
                     "Bake produced no geometry. Ensure static meshes exist in the scene.",
@@ -76,6 +185,9 @@ namespace VirtualEditor.Navigation
             ApplyDebugOverlay(graph, navMesh);
 
             int triCount = navMesh.Indices.Count / 3;
+            EngineDiagnostics.Print(
+                $"[Navigation] Preview enabled — overlay node '{DebugNodeName}', " +
+                $"{navMesh.Vertices.Count} verts / {triCount} tris (3D mesh + Scene View wires).");
             return new BakeResult(
                 true,
                 $"Baked {navMesh.Vertices.Count} verts, {triCount} tris.",
@@ -175,8 +287,10 @@ namespace VirtualEditor.Navigation
             data.BakeSettings.ApplyTo(Settings);
             Reset();
 
-            if (PreviewNav && graph.NavMesh != null)
-                RebuildDebugOverlay(graph);
+            // Keep preview off on scene load/reload — enable via Navigation dialog or Bake.
+            PreviewNav = false;
+            ShowNavMeshOverlay = false;
+            RemoveDebugOverlay(graph);
         }
 
         public static string? RebuildPreviewMessage(GameGraph? graph)
@@ -192,6 +306,66 @@ namespace VirtualEditor.Navigation
             ShowNavMeshOverlay = true;
             int tris = graph.NavMesh.Indices.Count / 3;
             return $"Preview rebuilt ({graph.NavMesh.Vertices.Count} verts, {tris} tris).";
+        }
+
+        /// <summary>
+        /// Screen-space boundary wireframe for the baked nav mesh (editor overlay).
+        /// Works even when the 3D debug mesh fails to rebind to the Vulkan ECS.
+        /// </summary>
+        public static void RenderNavMeshWireOverlay(
+            Draw2D renderer,
+            GameGraph? graph,
+            CameraComponent camera,
+            Vector2 viewportSize,
+            float titleHeight)
+        {
+            if (!PreviewNav || !ShowNavMeshOverlay || graph?.NavMesh == null)
+                return;
+
+            var nav = graph.NavMesh;
+            if (nav.Vertices.Count == 0 || nav.Indices.Count < 3)
+                return;
+
+            Matrix4 view = camera.GetViewMatrix();
+            Matrix4 proj = camera.GetProjectionMatrix();
+            Vector4 edgeColor = new Vector4(0.15f, 1f, 1f, 0.9f);
+
+            // All unique triangle edges (full grid), not boundary-only — denser / more reliable preview.
+            var edges = new HashSet<(uint, uint)>();
+            for (int i = 0; i + 2 < nav.Indices.Count; i += 3)
+            {
+                AddUniqueEdge(nav.Indices[i], nav.Indices[i + 1], edges);
+                AddUniqueEdge(nav.Indices[i + 1], nav.Indices[i + 2], edges);
+                AddUniqueEdge(nav.Indices[i + 2], nav.Indices[i], edges);
+            }
+
+            const int maxEdges = 12000;
+            int drawn = 0;
+            foreach (var edge in edges)
+            {
+                if (drawn >= maxEdges)
+                    break;
+
+                uint a = edge.Item1;
+                uint b = edge.Item2;
+                if (a >= nav.Vertices.Count || b >= nav.Vertices.Count)
+                    continue;
+
+                Vector3 wa = nav.Vertices[(int)a] + new Vector3(0f, 0.08f, 0f);
+                Vector3 wb = nav.Vertices[(int)b] + new Vector3(0f, 0.08f, 0f);
+                Vector2? sa = ProjectToViewport(wa, view, proj, viewportSize, titleHeight);
+                Vector2? sb = ProjectToViewport(wb, view, proj, viewportSize, titleHeight);
+                if (sa == null || sb == null)
+                    continue;
+
+                renderer.DrawLine(sa.Value, sb.Value, edgeColor, 1.75f);
+                drawn++;
+            }
+        }
+
+        private static void AddUniqueEdge(uint a, uint b, HashSet<(uint, uint)> edges)
+        {
+            edges.Add(a < b ? (a, b) : (b, a));
         }
 
         public static void RenderNavPathOverlay(
@@ -324,54 +498,62 @@ namespace VirtualEditor.Navigation
 
             _debugNode = FindDebugNode(graph) ?? new GraphNode { Name = DebugNodeName };
             _debugNode.Name = DebugNodeName;
-            _debugNode.LocalPosition = Vector3.Zero;
+            // Slight lift so the overlay clears the floor (z-fight / buried under terrain).
+            _debugNode.LocalPosition = new Vector3(0f, 0.05f, 0f);
             _debugNode.LocalRotation = Matrix4.Identity;
             _debugNode.LocalScale = Vector3.One;
             _debugNode.IsVisible = ShowNavMeshOverlay;
             _debugNode.IsEditorTransient = true;
+            _debugNode.IsActive = true;
+            _debugNode.CastShadows = false;
 
             var legacyComp = _debugNode.GetComponent<NavMeshComponent>();
             if (legacyComp != null)
                 _debugNode.RemoveComponent(legacyComp);
 
             _debugMeshComp = _debugNode.GetComponent<StaticMeshComponent>() ?? _debugNode.AddComponent<StaticMeshComponent>();
+            // Force a fresh ECS entity — swapping Mesh on a live EntityID left the renderer
+            // pointing at a disposed GPU mesh after rebuild/preview toggles.
+            _debugMeshComp.EntityID = -1;
             _debugMeshComp.Mesh = _debugMesh;
             _debugMeshComp.Material = _navMaterial;
+            _debugMeshComp.CastShadows = false;
+            _debugMeshComp.IsEnabled = true;
 
-            bool addedRoot = false;
             if (!graph.Roots.Contains(_debugNode))
-            {
                 graph.AddRoot(_debugNode);
-                addedRoot = true;
-            }
 
-            if (addedRoot || _debugMeshComp.EntityID == -1)
-                graph.StructureDirty = true;
-
+            graph.StructureDirty = true;
             NotifySceneGraphChanged();
         }
 
         private static MaterialPBR CreateNavDebugMaterial()
         {
+            // Opaque + emissive: deferred path always draws this (transparent PBR can be culled /
+            // missed when the overlay is editor-transient / outside opaque vis lists).
             return new MaterialPBR
             {
                 Name = "NavMeshDebug",
-                AlbedoColor = new Vector4(0.0f, 0.8f, 0.8f, 0.55f),
-                EmissiveColor = Vector3.Zero,
+                AlbedoColor = new Vector4(0.05f, 0.95f, 0.95f, 1f),
+                EmissiveColor = new Vector3(0.0f, 0.55f, 0.55f),
                 Metallic = 0.0f,
                 Roughness = 0.95f,
                 AO = 1.0f,
-                DisableCulling = true
+                DisableCulling = true,
+                Transparent = false,
+                Opacity = 1f
             };
         }
 
         private static void ApplyNavDebugMaterial(MaterialPBR material)
         {
-            material.AlbedoColor = new Vector4(0.0f, 0.8f, 0.8f, 0.55f);
-            material.EmissiveColor = Vector3.Zero;
+            material.AlbedoColor = new Vector4(0.05f, 0.95f, 0.95f, 1f);
+            material.EmissiveColor = new Vector3(0.0f, 0.55f, 0.55f);
             material.Metallic = 0.0f;
             material.Roughness = 0.95f;
             material.DisableCulling = true;
+            material.Transparent = false;
+            material.Opacity = 1f;
         }
 
         private static void RemoveDebugOverlay(GameGraph? graph)

@@ -7,6 +7,17 @@ using OpenTK.Mathematics;
 
 namespace Virtual3D.World
 {
+    /// <summary>Portable snapshot of an in-flight <see cref="EventRunner"/> for save/load.</summary>
+    public sealed class EventRunnerSnapshot
+    {
+        public string? EventPath { get; set; }
+        /// <summary>Index into the event's action list to resume from (current or next pending).</summary>
+        public int ActionIndex { get; set; }
+        public float WaitTimer { get; set; }
+        /// <summary>True when the runner was blocked on the action at <see cref="ActionIndex"/>.</summary>
+        public bool IsBlocking { get; set; }
+    }
+
     public class EventRunner : GameObject
     {
         private readonly List<GameAction> _actions = new();
@@ -30,21 +41,99 @@ namespace Virtual3D.World
         /// <summary>True while this runner is still registered with <see cref="GlobalEventHost"/>.</summary>
         public bool IsRunning => _running;
 
+        /// <summary>Asset path this runner was started from, if any.</summary>
+        public string? EventPath => _eventPath;
+
         private List<GameObject>? HostTimeObjects =>
             _map != null ? _map.GameTimeObjects : _graph?.GameTimeObjects;
 
-        public EventRunner(GameMap map, GameEvent ev, string? eventPath = null)
+        public EventRunner(GameMap map, GameEvent ev, string? eventPath = null, bool deferStart = false)
         {
             _map = map;
             _eventPath = eventPath;
-            Init(ev);
+            Init(ev, deferStart);
         }
 
-        public EventRunner(GameGraph graph, GameEvent ev, string? eventPath = null)
+        public EventRunner(GameGraph graph, GameEvent ev, string? eventPath = null, bool deferStart = false)
         {
             _graph = graph;
             _eventPath = eventPath;
-            Init(ev);
+            Init(ev, deferStart);
+        }
+
+        private void Init(GameEvent ev, bool deferStart = false)
+        {
+            Name = $"EventRunner_{ev.EventID}";
+            IsEditorTransient = true; // Don't save this to the map/scene file
+
+            _actions.Clear();
+            _actions.AddRange(ev.Actions);
+            if (!deferStart)
+            {
+                RebuildQueueFrom(0);
+                _running = true;
+                GlobalEventHost.Register(this);
+            }
+        }
+
+        /// <summary>Capture path + resume index for save games. Null when this runner has no asset path.</summary>
+        public EventRunnerSnapshot? CaptureSnapshot()
+        {
+            if (string.IsNullOrWhiteSpace(_eventPath) || !_running)
+                return null;
+
+            int index = ResolveResumeActionIndex();
+            return new EventRunnerSnapshot
+            {
+                EventPath = _eventPath,
+                ActionIndex = index,
+                WaitTimer = _waitTimer,
+                IsBlocking = _isBlocking && _currentAction != null
+            };
+        }
+
+        private int ResolveResumeActionIndex()
+        {
+            if (_currentAction != null)
+            {
+                int cur = _actions.IndexOf(_currentAction);
+                if (cur >= 0)
+                    return cur;
+            }
+
+            if (_queue.Count > 0)
+            {
+                int next = _actions.IndexOf(_queue.Peek());
+                if (next >= 0)
+                    return next;
+            }
+
+            return _actions.Count;
+        }
+
+        private void ApplySnapshot(EventRunnerSnapshot snap)
+        {
+            int index = Math.Clamp(snap.ActionIndex, 0, _actions.Count);
+            RebuildQueueFrom(index);
+            _waitTimer = Math.Max(0f, snap.WaitTimer);
+            _currentAction = null;
+            _isBlocking = false;
+            _running = true;
+            GlobalEventHost.Register(this);
+
+            // Resume a blocking wait/interaction without re-firing side effects of ExecuteAction.
+            if (snap.IsBlocking && _queue.Count > 0)
+            {
+                _currentAction = _queue.Dequeue();
+                _isBlocking = true;
+                if (_currentAction.Type == GameActionType.Wait
+                    || _currentAction.Type == GameActionType.WaitUntilInteraction
+                    || _currentAction.Type == GameActionType.WaitUntilRegister)
+                {
+                    if (_waitTimer <= 0f && _currentAction.Duration > 0f)
+                        _waitTimer = _currentAction.Duration;
+                }
+            }
         }
 
         /// <summary>
@@ -92,6 +181,74 @@ namespace Virtual3D.World
             }
         }
 
+        /// <summary>Snapshots every active global event runner that has an asset path.</summary>
+        public static List<EventRunnerSnapshot> ExportActiveSnapshots()
+        {
+            var list = new List<EventRunnerSnapshot>();
+            foreach (EventRunner runner in GlobalEventHost.ActiveRunners)
+            {
+                EventRunnerSnapshot? snap = runner.CaptureSnapshot();
+                if (snap != null)
+                    list.Add(snap);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Clears active runners and resumes each snapshot on <paramref name="graph"/> (or the current map).
+        /// Call after <see cref="Register.Import"/> so branch conditions see restored values.
+        /// </summary>
+        public static void RestoreSnapshots(IEnumerable<EventRunnerSnapshot>? snapshots, GameGraph? graph = null, GameMap? map = null)
+        {
+            GlobalEventHost.Clear();
+            if (snapshots == null)
+                return;
+
+            graph ??= CurrentScene.Graph;
+            map ??= GameManager.CurrentMap;
+
+            foreach (EventRunnerSnapshot snap in snapshots)
+            {
+                if (snap == null || string.IsNullOrWhiteSpace(snap.EventPath))
+                    continue;
+                try
+                {
+                    ResumeFromSnapshot(snap, graph, map);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[EventRunner] Restore '{snap.EventPath}' failed: {ex.Message}");
+                }
+            }
+        }
+
+        private static EventRunner? ResumeFromSnapshot(EventRunnerSnapshot snap, GameGraph? graph, GameMap? map)
+        {
+            string eventPath = snap.EventPath!;
+            EventPrecache.Precache(eventPath);
+            GameEvent? ev = EventPrecache.GetOrLoadEvent(eventPath);
+            if (ev == null)
+            {
+                Console.WriteLine($"[EventRunner] Restore failed — missing event '{eventPath}'.");
+                return null;
+            }
+
+            EventRunner runner;
+            if (graph != null)
+                runner = new EventRunner(graph, ev, eventPath, deferStart: true);
+            else if (map != null)
+                runner = new EventRunner(map, ev, eventPath, deferStart: true);
+            else
+            {
+                Console.WriteLine($"[EventRunner] Restore failed — no host for '{eventPath}'.");
+                return null;
+            }
+
+            runner.ApplySnapshot(snap);
+            Console.WriteLine($"[EventRunner] Restored '{eventPath}' at action {snap.ActionIndex}.");
+            return runner;
+        }
+
         /// <summary>Stops all active runners whose path matches <paramref name="eventPath"/>.</summary>
         public static int StopByPath(string? eventPath)
         {
@@ -106,18 +263,6 @@ namespace Virtual3D.World
             foreach (var r in matches)
                 r.EndNow();
             return matches.Count;
-        }
-
-        private void Init(GameEvent ev)
-        {
-            Name = $"EventRunner_{ev.EventID}";
-            IsEditorTransient = true; // Don't save this to the map/scene file
-
-            _actions.Clear();
-            _actions.AddRange(ev.Actions);
-            RebuildQueueFrom(0);
-            _running = true;
-            GlobalEventHost.Register(this);
         }
 
         /// <summary>Rebuilds the pending action queue starting at <paramref name="startIndex"/> (inclusive).</summary>

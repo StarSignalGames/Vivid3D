@@ -517,6 +517,26 @@ namespace Virtual3D.UI
             }
         }
 
+        /// <summary>Drain the <see cref="Post"/> queue immediately (e.g. while waiting for a background scene load on exit).</summary>
+        public void FlushPostedActions()
+        {
+            while (true)
+            {
+                System.Action? action = null;
+                lock (_postQueue)
+                {
+                    if (_postQueue.Count == 0)
+                        return;
+                    action = _postQueue.Dequeue();
+                }
+                try { action?.Invoke(); }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[GameUI] Posted action failed: {ex.Message}");
+                }
+            }
+        }
+
         public bool RenderDragVisual { get; set; } = true;
         public bool IsEditorMode { get; set; } = false;
         public bool HandleGlobalDragEnd { get; set; } = true;
@@ -952,7 +972,10 @@ namespace Virtual3D.UI
 
                 // Space: solo the IWindow under the mouse to fill the dock (again to restore).
                 // Skips typing, overlays, and graph editors (they keep Space for node pickers).
-                if (Virtual3D.Input.GameInput.IsKeyPressed(Keys.Space)
+                // During play / Test Project, Space is Jump — never steal it for dock solo
+                // (AllowInputDuringPlay would otherwise let PanelSolo expand the preview).
+                if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                    && Virtual3D.Input.GameInput.IsKeyPressed(Keys.Space)
                     && !Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftControl)
                     && !Virtual3D.Input.GameInput.IsKeyDown(Keys.RightControl)
                     && !Virtual3D.Input.GameInput.IsKeyDown(Keys.LeftAlt)
@@ -1238,6 +1261,13 @@ namespace Virtual3D.UI
 
             if (includePlayOverlays)
                 RenderPlayOverlays(renderer);
+
+            // Project game cursor on top of menus / overlays (Test Project + GamePlayer).
+            if (GameCursorOverlay.IsActive
+                && (ReferenceEquals(this, GameManager.PlayOrCurrentUI) || UseGameChrome))
+            {
+                GameCursorOverlay.Draw(renderer, LocalMousePosition);
+            }
             }
             finally
             {
@@ -1526,8 +1556,10 @@ namespace Virtual3D.UI
             }
 
             // Apply Win32 cursor for main-window UI (OS panels set their own in FloatingWindowHost).
-            // Skip while play-mode Game mouse lock owns the host cursor.
-            if (!FloatingWindowManager.SuppressMainUiInput && !Virtual3D.Input.GameInput.IsGameMouseLocked)
+            // Skip while play-mode Game mouse lock owns the host cursor, or a project game cursor is drawn.
+            if (!FloatingWindowManager.SuppressMainUiInput
+                && !Virtual3D.Input.GameInput.IsGameMouseLocked
+                && !Virtual3D.Core.GameCursorOverlay.IsActive)
                 SystemCursor.ApplyForUi();
         }
 

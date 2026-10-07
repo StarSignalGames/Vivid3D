@@ -62,6 +62,8 @@ namespace Virtual3D.Vulkan
         public ColorSpaceKHR ColorSpace => _colorSpace;
         public bool IsHdrSwapchain => _colorSpace != ColorSpaceKHR.SpaceSrgbNonlinearKhr;
         public Extent2D Extent => _extent;
+        /// <summary>True when swapchain images were created with TRANSFER_SRC (UI region capture).</summary>
+        public bool SupportsTransferSrc { get; private set; }
 
         public bool SupportsHdrFormat(Format format, ColorSpaceKHR colorSpace)
         {
@@ -239,10 +241,16 @@ namespace Virtual3D.Vulkan
                     compositeAlpha = CompositeAlphaFlagsKHR.InheritBitKhr;
             }
 
-            // Ensure we only ask for supported usage
+            // Color attachment always. TransferDst for clear/copy-into; TransferSrc for
+            // IBlurBG / DigitalGlitchFilter / GuiMsaa region captures (vkCmdCopyImage).
             ImageUsageFlags usage = ImageUsageFlags.ColorAttachmentBit;
             if ((capabilities.SupportedUsageFlags & ImageUsageFlags.TransferDstBit) != 0)
                 usage |= ImageUsageFlags.TransferDstBit;
+            if ((capabilities.SupportedUsageFlags & ImageUsageFlags.TransferSrcBit) != 0)
+                usage |= ImageUsageFlags.TransferSrcBit;
+            else
+                Console.WriteLine("[VulkanSwapchain] Surface lacks TRANSFER_SRC — UI backdrop capture disabled.");
+            SupportsTransferSrc = (usage & ImageUsageFlags.TransferSrcBit) != 0;
 
             var createInfo = new SwapchainCreateInfoKHR
             {

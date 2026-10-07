@@ -13,8 +13,9 @@ namespace Virtual3D.World
 {
     /// <summary>
     /// Sole scene raycast path. Gameplay backend from <see cref="GlobalPhysics.PickBackend"/>;
-    /// editor queries with <c>ForceVulkanMeshPick</c> always use Vulkan triangle pick:
-    /// Vulkan compute mesh BVH, or Jolt <see cref="NarrowPhaseQuery"/> against play-mode bodies.
+    /// editor / bake queries with <c>ForceVulkanMeshPick</c> always use Vulkan triangle pick
+    /// (<c>scene_pick_batch.comp</c> for multi-ray, <c>scene_pick.comp</c> for singles).
+    /// Jolt <see cref="NarrowPhaseQuery"/> is play-mode bodies only — never used for nav bake.
     /// </summary>
     public unsafe sealed class ScenePickSystem : IDisposable
     {
@@ -63,6 +64,13 @@ namespace Virtual3D.World
         private GPUBuffer? _batchResBuf;
         private GPUBuffer? _batchNodeBuf;
         private GPUBuffer? _batchNormalBuf;
+        private int _batchCapacity;
+        private Vector4[] _batchStartsHost = Array.Empty<Vector4>();
+        private Vector4[] _batchDirsHost = Array.Empty<Vector4>();
+        private float[] _batchResHost = Array.Empty<float>();
+        private int[] _batchNodeHost = Array.Empty<int>();
+        private Vector4[] _batchNormalHost = Array.Empty<Vector4>();
+        private float[] _batchMaxDistHost = Array.Empty<float>();
 
         private readonly List<Collidable> _gpuCollidables = new();
         private readonly List<List<Collidable>> _meshBuckets = new();
@@ -411,10 +419,149 @@ namespace Virtual3D.World
                 return results;
             }
 
-            // v1: sequential singles (Jolt or Vulkan path via RayCast).
-            for (int i = 0; i < rayCount; i++)
-                results[i] = RayCast(starts![i], ends[i], ignoreNodes, ignoreSubtrees,
-                    includeSkeletalMeshes, includeStaticMeshes, forceVulkanMeshPick);
+            // Jolt has no multi-ray compute path — only use it for small gameplay batches.
+            bool useJolt = !forceVulkanMeshPick
+                && GlobalPhysics.Current.PickBackend == ScenePickBackend.Jolt;
+            if (useJolt)
+            {
+                for (int i = 0; i < rayCount; i++)
+                    results[i] = RayCast(starts![i], ends[i], ignoreNodes, ignoreSubtrees,
+                        includeSkeletalMeshes, includeStaticMeshes, forceVulkanMeshPick: false);
+                return results;
+            }
+
+            if (_graph == null || !EnsureInit())
+            {
+                for (int i = 0; i < rayCount; i++)
+                    results[i] = RayCastHit.Miss;
+                return results;
+            }
+
+            lock (_gate)
+            {
+                if (_structureDirty)
+                    RebuildInstanceListUnlocked();
+                else
+                    RefreshTransformsUnlocked();
+
+                _gpuCollidables.Clear();
+                for (int i = 0; i < _instances.Count; i++)
+                {
+                    PickInstance inst = _instances[i];
+                    if (!includeSkeletalMeshes && inst.Comp is SkeletalMeshComponent)
+                        continue;
+                    if (!includeStaticMeshes && IsStaticPickNode(inst))
+                        continue;
+                    if (GameGraph.IsIgnoredComponent(inst.Comp, ignoreNodes, ignoreSubtrees))
+                        continue;
+
+                    _gpuCollidables.Add(new Collidable
+                    {
+                        Node = inst.Node,
+                        Comp = inst.Comp,
+                        Mesh = inst.Mesh,
+                        RegistryId = inst.RegistryId,
+                        TAABB = 0f,
+                        World = inst.World,
+                        InvWorld = inst.InvWorld
+                    });
+                }
+
+                if (_gpuCollidables.Count == 0)
+                {
+                    for (int i = 0; i < rayCount; i++)
+                        results[i] = RayCastHit.Miss;
+                    return results;
+                }
+
+                _gpuCollidables.Sort((a, b) => a.Mesh.MeshId.CompareTo(b.Mesh.MeshId));
+                GroupCollidablesByMesh(_gpuCollidables);
+
+                EnsureBatchCapacity(Math.Min(rayCount, MaxBatchRays));
+
+                for (int rBase = 0; rBase < rayCount; rBase += MaxBatchRays)
+                {
+                    int rCount = Math.Min(rayCount - rBase, MaxBatchRays);
+
+                    for (int i = 0; i < rCount; i++)
+                    {
+                        Vector3 s = starts![rBase + i];
+                        Vector3 e = ends[rBase + i];
+                        Vector3 dir = e - s;
+                        float dist = dir.Length;
+                        _batchStartsHost[i] = new Vector4(s, 1f);
+                        if (dist > 1e-4f)
+                        {
+                            dir /= dist;
+                            _batchDirsHost[i] = new Vector4(dir, 0f);
+                            _batchMaxDistHost[i] = dist;
+                        }
+                        else
+                        {
+                            _batchDirsHost[i] = Vector4.Zero;
+                            _batchMaxDistHost[i] = 0f;
+                        }
+                        _batchResHost[i] = MissT;
+                        _batchNodeHost[i] = -1;
+                        _batchNormalHost[i] = Vector4.Zero;
+                    }
+
+                    WriteBuffer(_batchStartBuf!, _batchStartsHost.AsSpan(0, rCount));
+                    WriteBuffer(_batchDirBuf!, _batchDirsHost.AsSpan(0, rCount));
+                    WriteBuffer(_batchResBuf!, _batchResHost.AsSpan(0, rCount));
+                    WriteBuffer(_batchNodeBuf!, _batchNodeHost.AsSpan(0, rCount));
+                    WriteBuffer(_batchNormalBuf!, _batchNormalHost.AsSpan(0, rCount));
+
+                    foreach (var bucket in _meshBuckets)
+                    {
+                        if (bucket.Count == 0) continue;
+                        var meshGpu = GetOrCreateMeshGpu(bucket[0].Mesh);
+                        if (meshGpu == null) continue;
+
+                        for (int i = 0; i < bucket.Count; i += MaxInsts)
+                        {
+                            int count = Math.Min(bucket.Count - i, MaxInsts);
+                            if (!DispatchBatchBucket(meshGpu, bucket, i, count, rCount))
+                                continue;
+                        }
+                    }
+
+                    ReadBuffer(_batchResBuf!, _batchResHost.AsSpan(0, rCount));
+                    ReadBuffer(_batchNodeBuf!, _batchNodeHost.AsSpan(0, rCount));
+                    ReadBuffer(_batchNormalBuf!, _batchNormalHost.AsSpan(0, rCount));
+
+                    for (int i = 0; i < rCount; i++)
+                    {
+                        float t = _batchResHost[i];
+                        int nid = _batchNodeHost[i];
+                        float maxDist = _batchMaxDistHost[i];
+                        if (nid < 0 || maxDist <= 1e-4f || t >= maxDist || t >= MissT * 0.5f)
+                        {
+                            results[rBase + i] = RayCastHit.Miss;
+                            continue;
+                        }
+
+                        if (!_idToComponent.TryGetValue(nid, out var hitComp))
+                        {
+                            results[rBase + i] = RayCastHit.Miss;
+                            continue;
+                        }
+
+                        Vector3 origin = _batchStartsHost[i].Xyz;
+                        Vector3 dir = _batchDirsHost[i].Xyz;
+                        results[rBase + i] = new RayCastHit
+                        {
+                            Hit = true,
+                            Distance = t,
+                            Position = origin + dir * t,
+                            Normal = _batchNormalHost[i].Xyz,
+                            HitNode = MeshPickUtility.ResolveSelectionNode(hitComp),
+                            HitComponent = hitComp
+                        };
+                    }
+                }
+            }
+
             return results;
         }
 
@@ -701,6 +848,84 @@ namespace Virtual3D.World
             return true;
         }
 
+        private bool DispatchBatchBucket(
+            MeshGpu meshGpu,
+            List<Collidable> bucket,
+            int startIndex,
+            int count,
+            int rayCount)
+        {
+            EnsureInstanceCapacity(count);
+            for (int i = 0; i < count; i++)
+            {
+                Collidable c = bucket[startIndex + i];
+                _hostInst[i] = new GPUInstance
+                {
+                    WorldMatrix = c.World,
+                    InvWorldMatrix = c.InvWorld,
+                    NodeId = c.RegistryId
+                };
+            }
+            WriteBuffer(_instBuffer!, _hostInst.AsSpan(0, count));
+
+            var push = new BatchPush
+            {
+                RayCount = rayCount,
+                VertexStride = Vertex.SizeInBytes / sizeof(float),
+                VertexCount = meshGpu.Mesh.Vertices.Length,
+                TriCount = meshGpu.TriangleCount,
+                InstanceCount = count
+            };
+            return DispatchBatch(meshGpu, push);
+        }
+
+        private bool DispatchBatch(MeshGpu meshGpu, BatchPush push)
+        {
+            var writes = new DescriptorWrite[]
+            {
+                BufferWrite(0, _batchStartBuf!),
+                BufferWrite(1, _batchDirBuf!),
+                BufferWrite(2, meshGpu.VertexBuffer),
+                BufferWrite(3, meshGpu.IndexBuffer),
+                BufferWrite(4, _instBuffer!),
+                BufferWrite(5, meshGpu.BvhBuffer),
+                BufferWrite(6, meshGpu.TriIndexBuffer),
+                BufferWrite(7, _batchResBuf!, writable: true),
+                BufferWrite(8, _batchNodeBuf!, writable: true),
+                BufferWrite(9, _batchNormalBuf!, writable: true),
+            };
+
+            var set = _batchSet!;
+            _api!.UpdateDescriptorSet(set, writes);
+
+            uint groups = ((uint)push.RayCount + 63u) / 64u;
+            BatchPush* pPush = stackalloc BatchPush[1];
+            *pPush = push;
+            IntPtr pushPtr = (IntPtr)pPush;
+            try
+            {
+                _api.ExecuteComputeAndWait(cmd =>
+                {
+                    cmd.BindComputePipeline(_batchPipeline!);
+                    cmd.BindDescriptorSets(PipelineBindPoint.Compute, _batchPipeline!, 0, new[] { set });
+                    cmd.PushConstants(ShaderStage.Compute, 0, (uint)sizeof(BatchPush), pushPtr.ToPointer());
+                    cmd.Dispatch(groups, 1, 1);
+                    cmd.MemoryBarrier(
+                        PipelineStageMask.ComputeShader,
+                        PipelineStageMask.AllCommands,
+                        ResourceState.ShaderWrite,
+                        ResourceState.TransferSrc);
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ScenePickSystem] Batch dispatch failed: {ex.Message}");
+                return false;
+            }
+
+            return true;
+        }
+
         private static DescriptorWrite BufferWrite(uint binding, GPUBuffer buffer, bool writable = false)
             => new()
             {
@@ -811,8 +1036,9 @@ namespace Virtual3D.World
                 });
 
                 EnsureInstanceCapacity(MaxInsts);
+                EnsureBatchCapacity(MaxBatchRays);
                 _isInitialized = true;
-                Console.WriteLine("[ScenePickSystem] Initialized (Vulkan compute, fence sync).");
+                Console.WriteLine("[ScenePickSystem] Initialized (Vulkan compute batch + single, fence sync).");
                 return true;
             }
             catch (Exception ex)
@@ -838,6 +1064,32 @@ namespace Virtual3D.World
             _outNodeBuffer = CreateHostStorage((ulong)(sizeof(int) * newCap));
             _hostInst = new GPUInstance[newCap];
             _instCapacity = newCap;
+        }
+
+        private void EnsureBatchCapacity(int count)
+        {
+            if (_batchStartBuf != null && count <= _batchCapacity)
+                return;
+
+            int newCap = Math.Max(count, Math.Max(MaxBatchRays, _batchCapacity * 2));
+            _batchStartBuf?.Dispose();
+            _batchDirBuf?.Dispose();
+            _batchResBuf?.Dispose();
+            _batchNodeBuf?.Dispose();
+            _batchNormalBuf?.Dispose();
+
+            _batchStartBuf = CreateHostStorage((ulong)(sizeof(Vector4) * newCap));
+            _batchDirBuf = CreateHostStorage((ulong)(sizeof(Vector4) * newCap));
+            _batchResBuf = CreateHostStorage((ulong)(sizeof(float) * newCap));
+            _batchNodeBuf = CreateHostStorage((ulong)(sizeof(int) * newCap));
+            _batchNormalBuf = CreateHostStorage((ulong)(sizeof(Vector4) * newCap));
+            _batchStartsHost = new Vector4[newCap];
+            _batchDirsHost = new Vector4[newCap];
+            _batchResHost = new float[newCap];
+            _batchNodeHost = new int[newCap];
+            _batchNormalHost = new Vector4[newCap];
+            _batchMaxDistHost = new float[newCap];
+            _batchCapacity = newCap;
         }
 
         private GPUBuffer CreateHostStorage(ulong bytes)
@@ -958,6 +1210,7 @@ namespace Virtual3D.World
                 _batchResBuf?.Dispose();
                 _batchNodeBuf?.Dispose();
                 _batchNormalBuf?.Dispose();
+                _batchCapacity = 0;
                 _pool?.Dispose();
                 _singlePipeline?.Dispose();
                 _batchPipeline?.Dispose();

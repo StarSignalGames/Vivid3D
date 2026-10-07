@@ -46,7 +46,12 @@ namespace Virtual3D.Draw
 
             int samples = GameRenderer.ClampMsaaSampleCount(sampleCount);
             if (samples <= 1)
+            {
+                // Free any prior MSAA targets when quality is Off (Test Project / menus).
+                if (_msaaColor != null || _resolveColor != null)
+                    DestroyResources();
                 return false;
+            }
 
             if (_activeDepth > 0)
             {

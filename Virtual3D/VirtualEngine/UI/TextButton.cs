@@ -70,6 +70,18 @@ namespace Virtual3D.UI
 
         [ShowInEditor]
         [Category("Appearance")]
+        [DisplayName("Pressed Color")]
+        [Description("Text color while the left mouse button is held on this control.")]
+        public Vector4 PressedColor { get; set; } = new Vector4(1f, 1f, 1f, 1f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
+        [DisplayName("Pressed Background Tint")]
+        [Description("Background Path tint while LMB is held (dims the plate so press reads clearly).")]
+        public Vector4 PressedBackgroundTint { get; set; } = new Vector4(0.72f, 0.82f, 0.95f, 1f);
+
+        [ShowInEditor]
+        [Category("Appearance")]
         public UIAlignment HorizontalAlignment { get; set; } = UIAlignment.Center;
 
         [ShowInEditor]
@@ -81,6 +93,9 @@ namespace Virtual3D.UI
         [DisplayName("Ignore Theme Colors")]
         [Description("Use Normal Color / Hover Color instead of the active theme text color.")]
         public bool IgnoreThemeColors { get; set; } = false;
+
+        /// <summary>True while LMB is held and the cursor is still over the button.</summary>
+        private bool IsPressLit => _isPressed && _isHovered;
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
@@ -95,18 +110,35 @@ namespace Virtual3D.UI
             if (BackgroundImage != null)
             {
                 Vector4 tint = IsActive ? ActiveBackgroundTint : BackgroundTint;
-                if (_isHovered && !IsActive)
+                if (IsPressLit)
+                {
+                    // Prefer authored pressed tint; if still white-ish, darken the current plate.
+                    tint = PressedBackgroundTint;
+                    if (IsActive)
+                    {
+                        tint = new Vector4(
+                            Math.Min(1f, ActiveBackgroundTint.X * 0.78f),
+                            Math.Min(1f, ActiveBackgroundTint.Y * 0.78f),
+                            Math.Min(1f, ActiveBackgroundTint.Z * 0.78f),
+                            ActiveBackgroundTint.W);
+                    }
+                }
+                else if (_isHovered && !IsActive)
+                {
                     tint = new Vector4(
                         Math.Min(1.35f, tint.X * 1.12f),
                         Math.Min(1.35f, tint.Y * 1.12f),
                         Math.Min(1.35f, tint.Z * 1.12f),
                         tint.W);
+                }
                 else if (_isHovered && IsActive)
+                {
                     tint = new Vector4(
                         Math.Min(1.5f, tint.X * 1.06f),
                         Math.Min(1.5f, tint.Y * 1.06f),
                         Math.Min(1.5f, tint.Z * 1.06f),
                         tint.W);
+                }
                 renderer.DrawRect(Vector2.Zero, Size, tint, BackgroundImage);
             }
             else if (ShowBody)
@@ -124,9 +156,9 @@ namespace Virtual3D.UI
                 }
                 else
                 {
-                    Vector4 bodyColor = IsActive
-                        ? ActiveColor
-                        : (_isHovered ? HoverColor : NormalColor);
+                    Vector4 bodyColor = IsPressLit
+                        ? PressedColor
+                        : (IsActive ? ActiveColor : (_isHovered ? HoverColor : NormalColor));
                     renderer.DrawRect(Vector2.Zero, Size, bodyColor, null, BlendMode.Alpha);
                 }
             }
@@ -138,17 +170,19 @@ namespace Virtual3D.UI
                 Vector4 color;
                 if (IgnoreThemeColors || theme == null)
                 {
-                    color = IsActive
-                        ? ActiveColor
-                        : (_isHovered ? HoverColor : NormalColor);
+                    color = IsPressLit
+                        ? PressedColor
+                        : (IsActive ? ActiveColor : (_isHovered ? HoverColor : NormalColor));
                 }
                 else
                 {
-                    color = IsActive
-                        ? ActiveColor
-                        : (_isHovered
-                            ? HoverColor
-                            : (ShowBody || BackgroundImage != null ? theme.ButtonTextColor : theme.TextColor));
+                    color = IsPressLit
+                        ? PressedColor
+                        : (IsActive
+                            ? ActiveColor
+                            : (_isHovered
+                                ? HoverColor
+                                : (ShowBody || BackgroundImage != null ? theme.ButtonTextColor : theme.TextColor)));
                 }
                 
                 Vector2 textSize = drawFont.MeasureString(Text, TextScale);

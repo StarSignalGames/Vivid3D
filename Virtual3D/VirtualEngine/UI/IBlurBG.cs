@@ -157,6 +157,7 @@ namespace Virtual3D.UI
             if (_restoreSpans.Count == 0 || _capture == null)
                 return;
 
+            // Restore sharp regions in local space (same transform as the control).
             for (int i = 0; i < _restoreSpans.Count; i++)
             {
                 NRect span = _restoreSpans[i];
@@ -177,13 +178,8 @@ namespace Virtual3D.UI
                     (span.Y1 - effectUv.Y0) / (effectUv.Y1 - effectUv.Y0));
 
                 renderer.DrawRect(
-                    new Vector2(x, y),
-                    new Vector2(w, h),
-                    Vector4.One,
-                    _capture,
-                    new Vector2(uvX0, uvY0),
-                    new Vector2(uvX1, uvY1),
-                    BlendMode.Solid);
+                    new Vector2(x, y), new Vector2(w, h), Vector4.One, _capture,
+                    new Vector2(uvX0, uvY0), new Vector2(uvX1, uvY1), BlendMode.Solid);
             }
         }
 
@@ -278,9 +274,14 @@ namespace Virtual3D.UI
                 return;
             }
 
-            // Bilinear upsample of the low-res blur — smooth, and cheaper than a full-res V pass.
+            // Local blit under the control transform (same space as capture projection).
             renderer.DrawRect(pos, size, Vector4.One, src, BlendMode.Solid);
         }
+
+        private static void GetScreenAabb(
+            Draw2D renderer, Vector2 localPos, Vector2 localSize,
+            out Vector2 screenPos, out Vector2 screenSize)
+            => renderer.GetScreenPixelAabb(localPos, localSize, out screenPos, out screenSize);
 
         /// <summary>One separable Gaussian pass into an offscreen UI color target (caller owns transform).</summary>
         private static bool TrySeparablePass(
@@ -337,27 +338,16 @@ namespace Virtual3D.UI
         {
             uv0 = Vector2.Zero;
             uv1 = Vector2.One;
-            Vector2 p0 = renderer.ProjectToScreen(localPos.X, localPos.Y);
-            Vector2 p1 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y);
-            Vector2 p2 = renderer.ProjectToScreen(localPos.X, localPos.Y + localSize.Y);
-            Vector2 p3 = renderer.ProjectToScreen(localPos.X + localSize.X, localPos.Y + localSize.Y);
+            renderer.GetScreenPixelAabb(localPos, localSize, out Vector2 screenPos, out Vector2 screenSize);
 
-            float minX = MathF.Min(MathF.Min(p0.X, p1.X), MathF.Min(p2.X, p3.X));
-            float minY = MathF.Min(MathF.Min(p0.Y, p1.Y), MathF.Min(p2.Y, p3.Y));
-            float maxX = MathF.Max(MathF.Max(p0.X, p1.X), MathF.Max(p2.X, p3.X));
-            float maxY = MathF.Max(MathF.Max(p0.Y, p1.Y), MathF.Max(p2.Y, p3.Y));
+            int contentX = (int)MathF.Floor(screenPos.X);
+            int contentY = (int)MathF.Floor(screenPos.Y);
+            int contentW = Math.Max(1, (int)MathF.Ceiling(screenSize.X));
+            int contentH = Math.Max(1, (int)MathF.Ceiling(screenSize.Y));
 
-            int contentX = (int)MathF.Floor(minX);
-            int contentY = (int)MathF.Floor(minY);
-            int contentW = Math.Max(1, (int)MathF.Ceiling(maxX - minX));
-            int contentH = Math.Max(1, (int)MathF.Ceiling(maxY - minY));
-
-            // ProjectToScreen is Y-up (UI y=0 → bottom of the framebuffer). Vulkan copies
-            // with Y=0 at the top, so invert or the capture slides the opposite way.
+            // GetScreenPixelAabb is already UI/Vulkan Y+ down (origin top-left).
             int fbW = renderer.CurrentWidth;
             int fbH = renderer.CurrentHeight;
-            if (fbH > 0)
-                contentY = fbH - contentY - contentH;
 
             int x = contentX - padPx;
             int y = contentY - padPx;

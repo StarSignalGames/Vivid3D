@@ -90,6 +90,8 @@ namespace Virtual3D.Draw
         /// Fit cascade ortho: XY from the texel-snapped, ladder-quantized bounding sphere
         /// of the slice frustum (first 8 bound points); Z from frustum + casters.
         /// </summary>
+        /// <param name="radiusPadFraction">Extra radius as a fraction of the sphere (PCF / blend margin).</param>
+        /// <param name="radiusPadTexels">Extra radius in cascade texels (PCF / blend margin).</param>
         public static void FitCascadeOrtho(
             ReadOnlySpan<Vector3> boundPoints,
             Vector3 lightDir,
@@ -100,7 +102,9 @@ namespace Virtual3D.Draw
             out float centerU,
             out float half,
             out float minD,
-            out float maxD)
+            out float maxD,
+            float radiusPadFraction = 0.08f,
+            float radiusPadTexels = 2f)
         {
             centerR = 0f;
             centerU = 0f;
@@ -134,9 +138,11 @@ namespace Virtual3D.Draw
             radius = (float)(ladderBase * Math.Pow(ladderStep, steps));
 
             // Extend across the shader blend band + PCF kernel so sampling never
-            // falls outside the tile.
+            // falls outside the tile. Ultra uses a tighter pad for denser texels/meter.
+            float padFrac = Math.Clamp(radiusPadFraction, 0.02f, 0.20f);
+            float padTexels = Math.Clamp(radiusPadTexels, 0.5f, 6f);
             float texel = 2f * radius / res;
-            radius += radius * 0.08f + texel * 2f;
+            radius += radius * padFrac + texel * padTexels;
             texel = 2f * radius / res;
             if (texel < 1e-6f)
                 texel = 1e-6f;

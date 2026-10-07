@@ -135,6 +135,46 @@ namespace Virtual3D.World
         [Browsable(false)]
         public bool IsCrawling { get; private set; }
 
+        /// <summary>Horizontal look angle in radians (Y axis). Used by save/load.</summary>
+        [Browsable(false)]
+        public float LookYaw
+        {
+            get => _yaw;
+            set
+            {
+                _yaw = value;
+                _yawInitialized = true;
+                EnsureHeadCamera();
+                ApplyLookTransforms();
+            }
+        }
+
+        /// <summary>Vertical look angle in radians (X axis). Used by save/load.</summary>
+        [Browsable(false)]
+        public float LookPitch
+        {
+            get => _pitch;
+            set
+            {
+                float maxPitch = MathHelper.DegreesToRadians(MaxPitchDegrees);
+                _pitch = MathHelper.Clamp(value, -maxPitch, maxPitch);
+                _yawInitialized = true;
+                EnsureHeadCamera();
+                ApplyLookTransforms();
+            }
+        }
+
+        /// <summary>Apply saved look angles and push them onto body / head transforms.</summary>
+        public void SetLookAngles(float yawRadians, float pitchRadians)
+        {
+            EnsureSetup();
+            float maxPitch = MathHelper.DegreesToRadians(MaxPitchDegrees);
+            _yaw = yawRadians;
+            _pitch = MathHelper.Clamp(pitchRadians, -maxPitch, maxPitch);
+            _yawInitialized = true;
+            ApplyLookTransforms();
+        }
+
         /// <summary>True while a ladder (or similar) owns movement. Look still applies.</summary>
         [Browsable(false)]
         public bool IsClimbing { get; private set; }

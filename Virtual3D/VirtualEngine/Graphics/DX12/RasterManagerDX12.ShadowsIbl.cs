@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 using Virtual3D.ECS;
 using Virtual3D.World;
@@ -179,8 +180,6 @@ namespace Virtual3D.Graphics.DX12
         }
 
         private readonly List<Vector3> _cascadeBoundsScratch = new(128);
-        private const float CascadeSplitLambda = 0.8f;
-        private const float Cascade0MaxDistance = 28f;
 
         private void DrawShadowCasters(CommandBuffer cmd, ECSRegistry registry, Matrix4 lightViewProj,
             Vector3 lightPos = default, float farPlane = 1f, int lightType = 1)
@@ -395,7 +394,9 @@ namespace Virtual3D.Graphics.DX12
             out Matrix4 shadowView,
             out Matrix4 shadowProj,
             out float worldTexel,
-            out float inverseDepthRange)
+            out float inverseDepthRange,
+            float fitRadiusPadFraction = 0.08f,
+            float fitRadiusPadTexels = 2f)
         {
             worldTexel = 1f;
             inverseDepthRange = 1f;
@@ -411,7 +412,8 @@ namespace Virtual3D.Graphics.DX12
 
             Virtual3D.Draw.ShadowCascadeFit.FitCascadeOrtho(
                 boundPoints, lightDir, right, shadowUp, cascadeTexelRes,
-                out float centerR, out float centerU, out float half, out float minD, out float maxD);
+                out float centerR, out float centerU, out float half, out float minD, out float maxD,
+                fitRadiusPadFraction, fitRadiusPadTexels);
 
             worldTexel = (2f * half) / Math.Max(cascadeTexelRes, 1u);
             float nearPad = Math.Max(worldTexel * 6f, 2f);
@@ -425,10 +427,9 @@ namespace Virtual3D.Graphics.DX12
 
         private void RecordDirectionalCsm(CommandBuffer cmd, ECSRegistry registry, int slot, uint shadowRes, Vector3 lightDir, Vector3 up, Matrix4 zRemap, float near, float far)
         {
-            int cascadeCount = Math.Clamp(GameRenderer.DirectionalCascadeCount, 1, 4);
-            // 8192² D32 atlases are heavy and can fail/thrash on some GPUs; match a stable Vulkan default.
-            uint atlasTarget = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 4096, 4096);
-            shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlasTarget), 4096, 4096);
+            DirectionalShadowProfile profile = EngineSettings.GetDirectionalShadowProfile();
+            int cascadeCount = Math.Clamp(profile.CascadeCount, 1, 4);
+            shadowRes = (uint)profile.AtlasPixels;
             var map = EnsureShadowMap(slot, shadowRes);
             uint tile = shadowRes / 2;
 
@@ -439,9 +440,9 @@ namespace Virtual3D.Graphics.DX12
 
             Span<float> splits = stackalloc float[cascadeCount];
             float splitNearPlane = Math.Max(nearPlane, 1.0f);
-            ComputeCascadeSplitDistances(splitNearPlane, csmFar, cascadeCount, CascadeSplitLambda, splits);
+            ComputeCascadeSplitDistances(splitNearPlane, csmFar, cascadeCount, profile.SplitLambda, splits);
             if (cascadeCount > 0)
-                splits[0] = Math.Min(splits[0], nearPlane + Cascade0MaxDistance);
+                splits[0] = Math.Min(splits[0], nearPlane + profile.Cascade0MaxDistance);
             for (int i = 1; i < cascadeCount; i++)
                 splits[i] = Math.Max(splits[i], splits[i - 1] + 1f);
 
@@ -485,7 +486,8 @@ namespace Virtual3D.Graphics.DX12
                     CollectionsMarshal.AsSpan(_cascadeBoundsScratch),
                     lightDir, up, zRemap, tile,
                     out var cascadeView, out var cascadeProj,
-                    out cascadeTexel[c], out cascadeInvDepth[c]);
+                    out cascadeTexel[c], out cascadeInvDepth[c],
+                    profile.FitRadiusPadFraction, profile.FitRadiusPadTexels);
                 cascadeNear[c] = splitNear;
                 cascadeVP[c] = cascadeView * cascadeProj;
 

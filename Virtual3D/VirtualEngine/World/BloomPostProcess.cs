@@ -387,23 +387,18 @@ namespace Virtual3D.World
                 }
             }
 
-            // Depth for sky rejection — use the per-slot snapshot so overlapped raster
-            // cannot clear MainLinearDepth under this PP CB (white rect flashes).
-            ImageView depthView = rt.PostProcessLinearDepthView.Handle != 0
-                ? rt.PostProcessLinearDepthView
-                : (rt.MainLinearDepthView.Handle != 0 ? rt.MainLinearDepthView : sourceView);
+            // Depth for sky rejection — only the per-slot snapshot. Live MainLinearDepth races
+            // with the next overlapped raster clear and made bloom flicker on/off at high FPS.
+            ImageView depthView = rt.PostProcessLinearDepthView;
             float skyDepthMax = 5000f;
             if (camera != null)
                 skyDepthMax = Math.Max(camera.FarPlane * 0.95f, 100f);
-
-            if (depthView.Handle != 0 && depthView.Handle != sourceView.Handle)
+            // No frozen depth yet (first frame / resize): disable sky reject rather than
+            // sampling a buffer the next frame may already have cleared.
+            if (!rt.HasPostProcessLinearDepthSnapshot || depthView.Handle == 0)
             {
-                // Snapshot stays General; live MainLinearDepth may still need a barrier if used as fallback.
-                if (depthView.Handle == rt.MainLinearDepthView.Handle && rt.MainLinearDepthImage.Handle != 0)
-                {
-                    var depthBar = Barrier(rt.MainLinearDepthImage, AccessFlags.ShaderWriteBit | AccessFlags.ColorAttachmentWriteBit, AccessFlags.ShaderReadBit);
-                    VulkanSync.SubmitBarriers(rt.Context.Vk, cmd, 0, 0, null, 0, null, 1, &depthBar);
-                }
+                depthView = sourceView;
+                skyDepthMax = 1e10f;
             }
 
             // 1) Bloom prefilter: scene → mipDown[0] (sky excluded)

@@ -1,7 +1,10 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Temporal froxel inject: Halton-stable EMA + reprojection + variance clip (Frostbite / Flax / TLOU2).
+// Temporal froxel inject — Godot / Frostbite style (NOT surface TAA):
+//   mix(current, history, historyWeight) with NO variance clip.
+// Variance clipping destroys Halton accumulation (each frame's sample differs
+// enough that history is yanked to current → violent flicker while RMB held).
 #include "volumetric_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -16,16 +19,15 @@ layout(std140, set = 0, binding = 4) uniform TemporalParams {
     mat4 uPrevProj;
     mat4 uCurrInvProj;
     mat4 uCurrInvView;
-    vec4 uVolNearFarBlendHasHist; // x=near y=far z=blend(current weight) w=hasHistory
-    vec4 uResolutionFrame;        // xy=render res, z=frame, w=pad
+    vec4 uVolNearFarBlendHasHist; // x=near y=far z=CURRENT weight w=hasHistory
+    vec4 uResolutionFrame;        // xy=res z=frame w=motion
 } params;
 
-vec3 froxelCoordToWorld(ivec3 coord, ivec3 grid) {
+vec3 froxelCoordToWorldCenter(ivec3 coord, ivec3 grid) {
     vec2 uv = (vec2(coord.xy) + vec2(0.5)) / vec2(grid.xy);
     float zNear, zFar;
     froxelSliceLinearDepths(coord.z, grid.z, params.uVolNearFarBlendHasHist.x, params.uVolNearFarBlendHasHist.y, zNear, zFar);
-    float jz = volumetricFroxelZJitter(uint(params.uResolutionFrame.z));
-    float linearZ = mix(zNear, zFar, jz);
+    float linearZ = mix(zNear, zFar, 0.5);
     return froxelViewToWorld(params.uCurrInvProj, params.uCurrInvView, uv, linearZ);
 }
 
@@ -43,49 +45,29 @@ bool worldToPrevFroxel(vec3 worldPos, out vec3 histUVW) {
     return true;
 }
 
-vec4 varianceClipHistory(vec4 history, ivec3 coord, ivec3 grid) {
-    vec4 m1 = vec4(0.0);
-    vec4 m2 = vec4(0.0);
-    ivec3 offs[7] = ivec3[7](
-        ivec3(0, 0, 0),
-        ivec3(1, 0, 0), ivec3(-1, 0, 0),
-        ivec3(0, 1, 0), ivec3(0, -1, 0),
-        ivec3(0, 0, 1), ivec3(0, 0, -1)
-    );
-    for (int i = 0; i < 7; i++) {
-        ivec3 p = clamp(coord + offs[i], ivec3(0), grid - ivec3(1));
-        vec4 c = texelFetch(uCurrentInject, p, 0);
-        m1 += c;
-        m2 += c * c;
-    }
-    float inv = 1.0 / 7.0;
-    vec4 mu = m1 * inv;
-    vec4 sigma = sqrt(max(m2 * inv - mu * mu, vec4(0.0)));
-    float gamma = 1.25;
-    return clamp(history, mu - gamma * sigma, mu + gamma * sigma);
-}
-
 void main() {
     ivec3 coord = ivec3(gl_GlobalInvocationID.xyz);
     ivec3 grid = textureSize(uCurrentInject, 0);
     if (any(greaterThanEqual(coord, grid))) return;
 
     vec4 current = texelFetch(uCurrentInject, coord, 0);
-    float blend = clamp(params.uVolNearFarBlendHasHist.z, 0.04, 1.0);
+    // uVolNearFarBlendHasHist.z is CURRENT-frame weight (Frostbite ~0.05–0.07).
+    // Godot stores the inverse (history weight); we convert here.
+    float currentW = clamp(params.uVolNearFarBlendHasHist.z, 0.04, 1.0);
     float hasHist = params.uVolNearFarBlendHasHist.w;
+    float motion = clamp(params.uResolutionFrame.w, 0.0, 1.0);
+    // Under camera motion raise current weight; never go full-current on mild orbit.
+    currentW = mix(currentW, 0.35, smoothstep(0.0, 0.5, motion));
 
     vec4 result = current;
     if (hasHist > 0.5) {
-        vec3 worldPos = froxelCoordToWorld(coord, grid);
+        vec3 worldPos = froxelCoordToWorldCenter(coord, grid);
         vec3 histUVW;
         if (worldToPrevFroxel(worldPos, histUVW)) {
-            vec4 history = texture(uHistoryInject, histUVW);
-            history = varianceClipHistory(history, coord, grid);
-
-            ivec2 bnCoord = (coord.xy + ivec2(coord.z * 13, int(params.uResolutionFrame.z))) & 63;
-            float bn = texelFetch(uBlueNoise, bnCoord, 0).r;
-            float w = clamp(blend * mix(0.85, 1.15, bn), 0.04, 1.0);
-            result = mix(history, current, w);
+            vec4 history = textureLod(uHistoryInject, histUVW, 0.0);
+            // Godot: mix(current, history, temporal_blend) with temporal_blend = history weight.
+            float historyW = 1.0 - currentW;
+            result = mix(current, history, historyW);
         }
     }
 

@@ -824,11 +824,7 @@ namespace Virtual3D.Draw
             // Metalness is populated only from a dedicated slot or a recognised packed ORM map.
             string? metallicPath = null;
             string? roughnessPath = null; // Assimp often has no dedicated Roughness; Fab uses packed metallicroughness
-            string? aoPath = aiMat.HasTextureAmbient ? aiMat.TextureAmbient.FilePath : null;
-            if (aiMat.HasTextureAmbientOcclusion)
-                aoPath ??= aiMat.TextureAmbientOcclusion.FilePath;
-            string? emissivePath = aiMat.HasTextureEmissive ? aiMat.TextureEmissive.FilePath : null;
-            string? heightPath = aiMat.HasTextureDisplacement ? aiMat.TextureDisplacement.FilePath : null;
+            // AO / Emissive / Height texture slots are ignored on import.
 
             // Prefer dedicated Assimp Metalness / Roughness slots when present and not packed.
             foreach (var slot in aiMat.GetMaterialTextures(TextureType.Metalness))
@@ -857,9 +853,10 @@ namespace Virtual3D.Draw
             mat.NormalMap = ResolveAndLoad(normalPath, "Normal", searchDirs, model, mat.Name, projectPath);
             mat.MetallicMap = ResolveAndLoad(metallicPath, "Metalic", searchDirs, model, mat.Name, projectPath);
             mat.RoughnessMap = ResolveAndLoad(roughnessPath, "Roughness", searchDirs, model, mat.Name, projectPath);
-            mat.AOMap = ResolveAndLoad(aoPath, "AO", searchDirs, model, mat.Name, projectPath);
-            mat.EmissiveMap = ResolveAndLoad(emissivePath, "Emissive", searchDirs, model, mat.Name, projectPath);
-            mat.HeightMap = ResolveAndLoad(heightPath, "Height", searchDirs, model, mat.Name, projectPath);
+            // Scene/model import skips AO, Emissive, and Height maps (IO/GPU cost).
+            mat.AOMap = null;
+            mat.EmissiveMap = null;
+            mat.HeightMap = null;
 
             // Expand once before heuristics so sibling maps can be found anywhere in the project.
             if (!string.IsNullOrWhiteSpace(projectPath))

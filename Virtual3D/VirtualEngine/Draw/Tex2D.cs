@@ -462,29 +462,37 @@ namespace Virtual3D.Draw
 
         /// <summary>Ensure a GPU texture exists for framebuffer region capture.</summary>
         public void EnsureGpuCopyTarget(uint width, uint height, Silk.NET.Vulkan.Format format)
+            => EnsureGpuCopyTarget(width, height, format, allowBucket: true);
+
+        /// <param name="allowBucket">
+        /// When true (IBlurBG), reuse a larger power-of-two target to avoid mid-frame frees.
+        /// When false (DigitalGlitchFilter), allocate exact size so UV 0–1 matches the copy.
+        /// </param>
+        public void EnsureGpuCopyTarget(uint width, uint height, Silk.NET.Vulkan.Format format, bool allowBucket)
         {
             ReleaseRetiredCopyTargets();
             GenerateMipmaps = false;
             width = Math.Clamp(width, 1u, 4096u);
             height = Math.Clamp(height, 1u, 4096u);
 
+            uint allocW = allowBucket ? BucketCopySize(width) : width;
+            uint allocH = allowBucket ? BucketCopySize(height) : height;
+
             // Reuse a texture that is already large enough. Recreating on every blur-factor
             // tick frees an image the in-flight command buffer is still sampling.
             if (VulkanTexture != null
                 && VulkanTexture.Format == format
-                && VulkanTexture.Width >= width
-                && VulkanTexture.Height >= height)
+                && VulkanTexture.Width >= allocW
+                && VulkanTexture.Height >= allocH
+                && (allowBucket || (VulkanTexture.Width == allocW && VulkanTexture.Height == allocH)))
+            {
+                // Keep managed size in sync with the GPU image (callers map content UVs from this).
+                Width = (int)VulkanTexture.Width;
+                Height = (int)VulkanTexture.Height;
                 return;
+            }
 
             if (VulkanEngine.Context == null || VulkanEngine.Transfer == null)
-                return;
-
-            uint allocW = BucketCopySize(width);
-            uint allocH = BucketCopySize(height);
-            if (VulkanTexture != null
-                && VulkanTexture.Format == format
-                && VulkanTexture.Width >= allocW
-                && VulkanTexture.Height >= allocH)
                 return;
 
             VulkanTexture? previous = VulkanTexture;
@@ -545,7 +553,7 @@ namespace Virtual3D.Draw
         }
 
         /// <summary>Ensure a GPU texture exists that can be rendered into and sampled (UI blur targets).</summary>
-        public void EnsureGpuColorTarget(uint width, uint height, Silk.NET.Vulkan.Format format = Silk.NET.Vulkan.Format.R8G8B8A8Unorm)
+        public void EnsureGpuColorTarget(uint width, uint height, Silk.NET.Vulkan.Format format = Silk.NET.Vulkan.Format.B8G8R8A8Unorm)
         {
             Width = (int)width;
             Height = (int)height;
@@ -632,7 +640,11 @@ namespace Virtual3D.Draw
                             VulkanEngine.Context, VulkanEngine.Transfer, (uint)Width, (uint)Height, data,
                             GenerateMipmaps, Format.R8G8B8A8Unorm, clampToEdge: ClampUVs);
                         _pendingData = null;
-                        if (ProjectInfo.Mode == EngineMode.Game)
+                        // Editor Test Project is Mode=Editor but RunMode=Playing — still drop CPU
+                        // mirrors so logos/TitleScreen/materials do not keep multi-GB RGBA copies.
+                        if (IsGuiPreview
+                            || ProjectInfo.Mode == EngineMode.Game
+                            || ProjectInfo.CurrentRunMode == RunMode.Playing)
                             _retainedPixelData = null;
                         NotifyGpuResident();
                     }
@@ -741,7 +753,9 @@ namespace Virtual3D.Draw
                         HalTexture = api.CreateTexture2D((uint)Width, (uint)Height);
                     HalTexture.UploadRGBA8(_pendingData);
                     _pendingData = null;
-                    if (ProjectInfo.Mode == EngineMode.Game)
+                    if (IsGuiPreview
+                        || ProjectInfo.Mode == EngineMode.Game
+                        || ProjectInfo.CurrentRunMode == RunMode.Playing)
                         _retainedPixelData = null;
                     NotifyGpuResident();
                 }

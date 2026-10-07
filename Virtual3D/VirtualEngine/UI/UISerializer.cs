@@ -204,7 +204,11 @@ namespace Virtual3D.UI
                                 if (finalVal is JsonElement je) finalVal = ConvertJsonElement(je, prop.PropertyType);
                                 prop.SetValue(control, finalVal);
                             }
-                            catch { }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine(
+                                    $"[UISerializer] Failed to set {type.Name}.{prop.Name}: {ex.Message}");
+                            }
                         }
                     }
 

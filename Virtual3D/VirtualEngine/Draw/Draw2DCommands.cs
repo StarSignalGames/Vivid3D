@@ -38,6 +38,8 @@ namespace Virtual3D.Draw
     {
         private readonly byte* _buffer;
         private readonly int* _count;
+        private static byte* _overflowScratch;
+        private static bool _overflowLogged;
 
         public Draw2DCommandWriter(IntPtr buffer, IntPtr countPtr)
         {
@@ -45,11 +47,31 @@ namespace Virtual3D.Draw
             _count = (int*)countPtr;
         }
 
+        /// <summary>Call from BeginFrame / ResetCommands so a full frame can warn again later.</summary>
+        public static void ResetOverflowState()
+        {
+            _overflowLogged = false;
+        }
+
         private byte* NextSlot()
         {
-            int index = (*_count)++;
+            int index = *_count;
             if (index >= Draw2DCommands.MaxCommands)
-                throw new InvalidOperationException("Draw2D command buffer overflow.");
+            {
+                // Never throw — editor undock / debug-draw backlog must not kill the session.
+                if (!_overflowLogged)
+                {
+                    _overflowLogged = true;
+                    Console.WriteLine(
+                        $"[Draw2D] Command buffer full ({Draw2DCommands.MaxCommands}); further draws this frame skipped.");
+                }
+                if (_overflowScratch == null)
+                    _overflowScratch = (byte*)NativeMemory.Alloc((nuint)Draw2DCommands.Stride);
+                NativeMemory.Clear(_overflowScratch, (UIntPtr)Draw2DCommands.Stride);
+                return _overflowScratch;
+            }
+
+            *_count = index + 1;
             byte* slot = _buffer + index * Draw2DCommands.Stride;
             // Slots are reused each frame without zeroing the whole buffer; clear so stale
             // fields (e.g. glyph resume index at offset 28) cannot leak from prior frames.

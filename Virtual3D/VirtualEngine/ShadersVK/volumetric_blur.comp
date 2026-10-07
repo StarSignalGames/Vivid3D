@@ -1,13 +1,13 @@
 #version 450
 
-// Separable 5-tap Gaussian blur of inject field (σ_s·L, σ_t) before ray integration.
+// Separable 7-tap Gaussian (Godot volumetric_fog MODE_FILTER) on inject before integrate.
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler3D uInputVolume;
 layout(set = 0, binding = 1, rgba16f) uniform image3D uOutputVolume;
 
 layout(push_constant) uniform Constants {
-    int uBlurAxis; // 0 = X, 1 = Y, 2 = Z (depth)
+    int uBlurAxis; // 0 = X, 1 = Y, 2 = Z
 } push;
 
 void main() {
@@ -15,26 +15,20 @@ void main() {
     ivec3 gridSize = textureSize(uInputVolume, 0);
     if (any(greaterThanEqual(froxelCoord, gridSize))) return;
 
-    // Z pass is a ping-pong copy only: depth blur bleeds lit scatter into shadow
-    // shafts and washes god-ray contrast (Frostbite keeps shadowing sharp in Z).
-    if (push.uBlurAxis == 2) {
-        imageStore(uOutputVolume, froxelCoord, texelFetch(uInputVolume, froxelCoord, 0));
-        return;
-    }
-
     ivec3 maxBounds = gridSize - ivec3(1);
-
-    float weights[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
+    // Godot gauss[7] — apply on X/Y/Z. Mild Z soften dissolves slice banding.
+    // Inject is unshadowed; pixel-rate composite march owns umbra edges.
+    float weights[7] = float[7](0.071303, 0.131514, 0.189879, 0.214607, 0.189879, 0.131514, 0.071303);
 
     vec4 sum = vec4(0.0);
-    for (int i = -2; i <= 2; i++) {
+    for (int i = -3; i <= 3; i++) {
         ivec3 offset = ivec3(0);
         if (push.uBlurAxis == 0) offset.x = i;
-        else offset.y = i;
+        else if (push.uBlurAxis == 1) offset.y = i;
+        else offset.z = i;
 
         ivec3 samplePos = clamp(froxelCoord + offset, ivec3(0), maxBounds);
-        vec4 val = texelFetch(uInputVolume, samplePos, 0);
-        sum += val * weights[i + 2];
+        sum += texelFetch(uInputVolume, samplePos, 0) * weights[i + 3];
     }
 
     imageStore(uOutputVolume, froxelCoord, sum);

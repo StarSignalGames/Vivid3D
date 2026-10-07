@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using OpenTK.Mathematics;
+using Virtual3D.Core;
 using Virtual3D.Draw;
 
 namespace Virtual3D.World
@@ -22,9 +23,22 @@ namespace Virtual3D.World
         private Dictionary<(int x, int z), List<int>> _vertGrid = new Dictionary<(int x, int z), List<int>>();
 
         private bool[,] _walkability = new bool[0, 0];
+        private float[,] _cellHeight = new float[0, 0];
         private Vector2 _mapMin;
         private Vector2 _mapMax;
         private float _mapCellSize;
+        private int _mapW;
+        private int _mapH;
+
+        // Reused grid-A* scratch (single-threaded game queries).
+        private int[]? _gCost;
+        private int[]? _cameFrom;
+        private byte[]? _closed;
+        private int _searchStamp;
+        private int[]? _visitStamp;
+        private readonly List<int> _heap = new(256);
+
+        public bool HasWalkabilityMap => _walkability != null && _mapW > 0 && _mapH > 0;
 
         public void BuildAdjacency()
         {
@@ -106,41 +120,40 @@ namespace Virtual3D.World
             float bestDist = float.MaxValue;
 
             var (cx, cz) = GetCell(pos);
-            for (int x = cx - 1; x <= cx + 1; x++)
+            // Expanding ring — avoid O(n) vertex scan on large bridges.
+            for (int ring = 0; ring <= 48; ring++)
             {
-                for (int z = cz - 1; z <= cz + 1; z++)
+                int x0 = cx - ring, x1 = cx + ring, z0 = cz - ring, z1 = cz + ring;
+                for (int x = x0; x <= x1; x++)
                 {
-                    if (!_vertGrid.TryGetValue((x, z), out var verts))
-                        continue;
-
-                    foreach (int i in verts)
+                    for (int z = z0; z <= z1; z++)
                     {
-                        float d = (Vertices[i] - pos).LengthSquared;
-                        if (d < bestDist)
+                        if (ring > 0 && x != x0 && x != x1 && z != z0 && z != z1)
+                            continue;
+                        if (!_vertGrid.TryGetValue((x, z), out var verts))
+                            continue;
+                        foreach (int i in verts)
                         {
-                            bestDist = d;
-                            best = i;
+                            float d = (Vertices[i] - pos).LengthSquared;
+                            if (d < bestDist)
+                            {
+                                bestDist = d;
+                                best = i;
+                            }
                         }
                     }
                 }
-            }
-
-            if (best != -1)
-                return best;
-
-            for (int i = 0; i < Vertices.Count; i++)
-            {
-                float d = (Vertices[i] - pos).LengthSquared;
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = i;
-                }
+                if (best >= 0)
+                    return best;
             }
 
             return best;
         }
 
+        /// <summary>
+        /// Instant path query: grid A* on the bake walkability bitmap (sub-ms typical).
+        /// Rebuilds the bitmap from mesh geometry when missing (loaded .nav files).
+        /// </summary>
         public PathResult FindPath(Vector3 start, Vector3 end, Func<Vector3, float>? influenceFunc = null)
         {
             if (Vertices.Count == 0)
@@ -149,72 +162,18 @@ namespace Virtual3D.World
             if (_adjacency.Count == 0)
                 BuildAdjacency();
 
-            int startNode = FindClosestVertex(start);
-            int endNode = FindClosestVertex(end);
-            if (startNode == -1 || endNode == -1)
-                return new PathResult { Path = new List<Vector3>(), Cost = float.MaxValue };
+            EnsureWalkability();
 
-            if (startNode == endNode)
+            if (HasWalkabilityMap)
             {
-                return new PathResult
-                {
-                    Path = new List<Vector3> { Vertices[startNode], Vertices[endNode] },
-                    Cost = 0f
-                };
+                var gridPath = FindPathOnWalkabilityGrid(start, end);
+                if (gridPath.Path.Count > 0)
+                    return gridPath;
             }
 
-            var openSet = new SortedSet<(float fScore, int node)>(Comparer<(float fScore, int node)>.Create((a, b) =>
-            {
-                int cmp = a.fScore.CompareTo(b.fScore);
-                return cmp != 0 ? cmp : a.node.CompareTo(b.node);
-            }));
-            var cameFrom = new Dictionary<int, int>();
-            var gScore = new Dictionary<int, float>();
-
-            gScore[startNode] = 0f;
-            openSet.Add((Heuristic(startNode, endNode), startNode));
-
-            while (openSet.Count > 0)
-            {
-                var min = openSet.Min;
-                openSet.Remove(min);
-
-                if (gScore.TryGetValue(min.node, out float bestG))
-                {
-                    float expectedF = bestG + Heuristic(min.node, endNode);
-                    if (min.fScore > expectedF + 0.001f)
-                        continue;
-                }
-
-                int current = min.node;
-                if (current == endNode)
-                {
-                    var path = ReconstructPath(cameFrom, current);
-                    return new PathResult { Path = path, Cost = gScore[current] };
-                }
-                if (!_adjacency.TryGetValue(current, out var neighbors))
-                    continue;
-
-                foreach (int neighbor in neighbors)
-                {
-                    float dist = (Vertices[current] - Vertices[neighbor]).Length;
-                    float mod = CalculateInfluenceModifier(Vertices[neighbor], influenceFunc);
-                    float tentativeG = gScore[current] + dist * mod;
-
-                    if (gScore.TryGetValue(neighbor, out float oldG) && tentativeG >= oldG)
-                        continue;
-
-                    cameFrom[neighbor] = current;
-                    gScore[neighbor] = tentativeG;
-                    openSet.Add((tentativeG + Heuristic(neighbor, endNode), neighbor));
-                }
-            }
-
-            return new PathResult { Path = new List<Vector3>(), Cost = float.MaxValue };
+            // Fallback: limited vertex A* (should rarely run once walkability exists).
+            return FindPathOnVertices(start, end, influenceFunc);
         }
-
-        private float Heuristic(int fromNode, int toNode) =>
-            (Vertices[fromNode] - Vertices[toNode]).Length;
 
         public List<Vector3> SmoothPath(List<Vector3> path, Func<Vector3, float>? influenceFunc = null) => path;
 
@@ -229,10 +188,514 @@ namespace Virtual3D.World
 
         public void SetWalkabilityMap(bool[,] map, Vector2 min, Vector2 max, float cellSize)
         {
-            _walkability = map;
+            _walkability = map ?? new bool[0, 0];
             _mapMin = min;
             _mapMax = max;
+            _mapCellSize = Math.Max(0.05f, cellSize);
+            _mapW = _walkability.GetLength(0);
+            _mapH = _walkability.GetLength(1);
+            _cellHeight = new float[Math.Max(1, _mapW), Math.Max(1, _mapH)];
+            FillCellHeightsFromVertices();
+            InvalidatePathScratch();
+        }
+
+        /// <summary>Snapshot for binary .navigation write (walkability bitmap + bounds).</summary>
+        public bool TryGetWalkabilitySnapshot(
+            out bool[,] map, out Vector2 min, out Vector2 max, out float cellSize)
+        {
+            if (!HasWalkabilityMap || _walkability == null)
+            {
+                map = new bool[0, 0];
+                min = max = Vector2.Zero;
+                cellSize = 0.5f;
+                return false;
+            }
+
+            map = _walkability;
+            min = _mapMin;
+            max = _mapMax;
+            cellSize = _mapCellSize;
+            return true;
+        }
+
+        /// <summary>
+        /// Builds / refreshes the walkability grid from mesh verts when the bake bitmap
+        /// was not serialized (existing .nav files). Same cell convention as NavMeshBaker.
+        /// </summary>
+        public void EnsureWalkability(float cellSize = 0f)
+        {
+            if (HasWalkabilityMap)
+                return;
+            if (Vertices.Count == 0)
+                return;
+
+            if (cellSize <= 1e-4f)
+                cellSize = EstimateCellSizeFromMesh();
+
+            RebuildWalkabilityFromGeometry(cellSize);
+        }
+
+        public void RebuildWalkabilityFromGeometry(float cellSize)
+        {
+            cellSize = Math.Max(0.1f, cellSize);
+            BoundingBox bounds = new BoundingBox(Vertices[0], Vertices[0]);
+            for (int i = 1; i < Vertices.Count; i++)
+                bounds.Merge(new BoundingBox(Vertices[i], Vertices[i]));
+
+            int gw = Math.Max(1, (int)Math.Ceiling((bounds.Max.X - bounds.Min.X) / cellSize) + 1);
+            int gh = Math.Max(1, (int)Math.Ceiling((bounds.Max.Z - bounds.Min.Z) / cellSize) + 1);
+            // Cap extreme grids — keep pathfinding interactive.
+            const int maxCells = 250_000;
+            if ((long)gw * gh > maxCells)
+            {
+                float spanX = Math.Max(0.001f, bounds.Max.X - bounds.Min.X);
+                float spanZ = Math.Max(0.001f, bounds.Max.Z - bounds.Min.Z);
+                cellSize = Math.Max(cellSize, (float)Math.Sqrt((spanX * spanZ) / maxCells));
+                gw = Math.Max(1, (int)Math.Ceiling(spanX / cellSize) + 1);
+                gh = Math.Max(1, (int)Math.Ceiling(spanZ / cellSize) + 1);
+            }
+
+            var map = new bool[gw, gh];
+            var heights = new float[gw, gh];
+            for (int x = 0; x < gw; x++)
+            for (int z = 0; z < gh; z++)
+                heights[x, z] = float.MinValue;
+
+            void Mark(float wx, float wy, float wz)
+            {
+                int ix = (int)Math.Round((wx - bounds.Min.X) / cellSize);
+                int iz = (int)Math.Round((wz - bounds.Min.Z) / cellSize);
+                if ((uint)ix >= (uint)gw || (uint)iz >= (uint)gh)
+                    return;
+                map[ix, iz] = true;
+                if (wy > heights[ix, iz])
+                    heights[ix, iz] = wy;
+            }
+
+            for (int i = 0; i < Vertices.Count; i++)
+            {
+                Vector3 v = Vertices[i];
+                Mark(v.X, v.Y, v.Z);
+            }
+
+            // Triangle centroids densify connectivity between stitch verts.
+            for (int i = 0; i + 2 < Indices.Count; i += 3)
+            {
+                Vector3 a = Vertices[(int)Indices[i]];
+                Vector3 b = Vertices[(int)Indices[i + 1]];
+                Vector3 c = Vertices[(int)Indices[i + 2]];
+                Vector3 m = (a + b + c) * (1f / 3f);
+                Mark(m.X, m.Y, m.Z);
+                Mark((a.X + b.X) * 0.5f, (a.Y + b.Y) * 0.5f, (a.Z + b.Z) * 0.5f);
+                Mark((b.X + c.X) * 0.5f, (b.Y + c.Y) * 0.5f, (b.Z + c.Z) * 0.5f);
+                Mark((c.X + a.X) * 0.5f, (c.Y + a.Y) * 0.5f, (c.Z + a.Z) * 0.5f);
+            }
+
+            _walkability = map;
+            _cellHeight = heights;
+            _mapMin = new Vector2(bounds.Min.X, bounds.Min.Z);
+            _mapMax = new Vector2(bounds.Max.X, bounds.Max.Z);
             _mapCellSize = cellSize;
+            _mapW = gw;
+            _mapH = gh;
+            InvalidatePathScratch();
+        }
+
+        private float EstimateCellSizeFromMesh()
+        {
+            int samples = Math.Min(Indices.Count / 3, 64);
+            if (samples <= 0)
+                return 0.5f;
+            double sum = 0;
+            int n = 0;
+            int step = Math.Max(1, (Indices.Count / 3) / samples);
+            for (int t = 0, ti = 0; t < samples && ti + 2 < Indices.Count; t++, ti += step * 3)
+            {
+                Vector3 a = Vertices[(int)Indices[ti]];
+                Vector3 b = Vertices[(int)Indices[ti + 1]];
+                sum += (a - b).Length;
+                n++;
+            }
+            float avg = n > 0 ? (float)(sum / n) : 0.5f;
+            return Math.Clamp(avg, 0.25f, 4f);
+        }
+
+        private void FillCellHeightsFromVertices()
+        {
+            if (!HasWalkabilityMap || Vertices.Count == 0)
+                return;
+            for (int i = 0; i < Vertices.Count; i++)
+            {
+                Vector3 v = Vertices[i];
+                if (!TryWorldToCell(v, out int ix, out int iz))
+                    continue;
+                if (v.Y > _cellHeight[ix, iz])
+                    _cellHeight[ix, iz] = v.Y;
+            }
+        }
+
+        private void InvalidatePathScratch()
+        {
+            _gCost = null;
+            _cameFrom = null;
+            _closed = null;
+            _visitStamp = null;
+            _searchStamp = 0;
+            _heap.Clear();
+        }
+
+        private PathResult FindPathOnWalkabilityGrid(Vector3 start, Vector3 end)
+        {
+            if (!TryWorldToCell(start, out int sx, out int sz))
+                return EmptyPath();
+            if (!TryWorldToCell(end, out int ex, out int ez))
+                return EmptyPath();
+
+            if (!FindNearestWalkable(sx, sz, out sx, out sz))
+                return EmptyPath();
+            if (!FindNearestWalkable(ex, ez, out ex, out ez))
+                return EmptyPath();
+
+            if (sx == ex && sz == ez)
+            {
+                return new PathResult
+                {
+                    Path = new List<Vector3> { CellToWorld(sx, sz), CellToWorld(ex, ez) },
+                    Cost = 0f
+                };
+            }
+
+            int cells = _mapW * _mapH;
+            EnsurePathScratch(cells);
+            _searchStamp++;
+            if (_searchStamp == int.MaxValue)
+            {
+                Array.Clear(_visitStamp!, 0, _visitStamp!.Length);
+                _searchStamp = 1;
+            }
+
+            int stamp = _searchStamp;
+            int startId = CellId(sx, sz);
+            int endId = CellId(ex, ez);
+            _heapGoalX = ex;
+            _heapGoalZ = ez;
+
+            _heap.Clear();
+            _gCost![startId] = 0;
+            _cameFrom![startId] = -1;
+            _visitStamp![startId] = stamp;
+            _closed![startId] = 0;
+            HeapPush(startId);
+
+            // 8-connected grid (diagonal cost ≈ 14, cardinal 10) — classic game A*.
+            ReadOnlySpan<int> dx = stackalloc int[] { 1, -1, 0, 0, 1, 1, -1, -1 };
+            ReadOnlySpan<int> dz = stackalloc int[] { 0, 0, 1, -1, 1, -1, 1, -1 };
+            ReadOnlySpan<int> cost = stackalloc int[] { 10, 10, 10, 10, 14, 14, 14, 14 };
+
+            int expansions = 0;
+            const int maxExpansions = 200_000;
+            int bestId = startId;
+            int bestH = HeuristicCells(sx, sz, ex, ez);
+
+            while (_heap.Count > 0 && expansions < maxExpansions)
+            {
+                expansions++;
+                int current = HeapPop();
+                if (_closed![current] == 1)
+                    continue;
+                _closed[current] = 1;
+
+                int cx = current % _mapW;
+                int cz = current / _mapW;
+                int hCur = HeuristicCells(cx, cz, ex, ez);
+                if (hCur < bestH)
+                {
+                    bestH = hCur;
+                    bestId = current;
+                }
+
+                if (current == endId)
+                {
+                    var path = ReconstructGridPath(current, start);
+                    float worldCost = path.Count > 1
+                        ? (path[^1] - path[0]).Length
+                        : 0f;
+                    return new PathResult { Path = path, Cost = worldCost };
+                }
+
+                int gHere = _gCost[current];
+
+                for (int n = 0; n < 8; n++)
+                {
+                    int nx = cx + dx[n];
+                    int nz = cz + dz[n];
+                    if ((uint)nx >= (uint)_mapW || (uint)nz >= (uint)_mapH)
+                        continue;
+                    if (!_walkability[nx, nz])
+                        continue;
+                    // No corner-cutting through blocked diagonals.
+                    if (n >= 4 && (!_walkability[cx + dx[n], cz] || !_walkability[cx, cz + dz[n]]))
+                        continue;
+
+                    int nid = CellId(nx, nz);
+                    if (_closed[nid] == 1)
+                        continue;
+
+                    int tentative = gHere + cost[n];
+                    if (_visitStamp![nid] != stamp || tentative < _gCost[nid])
+                    {
+                        _visitStamp[nid] = stamp;
+                        _gCost[nid] = tentative;
+                        _cameFrom[nid] = current;
+                        _closed[nid] = 0;
+                        HeapPush(nid);
+                    }
+                }
+            }
+
+            // Unreachable / search capped — return the furthest progress toward the goal.
+            if (bestId != startId || bestH == 0)
+            {
+                var partial = ReconstructGridPath(bestId, start);
+                float worldCost = partial.Count > 1
+                    ? (partial[^1] - partial[0]).Length
+                    : 0f;
+                return new PathResult { Path = partial, Cost = worldCost };
+            }
+
+            return EmptyPath();
+        }
+
+        private PathResult FindPathOnVertices(Vector3 start, Vector3 end, Func<Vector3, float>? influenceFunc)
+        {
+            int startNode = FindClosestVertex(start);
+            int endNode = FindClosestVertex(end);
+            if (startNode == -1 || endNode == -1)
+                return EmptyPath();
+
+            if (startNode == endNode)
+            {
+                return new PathResult
+                {
+                    Path = new List<Vector3> { Vertices[startNode], Vertices[endNode] },
+                    Cost = 0f
+                };
+            }
+
+            // Cap expansions — never freeze the game on huge vertex graphs.
+            const int maxExpansions = 8_000;
+            var open = new PriorityQueue<int, float>();
+            var cameFrom = new Dictionary<int, int>(256);
+            var gScore = new Dictionary<int, float>(256) { [startNode] = 0f };
+            open.Enqueue(startNode, (Vertices[startNode] - Vertices[endNode]).Length);
+
+            int expansions = 0;
+            int bestNode = startNode;
+            float bestH = (Vertices[startNode] - Vertices[endNode]).LengthSquared;
+            while (open.Count > 0 && expansions < maxExpansions)
+            {
+                expansions++;
+                int current = open.Dequeue();
+                float hSq = (Vertices[current] - Vertices[endNode]).LengthSquared;
+                if (hSq < bestH)
+                {
+                    bestH = hSq;
+                    bestNode = current;
+                }
+
+                if (current == endNode)
+                {
+                    var path = ReconstructPath(cameFrom, current);
+                    return new PathResult { Path = path, Cost = gScore[current] };
+                }
+                if (!_adjacency.TryGetValue(current, out var neighbors))
+                    continue;
+
+                foreach (int neighbor in neighbors)
+                {
+                    float dist = (Vertices[current] - Vertices[neighbor]).Length;
+                    float mod = CalculateInfluenceModifier(Vertices[neighbor], influenceFunc);
+                    float tentativeG = gScore[current] + dist * mod;
+                    if (gScore.TryGetValue(neighbor, out float oldG) && tentativeG >= oldG)
+                        continue;
+
+                    cameFrom[neighbor] = current;
+                    gScore[neighbor] = tentativeG;
+                    open.Enqueue(neighbor, tentativeG + (Vertices[neighbor] - Vertices[endNode]).Length);
+                }
+            }
+
+            if (bestNode != startNode && cameFrom.Count > 0)
+            {
+                var partial = ReconstructPath(cameFrom, bestNode);
+                return new PathResult
+                {
+                    Path = partial,
+                    Cost = gScore.TryGetValue(bestNode, out float c) ? c : float.MaxValue
+                };
+            }
+
+            return EmptyPath();
+        }
+
+        private static PathResult EmptyPath() =>
+            new() { Path = new List<Vector3>(), Cost = float.MaxValue };
+
+        private void EnsurePathScratch(int cells)
+        {
+            if (_gCost != null && _gCost.Length >= cells)
+                return;
+            _gCost = new int[cells];
+            _cameFrom = new int[cells];
+            _closed = new byte[cells];
+            _visitStamp = new int[cells];
+        }
+
+        private int CellId(int x, int z) => z * _mapW + x;
+
+        private static int HeuristicCells(int x, int z, int ex, int ez)
+        {
+            int dx = Math.Abs(x - ex);
+            int dz = Math.Abs(z - ez);
+            // Octile distance × 10
+            int mn = Math.Min(dx, dz);
+            int mx = Math.Max(dx, dz);
+            return 14 * mn + 10 * (mx - mn);
+        }
+
+        private bool TryWorldToCell(Vector3 world, out int ix, out int iz)
+        {
+            ix = iz = 0;
+            if (!HasWalkabilityMap || _mapCellSize <= 1e-6f)
+                return false;
+            ix = (int)Math.Round((world.X - _mapMin.X) / _mapCellSize);
+            iz = (int)Math.Round((world.Z - _mapMin.Y) / _mapCellSize);
+            ix = Math.Clamp(ix, 0, _mapW - 1);
+            iz = Math.Clamp(iz, 0, _mapH - 1);
+            return true;
+        }
+
+        private Vector3 CellToWorld(int ix, int iz)
+        {
+            float x = _mapMin.X + ix * _mapCellSize;
+            float z = _mapMin.Y + iz * _mapCellSize;
+            float y = _cellHeight[ix, iz];
+            if (y < -1e20f)
+            {
+                int v = FindClosestVertex(new Vector3(x, 0f, z));
+                y = v >= 0 ? Vertices[v].Y : 0f;
+            }
+            return new Vector3(x, y, z);
+        }
+
+        private bool FindNearestWalkable(int ix, int iz, out int ox, out int oz)
+        {
+            ox = ix;
+            oz = iz;
+            if ((uint)ix < (uint)_mapW && (uint)iz < (uint)_mapH && _walkability[ix, iz])
+                return true;
+
+            int maxRing = Math.Min(256, Math.Max(_mapW, _mapH));
+            for (int ring = 1; ring <= maxRing; ring++)
+            {
+                int x0 = ix - ring, x1 = ix + ring, z0 = iz - ring, z1 = iz + ring;
+                for (int x = x0; x <= x1; x++)
+                {
+                    for (int z = z0; z <= z1; z++)
+                    {
+                        if (x != x0 && x != x1 && z != z0 && z != z1)
+                            continue;
+                        if ((uint)x >= (uint)_mapW || (uint)z >= (uint)_mapH)
+                            continue;
+                        if (!_walkability[x, z])
+                            continue;
+                        ox = x;
+                        oz = z;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private List<Vector3> ReconstructGridPath(int endId, Vector3 realStart)
+        {
+            var cells = new List<(int x, int z)>(64);
+            int cur = endId;
+            while (cur >= 0)
+            {
+                cells.Add((cur % _mapW, cur / _mapW));
+                cur = _cameFrom![cur];
+            }
+            cells.Reverse();
+
+            // Thin colinear runs so HUD draw stays light.
+            var path = new List<Vector3>(cells.Count + 1) { realStart };
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (i > 0 && i < cells.Count - 1)
+                {
+                    var prev = cells[i - 1];
+                    var mid = cells[i];
+                    var next = cells[i + 1];
+                    int ax = mid.x - prev.x, az = mid.z - prev.z;
+                    int bx = next.x - mid.x, bz = next.z - mid.z;
+                    if (ax == bx && az == bz)
+                        continue;
+                }
+                path.Add(CellToWorld(cells[i].x, cells[i].z));
+            }
+            return path;
+        }
+
+        private void HeapPush(int nodeId)
+        {
+            // Lazy binary heap (duplicate entries OK). Priority = g + octile h to goal.
+            _heap.Add(nodeId);
+            int i = _heap.Count - 1;
+            while (i > 0)
+            {
+                int p = (i - 1) >> 1;
+                if (HeapF(_heap[p]) <= HeapF(_heap[i]))
+                    break;
+                (_heap[p], _heap[i]) = (_heap[i], _heap[p]);
+                i = p;
+            }
+        }
+
+        private int _heapGoalX, _heapGoalZ;
+
+        private int HeapF(int nodeId)
+        {
+            int x = nodeId % _mapW;
+            int z = nodeId / _mapW;
+            return _gCost![nodeId] + HeuristicCells(x, z, _heapGoalX, _heapGoalZ);
+        }
+
+        private int HeapPop()
+        {
+            int root = _heap[0];
+            int last = _heap[^1];
+            _heap.RemoveAt(_heap.Count - 1);
+            if (_heap.Count == 0)
+                return root;
+            _heap[0] = last;
+            int i = 0;
+            while (true)
+            {
+                int l = i * 2 + 1;
+                int r = l + 1;
+                int smallest = i;
+                if (l < _heap.Count && HeapF(_heap[l]) < HeapF(_heap[smallest]))
+                    smallest = l;
+                if (r < _heap.Count && HeapF(_heap[r]) < HeapF(_heap[smallest]))
+                    smallest = r;
+                if (smallest == i)
+                    break;
+                (_heap[i], _heap[smallest]) = (_heap[smallest], _heap[i]);
+                i = smallest;
+            }
+            return root;
         }
 
         public bool IsOnNavMesh(Vector3 point)
@@ -356,6 +819,10 @@ namespace Virtual3D.World
             Vertices.Clear();
             Indices.Clear();
             _adjacency.Clear();
+            _walkability = new bool[0, 0];
+            _cellHeight = new float[0, 0];
+            _mapW = _mapH = 0;
+            InvalidatePathScratch();
         }
     }
 

@@ -97,6 +97,9 @@ namespace VirtualEditor
 
         /// <summary>Play toolbar: Full vs Editor viewport chrome.</summary>
         public string PlayDisplayMode { get; set; } = "Editor";
+
+        /// <summary>Last .scene opened or saved in S3DEditor (absolute path). Restored on next editor open.</summary>
+        public string LastScenePath { get; set; } = "";
     }
 
     public static class EditorGlobals
@@ -175,6 +178,12 @@ namespace VirtualEditor
         /// <see cref="LoadEditorConfig"/> must not overwrite that with the last saved hub path.
         /// </summary>
         public static bool ProjectPathFromCommandLine { get; set; }
+
+        /// <summary>
+        /// Absolute .scene path to reopen when S3DEditor starts (from <see cref="EditorConfig.LastScenePath"/>).
+        /// Cleared after a restore attempt.
+        /// </summary>
+        public static string? PendingSceneRestorePath { get; set; }
 
         public static SelectMode CurrentSelectMode { get; set; } = SelectMode.Node;
         public static GameTile? ActiveEditTile { get; set; }
@@ -570,7 +579,8 @@ namespace VirtualEditor
                     HdrMaxNits = Virtual3D.Draw.HdrDisplay.MaxNits,
                     HdrUiBrightness = Virtual3D.Draw.HdrDisplay.UiBrightness,
                     UiLanguage = Loc.Current.ToIsoCode(),
-                    PlayDisplayMode = PreferredPlayDisplayMode.ToString()
+                    PlayDisplayMode = PreferredPlayDisplayMode.ToString(),
+                    LastScenePath = CurrentScenePath ?? ""
                 };
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(ConfigFilePath, json);
@@ -630,6 +640,20 @@ namespace VirtualEditor
                         if (!string.IsNullOrWhiteSpace(config.PlayDisplayMode)
                             && Enum.TryParse(config.PlayDisplayMode, ignoreCase: true, out PlayDisplayMode playMode))
                             PreferredPlayDisplayMode = playMode;
+
+                        if (!string.IsNullOrWhiteSpace(config.LastScenePath))
+                        {
+                            try
+                            {
+                                string full = Path.GetFullPath(config.LastScenePath.Trim());
+                                if (File.Exists(full))
+                                    PendingSceneRestorePath = full;
+                            }
+                            catch
+                            {
+                                // ignore bad last-scene path
+                            }
+                        }
                     }
                 }
             }
@@ -642,6 +666,28 @@ namespace VirtualEditor
 
             if (!string.IsNullOrWhiteSpace(ProjectInfo.CurrentProjectPath))
                 ResourceManager.InitVFS(ProjectInfo.CurrentProjectPath);
+        }
+
+        /// <summary>Remember the last opened/saved scene and flush editor_config.json.</summary>
+        public static void RememberOpenScene(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                CurrentScenePath = null;
+                SaveEditorConfig();
+                return;
+            }
+
+            try
+            {
+                string full = Path.GetFullPath(path.Trim());
+                CurrentScenePath = ResourceManager.NormalizePath(full);
+                SaveEditorConfig();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[EditorConfig] RememberOpenScene failed: {ex.Message}");
+            }
         }
 
         /// <summary>

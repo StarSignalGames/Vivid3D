@@ -98,6 +98,19 @@ namespace Virtual3D.World
             };
 
             /// <summary>
+            /// Nav mesh bake probes — always Vulkan mesh tris (editor has no Jolt bodies).
+            /// </summary>
+            public static RayCastQuery NavBake => new()
+            {
+                IncludeSkeletalMeshes = false,
+                IncludeStaticMeshes = true,
+                RefreshAnimation = false,
+                RefreshSkeletalPickCache = false,
+                RebuildAcceleration = true,
+                ForceVulkanMeshPick = true
+            };
+
+            /// <summary>
             /// Gameplay probes (grounding, camera collision, LOS) against static+dynamic scene meshes.
             /// </summary>
             public static RayCastQuery GameplayStatic => new()
@@ -949,7 +962,7 @@ namespace Virtual3D.World
             }
         }
 
-        public void Play()
+        public void Play(bool fireStartEvent = true, bool fireBeginPlayLogic = true)
         {
             if (State == GraphState.Playing)
             {
@@ -1044,20 +1057,24 @@ namespace Virtual3D.World
                 }
             }
         }
-        foreach (EditorGraph logicGraph2 in _logicGraphs)
+        if (fireBeginPlayLogic)
         {
-            var beginNodes = logicGraph2.Nodes;
-            for (int bi = 0; bi < beginNodes.Count; bi++)
+            foreach (EditorGraph logicGraph2 in _logicGraphs)
             {
-                if (beginNodes[bi] is OnBeginPlayNode item3)
-                    LogicNode.ExecuteStream(item3, _logicContext);
+                var beginNodes = logicGraph2.Nodes;
+                for (int bi = 0; bi < beginNodes.Count; bi++)
+                {
+                    if (beginNodes[bi] is OnBeginPlayNode item3)
+                        LogicNode.ExecuteStream(item3, _logicContext);
+                }
             }
         }
         foreach (GraphNode root in Roots)
         {
             root.Play();
         }
-        StartSceneEvent();
+        if (fireStartEvent)
+            StartSceneEvent();
     }
 
     private void StartSceneEvent()
@@ -1922,14 +1939,12 @@ namespace Virtual3D.World
         hits = Array.Empty<RayCastHit>();
         if (starts == null || ends == null || starts.Length != ends.Length)
             return false;
-        hits = RayCastBatch(starts, ends, ignoreNodes, ignoreSubtrees, RayCastQuery.Default);
+        hits = RayCastBatch(starts, ends, ignoreNodes, ignoreSubtrees, RayCastQuery.NavBake);
         return true;
     }
 
-    // NOTE: Legacy InternalRayCast / CollectPickCandidates / OpenCL paths removed.
-    // ScenePickSystem is the sole mesh raycast backend.
-
-    // Legacy OpenCL / VulkanComputeRaycaster / InternalRayCast / CollectPickCandidates removed.
+    // NOTE: Legacy OpenCL scene pick removed — Vulkan compute batch (scene_pick_batch.comp)
+    // is the multi-ray path. MapAccelerator still uses OpenCL for 2D tile maps only.
 
     internal static bool IsIgnoredComponent(
         NodeComponent comp,

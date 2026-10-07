@@ -201,7 +201,32 @@ namespace Virtual3D.Scripting
                 }
             }
 
+            // Forwarded facades (e.g. System.IO.Compression) may not be loaded yet — pin them explicitly.
+            TryAddAssemblyReference(refs, typeof(System.IO.Compression.DeflateStream).Assembly);
+
             return refs;
+        }
+
+        private static void TryAddAssemblyReference(List<MetadataReference> refs, System.Reflection.Assembly assembly)
+        {
+            try
+            {
+                if (assembly.IsDynamic || string.IsNullOrWhiteSpace(assembly.Location))
+                    return;
+                string location = Path.GetFullPath(assembly.Location);
+                for (int i = 0; i < refs.Count; i++)
+                {
+                    if (refs[i] is PortableExecutableReference pe &&
+                        !string.IsNullOrEmpty(pe.FilePath) &&
+                        string.Equals(pe.FilePath, location, StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
+                refs.Add(MetadataReference.CreateFromFile(location));
+            }
+            catch
+            {
+                // ignore
+            }
         }
 
         public void CompileScripts()
@@ -515,6 +540,14 @@ namespace Virtual3D.Scripting
                 normalized.Contains("/New folder/", StringComparison.OrdinalIgnoreCase))
                 return false;
 
+            // Editor-only plugins / tools — not for GamePlayer or Test Project runtime packs.
+            if (normalized.StartsWith("Editor/", StringComparison.OrdinalIgnoreCase) ||
+                normalized.Contains("/Editor/", StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith("EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
+                normalized.Contains("/EditorWindows/", StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith("Code/Editor/", StringComparison.OrdinalIgnoreCase))
+                return false;
+
             // Exclude MSBuild auto-generated files by filename pattern regardless of path.
             // These appear in obj/Debug and obj/Release and contain duplicate assembly-level
             // attributes that cause Roslyn to report CS0579 errors at compile time.
@@ -530,8 +563,10 @@ namespace Virtual3D.Scripting
         }
 
         /// <summary>
-        /// Collects game scripts for runtime compilation. States are only included when listed in
-        /// <paramref name="listedStatePaths"/>; other scripts (classes/, components/) are auto-discovered.
+        /// Collects game scripts for runtime compilation. Includes every <c>States/**/*.cs</c>
+        /// (transitions via <see cref="Virtual3D.Core.ResourceManager.GetState"/> need them) plus
+        /// all other project scripts. <paramref name="listedStatePaths"/> still seeds the set when
+        /// the disk scan is empty (VFS-only packs).
         /// </summary>
         public static List<string> CollectGameCompileFiles(
             string projectDir,
@@ -539,22 +574,16 @@ namespace Virtual3D.Scripting
             IReadOnlyList<string> listedStatePaths)
         {
             var compileList = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var listedStates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             string normalizedInitial = initialStatePath.Replace('\\', '/').Trim();
             if (!string.IsNullOrEmpty(normalizedInitial))
-            {
                 compileList.Add(normalizedInitial);
-                listedStates.Add(normalizedInitial);
-            }
 
             foreach (string statePath in listedStatePaths)
             {
                 string normalized = statePath.Replace('\\', '/').Trim();
-                if (string.IsNullOrEmpty(normalized))
-                    continue;
-                listedStates.Add(normalized);
-                compileList.Add(normalized);
+                if (!string.IsNullOrEmpty(normalized))
+                    compileList.Add(normalized);
             }
 
             void TryAddScript(string relativePath)
@@ -562,13 +591,6 @@ namespace Virtual3D.Scripting
                 string normalized = relativePath.Replace('\\', '/').Trim();
                 if (string.IsNullOrEmpty(normalized) || !ShouldCompileGameScript(normalized))
                     return;
-
-                bool isStateScript = normalized.StartsWith("States/", StringComparison.OrdinalIgnoreCase)
-                    || normalized.Contains("/States/", StringComparison.OrdinalIgnoreCase);
-
-                if (isStateScript && !listedStates.Contains(normalized))
-                    return;
-
                 compileList.Add(normalized);
             }
 
@@ -821,8 +843,103 @@ namespace Virtual3D.Scripting
         /// Compiles a single source string into an isolated assembly without replacing
         /// <see cref="CurrentAssembly"/>. Used by <see cref="Virtual3D.Core.ResourceManager.GetState"/>
         /// so late-loaded states (e.g. intro) do not wipe HUD / interaction scripts.
+        /// When the state references other game scripts, falls back to a full project compile
+        /// into a side assembly (still does not replace <see cref="CurrentAssembly"/>).
         /// </summary>
         public Type? AddAndCompileSource(string source, string className)
-            => CompileIsolatedSource(source, className, $"State_{className}");
+        {
+            Type? isolated = CompileIsolatedSource(source, className, $"State_{className}");
+            if (isolated != null)
+                return isolated;
+
+            return TryCompileStateWithFullProject(className);
+        }
+
+        private Type? TryCompileStateWithFullProject(string className)
+        {
+            string projectDir = ProjectInfo.CurrentProjectPath ?? "";
+            if (string.IsNullOrEmpty(projectDir) || !Directory.Exists(projectDir))
+                return null;
+
+            string? stateRel = null;
+            try
+            {
+                foreach (string file in Directory.GetFiles(projectDir, className + ".cs", SearchOption.AllDirectories))
+                {
+                    string lower = file.ToLowerInvariant();
+                    if (lower.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
+                        || lower.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+                        continue;
+                    stateRel = Path.GetRelativePath(projectDir, file).Replace('\\', '/');
+                    break;
+                }
+            }
+            catch { return null; }
+
+            if (string.IsNullOrEmpty(stateRel))
+                return null;
+
+            Console.WriteLine($"[ScriptManager] Retrying state '{className}' with full project compile ({stateRel})...");
+            var files = CollectGameCompileFiles(projectDir, stateRel, Array.Empty<string>());
+            if (files.Count == 0)
+                return null;
+
+            try
+            {
+                LastCompilationError = string.Empty;
+                var trees = new List<SyntaxTree> { CreateProjectGlobalUsingsTree() };
+                foreach (string rel in files)
+                {
+                    string? text = Virtual3D.Core.ResourceManager.LoadVFileText(rel);
+                    if (text == null)
+                    {
+                        string full = Path.Combine(projectDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                        if (!File.Exists(full))
+                            continue;
+                        text = File.ReadAllText(full);
+                    }
+                    trees.Add(CSharpSyntaxTree.ParseText(text, CreateProjectParseOptions(), path: rel));
+                }
+
+                string assemblyName = $"StateProject_{className}_{Guid.NewGuid()}";
+                var compilation = CSharpCompilation.Create(
+                    assemblyName,
+                    syntaxTrees: trees,
+                    references: GetStandardReferences(),
+                    options: CreateProjectCompilationOptions());
+
+                using var ms = new MemoryStream();
+                EmitResult result = compilation.Emit(ms);
+                if (!result.Success)
+                {
+                    var errorList = new List<string>();
+                    foreach (var diagnostic in result.Diagnostics.Where(d =>
+                        d.IsWarningAsError || d.Severity == DiagnosticSeverity.Error))
+                    {
+                        string msg = $"{diagnostic.Id}: {diagnostic.GetMessage()} at {diagnostic.Location}";
+                        EngineDiagnostics.PrintError($"[ScriptManager] Project state compile error: {msg}");
+                        errorList.Add(msg);
+                    }
+                    LastCompilationError = string.Join("\n", errorList);
+                    return null;
+                }
+
+                ms.Seek(0, SeekOrigin.Begin);
+                var assembly = Assembly.Load(ms.ToArray());
+                var type = assembly.GetTypes().FirstOrDefault(t => t.Name == className);
+                if (type != null)
+                    EngineDiagnostics.LogVerbose($"[ScriptManager] Full-project state compile OK: {className}");
+                else
+                    LastCompilationError = $"Compiled project assembly did not contain type '{className}'.";
+                return type;
+            }
+            catch (Exception ex)
+            {
+                LastCompilationError = ex.Message;
+                EngineDiagnostics.PrintError(
+                    $"[ScriptManager] Full-project state compile exception for {className}: {ex.Message}");
+                return null;
+            }
+        }
     }
 }

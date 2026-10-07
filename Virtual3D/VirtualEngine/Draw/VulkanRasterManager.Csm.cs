@@ -12,10 +12,7 @@ namespace Virtual3D.Draw
 {
     public unsafe partial class VulkanRasterManager
     {
-        private const float CascadeSplitLambda = 0.8f;
-        /// <summary>Cap cascade-0 far distance so close-up contact shadows stay dense.</summary>
-        private const float Cascade0MaxDistance = 28f;
-        private const int DirectionalCsmEntryBytes = 352; // 4×mat4 + 6×vec4
+        private static readonly int DirectionalCsmEntryBytes = 352; // 4×mat4 + 6×vec4
         private static readonly int DirectionalCsmSlotCount = MaxShadowSlots;
         private static readonly ulong DirectionalCsmBufferBytes = (ulong)(DirectionalCsmSlotCount * DirectionalCsmEntryBytes);
 
@@ -257,7 +254,9 @@ namespace Virtual3D.Draw
             out Matrix4 shadowView,
             out Matrix4 shadowProj,
             out float worldTexel,
-            out float inverseDepthRange)
+            out float inverseDepthRange,
+            float fitRadiusPadFraction = 0.08f,
+            float fitRadiusPadTexels = 2f)
         {
             worldTexel = 1f;
             inverseDepthRange = 1f;
@@ -275,7 +274,8 @@ namespace Virtual3D.Draw
             // may extend Z but can never inflate texel density in XY.
             ShadowCascadeFit.FitCascadeOrtho(
                 frustumPoints, lightDir, right, shadowUp, cascadeTexelRes,
-                out float centerR, out float centerU, out float half, out float minD, out float maxD);
+                out float centerR, out float centerU, out float half, out float minD, out float maxD,
+                fitRadiusPadFraction, fitRadiusPadTexels);
 
             worldTexel = (2f * half) / Math.Max(cascadeTexelRes, 1u);
 
@@ -354,9 +354,10 @@ namespace Virtual3D.Draw
                 return;
             }
 
-            int cascadeCount = Math.Clamp(GameRenderer.DirectionalCascadeCount, 1, 4);
-            uint atlasTarget = (uint)Math.Clamp(GameRenderer.DirectionalCsmAtlasResolution, 2048, 8192);
-            shadowRes = (uint)Math.Clamp((int)Math.Max(shadowRes, atlasTarget), 2048, 8192);
+            DirectionalShadowProfile profile = EngineSettings.GetDirectionalShadowProfile();
+            int cascadeCount = Math.Clamp(profile.CascadeCount, 1, 4);
+            // Settings Shadow Quality owns atlas size (Ultra=8K … Low=1K).
+            shadowRes = (uint)profile.AtlasPixels;
 
             // Light-dir change invalidates cached far cascades (hybrid schedule).
             if (slot < _lastShadowLightDir.Length
@@ -388,10 +389,10 @@ namespace Virtual3D.Draw
             // PSSM from a 0.1m near collapses the first splits; use a 1m shadow-near for
             // split distribution while cascade 0 still covers from the true near plane.
             float splitNearPlane = Math.Max(nearPlane, 1.0f);
-            ComputeCascadeSplitDistances(splitNearPlane, csmFar, cascadeCount, CascadeSplitLambda, splits);
+            ComputeCascadeSplitDistances(splitNearPlane, csmFar, cascadeCount, profile.SplitLambda, splits);
             // Pull the nearest cascade in so feet/character contact shadows get more texels/meter.
             if (cascadeCount > 0)
-                splits[0] = Math.Min(splits[0], nearPlane + Cascade0MaxDistance);
+                splits[0] = Math.Min(splits[0], nearPlane + profile.Cascade0MaxDistance);
             for (int i = 1; i < cascadeCount; i++)
                 splits[i] = Math.Max(splits[i], splits[i - 1] + 1f);
 
@@ -405,8 +406,8 @@ namespace Virtual3D.Draw
                     splitStr.Append(splits[si].ToString("F1"));
                 }
                 Console.WriteLine(
-                    $"[CSM] far={csmFar:F0} splits=[{splitStr}] " +
-                    $"atlas={shadowRes} maxDist={GameRenderer.DirectionalCsmMaxDistance:F0}");
+                    $"[CSM] quality={EngineSettings.Current.ShadowQuality} far={csmFar:F0} splits=[{splitStr}] " +
+                    $"atlas={shadowRes} tile={shadowRes / 2} maxDist={GameRenderer.DirectionalCsmMaxDistance:F0}");
             }
 
             Span<Vector3> frustumCorners = stackalloc Vector3[8];
@@ -425,7 +426,9 @@ namespace Virtual3D.Draw
             if (cascadeCount > 2) cascadeViewProj[2] = prevCsm.CascadeViewProj2;
             if (cascadeCount > 3) cascadeViewProj[3] = prevCsm.CascadeViewProj3;
 
-            uint updateMask = SelectHybridCsmCascadeMask(slot, cascadeCount);
+            uint updateMask = profile.UpdateAllCascadesEveryFrame
+                ? (1u << cascadeCount) - 1u
+                : SelectHybridCsmCascadeMask(slot, cascadeCount);
             _csmHybridClock++;
 
             for (int c = 0; c < cascadeCount; c++)
@@ -445,7 +448,8 @@ namespace Virtual3D.Draw
                     registry, frustumCorners,
                     lightDir, up, zRemap, cascadeSize,
                     out cascadeViews[c], out cascadeProjs[c],
-                    out cascadeWorldTexel[c], out cascadeInvDepthRange[c]);
+                    out cascadeWorldTexel[c], out cascadeInvDepthRange[c],
+                    profile.FitRadiusPadFraction, profile.FitRadiusPadTexels);
                 cascadeCoveredNear[c] = splitNear;
                 cascadeViewProj[c] = cascadeViews[c] * cascadeProjs[c];
             }

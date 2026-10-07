@@ -320,9 +320,7 @@ namespace Virtual3D.Draw
                 // Still try suffix-only discovery for remaining maps
                 mat.NormalMap ??= TryLoadSiblingMap(searchDirs, "Normal", null, tag);
                 TryAssignDedicatedMetallicRoughness(mat, heuristicBase: null, searchDirs, stem: null, tag);
-                mat.AOMap ??= TryLoadSiblingMap(searchDirs, "AO", null, tag);
-                mat.EmissiveMap ??= TryLoadSiblingMap(searchDirs, "Emissive", null, tag);
-                mat.HeightMap ??= TryLoadSiblingMap(searchDirs, "Height", null, tag);
+                // AO / Emissive / Height maps intentionally not discovered on model import.
                 // Packed RM/ORM only fills metallic/roughness slots still missing after dedicated maps.
                 ApplyPackedMetallicRoughnessMaps(mat, mat.AlbedoMap?.Path, searchDirs, logTag);
                 MaterialPBR.EnsureEmissiveDefaults(mat);
@@ -334,12 +332,7 @@ namespace Virtual3D.Draw
             mat.NormalMap ??= TryLoadHeuristicMap(heuristicBase, "Normal", searchDirs, logTag)
                 ?? TryLoadSiblingMap(searchDirs, "Normal", stem, tag);
             TryAssignDedicatedMetallicRoughness(mat, heuristicBase, searchDirs, stem, tag);
-            mat.AOMap ??= TryLoadHeuristicMap(heuristicBase, "AO", searchDirs, logTag)
-                ?? TryLoadSiblingMap(searchDirs, "AO", stem, tag);
-            mat.EmissiveMap ??= TryLoadHeuristicMap(heuristicBase, "Emissive", searchDirs, logTag)
-                ?? TryLoadSiblingMap(searchDirs, "Emissive", stem, tag);
-            mat.HeightMap ??= TryLoadHeuristicMap(heuristicBase, "Height", searchDirs, logTag)
-                ?? TryLoadSiblingMap(searchDirs, "Height", stem, tag);
+            // AO / Emissive / Height maps intentionally not discovered on model import.
 
             // Packed RM/ORM is a fallback: skip channels that already have a dedicated map.
             ApplyPackedMetallicRoughnessMaps(mat, baseMapPath ?? heuristicBase, searchDirs, logTag);
@@ -450,8 +443,7 @@ namespace Virtual3D.Draw
                 mat.MetallicMap = metal;
             if (needRough)
                 mat.RoughnessMap = rough;
-            if (mat.AOMap == null && ao != null)
-                mat.AOMap = ao;
+            // Do not assign unpacked AO from ORM — model import skips AO maps.
         }
 
         /// <summary>

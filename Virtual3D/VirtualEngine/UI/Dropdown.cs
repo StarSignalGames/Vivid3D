@@ -72,6 +72,10 @@ namespace Virtual3D.UI
         /// <summary>Ignore the opening click so the dropdown is not closed immediately.</summary>
         public bool SuppressOutsideClickOnce { get; set; }
 
+        /// <summary>Raised when the dropdown is closed (selection, outside click, or <see cref="Close"/>).</summary>
+        [Browsable(false)]
+        public Action? OnClosed { get; set; }
+
         public Dropdown()
         {
             TextColor = GameUI.CurrentTheme.TextColor;
@@ -106,6 +110,10 @@ namespace Virtual3D.UI
             }
             if (Parent != null) Parent.RemoveChild(this);
             Parent = null; // Ensure parent link is broken for GC
+
+            Action? closed = OnClosed;
+            OnClosed = null;
+            closed?.Invoke();
         }
 
         public override void OnMouseDown(MouseButton button)

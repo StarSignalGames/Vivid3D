@@ -41,6 +41,24 @@ namespace Virtual3D.Draw
         private readonly List<int> _scissorArchiveMarks = new();
         private Scissor4[] _scissorArchive = new Scissor4[32];
         private int _scissorArchiveCount;
+        // Screen-space convex clip (up to 8 verts) parallel to _scissors.
+        // Count 0 = axis-aligned scissor only (windows). Count >= 3 = tilted/perspective shape.
+        private const int MaxClipVerts = 8;
+        private int[] _polyCount = new int[32];
+        private float[] _polyX = new float[32 * MaxClipVerts];
+        private float[] _polyY = new float[32 * MaxClipVerts];
+        private readonly List<int> _polyArchiveMarks = new();
+        private readonly List<int> _polyCountArchive = new();
+        private readonly List<float> _polyXArchive = new();
+        private readonly List<float> _polyYArchive = new();
+        private int _builtPolyCount;
+        private readonly float[] _builtPolyX = new float[4];
+        private readonly float[] _builtPolyY = new float[4];
+        private int _triPend;
+        private float _tpX0, _tpY0, _tpZ0, _tpW0, _tpU0, _tpV0;
+        private float _tpX1, _tpY1, _tpZ1, _tpW1, _tpU1, _tpV1;
+        private float _tpX2, _tpY2, _tpZ2, _tpW2, _tpU2, _tpV2;
+        private Vector4 _tpC0, _tpC1, _tpC2;
         private readonly List<int> _stencilBaseStack = new();
         private int _stencilLevel;
         private int _vertexCount;
@@ -126,6 +144,7 @@ namespace Virtual3D.Draw
             _translateY = 0f;
             _transformDepth = 0;
             _scissorCount = 0;
+            _triPend = 0;
             _alphaStack.Clear();
             _alphaMul = 1f;
             ResetCommands();
@@ -263,6 +282,7 @@ namespace Virtual3D.Draw
             _commandCount = 0;
             _executeIndex = 0;
             _glyphScratch.Clear();
+            Draw2DCommandWriter.ResetOverflowState();
             if (_commandCountPin != IntPtr.Zero)
                 *(int*)_commandCountPin = 0;
         }
@@ -346,13 +366,12 @@ namespace Virtual3D.Draw
                 {
                     if (_scissorCount >= 2 && ScissorEquals(_scissors[_scissorCount - 1], _scissors[_scissorCount - 2]))
                     {
-                        _scissorCount--;
+                        PopOneScissor();
                         return 0;
                     }
                     if (_vertexCount > 0)
                         return 1;
-                    if (_scissorCount > 0)
-                        _scissorCount--;
+                    PopOneScissor();
                     return 0;
                 }
                 case Draw2DCommands.PushAlpha:
@@ -538,9 +557,77 @@ namespace Virtual3D.Draw
 
         private void PushScissorValue(Scissor4 screen)
         {
+            EnsurePolySlots(_scissorCount + 1);
+            BuildSlotPoly(_scissorCount, screen);
             if (_scissorCount >= _scissors.Length)
                 Array.Resize(ref _scissors, _scissors.Length * 2);
             _scissors[_scissorCount++] = screen;
+        }
+
+        private void PopOneScissor()
+        {
+            _triPend = 0;
+            if (_scissorCount > 0)
+                _scissorCount--;
+        }
+
+        private void EnsurePolySlots(int slots)
+        {
+            if (_polyCount.Length >= slots)
+                return;
+            int n = Math.Max(slots, _polyCount.Length * 2);
+            Array.Resize(ref _polyCount, n);
+            Array.Resize(ref _polyX, n * MaxClipVerts);
+            Array.Resize(ref _polyY, n * MaxClipVerts);
+        }
+
+        private void BuildSlotPoly(int slot, Scissor4 screen)
+        {
+            Span<float> xs = stackalloc float[16];
+            Span<float> ys = stackalloc float[16];
+            int n = 0;
+            if (_builtPolyCount == 4)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    xs[i] = _builtPolyX[i];
+                    ys[i] = _builtPolyY[i];
+                }
+                n = ClipPolyToRect(xs, ys, 4, screen.X, screen.Y, screen.X + screen.W, screen.Y + screen.H);
+                if (slot > 0 && _polyCount[slot - 1] >= 3)
+                    n = ClipAgainstStoredPoly(xs, ys, n, slot - 1);
+            }
+            else if (slot > 0 && _polyCount[slot - 1] >= 3)
+            {
+                int pc = _polyCount[slot - 1];
+                int src = (slot - 1) * MaxClipVerts;
+                for (int i = 0; i < pc; i++)
+                {
+                    xs[i] = _polyX[src + i];
+                    ys[i] = _polyY[src + i];
+                }
+                n = ClipPolyToRect(xs, ys, pc, screen.X, screen.Y, screen.X + screen.W, screen.Y + screen.H);
+            }
+
+            if (n > MaxClipVerts)
+                n = MaxClipVerts;
+            if (n < 3)
+                n = 0;
+            else if (PolygonArea(xs, ys, n) < 0f)
+            {
+                for (int i = 1, j = n - 1; i < j; i++, j--)
+                {
+                    (xs[i], xs[j]) = (xs[j], xs[i]);
+                    (ys[i], ys[j]) = (ys[j], ys[i]);
+                }
+            }
+            _polyCount[slot] = n;
+            int dst = slot * MaxClipVerts;
+            for (int i = 0; i < n; i++)
+            {
+                _polyX[dst + i] = xs[i];
+                _polyY[dst + i] = ys[i];
+            }
         }
 
         private void ArchiveScissors()
@@ -554,6 +641,19 @@ namespace Virtual3D.Draw
             _scissorArchiveCount = needed;
             _scissorArchiveMarks.Add(mark);
             _scissorArchiveMarks.Add(_scissorCount);
+
+            _polyArchiveMarks.Add(_polyCountArchive.Count);
+            for (int i = 0; i < _scissorCount; i++)
+            {
+                int c = i < _polyCount.Length ? _polyCount[i] : 0;
+                _polyCountArchive.Add(c);
+                int src = i * MaxClipVerts;
+                for (int v = 0; v < MaxClipVerts; v++)
+                {
+                    _polyXArchive.Add(src + v < _polyX.Length ? _polyX[src + v] : 0f);
+                    _polyYArchive.Add(src + v < _polyY.Length ? _polyY[src + v] : 0f);
+                }
+            }
         }
 
         private void RestoreScissors()
@@ -573,6 +673,34 @@ namespace Virtual3D.Draw
                 _scissors[i] = _scissorArchive[mark + i];
             _scissorCount = savedCount;
             _scissorArchiveCount = mark;
+
+            if (_polyArchiveMarks.Count == 0)
+                return;
+            int polyMark = _polyArchiveMarks[^1];
+            _polyArchiveMarks.RemoveAt(_polyArchiveMarks.Count - 1);
+            EnsurePolySlots(savedCount);
+            for (int i = 0; i < savedCount; i++)
+            {
+                int rec = polyMark + i;
+                int c = rec < _polyCountArchive.Count ? _polyCountArchive[rec] : 0;
+                _polyCount[i] = c;
+                int dst = i * MaxClipVerts;
+                int xy = rec * MaxClipVerts;
+                for (int v = 0; v < MaxClipVerts; v++)
+                {
+                    _polyX[dst + v] = xy + v < _polyXArchive.Count ? _polyXArchive[xy + v] : 0f;
+                    _polyY[dst + v] = xy + v < _polyYArchive.Count ? _polyYArchive[xy + v] : 0f;
+                }
+            }
+            if (_polyCountArchive.Count > polyMark)
+            {
+                _polyCountArchive.RemoveRange(polyMark, _polyCountArchive.Count - polyMark);
+                int xyMark = polyMark * MaxClipVerts;
+                if (_polyXArchive.Count > xyMark)
+                    _polyXArchive.RemoveRange(xyMark, _polyXArchive.Count - xyMark);
+                if (_polyYArchive.Count > xyMark)
+                    _polyYArchive.RemoveRange(xyMark, _polyYArchive.Count - xyMark);
+            }
         }
 
         private static bool ScissorEquals(Scissor4 a, Scissor4 b)
@@ -609,12 +737,15 @@ namespace Virtual3D.Draw
         {
             // GPU scissors are axis-aligned. Bound all four local corners so 3D-rotated
             // (perspective) controls are not clipped to the TL–BR diagonal.
+            // Cyclic TL → TR → BR → BL is also stored as a convex clip when the transform
+            // is not a pure translation, so children are cut to the tilted quad (not its AABB).
+            _builtPolyCount = 0;
             Span<(float lx, float ly)> corners =
             [
                 (x, y),
                 (x + w, y),
-                (x, y + h),
-                (x + w, y + h)
+                (x + w, y + h),
+                (x, y + h)
             ];
 
             float sx = float.PositiveInfinity;
@@ -622,21 +753,38 @@ namespace Virtual3D.Draw
             float ex = float.NegativeInfinity;
             float ey = float.NegativeInfinity;
             int valid = 0;
+            bool allCorners = true;
             for (int i = 0; i < corners.Length; i++)
             {
                 TransformPoint(_currentTransform, corners[i].lx, corners[i].ly, 0, 1, out float vx, out float vy, out _, out float vw);
                 if (MathF.Abs(vw) < 1e-5f)
+                {
+                    allCorners = false;
                     continue;
+                }
                 float px = vx / vw;
                 float py = vy / vw;
                 if (!float.IsFinite(px) || !float.IsFinite(py))
+                {
+                    allCorners = false;
                     continue;
+                }
+                if (valid < 4)
+                {
+                    _builtPolyX[valid] = px;
+                    _builtPolyY[valid] = py;
+                }
                 sx = MathF.Min(sx, px);
                 sy = MathF.Min(sy, py);
                 ex = MathF.Max(ex, px);
                 ey = MathF.Max(ey, py);
                 valid++;
             }
+
+            if (allCorners && valid == 4 && !_transformIdentity && !_transformTranslate)
+                _builtPolyCount = 4;
+            else
+                _builtPolyCount = 0;
 
             if (valid == 0)
                 return new Scissor4(0, 0, _currentWidth, _currentHeight);
@@ -760,6 +908,38 @@ namespace Virtual3D.Draw
 
         private void AddVertex(float x, float y, float z, float u, float v, Vector4 color)
         {
+            Vector4 tinted = ApplyAlpha(color);
+            if (!HasShapeClip())
+            {
+                EmitTransformed(x, y, z, u, v, tinted);
+                return;
+            }
+
+            TransformPoint(_currentTransform, x, y, z, 1, out float hx, out float hy, out float hz, out float hw);
+            if (_triPend == 0)
+            {
+                _tpX0 = hx; _tpY0 = hy; _tpZ0 = hz; _tpW0 = hw; _tpU0 = u; _tpV0 = v; _tpC0 = tinted;
+            }
+            else if (_triPend == 1)
+            {
+                _tpX1 = hx; _tpY1 = hy; _tpZ1 = hz; _tpW1 = hw; _tpU1 = u; _tpV1 = v; _tpC1 = tinted;
+            }
+            else
+            {
+                _tpX2 = hx; _tpY2 = hy; _tpZ2 = hz; _tpW2 = hw; _tpU2 = u; _tpV2 = v; _tpC2 = tinted;
+            }
+            _triPend++;
+            if (_triPend < 3)
+                return;
+            _triPend = 0;
+            ClipAndEmitTriangle();
+        }
+
+        private bool HasShapeClip() =>
+            _scissorCount > 0 && _polyCount[_scissorCount - 1] >= 3;
+
+        private void EmitTransformed(float x, float y, float z, float u, float v, Vector4 color)
+        {
             if (_mappedVertices == null || _vertexCount >= _maxVertices)
             {
                 LogVboExhaustionOnce();
@@ -787,8 +967,293 @@ namespace Virtual3D.Draw
                 vtx->Position = new Vector4(px, py, pz, pw);
             }
             vtx->TexCoord = new Vector2(u, v);
-            vtx->Color = ApplyAlpha(color);
+            vtx->Color = color;
             _vertexCount++;
+        }
+
+        private void EmitScreen(float x, float y, float u, float v, Vector4 color)
+        {
+            if (_mappedVertices == null || _vertexCount >= _maxVertices)
+            {
+                LogVboExhaustionOnce();
+                return;
+            }
+            if (_vboCapacityBytes > 0)
+            {
+                ulong vertexBytes = (ulong)sizeof(Draw2DVertex);
+                ulong writeEnd = _vboOffset + ((ulong)_vertexCount + 1) * vertexBytes;
+                if (writeEnd > _vboCapacityBytes)
+                {
+                    LogVboExhaustionOnce();
+                    return;
+                }
+            }
+
+            Draw2DVertex* vtx = _mappedVertices + _vertexCount;
+            vtx->Position = new Vector4(x, y, 0f, 1f);
+            vtx->TexCoord = new Vector2(u, v);
+            vtx->Color = color;
+            _vertexCount++;
+        }
+
+        private void EmitHomogeneous(float x, float y, float z, float w, float u, float v, Vector4 color)
+        {
+            if (_mappedVertices == null || _vertexCount >= _maxVertices)
+            {
+                LogVboExhaustionOnce();
+                return;
+            }
+            if (_vboCapacityBytes > 0)
+            {
+                ulong vertexBytes = (ulong)sizeof(Draw2DVertex);
+                ulong writeEnd = _vboOffset + ((ulong)_vertexCount + 1) * vertexBytes;
+                if (writeEnd > _vboCapacityBytes)
+                {
+                    LogVboExhaustionOnce();
+                    return;
+                }
+            }
+
+            Draw2DVertex* vtx = _mappedVertices + _vertexCount;
+            vtx->Position = new Vector4(x, y, z, w);
+            vtx->TexCoord = new Vector2(u, v);
+            vtx->Color = color;
+            _vertexCount++;
+        }
+
+        private struct ClipVert
+        {
+            public float X, Y, U, V;
+            public Vector4 C;
+        }
+
+        private void ClipAndEmitTriangle()
+        {
+            if (MathF.Abs(_tpW0) < 1e-5f || MathF.Abs(_tpW1) < 1e-5f || MathF.Abs(_tpW2) < 1e-5f)
+            {
+                EmitHomogeneous(_tpX0, _tpY0, _tpZ0, _tpW0, _tpU0, _tpV0, _tpC0);
+                EmitHomogeneous(_tpX1, _tpY1, _tpZ1, _tpW1, _tpU1, _tpV1, _tpC1);
+                EmitHomogeneous(_tpX2, _tpY2, _tpZ2, _tpW2, _tpU2, _tpV2, _tpC2);
+                return;
+            }
+
+            Span<ClipVert> poly = stackalloc ClipVert[16];
+            poly[0] = new ClipVert { X = _tpX0 / _tpW0, Y = _tpY0 / _tpW0, U = _tpU0, V = _tpV0, C = _tpC0 };
+            poly[1] = new ClipVert { X = _tpX1 / _tpW1, Y = _tpY1 / _tpW1, U = _tpU1, V = _tpV1, C = _tpC1 };
+            poly[2] = new ClipVert { X = _tpX2 / _tpW2, Y = _tpY2 / _tpW2, U = _tpU2, V = _tpV2, C = _tpC2 };
+            int n = 3;
+
+            int slot = _scissorCount - 1;
+            int pc = _polyCount[slot];
+            int basei = slot * MaxClipVerts;
+            if (TriangleInsidePoly(poly, pc, basei))
+            {
+                EmitHomogeneous(_tpX0, _tpY0, _tpZ0, _tpW0, _tpU0, _tpV0, _tpC0);
+                EmitHomogeneous(_tpX1, _tpY1, _tpZ1, _tpW1, _tpU1, _tpV1, _tpC1);
+                EmitHomogeneous(_tpX2, _tpY2, _tpZ2, _tpW2, _tpU2, _tpV2, _tpC2);
+                return;
+            }
+
+            Span<ClipVert> tmp = stackalloc ClipVert[16];
+            for (int e = 0; e < pc; e++)
+            {
+                float ax = _polyX[basei + e];
+                float ay = _polyY[basei + e];
+                float bx = _polyX[basei + ((e + 1) % pc)];
+                float by = _polyY[basei + ((e + 1) % pc)];
+                n = ClipVertsToEdge(poly, n, ax, ay, bx, by, tmp);
+                for (int i = 0; i < n; i++)
+                    poly[i] = tmp[i];
+                if (n < 3)
+                    return;
+            }
+
+            for (int i = 1; i < n - 1; i++)
+            {
+                EmitScreen(poly[0].X, poly[0].Y, poly[0].U, poly[0].V, poly[0].C);
+                EmitScreen(poly[i].X, poly[i].Y, poly[i].U, poly[i].V, poly[i].C);
+                EmitScreen(poly[i + 1].X, poly[i + 1].Y, poly[i + 1].U, poly[i + 1].V, poly[i + 1].C);
+            }
+        }
+
+        private bool TriangleInsidePoly(Span<ClipVert> tri, int pc, int basei)
+        {
+            const float eps = 0.35f;
+            for (int p = 0; p < 3; p++)
+            {
+                for (int e = 0; e < pc; e++)
+                {
+                    float ax = _polyX[basei + e];
+                    float ay = _polyY[basei + e];
+                    float bx = _polyX[basei + ((e + 1) % pc)];
+                    float by = _polyY[basei + ((e + 1) % pc)];
+                    if (EdgeCross(ax, ay, bx, by, tri[p].X, tri[p].Y) < -eps)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private static int ClipVertsToEdge(Span<ClipVert> src, int n, float ax, float ay, float bx, float by, Span<ClipVert> dst)
+        {
+            if (n < 3)
+                return 0;
+            int m = 0;
+            ClipVert prev = src[n - 1];
+            bool prevIn = EdgeCross(ax, ay, bx, by, prev.X, prev.Y) >= -0.05f;
+            for (int i = 0; i < n && m < dst.Length; i++)
+            {
+                ClipVert cur = src[i];
+                bool curIn = EdgeCross(ax, ay, bx, by, cur.X, cur.Y) >= -0.05f;
+                if (curIn)
+                {
+                    if (!prevIn && m < dst.Length)
+                        dst[m++] = IntersectVert(prev, cur, ax, ay, bx, by);
+                    if (m < dst.Length)
+                        dst[m++] = cur;
+                }
+                else if (prevIn && m < dst.Length)
+                {
+                    dst[m++] = IntersectVert(prev, cur, ax, ay, bx, by);
+                }
+                prev = cur;
+                prevIn = curIn;
+            }
+            return m;
+        }
+
+        private static ClipVert IntersectVert(ClipVert a, ClipVert b, float ax, float ay, float bx, float by)
+        {
+            float dx = b.X - a.X;
+            float dy = b.Y - a.Y;
+            float ex = bx - ax;
+            float ey = by - ay;
+            float den = dx * ey - dy * ex;
+            float t = 0f;
+            if (MathF.Abs(den) > 1e-8f)
+                t = Math.Clamp(((ax - a.X) * ey - (ay - a.Y) * ex) / den, 0f, 1f);
+            return new ClipVert
+            {
+                X = a.X + dx * t,
+                Y = a.Y + dy * t,
+                U = a.U + (b.U - a.U) * t,
+                V = a.V + (b.V - a.V) * t,
+                C = a.C + (b.C - a.C) * t
+            };
+        }
+
+        private static float PolygonArea(Span<float> xs, Span<float> ys, int n)
+        {
+            float area = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                area += xs[i] * ys[j] - xs[j] * ys[i];
+            }
+            return area;
+        }
+
+        private static float EdgeCross(float ax, float ay, float bx, float by, float px, float py) =>
+            (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+
+        private static int ClipPolyToRect(Span<float> xs, Span<float> ys, int n, float minX, float minY, float maxX, float maxY)
+        {
+            Span<float> ox = stackalloc float[16];
+            Span<float> oy = stackalloc float[16];
+            n = ClipPolyEdge(xs, ys, n, minX, minY, maxX, minY, ox, oy);
+            CopyPoly(ox, oy, n, xs, ys);
+            n = ClipPolyEdge(xs, ys, n, maxX, minY, maxX, maxY, ox, oy);
+            CopyPoly(ox, oy, n, xs, ys);
+            n = ClipPolyEdge(xs, ys, n, maxX, maxY, minX, maxY, ox, oy);
+            CopyPoly(ox, oy, n, xs, ys);
+            n = ClipPolyEdge(xs, ys, n, minX, maxY, minX, minY, ox, oy);
+            CopyPoly(ox, oy, n, xs, ys);
+            return n;
+        }
+
+        private int ClipAgainstStoredPoly(Span<float> xs, Span<float> ys, int n, int slot)
+        {
+            int pc = _polyCount[slot];
+            int basei = slot * MaxClipVerts;
+            Span<float> ox = stackalloc float[16];
+            Span<float> oy = stackalloc float[16];
+            for (int e = 0; e < pc && n >= 3; e++)
+            {
+                float ax = _polyX[basei + e];
+                float ay = _polyY[basei + e];
+                int nxt = (e + 1) % pc;
+                float bx = _polyX[basei + nxt];
+                float by = _polyY[basei + nxt];
+                n = ClipPolyEdge(xs, ys, n, ax, ay, bx, by, ox, oy);
+                CopyPoly(ox, oy, n, xs, ys);
+            }
+            return n;
+        }
+
+        private static int ClipPolyEdge(Span<float> xs, Span<float> ys, int n, float ax, float ay, float bx, float by, Span<float> ox, Span<float> oy)
+        {
+            if (n < 3)
+                return 0;
+            int m = 0;
+            float prevX = xs[n - 1];
+            float prevY = ys[n - 1];
+            bool prevIn = EdgeCross(ax, ay, bx, by, prevX, prevY) >= -0.05f;
+            for (int i = 0; i < n && m < ox.Length; i++)
+            {
+                float cx = xs[i];
+                float cy = ys[i];
+                bool curIn = EdgeCross(ax, ay, bx, by, cx, cy) >= -0.05f;
+                if (curIn)
+                {
+                    if (!prevIn)
+                    {
+                        IntersectPoint(prevX, prevY, cx, cy, ax, ay, bx, by, out float ix, out float iy);
+                        ox[m] = ix;
+                        oy[m] = iy;
+                        m++;
+                    }
+                    if (m < ox.Length)
+                    {
+                        ox[m] = cx;
+                        oy[m] = cy;
+                        m++;
+                    }
+                }
+                else if (prevIn && m < ox.Length)
+                {
+                    IntersectPoint(prevX, prevY, cx, cy, ax, ay, bx, by, out float ix, out float iy);
+                    ox[m] = ix;
+                    oy[m] = iy;
+                    m++;
+                }
+                prevX = cx;
+                prevY = cy;
+                prevIn = curIn;
+            }
+            return m;
+        }
+
+        private static void IntersectPoint(float x0, float y0, float x1, float y1, float ax, float ay, float bx, float by, out float ix, out float iy)
+        {
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float ex = bx - ax;
+            float ey = by - ay;
+            float den = dx * ey - dy * ex;
+            float t = 0f;
+            if (MathF.Abs(den) > 1e-8f)
+                t = Math.Clamp(((ax - x0) * ey - (ay - y0) * ex) / den, 0f, 1f);
+            ix = x0 + dx * t;
+            iy = y0 + dy * t;
+        }
+
+        private static void CopyPoly(Span<float> ox, Span<float> oy, int n, Span<float> xs, Span<float> ys)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                xs[i] = ox[i];
+                ys[i] = oy[i];
+            }
         }
 
         private Vector4 ApplyAlpha(Vector4 color)

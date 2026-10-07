@@ -126,6 +126,8 @@ namespace Virtual3D.Core
             }
 
             Vector2 target = ResolveActiveUiTargetSize(host);
+            if ((target.X < 1f || target.Y < 1f) && host.Size.X >= 1f && host.Size.Y >= 1f)
+                target = host.Size;
             UICollection collection;
             try
             {
@@ -229,12 +231,10 @@ namespace Virtual3D.Core
 
         private static void EnsureActiveUiMouseGui()
         {
+            // Save the real mode (main menu is already GUI while Playing; GameState is Game).
+            // Do not assume Playing == Game — that hid the cursor after Settings → Back on menus.
             if (_activeOverlaySavedMouseMode == null)
-            {
-                _activeOverlaySavedMouseMode = ProjectInfo.CurrentRunMode == RunMode.Playing
-                    ? MouseMode.Game
-                    : GameInput.MouseMode;
-            }
+                _activeOverlaySavedMouseMode = GameInput.MouseMode;
 
             GameInput.SetMouseMode(MouseMode.GUI, StateHost);
         }
@@ -246,8 +246,6 @@ namespace Virtual3D.Core
 
             MouseMode restore = _activeOverlaySavedMouseMode.Value;
             _activeOverlaySavedMouseMode = null;
-            if (ProjectInfo.CurrentRunMode == RunMode.Playing && restore == MouseMode.GUI)
-                restore = MouseMode.Game;
             GameInput.SetMouseMode(restore, StateHost);
         }
 
@@ -362,6 +360,13 @@ namespace Virtual3D.Core
             else
             {
                 Renderer.Resize(width, height);
+            }
+
+            // Standalone GamePlayer has no S3DEditor listener — rebuild textures on settings change.
+            if (ProjectInfo.IsStandaloneGamePlayer)
+            {
+                EngineSettings.Changed -= OnStandaloneEngineSettingsChanged;
+                EngineSettings.Changed += OnStandaloneEngineSettingsChanged;
             }
 
             // Load cinematic shader if not already loaded
@@ -487,6 +492,11 @@ namespace Virtual3D.Core
             Virtual3D.Audio.GameAudio.InitAudio();
 
             EngineDiagnostics.LogVerbose($"[GameManager] Initialized with resolution: {width}x{height}");
+        }
+
+        private static void OnStandaloneEngineSettingsChanged()
+        {
+            EngineSettings.RebuildTextures();
         }
 
         public static Tex2D BlankNormal { get; private set; } = null!;

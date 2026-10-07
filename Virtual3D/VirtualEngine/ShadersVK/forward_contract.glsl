@@ -4,6 +4,7 @@
 #include "volumetric_common.glsl"
 #include "directional_csm.glsl"
 #include "point_shadow_sample.glsl"
+#include "soft_shadow_pcss.glsl"
 
 struct VEForwardData {
     mat4 uModel;
@@ -161,22 +162,24 @@ float VEForwardDirectionalCsmShadow(
         worldTexel * (0.65 + 0.35 * tanTheta) * max(params.y, 1e-7),
         1e-6);
     vec2 halfTexel = cascadeTexel * 0.5;
-    float blocked = 0.0;
-    for (int y = -1; y <= 1; ++y)
+    // Vogel PCF — denser than 3x3 so Ultra 4K tiles stay smooth instead of stair-stepped.
+    float lightRadius = SoftShadowEffectiveLightRadius(light.SourceRadius, max(light.Range, 50.0));
+    float searchScale = clamp(lightRadius / max(viewDepth, 0.5), 1.0, 5.0);
+    float visible = 0.0;
+    const int kTaps = 16;
+    for (int i = 0; i < kTaps; ++i)
     {
-        for (int x = -1; x <= 1; ++x)
-        {
-            vec2 sampleUv = clamp(
-                atlasUv + vec2(float(x), float(y)) * cascadeTexel,
-                tileMin + halfTexel,
-                tileMax - halfTexel);
-            float depth = texture(
-                veShadowMaps2D[light.ShadowMapIdx],
-                sampleUv).r;
-            blocked += projected.z - bias > depth ? 1.0 : 0.0;
-        }
+        vec2 o = SoftShadowVogel(i, kTaps) * cascadeTexel * searchScale;
+        vec2 sampleUv = clamp(
+            atlasUv + o,
+            tileMin + halfTexel,
+            tileMax - halfTexel);
+        float depth = texture(
+            veShadowMaps2D[light.ShadowMapIdx],
+            sampleUv).r;
+        visible += projected.z - bias > depth ? 0.0 : 1.0;
     }
-    return 1.0 - blocked / 9.0;
+    return visible / float(kTaps);
 }
 
 float VEForwardShadowVisibility(vec3 worldPos, vec3 normal, vec3 lightDirection, RTLight light)

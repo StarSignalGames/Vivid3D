@@ -101,6 +101,9 @@ namespace VirtualEditor.States
         private EditorTabGroup? _bottomTabGroup;
         private bool _fullPlayActive;
         private bool _sceneLoadBusy;
+        private bool _triedRestoreLastScene;
+        private volatile bool _sceneLoadCancelled;
+        private volatile bool _editorDestroying;
         private bool _projectAuditBusy;
 
         /// <summary>Full scene JSON captured at StartPlay; recalled on StopPlay.</summary>
@@ -1305,6 +1308,50 @@ namespace VirtualEditor.States
         private float DockContentHeight() =>
             Math.Max(0f, Window.ClientSize.Y - ChromeTopHeight - StatusBarHeight);
 
+        private void TryRestoreLastScene()
+        {
+            if (_triedRestoreLastScene || _sceneLoadBusy)
+                return;
+            if (EditorGlobals.CurrentGraph == null || _sceneViewWindow == null)
+                return;
+
+            _triedRestoreLastScene = true;
+
+            string? path = EditorGlobals.PendingSceneRestorePath;
+            EditorGlobals.PendingSceneRestorePath = null;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                // Fallback for installs that have MRU but no LastScenePath yet.
+                var recent = RecentScenes.GetPaths();
+                if (recent.Count > 0)
+                    path = recent[0];
+            }
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+
+            try
+            {
+                path = Path.GetFullPath(path);
+            }
+            catch
+            {
+                return;
+            }
+
+            if (!File.Exists(path))
+            {
+                Console.WriteLine($"[S3DEditor] Last scene missing, skip restore: {path}");
+                return;
+            }
+
+            // Docs / tool captures start from an empty graph unless they open a scene themselves.
+            if (DocsCaptureSession.IsActive)
+                return;
+
+            Console.WriteLine($"[S3DEditor] Restoring last scene: {path}");
+            LoadSceneFromPath(path);
+        }
+
         private void ConfirmIfUnsaved(Action proceed)
         {
             if (!HistoryManager.IsModified)
@@ -1359,6 +1406,7 @@ namespace VirtualEditor.States
 
             EditorGlobals.ClearSelection();
             EditorGlobals.CurrentScenePath = null;
+            EditorGlobals.RememberOpenScene(null);
             SceneNotes.Reset();
             HistoryManager.Clear();
             HistoryManager.MarkSaved();
@@ -1436,6 +1484,7 @@ namespace VirtualEditor.States
                 SceneNotes.SaveSidecar(absolutePath);
                 HistoryManager.MarkSaved();
                 RecentScenes.Remember(absolutePath);
+                EditorGlobals.RememberOpenScene(absolutePath);
                 Console.WriteLine($"[S3DEditor] Scene saved: {absolutePath}");
                 return true;
             }
@@ -1480,7 +1529,7 @@ namespace VirtualEditor.States
 
         private void LoadSceneFromPath(string path)
         {
-            if (_sceneLoadBusy || EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path))
+            if (_sceneLoadBusy || _editorDestroying || EditorGlobals.CurrentGraph == null || string.IsNullOrEmpty(path))
                 return;
 
             var ui = UI;
@@ -1489,6 +1538,7 @@ namespace VirtualEditor.States
             int mainThreadId = Environment.CurrentManagedThreadId;
 
             _sceneLoadBusy = true;
+            _sceneLoadCancelled = false;
             EditorGlobals.IsSceneLoading = true;
             EditorGlobals.ActiveTerrain = null;
             SceneNotes.Reset();
@@ -1507,23 +1557,52 @@ namespace VirtualEditor.States
 
             void RunOnMain(Action action)
             {
+                if (_sceneLoadCancelled || _editorDestroying)
+                    throw new OperationCanceledException("S3DEditor scene load cancelled.");
+
                 if (Environment.CurrentManagedThreadId == mainThreadId)
                 {
                     action();
                     return;
                 }
 
-                using var done = new ManualResetEventSlim(false);
+                var done = new ManualResetEventSlim(false);
                 Exception? error = null;
+                int posted = 0;
                 ui.Post(() =>
                 {
-                    try { action(); }
+                    try
+                    {
+                        if (_sceneLoadCancelled || _editorDestroying)
+                            error = new OperationCanceledException("S3DEditor scene load cancelled.");
+                        else
+                            action();
+                    }
                     catch (Exception ex) { error = ex; }
-                    finally { done.Set(); }
+                    finally
+                    {
+                        Interlocked.Exchange(ref posted, 1);
+                        try { done.Set(); } catch { /* disposed after cancel */ }
+                    }
                 });
-                done.Wait();
-                if (error != null)
-                    throw new InvalidOperationException(error.Message, error);
+                try
+                {
+                    // Exit can stop pumping Update — poll cancel so we do not deadlock forever.
+                    while (!done.Wait(50))
+                    {
+                        if (_sceneLoadCancelled || _editorDestroying)
+                            throw new OperationCanceledException("S3DEditor scene load cancelled.");
+                    }
+                    if (error != null)
+                        throw new InvalidOperationException(error.Message, error);
+                }
+                finally
+                {
+                    // Do not dispose until the Post ran (FlushPostedActions during DestroyState).
+                    for (int i = 0; i < 400 && Volatile.Read(ref posted) == 0; i++)
+                        Thread.Sleep(10);
+                    done.Dispose();
+                }
             }
 
             int jobId = EngineJobProgress.Start("Scene Load", Loc.T("Loading…"));
@@ -1533,6 +1612,9 @@ namespace VirtualEditor.States
                 Exception? loadError = null;
                 try
                 {
+                    if (_sceneLoadCancelled || _editorDestroying)
+                        throw new OperationCanceledException("S3DEditor scene load cancelled.");
+
                     result = Virtual3D.Core.ResourceManager.LoadScene(
                         graph,
                         path,
@@ -1541,12 +1623,21 @@ namespace VirtualEditor.States
                         {
                             OnProgress = (fraction, status) =>
                             {
+                                if (_sceneLoadCancelled || _editorDestroying)
+                                    throw new OperationCanceledException("S3DEditor scene load cancelled.");
                                 EngineJobProgress.Report(jobId, fraction, status);
                                 loadWindow.Report(fraction, loadingStatus);
                             },
                             RunOnMainThread = RunOnMain
                         });
                     EngineJobProgress.Finish(jobId, failed: false, status: "Done");
+                }
+                catch (OperationCanceledException)
+                {
+                    loadError = null;
+                    result = null;
+                    EngineJobProgress.Finish(jobId, failed: true, status: "Cancelled");
+                    Console.WriteLine($"[S3DEditor] Scene load cancelled: {path}");
                 }
                 catch (Exception ex)
                 {
@@ -1559,14 +1650,16 @@ namespace VirtualEditor.States
                 {
                     try
                     {
-                        if (result != null)
+                        if (!_editorDestroying && result != null)
                             ApplyLoadedSceneResult(result, path);
+                        else if (loadError != null && !_editorDestroying)
+                            Console.WriteLine($"[S3DEditor] Scene load error retained: {loadError.Message}");
                     }
                     finally
                     {
                         EditorGlobals.IsSceneLoading = false;
                         _sceneLoadBusy = false;
-                        ui.RemoveControl(loadWindow);
+                        try { ui.RemoveControl(loadWindow); } catch { }
                     }
                 });
             });
@@ -1574,7 +1667,10 @@ namespace VirtualEditor.States
 
         private void ApplyLoadedSceneResult(SceneSerializer.LoadSceneResult result, string path)
         {
-            if (_sceneViewWindow?.EditorCameraNode != null)
+            if (_editorDestroying || _sceneViewWindow == null)
+                return;
+
+            if (_sceneViewWindow.EditorCameraNode != null)
             {
                 if (result.EditorCameraPosition.HasValue)
                 {
@@ -1599,6 +1695,7 @@ namespace VirtualEditor.States
             HistoryManager.Clear();
             HistoryManager.MarkSaved();
             RecentScenes.Remember(path);
+            EditorGlobals.RememberOpenScene(path);
         }
 
         private void RebuildRecentScenesMenu(IVerticalMenu menu)
@@ -2013,6 +2110,8 @@ namespace VirtualEditor.States
         {
             base.UpdateState(args);
 
+            TryRestoreLastScene();
+
             float dt = (float)args.Time;
 
             HandleSceneHotkeys();
@@ -2030,8 +2129,11 @@ namespace VirtualEditor.States
 
             _totalTime += dt;
 
+            // Shift+Esc stops PIE — plain Esc is reserved for the in-game pause / system menu.
             if (ProjectInfo.IsPlaySession
-                && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Escape))
+                && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Escape)
+                && (GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                    || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift)))
             {
                 StopPlay();
             }
@@ -2729,6 +2831,25 @@ namespace VirtualEditor.States
 
         public override void DestroyState()
         {
+            _editorDestroying = true;
+            _sceneLoadCancelled = true;
+            Console.WriteLine("[S3DEditor] DestroyState begin");
+
+            // Persist last open scene before tearing down (covers quit while still in S3DEditor).
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(EditorGlobals.CurrentScenePath))
+                    EditorGlobals.RememberOpenScene(EditorGlobals.CurrentScenePath);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] RememberOpenScene on exit failed: {ex.Message}");
+            }
+
+            // Unblock any in-flight LoadScene RunOnMain waits and drain completion posts.
+            WaitForSceneLoadToSettle();
+            Console.WriteLine("[S3DEditor] DestroyState: scene load settled");
+
             MemoryPressure.Exhausted -= OnMemoryExhausted;
             EngineSettings.Changed -= OnEngineSettingsChanged;
             Virtual3D.Scripting.ScriptManager.Instance.OnScriptsReloaded -= OnScriptsReloaded;
@@ -2739,32 +2860,93 @@ namespace VirtualEditor.States
                      || EditorGlobals.CurrentGraph?.State == GraphState.Paused)
                 EditorGlobals.CurrentGraph.Stop();
 
+            try { EditorGlobals.ClearSelection(); } catch { }
+
+            // Drain SceneView frames + drop present/env hooks before any graph/GPU teardown.
+            try { _sceneViewWindow?.BeginEditorTeardown(); }
+            catch (Exception ex) { Console.WriteLine($"[S3DEditor] BeginEditorTeardown: {ex.Message}"); }
+
             // Stop rain loop + clear scene render statics before GPU teardown (otherwise
             // OpenAL keeps looping and leftover EnvironmentHdrPath sticks the next session).
             try { Virtual3D.Audio.RainWeatherAudio.Stop(); } catch { }
-            try { Virtual3D.Draw.GameRenderer.ResetSceneRenderSettingsToDefaults(); } catch { }
+            try { GameRenderer.ResetSceneRenderSettingsToDefaults(); } catch { }
             EditorGlobals.IsSceneLoading = false;
+
+            // Clear graph + GPU scene caches before undock/dispose (same order as New Scene).
+            // Do not RequestEnvironmentHdrReload here — that rebinds descriptors and can LoadTexture.
+            try
+            {
+                var graph = EditorGlobals.CurrentGraph;
+                if (graph != null)
+                {
+                    ParticleFXNode.UnbindAllInGraph(graph);
+                    graph.GizmoRoots.Clear();
+                    graph.Roots.Clear();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] Graph clear on exit: {ex.Message}");
+            }
+
+            try { GameRenderer.ReleaseSceneGpuResources(); }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] ReleaseSceneGpuResources: {ex.Message}");
+            }
+
+            if (_contentBrowser != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_contentBrowser); }
+            if (_sceneGraphWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneGraphWindow); }
+            if (_propertiesWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_propertiesWindow); }
+            if (_sceneViewWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneViewWindow); }
+            if (_lightmapperDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_lightmapperDialog); }
+            if (_csgToolsDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_csgToolsDialog); }
+            if (_sceneOptimizerDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneOptimizerDialog); }
+            if (_blendSpaceEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_blendSpaceEditor); }
+            if (_conversationEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_conversationEditor); }
+            if (_eventEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_eventEditor); }
+            if (_cinematicEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_cinematicEditor); }
+            if (_consoleWindow != null) { _consoleWindow.Unregister(); Virtual3D.UI.GameUI.EnsureFullyUndocked(_consoleWindow); }
 
             // Drain in-flight SceneView work before device idle / dispose.
             try { GlobalWindows.SceneView?.GameRenderer?.Wait(); } catch { }
 
-            Virtual3D.Vulkan.VulkanEngine.Context?.SafeDeviceWaitIdle();
+            try { VulkanEngine.Context?.SafeDeviceWaitIdle(); }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] SafeDeviceWaitIdle: {ex.Message}");
+            }
 
             EditorGlobals.CurrentGraph = null;
 
             // Tear down scene GPU resources before the UI renderer (shared Vulkan device).
-            GlobalWindows.SceneView?.Dispose();
+            Console.WriteLine("[S3DEditor] DestroyState: disposing SceneView");
+            try { GlobalWindows.SceneView?.Dispose(); } catch (Exception ex)
+            {
+                Console.WriteLine($"[S3DEditor] SceneView dispose: {ex.Message}");
+            }
             GlobalWindows.SceneView = null;
             GlobalWindows.SceneGraph = null;
             GlobalWindows.Properties = null;
             GlobalWindows.ContentBrowser = null;
             GlobalWindows.ConsoleWindow = null;
 
+            _sceneViewWindow = null;
+            _sceneGraphWindow = null;
+            _propertiesWindow = null;
+            _contentBrowser = null;
+            _consoleWindow = null;
+            _lightmapperDialog = null;
+            _csgToolsDialog = null;
+            _sceneOptimizerDialog = null;
+            _blendSpaceEditor = null;
+            _conversationEditor = null;
+            _eventEditor = null;
+            _cinematicEditor = null;
+
             _uiRenderer?.Dispose();
             _uiRenderer = null;
             HdrDisplay.OnPresentModeChanged -= OnHdrPresentModeChanged;
-
-
 
             if (UI.Dock == _dockManager)
             {
@@ -2783,19 +2965,6 @@ namespace VirtualEditor.States
             if (UI.ToolBar == _toolBar) UI.ToolBar = null;
             if (UI.StatusBar == _statusBar) UI.StatusBar = null;
             _statusBar = null;
-
-            if (_contentBrowser != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_contentBrowser); _contentBrowser = null; }
-            if (_sceneGraphWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneGraphWindow); _sceneGraphWindow = null; }
-            if (_propertiesWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_propertiesWindow); _propertiesWindow = null; }
-            if (_sceneViewWindow != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneViewWindow); _sceneViewWindow = null; }
-            if (_lightmapperDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_lightmapperDialog); _lightmapperDialog = null; }
-            if (_csgToolsDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_csgToolsDialog); _csgToolsDialog = null; }
-            if (_sceneOptimizerDialog != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_sceneOptimizerDialog); _sceneOptimizerDialog = null; }
-            if (_blendSpaceEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_blendSpaceEditor); _blendSpaceEditor = null; }
-            if (_conversationEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_conversationEditor); _conversationEditor = null; }
-            if (_eventEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_eventEditor); _eventEditor = null; }
-            if (_cinematicEditor != null) { Virtual3D.UI.GameUI.EnsureFullyUndocked(_cinematicEditor); _cinematicEditor = null; }
-            if (_consoleWindow != null) { _consoleWindow.Unregister(); Virtual3D.UI.GameUI.EnsureFullyUndocked(_consoleWindow); _consoleWindow = null; }
             _bottomTabGroup = null;
 
             NavigationEditor.ResetAll();
@@ -2804,7 +2973,34 @@ namespace VirtualEditor.States
             MeshEditOverlay.Reset();
             MeshEditingProperties.Unpin();
 
+            Console.WriteLine("[S3DEditor] DestroyState done");
             base.DestroyState();
+        }
+
+        /// <summary>
+        /// Cancel an in-flight async scene load and pump <see cref="GameUI.Post"/> until it settles,
+        /// so Exit Editor cannot deadlock on RunOnMain Wait or dispose mid-callback.
+        /// </summary>
+        private void WaitForSceneLoadToSettle()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            const int timeoutMs = 8000;
+            while (_sceneLoadBusy && sw.ElapsedMilliseconds < timeoutMs)
+            {
+                try { UI?.FlushPostedActions(); }
+                catch { }
+                Thread.Sleep(10);
+            }
+
+            try { UI?.FlushPostedActions(); }
+            catch { }
+
+            if (_sceneLoadBusy)
+            {
+                Console.WriteLine("[S3DEditor] Scene load still busy after cancel timeout — continuing teardown.");
+                _sceneLoadBusy = false;
+                EditorGlobals.IsSceneLoading = false;
+            }
         }
 
         private void OpenLightmapper()
@@ -2894,16 +3090,28 @@ namespace VirtualEditor.States
 
         private void RebuildRendererAfterNavChange()
         {
-            _sceneViewWindow?.GameRenderer?.InvalidateCache();
-            if (EditorGlobals.CurrentGraph != null)
-                _sceneViewWindow?.GameRenderer?.Bake(EditorGlobals.CurrentGraph);
+            if (EditorGlobals.CurrentGraph == null || _sceneViewWindow == null)
+                return;
+
+            _sceneViewWindow.GameRenderer?.InvalidateCache();
+            // Immediate ECS sync so the overlay can appear this frame…
+            _sceneViewWindow.GameRenderer?.SyncFromGraph(EditorGlobals.CurrentGraph);
+            // …and a deferred full Bake for GPU mesh upload when the frame is idle.
+            _sceneViewWindow.RequestDeferredBake(EditorGlobals.CurrentGraph);
         }
 
         private void OnEngineSettingsChanged()
         {
             // Always rebuild quality-managed textures (cache + scene materials).
-            // Settings are already saved by EngineSettings.TextureQuality setter for future loads.
+            // Settings are already saved by EngineSettings setters for future loads.
+            // AA / GamePlayer resolution are applied inside EngineSettings.NotifyChanged.
             ResourceManager.RebuildQualityScaledTextures(EditorGlobals.CurrentGraph);
+            if (ProjectInfo.CurrentRunMode == RunMode.Playing
+                && CurrentScene.Graph != null
+                && !ReferenceEquals(CurrentScene.Graph, EditorGlobals.CurrentGraph))
+            {
+                ResourceManager.RebuildQualityScaledTextures(CurrentScene.Graph);
+            }
 
             var graph = EditorGlobals.CurrentGraph;
             if (graph != null)
@@ -2920,7 +3128,11 @@ namespace VirtualEditor.States
             }
 
             EditorConsole.WriteLine(
-                $"Texture quality → {EngineSettings.Current.TextureQuality}; model textures rebuilt.",
+                $"Engine settings → Tex={EngineSettings.Current.TextureQuality}, " +
+                $"Shader={EngineSettings.Current.ShaderQuality}, " +
+                $"Shadow={EngineSettings.Current.ShadowQuality}, " +
+                $"3D AA={EngineSettings.FormatAntiAliasing(EngineSettings.Current.SceneAntiAliasing)}, " +
+                $"GUI AA={EngineSettings.FormatAntiAliasing(EngineSettings.Current.GuiAntiAliasing)}; textures rebuilt.",
                 0.55f, 0.85f, 1f);
         }
 
@@ -3056,9 +3268,13 @@ namespace VirtualEditor.States
 
         private void OpenEngineSettings()
         {
-            EngineSettings.Load();
-            if (!File.Exists(Path.Combine(ProjectInfo.CurrentProjectPath ?? "", EngineSettings.FileName)))
+            if (EngineSettings.HasPersistedSettings())
+                EngineSettings.Load();
+            else
+            {
+                EngineSettings.CaptureFromRuntime();
                 EngineSettings.Save();
+            }
 
             EditorGlobals.PropertyTargetPinned = true;
             EditorGlobals.PropertyTarget = EngineSettings.Current;
@@ -3097,19 +3313,31 @@ namespace VirtualEditor.States
 
         private void OpenNavigation()
         {
-            if (NavigationEditor.PreviewNav)
-                NavigationEditor.RebuildDebugOverlay(EditorGlobals.CurrentGraph);
+            var graph = EditorGlobals.CurrentGraph;
+            // Upgrade legacy overlays and refresh preview whenever the tool opens with nav data.
+            NavigationEditor.EnsureVulkanDebugOverlay(graph);
+            if (graph?.NavMesh != null && graph.NavMesh.Vertices.Count > 0)
+            {
+                if (!NavigationEditor.PreviewNav)
+                    NavigationEditor.SetPreviewNav(graph, true);
+                else
+                    NavigationEditor.RebuildDebugOverlay(graph);
+            }
 
             if (_navigationDialog == null)
             {
                 _navigationDialog = new INavigationDialog();
-                _navigationDialog.Position = new Vector2(Window.ClientSize.X / 2 - 245, Window.ClientSize.Y / 2 - 210);
+                _navigationDialog.Position = new Vector2(
+                    Window.ClientSize.X / 2f - _navigationDialog.Size.X / 2f,
+                    Window.ClientSize.Y / 2f - _navigationDialog.Size.Y / 2f);
                 UI.AddControl(_navigationDialog);
             }
             else
             {
                 _navigationDialog.IsVisible = !_navigationDialog.IsVisible;
                 _navigationDialog.IsEnabled = _navigationDialog.IsVisible;
+                if (_navigationDialog.IsVisible)
+                    _navigationDialog.PullSettingsFromEditor();
             }
         }
 

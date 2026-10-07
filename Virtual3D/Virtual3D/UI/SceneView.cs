@@ -83,6 +83,14 @@ namespace VirtualEditor.UI
         private GraphNode? _idleSelectedNode;
         private int _idleGizmoRootsCount;
         private bool _idleGizmoDragging;
+        private ObjectEditMode _idleEditMode = (ObjectEditMode)(-1);
+        /// <summary>RMB look / WASD / middle-pan — force 3D kick even if idle matrix eps would miss a frame.</summary>
+        private bool _editorCamNavigating;
+        /// <summary>
+        /// Extra 3D kicks after the editor camera stops so cinematic motion blur can decay to
+        /// zero velocity (idle-skip otherwise freezes the last blurred SDR).
+        /// </summary>
+        private int _ppSettleFramesRemaining;
 
         // Defer Vulkan RT recreate while docking / window-resizing (stretch last SDR).
         private bool _viewportResizeDeferred;
@@ -1059,8 +1067,13 @@ namespace VirtualEditor.UI
                 try { Virtual3D.Draw.GameRenderer.WaitForRenderTasksUsingRt(_rt); }
                 catch { }
             }
-            try { Virtual3D.Draw.VulkanRasterManager.RebindEnvironmentDescriptorsToDummy(); }
-            catch { }
+            // Skip descriptor rebind during editor exit — RT is already BeginDispose'd and
+            // UpdateSkyboxDescriptors + DeviceWaitIdle raced VirtualRender (0xc0000409).
+            if (_rt == null || !_rt.IsDisposing)
+            {
+                try { Virtual3D.Draw.VulkanRasterManager.RebindEnvironmentDescriptorsToDummy(); }
+                catch { }
+            }
 
             try { _iblTask?.Dispose(); }
             catch { }
@@ -1089,6 +1102,23 @@ namespace VirtualEditor.UI
             float dt = (float)args.Time;
             _totalTime += dt;
             EditorGlobals.CurrentGizmo?.Update(dt);
+
+            // Gizmo type changes (toolbar / hotkeys) must rebuild handles immediately even when idle.
+            if (ProjectInfo.CurrentRunMode != RunMode.Playing
+                && EditorGlobals.CurrentEditorMode != EditorMode.MeshEdit
+                && EditorGlobals.CurrentEditorMode != EditorMode.SceneDraw
+                && EditorGlobals.CurrentEditorMode != EditorMode.DecalPainter
+                && EditorGlobals.CurrentEditorMode != EditorMode.Terrain
+                && EditorGlobals.EditMode != _idleEditMode)
+            {
+                UpdateActiveGizmo();
+                InvalidateIdle3dCache();
+            }
+
+            // Freeze traditional shadow rebuilds while any gizmo is dragging (edit only).
+            bool gizmoDragging = ProjectInfo.CurrentRunMode != RunMode.Playing
+                && (EditorGlobals.CurrentGizmo?.IsDragging ?? false);
+            Virtual3D.Draw.GameRenderer.FreezeTraditionalShadowCache = gizmoDragging;
 
             if (_isSceneDrawing
                 && (EditorGlobals.CurrentEditorMode != EditorMode.SceneDraw
@@ -1135,7 +1165,9 @@ namespace VirtualEditor.UI
 
             // While a scene file is loading or lightmaps are baking, skip IBL GPU work —
             // concurrent HDR / OpenCL + Vulkan submits cause ErrorDeviceLost / TDR.
-            if (EditorGlobals.IsSceneLoading || Virtual3D.World.NGLightMapper.IsBakeActive)
+            if (EditorGlobals.IsSceneLoading
+                || Virtual3D.World.NGLightMapper.IsBakeActive
+                || VirtualEditor.Navigation.NavigationEditor.IsBakeActive)
             {
                 // fall through to camera update below
             }
@@ -1320,11 +1352,15 @@ namespace VirtualEditor.UI
                 {
                     CancelOrbitCamera();
                 }
+
+                _editorCamNavigating = userLook || userFly || userPan
+                    || _orbitCamState != OrbitCamState.Idle;
             }
             else
             {
                 CancelOrbitCamera();
                 CancelFrameCameraAnimation();
+                _editorCamNavigating = false;
             }
 
             UpdateCapturedPointerInteractions(dt);
@@ -1632,22 +1668,6 @@ namespace VirtualEditor.UI
                         DrawViewportIcon(renderer, screenPos, titleHeight, ProceduralIcons.Audio128, ProceduralIcons.Audio128Content, tint);
                     }
 
-                    NavigationEditor.RenderInfluenceOverlay(
-                        renderer,
-                        font,
-                        EditorGlobals.CurrentGraph,
-                        activeCam,
-                        viewportSize,
-                        titleHeight);
-
-                    NavigationEditor.RenderNavPathOverlay(
-                        renderer,
-                        font,
-                        EditorGlobals.CurrentGraph,
-                        activeCam,
-                        viewportSize,
-                        titleHeight);
-
                     if (EditorGlobals.CurrentGizmo != null
                         && EditorGlobals.CurrentGizmo.IsDragging
                         && EditorGlobals.CurrentGizmo.DragVisual.IsActive)
@@ -1669,6 +1689,33 @@ namespace VirtualEditor.UI
                     Vector2 stripMouse = TryGetViewportMouse(out Vector2 sm, out _) ? sm : new Vector2(-9999f, -9999f);
                     _selectionStrip.Draw(
                         renderer, font, this, activeCam, viewportSize, titleHeight, stripMouse, stripSuppress);
+                }
+
+                // Nav overlays stay visible in edit and play (agent paths fill DebugNavPath while Playing).
+                if (activeCam != null)
+                {
+                    NavigationEditor.RenderNavMeshWireOverlay(
+                        renderer,
+                        EditorGlobals.CurrentGraph,
+                        activeCam,
+                        viewportSize,
+                        titleHeight);
+
+                    NavigationEditor.RenderInfluenceOverlay(
+                        renderer,
+                        font,
+                        EditorGlobals.CurrentGraph,
+                        activeCam,
+                        viewportSize,
+                        titleHeight);
+
+                    NavigationEditor.RenderNavPathOverlay(
+                        renderer,
+                        font,
+                        EditorGlobals.CurrentGraph,
+                        activeCam,
+                        viewportSize,
+                        titleHeight);
                 }
 
                 if (_isDropTarget)
@@ -3699,9 +3746,12 @@ namespace VirtualEditor.UI
                 return;
             }
 
-            Vector3 origin = dragTranslate
-                ? GizmoDragMath.ComposeWorldTranslation(selected)
-                : selected.WorldPosition;
+            // Translate drag: Vulkan RayCastBatch waits per mesh and stalls the editor every move.
+            // Freeze the last probe result (usually empty until drag) — guides are not worth the hitch.
+            if (dragTranslate)
+                return;
+
+            Vector3 origin = selected.WorldPosition;
             ResolveAxisProbeHits(graph, origin, selected);
         }
 
@@ -4674,7 +4724,17 @@ namespace VirtualEditor.UI
             if (EditorGlobals.IsSceneLoading)
                 return true;
             if (_orbitCamState != OrbitCamState.Idle || _frameAnimActive || _captureMouseActive || _middlePanActive)
+            {
+                if (HasEnabledCinematicMotionBlur())
+                    _ppSettleFramesRemaining = 3;
                 return true;
+            }
+            if (_editorCamNavigating)
+            {
+                if (HasEnabledCinematicMotionBlur())
+                    _ppSettleFramesRemaining = 3;
+                return true;
+            }
             if (_isBrushPainting || _isSceneDrawing || _gizmoDragPausedOutside)
                 return true;
             if (MathF.Abs(PbrSkySettings.PlayRate) > 1e-6f)
@@ -4689,6 +4749,8 @@ namespace VirtualEditor.UI
             // Selection / gizmo overlays live in the 3D pass — must re-record when they change
             // even if the editor camera is idle (otherwise handles appear only after orbit).
             if (!ReferenceEquals(EditorGlobals.SelectedNode, _idleSelectedNode))
+                return true;
+            if (EditorGlobals.EditMode != _idleEditMode)
                 return true;
             int gizmoRoots = graph?.GizmoRoots.Count ?? 0;
             if (gizmoRoots != _idleGizmoRootsCount)
@@ -4708,7 +4770,13 @@ namespace VirtualEditor.UI
             var camNode = cam.Owner;
             Matrix4 world = camNode != null ? camNode.WorldMatrix : Matrix4.Identity;
             if (!MatricesNearlyEqual(world, _idleCamWorld, 1e-5f))
+            {
+                // Keep a few settle frames queued so when orbit/WASD stops, velocity→0
+                // and motion blur clears instead of freezing the last streak.
+                if (HasEnabledCinematicMotionBlur())
+                    _ppSettleFramesRemaining = 3;
                 return true;
+            }
             if (Math.Abs(cam.AspectRatio - _idleCamAspect) > 1e-5f)
                 return true;
             // While RT recreate is deferred (splitter drag / resize throttle), stretch-blit
@@ -4718,6 +4786,25 @@ namespace VirtualEditor.UI
                     || Math.Abs(viewportSize.Y - _idleViewportSize.Y) > 0.5f))
                 return true;
 
+            if (_ppSettleFramesRemaining > 0)
+            {
+                _ppSettleFramesRemaining--;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasEnabledCinematicMotionBlur()
+        {
+            var list = Virtual3D.Draw.GameRenderer.PostProcesses;
+            if (list == null)
+                return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] is Virtual3D.World.CinematicMotionBlur { Enabled: true })
+                    return true;
+            }
             return false;
         }
 
@@ -4770,7 +4857,13 @@ namespace VirtualEditor.UI
             _lastRtResizeCommitMs = now;
             _viewportResizeDeferred = false;
             // Force a 3D kick at the new resolution after stretch-blit preview.
+            InvalidateIdle3dCache();
+        }
+
+        private void InvalidateIdle3dCache()
+        {
             _idleHasValidFrame = false;
+            _ppSettleFramesRemaining = 0;
         }
 
         private void MarkIdleFrameCaptured(CameraComponent cam)
@@ -4784,6 +4877,7 @@ namespace VirtualEditor.UI
             var camNode = cam.Owner;
             _idleCamWorld = camNode != null ? camNode.WorldMatrix : Matrix4.Identity;
             _idleSelectedNode = EditorGlobals.SelectedNode;
+            _idleEditMode = EditorGlobals.EditMode;
             _idleGizmoRootsCount = EditorGlobals.CurrentGraph?.GizmoRoots.Count ?? 0;
             _idleGizmoDragging = EditorGlobals.CurrentGizmo != null && EditorGlobals.CurrentGizmo.IsDragging;
         }
@@ -4945,44 +5039,65 @@ namespace VirtualEditor.UI
             return _exportRt;
         }
 
-        public void Dispose()
+        /// <summary>
+        /// Stop deferred 3D / env callbacks and drain in-flight frames before GPU teardown.
+        /// Call from S3DEditor.DestroyState before ReleaseSceneGpuResources / Dispose.
+        /// </summary>
+        public void BeginEditorTeardown()
         {
-            ReleaseCinematicExportTarget();
+            Console.WriteLine("[SceneView] BeginEditorTeardown");
             Virtual3D.Draw.GameRenderer.OnSceneRenderSettingsApplied -= NotifySceneEnvironmentChanged;
             LightWindow.AfterSwapchainPresent -= PumpDeferred3dAfterPresent;
             Virtual3D.Draw.VulkanRasterManager.CollectSelectionOutlineEntities = null;
             Virtual3D.Draw.VulkanRasterManager.RecordSelectionOutlinePass = null;
             Virtual3D.Draw.VulkanRasterManager.CaptureEditorOverlayProbes = null;
+            Virtual3D.Draw.Particles.ParticleTextureGpu.ResolveIndex = null;
+            Virtual3D.Draw.Particles.ParticleTextureGpu.DefaultGpuIndex = 0;
+            try { Virtual3D.Draw.VulkanRasterManager.SuspendNativeRasterForTeardown(); } catch { }
 
-            try
-            {
-                GameRenderer?.Wait();
-                if (LegacyGameRenderer != null)
-                {
-                    try { LegacyGameRenderer.WaitForGpuFrameComplete(); } catch { }
-                }
-            }
+            // Finish any in-flight frame while the RT is still fully valid.
+            try { GameRenderer?.Wait(); }
+            catch (Exception ex) { Console.WriteLine($"[SceneView] Wait during teardown: {ex.Message}"); }
+            try { LegacyGameRenderer?.WaitForGpuFrameComplete(); }
             catch { }
+
+            // Then freeze bindless imports so dispose cannot LoadTexture (particle.png → 0xc0000409).
+            try { _rt?.BeginDispose(); } catch { }
+        }
+
+        public void Dispose()
+        {
+            Console.WriteLine("[SceneView] Dispose begin");
+            ReleaseCinematicExportTarget();
+            BeginEditorTeardown();
+
+            // Block bindless imports before IBL rebind / GameRenderer dispose (was loading particle.png).
+            try { _rt?.BeginDispose(); } catch { }
 
             try { DisposeIblResources(); }
-            catch { }
+            catch (Exception ex) { Console.WriteLine($"[SceneView] DisposeIbl: {ex.Message}"); }
 
-            _selectionOutline?.Dispose();
+            try { _selectionOutline?.Dispose(); } catch { }
             _selectionOutline = null;
 
-            GameRenderer?.Dispose();
+            Console.WriteLine("[SceneView] disposing GameRenderer");
+            try { GameRenderer?.Dispose(); }
+            catch (Exception ex) { Console.WriteLine($"[SceneView] GameRenderer dispose: {ex.Message}"); }
             GameRenderer = null;
 
             if (_rt != null)
             {
+                Console.WriteLine("[SceneView] disposing VulkanRTManager");
                 if (VulkanRTManager.Current == _rt)
                     VulkanRTManager.Current = null;
-                _rt.Dispose();
+                try { _rt.Dispose(); }
+                catch (Exception ex) { Console.WriteLine($"[SceneView] RT dispose: {ex.Message}"); }
                 _rt = null;
             }
 
-            _dxCtx?.Dispose();
+            try { _dxCtx?.Dispose(); } catch { }
             _dxCtx = null;
+            Console.WriteLine("[SceneView] Dispose done");
         }
     }
 }

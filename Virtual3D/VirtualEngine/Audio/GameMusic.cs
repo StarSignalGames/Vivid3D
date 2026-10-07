@@ -128,10 +128,14 @@ namespace Virtual3D.Audio
             _dspChain.Add(new EchoDSP { Delay = delay, Feedback = feedback });
         }
 
-        public void Play(string filePath, float initialVolume = 1.0f)
+        /// <summary>Asset path of the clip currently loading or playing, if any.</summary>
+        public string? CurrentPath => _currentPath;
+
+        public void Play(string filePath, float initialVolume = 1.0f, float startSeconds = 0f)
         {
             string key = Core.ResourceManager.NormalizePath(filePath);
-            if (_currentPath == key && _activeChannel != null && _activeChannel.IsPlaying) return;
+            if (_currentPath == key && _activeChannel != null && _activeChannel.IsPlaying && startSeconds <= 0.001f)
+                return;
 
             // Soft Stop orphans the streaming thread with a DSP tail. That is fine for
             // intentional crossfades during play, but scrubbing / editor seeks must not
@@ -143,6 +147,7 @@ namespace Virtual3D.Audio
 
             _currentPath = key;
             int generation = _playbackGeneration;
+            float seek = Math.Max(0f, startSeconds);
 
             var filters = new List<SoftwareAudioFilter>();
             foreach (var f in _dspChain)
@@ -152,7 +157,7 @@ namespace Virtual3D.Audio
 
             if (TryGetCached(key, out var cached))
             {
-                StartPlayback(cached, filters, initialVolume);
+                StartPlayback(cached, filters, initialVolume, seek);
                 return;
             }
 
@@ -179,7 +184,7 @@ namespace Virtual3D.Audio
                         return;
                     }
 
-                    StartPlayback(data, filters, initialVolume);
+                    StartPlayback(data, filters, initialVolume, seek);
                     _isAsyncLoading = false;
                 }
                 catch (Exception ex)

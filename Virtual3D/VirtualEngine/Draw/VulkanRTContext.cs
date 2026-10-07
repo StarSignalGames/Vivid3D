@@ -7,6 +7,7 @@ using Silk.NET.Vulkan.Extensions.EXT;
 using Silk.NET.Core;
 using Silk.NET.Core.Native;
 using OpenTK.Windowing.GraphicsLibraryFramework;
+using Virtual3D.Core;
 
 namespace Virtual3D.Draw
 {
@@ -359,6 +360,23 @@ namespace Virtual3D.Draw
             GameRenderer.SupportedMsaaSampleMask = mask;
             Console.WriteLine($"[Vulkan] MSAA sample mask: 0x{mask:X} (color={colorSamples}, depth={depthSamples})");
 
+            PhysicalDeviceMemoryProperties memProps;
+            _vk.GetPhysicalDeviceMemoryProperties(_physicalDevice, out memProps);
+            ulong deviceLocalHeap = 0;
+            for (uint hi = 0; hi < memProps.MemoryHeapCount; hi++)
+            {
+                if ((memProps.MemoryHeaps[(int)hi].Flags & MemoryHeapFlags.DeviceLocalBit) != 0)
+                    deviceLocalHeap = Math.Max(deviceLocalHeap, memProps.MemoryHeaps[(int)hi].Size);
+            }
+
+            GpuGraphicsCaps.CaptureFromVulkan(
+                deviceProps.Limits.MaxImageDimension2D,
+                deviceProps.Limits.MaxImageDimensionCube,
+                deviceLocalHeap,
+                mask);
+            EngineSettings.ClampUnsupportedToGpu();
+            EngineSettings.ApplyAntiAliasing();
+
             _queueFamilyIndex = uint.MaxValue;
             _computeQueueFamilyIndex = uint.MaxValue;
             for (uint i = 0; i < queueFamilyCount; i++)
@@ -580,11 +598,29 @@ namespace Virtual3D.Draw
                 PNext = &features13
             };
 
+            // shadow_indirect.vert uses GL_ARB_shader_draw_parameters (gl_DrawIDARB) —
+            // SPIR-V DrawParameters requires Vulkan 1.1 shaderDrawParameters enabled.
+            var supported11 = new PhysicalDeviceVulkan11Features
+            {
+                SType = StructureType.PhysicalDeviceVulkan11Features
+            };
+            var features2For11 = new PhysicalDeviceFeatures2
+            {
+                SType = StructureType.PhysicalDeviceFeatures2,
+                PNext = &supported11
+            };
+            _vk.GetPhysicalDeviceFeatures2(_physicalDevice, &features2For11);
+            if (!supported11.ShaderDrawParameters)
+            {
+                Console.WriteLine("[Vulkan] WARNING: shaderDrawParameters unsupported — shadow_indirect.vert may fail to create.");
+            }
+
             var features11 = new PhysicalDeviceVulkan11Features
             {
                 SType = StructureType.PhysicalDeviceVulkan11Features,
                 StorageBuffer16BitAccess = true,
                 UniformAndStorageBuffer16BitAccess = true,
+                ShaderDrawParameters = supported11.ShaderDrawParameters,
                 PNext = &features12
             };
 

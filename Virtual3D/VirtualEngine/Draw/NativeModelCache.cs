@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 using Virtual3D.World;
@@ -14,6 +15,7 @@ namespace Virtual3D.Draw
     {
         private const string Magic = "LFMDL";
         private const int CurrentVersion = 34; // Recook without legacy LOD or ODO geometry.
+        private const int LfmStreamBufferSize = 1 << 20; // 1 MiB — better for large sequential .lfm reads/writes
 
         public static bool IsCurrentCache(string cachePath)
         {
@@ -52,7 +54,8 @@ namespace Virtual3D.Draw
             Console.WriteLine($"[NativeModelCache] Save START → {cachePath} (mats={model.Materials.Count}, meshes={model.Meshes.Count})");
             Console.Out.Flush();
 
-            using (var bw = new BinaryWriter(File.Create(cachePath)))
+            using (var fs = new FileStream(cachePath, FileMode.Create, FileAccess.Write, FileShare.None, LfmStreamBufferSize, FileOptions.SequentialScan))
+            using (var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false))
             {
                 bw.Write(Magic);
                 bw.Write(CurrentVersion);
@@ -103,11 +106,10 @@ namespace Virtual3D.Draw
 
                     bool foundDuplicate = false;
 
-                    // Hash/sample without requiring a second full copy when possible; still need
-                    // contiguous bytes for Write. For huge meshes ToArray is the serialization source.
-                    byte[] vBytes = MemoryMarshal.AsBytes(mesh.Vertices.AsSpan()).ToArray();
-                    byte[] iBytes = MemoryMarshal.AsBytes(mesh.Indices.AsSpan()).ToArray();
-                    long currentHash = CalculateHash(vBytes, iBytes);
+                    // Hash + write from spans — no intermediate byte[] / ToArray copies.
+                    long currentHash = CalculateHash(
+                        MemoryMarshal.AsBytes(mesh.Vertices.AsSpan()),
+                        MemoryMarshal.AsBytes(mesh.Indices.AsSpan()));
 
                     if (meshBuckets.TryGetValue(bucketKey, out var uniqueMeshesInBucket))
                     {
@@ -137,23 +139,18 @@ namespace Virtual3D.Draw
                         bw.Write(vCount);
                         bw.Write(iCount);
 
-                        // Write Vertex Data
-                        bw.BaseStream.Write(vBytes, 0, vBytes.Length);
-
-                        // Write Index Data
-                        bw.BaseStream.Write(iBytes, 0, iBytes.Length);
+                        WriteBlittableArray(bw.BaseStream, mesh.Vertices.AsSpan());
+                        WriteBlittableArray(bw.BaseStream, mesh.Indices.AsSpan());
 
                         // Write BVH Data
                         if (mesh.FlatBVH != null && mesh.TriIndices != null)
                         {
                             bw.Write(true);
                             bw.Write(mesh.FlatBVH.Length);
-                            byte[] bvhBytes = MemoryMarshal.AsBytes(mesh.FlatBVH.AsSpan()).ToArray();
-                            bw.BaseStream.Write(bvhBytes, 0, bvhBytes.Length);
+                            WriteBlittableArray(bw.BaseStream, mesh.FlatBVH.AsSpan());
 
                             bw.Write(mesh.TriIndices.Length);
-                            byte[] triBytes = MemoryMarshal.AsBytes(mesh.TriIndices.AsSpan()).ToArray();
-                            bw.BaseStream.Write(triBytes, 0, triBytes.Length);
+                            WriteBlittableArray(bw.BaseStream, mesh.TriIndices.AsSpan());
                         }
                         else
                         {
@@ -273,10 +270,11 @@ namespace Virtual3D.Draw
 
             try
             {
-                using (var br = new BinaryReader(File.OpenRead(cachePath)))
-                {
-                    return LoadFromStream(br, shaderBound, cachePath);
-                }
+                using var fs = new FileStream(
+                    cachePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    LfmStreamBufferSize, FileOptions.SequentialScan);
+                using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: false);
+                return LoadFromStream(br, shaderBound, cachePath);
             }
             catch (SkeletalImportException)
             {
@@ -368,14 +366,15 @@ namespace Virtual3D.Draw
                             mat.RoughnessMap = rediscoverMaps && TextureImporter.IsPackedMetallicRoughnessPath(rougP)
                                 ? null
                                 : TryLoadCachedTexture(rougP, "Roughness", model);
-                            mat.AOMap = TryLoadCachedTexture(aoP, "AO", model);
-                            mat.EmissiveMap = TryLoadCachedTexture(emissP, "Emissive", model);
+                            // Model import skips AO / Emissive maps (paths still in .lfm for format compat).
+                            mat.AOMap = null;
+                            mat.EmissiveMap = null;
 
                             if (searchDirs != null)
                             {
                                 string? baseMap = albP ?? normP ?? metP;
                                 TextureImporter.ApplyMissingPBRMaps(mat, baseMap, searchDirs, "NativeModelCache");
-                                foreach (var tex in new Tex2D?[] { mat.NormalMap, mat.MetallicMap, mat.RoughnessMap, mat.AOMap, mat.EmissiveMap })
+                                foreach (var tex in new Tex2D?[] { mat.NormalMap, mat.MetallicMap, mat.RoughnessMap })
                                 {
                                     if (tex != null && !model.LoadedTextures.Contains(tex))
                                         model.LoadedTextures.Add(tex);
@@ -414,11 +413,8 @@ namespace Virtual3D.Draw
                         int vCount = br.ReadInt32();
                         int iCount = br.ReadInt32();
 
-                        byte[] vBytes = br.ReadBytes(vCount * Marshal.SizeOf<Vertex>());
-                        Vertex[] vertices = MemoryMarshal.Cast<byte, Vertex>(vBytes).ToArray();
-
-                        byte[] iBytes = br.ReadBytes(iCount * sizeof(uint));
-                        uint[] indices = MemoryMarshal.Cast<byte, uint>(iBytes).ToArray();
+                        Vertex[] vertices = ReadBlittableArray<Vertex>(br, vCount);
+                        uint[] indices = ReadBlittableArray<uint>(br, iCount);
 
                         mesh = new Mesh(vertices, indices);
                         
@@ -426,12 +422,10 @@ namespace Virtual3D.Draw
                         if (br.ReadBoolean())
                         {
                             int nodesCount = br.ReadInt32();
-                            byte[] nodesBytes = br.ReadBytes(nodesCount * 32); // GPUBVHNode is 32 bytes
-                            var bvhNodes = MemoryMarshal.Cast<byte, Virtual3D.Core.MeshBVH.GPUBVHNode>(nodesBytes).ToArray();
+                            var bvhNodes = ReadBlittableArray<Virtual3D.Core.MeshBVH.GPUBVHNode>(br, nodesCount);
 
                             int triIdxCount = br.ReadInt32();
-                            byte[] triIdxBytes = br.ReadBytes(triIdxCount * sizeof(int));
-                            var triIndices = MemoryMarshal.Cast<byte, int>(triIdxBytes).ToArray();
+                            var triIndices = ReadBlittableArray<int>(br, triIdxCount);
 
                             mesh.SetPrebuiltBVH(bvhNodes, triIndices);
                         }
@@ -594,21 +588,17 @@ namespace Virtual3D.Draw
             bw.Write(vCount);
             bw.Write(iCount);
 
-            byte[] vBytes = MemoryMarshal.AsBytes(mesh.Vertices.AsSpan()).ToArray();
-            byte[] iBytes = MemoryMarshal.AsBytes(mesh.Indices.AsSpan()).ToArray();
-            bw.BaseStream.Write(vBytes, 0, vBytes.Length);
-            bw.BaseStream.Write(iBytes, 0, iBytes.Length);
+            WriteBlittableArray(bw.BaseStream, mesh.Vertices.AsSpan());
+            WriteBlittableArray(bw.BaseStream, mesh.Indices.AsSpan());
 
             if (mesh.FlatBVH != null && mesh.TriIndices != null)
             {
                 bw.Write(true);
                 bw.Write(mesh.FlatBVH.Length);
-                byte[] bvhBytes = MemoryMarshal.AsBytes(mesh.FlatBVH.AsSpan()).ToArray();
-                bw.BaseStream.Write(bvhBytes, 0, bvhBytes.Length);
+                WriteBlittableArray(bw.BaseStream, mesh.FlatBVH.AsSpan());
 
                 bw.Write(mesh.TriIndices.Length);
-                byte[] triBytes = MemoryMarshal.AsBytes(mesh.TriIndices.AsSpan()).ToArray();
-                bw.BaseStream.Write(triBytes, 0, triBytes.Length);
+                WriteBlittableArray(bw.BaseStream, mesh.TriIndices.AsSpan());
             }
             else
             {
@@ -621,23 +611,18 @@ namespace Virtual3D.Draw
             int vCount = br.ReadInt32();
             int iCount = br.ReadInt32();
 
-            byte[] vBytes = br.ReadBytes(vCount * Marshal.SizeOf<Vertex>());
-            Vertex[] vertices = MemoryMarshal.Cast<byte, Vertex>(vBytes).ToArray();
-
-            byte[] iBytes = br.ReadBytes(iCount * sizeof(uint));
-            uint[] indices = MemoryMarshal.Cast<byte, uint>(iBytes).ToArray();
+            Vertex[] vertices = ReadBlittableArray<Vertex>(br, vCount);
+            uint[] indices = ReadBlittableArray<uint>(br, iCount);
 
             var mesh = new Mesh(vertices, indices);
 
             if (br.ReadBoolean())
             {
                 int nodesCount = br.ReadInt32();
-                byte[] nodesBytes = br.ReadBytes(nodesCount * 32);
-                var bvhNodes = MemoryMarshal.Cast<byte, Virtual3D.Core.MeshBVH.GPUBVHNode>(nodesBytes).ToArray();
+                var bvhNodes = ReadBlittableArray<Virtual3D.Core.MeshBVH.GPUBVHNode>(br, nodesCount);
 
                 int triIdxCount = br.ReadInt32();
-                byte[] triIdxBytes = br.ReadBytes(triIdxCount * sizeof(int));
-                var triIndices = MemoryMarshal.Cast<byte, int>(triIdxBytes).ToArray();
+                var triIndices = ReadBlittableArray<int>(br, triIdxCount);
 
                 mesh.SetPrebuiltBVH(bvhNodes, triIndices);
             }
@@ -647,6 +632,32 @@ namespace Virtual3D.Draw
             }
 
             return mesh;
+        }
+
+        /// <summary>
+        /// Single-copy load: allocate destination once (uninit) and ReadExactly into its bytes.
+        /// Avoids ReadBytes + Cast.ToArray (temp byte[] + second array).
+        /// </summary>
+        private static T[] ReadBlittableArray<T>(BinaryReader br, int count) where T : unmanaged
+        {
+            if (count < 0)
+                throw new InvalidDataException($"Invalid {typeof(T).Name} count: {count}");
+            if (count == 0)
+                return Array.Empty<T>();
+
+            long byteCount = (long)count * Unsafe.SizeOf<T>();
+            if (byteCount > int.MaxValue)
+                throw new InvalidDataException($"Blob too large for {typeof(T).Name}[{count}]");
+
+            var arr = GC.AllocateUninitializedArray<T>(count);
+            br.ReadExactly(MemoryMarshal.AsBytes(arr.AsSpan()));
+            return arr;
+        }
+
+        private static void WriteBlittableArray<T>(Stream stream, ReadOnlySpan<T> data) where T : unmanaged
+        {
+            if (data.IsEmpty) return;
+            stream.Write(MemoryMarshal.AsBytes(data));
         }
 
         private static void WriteLodGroup(BinaryWriter bw, Mesh mesh)
@@ -842,20 +853,19 @@ namespace Virtual3D.Draw
             lod0.OdoBuildStatus = lod0.OdoAsset.IsValid ? "valid_cached" : "invalid_cached_odo";
         }
 
-        private static long CalculateHash(byte[] vData, byte[] iData)
+        private static long CalculateHash(ReadOnlySpan<byte> vData, ReadOnlySpan<byte> iData)
         {
             unchecked
             {
                 long hash = 17;
-                // We use a high-speed simplified FNV-style hash for large buffers
-                // We sample to keep it fast for huge assets
+                // High-speed sampled hash for large buffers (dedupe only — not cryptographic).
                 hash = HashBytes(vData, hash);
                 hash = HashBytes(iData, hash);
                 return hash;
             }
         }
 
-        private static long HashBytes(byte[] data, long currentHash)
+        private static long HashBytes(ReadOnlySpan<byte> data, long currentHash)
         {
             unchecked
             {

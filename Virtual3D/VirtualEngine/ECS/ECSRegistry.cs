@@ -118,7 +118,7 @@ namespace Virtual3D.ECS
             Lights[entity].HasSpecular = true;
             Lights[entity].InnerAngle = 30.0f;
             Lights[entity].OuterAngle = 45.0f;
-            Lights[entity].ShadowResolution = 1024;
+            Lights[entity].ShadowResolution = LightShadowQualityUtil.MidPixels;
             Lights[entity].CastShadows = true;
             Lights[entity].ShadowView = Matrix4.Identity;
             Lights[entity].ShadowProj = Matrix4.Identity;

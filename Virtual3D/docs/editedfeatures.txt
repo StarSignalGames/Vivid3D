@@ -1,3 +1,50 @@
+07/10/2026 - Company intro video: skip only after LMB/key press+release (no click-through to next state)
+07/10/2026 - Rebuild: patch data.content in place (only changed entries + rewrite index; no full content rewrite)
+07/10/2026 - Project Manager Rebuild: also refresh GamePlayer / launcher / Settings (plus incremental content pack)
+07/10/2026 - Project Manager: align path/Browse/Clear columns; use gradient IButton for build/branding actions
+07/10/2026 - Game cursor: draw at 24×24 in Test Project / GamePlayer (50% of prior 48×48)
+07/10/2026 - Game cursor: draw at 48×48 in Test Project / GamePlayer (25% smaller than 64×64)
+07/10/2026 - Project Manager: game cursor preview (ANI animates); splash preview +25% and left of right strip; icon preview +25%
+07/10/2026 - Project Manager: Embed icon in EXE toggle (default on); Create Build embeds into launcher/GamePlayer/Settings and deletes loose gameicon.ico
+07/10/2026 - Create Build: embed gameicon.ico in Settings.exe; copy engineSettings.json into game/
+07/10/2026 - EngineSettings: Fullscreen flag (GamePlayer boots from it; CLI -windowed/-fullscreen still override)
+07/10/2026 - Project Manager: splash preview ~half size, right-aligned; wider left form for paths
+07/10/2026 - Project Manager: left-aligned form + large splash preview panel on the right
+07/10/2026 - Project Manager: optional company/team intro video before startup State (Test Project + GamePlayer); project.settings introVideo
+07/10/2026 - GamePlayer build: project splash during engine boot, then switch to game resolution; Create Build embeds gameicon.ico in launcher + GamePlayer.exe
+07/10/2026 - Project Manager: build actions + branding (splash, icon, product name) in main panel; toolbar removed; Create Build writes gameicon.ico
+07/10/2026 - Project Manager: startup state only; other State scripts listed as included automatically; content browser removed
+06/10/2026 - EngineSettings: CommitSnapshot + chunked QualityScaledTextureRebuild for Settings Apply progress
+06/10/2026 - EngineSettings: Shadow Quality owns atlas size (Ultra=8K); DirectionalShadowProfile scales CSM by tier
+06/10/2026 - EngineSettings: ApplyForBoot / ApplyForPlaySession — reload on start; first run seeds from current values
+06/10/2026 - IRenderSettingsDialog: Scene/Game GUI MSAA writes EngineSettings (shared with in-game Settings)
+06/10/2026 - GameState: re-apply EngineSettings AA after scene load (scene JSON no longer overrides player AA)
+06/10/2026 - NativeModelCache (.lfm): single-copy vert/index/BVH ReadExactly into uninit arrays; span Write on save; 1MiB SequentialScan FileStream
+05/10/2026 - ScriptManager: pin System.IO.Compression metadata ref (DeflateStream etc. for project scripts)
+05/10/2026 - FPSController: LookYaw/LookPitch get/set for save/load (clamp pitch to MaxPitchDegrees)
+05/10/2026 - TextButton: LMB held shows Pressed Color / Pressed Background Tint (PlayerMenu tabs + pause actions)
+05/10/2026 - Editor play: Stop is Shift+Esc (plain Esc left for in-game pause / system menu)
+05/10/2026 - chunkdesign: reusable ANSUR + BodyParts3D recipe for all chunk parts (not just torso1)
+05/10/2026 - Being torso1: regenerate from ANSUR II male P50 + BodyParts3D muscle-role bulges (formed base, same sockets)
+05/10/2026 - Being Preview: choosing a torso previews that chunk only; other parts are not filled in
+05/10/2026 - chunkdesign: editor torso scan + bind-pose Preview (BeingAnimatedMesh, no clips, no weld yet)
+05/10/2026 - Being Generation: New Being scans Beings/ subfolders (seed Male Human); fix type select + Cancel/Create clipping
+05/10/2026 - Being Generation: +New Being matches Quest QButton Primary; New Being dialog uses theme WindowBg/text/button colors
+05/10/2026 - Tool previews: always bypass Hi-Z occlusion cull (Being floor was blocky until orbit)
+05/10/2026 - Being View / VulkanRaster: cold-start Hi-Z bypass so floor isn’t culled in blocky tiles until orbit
+05/10/2026 - Being View: fix first-frame blocky floor (plane from start + texture upload/warmup bake)
+05/10/2026 - Being Generation: +New Being opens torso dialog (Male/Female/Neutral) with Create
+05/10/2026 - Being View: darker blue-grid floor + cinematic 3-point lights (key/fill/rim)
+05/10/2026 - Model import: also skip Height/displacement maps (with AO + Emissive)
+05/10/2026 - Lights: Shadow Quality (Ultra 8K / High 4K / Mid 2K / Low 1K / Retro 0.5K), default Mid — Point/Spot/Directional
+05/10/2026 - Model import: skip AO and Emissive maps (Assimp, heuristics, .lfm); keep emissive colour factor
+05/10/2026 - Navigation bake: runs as tracked editor job (status bar progress); dialog stays responsive; skips IBL during bake
+05/10/2026 - NavMesh.FindPath: if goal unreachable, return best-effort path (closest reached cell toward target)
+05/10/2026 - Navigation: FindPath uses 8-connected grid A* + binary heap on bake walkability (instant quest/agent paths)
+05/10/2026 - GameInput: ShowQuestPath action (Q) for gameplay quest nav guide
+05/10/2026 - Scene pick: RayCastBatch uses Vulkan compute batch (16k rays/chunk); nav bake ForceVulkanMeshPick only — never Jolt
+05/10/2026 - Navigation bake: Vulkan NavBake probes + IsStatic/Terrain collect + auto cell-size when probe grid exceeds 200k
+05/10/2026 - Navigation tool: refreshed dialog layout (stats, Rebuild Preview, clearer bake/display sections)
 04/10/2026 - IWindow: no painted resize grips (hit-test unchanged)
 04/10/2026 - IWindow: hide bottom-right resize square (edge resize hit-test unchanged)
 04/10/2026 - Render settings: Performance/MSAA/GUI MSAA mark scene dirty (persist on Save); Play Full/Editor in editor_config
@@ -66,6 +113,7 @@
 03/10/2026 - Frame pipeline: EngineJobSystem (persistent workers) + GameGraph/resolve/cull on it; dedicated shadow CB pool recorded on worker while MSAA ensure overlaps; slot-only GPU wait when pipelined; removed clashing raster+RT Task.Run record
 03/10/2026 - VK resolve prep: Parallel.For transform-patch / view ModelView refresh / skeletal addr refresh / ODO candidates; ECS frustum cull mark parallel + serial compact
 03/10/2026 - Scene graph: Parallel.For sibling Update / UpdateWorldTransform / interactions / BakeToECS refresh (nested fan-out suppressed; CreateEntity + GraphNode.Render stay serial)
+06/10/2026 - IBlurBG: composite frost in screen space so tilted parents (main menu TDRotation) keep capture aligned
 03/10/2026 - IBlurBG: smoother/brighter blur — half-res dense H/V (+2nd pass at high factor), bilinear upsample; separable clamp+linear-ish; no sparse huge kernels
 03/10/2026 - IBlurBG: cheaper GPU path — 1 capture + downsample + offscreen H pass + V composite; separable blur 17 taps (was 129); half/quarter working RT (cap 512)
 03/10/2026 - GUI: skip OnUpdate for invisible controls; ClipsContent hit-test subtree early-out; Properties no longer force-layout every frame

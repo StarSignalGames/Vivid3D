@@ -123,6 +123,7 @@ namespace Virtual3D.UI
                 _presetButton.Text = Loc.T(preset.Name);
                 _propEditor.TargetObject = null;
                 _propEditor.TargetObject = _selectedEffect;
+                GameRenderer.InvalidateAllCaches();
             };
 
             OwnerUI?.AddOverlay(dropdown);
@@ -225,7 +226,12 @@ namespace Virtual3D.UI
                 item.Tag = effect;
 
                 var cb = new ICheckbox { IsChecked = effect.Enabled, Size = new Vector2(16, 16) };
-                cb.OnValueChanged = (v) => { effect.Enabled = v; };
+                cb.OnValueChanged = (v) =>
+                {
+                    effect.Enabled = v;
+                    // SceneView idle-skips 3D — must bump ContentEpoch or bloom/flare never re-record.
+                    GameRenderer.InvalidateAllCaches();
+                };
                 item.Checkbox = cb;
             }
         }

@@ -53,6 +53,12 @@ namespace Virtual3D.Core
         public static bool IsStandaloneGamePlayer { get; set; }
 
         /// <summary>
+        /// Test Project preview session: enable project <c>Game Cursor</c> branding inside the preview.
+        /// Cleared when the preview stops. Standalone builds use <see cref="IsStandaloneGamePlayer"/> instead.
+        /// </summary>
+        public static bool UseProjectGameCursor { get; set; }
+
+        /// <summary>
         /// The current run mode of the game logic.
         /// </summary>
         public static RunMode CurrentRunMode { get; set; } = RunMode.Stopped;

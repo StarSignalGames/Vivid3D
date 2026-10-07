@@ -26,15 +26,22 @@ namespace VirtualEditor.States
     public class DropTargetInput : TextInput
     {
         public Action<string>? OnFileDrop { get; set; }
+        /// <summary>When set, only matching extensions accept a drop (e.g. ".cs"). Null = any file.</summary>
+        public Func<string, bool>? AcceptExtension { get; set; }
         private bool _isDragHovering = false;
+
+        private static bool Accepts(DragContent dc, Func<string, bool>? filter)
+        {
+            if (filter != null)
+                return filter(dc.Extension);
+            return !string.IsNullOrEmpty(dc.FilePath);
+        }
 
         public override void OnDragEnter(object data)
         {
             base.OnDragEnter(data);
-            if (data is DragContent dc && dc.Extension == ".cs")
-            {
+            if (data is DragContent dc && Accepts(dc, AcceptExtension))
                 _isDragHovering = true;
-            }
         }
 
         public override void OnDragLeave(object data)
@@ -47,10 +54,8 @@ namespace VirtualEditor.States
         {
             base.OnDrop(data);
             _isDragHovering = false;
-            if (data is DragContent dc && dc.Extension == ".cs")
-            {
+            if (data is DragContent dc && Accepts(dc, AcceptExtension))
                 OnFileDrop?.Invoke(dc.FilePath);
-            }
         }
 
         public override void OnRender(Draw2D renderer, Font? font)
@@ -59,8 +64,9 @@ namespace VirtualEditor.States
 
             if (_isDragHovering)
             {
-                Vector2 absPos = GetAbsolutePosition();
-                renderer.DrawRectOutline(absPos, Size, new Vector4(0.3f, 0.8f, 1.0f, 1.0f), 2f);
+                UITheme? theme = GameUI.CurrentTheme;
+                Vector4 accent = theme?.HubAccentColor ?? new Vector4(0.35f, 0.55f, 0.95f, 1f);
+                renderer.DrawRectOutline(Vector2.Zero, Size, accent, 2f);
             }
         }
     }
@@ -69,26 +75,33 @@ namespace VirtualEditor.States
     {
         private Draw2D? _renderer;
         private IProjectManagerMenu? _mainMenu;
-        private IToolBar? _actionToolbar;
         private IWindow? _bgWindow;
-        private ISplitter? _rootSplitter;
-        private IContent? _content;
+        private ProjectManagerHome? _home;
 
         private DropTargetInput? _initialStateInput;
-        private IVBox? _statesListBox;
-        private List<string> _additionalStates = new List<string>();
         private string _projectInfoPath = "";
         private IGamePreview? _gamePreview;
-        private TextButton? _testProjectBtn;
-        private TextButton? _createContentBtn;
-        private TextButton? _createBuildBtn;
+        private IButton? _testProjectBtn;
+        private IButton? _createContentBtn;
+        private IButton? _createBuildBtn;
+        private IButton? _rebuildBuildBtn;
         private ICheckbox? _debugGameBuildCheckbox;
+        private ICheckbox? _compressBuildCheckbox;
+        private ICheckbox? _encryptBuildCheckbox;
+        private ICheckbox? _embedIconCheckbox;
 
         public override void InitState()
         {
             base.InitState();
 
             // VFS is now automatically initialized via ProjectInfo.CurrentProjectPath setter
+
+            Virtual3D.Scripting.ScriptRuntimeErrors.OnEditorTestFailure = (title, body) =>
+            {
+                ClosePreview();
+                if (UI != null)
+                    IMessageBox.Show(UI, title, body);
+            };
 
             _renderer = new Draw2D(Window.ClientSize.X, Window.ClientSize.Y);
 
@@ -136,184 +149,43 @@ namespace VirtualEditor.States
                 DragsOSWindow = true,
                 IsResizable = false,
                 GlassTitleBar = true,
-                EnableScrollbar = false,
-                BackgroundColor = new Vector4(0.12f, 0.12f, 0.12f, 1.0f)
+                EnableScrollbar = false
             };
             _bgWindow.MainMenu = _mainMenu;
 
-            // ===== Actions Toolbar =====
-            _actionToolbar = new IToolBar
-            {
-                Size = new Vector2(_bgWindow.Size.X, 42)
-            };
-            _bgWindow.ToolBar = _actionToolbar;
-
-            _testProjectBtn = new TextButton
-            {
-                Text = Loc.T("▶ Test Project"),
-                Size = new Vector2(140, 32),
-                TextScale = 0.9f,
-                ShowBody = true,
-                Tooltip = Loc.T("Compile states and run the initial state in a preview window")
-            };
-            _testProjectBtn.OnClick = () => TestProject();
-            _actionToolbar.AddTool(_testProjectBtn);
-
-            _createContentBtn = new TextButton
-            {
-                Text = Loc.T("🎁 Create Content Build"),
-                Size = new Vector2(190, 32),
-                TextScale = 0.9f,
-                ShowBody = true,
-                Tooltip = Loc.T("Pack all project files into a data.content binary blob and data.index")
-            };
-            _createContentBtn.OnClick = () => BuildContent();
-            _actionToolbar.AddTool(_createContentBtn);
-
-            _createBuildBtn = new TextButton
-            {
-                Text = Loc.T("🚀 Create Build"),
-                Size = new Vector2(140, 32),
-                TextScale = 0.9f,
-                ShowBody = true,
-                Tooltip = Loc.T("Export a standalone build of the game to a selected folder")
-            };
-            _createBuildBtn.OnClick = () => CreateBuild();
-            _actionToolbar.AddTool(_createBuildBtn);
-
-            _debugGameBuildCheckbox = new ICheckbox
-            {
-                Text = Loc.T("Debug build"),
-                Size = new Vector2(130, 32),
-                TextScale = 0.8f,
-                IsChecked = false,
-                Tooltip = Loc.T("Export a Debug GamePlayer (symbols, asserts, easier crash diagnosis). Release is faster and closer to shipping.")
-            };
-            _actionToolbar.AddTool(_debugGameBuildCheckbox);
-
-            // Vertical splitter: top = project settings, bottom = content browser
-            float contentAreaHeight = _bgWindow.Size.Y - _bgWindow.TitleBarHeight - 30 - 42;
-            _rootSplitter = new ISplitter
-            {
-                Size = new Vector2(_bgWindow.Size.X, contentAreaHeight),
-                Position = Vector2.Zero,
-                Orientation = SplitterOrientation.Vertical,
-                SplitPoint = contentAreaHeight - 250
-            };
-
-            // Main vertical layout for top pane to keep things organized
-            var topVBox = new IVBox
-            {
-                Size = new Vector2(_bgWindow.Size.X, contentAreaHeight - 250),
-                Position = new Vector2(0, 0),
-                AutoSizeChildren = false,
-                Padding = new Vector4(12, 12, 12, 12),
-                Interval = 16
-            };
-
-            var sectionHeader1 = new TextLabel
-            {
-                Text = Loc.T("Project States Configuration"),
-                Size = new Vector2(300, 24),
-                TextScale = 1.0f,
-                TextColor = new Vector4(0.4f, 0.6f, 1.0f, 1.0f) // Professional blue accent
-            };
-            topVBox.AddChild(sectionHeader1);
-
-            // ===== Initial State Row =====
-            var initialStateRow = new IHBox
-            {
-                Size = new Vector2(800, 36),
-                AutoSizeChildren = false,
-                HorizontalAlignment = HAlignment.Left,
-                VerticalAlignment = VAlignment.Center,
-                Interval = 12,
-                Padding = new Vector4(0, 0, 0, 0)
-            };
-
-            var stateLabel = new TextLabel
-            {
-                Text = Loc.T("Initial State:"),
-                Size = new Vector2(120, 28),
-                TextScale = 0.85f,
-                TextColor = new Vector4(0.9f, 0.9f, 0.9f, 1.0f)
-            };
-            initialStateRow.AddChild(stateLabel);
-
-            _initialStateInput = new DropTargetInput
-            {
-                Text = "",
-                Placeholder = Loc.T("Drop a .cs State file here, or click Set"),
-                Size = new Vector2(400, 30),
-                TextScale = 0.85f
-            };
-            _initialStateInput.OnFileDrop = (filePath) => HandleStateFileDrop(filePath, true);
-            initialStateRow.AddChild(_initialStateInput);
-
-            var setStateBtn = new TextButton
-            {
-                Text = Loc.T("Set Initial State"),
-                Size = new Vector2(140, 30),
-                TextScale = 0.85f,
-                ShowBody = true,
-                Tooltip = Loc.T("Browse for a .cs file that inherits from State")
-            };
-            setStateBtn.OnClick = () => BrowseForInitialState();
-            initialStateRow.AddChild(setStateBtn);
-
-            topVBox.AddChild(initialStateRow);
-
-            // ===== Additional States Section =====
-            var statesHeaderRow = new IHBox
-            {
-                Size = new Vector2(800, 36),
-                AutoSizeChildren = false,
-                HorizontalAlignment = HAlignment.Left,
-                VerticalAlignment = VAlignment.Center,
-                Interval = 12,
-                Padding = new Vector4(0, 0, 0, 0)
-            };
-
-            var statesLabel = new TextLabel
-            {
-                Text = Loc.T("Additional States:"),
-                Size = new Vector2(140, 28),
-                TextScale = 0.85f,
-                TextColor = new Vector4(0.9f, 0.9f, 0.9f, 1.0f)
-            };
-            statesHeaderRow.AddChild(statesLabel);
-
-            var addStateBtn = new TextButton
-            {
-                Text = Loc.T("+ Add State"),
-                Size = new Vector2(120, 30),
-                TextScale = 0.85f,
-                ShowBody = true,
-                Tooltip = Loc.T("Browse for a .cs State file to add")
-            };
-            addStateBtn.OnClick = () => BrowseForAdditionalState();
-            statesHeaderRow.AddChild(addStateBtn);
-
-            topVBox.AddChild(statesHeaderRow);
-
-            // States list (drop target area)
-            _statesListBox = new StatesListDropTarget
-            {
-                Size = new Vector2(800, 200), // Match the row width
-                AutoSizeChildren = false,
-                Padding = new Vector4(8, 8, 8, 8),
-                Interval = 6
-            };
-            ((StatesListDropTarget)_statesListBox).OnFileDrop = (filePath) => HandleStateFileDrop(filePath, false);
-            topVBox.AddChild(_statesListBox);
-
-            // --- Bottom pane: Content browser ---
-            _content = new IContent();
-
-            _rootSplitter.Control1 = topVBox;
-            _rootSplitter.Control2 = _content;
-
-            _bgWindow.AddChild(_rootSplitter);
+            _home = new ProjectManagerHome();
+            _initialStateInput = _home.StartupInput;
+            _initialStateInput.AcceptExtension = ext => ext == ".cs";
+            _initialStateInput.OnFileDrop = filePath => HandleStateFileDrop(filePath, true);
+            _home.OnBrowseStartup = () => BrowseForInitialState();
+            _home.OnBrowseSplash = () => BrowseForBrandingImage(isSplash: true);
+            _home.OnBrowseIcon = () => BrowseForBrandingImage(isSplash: false);
+            _home.OnBrowseIntroVideo = () => BrowseForIntroVideo();
+            _home.OnBrowseGameCursor = () => BrowseForGameCursor();
+            _home.OnClearSplash = () => SetBrandingPath(isSplash: true, null);
+            _home.OnClearIcon = () => SetBrandingPath(isSplash: false, null);
+            _home.OnClearIntroVideo = () => SetIntroVideoPath(null);
+            _home.OnClearGameCursor = () => SetGameCursorPath(null);
+            _home.OnBrandingChanged = () => SaveProjectBranding();
+            _home.OnPackOptionsChanged = () => SaveProjectPackOptions();
+            _home.OnTestProject = () => TestProject();
+            _home.OnCreateContent = () => BuildContent();
+            _home.OnCreateBuild = () => CreateBuild();
+            _home.OnRebuildBuild = () => RebuildBuild();
+            _home.SplashPathInput.OnFileDrop = path => HandleBrandingImageDrop(path, true);
+            _home.IconPathInput.OnFileDrop = path => HandleBrandingImageDrop(path, false);
+            _home.IntroVideoPathInput.OnFileDrop = path => HandleIntroVideoDrop(path);
+            _home.GameCursorPathInput.OnFileDrop = path => HandleGameCursorDrop(path);
+            _testProjectBtn = _home.TestProjectButton;
+            _createContentBtn = _home.CreateContentButton;
+            _createBuildBtn = _home.CreateBuildButton;
+            _rebuildBuildBtn = _home.RebuildBuildButton;
+            _debugGameBuildCheckbox = _home.DebugBuildCheckbox;
+            _compressBuildCheckbox = _home.CompressBuildCheckbox;
+            _encryptBuildCheckbox = _home.EncryptBuildCheckbox;
+            _embedIconCheckbox = _home.EmbedIconCheckbox;
+            _bgWindow.AddChild(_home);
+            LayoutHome();
             UI.AddControl(_bgWindow);
 
             // Load or create project.info
@@ -373,22 +245,17 @@ namespace VirtualEditor.States
 
             string projectDir = ProjectInfo.CurrentProjectPath;
             string normalizedInitial = initialState.Replace('\\', '/');
-            var listedStates = new List<string> { normalizedInitial };
-            listedStates.AddRange(_additionalStates.Select(s => s.Replace('\\', '/')));
-            var compileList = ScriptManager.CollectGameCompileFiles(projectDir, normalizedInitial, listedStates);
+            var compileList = ScriptManager.CollectGameCompileFiles(
+                projectDir, normalizedInitial, new[] { normalizedInitial });
 
-            // Add any VFS-only .cs scripts that aren't already on disk (skip States that aren't listed)
-            var listedSet = new System.Collections.Generic.HashSet<string>(listedStates, StringComparer.OrdinalIgnoreCase);
+            // Add any VFS-only .cs scripts that aren't already on disk (include all States —
+            // GetState transitions need every state in the compiled assembly).
             foreach (string vfsFile in ResourceManager.GetVfsFiles(""))
             {
                 if (!vfsFile.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
                     continue;
                 string nf = vfsFile.Replace('\\', '/');
                 if (!ScriptManager.ShouldCompileGameScript(nf))
-                    continue;
-                bool isState = nf.StartsWith("States/", StringComparison.OrdinalIgnoreCase)
-                    || nf.Contains("/States/", StringComparison.OrdinalIgnoreCase);
-                if (isState && !listedSet.Contains(nf))
                     continue;
                 if (!compileList.Contains(nf))
                     compileList.Add(nf);
@@ -398,7 +265,9 @@ namespace VirtualEditor.States
 
             if (!success)
             {
-                IMessageBox.Show(UI, Loc.T("Compilation Failed"), runner.StatusMessage);
+                Virtual3D.Scripting.ScriptRuntimeErrors.Present(
+                    Loc.T("Compilation Failed"),
+                    runner.StatusMessage);
                 runner.Dispose();
                 return;
             }
@@ -440,22 +309,22 @@ namespace VirtualEditor.States
                 // Show UI on main thread
                 UI.Post(() => {
                     progressWindow = IBuildProgressWindow.Show(UI);
-                    if (_testProjectBtn != null) _testProjectBtn.IsEnabled = false;
-                    if (_createContentBtn != null) _createContentBtn.IsEnabled = false;
-                    if (_createBuildBtn != null) _createBuildBtn.IsEnabled = false;
-                    if (_debugGameBuildCheckbox != null) _debugGameBuildCheckbox.IsEnabled = false;
+                    SetBuildActionsEnabled(false);
                 });
 
                 try
                 {
+                    ContentPackOptions packOptions = ResolveProjectPackOptions(outputDir, reuseExistingKey: true);
+                    string packLabel = DescribePackOptions(packOptions);
                     ContentSystem.PackDirectory(sourceDir, outputDir, (cur, tot, file) => {
                         // Update progress on main thread
                         UI.Post(() => {
-                            progressWindow?.UpdateProgress(cur, tot, file);
+                            progressWindow?.UpdateProgress(cur, tot, $"{packLabel}: {file}");
                         });
-                    });
+                    }, packOptions);
+                    FinalizeProjectContentKey(outputDir, packOptions);
 
-                    Console.WriteLine($"Successfully packed project content to {outputDir}");
+                    Console.WriteLine($"Successfully packed project content to {outputDir} ({packLabel})");
                     
                     // Final Success Message
                     UI.Post(() => {
@@ -478,10 +347,7 @@ namespace VirtualEditor.States
                             UI.RemoveControl(progressWindow);
                             progressWindow.Dispose();
                         }
-                        if (_testProjectBtn != null) _testProjectBtn.IsEnabled = true;
-                        if (_createContentBtn != null) _createContentBtn.IsEnabled = true;
-                        if (_createBuildBtn != null) _createBuildBtn.IsEnabled = true;
-                        if (_debugGameBuildCheckbox != null) _debugGameBuildCheckbox.IsEnabled = true;
+                        SetBuildActionsEnabled(true);
                     });
                 }
             });
@@ -523,10 +389,7 @@ namespace VirtualEditor.States
                 UI.Post(() =>
                 {
                     progressWindow = IBuildProgressWindow.Show(UI);
-                    if (_testProjectBtn != null) _testProjectBtn.IsEnabled = false;
-                    if (_createContentBtn != null) _createContentBtn.IsEnabled = false;
-                    if (_createBuildBtn != null) _createBuildBtn.IsEnabled = false;
-                    if (_debugGameBuildCheckbox != null) _debugGameBuildCheckbox.IsEnabled = false;
+                    SetBuildActionsEnabled(false);
                 });
 
                 try
@@ -538,79 +401,36 @@ namespace VirtualEditor.States
                     VirtualInstall.Initialize();
                     EnsureCreateBuildTools(editorBaseDir);
 
-                    // Step 1: Pack encrypted project content directly into the build output
-                    UI.Post(() => progressWindow?.UpdateProgress(0, 100, "Packing encrypted content..."));
+                    // Step 1: Pack project content into the build output (compress/encrypt from Project Manager)
                     string targetDataDir = Path.Combine(targetFolder, "game", "data");
                     if (Directory.Exists(targetDataDir))
                         Directory.Delete(targetDataDir, true);
                     Directory.CreateDirectory(targetDataDir);
 
-                    byte[] buildContentKey = ContentKeyStore.GenerateProjectKey();
+                    ContentPackOptions packOptions = ResolveProjectPackOptions(targetDataDir, reuseExistingKey: false);
+                    string packLabel = DescribePackOptions(packOptions);
+                    UI.Post(() => progressWindow?.UpdateProgress(0, 100, $"Packing ({packLabel})..."));
                     ContentSystem.PackDirectory(sourceDir, targetDataDir, (cur, tot, file) =>
                     {
-                        UI.Post(() => progressWindow?.UpdateProgress(cur, tot, $"Packing: {file}"));
-                    }, ContentPackOptions.Encrypted(buildContentKey));
-
-                    ContentKeyStore.WriteProjectContentKeyFile(targetDataDir, buildContentKey);
-                    Console.WriteLine($"[CreateBuild] Wrote {ContentKeyStore.ProjectContentKeyFileName} to {targetDataDir}");
+                        UI.Post(() => progressWindow?.UpdateProgress(cur, tot, $"{packLabel}: {file}"));
+                    }, packOptions);
+                    FinalizeProjectContentKey(targetDataDir, packOptions);
+                    Console.WriteLine($"[CreateBuild] Packed content ({packLabel}) -> {targetDataDir}");
 
                     // Step 2: Write game.info for standalone launch from project.info (editor source of truth)
                     UI.Post(() => progressWindow?.UpdateProgress(55, 100, "Copying game configuration..."));
-                    string sourceGameDir = Path.Combine(sourceDir, "game");
-                    string targetGameDir = Path.Combine(targetFolder, "game");
-                    Directory.CreateDirectory(targetGameDir);
+                    SyncBuildGameMetadata(sourceDir, targetFolder);
 
-                    string projectInfoPath = Path.Combine(sourceDir, "project.info");
-                    string sourceGameInfo = Path.Combine(sourceGameDir, "game.info");
-                    string targetGameInfo = Path.Combine(targetGameDir, "game.info");
-                    if (File.Exists(projectInfoPath))
-                    {
-                        File.Copy(projectInfoPath, targetGameInfo, true);
-                        Console.WriteLine($"[CreateBuild] Wrote game.info from project.info");
-                    }
-                    else if (File.Exists(sourceGameInfo))
-                    {
-                        File.Copy(sourceGameInfo, targetGameInfo, true);
-                    }
+                    // Step 3–5: GamePlayer / launcher / Settings + icons
+                    SyncBuildRuntimeBinaries(
+                        editorBaseDir,
+                        targetFolder,
+                        debugBuild,
+                        wipeBinFirst: true,
+                        progress: msg => UI.Post(() => progressWindow?.UpdateProgress(70, 100, msg)));
 
-                    // Step 3: Ensure GamePlayer binaries are up to date, then copy into the build
-                    UI.Post(() => progressWindow?.UpdateProgress(60, 100, Loc.Tf("Building GamePlayer ({0})...", playerConfiguration)));
-                    string targetBinDir = Path.Combine(targetFolder, "game", "bin");
-                    if (Directory.Exists(targetBinDir))
-                        Directory.Delete(targetBinDir, true);
-                    Directory.CreateDirectory(targetBinDir);
-
-                    string gamePlayerBin = EnsureGamePlayerTemplateBuilt(editorBaseDir, debugBuild);
-                    UI.Post(() => progressWindow?.UpdateProgress(68, 100, Loc.Tf("Copying GamePlayer ({0})...", playerConfiguration)));
-                    CopyDirectory(gamePlayerBin, targetBinDir);
-                    Console.WriteLine($"[CreateBuild] Copied GamePlayer from {gamePlayerBin}");
-                    EnsureCanonicalEngineDllInGameBin(gamePlayerBin, editorBaseDir, targetBinDir);
-
-                    CopyPlayerNativeDependencies(editorBaseDir, targetBinDir);
-                    // Real builds are Vulkan-only; ignore any editor DX12 preference copied with the template.
-                    WriteGamePlayerVulkanBackendPreference(targetBinDir);
-                    RemoveLoosePlayerOutputArtifacts(targetBinDir, targetGameDir);
-
-                    // Templates may ship a stale engine.content (SPIR-V that crashes vkCreate*Pipelines).
-                    // Recompile + repack from the editor tree, then overwrite the game bin pack.
-                    UI.Post(() => progressWindow?.UpdateProgress(78, 100, "Refreshing engine shaders (engine.content)..."));
-                    RefreshGamePlayerEngineContent(editorBaseDir, targetBinDir);
-                    // Same ShadersVK tree Test Project / editor use — GamePlayer prefers this over pack.
-                    CopyFreshShadersVkToGameBin(editorBaseDir, targetBinDir);
-
-                    // Step 4: Copy StartPlayer launcher to targetFolder/
-                    UI.Post(() => progressWindow?.UpdateProgress(85, 100, "Copying Launch Wrapper..."));
-                    string startPlayerExe = VirtualInstall.ResolveStartPlayerExePath(editorBaseDir);
-                    string projectName = Path.GetFileName(ProjectInfo.CurrentProjectPath);
-                    string targetExeName = string.IsNullOrEmpty(projectName) ? "Game.exe" : projectName + ".exe";
-                    string destLauncherPath = Path.Combine(targetFolder, targetExeName);
-                    File.Copy(startPlayerExe, destLauncherPath, true);
-                    Console.WriteLine($"[CreateBuild] Copied launcher from {startPlayerExe} to {destLauncherPath}");
-
-                    // Step 5: Copy Settings app to targetFolder/
-                    UI.Post(() => progressWindow?.UpdateProgress(92, 100, "Copying Settings App..."));
-                    string settingsBin = VirtualInstall.ResolveSettingsBinPath(editorBaseDir);
-                    CopySettingsFiles(settingsBin, targetFolder, strict: VirtualInstall.IsInstalledRuntime);
+                    ProjectSettings.ApplyLastBuildFolder(targetFolder);
+                    BrowserPathMemory.Set("SProjectManager.BuildDestination", targetFolder);
 
                     // Build Success Message
                     UI.Post(() =>
@@ -637,13 +457,316 @@ namespace VirtualEditor.States
                             UI.RemoveControl(progressWindow);
                             progressWindow.Dispose();
                         }
-                        if (_testProjectBtn != null) _testProjectBtn.IsEnabled = true;
-                        if (_createContentBtn != null) _createContentBtn.IsEnabled = true;
-                        if (_createBuildBtn != null) _createBuildBtn.IsEnabled = true;
-                        if (_debugGameBuildCheckbox != null) _debugGameBuildCheckbox.IsEnabled = true;
+                        SetBuildActionsEnabled(true);
                     });
                 }
             });
+        }
+
+        /// <summary>
+        /// Incremental update of the last Create Build folder: rebuild only changed content
+        /// pack entries, sync branding/settings, and refresh GamePlayer / launcher / Settings
+        /// (always refresh runtime when staleness cannot be determined cheaply).
+        /// </summary>
+        private void RebuildBuild()
+        {
+            if (string.IsNullOrEmpty(ProjectInfo.CurrentProjectPath))
+            {
+                IMessageBox.Show(UI, Loc.T("No Project"), Loc.T("Please load a project before rebuilding a build."));
+                return;
+            }
+
+            string? buildFolder = ResolveLastBuildFolder();
+            if (string.IsNullOrEmpty(buildFolder))
+            {
+                IMessageBox.Show(UI, Loc.T("No Build Found"),
+                    Loc.T("No previous Create Build folder found. Run Create Build once, then use Rebuild."));
+                return;
+            }
+
+            string dataDir = Path.Combine(buildFolder, "game", "data");
+            string contentPath = Path.Combine(dataDir, "data.content");
+            string indexPath = Path.Combine(dataDir, "data.index");
+            if (!File.Exists(contentPath) || !File.Exists(indexPath))
+            {
+                IMessageBox.Show(UI, Loc.T("No Build Found"),
+                    Loc.Tf("The last build folder is missing a content pack:\n{0}\n\nRun Create Build first.", buildFolder));
+                return;
+            }
+
+            bool debugBuild = _debugGameBuildCheckbox?.IsChecked == true;
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                IBuildProgressWindow? progressWindow = null;
+                UI.Post(() =>
+                {
+                    progressWindow = IBuildProgressWindow.Show(UI);
+                    SetBuildActionsEnabled(false);
+                });
+
+                try
+                {
+                    string editorBaseDir = AppDomain.CurrentDomain.BaseDirectory;
+                    string sourceDir = ProjectInfo.CurrentProjectPath;
+                    VirtualInstall.Initialize();
+                    EnsureCreateBuildTools(editorBaseDir);
+                    Directory.CreateDirectory(dataDir);
+
+                    ContentPackOptions packOptions = ResolveProjectPackOptions(dataDir, reuseExistingKey: true);
+                    string packLabel = DescribePackOptions(packOptions);
+                    UI.Post(() => progressWindow?.UpdateProgress(0, 80, Loc.Tf("Rebuild pack ({0})...", packLabel)));
+
+                    ContentSystem.IncrementalPackResult result = ContentSystem.PackDirectoryIncremental(
+                        sourceDir,
+                        dataDir,
+                        (cur, tot, file) =>
+                        {
+                            UI.Post(() => progressWindow?.UpdateProgress(cur, tot, $"{packLabel}: {file}"));
+                        },
+                        packOptions);
+                    FinalizeProjectContentKey(dataDir, packOptions);
+
+                    UI.Post(() => progressWindow?.UpdateProgress(82, 100, Loc.T("Syncing branding & settings...")));
+                    SyncBuildGameMetadata(sourceDir, buildFolder);
+
+                    // Runtime: refresh GamePlayer / launcher / Settings when stale, otherwise always
+                    // (template vs build tree is hard to prove current — safer to re-copy).
+                    SyncBuildRuntimeBinaries(
+                        editorBaseDir,
+                        buildFolder,
+                        debugBuild,
+                        wipeBinFirst: true,
+                        progress: msg => UI.Post(() => progressWindow?.UpdateProgress(90, 100, msg)));
+
+                    ProjectSettings.ApplyLastBuildFolder(buildFolder);
+                    BrowserPathMemory.Set("SProjectManager.BuildDestination", buildFolder);
+
+                    string packSummary = result.FellBackToFull
+                        ? Loc.Tf("Full re-pack (incompatible or missing prior pack). {0} files.", result.Total)
+                        : Loc.Tf("Content: kept {0}, patched {1} in place (total {2}).",
+                            result.Reused, result.Rebuilt, result.Total);
+                    string summary = Loc.Tf("{0}\nRuntime (GamePlayer / launcher / Settings) refreshed.\n{1}",
+                        packSummary, buildFolder);
+
+                    Console.WriteLine($"[RebuildBuild] {summary.Replace('\n', ' ')}");
+                    UI.Post(() =>
+                    {
+                        IMessageBox.Show(UI, Loc.T("Rebuild Complete"), summary);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Failed to rebuild: {ex.Message}");
+                    UI.Post(() =>
+                    {
+                        IMessageBox.Show(UI, Loc.T("Rebuild Error"), Loc.Tf("Rebuild failed: {0}", ex.Message));
+                    });
+                }
+                finally
+                {
+                    UI.Post(() =>
+                    {
+                        if (progressWindow != null)
+                        {
+                            UI.RemoveControl(progressWindow);
+                            progressWindow.Dispose();
+                        }
+                        SetBuildActionsEnabled(true);
+                    });
+                }
+            });
+        }
+
+        /// <summary>
+        /// Copies GamePlayer bin, launcher, Settings, engine.content / ShadersVK, and embeds build icons.
+        /// <paramref name="wipeBinFirst"/> deletes <c>game/bin</c> before copy (Create Build / Rebuild).
+        /// </summary>
+        private static void SyncBuildRuntimeBinaries(
+            string editorBaseDir,
+            string targetFolder,
+            bool debugBuild,
+            bool wipeBinFirst,
+            Action<string>? progress = null)
+        {
+            string playerConfiguration = debugBuild ? "Debug" : "Release";
+            string targetGameDir = Path.Combine(targetFolder, "game");
+            string targetBinDir = Path.Combine(targetGameDir, "bin");
+            Directory.CreateDirectory(targetGameDir);
+
+            progress?.Invoke(Loc.Tf("Building GamePlayer ({0})...", playerConfiguration));
+            if (wipeBinFirst && Directory.Exists(targetBinDir))
+                Directory.Delete(targetBinDir, true);
+            Directory.CreateDirectory(targetBinDir);
+
+            string gamePlayerBin = EnsureGamePlayerTemplateBuilt(editorBaseDir, debugBuild);
+            progress?.Invoke(Loc.Tf("Copying GamePlayer ({0})...", playerConfiguration));
+            CopyDirectory(gamePlayerBin, targetBinDir);
+            Console.WriteLine($"[CreateBuild] Copied GamePlayer from {gamePlayerBin}");
+            EnsureCanonicalEngineDllInGameBin(gamePlayerBin, editorBaseDir, targetBinDir);
+
+            CopyPlayerNativeDependencies(editorBaseDir, targetBinDir);
+            WriteGamePlayerVulkanBackendPreference(targetBinDir);
+            RemoveLoosePlayerOutputArtifacts(targetBinDir, targetGameDir);
+
+            progress?.Invoke(Loc.T("Refreshing engine shaders (engine.content)..."));
+            RefreshGamePlayerEngineContent(editorBaseDir, targetBinDir);
+            CopyFreshShadersVkToGameBin(editorBaseDir, targetBinDir);
+
+            progress?.Invoke(Loc.T("Copying Launch Wrapper..."));
+            string startPlayerExe = VirtualInstall.ResolveStartPlayerExePath(editorBaseDir);
+            string projectName = Path.GetFileName(ProjectInfo.CurrentProjectPath);
+            string targetExeName = string.IsNullOrEmpty(projectName) ? "Game.exe" : projectName + ".exe";
+            string destLauncherPath = Path.Combine(targetFolder, targetExeName);
+            File.Copy(startPlayerExe, destLauncherPath, true);
+            Console.WriteLine($"[CreateBuild] Copied launcher from {startPlayerExe} to {destLauncherPath}");
+
+            progress?.Invoke(Loc.T("Copying Settings App..."));
+            string settingsBin = VirtualInstall.ResolveSettingsBinPath(editorBaseDir);
+            CopySettingsFiles(settingsBin, targetFolder, strict: VirtualInstall.IsInstalledRuntime);
+
+            string gamePlayerExe = Path.Combine(targetBinDir, "GamePlayer.exe");
+            string settingsExe = Path.Combine(targetFolder, "Settings.exe");
+            if (!File.Exists(settingsExe))
+            {
+                throw new FileNotFoundException(
+                    "Create Build failed: Settings.exe was not copied into the build folder. " +
+                    "Build the Settings project / install templates, then retry.",
+                    settingsExe);
+            }
+
+            bool embedBuildIcon = ProjectSettings.Current.EmbedBuildIcon;
+            string? buildIconIco = ProjectBuildBranding.TryCreateBuildIconIco(
+                ProjectInfo.CurrentProjectPath ?? "",
+                targetFolder,
+                embedIntoExe: embedBuildIcon);
+            ApplyBuildIconsToExes(
+                buildIconIco,
+                embedBuildIcon,
+                targetFolder,
+                destLauncherPath,
+                gamePlayerExe,
+                settingsExe);
+        }
+
+        private static string? ResolveLastBuildFolder()
+        {
+            string? fromSettings = ProjectSettings.Current.LastBuildFolder;
+            if (!string.IsNullOrWhiteSpace(fromSettings) && Directory.Exists(fromSettings))
+                return Path.GetFullPath(fromSettings);
+
+            string? fromMemory = BrowserPathMemory.Get("SProjectManager.BuildDestination");
+            if (!string.IsNullOrWhiteSpace(fromMemory) && Directory.Exists(fromMemory))
+                return Path.GetFullPath(fromMemory);
+
+            return null;
+        }
+
+        /// <summary>Copy game.info / project.settings / engineSettings / branding into a build folder.</summary>
+        private static void SyncBuildGameMetadata(string sourceDir, string buildRootFolder)
+        {
+            string sourceGameDir = Path.Combine(sourceDir, "game");
+            string targetGameDir = Path.Combine(buildRootFolder, "game");
+            Directory.CreateDirectory(targetGameDir);
+
+            string projectInfoPath = Path.Combine(sourceDir, "project.info");
+            string sourceGameInfo = Path.Combine(sourceGameDir, "game.info");
+            string targetGameInfo = Path.Combine(targetGameDir, "game.info");
+            if (File.Exists(projectInfoPath))
+            {
+                File.Copy(projectInfoPath, targetGameInfo, true);
+                Console.WriteLine($"[CreateBuild] Wrote game.info from project.info");
+            }
+            else if (File.Exists(sourceGameInfo))
+            {
+                File.Copy(sourceGameInfo, targetGameInfo, true);
+            }
+
+            string sourceSettings = Path.Combine(sourceDir, ProjectSettings.FileName);
+            string targetSettings = Path.Combine(targetGameDir, ProjectSettings.FileName);
+            if (File.Exists(sourceSettings))
+                File.Copy(sourceSettings, targetSettings, true);
+
+            string sourceEngineSettings = Path.Combine(sourceDir, EngineSettings.FileName);
+            string targetEngineSettings = Path.Combine(targetGameDir, EngineSettings.FileName);
+            if (File.Exists(sourceEngineSettings))
+                File.Copy(sourceEngineSettings, targetEngineSettings, true);
+            else
+                EngineSettings.Save(targetGameDir);
+
+            ProjectBuildBranding.ApplyToBuildFolder(sourceDir, buildRootFolder);
+        }
+
+        private void SetBuildActionsEnabled(bool enabled)
+        {
+            if (_testProjectBtn != null) _testProjectBtn.IsEnabled = enabled;
+            if (_createContentBtn != null) _createContentBtn.IsEnabled = enabled;
+            if (_createBuildBtn != null) _createBuildBtn.IsEnabled = enabled;
+            if (_rebuildBuildBtn != null) _rebuildBuildBtn.IsEnabled = enabled;
+            if (_debugGameBuildCheckbox != null) _debugGameBuildCheckbox.IsEnabled = enabled;
+            if (_compressBuildCheckbox != null) _compressBuildCheckbox.IsEnabled = enabled;
+            if (_encryptBuildCheckbox != null) _encryptBuildCheckbox.IsEnabled = enabled;
+            if (_embedIconCheckbox != null) _embedIconCheckbox.IsEnabled = enabled;
+        }
+
+        /// <summary>
+        /// Builds pack options from Project Manager / project.settings.json.
+        /// When encrypting, reuses an existing project.contentkey if requested (Create Content).
+        /// </summary>
+        private ContentPackOptions ResolveProjectPackOptions(string outputDataDir, bool reuseExistingKey)
+        {
+            bool compress = _compressBuildCheckbox?.IsChecked
+                ?? ProjectSettings.Current.CompressBuild;
+            bool encrypt = _encryptBuildCheckbox?.IsChecked
+                ?? ProjectSettings.Current.EncryptBuild;
+
+            byte[]? key = null;
+            if (encrypt)
+            {
+                string keyPath = Path.Combine(outputDataDir, ContentKeyStore.ProjectContentKeyFileName);
+                if (reuseExistingKey
+                    && ContentKeyStore.TryLoadProjectContentKeyFile(keyPath, out byte[]? existing)
+                    && existing != null)
+                {
+                    key = existing;
+                }
+                else
+                {
+                    key = ContentKeyStore.GenerateProjectKey();
+                }
+            }
+
+            return ContentPackOptions.Create(compress, encrypt, key);
+        }
+
+        private static void FinalizeProjectContentKey(string outputDataDir, ContentPackOptions options)
+        {
+            string keyPath = Path.Combine(outputDataDir, ContentKeyStore.ProjectContentKeyFileName);
+            if (options.Encrypt && options.EncryptionKey != null)
+            {
+                ContentKeyStore.WriteProjectContentKeyFile(outputDataDir, options.EncryptionKey);
+                ContentKeyStore.SetProjectContentKey(options.EncryptionKey);
+                Console.WriteLine($"[Pack] Wrote {ContentKeyStore.ProjectContentKeyFileName} to {outputDataDir}");
+            }
+            else if (File.Exists(keyPath))
+            {
+                try
+                {
+                    File.Delete(keyPath);
+                    Console.WriteLine($"[Pack] Removed unused {ContentKeyStore.ProjectContentKeyFileName}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[Pack] Could not remove {ContentKeyStore.ProjectContentKeyFileName}: {ex.Message}");
+                }
+            }
+        }
+
+        private static string DescribePackOptions(ContentPackOptions options)
+        {
+            string c = options.Compress ? "compress" : "no-compress";
+            string e = options.Encrypt ? "encrypt" : "no-encrypt";
+            return $"{c}, {e}";
         }
 
         private static void EnsureCreateBuildTools(string editorBaseDir)
@@ -783,7 +906,8 @@ namespace VirtualEditor.States
                 string srcPath = Path.Combine(settingsBin, fileName);
                 if (!File.Exists(srcPath))
                 {
-                    if (strict)
+                    // Settings.exe is required for Create Build (same project icon is embedded into it).
+                    if (strict || string.Equals(fileName, "Settings.exe", StringComparison.OrdinalIgnoreCase))
                     {
                         throw new FileNotFoundException(
                             $"Create Build failed: required Settings file missing from install: {srcPath}");
@@ -792,7 +916,18 @@ namespace VirtualEditor.States
                     continue;
                 }
 
-                File.Copy(srcPath, Path.Combine(targetFolder, fileName), true);
+                string destPath = Path.Combine(targetFolder, fileName);
+                File.Copy(srcPath, destPath, true);
+                try
+                {
+                    FileAttributes attrs = File.GetAttributes(destPath);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(destPath, attrs & ~FileAttributes.ReadOnly);
+                }
+                catch
+                {
+                    // Best-effort so icon embed can update the PE.
+                }
             }
 
             string optionalDeps = Path.Combine(settingsBin, "Settings.deps.json");
@@ -1269,6 +1404,7 @@ namespace VirtualEditor.States
 
             UI.AllowInputDuringPlay = false;
             Virtual3D.Input.GameInput.SuppressHostCursorGrab = false;
+            Virtual3D.Input.GameInput.PlayViewportSize = OpenTK.Mathematics.Vector2.Zero;
             Virtual3D.Input.GameInput.SetMouseMode(Virtual3D.Input.MouseMode.GUI, Window);
 
             if (_testProjectBtn != null)
@@ -1284,13 +1420,8 @@ namespace VirtualEditor.States
                 if (isInitialState)
                 {
                     if (_initialStateInput != null)
-                    {
                         _initialStateInput.Text = relativePath;
-                    }
-                }
-                else
-                {
-                    AddAdditionalState(relativePath);
+                    RefreshIncludedStates();
                 }
                 SaveProjectInfo();
             }
@@ -1301,61 +1432,289 @@ namespace VirtualEditor.States
             }
         }
 
-        private void AddAdditionalState(string relativePath)
+        private void RefreshIncludedStates()
         {
-            // Don't add duplicates
-            if (_additionalStates.Contains(relativePath)) return;
-
-            _additionalStates.Add(relativePath);
-            RebuildStatesList();
+            _home?.SetIncludedStates(_initialStateInput?.Text ?? "", DiscoverStateScripts());
         }
 
-        private void RemoveAdditionalState(string relativePath)
+        private List<string> DiscoverStateScripts()
         {
-            _additionalStates.Remove(relativePath);
-            RebuildStatesList();
-            SaveProjectInfo();
-        }
+            var found = new List<string>();
+            string projectDir = ProjectInfo.CurrentProjectPath;
+            if (string.IsNullOrWhiteSpace(projectDir) || !Directory.Exists(projectDir))
+                return found;
 
-        private void RebuildStatesList()
-        {
-            if (_statesListBox == null) return;
-            _statesListBox.ClearChildren();
-
-            foreach (var statePath in _additionalStates)
+            foreach (string file in Directory.GetFiles(projectDir, "*.cs", SearchOption.AllDirectories))
             {
-                var row = new IHBox
-                {
-                    Size = new Vector2(780, 28), // Fills the container better
-                    AutoSizeChildren = false,
-                    HorizontalAlignment = HAlignment.Left,
-                    VerticalAlignment = VAlignment.Center,
-                    Interval = 10,
-                    Padding = new Vector4(8, 2, 8, 2)
-                };
+                string lower = file.Replace('/', '\\').ToLowerInvariant();
+                if (lower.Contains("\\bin\\") || lower.Contains("\\obj\\") || lower.Contains("\\.git\\"))
+                    continue;
+                if (!ValidateStateFile(file))
+                    continue;
+                found.Add(GetRelativePath(file, projectDir).Replace('\\', '/'));
+            }
 
-                var label = new TextLabel
-                {
-                    Text = statePath,
-                    Size = new Vector2(700, 24),
-                    TextScale = 0.85f,
-                    TextColor = new Vector4(0.85f, 0.85f, 0.85f, 1.0f) // Slightly brighter text
-                };
-                row.AddChild(label);
+            found.Sort(StringComparer.OrdinalIgnoreCase);
+            return found;
+        }
 
-                string capturedPath = statePath; // Capture for closure
-                var removeBtn = new TextButton
-                {
-                    Text = "✕",
-                    Size = new Vector2(26, 22),
-                    TextScale = 0.8f,
-                    ShowBody = true,
-                    Tooltip = Loc.T("Remove this state")
-                };
-                removeBtn.OnClick = () => RemoveAdditionalState(capturedPath);
-                row.AddChild(removeBtn);
+        private void LayoutHome()
+        {
+            if (_bgWindow == null || _home == null)
+                return;
+            // Home lives in the window content root (below title + menu).
+            float top = _bgWindow.GetContentOffset();
+            _home.Position = Vector2.Zero;
+            _home.Size = new Vector2(_bgWindow.Size.X, Math.Max(0f, _bgWindow.Size.Y - top));
+        }
 
-                _statesListBox.AddChild(row);
+        private void RefreshBrandingFromSettings()
+        {
+            _home?.SetBranding(
+                ProjectSettings.Current.SplashImagePath ?? "",
+                ProjectSettings.Current.BuildIconPath ?? "",
+                ProjectSettings.Current.ProductDisplayName ?? "",
+                ProjectSettings.Current.IntroVideoPath ?? "",
+                ProjectSettings.Current.GameCursorPath ?? "");
+            _home?.SetPackOptions(
+                ProjectSettings.Current.CompressBuild,
+                ProjectSettings.Current.EncryptBuild,
+                ProjectSettings.Current.EmbedBuildIcon);
+        }
+
+        private void SaveProjectBranding()
+        {
+            if (_home == null)
+                return;
+            _home.GetBranding(out string splash, out string icon, out string product, out string intro, out string cursor);
+            ProjectSettings.ApplyBranding(splash, icon, product, intro, cursor);
+        }
+
+        private void SaveProjectPackOptions()
+        {
+            if (_home == null)
+                return;
+            _home.GetPackOptions(out bool compress, out bool encrypt, out bool embedIcon);
+            ProjectSettings.ApplyPackOptions(compress, encrypt, embedIcon);
+        }
+
+        private void SetIntroVideoPath(string? relativeOrNull)
+        {
+            _home!.IntroVideoPathInput.Text = relativeOrNull ?? "";
+            SaveProjectBranding();
+        }
+
+        private void SetGameCursorPath(string? relativeOrNull)
+        {
+            _home!.GameCursorPathInput.Text = relativeOrNull ?? "";
+            SaveProjectBranding();
+        }
+
+        private void HandleIntroVideoDrop(string filePath)
+        {
+            string ext = Path.GetExtension(filePath);
+            if (!ProjectIntroVideoPlayer.IsVideoExtension(ext))
+            {
+                IMessageBox.Show(UI, Loc.T("Invalid Video"), Loc.T("Use a supported video file (mp4, webm, mov, mkv, avi)."));
+                return;
+            }
+
+            string relative = GetRelativePath(filePath, ProjectInfo.CurrentProjectPath).Replace('\\', '/');
+            SetIntroVideoPath(relative);
+        }
+
+        private void HandleGameCursorDrop(string filePath)
+        {
+            string ext = Path.GetExtension(filePath);
+            if (!ProjectBuildBranding.IsGameCursorExtension(ext))
+            {
+                IMessageBox.Show(UI, Loc.T("Invalid Cursor"), Loc.T("Use BMP, PNG, JPG/JPEG, or ANI for the game cursor."));
+                return;
+            }
+
+            string relative = GetRelativePath(filePath, ProjectInfo.CurrentProjectPath).Replace('\\', '/');
+            SetGameCursorPath(relative);
+        }
+
+        private void BrowseForGameCursor()
+        {
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = "SProjectManager.GameCursor",
+                Title = Loc.T("Select Game Cursor"),
+                Mode = FileBrowserMode.Open,
+                InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
+                Filter = "*.bmp;*.png;*.jpg;*.jpeg;*.ani",
+                FilterDisplayName = Loc.T("Cursor Files"),
+                SelectButtonText = Loc.T("Select")
+            }, path =>
+            {
+                if (!string.IsNullOrWhiteSpace(path))
+                    HandleGameCursorDrop(path);
+            });
+        }
+
+        private void BrowseForIntroVideo()
+        {
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = "SProjectManager.IntroVideo",
+                Title = Loc.T("Select Company / Team Video"),
+                Mode = FileBrowserMode.Open,
+                InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
+                Filter = "*.mp4;*.webm;*.mov;*.mkv;*.avi;*.m4v",
+                FilterDisplayName = Loc.T("Video Files"),
+                SelectButtonText = Loc.T("Select")
+            }, path =>
+            {
+                if (!string.IsNullOrWhiteSpace(path))
+                    HandleIntroVideoDrop(path);
+            });
+        }
+
+        private void SetBrandingPath(bool isSplash, string? relativeOrNull)
+        {
+            if (isSplash)
+                _home!.SplashPathInput.Text = relativeOrNull ?? "";
+            else
+                _home!.IconPathInput.Text = relativeOrNull ?? "";
+            _home.RefreshBrandingPreviews();
+            SaveProjectBranding();
+        }
+
+        private void HandleBrandingImageDrop(string filePath, bool isSplash)
+        {
+            string ext = Path.GetExtension(filePath);
+            if (!ProjectBuildBranding.IsImageExtension(ext))
+            {
+                IMessageBox.Show(UI, Loc.T("Invalid Image"), Loc.T("Use a PNG or JPEG image file."));
+                return;
+            }
+
+            string relative = GetRelativePath(filePath, ProjectInfo.CurrentProjectPath).Replace('\\', '/');
+            SetBrandingPath(isSplash, relative);
+        }
+
+        private void BrowseForBrandingImage(bool isSplash)
+        {
+            FileBrowser.Show(UI, new FileBrowserOptions
+            {
+                MemoryKey = isSplash ? "SProjectManager.Splash" : "SProjectManager.Icon",
+                Title = isSplash ? Loc.T("Select Splash Image") : Loc.T("Select Build Icon"),
+                Mode = FileBrowserMode.Open,
+                InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
+                Filter = "*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+                FilterDisplayName = Loc.T("Image Files"),
+                SelectButtonText = Loc.T("Select")
+            }, path =>
+            {
+                if (!string.IsNullOrWhiteSpace(path))
+                    HandleBrandingImageDrop(path, isSplash);
+            });
+        }
+
+        /// <summary>
+        /// Embeds the build icon into launcher / GamePlayer / Settings when requested.
+        /// On successful embed, removes any loose <c>gameicon.ico</c> from the build folder.
+        /// </summary>
+        private static void ApplyBuildIconsToExes(
+            string? icoPath,
+            bool embedIntoExe,
+            string buildRoot,
+            string launcherExe,
+            string gamePlayerExe,
+            string settingsExe)
+        {
+            if (string.IsNullOrEmpty(icoPath) || !File.Exists(icoPath))
+            {
+                if (embedIntoExe)
+                    ProjectBuildBranding.TryDeleteLooseBuildIconFiles(buildRoot);
+                return;
+            }
+
+            if (!embedIntoExe)
+            {
+                Console.WriteLine($"[CreateBuild] Embed icon off — left loose {ProjectBuildBranding.BuildIconFileName} in build folder.");
+                return;
+            }
+
+            bool launcherOk = TryEmbedIconIntoExe(icoPath, launcherExe);
+            bool gamePlayerOk = File.Exists(gamePlayerExe) && TryEmbedIconIntoExe(icoPath, gamePlayerExe);
+            bool settingsOk = File.Exists(settingsExe) && TryEmbedIconIntoExe(icoPath, settingsExe);
+
+            if (!File.Exists(settingsExe))
+                Console.WriteLine($"[CreateBuild] WARNING: Settings.exe missing — icon not applied ({settingsExe})");
+            else if (!settingsOk)
+                Console.WriteLine($"[CreateBuild] WARNING: failed to embed icon into Settings.exe ({settingsExe})");
+            else
+                Console.WriteLine($"[CreateBuild] Settings.exe icon matches launcher/GamePlayer.");
+
+            // Always remove loose copies when embed was requested — icon lives in the PE resources.
+            ProjectBuildBranding.TryDeleteLooseBuildIconFiles(buildRoot);
+
+            // Temp ICO used for embed-only builds.
+            try
+            {
+                string full = Path.GetFullPath(icoPath);
+                string buildFull = Path.GetFullPath(buildRoot);
+                if (!full.StartsWith(buildFull, StringComparison.OrdinalIgnoreCase) && File.Exists(icoPath))
+                    File.Delete(icoPath);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CreateBuild] Temp icon cleanup: {ex.Message}");
+            }
+
+            if (!launcherOk && !gamePlayerOk && !settingsOk)
+                Console.WriteLine("[CreateBuild] WARNING: could not embed icon into any EXE (see earlier log).");
+        }
+
+        private static bool TryEmbedIconIntoExe(string icoPath, string exePath)
+        {
+            if (!File.Exists(exePath))
+                return false;
+
+            try
+            {
+                FileAttributes attrs = File.GetAttributes(exePath);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(exePath, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch
+            {
+                // Best-effort before PE resource update.
+            }
+
+            if (ProjectBuildBranding.TryApplyWindowsExeIcon(exePath, icoPath))
+            {
+                Console.WriteLine($"[CreateBuild] Embedded icon in EXE: {exePath}");
+                return true;
+            }
+
+            string rcedit = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools", "rcedit.exe");
+            if (!File.Exists(rcedit))
+            {
+                Console.WriteLine($"[CreateBuild] Icon embed failed for {exePath} (injector + no rcedit).");
+                return false;
+            }
+
+            try
+            {
+                var psi = new ProcessStartInfo(rcedit, $"\"{exePath}\" --set-icon \"{icoPath}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using Process? proc = Process.Start(psi);
+                proc?.WaitForExit(8000);
+                bool ok = proc != null && proc.ExitCode == 0;
+                Console.WriteLine($"[CreateBuild] rcedit icon on {Path.GetFileName(exePath)} exit={proc?.ExitCode}");
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CreateBuild] rcedit icon embed failed ({exePath}): {ex.Message}");
+                return false;
             }
         }
 
@@ -1363,6 +1722,8 @@ namespace VirtualEditor.States
         {
             string projectDir = ProjectInfo.CurrentProjectPath;
             _projectInfoPath = Path.Combine(projectDir, "project.info");
+            ProjectSettings.Load(projectDir);
+            RefreshBrandingFromSettings();
 
             // Read from disk directly for settings persistence
             string? configText = null;
@@ -1377,21 +1738,8 @@ namespace VirtualEditor.States
                 {
                     string[] lines = configText.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
                     if (lines.Length > 0 && !string.IsNullOrWhiteSpace(lines[0]) && _initialStateInput != null)
-                    {
                         _initialStateInput.Text = lines[0].Trim();
-                    }
-
-                    // Lines 1+ are additional states
-                    _additionalStates.Clear();
-                    for (int i = 1; i < lines.Length; i++)
-                    {
-                        string line = lines[i].Trim();
-                        if (!string.IsNullOrWhiteSpace(line))
-                        {
-                            _additionalStates.Add(line);
-                        }
-                    }
-                    RebuildStatesList();
+                    RefreshIncludedStates();
                 }
                 catch (Exception ex)
                 {
@@ -1412,6 +1760,7 @@ namespace VirtualEditor.States
                 {
                     Console.WriteLine($"Failed to create project.info: {ex.Message}");
                 }
+                RefreshIncludedStates();
             }
         }
 
@@ -1421,11 +1770,10 @@ namespace VirtualEditor.States
 
             try
             {
-                var lines = new List<string>();
-                lines.Add(_initialStateInput?.Text ?? "");
-                lines.AddRange(_additionalStates);
+                var lines = new List<string> { _initialStateInput?.Text?.Trim() ?? "" };
                 File.WriteAllLines(_projectInfoPath, lines);
-                Console.WriteLine($"Saved project.info ({lines.Count} lines)");
+                SaveProjectBranding();
+                Console.WriteLine($"Saved project.info ({lines[0]})");
             }
             catch (Exception ex)
             {
@@ -1448,24 +1796,6 @@ namespace VirtualEditor.States
             {
                 if (!string.IsNullOrWhiteSpace(path))
                     HandleStateFileDrop(path, true);
-            });
-        }
-
-        private void BrowseForAdditionalState()
-        {
-            FileBrowser.Show(UI, new FileBrowserOptions
-            {
-                MemoryKey = "SProjectManager.AdditionalState",
-                Title = Loc.T("Select a State (.cs) to add"),
-                Mode = FileBrowserMode.Open,
-                InitialDirectory = Directory.Exists(ProjectInfo.CurrentProjectPath) ? ProjectInfo.CurrentProjectPath : null,
-                Filter = "*.cs",
-                FilterDisplayName = Loc.T("C# Files"),
-                SelectButtonText = Loc.T("Select")
-            }, path =>
-            {
-                if (!string.IsNullOrWhiteSpace(path))
-                    HandleStateFileDrop(path, false);
             });
         }
 
@@ -1503,6 +1833,7 @@ namespace VirtualEditor.States
         public override void UpdateState(FrameEventArgs args)
         {
             base.UpdateState(args);
+            LayoutHome();
         }
 
         public override void RenderState(FrameEventArgs args)
@@ -1530,24 +1861,14 @@ namespace VirtualEditor.States
             if (_bgWindow != null)
             {
                 _bgWindow.Size = new Vector2(e.Width, e.Height);
-                
-                if (_actionToolbar != null)
-                {
-                    _actionToolbar.Size = new Vector2(_bgWindow.Size.X, _actionToolbar.Size.Y);
-                }
-
-                if (_rootSplitter != null)
-                {
-                    float contentAreaHeight = _bgWindow.Size.Y - _bgWindow.TitleBarHeight - 30 - 42;
-                    _rootSplitter.Size = new Vector2(e.Width, contentAreaHeight);
-                    _rootSplitter.RecalculateLayout();
-                }
+                LayoutHome();
             }
         }
 
         public override void DestroyState()
         {
             ClosePreview();
+            Virtual3D.Scripting.ScriptRuntimeErrors.OnEditorTestFailure = null;
 
             _renderer?.Dispose();
             _renderer = null;
@@ -1563,62 +1884,718 @@ namespace VirtualEditor.States
     }
 
     /// <summary>
-    /// A VBox that accepts .cs file drops and highlights when dragging over it.
+    /// Project Manager home: startup state, branding, build actions, and auto-included states.
     /// </summary>
-    public class StatesListDropTarget : IVBox
+    public sealed class ProjectManagerHome : UIControl
     {
-        public Action<string>? OnFileDrop { get; set; }
-        private bool _isDragHovering = false;
+        private readonly IScrollContainer _pageScroll;
+        private readonly UIControl _pageContent;
 
-        public override void OnDragEnter(object data)
+        private readonly TextLabel _actionsTitle;
+        private readonly IButton _testProjectBtn;
+        private readonly IButton _createContentBtn;
+        private readonly IButton _createBuildBtn;
+        private readonly IButton _rebuildBuildBtn;
+        private readonly ICheckbox _debugBuildCheckbox;
+        private readonly ICheckbox _compressBuildCheckbox;
+        private readonly ICheckbox _encryptBuildCheckbox;
+        private readonly ICheckbox _embedIconCheckbox;
+
+        private readonly TextLabel _startupTitle;
+        private readonly TextLabel _startupHint;
+        private readonly IButton _browseStartupBtn;
+
+        private readonly TextLabel _brandingTitle;
+        private readonly TextLabel _brandingHint;
+        private readonly TextLabel _productLabel;
+        private readonly TextInput _productNameInput;
+        private readonly TextLabel _splashLabel;
+        private readonly IButton _browseSplashBtn;
+        private readonly IButton _clearSplashBtn;
+        private readonly TextLabel _iconLabel;
+        private readonly IButton _browseIconBtn;
+        private readonly IButton _clearIconBtn;
+        private readonly IImage _iconPreview;
+        private readonly IImage _splashPreview;
+        private readonly IImage _cursorPreview;
+        private readonly TextLabel _introVideoLabel;
+        private readonly IButton _browseIntroBtn;
+        private readonly IButton _clearIntroBtn;
+        private readonly TextLabel _gameCursorLabel;
+        private readonly IButton _browseGameCursorBtn;
+        private readonly IButton _clearGameCursorBtn;
+        private AniCursorImporter.Clip? _cursorAniClip;
+        private string? _cursorPreviewKey;
+        private int _cursorAniStep;
+        private double _cursorAniElapsed;
+
+        private readonly TextLabel _includedTitle;
+        private readonly TextLabel _includedHint;
+        private readonly IScrollContainer _statesScroll;
+        private readonly UIControl _listHost;
+
+        private string _startup = "";
+        private IReadOnlyList<string> _states = Array.Empty<string>();
+        private float _listWidth = -1f;
+        private float _cardX, _cardY, _leftPanelW, _cardH;
+        private float _heroX, _heroY, _heroW, _heroH;
+        private float _pageContentHeight;
+        private readonly TextLabel _splashHeroCaption;
+
+        public DropTargetInput StartupInput { get; }
+        public DropTargetInput SplashPathInput { get; }
+        public DropTargetInput IconPathInput { get; }
+        public DropTargetInput IntroVideoPathInput { get; }
+        public DropTargetInput GameCursorPathInput { get; }
+
+        public IButton TestProjectButton => _testProjectBtn;
+        public IButton CreateContentButton => _createContentBtn;
+        public IButton CreateBuildButton => _createBuildBtn;
+        public IButton RebuildBuildButton => _rebuildBuildBtn;
+        public ICheckbox DebugBuildCheckbox => _debugBuildCheckbox;
+        public ICheckbox CompressBuildCheckbox => _compressBuildCheckbox;
+        public ICheckbox EncryptBuildCheckbox => _encryptBuildCheckbox;
+        public ICheckbox EmbedIconCheckbox => _embedIconCheckbox;
+
+        public Action? OnBrowseStartup { get; set; }
+        public Action? OnBrowseSplash { get; set; }
+        public Action? OnBrowseIcon { get; set; }
+        public Action? OnBrowseIntroVideo { get; set; }
+        public Action? OnBrowseGameCursor { get; set; }
+        public Action? OnClearSplash { get; set; }
+        public Action? OnClearIcon { get; set; }
+        public Action? OnClearIntroVideo { get; set; }
+        public Action? OnClearGameCursor { get; set; }
+        public Action? OnBrandingChanged { get; set; }
+        public Action? OnPackOptionsChanged { get; set; }
+        public Action? OnTestProject { get; set; }
+        public Action? OnCreateContent { get; set; }
+        public Action? OnCreateBuild { get; set; }
+        public Action? OnRebuildBuild { get; set; }
+
+        public ProjectManagerHome()
         {
-            base.OnDragEnter(data);
-            if (data is DragContent dc && dc.Extension == ".cs")
+            AcceptsChildren = true;
+            CanBeEdited = false;
+
+            UITheme? theme = GameUI.CurrentTheme;
+            Vector4 titleColor = theme?.PropListHeaderTextColor ?? Vector4.One;
+            Vector4 hint = theme?.HintTextColor ?? new Vector4(0.65f, 0.68f, 0.72f, 1f);
+            Vector4 border = theme?.WindowBorderColor ?? new Vector4(0.45f, 0.48f, 0.55f, 0.55f);
+
+            _pageContent = new UIControl { Name = "ProjectManagerPage", AcceptsChildren = true, CanBeEdited = false };
+            _pageScroll = new IScrollContainer
             {
-                _isDragHovering = true;
-            }
+                Name = "ProjectManagerScroll",
+                AllowScrolling = true,
+                ScrollSpeed = 40f,
+                CanBeEdited = false
+            };
+            _pageScroll.Content = _pageContent;
+            AddChild(_pageScroll);
+
+            _actionsTitle = SectionTitle(Loc.T("Build & test"), titleColor);
+            _testProjectBtn = ActionButton(Loc.T("Test Project"), Loc.T("Compile and run the startup state in a preview window"));
+            _testProjectBtn.OnClick = () => OnTestProject?.Invoke();
+            _createContentBtn = ActionButton(Loc.T("Create Content"), Loc.T("Pack project files into data.content"));
+            _createContentBtn.OnClick = () => OnCreateContent?.Invoke();
+            _createBuildBtn = ActionButton(Loc.T("Create Build"), Loc.T("Export a standalone game folder"));
+            _createBuildBtn.OnClick = () => OnCreateBuild?.Invoke();
+            _rebuildBuildBtn = ActionButton(
+                Loc.T("Rebuild"),
+                Loc.T("Update the last Create Build: incremental data.content, then refresh GamePlayer / launcher / Settings / branding."));
+            _rebuildBuildBtn.OnClick = () => OnRebuildBuild?.Invoke();
+            _debugBuildCheckbox = new ICheckbox
+            {
+                Text = Loc.T("Debug build"),
+                TextScale = 0.82f,
+                IsChecked = false,
+                Tooltip = Loc.T("Export Debug GamePlayer (symbols, easier diagnosis). Release is closer to shipping.")
+            };
+            _compressBuildCheckbox = new ICheckbox
+            {
+                Text = Loc.T("Compress build"),
+                TextScale = 0.82f,
+                IsChecked = true,
+                Tooltip = Loc.T("Zlib-compress packed assets for Create Content and Create Build (skips already-compressed media).")
+            };
+            _compressBuildCheckbox.OnValueChanged = _ => OnPackOptionsChanged?.Invoke();
+            _encryptBuildCheckbox = new ICheckbox
+            {
+                Text = Loc.T("Encrypt build"),
+                TextScale = 0.82f,
+                IsChecked = true,
+                Tooltip = Loc.T("Encrypt packed assets for Create Content and Create Build. Writes project.contentkey beside data.content.")
+            };
+            _encryptBuildCheckbox.OnValueChanged = _ => OnPackOptionsChanged?.Invoke();
+            _embedIconCheckbox = new ICheckbox
+            {
+                Text = Loc.T("Embed icon in EXE"),
+                TextScale = 0.82f,
+                IsChecked = true,
+                Tooltip = Loc.T("Embed Build Icon into launcher, GamePlayer, and Settings.exe. No loose gameicon.ico is left in the build.")
+            };
+            _embedIconCheckbox.OnValueChanged = _ => OnPackOptionsChanged?.Invoke();
+
+            _startupTitle = SectionTitle(Loc.T("Startup state"), titleColor);
+            _startupHint = HintLabel(
+                Loc.T("The entry State when the game runs. Every other State script in the project is compiled automatically."),
+                hint);
+            StartupInput = new DropTargetInput
+            {
+                Placeholder = Loc.T("Drop a State script (.cs)"),
+                TextScale = 0.85f,
+                CanFocus = true
+            };
+            StartupInput.AcceptExtension = ext => ext == ".cs";
+            _browseStartupBtn = ActionButton(Loc.T("Browse"), Loc.T("Pick a .cs file that inherits State"));
+            _browseStartupBtn.OnClick = () => OnBrowseStartup?.Invoke();
+
+            _brandingTitle = SectionTitle(Loc.T("Branding"), titleColor);
+            _brandingHint = HintLabel(
+                Loc.T("Splash, company video, build icon (PNG → EXE when Embed icon is on), and game cursor. Defaults: game/UI/splash.png, company.mp4, icon.png."),
+                hint);
+            _productLabel = FieldLabel(Loc.T("Product name"), hint);
+            _productNameInput = new TextInput
+            {
+                Placeholder = Loc.T("Window title (defaults to project folder name)"),
+                TextScale = 0.85f,
+                CanFocus = true
+            };
+            _productNameInput.OnTextChanged = _ => OnBrandingChanged?.Invoke();
+
+            _splashLabel = FieldLabel(Loc.T("Splash image"), hint);
+            SplashPathInput = new DropTargetInput
+            {
+                Placeholder = Loc.T("Optional — PNG/JPEG"),
+                TextScale = 0.82f,
+                CanFocus = true
+            };
+            SplashPathInput.AcceptExtension = ProjectBuildBranding.IsImageExtension;
+            SplashPathInput.OnTextChanged = _ =>
+            {
+                RefreshImagePreviews();
+                OnBrandingChanged?.Invoke();
+            };
+            _browseSplashBtn = ActionButton(Loc.T("Browse"), null);
+            _browseSplashBtn.OnClick = () => OnBrowseSplash?.Invoke();
+            _clearSplashBtn = ActionButton(Loc.T("Clear"), Loc.T("Use default or no splash"));
+            _clearSplashBtn.OnClick = () => OnClearSplash?.Invoke();
+            _splashPreview = new IImage
+            {
+                KeepAspectRatio = true,
+                ShowBorder = true,
+                BorderColor = border,
+                BorderThickness = 1.25f,
+                CanBeEdited = false
+            };
+
+            _splashHeroCaption = MakeLabel(Loc.T("Splash preview"), 0.88f, hint);
+            _splashHeroCaption.CanBeEdited = false;
+
+            _iconLabel = FieldLabel(Loc.T("Build icon (EXE)"), hint);
+            IconPathInput = new DropTargetInput
+            {
+                Placeholder = Loc.T("Optional — PNG/JPEG"),
+                TextScale = 0.82f,
+                CanFocus = true
+            };
+            IconPathInput.AcceptExtension = ProjectBuildBranding.IsImageExtension;
+            IconPathInput.OnTextChanged = _ =>
+            {
+                RefreshImagePreviews();
+                OnBrandingChanged?.Invoke();
+            };
+            _browseIconBtn = ActionButton(Loc.T("Browse"), null);
+            _browseIconBtn.OnClick = () => OnBrowseIcon?.Invoke();
+            _clearIconBtn = ActionButton(Loc.T("Clear"), Loc.T("Use default or engine icon"));
+            _clearIconBtn.OnClick = () => OnClearIcon?.Invoke();
+            _iconPreview = new IImage
+            {
+                KeepAspectRatio = true,
+                ShowBorder = true,
+                BorderColor = border,
+                BorderThickness = 1f,
+                CanBeEdited = false
+            };
+
+            _introVideoLabel = FieldLabel(Loc.T("Company / team video"), hint);
+            IntroVideoPathInput = new DropTargetInput
+            {
+                Placeholder = Loc.T("Optional — plays before startup State"),
+                TextScale = 0.82f,
+                CanFocus = true
+            };
+            IntroVideoPathInput.AcceptExtension = ProjectIntroVideoPlayer.IsVideoExtension;
+            IntroVideoPathInput.OnTextChanged = _ => OnBrandingChanged?.Invoke();
+            _browseIntroBtn = ActionButton(Loc.T("Browse"), null);
+            _browseIntroBtn.OnClick = () => OnBrowseIntroVideo?.Invoke();
+            _clearIntroBtn = ActionButton(Loc.T("Clear"), Loc.T("No intro video"));
+            _clearIntroBtn.OnClick = () => OnClearIntroVideo?.Invoke();
+
+            _gameCursorLabel = FieldLabel(Loc.T("Game cursor"), hint);
+            GameCursorPathInput = new DropTargetInput
+            {
+                Placeholder = Loc.T("Optional — BMP/PNG/JPG or animated ANI"),
+                TextScale = 0.82f,
+                CanFocus = true
+            };
+            GameCursorPathInput.AcceptExtension = ProjectBuildBranding.IsGameCursorExtension;
+            GameCursorPathInput.OnTextChanged = _ =>
+            {
+                RefreshBrandingPreviews();
+                OnBrandingChanged?.Invoke();
+            };
+            _browseGameCursorBtn = ActionButton(Loc.T("Browse"), null);
+            _browseGameCursorBtn.OnClick = () => OnBrowseGameCursor?.Invoke();
+            _clearGameCursorBtn = ActionButton(Loc.T("Clear"), Loc.T("Use standard OS cursor"));
+            _clearGameCursorBtn.OnClick = () => OnClearGameCursor?.Invoke();
+            _cursorPreview = new IImage
+            {
+                KeepAspectRatio = true,
+                ShowBorder = true,
+                BorderColor = border,
+                BorderThickness = 1f,
+                CanBeEdited = false
+            };
+
+            _includedTitle = SectionTitle(Loc.T("Included automatically"), titleColor);
+            _includedHint = HintLabel(
+                Loc.T("All State scripts below ship with Test Project and Create Build — no manual list needed."),
+                hint);
+            _listHost = new UIControl { Name = "IncludedStates", AcceptsChildren = true, CanBeEdited = false };
+            _statesScroll = new IScrollContainer
+            {
+                Name = "IncludedStatesScroll",
+                AllowScrolling = true,
+                ScrollSpeed = 32f,
+                CanBeEdited = false
+            };
+            _statesScroll.Content = _listHost;
+
+            UIControl[] blocks =
+            {
+                _actionsTitle, _testProjectBtn, _createContentBtn, _createBuildBtn, _rebuildBuildBtn,
+                _debugBuildCheckbox, _compressBuildCheckbox, _encryptBuildCheckbox, _embedIconCheckbox,
+                _startupTitle, _startupHint, StartupInput, _browseStartupBtn,
+                _brandingTitle, _brandingHint, _productLabel, _productNameInput,
+                _splashLabel, SplashPathInput, _browseSplashBtn, _clearSplashBtn,
+                _iconLabel, IconPathInput, _browseIconBtn, _clearIconBtn, _iconPreview,
+                _introVideoLabel, IntroVideoPathInput, _browseIntroBtn, _clearIntroBtn,
+                _gameCursorLabel, GameCursorPathInput, _browseGameCursorBtn, _clearGameCursorBtn, _cursorPreview,
+                _includedTitle, _includedHint, _statesScroll
+            };
+            foreach (UIControl c in blocks)
+                _pageContent.AddChild(c);
+
+            AddChild(_splashHeroCaption);
+            AddChild(_splashPreview);
         }
 
-        public override void OnDragLeave(object data)
+        public void SetBranding(
+            string splashPath,
+            string iconPath,
+            string productName,
+            string introVideoPath,
+            string gameCursorPath = "")
         {
-            base.OnDragLeave(data);
-            _isDragHovering = false;
+            SplashPathInput.Text = splashPath ?? "";
+            IconPathInput.Text = iconPath ?? "";
+            _productNameInput.Text = productName ?? "";
+            IntroVideoPathInput.Text = introVideoPath ?? "";
+            GameCursorPathInput.Text = gameCursorPath ?? "";
+            RefreshBrandingPreviews();
         }
 
-        public override void OnDrop(object data)
+        public void SetPackOptions(bool compress, bool encrypt, bool embedIcon = true)
         {
-            base.OnDrop(data);
-            _isDragHovering = false;
-            if (data is DragContent dc && dc.Extension == ".cs")
+            _compressBuildCheckbox.IsChecked = compress;
+            _encryptBuildCheckbox.IsChecked = encrypt;
+            _embedIconCheckbox.IsChecked = embedIcon;
+        }
+
+        public void GetPackOptions(out bool compress, out bool encrypt, out bool embedIcon)
+        {
+            compress = _compressBuildCheckbox.IsChecked;
+            encrypt = _encryptBuildCheckbox.IsChecked;
+            embedIcon = _embedIconCheckbox.IsChecked;
+        }
+
+        public void RefreshBrandingPreviews() => RefreshImagePreviews();
+
+        public void GetBranding(
+            out string splashPath,
+            out string iconPath,
+            out string productName,
+            out string introVideoPath,
+            out string gameCursorPath)
+        {
+            splashPath = SplashPathInput.Text.Trim();
+            iconPath = IconPathInput.Text.Trim();
+            productName = _productNameInput.Text.Trim();
+            introVideoPath = IntroVideoPathInput.Text.Trim();
+            gameCursorPath = GameCursorPathInput.Text.Trim();
+        }
+
+        public void SetIncludedStates(string startup, IReadOnlyList<string> states)
+        {
+            _startup = (startup ?? "").Replace('\\', '/').Trim();
+            _states = states ?? Array.Empty<string>();
+            _listWidth = -1f;
+        }
+
+        public override void OnUpdate(FrameEventArgs args)
+        {
+            base.OnUpdate(args);
+            Layout();
+            AdvanceCursorPreviewAnimation(GameManager.DeltaTime);
+            if (Math.Abs(_statesScroll.ContentViewportWidth - _listWidth) > 1f)
             {
-                OnFileDrop?.Invoke(dc.FilePath);
+                _listWidth = _statesScroll.ContentViewportWidth;
+                RebuildList();
             }
         }
 
         public override void OnRender(Draw2D renderer, Font? font)
         {
-            Vector2 absPos = GetAbsolutePosition();
+            UITheme? theme = GameUI.CurrentTheme;
+            float radius = Math.Max(6f, theme?.CornerRadius ?? 6f);
+            Vector4 top = theme?.WindowBgColorTop ?? new Vector4(0.16f, 0.16f, 0.18f, 0.96f);
+            Vector4 bottom = theme?.WindowBgColorBottom ?? new Vector4(0.11f, 0.11f, 0.13f, 0.96f);
+            Vector4 border = theme?.WindowBorderColor ?? new Vector4(0.45f, 0.48f, 0.55f, 1f);
 
-            // Background
-            renderer.DrawRect(absPos, Size, new Vector4(0.12f, 0.12f, 0.13f, 1.0f), null);
-            
-            // Border — highlight blue if dragging over or normal gray
-            Vector4 borderColor = _isDragHovering 
-                ? new Vector4(0.4f, 0.6f, 1.0f, 1.0f) 
-                : new Vector4(0.2f, 0.2f, 0.22f, 1.0f);
-            renderer.DrawRectOutline(absPos, Size, borderColor, _isDragHovering ? 2f : 1f);
-
-            // Draw "Drop states here" hint if empty
-            if (Children.Count == 0 && font != null)
+            if (_leftPanelW > 8f && _cardH > 8f)
             {
-                string hint = "Drop .cs State files here or click + Add State";
-                Vector2 textSize = font.MeasureString(hint, 0.8f);
-                float x = absPos.X + (Size.X - textSize.X) * 0.5f;
-                float y = absPos.Y + (Size.Y - textSize.Y) * 0.5f + font.Ascent * 0.8f;
-                font.DrawString(renderer, hint, new Vector2(x, y), 0.8f, new Vector4(0.4f, 0.4f, 0.45f, 1.0f));
+                var leftOrigin = new Vector2(_cardX, _cardY);
+                var leftSize = new Vector2(_leftPanelW, _cardH);
+                renderer.DrawRoundedRectGradientVertical(leftOrigin, leftSize, top, bottom, radius);
+                renderer.DrawRoundedRectOutline(leftOrigin, leftSize, border, radius, 1.25f);
+            }
+
+            if (_heroW > 8f && _heroH > 8f)
+            {
+                var heroOrigin = new Vector2(_heroX, _heroY);
+                var heroSize = new Vector2(_heroW, _heroH);
+                Vector4 heroBg = theme?.WindowBgColorBottom ?? new Vector4(0.08f, 0.09f, 0.11f, 0.98f);
+                renderer.DrawRoundedRectGradientVertical(heroOrigin, heroSize, top * 0.92f, heroBg, radius);
+                renderer.DrawRoundedRectOutline(heroOrigin, heroSize, border, radius, 1.25f);
             }
 
             base.OnRender(renderer, font);
+        }
+
+        private void Layout()
+        {
+            const float margin = 24f;
+            const float columnGap = 20f;
+            // Form gets the width it needs; splash sits just right of the form (+25% vs prior hero size).
+            const float preferredLeftW = 760f;
+            const float minLeftW = 420f;
+            const float maxHeroW = 525f;
+            const float minHeroW = 250f;
+
+            _cardH = Math.Max(200f, Size.Y - margin * 2f);
+            _cardX = margin;
+            _cardY = margin;
+
+            float avail = Math.Max(0f, Size.X - margin * 2f - columnGap);
+            float heroBudget = Math.Clamp(avail * 0.44f, minHeroW, maxHeroW);
+            _leftPanelW = Math.Clamp(avail - heroBudget, minLeftW, preferredLeftW);
+            if (avail < minLeftW + minHeroW)
+            {
+                _leftPanelW = Math.Clamp(avail * 0.68f, 280f, avail);
+                heroBudget = Math.Max(0f, avail - _leftPanelW);
+            }
+
+            float rightStripX = _cardX + _leftPanelW + columnGap;
+            float rightStripW = Math.Max(0f, Size.X - margin - rightStripX);
+            _heroW = Math.Min(heroBudget, rightStripW);
+            // Keep splash flush to the form (left of the right strip), not far right.
+            _heroX = rightStripX;
+            // Half-height-ish panel (~16:9) centered in the right strip, not full card height.
+            const float captionH = 22f;
+            const float heroPad = 14f;
+            float heroChrome = 10f + captionH + 6f + heroPad;
+            float previewH = Math.Clamp(_heroW * 9f / 16f, 120f, Math.Max(120f, _cardH - heroChrome - 24f));
+            _heroH = Math.Min(_cardH, previewH + heroChrome);
+            _heroY = _cardY + Math.Max(0f, (_cardH - _heroH) * 0.5f);
+
+            Place(_pageScroll, _cardX, _cardY, _leftPanelW, _cardH);
+
+            if (_heroW > 40f)
+            {
+                Place(_splashHeroCaption, _heroX + heroPad, _heroY + 10f, _heroW - heroPad * 2f, captionH);
+                Place(
+                    _splashPreview,
+                    _heroX + heroPad,
+                    _heroY + 10f + captionH + 6f,
+                    _heroW - heroPad * 2f,
+                    Math.Max(80f, _heroH - heroChrome));
+                _splashHeroCaption.IsVisible = true;
+                _splashPreview.IsVisible = true;
+            }
+            else
+            {
+                _splashHeroCaption.IsVisible = false;
+                _splashPreview.IsVisible = false;
+            }
+
+            const float pad = 22f;
+            float innerW = Math.Max(120f, _leftPanelW - pad * 2f);
+            float y = pad;
+            const float rowH = 32f;
+            const float btnW = 118f;
+            const float previewCol = 90f;
+            const float gap = 10f;
+
+            // Shared path / Browse / Clear columns — preview sits in a fixed right slot (icon + cursor).
+            float clearX = pad + innerW - previewCol - gap - btnW;
+            float browseX = clearX - gap - btnW;
+            float pathW = Math.Max(40f, browseX - pad - gap);
+
+            y = Row(_actionsTitle, pad, y, innerW, 26f);
+            float actionBtnW = Math.Min(148f, (innerW - gap * 3f) / 4f);
+            Place(_testProjectBtn, pad, y, actionBtnW, rowH);
+            Place(_createContentBtn, pad + actionBtnW + gap, y, actionBtnW, rowH);
+            Place(_createBuildBtn, pad + (actionBtnW + gap) * 2f, y, actionBtnW, rowH);
+            Place(_rebuildBuildBtn, pad + (actionBtnW + gap) * 3f, y, actionBtnW, rowH);
+            y += rowH + 8f;
+            float optW = Math.Min(180f, (innerW - gap * 3f) / 4f);
+            Place(_debugBuildCheckbox, pad, y, optW, rowH);
+            Place(_compressBuildCheckbox, pad + optW + gap, y, optW, rowH);
+            Place(_encryptBuildCheckbox, pad + (optW + gap) * 2f, y, optW, rowH);
+            Place(_embedIconCheckbox, pad + (optW + gap) * 3f, y, Math.Max(optW, innerW - ((optW + gap) * 3f)), rowH);
+            y += rowH + 20f;
+
+            y = Row(_startupTitle, pad, y, innerW, 26f);
+            y = Row(_startupHint, pad, y, innerW, 44f);
+            Place(StartupInput, pad, y, pathW, rowH);
+            Place(_browseStartupBtn, browseX, y, btnW, rowH);
+            y += rowH + 22f;
+
+            y = Row(_brandingTitle, pad, y, innerW, 26f);
+            y = Row(_brandingHint, pad, y, innerW, 48f);
+            y = Row(_productLabel, pad, y, innerW, 22f);
+            Place(_productNameInput, pad, y, innerW, rowH);
+            y += rowH + 14f;
+
+            y = Row(_splashLabel, pad, y, innerW, 22f);
+            Place(SplashPathInput, pad, y, pathW, rowH);
+            Place(_browseSplashBtn, browseX, y, btnW, rowH);
+            Place(_clearSplashBtn, clearX, y, btnW, rowH);
+            y += rowH + 14f;
+
+            y = Row(_iconLabel, pad, y, innerW, 22f);
+            Place(IconPathInput, pad, y, pathW, rowH);
+            Place(_browseIconBtn, browseX, y, btnW, rowH);
+            Place(_clearIconBtn, clearX, y, btnW, rowH);
+            Place(_iconPreview, pad + innerW - previewCol, y, previewCol, previewCol);
+            y += previewCol + 14f;
+
+            y = Row(_introVideoLabel, pad, y, innerW, 22f);
+            Place(IntroVideoPathInput, pad, y, pathW, rowH);
+            Place(_browseIntroBtn, browseX, y, btnW, rowH);
+            Place(_clearIntroBtn, clearX, y, btnW, rowH);
+            y += rowH + 14f;
+
+            y = Row(_gameCursorLabel, pad, y, innerW, 22f);
+            Place(GameCursorPathInput, pad, y, pathW, rowH);
+            Place(_browseGameCursorBtn, browseX, y, btnW, rowH);
+            Place(_clearGameCursorBtn, clearX, y, btnW, rowH);
+            Place(_cursorPreview, pad + innerW - previewCol, y, previewCol, previewCol);
+            y += previewCol + 22f;
+
+            y = Row(_includedTitle, pad, y, innerW, 26f);
+            y = Row(_includedHint, pad, y, innerW, 36f);
+            float listH = Math.Clamp(_states.Count * 28f + 16f, 80f, 220f);
+            Place(_statesScroll, pad, y, innerW, listH);
+            _statesScroll.UpdateLayout();
+
+            _pageContentHeight = y + listH + pad;
+            _pageContent.Size = new Vector2(innerW + pad * 2f, _pageContentHeight);
+            _pageScroll.UpdateLayout();
+        }
+
+        private void RefreshImagePreviews()
+        {
+            string root = ProjectInfo.CurrentProjectPath;
+            _splashPreview.TexturePath = ResolvePreviewPath(SplashPathInput.Text, root, ProjectBuildBranding.DefaultSplashRelative);
+            _iconPreview.TexturePath = ResolvePreviewPath(IconPathInput.Text, root, ProjectBuildBranding.DefaultIconRelative);
+            RefreshCursorPreview();
+        }
+
+        private void RefreshCursorPreview()
+        {
+            string abs = ResolveCursorPreviewAbsolutePath(GameCursorPathInput.Text);
+            string key = abs ?? "";
+            if (string.Equals(_cursorPreviewKey, key, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            DisposeCursorAniPreview();
+            _cursorPreviewKey = key;
+
+            if (string.IsNullOrEmpty(abs))
+            {
+                _cursorPreview.TexturePath = "";
+                _cursorPreview.Image = null;
+                return;
+            }
+
+            string ext = Path.GetExtension(abs);
+            if (AniCursorImporter.IsAniExtension(ext))
+            {
+                _cursorPreview.TexturePath = "";
+                _cursorAniClip = AniCursorImporter.TryLoad(abs);
+                _cursorAniStep = 0;
+                _cursorAniElapsed = 0;
+                _cursorPreview.Image = _cursorAniClip?.Frames.Length > 0
+                    ? _cursorAniClip.Frames[0]
+                    : null;
+                return;
+            }
+
+            _cursorPreview.TexturePath = abs;
+        }
+
+        private void AdvanceCursorPreviewAnimation(float dt)
+        {
+            if (_cursorAniClip == null || _cursorAniClip.StepCount <= 0 || dt <= 0f)
+                return;
+
+            _cursorAniElapsed += dt;
+            int guard = 0;
+            while (guard++ < 64 && _cursorAniElapsed >= _cursorAniClip.StepDurations[_cursorAniStep])
+            {
+                _cursorAniElapsed -= _cursorAniClip.StepDurations[_cursorAniStep];
+                _cursorAniStep = (_cursorAniStep + 1) % _cursorAniClip.StepCount;
+            }
+
+            int frame = Math.Clamp(_cursorAniClip.Sequence[_cursorAniStep], 0, _cursorAniClip.Frames.Length - 1);
+            _cursorPreview.Image = _cursorAniClip.Frames[frame];
+        }
+
+        private void DisposeCursorAniPreview()
+        {
+            if (_cursorAniClip == null)
+                return;
+            _cursorPreview.Image = null;
+            _cursorAniClip.Dispose();
+            _cursorAniClip = null;
+            _cursorAniStep = 0;
+            _cursorAniElapsed = 0;
+        }
+
+        private static string ResolveCursorPreviewAbsolutePath(string configured)
+        {
+            if (string.IsNullOrWhiteSpace(configured))
+                return "";
+
+            string rel = configured.Trim().Replace('\\', '/');
+            if (Path.IsPathRooted(rel) && File.Exists(rel))
+                return rel;
+
+            string root = ProjectInfo.CurrentProjectPath;
+            if (string.IsNullOrWhiteSpace(root))
+                return "";
+
+            string abs = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(abs) ? abs : "";
+        }
+
+        private static string ResolvePreviewPath(string configured, string projectRoot, string defaultRel)
+        {
+            if (!string.IsNullOrWhiteSpace(configured))
+            {
+                string rel = configured.Trim().Replace('\\', '/');
+                if (Path.IsPathRooted(rel) && File.Exists(rel))
+                    return rel;
+                string abs = Path.Combine(projectRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(abs))
+                    return abs;
+            }
+
+            string fallback = Path.Combine(projectRoot, defaultRel.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(fallback) ? fallback : "";
+        }
+
+        private void RebuildList()
+        {
+            _listHost.ClearChildren();
+            UITheme? theme = GameUI.CurrentTheme;
+            Vector4 normal = theme?.TextColor ?? Vector4.One;
+            Vector4 accent = theme?.HubAccentColor ?? normal;
+            Vector4 hint = theme?.HintTextColor ?? normal;
+            float rowW = Math.Max(40f, _listWidth - 12f);
+            const float rowH = 28f;
+
+            if (_states.Count == 0)
+            {
+                var empty = MakeLabel(Loc.T("No State scripts found in this project."), 0.82f, hint);
+                empty.Position = new Vector2(8f, 8f);
+                empty.Size = new Vector2(rowW, rowH);
+                _listHost.AddChild(empty);
+                _listHost.Size = new Vector2(Math.Max(1f, _listWidth), 44f);
+                _statesScroll.UpdateLayout();
+                return;
+            }
+
+            for (int i = 0; i < _states.Count; i++)
+            {
+                string path = _states[i];
+                bool startup = string.Equals(path, _startup, StringComparison.OrdinalIgnoreCase);
+                var row = MakeLabel(
+                    startup ? Loc.Tf("{0}    Startup", path) : path,
+                    0.82f,
+                    startup ? accent : normal);
+                row.Position = new Vector2(8f, i * rowH);
+                row.Size = new Vector2(rowW, rowH);
+                _listHost.AddChild(row);
+            }
+
+            _listHost.Size = new Vector2(Math.Max(1f, _listWidth), _states.Count * rowH + 8f);
+            _statesScroll.UpdateLayout();
+        }
+
+        private static float Row(UIControl c, float x, float y, float w, float h)
+        {
+            Place(c, x, y, w, h);
+            return y + h + 4f;
+        }
+
+        private static IButton ActionButton(string text, string? tooltip) =>
+            new IButton
+            {
+                Text = text,
+                TextScale = 0.88f,
+                Tooltip = tooltip ?? ""
+            };
+
+        private static TextLabel SectionTitle(string text, Vector4 color) =>
+            MakeLabel(text, 1.05f, color);
+
+        private static TextLabel FieldLabel(string text, Vector4 color) =>
+            MakeLabel(text, 0.82f, color);
+
+        private static TextLabel HintLabel(string text, Vector4 color)
+        {
+            var l = MakeLabel(text, 0.78f, color);
+            l.WordWrap = true;
+            return l;
+        }
+
+        private static TextLabel MakeLabel(string text, float scale, Vector4 color) =>
+            new TextLabel
+            {
+                Text = text,
+                TextScale = scale,
+                TextColor = color,
+                CanBeEdited = false
+            };
+
+        private static void Place(UIControl control, float x, float y, float w, float h)
+        {
+            control.Position = new Vector2(x, y);
+            control.Size = new Vector2(w, h);
         }
     }
 }

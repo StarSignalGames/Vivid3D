@@ -7,7 +7,7 @@
 #define VE_VOLUMETRIC_COMMON_HLSLI
 
 static const int2 FROXEL_GRID_MIN = int2(320, 180);
-static const int2 FROXEL_GRID_MAX = int2(640, 360);
+static const int2 FROXEL_GRID_MAX = int2(960, 540);
 
 static const float VOLUMETRIC_ABSORPTION = 0.0045;
 static const float VOLUMETRIC_SCATTERING = 0.017;
@@ -16,7 +16,8 @@ static const float PI = 3.14159265359;
 
 int2 froxelGridXY(float2 resolution)
 {
-    return clamp(int2(floor(resolution / 4.0 + 0.5)), FROXEL_GRID_MIN, FROXEL_GRID_MAX);
+    // Must match VulkanRTManager.ComputeFroxelDimensions (÷2).
+    return clamp(int2((int2(resolution) + 1) / 2), FROXEL_GRID_MIN, FROXEL_GRID_MAX);
 }
 
 float3 froxelViewToWorld(float4x4 invProj, float4x4 invView, float2 froxelUV, float linearZ)

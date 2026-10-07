@@ -2,8 +2,10 @@ using Virtual3D.UI;
 using Virtual3D.Draw;
 using Font = Virtual3D.Draw.Font;
 using OpenTK.Mathematics;
+using OpenTK.Windowing.Common;
 using System;
 using VirtualEditor.Runtime;
+using Virtual3D.Core;
 using Virtual3D.Input;
 using Virtual3D.States;
 
@@ -108,14 +110,32 @@ namespace VirtualEditor.UI
             base.OnUpdate(args);
 
             if (_runner != null && _runner.IsRunning
-                && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Escape))
+                && GameInput.IsKeyPressed(OpenTK.Windowing.GraphicsLibraryFramework.Keys.Escape)
+                && (GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.LeftShift)
+                    || GameInput.IsKeyDown(OpenTK.Windowing.GraphicsLibraryFramework.Keys.RightShift)))
             {
                 _runner.Stop();
                 OnStopClicked?.Invoke();
                 return;
             }
 
-            if (_runner != null && _runner.IsRunning)
+            if (_runner != null && _runner.IsIntroPlaying)
+            {
+                Vector2 absPos = GetAbsolutePosition();
+                float topOffset = TitleBarHeight + 32;
+                Vector2 contentPos = absPos + new Vector2(1, topOffset);
+                Vector2 contentSize = Size;
+                contentSize.Y -= topOffset;
+                var contentClient = new Vector2i((int)Math.Max(1, contentSize.X), (int)Math.Max(1, contentSize.Y));
+                if (_runner.ClientSize != contentClient)
+                {
+                    _runner.ClientSize = contentClient;
+                    _runner.NotifyClientResize();
+                }
+
+                _runner.Update(args);
+            }
+            else if (_runner != null && _runner.IsRunning)
             {
                 // Calculate preview content coordinates
                     Vector2 absPos = GetAbsolutePosition();
@@ -131,13 +151,28 @@ namespace VirtualEditor.UI
                     var oldLocked = GameUI.MouseLockedControl;
                     var oldFont = GameUI.CurrentFont;
                     var oldTheme = GameUI.CurrentTheme;
-                    var oldPlayViewport = GameInput.PlayViewportSize;
                     var oldPlayMouse = GameInput.PlayMousePosition;
 
                     // Compute local coordinates
                     float localMx = oldMx - contentPos.X;
                     float localMy = oldMy - contentPos.Y;
                     bool isMouseOverPreview = localMx >= 0 && localMy >= 0 && localMx <= contentSize.X && localMy <= contentSize.Y;
+
+                    // Hide OS cursor over the preview when a project game cursor is drawn there.
+                    if (_runner != null
+                        && GameCursorOverlay.ShouldReplaceOsCursor()
+                        && isMouseOverPreview
+                        && !GameInput.IsGameMouseLocked)
+                    {
+                        if (_runner.CursorState != CursorState.Hidden)
+                            _runner.CursorState = CursorState.Hidden;
+                    }
+                    else if (_runner != null
+                             && !GameInput.IsGameMouseLocked
+                             && _runner.CursorState == CursorState.Hidden)
+                    {
+                        GameInput.SyncHostCursor(_runner);
+                    }
 
                     // Mask mouse buttons if not over preview and not locked, to prevent misclicks.
                     // Skip while Game mouse is grabbed — cursor is centered on the host window and
@@ -184,10 +219,11 @@ namespace VirtualEditor.UI
                     _runner.CurrentFont = _previewFont;
                     _runner.CurrentTheme = _previewTheme;
 
-                    // Restore global input/UI state
+                    // Restore host mouse/UI chrome state. Keep PlayViewportSize as the preview
+                    // content rect — restoring the prior value (often Zero / SceneView leftover)
+                    // made LayoutActiveInGameUI / Esc PauseMenu scale to ~half height ~50% of the time.
                     GameInput.MouseX = oldMx;
                     GameInput.MouseY = oldMy;
-                    GameInput.PlayViewportSize = oldPlayViewport;
                     GameInput.PlayMousePosition = oldPlayMouse;
                     GameUI.HoveredControl = oldHovered;
                     GameUI.MouseLockedControl = oldLocked;
@@ -214,7 +250,18 @@ namespace VirtualEditor.UI
             if (contentSize.X > 0 && contentSize.Y > 0)
             {
                 // Render game (offscreen pass for GameState only)
-                if (_runner != null && _runner.IsRunning)
+                if (_runner != null && _runner.IsIntroPlaying)
+                {
+                    Vector2 localContentPos = new Vector2(1, topOffset);
+                    renderer.DrawRect(localContentPos, contentSize, new Vector4(0f, 0f, 0f, 1f), null, BlendMode.Solid);
+                    renderer.PushScissor(localContentPos, contentSize);
+                    Matrix4 translation = Matrix4.CreateTranslation(localContentPos.X, localContentPos.Y, 0.0f);
+                    renderer.PushTransform(translation);
+                    _runner.Render(renderer);
+                    renderer.PopTransform();
+                    renderer.PopScissor();
+                }
+                else if (_runner != null && _runner.IsRunning)
                 {
                     // Keep runner size on the content rect only (avoid thrashing RT resize).
                     var contentClient = new Vector2i((int)contentSize.X, (int)contentSize.Y);
@@ -266,11 +313,10 @@ namespace VirtualEditor.UI
                     var state = _runner.GetCurrentState();
                     if (state is GameState gameState)
                     {
-                        // Wait until GPU finished writing SDR, then blit tonemapped output.
-                        // During async SetScene, skip 3D blit — loading overlay is on gameState.UI.
+                        // Pipeline like SceneView: blit last UiStable SDR without draining the
+                        // GPU on the UI thread (WaitForRender was ~3–4× slower than fullscreen play).
                         if (!gameState.IsSceneLoading)
                         {
-                            gameState.WaitForRender();
                             var tex = gameState.DisplayOutputTex;
                             if (tex != null)
                             {

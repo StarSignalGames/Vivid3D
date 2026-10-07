@@ -1,0 +1,293 @@
+Virtual3D Being chunks
+======================
+
+A being is a character built from chunks. A chunk is one body part mesh that can
+mate with any other chunk of the same body type (Male Human torso1 fits arms1
+or arms2). Chunks in one body type share a fixed set of connection interfaces.
+
+Folder layout (next to the editor exe, source under Virtual3D/Virtual3D/Beings/):
+
+  Beings/<Body Type>/<chunkName>.chunk
+  Beings/<Body Type>/<chunkName>_albedo.png
+  Beings/<Body Type>/<chunkName>_normal.png
+  Beings/<Body Type>/<chunkName>_roughness.png
+  Beings/<Body Type>/<chunkName>_metallic.png
+  Beings/<Body Type>/<chunkName>_ao.png
+
+One file per chunk. Every chunk for a body type sits in that body folder —
+not in its own subfolder. Several chunks may share a part (torso1 and torso2
+are both Torso; arms1 and arms2 are both Arms). Any of them can mate if the
+sockets match.
+
+  Beings/Male Human/torso1.chunk
+  Beings/Male Human/arms1.chunk
+  Beings/Male Human/arms2.chunk
+
+Body type folders are what New Being lists. Chunk files are not body types.
+Part kind is inside the file.
+
+Parts: Torso, Head, Arms, Legs, Hands.
+Sides: Left, Right, Center.
+
+Space
+-----
+Meters. Right-handed. Y up. Character faces +Z. +X is the character's right.
+One chunk file is one mesh in that space (not a skinned skeleton).
+
+File: <chunkName>.chunk   (JSON text)
+-------------------------------
+format   "virtual3d.being.chunk"
+version  1
+
+name       chunk id (file name without .chunk)
+bodyType   e.g. "Male Human"
+part       Torso | Head | Arms | Legs | Hands
+side       Left | Right | Center (Torso and Head are Center)
+
+mesh.vertices[]  { p:[x,y,z], n:[x,y,z], uv:[u,v] }
+mesh.faces[]     [i0,i1,i2]   CCW when viewed from outside (right-hand normal out)
+mesh.bounds      { min:[x,y,z], max:[x,y,z] }
+
+UV origin is bottom-left, V increases up. Tangents are not stored; derive them
+from positions + UVs at load (engine MeshTangentSpace).
+
+material (filenames relative to the chunk file, linear data except albedo sRGB):
+  albedo     base color (sRGB)
+  normal     tangent-space, OpenGL style (R right, G up, B out)
+  roughness  linear, 0 smooth .. 1 rough
+  metallic   linear, 0 dielectric .. 1 metal
+  ao         linear, 1 unoccluded
+
+connections[] — mating rings. A connection is the open boundary where this
+chunk joins another part.
+
+  id         stable name, e.g. neck, shoulder_l, hip_r, wrist_l
+  accepts    part on the other side (Head, Arms, Legs, Hands, Torso)
+  side       Left | Right | Center
+  role       output = this chunk provides the mount (torso neck, shoulder, hip)
+             input  = this chunk mounts onto an output (head neck, arm shoulder)
+  segments   ring vertex count (Male Human standard: 8)
+  radius     circle radius in meters (see table)
+  origin     ring center
+  forward    unit axis out of this chunk, toward the other chunk
+  up         unit axis, perpendicular to forward
+  right      unit axis, right = cross(forward, up), then up rebuilt as cross(right, forward)
+  vertices[] ordered ring, { index (into mesh.vertices), p:[x,y,z] }
+  faces[]    lip triangles (mesh vertex indices) that touch the ring
+
+Ring construction (do not reorder by hand):
+
+  theta = 2*pi*i / segments
+  ring[i] = origin + right * radius * cos(theta) + up * radius * sin(theta)
+
+Order is CCW when looking along forward (from inside the chunk, out through the hole).
+The ring is the mesh boundary. Do not cap it.
+
+Male Human interface table (every chunk of this body type must use these):
+
+  accepts  side    radius   segments   typical output owner
+  Head     Center  0.055    8          Torso neck
+  Arms     Left    0.050    8          Torso shoulder_l
+  Arms     Right   0.050    8          Torso shoulder_r
+  Legs     Left    0.060    8          Torso hip_l
+  Legs     Right   0.060    8          Torso hip_r
+  Hands    Left    0.028    8          Arms wrist (later)
+  Hands    Right   0.028    8          Arms wrist (later)
+
+Up hints when authoring (then re-orthogonalize as above):
+  neck / hips: forward along ±Y, up hint +Z (character forward) so angle 0 is ±X
+  shoulders:   forward along ±X, up hint +Y so angle 0 follows cross(forward, +Y)
+
+Attach
+------
+An input mates an output when bodyType, accepts/part, side, segments, and radius
+match and the roles are opposite (output ↔ input).
+
+Place the input chunk so:
+  input.origin  = output.origin
+  input.forward = -output.forward
+  input.up      =  output.up
+
+Weld ring index (n = segments, n even):
+  inputIndex = (n/2 - outputIndex) mod n
+  outputIndex = (n/2 - inputIndex) mod n
+
+Vertex 0 of both rings is angle 0 (+right in that connection frame). Left and
+Right are separate interfaces. Mirroring a Left chunk across X to make a Right
+chunk also mirrors the ring: mirroredIndex = (n - index) mod n. Prefer authoring
+both sides.
+
+Use
+---
+The editor builds only chunks the user selected. Choosing a body type and a
+torso previews that torso. Head, arms, legs, and hands stay empty. Do not
+pick them at random, by filename, or by scanning the rest of the folder.
+
+Other parts are added only when the user selects that chunk. Any chunk of a
+part can mate with any chunk of the matching socket (torso1 with arms1 or
+arms2). Nothing is hard-wired by filename.
+
+When more than the torso is selected:
+1. Start from the Torso outputs. Align each input chunk with the rule above.
+2. Weld ring pairs by the index map (or snap after alignment; positions match
+   within a millimeter when radii match).
+3. Bind that chunk's five PBR maps. Do not share textures across chunks.
+
+Reference chunk: Beings/Male Human/torso1.chunk — ANSUR-scaled male torso with
+analytic muscle bulges and five outputs (neck, shoulder_l/r, hip_l/r) plus
+torso1_*.png. Regenerated by Beings/_torso1gen.cs + _build_torso1.ps1.
+
+How we use online refs (reuse for every chunk)
+---------------------------------------------
+Do not import finished game meshes from the web. Generate each .chunk ourselves.
+Combine open sources like this:
+
+  1) ANSUR II male public CSV — size and landmark placement
+     https://www.openlab.psu.edu/datasets/ansur2/
+     (or any mirror of ANSURII male public; units mm → divide by 1000)
+
+     Use P50 (median) as the Male Human default. For an athletic "average
+     muscle" look, bias belly of muscle / shoulder width toward P75 and keep
+     waist slightly under P50 (V taper). Same idea as MakeHuman male + muscle
+     macro targets (CC0 morph deltas — use as bias policy, not as our topology).
+
+     Important CSV pitfall: some mirrors prepend a subject-id column that is
+     missing from the header. Align columns before taking medians (shift data
+     fields by +1 when field count = header count + 1).
+
+     Map ANSUR fields → chunk work:
+
+       Part    ANSUR fields (examples)              What they drive
+       Torso   cervicaleheight, acromialheight,     socket Y; chest/waist/hip
+               axillaheight, chestheight,           bands; half-widths from
+               waistheightomphalion,                bideltoid / chest / hip
+               chestbreadth/depth/circ,             breadth & depth
+               shouldercircumference,
+               biacromialbreadth, bideltoidbreadth,
+               waistbreadth/depth/circ,
+               hipbreadth, neckcircumference(base)
+       Arms    acromionradialelength,               length shoulder→elbow;
+               shoulderelbowlength,                 biceps/forearm girth;
+               bicepscircumferenceflexed,           wrist for hand socket
+               forearmcircumferenceflexed,
+               radialestylionlength,
+               wristcircumference
+       Hands   handlength, handbreadth,             palm box; finger scale later
+               handcircumference, palmlength
+       Legs    crotchheight, trochanterionheight,   hip→knee→ankle lengths;
+               kneeheightmidpatella, tibialheight,  thigh/calf girth; ankle
+               thighcircumference,                  for foot later
+               calfcircumference, anklecircumference
+       Head    headlength, headbreadth,             cranial box; neck input
+               headcircumference,                   mates torso neck output
+               mentonsellionlength,
+               tragiontopofhead
+
+     Socket origins live on these landmarks. Socket radii stay on the Male
+     Human interface table in this file (do not derive new radii from ANSUR
+     circ unless you intentionally revise the whole body-type table).
+
+  2) BodyParts3D — muscle / organ silhouette cues (adult male OBJs)
+     https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html
+     PART-OF parts list + 99% OBJ pack.
+
+     Do not paste those OBJs into the chunk. Read which muscles belong to the
+     part, then encode them as analytic offsets on our own shell (face-center
+     bulges or later sculpt deltas):
+
+       Part    BodyParts3D roles to bias
+       Torso   pectoralis major/minor, rectus abdominis, external oblique,
+               serratus anterior, latissimus, trapezius, deltoid (side cue)
+       Arms    biceps brachii, triceps brachii, brachialis, deltoid (arm side),
+               forearm flexors/extensors (light)
+       Legs    gluteus maximus/medius, quadriceps, hamstrings, gastrocnemius,
+               tibialis anterior
+       Hands   thenar / hypothenar pads (light)
+       Head    masseter, temporalis (light); skull proportions from ANSUR first
+
+  3) Optional cross-check — NHANES anthropometry manuals / public tables
+     Civilian sanity check for stature / waist / chest. Prefer ANSUR numbers
+     for Male Human so every chunk shares one survey.
+
+  4) Avoid as primary inputs
+     Raw CAESAR (paid), full SMPL shape space (research / commercial limits).
+     Sample SMPL-Body OBJs are fine as visual reference only, same rule as
+     BodyParts3D: do not become our .chunk topology.
+
+Recipe for a new chunk (arms1, legs1, …)
+----------------------------------------
+1. Pick the part + side. Read the Male Human interface table for the sockets
+   this chunk must expose (input and/or output).
+2. Pull the ANSUR P50 (and athletic P75 bias if muscled) fields for that part
+   from the table above. Convert mm → m.
+3. Place connection origins on those landmarks; match radius/segments/side/
+   role to the interface table so any torso mates any arms of this body type.
+4. Build a closed shell in character space (Y-up, +Z forward) with only the
+   open rings at connections. Prefer the proven span-partition hole method
+   (see _torso1gen.cs Hole). Boundary edge count must equal segments × open
+   rings.
+5. Apply BodyParts3D-inspired bulges on face interiors (not on ring verts) so
+   the form reads as muscle without breaking welds.
+6. Write mesh + material maps + connections JSON. Put a small "meta" block
+   with the ANSUR numbers and bias used so the next author can repeat it.
+7. Keep the generator as Beings/_<name>gen.cs (underscore = tool, not content)
+   and a small _build_*.ps1. Output files sit flat in Beings/<Body Type>/.
+
+Worked example — torso1
+-----------------------
+  ANSUR II male P50 (m) used:
+    cervicaleheight          1.517   neck socket Y
+    acromialheight           1.439
+    axillaheight             1.328   shoulder Y = mid(axilla, acromion) ≈ 1.384
+    chestheight              1.289   fullest chest band
+    waistheightomphalion     1.055
+    hip / trochanter band    0.920   leg sockets
+    bideltoidbreadth / 2     0.255   outer half-width (hosts arm sockets)
+    chestdepth bias          0.138   half-depth at chest (P50↑ toward P75)
+    waistdepth / 2           0.112
+    hip socket X             ±0.086  from hipbreadth spacing
+
+  BodyParts3D roles as face bulges: pecs, abs + alba, oblique, lat, trap,
+  deltoid cue on sides. Socket radii unchanged (interface table).
+  Meta in torso1.chunk stores the ANSUR numbers.
+
+Editor scan
+-----------
+New Being lists body-type folders only (immediate subfolders of Beings/).
+After a type is picked, torso choices are every *.chunk in that folder whose
+"part" equals Torso (case-insensitive). Subfolders are ignored. The row label
+is the file's "name", or the file name without .chunk if name is empty.
+Broken JSON is skipped. Rows are sorted by name.
+
+A chunk file whose name starts with "_" is a tool, not content: the editor
+project does not compile or copy Beings\_*.
+
+Preview
+-------
+Class: VirtualEditor.UI.BeingAnimatedMesh.Build(beingName, chunkPaths).
+
+Choosing a torso closes the dialog and previews immediately. The stored list
+is that torso alone. The toolbar Preview button rebuilds the same list.
+Build never scans the body folder for other parts. It concatenates only the
+paths it is given.
+
+What Build does now (no clips):
+
+  - Read mesh.vertices (p, n, uv) and mesh.faces. Offset face indices when
+    appending the next chunk. A zero-length normal becomes +Y.
+  - Derive tangents with MeshTangentSpace, rebuildNormals false, so authored
+    normals stay.
+  - One skeleton bone, "Root", bind pose identity. Every vertex is bone 0
+    with weight 1. SkeletalMeshComponent does not draw if Skeleton is null.
+  - AnimatorComponent is attached, IsPlaying false, CurrentAnimation empty.
+    Do not add clips until animation is in the format.
+  - One MaterialPBR, taken from the first chunk that has a material block.
+    Maps load from paths relative to that chunk (albedo, normal, roughness,
+    metallic, ao). A missing file is skipped. No albedo map uses skin color
+    (0.72, 0.55, 0.45).
+  - GraphNode name is the body type. The Being view shows it with
+    SetTargetNode (local Y = 1, camera fit). The floor follows the bounds.
+
+Preview does not run the Attach rules. Chunks are concatenated in the space
+they were authored. Mating, weld, and per-chunk materials are still the rules
+above; the builder does not do them yet.

@@ -112,9 +112,9 @@ float volumetricShadowAt(vec3 worldPos, RTLight light, vec2 dither, float soft) 
 float applyVolumetricShadowContrast(float occ, float contrast, float floorOcc) {
     occ = clamp(occ, 0.0, 1.0);
     // Contrast must affect hard (near-binary) occlusion too — pow() alone is a no-op on 0/1.
-    // Map artist [0.5..4] → shaft darkness in full shadow + midtone curve for soft edges.
-    float t = clamp((contrast - 0.5) / 3.5, 0.0, 1.0);
-    float dark = mix(max(floorOcc, 0.42), min(floorOcc, 0.02), t);
+    // Reach near-black umbra by default contrast (~1.85); only low contrast keeps lifted floors.
+    float t = clamp((contrast - 0.5) / 1.35, 0.0, 1.0);
+    float dark = mix(max(floorOcc, 0.38), floorOcc, t);
     float p = mix(1.0, 3.5, t);
     return mix(dark, 1.0, pow(occ, p));
 }

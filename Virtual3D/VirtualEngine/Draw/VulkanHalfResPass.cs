@@ -225,9 +225,18 @@ namespace Virtual3D.Draw
 
         private static void CompileHalfResShaderIfNeeded(string shaderName)
         {
+            // Dual-variant deferred SPVs are owned by EnsureDeferredLightClusteredSpvs —
+            // never force-recompile them here (was glslang + overwrite lean on every half-res init).
+            if (shaderName.Equals("deferred_light_clustered.frag", StringComparison.OrdinalIgnoreCase))
+                return;
+
             string srcPath = Path.Combine(VulkanShaderCompiler.SHADER_DIR, shaderName);
             string spvPath = srcPath + ".spv";
             if (!File.Exists(srcPath))
+                return;
+
+            if (File.Exists(spvPath)
+                && File.GetLastWriteTimeUtc(spvPath) >= File.GetLastWriteTimeUtc(srcPath))
                 return;
 
             if (VulkanShaderCompiler.CompileShader(srcPath, spvPath, out var errors))

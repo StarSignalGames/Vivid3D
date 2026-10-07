@@ -21,6 +21,7 @@ namespace VirtualEditor.UI
         Shading,
         UI,
         Project,
+        Procedural,
         Development
     }
 
@@ -144,6 +145,7 @@ namespace VirtualEditor.UI
             EditorHubCategory.Shading => Loc.T("Shading & Effects"),
             EditorHubCategory.UI => Loc.T("UI & Scripting"),
             EditorHubCategory.Project => Loc.T("Project"),
+            EditorHubCategory.Procedural => Loc.T("Procedural Editors"),
             EditorHubCategory.Development => Loc.T("Development"),
             _ => Loc.T("All Workspaces")
         };
@@ -251,6 +253,7 @@ namespace VirtualEditor.UI
                 EditorHubCategory.Shading,
                 EditorHubCategory.UI,
                 EditorHubCategory.Project,
+                EditorHubCategory.Procedural,
                 EditorHubCategory.Development
             };
 
@@ -472,6 +475,7 @@ namespace VirtualEditor.UI
                 AddSection(Loc.T("Shading & Effects"), visible.Where(w => w.Category == EditorHubCategory.Shading && !IsPinned(w)));
                 AddSection(Loc.T("UI & Scripting"), visible.Where(w => w.Category == EditorHubCategory.UI && !IsPinned(w)));
                 AddSection(Loc.T("Project"), visible.Where(w => w.Category == EditorHubCategory.Project && !IsPinned(w)));
+                AddSection(Loc.T("Procedural Editors"), visible.Where(w => w.Category == EditorHubCategory.Procedural && !IsPinned(w)));
                 AddSection(Loc.T("Development"), visible.Where(w => w.Category == EditorHubCategory.Development && !IsPinned(w)));
             }
             else
@@ -656,7 +660,11 @@ namespace VirtualEditor.UI
                 new("code-editor", "Code Editor", "Edit C# gameplay scripts with syntax highlighting.",
                     EditorHubCategory.UI, false,
                     ProceduralIcons.Clean32, new Vector4(0.40f, 0.75f, 0.45f, 1f),
-                    () => new SCodeEditor(), "code", "csharp", "script")
+                    () => new SCodeEditor(), "code", "csharp", "script"),
+                new("being", "Being", "Generate procedural humans, androids, and character bodies.",
+                    EditorHubCategory.Procedural, false,
+                    ProceduralIcons.Being32, new Vector4(0.45f, 0.75f, 0.95f, 1f),
+                    () => new SBeingEditor(), "being", "character", "procedural", "human", "android")
             };
         }
 

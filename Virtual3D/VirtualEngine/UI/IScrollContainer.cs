@@ -211,23 +211,37 @@ namespace Virtual3D.UI
             if (BackgroundColor.W > 0)
                 renderer.DrawRect(Vector2.Zero, Size, BackgroundColor, null);
 
-            float clipWidth = ContentViewportWidth;
-            var children = base.Children;
-            for (int i = 0; i < children.Count; i++)
-            {
-                if (children[i] is not UIControl child || !child.IsVisible || child == Scroller)
-                    continue;
+            // Always scissor content to the viewport (not only when a scrollbar gutter exists).
+            // Pixel-snap + flush matches SciFiScrollPanel so TDRotation parents clip stably.
+            float clipW = Math.Max(1f, ContentViewportWidth);
+            float clipH = Math.Max(1f, Size.Y);
+            float clipX = 0f;
+            float clipY = 0f;
+            float snapX = MathF.Ceiling(clipX);
+            float snapY = MathF.Ceiling(clipY);
+            float snapR = MathF.Floor(clipX + clipW);
+            float snapB = MathF.Floor(clipY + clipH);
+            float snapW = Math.Max(1f, snapR - snapX);
+            float snapH = Math.Max(1f, snapB - snapY);
 
-                if (ScrollbarGutterWidth > 0f)
+            renderer.Flush();
+            renderer.PushScissor(new Vector2(snapX, snapY), new Vector2(snapW, snapH));
+            renderer.Flush();
+            try
+            {
+                var children = base.Children;
+                for (int i = 0; i < children.Count; i++)
                 {
-                    renderer.PushScissor(Vector2.Zero, new Vector2(clipWidth, Size.Y));
-                    child.Render(renderer, font);
-                    renderer.PopScissor();
-                }
-                else
-                {
+                    if (children[i] is not UIControl child || !child.IsVisible || child == Scroller)
+                        continue;
                     child.Render(renderer, font);
                 }
+            }
+            finally
+            {
+                renderer.Flush();
+                renderer.PopScissor();
+                renderer.Flush();
             }
 
             if (Scroller.IsVisible)

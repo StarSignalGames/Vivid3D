@@ -1,4 +1,5 @@
 using OpenTK.Mathematics;
+using System;
 using System.ComponentModel;
 using Virtual3D.UI;
 
@@ -11,8 +12,63 @@ namespace Virtual3D.World
         Spot
     }
 
+    /// <summary>
+    /// Per-light traditional shadow map resolution (spot / directional / point cube faces).
+    /// Ultra=8K, High=4K, Mid=2K, Low=1K, Retro=0.5K.
+    /// </summary>
+    public enum LightShadowQuality
+    {
+        Ultra,
+        High,
+        Mid,
+        Low,
+        Retro
+    }
+
+    public static class LightShadowQualityUtil
+    {
+        public const int UltraPixels = 8192;
+        public const int HighPixels = 4096;
+        public const int MidPixels = 2048;
+        public const int LowPixels = 1024;
+        public const int RetroPixels = 512;
+
+        public static int ToPixels(LightShadowQuality quality) => quality switch
+        {
+            LightShadowQuality.Ultra => UltraPixels,
+            LightShadowQuality.High => HighPixels,
+            LightShadowQuality.Mid => MidPixels,
+            LightShadowQuality.Low => LowPixels,
+            LightShadowQuality.Retro => RetroPixels,
+            _ => MidPixels
+        };
+
+        /// <summary>Snap an arbitrary pixel size to the nearest quality tier.</summary>
+        public static LightShadowQuality FromPixels(int pixels)
+        {
+            if (pixels <= 0)
+                return LightShadowQuality.Mid;
+
+            int bestDist = int.MaxValue;
+            var best = LightShadowQuality.Mid;
+            foreach (LightShadowQuality q in Enum.GetValues(typeof(LightShadowQuality)))
+            {
+                int d = Math.Abs(ToPixels(q) - pixels);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = q;
+                }
+            }
+            return best;
+        }
+    }
+
     public class GameLight3D : NodeComponent, System.IDisposable
     {
+        private LightShadowQuality _shadowQuality = LightShadowQuality.Mid;
+        private int _shadowResolution = LightShadowQualityUtil.MidPixels;
+
         [Browsable(false)]
         public int ShadowMapIdx { get; set; } = -1;
 
@@ -58,9 +114,31 @@ namespace Virtual3D.World
         [Category("Shadows")]
         public bool CastShadows { get; set; } = true;
 
+        [ShowInEditor]
+        [Category("Shadows")]
+        [Description("Shadow map resolution for this light (Point/Spot/Directional). Ultra=8K, High=4K, Mid=2K, Low=1K, Retro=0.5K.")]
+        public LightShadowQuality ShadowQuality
+        {
+            get => _shadowQuality;
+            set
+            {
+                _shadowQuality = value;
+                _shadowResolution = LightShadowQualityUtil.ToPixels(value);
+            }
+        }
+
+        /// <summary>Pixel resolution derived from <see cref="ShadowQuality"/> (used by raster/RT paths).</summary>
         [Browsable(false)]
         [Category("Shadows")]
-        public int ShadowResolution { get; set; } = 2048;
+        public int ShadowResolution
+        {
+            get => _shadowResolution;
+            set
+            {
+                _shadowQuality = LightShadowQualityUtil.FromPixels(value);
+                _shadowResolution = LightShadowQualityUtil.ToPixels(_shadowQuality);
+            }
+        }
 
         [Browsable(false)]
         [Category("Shadows")]
@@ -99,7 +177,7 @@ namespace Virtual3D.World
             if (Type == Light3DType.Directional && propertyName == nameof(Range))
                 return false;
 
-            if (!CastShadows && propertyName == nameof(SourceRadius))
+            if (!CastShadows && (propertyName == nameof(SourceRadius) || propertyName == nameof(ShadowQuality)))
                 return false;
 
             return base.IsPropertyVisible(propertyName);
